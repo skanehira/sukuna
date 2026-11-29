@@ -826,6 +826,9 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
                       withdraw={async () => {
                         throw Error("not used");
                       }}
+                      startConversation={async () => {
+                        throw Error("not used");
+                      }}
                       openClosing={() => {
                         throw Error("not used");
                       }}
