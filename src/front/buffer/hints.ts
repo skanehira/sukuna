@@ -8,7 +8,6 @@ export function resolveHints(
   context: KeymapEntry["context"] = "normal",
 ): Hint[] {
   return hints.flatMap(([name, description]): Hint[] => {
-    if (!registry.get(name)) return [[name, description]];
     const entry = entries.find(
       (value) =>
         value.context === context &&
@@ -16,6 +15,7 @@ export function resolveHints(
         "action" in value.to &&
         value.to.action === name,
     );
-    return entry ? [[displayKeys(entry.keys), description]] : [];
+    if (entry) return [[displayKeys(entry.keys), description]];
+    return registry.get(name) ? [] : [[name, description]];
   });
 }

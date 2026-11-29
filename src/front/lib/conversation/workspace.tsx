@@ -187,6 +187,7 @@ export function createConversationWorkspace(
       showConversation,
       subscribe: subscribeChanges,
       lookup: (id) => sessions.get(id)?.snapshot().data?.conversation,
+      reloadListings: inbox?.reload,
     });
   const fileScopes = new Map<string, Conversation>();
   const storedConversation = (id: string) =>
@@ -606,6 +607,8 @@ export function createConversationWorkspace(
     },
     projectForConversation,
     subscribeChanges,
+    openClosing: (id: string, title: string, origin: string) =>
+      lifecycle?.openFromRow(id, title, origin),
     start() {
       const unregister = registerConversationSwitch(controller);
       const unregisterLifecycle = lifecycle?.start();

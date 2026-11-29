@@ -25,9 +25,9 @@ import { createProjectUsageApi } from "./lib/project-usage-api";
 import { loadProjectUsageScreen, registerUsageCommand } from "./lib/project-usage-workspace";
 import { ulid } from "ulid";
 import { createInboxApi, InboxStore } from "./lib/inbox-store";
-import { InboxPage } from "./pages/inbox";
+import { InboxPage, registerInboxActions } from "./pages/inbox";
 import { ProjectPage } from "./pages/project";
-import { Tree, registerInboxNavigation } from "./components/tree";
+import { Tree, registerInboxNavigation, registerTreeActions } from "./components/tree";
 import type { ScreenLoader } from "./App";
 import { createBrowserNotifications } from "./lib/notifications";
 import {
@@ -157,6 +157,9 @@ const conversations = createConversationWorkspace(
     },
   },
 );
+const rowActions = { openClosing: conversations.openClosing, withdraw: inboxApi.withdraw };
+const stopInboxActions = registerInboxActions(controller, inbox, rowActions);
+const stopTreeActions = registerTreeActions(controller, inbox, rowActions);
 const worktrees = createWorktreeWorkspace({
   browser: window,
   controller,
@@ -225,6 +228,7 @@ const loadScreen: ScreenLoader = async (route) => {
           id={route.id}
           controller={controller}
           withdraw={inboxApi.withdraw}
+          openClosing={conversations.openClosing}
           onProjectShown={issues.rememberProject}
         />
       ),
@@ -263,6 +267,8 @@ import.meta.hot?.dispose(() => {
   stopConversations();
   stopWorktrees();
   stopInboxNavigation();
+  stopInboxActions();
+  stopTreeActions();
   inbox.dispose();
   document.removeEventListener("visibilitychange", visibility);
   dispose();

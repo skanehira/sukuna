@@ -10,6 +10,7 @@ import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
 import type { ClosingSummary, LifecycleApi } from "../../lib/lifecycle/api";
 import { issueUrl, singleLine } from "../../lib/lifecycle/rows";
+import { parseRoute } from "../../lib/routes";
 import { useBufferLines, useLifecycleData, type LifecycleFeed } from "./use-lifecycle";
 
 const title = "会話を締めくくる";
@@ -36,6 +37,7 @@ function createClosingContent(
   summary: ClosingSummary | undefined,
   id: string,
   error: unknown,
+  fromRow: boolean,
 ): ClosingContent {
   const actions = new Map<string, RowAction>();
   if (!summary)
@@ -51,7 +53,7 @@ function createClosingContent(
                 ? "締めくくりの確認を取得できませんでした"
                 : "読み込み中",
         },
-        { kind: "note", text: "q で会話に戻る" },
+        { kind: "note", text: fromRow ? "q で戻る" : "q で会話に戻る" },
       ],
     };
   const lines: LineInfo[] = [];
@@ -161,7 +163,7 @@ function createClosingContent(
       kind: "menu",
       colDef: "closing-menu",
       id: cancelClose,
-      text: "やめて会話に戻る",
+      text: cancelLabel(fromRow),
       action: cancelClose,
     },
   );
@@ -169,6 +171,8 @@ function createClosingContent(
   note("worktree とファイルは消しません。");
   return { lines, actions };
 }
+
+const cancelLabel = (fromRow: boolean) => (fromRow ? "やめて戻る" : "やめて会話に戻る");
 
 const columns = [
   { name: "closing-pair", widths: [5, 0], classes: ["text-[12px] text-muted", ""] },
@@ -178,6 +182,8 @@ const columns = [
 export function ClosingWindow({
   id,
   conversationTitle,
+  origin,
+  reloadListings,
   api,
   subscribe,
   controller,
@@ -185,6 +191,8 @@ export function ClosingWindow({
 }: {
   id: string;
   conversationTitle: string;
+  origin?: string;
+  reloadListings?: () => Promise<void>;
   api: LifecycleApi;
   subscribe: LifecycleFeed;
   controller: BufferController;
@@ -197,9 +205,10 @@ export function ClosingWindow({
     "conversation:" + id,
     closingChanged,
   );
+  const fromRow = origin !== undefined;
   const { lines, actions } = useMemo(
-    () => createClosingContent(data, id, error),
-    [data, id, error],
+    () => createClosingContent(data, id, error, fromRow),
+    [data, id, error, fromRow],
   );
   const ready = useBufferLines(lines, safeRow);
   useEffect(() => {
@@ -225,9 +234,12 @@ export function ClosingWindow({
         controller.right.current?.view === closingView &&
         controller.right.current.target === id
       ) {
+        const route = parseRoute(controller.options.url ?? "/");
         controller.closeRight();
-        await controller.navigate("/");
+        if (!origin || (route.kind === "conversation" && route.id === id))
+          await controller.navigate("/");
       }
+      if (origin) await reloadListings?.();
       controller.notify(
         "会話: " + conversationTitle + " を閉じました。Space b の一覧から開き直せます",
       );
@@ -235,7 +247,7 @@ export function ClosingWindow({
     const removers = [
       register(confirmClose, "この会話を閉じる", () => close(false)),
       register(stopAndClose, "AI を止めて、この会話を閉じる", () => close(true)),
-      register(cancelClose, "やめて会話に戻る", () => controller.closeRight()),
+      register(cancelClose, cancelLabel(fromRow), () => controller.closeRight()),
       register(runRowAction, "成果を開く", async () => {
         const row = actions.get(controller.currentLine()?.id ?? "");
         if (row?.kind === "copy" && controller.options.clipboard) {
@@ -249,9 +261,20 @@ export function ClosingWindow({
       }),
     ];
     return () => removers.forEach((remove) => remove());
-  }, [actions, api, controller, conversationTitle, id, mutate, openExternal]);
+  }, [
+    actions,
+    api,
+    controller,
+    conversationTitle,
+    fromRow,
+    id,
+    mutate,
+    openExternal,
+    origin,
+    reloadListings,
+  ]);
   return (
-    <Frame title={title} side="right">
+    <Frame title={origin ? title + ": " + conversationTitle : title} side="right">
       <Buffer side="right" viewName={closingView} lines={lines} columns={columns} onReady={ready} />
     </Frame>
   );

@@ -913,12 +913,15 @@ export class BufferController {
     this.focus("right");
   }
   closeRight(): void {
+    const origin = this.right.current?.origin;
     this.cancelWindowRestoration("right");
     this.rightClosed = true;
     this.right.close();
     this.positions.setRight(this.right.state());
     this.update({});
-    this.focusMain();
+    if (origin && origin !== "main" && this.state.command === null && this.window(origin))
+      this.focus(origin);
+    else this.focusMain();
   }
   focusMainFromRight(): void {
     this.rightUnavailable = true;

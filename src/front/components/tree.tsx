@@ -4,6 +4,7 @@ import type { BufferController } from "../buffer/controller";
 import { Frame } from "../buffer/Frame";
 import type { LineInfo } from "../buffer/line";
 import type { InboxStore } from "../lib/inbox-store";
+import { confirmWithdraw, type RowActions } from "../pages/inbox";
 import { routeUrl, type Route } from "../lib/routes";
 import { ListingBuffer } from "./listing-buffer";
 
@@ -108,4 +109,40 @@ export function registerInboxNavigation(controller: BufferController, store: Inb
     }),
   ];
   return () => removers.forEach((remove) => remove());
+}
+export function registerTreeActions(
+  controller: BufferController,
+  store: InboxStore,
+  rows: RowActions,
+) {
+  controller.setHints("tree", [
+    ["open", "開く"],
+    ["item.delete", "締めくくる・取り下げる"],
+    ["win.right", "主のウィンドウへ"],
+  ]);
+  const remove = controller.registerActionInterceptor("item.delete", {
+    views: ["tree"],
+    run(context) {
+      const id = controller.windowLines(context.window)[context.line]?.id;
+      const projects = store.projects.snapshot().data?.projects ?? [];
+      const conversation = projects
+        .flatMap((project) => project.conversations)
+        .find((value) => `conversation:${value.id}` === id);
+      const issue = projects
+        .flatMap((project) => project.issues)
+        .find((value) => `issue:${value.id}` === id);
+      if (conversation)
+        rows.openClosing(conversation.id, conversation.title || "(題名なし)", context.window);
+      else if (issue)
+        confirmWithdraw(controller, store, rows, context, {
+          id: issue.id,
+          label: `#${issue.number} ${issue.title}`,
+        });
+      return true;
+    },
+  });
+  return () => {
+    remove();
+    controller.setHints("tree", []);
+  };
 }
