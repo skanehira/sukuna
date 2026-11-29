@@ -287,6 +287,16 @@ describe("会話の行", () => {
       { kind: "tool", text: "     1 passed", seq: 4, seqLine: 5 },
     ]);
   });
+  it("CRLF で区切られた結果を開くと、行末の CR を出さずに行を分ける", () => {
+    expect(
+      eventLines(result(4, { content: "一\r\n二\r\n三\r\n\r\n" }), "c1", "/project", null, true),
+    ).toEqual([
+      { kind: "tool", text: "  ▾ 結果を隠す (3 行)", seq: 4, id: "result:4" },
+      { kind: "tool", text: "  ⎿  一", seq: 4, seqLine: 0 },
+      { kind: "tool", text: "     二", seq: 4, seqLine: 1 },
+      { kind: "tool", text: "     三", seq: 4, seqLine: 2 },
+    ]);
+  });
   it("切り詰められた結果を開くと、本文の後に保存されていない旨を出す", () => {
     expect(
       eventLines(result(4, { content: "一\n二", truncated: true }), "c1", "/project", null, true),

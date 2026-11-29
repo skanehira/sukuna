@@ -408,6 +408,17 @@ describe("追記のまとめ", () => {
 });
 
 describe("同じ描画までに追記と操作が重なったとき", () => {
+  it("CR を含む行とメニューをまとめて差し替えた後に末尾へ移れる", () => {
+    const { handle, view } = mount({ lines: [text("保存済み\r"), text("続き")] });
+
+    handle.replaceAll([text("途中\r完了\r"), { kind: "menu", text: "詳細\r表示" }]);
+    handle.setTail("queue", [text("次の指示")]);
+    handle.jumpTo(2);
+
+    expect(view.state.doc.toString()).toBe("途中\r完了\r\n1  詳細\r表示  \n次の指示");
+    expect(cursorLine(view)).toBe(2);
+  });
+
   it("複数の追記をまとめても、新しい最後の行について行く", async () => {
     const { handle, view } = mount({ lines: [text("一"), text("二")], followTail: true });
     handle.jumpTo(1);

@@ -1,6 +1,13 @@
 import { ChangeSet } from "@codemirror/state";
 import type { LineInfo } from "./line";
-import { contentLines, contentText, TAIL_ORDER, type BufferContent, type BufferOp } from "./tail";
+import {
+  BUFFER_LINE_SEPARATOR,
+  contentLines,
+  contentText,
+  TAIL_ORDER,
+  type BufferContent,
+  type BufferOp,
+} from "./tail";
 export function menuAt(
   lines: LineInfo[],
   number: number,
@@ -53,8 +60,8 @@ export function numberMenuOperation(base: BufferContent, op: BufferOp): BufferOp
     offset += original[index].text.length + 1;
   }
   if (corrections.length === 0) return { ...op, content };
-  const changes = ChangeSet.of(op.specs, contentText(base).length).compose(
-    ChangeSet.of(corrections, contentText(op.content).length),
+  const changes = ChangeSet.of(op.specs, contentText(base).length, BUFFER_LINE_SEPARATOR).compose(
+    ChangeSet.of(corrections, contentText(op.content).length, BUFFER_LINE_SEPARATOR),
   );
   const specs: BufferOp["specs"] = [];
   changes.iterChanges((from, to, _nextFrom, _nextTo, insert) =>
