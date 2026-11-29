@@ -34,7 +34,7 @@ const test = base.extend<{ noticeProject: { name: string; marker: string } }>({
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-test("別の画面で待っている会話のお知らせを受け、開くと未読が減る", async ({
+test("別の画面で待っている会話のお知らせを受け、お知らせを押して開くと未読が減る", async ({
   page,
   context,
   noticeProject,
@@ -106,15 +106,14 @@ test("別の画面で待っている会話のお知らせを受け、開くと�
   await expect(page).toHaveTitle("(" + (before + 1) + ") sukuna");
   await capture(page, "別の画面に判断待ちのお知らせが出た状態");
 
-  await page.keyboard.press("Space");
-  await page.keyboard.press("n");
-  await page
-    .getByRole("region", { name: "会話を始める・切り替える" })
-    .getByText(title, { exact: true })
-    .click();
-  await page.keyboard.press("Enter");
+  await page.getByRole("status", { name: "お知らせ", exact: true }).getByRole("button").click();
   await expect(page).toHaveURL(conversationUrl.href);
   await expect(page.getByRole("region", { name: title, exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: title, exact: true })
+      .getByRole("textbox", { name: "バッファ" }),
+  ).toBeFocused();
   await expect(page).toHaveTitle(before === 0 ? "sukuna" : "(" + before + ") sukuna");
   await capture(page, "判断待ちの会話を開いた状態");
 });

@@ -111,7 +111,11 @@ export function App({
       <Layout
         controller={controller}
         disconnected={!connected}
-        notices={notices ? <Notices notices={notices} /> : undefined}
+        notices={
+          notices ? (
+            <Notices notices={notices} open={(url) => void navigation.navigate(url)} />
+          ) : undefined
+        }
         renderRight={renderRight}
         tree={
           <ShellBoundary>

@@ -500,7 +500,7 @@ type ClientMessage =
 type AppNotice = {
   level: "info" | "error";
   message: string;
-  conversation_id?: string;
+  conversation_id?: string; // 画面はこの会話をお知らせの開き先にする (DESIGN.md「アプリシェル」)
   issue_id?: string;
   notification?: { tag: string; url: string }; // 通知と同じ中身のお知らせのとき (features/inbox.md)
 };

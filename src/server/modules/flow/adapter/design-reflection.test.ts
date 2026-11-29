@@ -3,6 +3,7 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { designFixture, git } from "../design-test-support";
 import { designResponseSchema } from "../../../../shared/api/design";
+import { conversations } from "../../../../shared/db/schema";
 
 describe("直接反映で確かめた版の内容を保つ", () => {
   const f = designFixture();
@@ -327,6 +328,16 @@ describe("直接反映で確かめた版の内容を保つ", () => {
           type: "design_reflect_failed",
           payload: { message: expect.stringContaining("design.md") },
         });
+        await expect
+          .poll(() => f.changes)
+          .toContainEqual(
+            expect.objectContaining({
+              kind: "notice",
+              level: "error",
+              issue_id: "issue",
+              conversation_id: "design",
+            }),
+          );
       } else {
         expect(f.state()).toBe("ready");
         expect(git(target, "show", "main:design.md")).toBe(
@@ -335,4 +346,37 @@ describe("直接反映で確かめた版の内容を保つ", () => {
       }
     },
   );
+
+  it("設計の会話が複数ある issue の反映に失敗すると、いちばん新しい設計の会話をお知らせに付ける", async () => {
+    f.db
+      .insert(conversations)
+      .values({
+        id: "archived-design",
+        projectId: "project",
+        issueId: "issue",
+        sessionId: "archived-design-session",
+        kind: "design",
+        cwd: f.repository,
+        closedAt: 1,
+      })
+      .run();
+    const base = "header\nold\nfooter\n";
+    commit(f.repository, "design.md", base, "separate changes");
+    const tree = (await f.worktree())._unsafeUnwrap();
+    const head = commit(tree.path, "design.md", base.replace("old", "approved"), "approved");
+    expect((await f.submit()).isOk()).toBe(true);
+    commit(f.repository, "design.md", base.replace("old", "upstream"), "update default branch");
+
+    expect(
+      (await f.request("/api/issues/issue/design/approve", "POST", { headCommit: head })).status,
+    ).toBe(202);
+    await f.runner.design.drain();
+
+    expect(f.events().at(-1)?.type).toBe("design_reflect_failed");
+    await expect
+      .poll(() => f.changes)
+      .toContainEqual(
+        expect.objectContaining({ kind: "notice", level: "error", conversation_id: "design" }),
+      );
+  });
 });

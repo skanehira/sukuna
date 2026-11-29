@@ -2,7 +2,7 @@ import type { InboxResponse } from "../../shared/inbox/schema";
 import type { ServerMessage } from "../../shared/ws";
 
 export function createBrowserNotifications(deps: {
-  notify(message: string, level: "info" | "error"): void;
+  notify(message: string, level: "info" | "error", url?: string): void;
   title(value: string): void;
 }) {
   return {
@@ -13,13 +13,14 @@ export function createBrowserNotifications(deps: {
       deps.title(count === 0 ? "sukuna" : "(" + count + ") sukuna");
     },
     receive(message: ServerMessage) {
-      if (
-        message.topic === "app" &&
-        message.type === "notice" &&
-        (message.payload.notification ||
-          (message.payload.issue_id && message.payload.level === "error"))
-      )
-        deps.notify(message.payload.message, message.payload.level);
+      if (message.topic !== "app" || message.type !== "notice") return;
+      const { notification, issue_id, conversation_id, level, message: text } = message.payload;
+      if (!notification && !(issue_id && level === "error")) return;
+      const url =
+        notification?.url ??
+        (conversation_id ? `/conversations/${encodeURIComponent(conversation_id)}` : undefined);
+      if (url === undefined) deps.notify(text, level);
+      else deps.notify(text, level, url);
     },
   };
 }
