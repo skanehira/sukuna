@@ -52,12 +52,19 @@ export type PromptSpec = {
   openImage?(image: PastedImage): void;
   clearImages?(): void | Promise<void>;
   submit(text: string): void | boolean | Promise<void | boolean>;
-  close(text: string): void;
+  close(this: void, text: string): void;
   interrupt?(text: string): void | boolean | Promise<void | boolean>;
+  interruptVerb?: string;
+  escHint?: string;
+  prev?(this: void, text: string): void | Promise<void>;
+  prevHint?: string;
+  next?(this: void, text: string): void | Promise<void>;
   paste?(images: File[]): void;
 };
-export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose">): string {
-  return spec.discardOnClose ? "閉じる (書きかけは捨てる)" : "閉じる (書きかけは残る)";
+export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose" | "escHint">): string {
+  return (
+    spec.escHint ?? (spec.discardOnClose ? "閉じる (書きかけは捨てる)" : "閉じる (書きかけは残る)")
+  );
 }
 export type WindowHandle = {
   focus(): void;
@@ -150,9 +157,10 @@ export class BufferController {
   private pending = new Set<string>();
   private status = new Map<string, string>();
   private hints = new Map<string, Hint[]>();
-  private promptUpdate: ((text: string) => void) | null = null;
+  private promptUpdate: ((text: string, cursorToEnd?: boolean) => void) | null = null;
   private promptFocus: ((insert: boolean) => void) | null = null;
   private promptImagesFocus: (() => void) | null = null;
+  private promptLabel: (() => void) | null = null;
   private commandRevision = 0;
   private commandRetry: { input: string; run: () => Promise<void> } | null = null;
   private searchSubmit: ((query: string) => void | Promise<void>) | null = null;
@@ -241,6 +249,44 @@ export class BufferController {
         where: "共通",
         fromPrompt: name.startsWith("win.") || name === "cmdline",
         run,
+      });
+    const promptActions: [string, string, string, (() => unknown) | undefined][] = [
+      ["prompt.submit", "送る", "入力欄 (Normal)", () => this.submitPrompt(this.promptDraft)],
+      [
+        "prompt.interrupt",
+        "すぐ送る",
+        "入力欄 (Insert、Normal)",
+        () => this.submitPrompt(this.promptDraft, true),
+      ],
+      [
+        "prompt.prev",
+        "前の項目を入力欄に出す",
+        "入力欄 (Insert、Normal。カーソルが先頭の行にあるとき)",
+        () => this.movePrompt("prev"),
+      ],
+      [
+        "prompt.next",
+        "次の項目を入力欄に出す",
+        "入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
+        () => this.movePrompt("next"),
+      ],
+      [
+        "prompt.complete",
+        "候補を入れる",
+        "入力欄 (開いた機能が候補の出し方を渡したとき)",
+        undefined,
+      ],
+    ];
+    for (const [name, label, where, run] of promptActions)
+      this.actions.register({
+        name,
+        label,
+        group: "会話",
+        where,
+        run: async () => {
+          if (!this.state.prompt || !run) this.notify("入力欄で使うキーです");
+          else await run();
+        },
       });
     const imageActions: [string, string, () => void][] = [
       ["prompt.image.prev", "左の画像を選ぶ", () => this.selectPromptImage(-1)],
@@ -675,11 +721,8 @@ export class BufferController {
       return promptImageHints;
     if (this.state.prompt && this.state.active === "prompt")
       return this.state.mode === "INSERT" || this.state.mode === "REPLACE"
-        ? [["Esc", `Normal へ (${this.state.prompt.verb}のは Normal から)`]]
-        : [
-            ["Enter", this.state.prompt.verb],
-            ["Esc", promptCloseHint(this.state.prompt)],
-          ];
+        ? []
+        : [["win.up", "主のウィンドウへ移る (入力欄は開いたまま)"]];
     if (this.state.mode.startsWith("VISUAL"))
       return [
         ["stock.question", "選んだ箇所に質問"],
@@ -842,7 +885,7 @@ export class BufferController {
     this.keymapWrite = write.catch(() => {});
     return write;
   }
-  registerPromptUpdate(update: (text: string) => void): () => void {
+  registerPromptUpdate(update: (text: string, cursorToEnd?: boolean) => void): () => void {
     this.promptUpdate = update;
     return () => {
       if (this.promptUpdate === update) this.promptUpdate = null;
@@ -852,9 +895,23 @@ export class BufferController {
     this.promptDraft = text;
     this.promptUpdate?.(text);
   }
+  showPromptItem(patch: Partial<PromptSpec>, text: string): void {
+    if (!this.state.prompt) return;
+    if (this.state.promptImage !== null) this.focus("prompt");
+    this.update({ prompt: { ...this.state.prompt, ...patch } });
+    this.promptDraft = text;
+    this.promptUpdate?.(text, true);
+  }
+  registerPromptLabel(changed: () => void): () => void {
+    this.promptLabel = changed;
+    return () => {
+      if (this.promptLabel === changed) this.promptLabel = null;
+    };
+  }
   patchPrompt(patch: Partial<PromptSpec>): void {
     const prompt = this.state.prompt;
     if (!prompt) return;
+    if (patch.label !== undefined && patch.label !== prompt.label) this.promptLabel?.();
     const selected = this.state.promptImage;
     const images = patch.pastedImages;
     if (selected === null || !images || images.some(({ id }) => id === selected)) {
@@ -917,6 +974,13 @@ export class BufferController {
     } catch (error) {
       this.notify(error instanceof Error ? error.message : "送れませんでした", "error");
       return false;
+    }
+  }
+  async movePrompt(direction: "prev" | "next", text = this.promptDraft): Promise<void> {
+    try {
+      await this.state.prompt?.[direction]?.(text);
+    } catch (error) {
+      this.notify(error instanceof Error ? error.message : "移れませんでした", "error");
     }
   }
   openRight(view: RightView): void {
