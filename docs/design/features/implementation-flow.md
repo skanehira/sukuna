@@ -287,7 +287,8 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 - 消さないときは、`worktree_kept` (`{ "worktreeId": "...", "path": "...", "uncommittedFiles": <数>, "unpushedCommits": <数> }`) を足し、ランナーの `issue` の知らせを出す (UC-010 E2)。画面のサーバーはそれを受けて `inbox` に `changed` を出す (`features/runtime.md`「配信」)
 - 残したことは、プロジェクトの画面の完了か取り下げの issue の行 (`features/inbox.md`) と、issue の画面の末尾 (`features/issue.md`) に「worktree を残しました: <パス>」と出す
 - 残したことは通知にしない。開発者の対応が要る変化ではなく、issue の画面とプロジェクトの画面で分かるためである
-- 残した worktree は、開発者が worktree の一覧から消す (`features/worktree-terminal.md`)。設計の worktree の端末確認を保留した記録 (`awaitingTerminal: true`) は、接続が戻ったときに再評価する
+- 残した worktree は、開発者が消す。消すのは、worktree の一覧の `dd` (`features/worktree-terminal.md`) か、プロジェクトの画面の完了と取り下げの issue の行の `dd` (`features/inbox.md`「閉じた issue の行の dd」) である
+- 設計の worktree の端末確認を保留した記録 (`awaitingTerminal: true`) は、接続が戻ったときに再評価する
 - 片付けに失敗したとき (git の失敗) も、残したときと同じに記録する。issue の完了は取り消さない
 
 ### 親の issue を閉じる
@@ -323,17 +324,17 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 始める条件、実効の優先度、始める順 | ドメイン | `src/runner/modules/flow/domain/impl-queue.ts` |
-| worktree の名前・ブランチ・`port_slot` の決め方 | ドメイン | `src/runner/modules/flow/domain/impl-worktree.ts` |
-| 親を閉じるか戻すかの判定 | ドメイン | `src/runner/modules/flow/domain/parent-closing.ts` |
-| 最初の指示の文、読み替えの表、merge の手順の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` |
-| 実装を始める → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` |
-| PR の用意・CI の失敗・段階の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` |
-| 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` |
-| worktree の作成と削除 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` |
-| PR の状態の確認 (`gh pr view`) | インフラ (GitHub の Port) | `src/runner/modules/flow/adapter/gh-cli.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 始める条件、実効の優先度、始める順 | ドメイン | `src/runner/modules/flow/domain/impl-queue.ts` | 足す |
+| worktree の名前・ブランチ・`port_slot` の決め方 | ドメイン | `src/runner/modules/flow/domain/impl-worktree.ts` | 足す |
+| 親を閉じるか戻すかの判定 | ドメイン | `src/runner/modules/flow/domain/parent-closing.ts` | 足す |
+| 最初の指示の文、読み替えの表、merge の手順の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` | 足す |
+| 実装を始める → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
+| PR の用意・CI の失敗・段階の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
+| 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
+| worktree の作成と削除 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
+| PR の状態の確認 (`gh pr view`) | インフラ (GitHub の Port) | `src/runner/modules/flow/adapter/gh-cli.ts` | 足す |
 
 - 評価の本体は `features/issue-flow.md` の `evaluate-project.ts` で、実装を始める判断だけを `impl-queue.ts` に置く
 - 消してよいかの判定は `features/worktree-terminal.md` が `src/shared` に置く関数を使う。git と `gh` で判定の材料を集めるのは、ランナーの git と GitHub の Port である

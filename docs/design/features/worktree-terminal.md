@@ -230,7 +230,10 @@ worktree の一覧の行で Enter を押すと、いま主のウィンドウに�
 
 ### DELETE `/api/worktrees/:id`
 
+呼ぶのは、worktree の一覧の `dd` と、プロジェクトの画面の完了と取り下げの issue の行の `dd` (`features/inbox.md`「閉じた issue の行の dd」) である。
+
 - 応答: 200 `{ "removedBranch": false, "movedConversationIds": ["01J..."] }`
+- 消し終えたら、`inbox` に `changed` を出し、`project_ids` に worktree のプロジェクトを入れる。プロジェクトの画面の完了と取り下げの行の状況が、残した worktree を出さなくなるためである (`features/runtime.md`「配信」)
 - `removedBranch` は常に `false` とする (「消す」)
 - 409 `conflict`: 「消す」の表の 1〜6 に当てはまる。`message` に表の文を入れ、`error.details` に `{ "reason": "uncommitted" | "unpushed" | "flow" | "running" | "locked" | "main", "count": 3, "sample": ["src/a.ts"] }` を入れる
 - 404 `not_found`: 記録が無いか、削除とその後の片付けが全て終わっている
@@ -295,25 +298,26 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 名前の規則と既定の名前 | ドメイン | `src/server/modules/workspace/domain/worktree-rules.ts` |
-| 消してよいかの判定 (「消す」の表の 1〜6、未 push の数え方と merge 済みの PR の例外) | 共有 (純粋な関数) | `src/shared/workspace/worktree-safety.ts` |
-| 一覧 → worktrees, conversations, issues | ユースケース | `src/server/modules/workspace/usecase/list-worktrees.ts` |
-| 作る → worktrees | ユースケース | `src/server/modules/workspace/usecase/create-worktree.ts` |
-| 消す → worktrees, conversations, issues, issue_events | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` |
-| git の実行 (`worktree list / add / remove / prune`、`status`、`rev-list`、`fetch`、現在の HEAD と参照のロック) と、merge 済みの PR の先頭を取る `gh pr view` | インフラ (git と GitHub の Port) | `src/server/modules/workspace/adapter/git-cli.ts` |
-| 画面のサーバーの worktree 削除の途中経過と、Git の管理ディレクトリの識別情報 | インフラ | `src/server/modules/workspace/adapter/worktree-removal-storage.ts` |
-| ターミナルを開く、作業ディレクトリと送り先を決める、数の上限 | ユースケース | `src/server/modules/workspace/usecase/open-terminal.ts` |
-| ターミナルの持ち方 (擬似端末と端末の状態) | インフラ (擬似端末の Port) | `src/server/modules/workspace/adapter/pty-session.ts` |
-| `/ws/terminals/:id` の upgrade とフレームの処理 | API ハンドラ | `src/server/modules/workspace/adapter/terminal-ws.ts` |
-| API ハンドラ (worktree の 3 本とターミナルの作成・照会) | API ハンドラ | `src/server/modules/workspace/adapter/worktree-routes.ts` |
-| 会話の作業場所の切り替え (確かめてランナーに渡す) と、その API ハンドラ | ユースケース、API ハンドラ | `src/server/modules/conversation/usecase/switch-workspace.ts`、`src/server/modules/conversation/adapter/http.ts` |
-| 開いている実行を閉じ、作業ディレクトリを書く → conversations | ユースケース (ランナー) | `src/runner/modules/conversation/usecase/switch-workspace.ts` |
-| 入出力とフレームの Zod のスキーマ | 共有 | `src/shared/api/worktree.ts`、`src/shared/api/terminal.ts` |
-| 右のウィンドウ「worktree」と作業場所の切り替え。タブで選んだ worktree | UI | `src/front/components/worktree-window.tsx` |
-| ターミナルの画面 (xterm.js、モードの切り替え、つなぎ直し) | UI | `src/front/pages/terminal/terminal-page.tsx` |
-| 端末の内容を Normal モードの行に直す | UI | `src/front/pages/terminal/terminal-lines.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 名前の規則と既定の名前 | ドメイン | `src/server/modules/workspace/domain/worktree-rules.ts` | 足す |
+| 消してよいかの判定 (「消す」の表の 1〜6、未 push の数え方と merge 済みの PR の例外) | 共有 (純粋な関数) | `src/shared/workspace/worktree-safety.ts` | 足す |
+| 一覧 → worktrees, conversations, issues | ユースケース | `src/server/modules/workspace/usecase/list-worktrees.ts` | 足す |
+| 作る → worktrees | ユースケース | `src/server/modules/workspace/usecase/create-worktree.ts` | 足す |
+| 消す → worktrees, conversations, issues, issue_events。消し終えたあとの `inbox` の `changed` | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` | 足す |
+| git の実行 (`worktree list / add / remove / prune`、`status`、`rev-list`、`fetch`、現在の HEAD と参照のロック) と、merge 済みの PR の先頭を取る `gh pr view` | インフラ (git と GitHub の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
+| 消し終えたことを `inbox` に知らせる口 (`src/server/ws-hub.ts` の `inbox`) を、組み立てで渡す | 組み立て | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/main.ts`、`src/server/dev.ts` | 足す |
+| 画面のサーバーの worktree 削除の途中経過と、Git の管理ディレクトリの識別情報 | インフラ | `src/server/modules/workspace/adapter/worktree-removal-storage.ts` | 足す |
+| ターミナルを開く、作業ディレクトリと送り先を決める、数の上限 | ユースケース | `src/server/modules/workspace/usecase/open-terminal.ts` | 足す |
+| ターミナルの持ち方 (擬似端末と端末の状態) | インフラ (擬似端末の Port) | `src/server/modules/workspace/adapter/pty-session.ts` | 足す |
+| `/ws/terminals/:id` の upgrade とフレームの処理 | API ハンドラ | `src/server/modules/workspace/adapter/terminal-ws.ts` | 足す |
+| API ハンドラ (worktree の 3 本とターミナルの作成・照会) | API ハンドラ | `src/server/modules/workspace/adapter/worktree-routes.ts` | 足す |
+| 会話の作業場所の切り替え (確かめてランナーに渡す) と、その API ハンドラ | ユースケース、API ハンドラ | `src/server/modules/conversation/usecase/switch-workspace.ts`、`src/server/modules/conversation/adapter/http.ts` | 足す |
+| 開いている実行を閉じ、作業ディレクトリを書く → conversations | ユースケース (ランナー) | `src/runner/modules/conversation/usecase/switch-workspace.ts` | 足す |
+| 入出力とフレームの Zod のスキーマ | 共有 | `src/shared/api/worktree.ts`、`src/shared/api/terminal.ts` | 足す |
+| 右のウィンドウ「worktree」と作業場所の切り替え。タブで選んだ worktree | UI | `src/front/components/worktree-window.tsx` | 足す |
+| ターミナルの画面 (xterm.js、モードの切り替え、つなぎ直し) | UI | `src/front/pages/terminal/terminal-page.tsx` | 足す |
+| 端末の内容を Normal モードの行に直す | UI | `src/front/pages/terminal/terminal-lines.ts` | 足す |
 
 - 共有排他の口は `src/shared/workspace/worktree-activity.ts` の `WorktreeActivity` とする。実物は `src/shared/workspace/sqlite-worktree-activity.ts` の `createWorktreeActivity` が作り、両プロセスが状態のディレクトリのパス (`features/operations.md`「データの置き場所」) を渡す。排他には状態のディレクトリの `worktree-leases/<id>.db` を使い、接続を閉じるかプロセスが終わると解除される
 - 会話の作成は `SqliteConversationStore.create`、実行は `withWorkspace` で排他を保つ。状態更新の排他はトランザクションのコミットまで保つ。作業場所を切り替える実装は、共有排他の `run` 内で `acquire` に移動元と移動先の worktree の id を渡し、最新の状態確認と条件付き更新まで保つ
@@ -350,7 +354,7 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 | （US-024）ターミナルの入力中に `Ctrl+[` を押すと、`Esc` としてターミナルの中のプログラムへ送られる | 単体 |
 
 - 結合: 画面のサーバーを、本物の SQLite と、一時ディレクトリに作った本物の git のリポジトリ (リモート役の bare リポジトリ付き) で動かす。worktree の一覧・作成・削除は API から確かめる。消せない場合は、未コミットのファイルを置いたもの、未 push のコミットを持つもの、自動フローの issue が開いているものの 3 つで、応答の `error.details` 全体を比べる
-- 結合 (削除): アプリが作ったブランチも、既存のブランチも、worktree の削除後に残ることを確かめる。別のブランチや detached HEAD に切り替えていた場合は、現在の HEAD の安全性で判定する。保存してあるブランチの未 push、ロック、ほかの worktree での利用は削除を妨げない
+- 結合 (削除): アプリが作ったブランチも、既存のブランチも、worktree の削除後に残ることを確かめる。配信の `inbox` は購読を偽物にして、消せたときだけ `changed` が `project_ids` 付きで出ることを確かめる。別のブランチや detached HEAD に切り替えていた場合は、現在の HEAD の安全性で判定する。保存してあるブランチの未 push、ロック、ほかの worktree での利用は削除を妨げない
 - 結合 (ターミナル): 本物の `node-pty` でシェルを開き、`/ws/terminals/:id` に `pwd` を送り、出力のフレームに worktree のパスが出ることを確かめる。画面を閉じる行は、WebSocket を切ったあとにコマンドの出力を待ち、つなぎ直した `snapshot` にその出力があることを確かめる。待つのは出力の条件で、固定の時間は待たない
 - 単体: 入力のモードのキーの扱い (Ctrl+] でモードが変わり、プログラムへは送らない。Ctrl+[ は `\x1b` を送る) を、xterm.js を偽物に替えて確かめる。端末の内容を行に直す処理 (折り返しの連結、行末の空白) と、Normal モードで選んだ行からストックに入る引用の文を確かめる
 - E2E: プロジェクトの画面で worktree を作り、一覧のその行で Enter を押して切り替え、Space g でターミナルを開いて `pwd` を実行し、ターミナルに出力が出るまでを確かめる。作業ディレクトリが正しいことは、ターミナルの結合テストで確かめる

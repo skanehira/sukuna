@@ -82,7 +82,7 @@ const ISSUES = [
   { id: 46, project: "shop-api", title: "商品検索を速くする", state: "下書き", wait: false, why: "", ago: "2日前" },
   { id: 7, project: "booking-web", title: "予約の変更画面を作る", state: "設計待ち", wait: false, why: "設計 4分", ago: "30秒前" },
   { id: 8, project: "booking-web", title: "カレンダーの祝日表示", state: "実装中", wait: true, why: "merge 前の確認", ago: "25分前" },
-  { id: 9, project: "booking-web", title: "通知メールの文面", state: "完了", wait: false, why: "", ago: "1日前" },
+  { id: 9, project: "booking-web", title: "通知メールの文面", state: "完了", wait: false, why: "worktree を残しました: /Users/me/src/booking-web/.claude/worktrees/issue-9", ago: "1日前" },
 ];
 const STATES = ["停止中", "設計レビュー", "実装中", "設計待ち", "精査待ち", "実装待ち", "下書き", "完了", "取り下げ"];
 
@@ -342,7 +342,7 @@ function linesOf(v, ctx) {
       const p = PROJECTS.find((x) => x.id === v.project) || PROJECTS[0];
       const groups = STATES.flatMap((st) => {
         const xs = ISSUES.filter((i) => i.project === p.id && i.state === st);
-        return xs.length ? [{ k: "head", t: `${st}  ${xs.length}` }, ...xs.map((i) => issueRow(i))] : [];
+        return xs.length ? [{ k: "head", t: `${st}  ${xs.length}` }, ...xs.map((i) => issueRow((ctx.keptGone || []).includes(i.id) ? { ...i, why: "" } : i))] : [];
       });
       const convs = p.convs.map((c, n) => { const x = LIST.find((y) => y.title === `会話: ${c}` && y.project === p.id); return { k: "irow", cols: [`会話: ${c}`, x?.why || "—", x?.ago || "—"], sect: x?.sect, unread: false, go: { s: "conv", project: p.id, conv: n } }; }).filter((r) => !(ctx.hidden || []).includes(goKey(r.go)));
       return [
@@ -847,6 +847,7 @@ function PC() {
   const [offline, setOffline] = useKept("pc.offline", false);
   const [closed, setClosed] = useKept("pc.closed", CLOSED0);
   const [gone, setGone] = useKept("pc.gone", []);
+  const [keptGone, setKeptGone] = useKept("pc.keptGone", []);
   /* 一覧・ツリー・プロジェクトの画面の会話の行で dd を押して開いた締めくくりの対象。会話で Space z を押したときは null */
   const [closeFrom, setCloseFrom] = useKept("pc.closeFrom", null);
   const hidden = [...closed, ...gone];
@@ -914,7 +915,7 @@ function PC() {
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
       ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
-    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, threads });
+    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads });
   mainLines = mainLines.flatMap((l) => l.resultKey ?
     [{ ...l, t: `  ${resultOpen(l) ? "▾ 結果を隠す" : "▸ 結果を表示"} (${l.count})` }, ...(resultOpen(l) ? l.details : [])] : [l]);
   if (chat && !working && fresh !== goKey(v) && seen.has(goKey(v))) mainLines = mainLines.map((l) => (l.id === "unread" ? { k: "gone", t: "", id: l.id } : l));
@@ -1021,6 +1022,7 @@ function PC() {
     else if (a === "closeconv") { setClosed((c) => [...c.filter((x) => x !== goKey(v)), goKey(v)]); setRight(null); setRstack([]); open({ s: "home" }); toast(`会話: ${convName(v)} を閉じました。Space b の一覧から開き直せます`, "ok"); }
     else if (a === "backconv") closeRight();
     else if (name === "rmconv") { setGone((g) => [...g, arg]); toast("会話とそのスレッドを削除しました"); }
+    else if (name === "rmkept") { setKeptGone((g) => [...g, Number(arg)]); toast(`worktree ${a.split("/").pop()} を消しました`, "ok"); }
     else if (a === "reload") setHist([{ s: "home" }]);
     else toast("プロトタイプでは動きを省略しています");
   };
@@ -1145,12 +1147,16 @@ function PC() {
       drop: () => {
         const q = where === "main" ? mainLines[lineNo("main")]?.queued : null, s = where === "right" && right === "stock" ? stock.find((x) => x.id === cur()?.stock) : where === "main" ? stockAt(lineNo("main")) : null;
         if (where === "right" && right === "worktree" && cur()?.wt) return act("rmworktree");
-        /* 一覧・ツリー・プロジェクトの画面の行の dd: 会話は開かずに締めくくりの確認を、issue は取り下げの確認を出す */
+        /* 一覧・ツリー・プロジェクトの画面の行の dd: 会話は開かずに締めくくりの確認を、閉じていない issue は取り下げの確認を出す */
         const rowLine = where === "tree" ? treeLines[lineNo("tree")] : where === "main" && ["home", "project"].includes(v.s) ? mainLines[lineNo("main")] : null;
         if (rowLine) {
           const g = rowLine.go, name = where === "tree" ? rowLine.t.trim() : rowLine.cols?.[0] || "";
           if (g?.s === "conv") { setCloseFrom({ go: g, title: convName(g), from: where }); if (right && right !== "close") setRstack((x) => [...x, right]); setRight("close"); setFocus("right"); }
-          else if (g?.s === "issue" && ["完了", "取り下げ"].includes(ISSUES.find((i) => goKey(issueGo(i)) === goKey(g))?.state)) { if (where === "main" && v.s === "home") toast(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`); }
+          else if (g?.s === "issue" && ["完了", "取り下げ"].includes(ISSUES.find((i) => goKey(issueGo(i)) === goKey(g))?.state)) {
+            if (where === "main" && v.s === "home") toast(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`);
+            /* プロジェクトの画面の完了と取り下げの行の dd: 残した worktree を消す確認を出す (inbox.md「閉じた issue の行の dd」) */
+            else if (where === "main" && v.s === "project") { const kept = rowLine.cols?.[1]?.startsWith("worktree を残しました: ") && !keptGone.includes(g.issue) ? rowLine.cols[1].slice("worktree を残しました: ".length) : null; if (kept) setConfirm({ a: `rmkept:${g.issue}:${kept}`, t: `#${g.issue} に残した worktree ${kept} を消しますか?` }); else toast(`#${g.issue} に残した worktree はありません`); }
+          }
           else if (g?.s === "issue") setConfirm({ a: "close", t: `${name} を取り下げて閉じますか?` });
           return;
         }

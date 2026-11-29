@@ -248,15 +248,42 @@ issue の行のセクション:
 - 完了と取り下げ以外のセクションは、優先度の高い順、同じなら番号の小さい順に並べる。完了と取り下げは、閉じた時刻 (`issues.closed_at`) の新しい順に並べる
 - 完了と取り下げは、それぞれ新しい順に 10 件を出し、残りは `ほか <件数> 件を表示する` の 1 行に畳む。その行で `Enter` を押すと、残りを読み込んで展開する。展開したかどうかはブラウザのタブごとに覚える
 - 会話のセクションは、閉じていない会話を最後の更新が新しい順に並べる。状況は、一覧に載っていれば一覧と同じ文、載っていなければ `—` にする
-- issue の行で `Enter` を押すと issue を、下書きの行は `/issues/<識別子>/edit` で作成・編集の画面を開く。issue の行の `cc` も同じ URL で編集の画面を開く。`dd` は取り下げの確認を出す。どれも中身は `features/issue.md` が持つ
+- issue の行で `Enter` を押すと issue を、下書きの行は `/issues/<識別子>/edit` で作成・編集の画面を開く。issue の行の `cc` も同じ URL で編集の画面を開く。完了と取り下げ以外のセクションの issue の行の `dd` は、取り下げの確認を出す。どれも中身は `features/issue.md` が持つ
+- 完了と取り下げのセクションの issue の行の `dd` は、その issue に残した worktree を消す。決まりは下の「閉じた issue の行の dd」に従う
 - メニューの行「会話を始める」は、issue と会話の有無にかかわらず、画面の最後の行に 1 行だけ出す。説明の桁には「プロジェクトのディレクトリで始める」と出す
 - 「会話を始める」の行で `Enter` (番号 `Enter` を含む) を押すと、そのプロジェクトのディレクトリで空の会話を始め、主のウィンドウにその会話を開く。開いた会話の画面とお知らせは、`Space n` の「<プロジェクト> で会話を始める」と同じにする (`features/conversation.md`「開発者の操作と画面に起きること」)。右のウィンドウは、主のウィンドウで会話へ移ったときの決まりに従う (`features/buffer-ui.md`「ウィンドウの構成と移動」)。`Space n` の右のウィンドウから始めたときと違い、この行から始めても右のウィンドウを閉じない
 - worktree を作って会話を始める行は、この画面に置かない。worktree を作って始めるときは、`Space n` の右のウィンドウを使う (`features/conversation.md`)
-- 完了と取り下げのセクションの行、`ほか <件数> 件を表示する` の行、メニューの行「会話を始める」の `dd` は何もしない。完了と取り下げの行で何も出さないのは、セクションの見出しで閉じていることが分かるためである。一覧では閉じた issue の行が判断待ちなどに混ざるので、お知らせで理由を出す (「一覧の操作」)
+- `ほか <件数> 件を表示する` の行と、メニューの行「会話を始める」の `dd` は何もしない
 - 会話のセクションの行で `dd` を押すと、一覧の会話の行と同じく、会話を開かずに右のウィンドウ「会話を締めくくる」を開く (「一覧の操作」)。閉じると、プロジェクトの画面は開いたままで、その会話の行が外れる
 - ステータス行のヒントの `dd` の説明を「締めくくる・取り下げる」にする。カーソルが会話・issue・案内の行にあるときは、「会話を始める」の行があるので、ヒントに「番号 Enter 操作を実行」も出る。カーソルがメニューの行にあるときは「Enter 実行する」だけを出す (`features/buffer-ui.md`「メニューの行」)
 - issue も会話も無いときは「issue はまだありません。Space o で作ります。」と出し、その下に「会話を始める」の行を出す
 - 画面は配信の `inbox` を購読し、`changed` の `project_ids` にこのプロジェクトがあれば、`GET /api/projects/:id/overview` で読み直す。読み直したあとのカーソルは、一覧と同じ決まりで、同じ行の識別子を持つ行へ移し、その行が消えたときは同じ行番号の行へ置く (「開いたままの更新とカーソルの追従」)
+
+#### 閉じた issue の行の dd
+
+完了と取り下げのセクションの issue の行で `dd` を押すと、その行の状況に出ている残した worktree を、確認のあとで消す。未コミットの変更か未 push のコミットが残っていれば消さない (BR-051)。
+
+決定: 消す処理は、worktree の一覧の `dd` と同じ `DELETE /api/worktrees/:id` で行う。
+理由: 消してよいかの判定 (`features/worktree-terminal.md`「消す」の表の 1〜6)、ブランチを残すこと、強制しないことを、画面ごとに持たずに済む。
+採らなかった案: 閉じた issue の worktree を消す API を issue の側に足す (判定と削除の途中経過の扱いが 2 つになる)。
+
+| 操作 | 画面に起きること |
+| --- | --- |
+| 残した worktree のある行で `dd` | y / n の確認「#<番号> に残した worktree <パス> を消しますか?」を出す。パスは状況の `worktree を残しました: <パス>` と同じ worktree のものである |
+| 確認で y | その worktree を消す。消せたら、お知らせ「worktree <名前> を消しました」を出し、`GET /api/projects/:id/overview` で読み直す。行は同じセクションに残る |
+| 確認で y、消せない (409 か 404) | 応答の `message` をエラーのお知らせに出し、画面を読み直す。409 の文は worktree の一覧の `dd` が出す文と同じである。何も消さないので、行の状況はサーバーが返すいまの状態のままになる |
+| 確認で y 以外 (Esc、`n` を含む) | 消さずに、お知らせ「やめました」を出す (`features/buffer-ui.md`「y / n の確認」) |
+| 残した worktree の無い行で `dd` | 確認を出さずに、お知らせ「#<番号> に残した worktree はありません」を出す |
+
+- `<名前>` は worktree のパスの最後のディレクトリの名前である (DESIGN.md「データスキーマ」の `worktrees`)
+- 消せない理由は、未コミットの変更、未 push のコミット、会話の AI が動いている、git でロックされている、の 4 つが主である。確認のあとで issue が開き直されると、自動フローが使っているという理由も返る。ほかのタブが同じ worktree を消している最中と、検査のあとで HEAD かブランチが変わったときも 409 になる。どれも `message` をそのまま出す
+- 消せないときにも読み直すのは、409 と 404 の多くが、画面の表示より後に状態が変わったことで起きるためである。404 は、記録が無いか、ほかのタブが消し終えたときに返る
+- 消せたあとの状況は、残した worktree がほかに無ければ `—` になる。設計の worktree と実装の worktree を両方残した issue では、まだ消していないほうのパスが状況に出る。次の `dd` はその worktree を消す
+- 消す worktree は、`dd` を押した時点の行が指す worktree に決める。確認のあいだに画面を読み直しても、別の worktree には替えない
+- issue と、その会話・記録・ブランチは消さない。worktree を作業ディレクトリにしていた会話は、プロジェクトのディレクトリへ移る (`features/worktree-terminal.md`「消す」)
+- 消せたら、worktree の一覧の `dd` と同じく、このタブの「選んだ worktree」(`features/worktree-terminal.md`「作業場所の切り替え」) がその worktree なら解除する。解除しないと、プロジェクトの画面の Space g が消えたディレクトリでターミナルを開こうとする
+- 消せたとき、同じプロジェクトの右のウィンドウ「worktree」が開いていれば、その一覧も取り直す
+- ステータス行のヒントの `dd` の説明は、この行でも「締めくくる・取り下げる」のままにする。閉じた issue の行のためにヒントを替える行の種類は足さない
 
 ### サーバーにつながらないとき
 
@@ -469,13 +496,14 @@ Web Push を使う構成でデータベースを復元するときは、現在�
 {
   "project": { "id": "01JC…", "name": "shop-api", "flowPaused": false },
   "issueSections": [
-    { "state": "<issues.state の値>", "total": 23, "rows": [ { "key": "issue:01JD…", "id": "01JD…", "number": 9, "title": "通知メールの文面", "status": "—", "lastActivityAt": 1764050000000, "unread": false, "activity": null } ] }
+    { "state": "<issues.state の値>", "total": 23, "rows": [ { "key": "issue:01JD…", "id": "01JD…", "number": 9, "title": "通知メールの文面", "status": "worktree を残しました: /Users/me/src/shop-api/.claude/worktrees/issue-9", "lastActivityAt": 1764050000000, "unread": false, "activity": null, "keptWorktree": { "id": "01JG…", "path": "/Users/me/src/shop-api/.claude/worktrees/issue-9" } } ] }
   ],
   "conversations": [ { "key": "conversation:01JE…", "id": "01JE…", "title": "予約 API の壁打ち", "status": "質問 2 件: 期限切れの戻し方 ほか", "lastActivityAt": 1764139700000, "unread": true, "activity": null } ]
 }
 ```
 
 - `status` と `activity` の決め方は「GET /api/inbox」の行と同じにする
+- `keptWorktree` は issue の行だけが持つ。完了と取り下げの行では、状況の `worktree を残しました: <パス>` に出す worktree の `worktrees.id` と `path` を入れる。残した worktree が無い行と、ほかの状態の行では `null` にする (「プロジェクトの画面」の残した worktree の定義)
 - `total` はその状態の issue の件数で、`rows` の件数より多ければ、画面は残りを畳んだ行を出す
 - 失敗: プロジェクトが無いか解除済みなら 404 `not_found`
 
@@ -510,19 +538,19 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | 行のセクションと理由の判定 (会話・issue・スレッド) | ドメイン | `src/server/modules/inbox/domain/section.ts` | 足す |
 | 状況の文と通知の本文 | ドメイン | `src/server/modules/inbox/domain/status-text.ts` | 足す |
 | 並びの決まり、経過の書き方 | 共有 | `src/shared/inbox/order.ts`, `src/shared/inbox/elapsed.ts` | 足す |
-| 行と応答の Zod のスキーマ | 共有 | `src/shared/inbox/schema.ts` | 足す |
+| 行と応答の Zod のスキーマ (プロジェクトの画面の issue の行だけが持つ `keptWorktree` を含む) | 共有 | `src/shared/inbox/schema.ts` | 足す |
 | 一覧の組み立て → conversations, conversation_events, questions, issues, issue_events, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-inbox.ts` | 足す |
 | 変化を受けた行の計算し直し (通知の判定に渡す) | ユースケース | `src/server/modules/inbox/usecase/refresh-row.ts` | 足す |
 | ツリーの組み立て → projects, conversations, issues | ユースケース | `src/server/modules/inbox/usecase/build-tree.ts` | 足す |
-| プロジェクトの画面の組み立て → issues, issue_events, issue_dependencies, conversations, worktrees, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-overview.ts` | 足す |
+| プロジェクトの画面の組み立て (完了と取り下げの行の残した worktree の `keptWorktree` を含む) → issues, issue_events, issue_dependencies, conversations, worktrees, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-overview.ts` | 足す |
 | 通知を出すかの判定、取り下げ (会話を閉じたとき・会話の削除・プロジェクトの解除から呼ぶ口を含む) → notifications (見ている対象は `features/runtime.md` の `ws-hub.ts` から読む) | ユースケース | `src/server/modules/inbox/usecase/notify.ts` | 足す |
 | Web Push の送信の Port → push_subscriptions | ドメイン | `src/server/modules/inbox/domain/push-port.ts` | 足す |
 | Web Push の送信 (`web-push` の実物) → push_subscriptions | アダプター | `src/server/modules/inbox/adapter/web-push.ts` | 作る |
 | 一覧・ツリー・プロジェクトの画面の読み取り (Repository) | アダプター | `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
 | API ハンドラ | API ハンドラ | `src/server/modules/inbox/adapter/routes.ts` | 足す |
 | 一覧の画面。会話の行と issue の行の `dd` (締めくくりの確認を開く、取り下げの確認を出す、閉じた issue の行のお知らせ) | UI | `src/front/pages/inbox.tsx` | 足す |
-| プロジェクトの画面。会話のセクションの行の `dd` (締めくくりの確認を開く)、末尾のメニューの行「会話を始める」 | UI | `src/front/pages/project.tsx` | 足す |
-| プロジェクトの画面に、会話を始める API (`features/conversation.md` の `POST /api/conversations`) を呼ぶ口を渡す | UI | `src/front/main.tsx` | 足す |
+| プロジェクトの画面。会話のセクションの行の `dd` (締めくくりの確認を開く)、完了と取り下げの行の `dd` (残した worktree を消す確認、消したあとの読み直し、選んだ worktree の解除、右のウィンドウ「worktree」の取り直し、残した worktree の無い行のお知らせ)、末尾のメニューの行「会話を始める」 | UI | `src/front/pages/project.tsx` | 足す |
+| プロジェクトの画面に、会話を始める API (`features/conversation.md` の `POST /api/conversations`) と、worktree を消す API (`features/worktree-terminal.md` の `DELETE /api/worktrees/:id`。`src/front/lib/worktree-api.ts` の削除) を呼ぶ口と、タブの選んだ worktree (`src/front/lib/worktree-location.ts` の `WorktreeSelection`) を渡す | UI | `src/front/main.tsx` | 足す |
 | 左のツリー。`会話: <題名>` の行と issue の行の `dd` | UI | `src/front/components/tree.tsx` | 足す |
 | 一覧の取得、`changed` を受けた読み直し (1 秒のまとめ)、カーソルの追従。閉じる・取り下げるが成功した直後の読み直し | UI | `src/front/lib/inbox-store.ts` | 足す |
 | 通知の有効化・購読・画面の中のお知らせ・タブの題名 | UI | `src/front/lib/notifications.ts` | 足す |
@@ -532,9 +560,9 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 
 1. 空・最小データ: プロジェクトが 1 つも無いときは、一覧に「プロジェクトがありません。:set からプロジェクトを登録します。」を出す。セクションに行が無いときは「<セクション名>はありません」を出す (UC-001 D)。題名が空の会話は `会話: (題名なし)` と出す
 2. 上限・境界値: 状況の文は 1 行で、列の幅を超える分を `…` で切る。通知の本文は 120 字で切る。経過は 59 秒まで `<秒>秒前`、60 秒ちょうどから `1分前`、60 分ちょうどから `1時間前`、24 時間ちょうどから `1日前` にする。プロジェクトの画面の完了と取り下げは、10 件目まで出し 11 件目から畳む。一覧の行数に上限は設けない
-3. エラー時に利用者へ見えるもの: 一覧の取得に失敗したら、主のウィンドウにエラーと「再読み込み」を出す (DESIGN.md「アプリシェル」)。プロジェクトの画面の「会話を始める」が失敗したら、画面を移らずに、エラーのお知らせを出す。お知らせの文は `Space n` から始めて失敗したときと同じにする。購読の登録に失敗したら、お知らせに `message` を出し、設定の画面は「止まっています」のまま残す。push の送信先が 404 か 410 を返したら、その購読を消す。それ以外の送信の失敗はログに残し、自動ではやり直さない。一覧とタブの題名で知らせが残るためである
-4. 並行操作・二重実行: 変化が続いたときは、画面の読み直しを 1 秒に 1 回にまとめる。「会話を始める」の行の `Enter` は、会話が開くか失敗するまで受け付けない (`features/buffer-ui.md`「メニューの行」)。購読の登録を 2 回送っても、同じ `endpoint` は 1 件にまとめる (200 を返す)。通知を出す判定は行ごとに 1 つずつ順に行い、同じ対象に 2 回出さない
-5. 再表示時の整合: 一覧・ツリー・プロジェクトの画面は、開くたびと配信がつながり直すたびに API で読み直す。配信だけで画面の状態を作らない (DESIGN.md「配信」)。別の画面から一覧へ戻ったときも読み直し、カーソルは前に置いていた行の識別子へ戻す。プロジェクトの画面の「会話を始める」の行も識別子を持ち、カーソルをこの行に置いたまま読み直しても、カーソルはこの行に残る
+3. エラー時に利用者へ見えるもの: 一覧の取得に失敗したら、主のウィンドウにエラーと「再読み込み」を出す (DESIGN.md「アプリシェル」)。プロジェクトの画面の「会話を始める」が失敗したら、画面を移らずに、エラーのお知らせを出す。お知らせの文は `Space n` から始めて失敗したときと同じにする。完了と取り下げの行の `dd` で worktree を消せなかったら、応答の `message` をエラーのお知らせに出す (「閉じた issue の行の dd」)。購読の登録に失敗したら、お知らせに `message` を出し、設定の画面は「止まっています」のまま残す。push の送信先が 404 か 410 を返したら、その購読を消す。それ以外の送信の失敗はログに残し、自動ではやり直さない。一覧とタブの題名で知らせが残るためである
+4. 並行操作・二重実行: 変化が続いたときは、画面の読み直しを 1 秒に 1 回にまとめる。「会話を始める」の行の `Enter` は、会話が開くか失敗するまで受け付けない (`features/buffer-ui.md`「メニューの行」)。残した worktree を 2 つのタブから続けて消すと、後の要求は、先の削除の最中なら 409 (削除中)、終わった後なら 404 になる。どちらも、そのタブはエラーのお知らせを出して画面を読み直す。確認のあとで会話の AI が動き始めたか issue が開き直されたときは、消すときの検査が断る (`features/worktree-terminal.md`「消す」)。購読の登録を 2 回送っても、同じ `endpoint` は 1 件にまとめる (200 を返す)。通知を出す判定は行ごとに 1 つずつ順に行い、同じ対象に 2 回出さない
+5. 再表示時の整合: 一覧・ツリー・プロジェクトの画面は、開くたびと配信がつながり直すたびに API で読み直す。配信だけで画面の状態を作らない (DESIGN.md「配信」)。別の画面から一覧へ戻ったときも読み直し、カーソルは前に置いていた行の識別子へ戻す。プロジェクトの画面の「会話を始める」の行も識別子を持ち、カーソルをこの行に置いたまま読み直しても、カーソルはこの行に残る。worktree を消したあとは、画面のサーバーが `inbox` に `changed` を出すので、同じプロジェクトの画面を開いたほかのタブも読み直し、行の状況が替わる (`features/runtime.md`「配信」)
 6. 表示の寿命: 未読の印は、既読の位置が AI の最後の出力に追いつくと消える。スレッドの回答の件数は、そのスレッドを読むと減る。画面の中のお知らせは 4 秒で消える。OS の通知は、対象を見たときか、行が判断待ちと指示待ちから外れたときに消える。オフラインの表示は、つながったときに消える
 7. 送る前のデータ: 該当なし (一覧と通知には、開発者が書いて送る内容が無い)。プロジェクトの画面の畳みを展開したかは、ブラウザのタブごとに `sessionStorage` に持つ (P3)
 8. 状態の移り変わり: 行のセクションは「一覧のセクション分け」の 2 つの表だけで決まる。開発者が止めた issue の AI は指示待ちに移り、指示を送ると作業中に戻る。再起動で止まった会話は判断待ちに移り、再開か指示で作業中に戻る。設計レビューの issue に発言を送ると、設計待ちになり作業中へ移る (`features/design-review.md`)。一時停止を解くと、`flow_waiting` の issue は AI が始まって `working` に移る
@@ -566,13 +594,19 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | （US-034）開いて見ている会話が判断待ちに変わっても、その会話の通知は届かない | 結合 |
 | （US-002）サーバーにつながらないときに一覧を見ると、最後に取得した一覧と、つながらないことが表示され、つながると自動で更新される | 単体 |
 | （US-024）一覧の上で、Vim と同じ移動・検索・選択のキーを使い、行を選んで会話を開くまでをキーボードだけで行える | E2E |
+| （US-065）プロジェクトの画面で、worktree を残した完了の issue の行から worktree を消すと、worktree が消え、その行の状況が「—」になる | E2E |
+| （US-065）プロジェクトの画面で、未コミットの変更が残る worktree を、完了か取り下げの issue の行から消そうとすると、消せない理由が表示され、行の状況は変わらない | 単体 |
 
 - 判断待ちの判定の 3 行は、セクションの判定の関数を表の全行で回す単体テストで確かめる
 - 通知の 5 行の結合テストは、Web Push の Port を偽物に差し替え、本物の SQLite で行の変化を起こす。番の終わりの待ちは、`recap_seq` と `recap_failed_at` を書いて済ませる
 - 「通知を選ぶと開く」は、Service Worker の処理を、偽物の `clients` で単体テストにする。ヘッドレスのブラウザでは OS の通知を選べないためである
 - 「一覧を開いたまま行が移る」は、配信の `changed` を受けて `GET /api/inbox` を読み直し、行が新しいセクションへ移るまでを結合テストで確かめる。画面を通す流れは `features/issue-flow.md` の E2E が、一覧を開いたままなぞる
-- 一覧・ツリー・プロジェクトの画面の行の `dd` は、受け入れ基準を `features/conversation-lifecycle.md` (会話の行) と `features/issue.md` (issue の行) が持つ。本書の画面の単体テストでは、閉じた issue の行のお知らせと、`dd` で何もしない行 (ツリーの見出しと `一覧`・`設定`・`ヘルプ`、プロジェクトの画面の完了と取り下げの行とメニューの行「会話を始める」) を確かめる
+- 一覧・ツリー・プロジェクトの画面の行の `dd` は、受け入れ基準を `features/conversation-lifecycle.md` (会話の行) と `features/issue.md` (issue の行) が持つ。プロジェクトの画面の完了と取り下げの行は除く (下の箇条)。本書の画面の単体テストでは、一覧の閉じた issue の行のお知らせと、`dd` で何もしない行 (ツリーの見出しと `一覧`・`設定`・`ヘルプ`、プロジェクトの画面の `ほか <件数> 件を表示する` の行とメニューの行「会話を始める」) を確かめる
+- プロジェクトの画面の完了と取り下げの行の `dd` は、本書が受け入れ基準を持つ。画面の単体テストは worktree を消す API を偽物にし、「閉じた issue の行の dd」の表を 1 行ずつ確かめる
+- 「worktree を残した完了の行から消す」の E2E は、本物の git のリポジトリに、変更の無い worktree と、それを指す `worktree_kept` を持つ完了の issue を前提データとして用意して流す
 - プロジェクトの画面の「会話を始める」は、画面の単体テストで確かめる。行が末尾にあること、`Enter` でプロジェクトのディレクトリの会話を始める API を呼び、その会話を開いてお知らせを出すこと、失敗したら画面を移らずにエラーのお知らせを出すことを見る。カーソルをこの行に置いたまま行が増える読み直しをしても、カーソルがこの行に残ることも見る。会話がプロジェクトのディレクトリで始まること (US-018) は、`features/conversation.md` の結合テストが持つ
 - 「判断待ちの行を選ぶと開く」と「作業中の行を選ぶと末尾から開く」は、画面の単体テストで、開く画面とカーソルの行を確かめる。キーで開く流れは E2E の 1 本が通る
 
 E2E 対象動線: （US-024）一覧の上で、Vim と同じ移動・検索・選択のキーを使い、行を選んで会話を開くまでをキーボードだけで行える
+
+E2E 対象動線: （US-065）プロジェクトの画面で、worktree を残した完了の issue の行から worktree を消すと、worktree が消え、その行の状況が「—」になる
