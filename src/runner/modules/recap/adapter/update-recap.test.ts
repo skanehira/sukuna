@@ -1,7 +1,8 @@
-import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 import {
   createTempHome,
@@ -22,6 +23,8 @@ import { ScriptedAgent } from "../../conversation/adapter/scripted-agent";
 import type { Clock } from "../../conversation/domain/clock";
 import type { RunnerNotice } from "../../../../shared/ipc";
 import { testEnvironment } from "../../../../test/directories";
+import type { LogEntry } from "../../../../shared/log";
+import { issueInstructions } from "../../issue/domain/issue-instructions";
 
 const chapter = (title: string) => ({
   chapter: { kind: "new", title },
@@ -78,12 +81,13 @@ async function fixture(responses: unknown[], clock?: Clock) {
     return typeof next === "function" ? (next as (signal: AbortSignal) => unknown)(signal) : next;
   });
   const notices: RunnerNotice[] = [];
+  const logs: LogEntry[] = [];
   const start = async () => {
     const result = await startRunnerApp({
       database,
       agent,
       environment,
-      log: () => {},
+      log: (record) => logs.push(record),
       summarizer: { summarize },
       clock,
     });
@@ -108,6 +112,7 @@ async function fixture(responses: unknown[], clock?: Clock) {
         },
       },
       () => {},
+      database.directories.data,
     ),
   });
   const request = (id: string, suffix: string, method = "GET", body?: unknown) =>
@@ -132,7 +137,9 @@ async function fixture(responses: unknown[], clock?: Clock) {
     notices,
     summarize,
     request,
-    file: (id: string) => join(root, "docs/decisions", `${id}.md`),
+    home,
+    logs,
+    file: (id: string) => join(home, "decisions", `${id}.md`),
     start: async (message?: string, cwd = root) =>
       (
         await runner.runtime.start({ projectId: "p", cwd, kind: "chat", title: "会話", message })
@@ -315,7 +322,7 @@ it("変わった決定の根拠とリンクを保存し、開発者が直した�
   }
 });
 
-it("worktree で開いた会話はプロジェクトの決定ファイルと目次を recap_read で読める", async () => {
+it("会話の AI には recap_read の案内だけを渡し、worktree の会話にも追加のディレクトリを渡さず、recap_read はデータのディレクトリのファイルを返す", async () => {
   const f = await fixture([
     { ...chapter("運用方針"), decisions: [{ kind: "decision", text: "毎日保存する", line: 1 }] },
     { ...chapter("運用方針"), chapter: { kind: "continue" } },
@@ -325,8 +332,13 @@ it("worktree で開いた会話はプロジェクトの決定ファイルと目�
     const id = await f.start("運用方針を決める", f.worktree);
     await vi.waitFor(async () => expect((await f.toc(id)).chapters).toHaveLength(1));
     const open = f.agent.opened[0];
-    expect(open.appendSystemPrompt).toContain(f.file(id));
-    expect(open.additionalDirectories).toEqual([f.root]);
+    expect({
+      appendSystemPrompt: open.appendSystemPrompt,
+      additionalDirectories: open.additionalDirectories,
+    }).toEqual({
+      appendSystemPrompt: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。`,
+      additionalDirectories: undefined,
+    });
     await f.send(id, "前に決めたことを教えて");
     await vi.waitFor(() => {
       const result = f.database.sqlite
@@ -334,14 +346,168 @@ it("worktree で開いた会話はプロジェクトの決定ファイルと目�
           "SELECT json_extract(payload, '$.content') AS content, json_extract(payload, '$.is_error') AS failed FROM conversation_events WHERE conversation_id = ? AND type = 'tool_result'",
         )
         .get(id) as { content: string; failed: number } | undefined;
-      expect(result?.failed).toBe(0);
-      expect(result?.content).toContain("1. 運用方針 (seq 1〜)");
-      expect(result?.content).toContain(readFileSync(f.file(id), "utf8").trimEnd());
+      expect(result).toEqual({
+        content: [
+          "# 目次",
+          "1. 運用方針 (seq 1〜)",
+          "",
+          "# 決まったことの一覧",
+          readFileSync(f.file(id), "utf8"),
+        ].join("\n"),
+        failed: 0,
+      });
     });
     await vi.waitFor(async () => expect((await f.toc(id)).state.reflectedSeq).toBeGreaterThan(3));
     const main = await f.start("通常の会話");
     await vi.waitFor(async () => expect((await f.toc(main)).chapters).toHaveLength(1));
     expect(f.agent.opened.at(-1)?.additionalDirectories).toBeUndefined();
+  } finally {
+    await f.close();
+  }
+});
+
+it("US-075: 番の更新で決まったことを記録すると、データのディレクトリに書き、Git のリポジトリのプロジェクトを汚さない", async () => {
+  const f = await fixture([
+    {
+      ...chapter("保存先"),
+      decisions: [{ kind: "decision", text: "データのディレクトリに置く", line: 1 }],
+    },
+  ]);
+  try {
+    const git = (...args: string[]) => spawnSync("git", args, { cwd: f.root, encoding: "utf8" });
+    expect(git("init", "-b", "main").status).toBe(0);
+    const id = await f.start("保存先を決める");
+    await vi.waitFor(async () =>
+      expect((await f.decisions(id)).items).toEqual([
+        {
+          id: "D1",
+          kind: "decision",
+          text: "データのディレクトリに置く",
+          reason: null,
+          seq: 1,
+          changedTo: null,
+        },
+      ]),
+    );
+    expect((await f.decisions(id)).path).toBe(f.file(id));
+    expect(readFileSync(f.file(id), "utf8").split("\n").slice(1)).toEqual([
+      "# 決まったこと: 会話",
+      "",
+      "- 種別: 決定台帳",
+      `- 会話: ${id}`,
+      "",
+      '- [決定] D1: "データのディレクトリに置く" <!-- seq=1 -->',
+      "",
+    ]);
+    expect(git("status", "--porcelain")).toMatchObject({ status: 0, stdout: "" });
+  } finally {
+    await f.close();
+  }
+});
+
+it("US-075: 以前の置き場所にだけファイルがある会話は、開かなくてもランナーの起動のあとに写り、以前のファイルは残る", async () => {
+  const f = await fixture([]);
+  try {
+    const legacy =
+      '<!-- sukuna-decisions:v2 -->\n# 決まったこと: 以前\n\n- [決定] D1: "以前の決定"\n';
+    const ledger = (project: string) => join(project, "docs/decisions");
+    const removed = join(f.home, "removed");
+    for (const directory of [ledger(f.root), ledger(removed)])
+      mkdirSync(directory, { recursive: true });
+    f.database.sqlite
+      .prepare(
+        "INSERT INTO projects (id,name,path,default_branch,removed_at) VALUES ('removed','removed',?,'main',1),('missing','missing',?,'main',NULL)",
+      )
+      .run(removed, join(f.home, "missing"));
+    const conversation = f.database.sqlite.prepare(
+      "INSERT INTO conversations (id,project_id,kind,cwd,title) VALUES (?,?,'chat',?,'以前')",
+    );
+    conversation.run("a-removed", "removed", removed);
+    conversation.run("b-missing", "missing", f.root);
+    conversation.run("z-copied", "p", f.root);
+    writeFileSync(join(ledger(removed), "a-removed.md"), legacy);
+    writeFileSync(join(ledger(f.root), "z-copied.md"), legacy);
+    writeFileSync(join(ledger(f.root), "stray.md"), legacy);
+    await f.restart();
+    await vi.waitFor(() => expect(readFileSync(f.file("z-copied"), "utf8")).toBe(legacy));
+    expect(readdirSync(join(f.home, "decisions"))).toEqual(["z-copied.md"]);
+    expect(readFileSync(join(ledger(f.root), "z-copied.md"), "utf8")).toBe(legacy);
+    expect(await f.decisions("z-copied")).toEqual({
+      path: f.file("z-copied"),
+      exists: true,
+      hash: createHash("sha256").update(legacy).digest("hex"),
+      items: [
+        {
+          id: "D1",
+          kind: "decision",
+          text: "以前の決定",
+          reason: null,
+          seq: null,
+          changedTo: null,
+        },
+      ],
+      legacy: false,
+      state: { reflectedSeq: 0, failedAt: null, updating: false },
+    });
+    expect(f.logs.filter(({ component }) => component === "runner.recap")).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("US-075: 起動時に以前の置き場所のファイルを写せない会話は、ランナーのログに警告を残す", async () => {
+  const f = await fixture([]);
+  const file = join(f.root, "docs/decisions/denied.md");
+  try {
+    mkdirSync(dirname(file), { recursive: true });
+    f.database.sqlite
+      .prepare(
+        "INSERT INTO conversations (id,project_id,kind,cwd,title) VALUES ('denied','p','chat',?,'以前')",
+      )
+      .run(f.root);
+    writeFileSync(file, "<!-- sukuna-decisions:v2 -->\n# 決まったこと: 以前\n");
+    chmodSync(file, 0);
+    await f.restart();
+    await vi.waitFor(() =>
+      expect(f.logs.filter(({ component }) => component === "runner.recap")).toEqual([
+        {
+          level: "warn",
+          component: "runner.recap",
+          conversation_id: "denied",
+          message: "以前の置き場所の決まったことのファイルを写せませんでした。",
+          error: {
+            code: "internal",
+            message: `決まったことのファイルを読めませんでした (${file})。パスとアクセス権を確認してください。`,
+          },
+        },
+      ]),
+    );
+  } finally {
+    chmodSync(file, 0o644);
+    await f.close();
+  }
+});
+
+it("要約を待つ間に会話が削除されると、番の更新は決まったことのファイルを作らずに終わる", async () => {
+  const pending = deferredSummary();
+  const f = await fixture([() => pending.promise]);
+  try {
+    const id = await f.start("削除される会話");
+    await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(1));
+    f.database.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+    pending.resolve({
+      ...chapter("削除後"),
+      decisions: [{ kind: "decision", text: "削除後の決定", line: 1 }],
+    });
+    await vi.waitFor(() =>
+      expect(f.notices).toContainEqual({
+        kind: "conversation_parts",
+        conversation_id: id,
+        parts: ["recap"],
+      }),
+    );
+    expect(readdirSync(f.home).includes("decisions")).toBe(false);
+    expect(f.logs.filter(({ component }) => component === "runner.recap")).toEqual([]);
   } finally {
     await f.close();
   }
@@ -774,7 +940,7 @@ it.each([
     try {
       const id = await f.start();
       const file = f.file(id);
-      mkdirSync(join(f.root, "docs/decisions"), { recursive: true });
+      mkdirSync(dirname(file), { recursive: true });
       const manualHead = head[0] === "<!-- sukuna-decisions:v2 -->" ? head.slice(1) : head;
       const example = [
         "<!-- 手書きの例 -->",

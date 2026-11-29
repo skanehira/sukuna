@@ -25,7 +25,7 @@ test.beforeAll(() => {
   if (!home) throw new Error("E2E のデータの置き場所がありません");
   const repository = mkdtempSync(join(home, "recap-navigation-"));
   projectPath = repository;
-  const ledger = join(repository, "docs", "decisions");
+  const ledger = join(home, "data", "sukuna", "decisions");
   mkdirSync(ledger, { recursive: true });
   writeFileSync(
     join(ledger, `${conversationId}.md`),

@@ -83,6 +83,7 @@ export const decisionsResponseSchema = z.strictObject({
   exists: z.boolean(),
   hash: z.string().nullable(),
   items: z.array(decisionItemSchema),
+  legacy: z.boolean(),
   state: recapStateSchema,
 });
 export type DecisionsResponse = z.infer<typeof decisionsResponseSchema>;

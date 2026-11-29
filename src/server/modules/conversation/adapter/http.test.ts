@@ -350,7 +350,7 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions()}\n\nこの会話で決まったことの一覧は ${join(f.home, "docs/decisions", `${id}.md`)} にある。前に決めたことを尋ねられたら、このファイルを読んで答える。目次はツール recap_read で読める。`,
+        instructions: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。`,
         tools: [
           "issue_get",
           "issue_list",
@@ -1107,7 +1107,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions()}\n\nこの会話で決まったことの一覧は ${join(f.home, "docs/decisions", `${id}.md`)} にある。前に決めたことを尋ねられたら、このファイルを読んで答える。目次はツール recap_read で読める。\n\n追加の指示`,
+    instructions: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。\n\n追加の指示`,
     tools: [
       "issue_get",
       "issue_list",

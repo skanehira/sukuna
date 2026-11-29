@@ -1,17 +1,22 @@
 import type { z } from "zod";
 import type { putDecisionsSchema } from "../../../../shared/recap/api";
 import { replaceDecisionItems } from "../../../../shared/recap/decision-file";
-import type { RecapDependencies } from "../domain/ports";
+import type { DecisionSnapshot } from "../../../../shared/recap/ports";
+import type { RecapContext, RecapDependencies } from "../domain/ports";
 import { getContext } from "./context";
+const response = (file: DecisionSnapshot, context: RecapContext) => ({
+  path: file.path,
+  exists: file.exists,
+  hash: file.hash,
+  items: file.items,
+  legacy: file.legacy,
+  state: context.recap.state,
+});
 export function getDecisions(id: string, deps: RecapDependencies) {
   return getContext(id, deps).andThen((context) =>
-    deps.files.read(context.projectPath, id).map((file) => ({
-      path: file.path,
-      exists: file.exists,
-      hash: file.hash,
-      items: file.items,
-      state: context.recap.state,
-    })),
+    deps.files
+      .read({ conversationId: id, projectPath: context.projectPath }, { copy: false })
+      .map((file) => response(file, context)),
   );
 }
 export function putDecisions(
@@ -22,21 +27,14 @@ export function putDecisions(
   return getContext(id, deps).andThen((context) =>
     deps.files
       .update(
-        context.projectPath,
-        id,
+        { conversationId: id, projectPath: context.projectPath },
         context.title,
         (content) => replaceDecisionItems(content, input.items),
         input.baseHash,
       )
       .map((file) => {
         deps.changed(id);
-        return {
-          path: file.path,
-          exists: file.exists,
-          hash: file.hash,
-          items: file.items,
-          state: context.recap.state,
-        };
+        return response(file, context);
       }),
   );
 }

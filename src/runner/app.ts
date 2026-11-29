@@ -45,6 +45,8 @@ import { createSummarizer } from "./modules/recap/adapter/summarizer";
 import { recapRead, registerRecapInstructions } from "./modules/recap/adapter/recap-tool";
 import type { SummarizerPort } from "./modules/recap/domain/summarizer-port";
 import { RecapUpdates } from "./modules/recap/usecase/update-recap";
+import { copyLegacyDecisionFiles } from "./modules/recap/usecase/copy-legacy-decision-files";
+import { setImmediate as nextTick } from "node:timers/promises";
 
 export async function startRunnerApp(options: {
   database: OpenedDatabase;
@@ -131,7 +133,10 @@ export async function startRunnerApp(options: {
       },
     });
     const recapRepository = createRunnerRecapRepository(database.db);
-    const files = createDecisionFileStore();
+    const files = createDecisionFileStore({
+      directory: env.directories.data,
+      exists: (id) => recapRepository.exists(id),
+    });
     const recap = new RecapUpdates({
       repository: recapRepository,
       files,
@@ -152,7 +157,7 @@ export async function startRunnerApp(options: {
         }),
     });
     runtime.runOptions.registerInstructions(issueInstructions);
-    registerRecapInstructions(runtime.runOptions, recapRepository);
+    registerRecapInstructions(runtime.runOptions);
     runtime.subscribe((signal) => {
       const conversation = runtime.store.get(signal.conversationId);
       if (signal.type === "parts")
@@ -308,6 +313,28 @@ export async function startRunnerApp(options: {
     });
     recap.recover();
     flow.recover();
+    const legacyCopy = new AbortController();
+    const copyingLegacy = copyLegacyDecisionFiles({
+      repository: recapRepository,
+      files,
+      failure: (id, error) =>
+        log({
+          level: "warn",
+          component: "runner.recap",
+          conversation_id: id,
+          message: "以前の置き場所の決まったことのファイルを写せませんでした。",
+          error,
+        }),
+      next: () => nextTick(),
+      signal: legacyCopy.signal,
+    }).catch((error: unknown) =>
+      log({
+        level: "warn",
+        component: "runner.recap",
+        message: "以前の置き場所の決まったことのファイルを写せませんでした。",
+        error,
+      }),
+    );
     return {
       runtime,
       changes,
@@ -316,6 +343,8 @@ export async function startRunnerApp(options: {
       shutdown: async () => {
         socket.stopAccepting();
         terminalCleanup.stop();
+        legacyCopy.abort();
+        await copyingLegacy;
         await flow.stop();
         await design.drain();
         await Promise.all([runtime.shutdown(), recap.stop()]);

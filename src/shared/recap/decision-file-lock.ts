@@ -10,7 +10,7 @@ export function createDecisionFileLock(
   options: { directory?: string; timeoutMs?: number } = {},
 ): DecisionFileLock {
   return {
-    run: <T>(projectPath: string, relativePath: string, operation: () => Result<T, RecapError>) => {
+    run: <T>(root: string, relativePath: string, operation: () => Result<T, RecapError>) => {
       let database: Database.Database | undefined;
       try {
         const directory =
@@ -18,7 +18,7 @@ export function createDecisionFileLock(
           join(tmpdir(), `sukuna-decision-locks-${process.getuid?.() ?? "user"}`);
         mkdirSync(directory, { recursive: true, mode: 0o700 });
         const key = createHash("sha256")
-          .update(join(realpathSync(projectPath), relativePath))
+          .update(join(realpathSync(root), relativePath))
           .digest("hex");
         database = new Database(join(directory, `${key}.sqlite`), {
           timeout: options.timeoutMs ?? 5000,
@@ -35,7 +35,7 @@ export function createDecisionFileLock(
         }
         return err({
           code: "internal",
-          message: `決まったことのファイルを保存できませんでした (${join(projectPath, relativePath)})。パスとアクセス権を確認してください。`,
+          message: `決まったことのファイルを保存できませんでした (${join(root, relativePath)})。パスとアクセス権を確認してください。`,
         });
       } finally {
         database?.close();
