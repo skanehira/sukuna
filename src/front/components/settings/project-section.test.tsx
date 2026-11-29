@@ -386,7 +386,7 @@ it("登録の入力欄の下の段に、Insert でも Normal でも「Tab パス
     fireEvent.keyDown(input, { key: "Escape" });
   });
   expect([insert, hint()]).toEqual([
-    "Esc Normal へ (登録するのは Normal から)　Tab パスを補う",
+    "Esc Normal へ　Ctrl+Enter 登録する　Tab パスを補う",
     "Enter 登録する　Esc 閉じる (書きかけは残る)　Tab パスを補う",
   ]);
 });

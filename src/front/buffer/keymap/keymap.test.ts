@@ -7,6 +7,7 @@ import { defaultKeymap } from "./defaults";
 import { helpLines } from "../help-lines";
 import { resolveHints } from "../hints";
 import { CommandRegistry, executeCommand } from "../commands";
+import { BufferController } from "../controller";
 
 const action: ActionDef = {
   name: "stock.question",
@@ -22,6 +23,9 @@ describe("キーの記法", () => {
     ["<C-w>h", "Ctrl+w h"],
     ["<CR>", "Enter"],
     ["<A-CR>", "Alt+Enter"],
+    ["<C-CR>", "Ctrl+Enter"],
+    ["<Up>", "↑"],
+    ["<Down>", "↓"],
     ["<Esc>", "Esc"],
   ])("%s を %s として表示する", (vim, label) => expect(displayKeys(vim)).toBe(label));
   it.each(["<broken>", "<C->", "<Space", ""])("読めない記法 %s を拒む", (keys) =>
@@ -275,5 +279,87 @@ describe("Vim の右辺とキーの正規化", () => {
     const existing: KeymapEntry = { ...canonical, keys: "<M-S-A-C-a>" };
     expect(findConflicts([existing], canonical, actions)).toEqual([existing]);
     expect(resolveKeymap([existing], [{ ...canonical, to: null }])).toEqual([]);
+  });
+});
+
+describe("入力欄の動作", () => {
+  function openFromMain() {
+    const controller = new BufferController();
+    const calls: [string, string][] = [];
+    const record = (name: string) => (text: string) => {
+      calls.push([name, text]);
+    };
+    controller.registerWindow("main", {
+      focus() {},
+      lines: () => [{ kind: "text", text: "会話の行" }],
+      position: () => ({ line: 0, column: 0, topLine: 0 }),
+      place() {},
+      view: "conversation",
+      name: "会話",
+      posKey: "c1",
+      url: "/conversations/c1",
+      scrollCursor() {},
+    });
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      initialText: "本文",
+      submit: record("submit"),
+      interrupt: record("interrupt"),
+      prev: record("prev"),
+      next: record("next"),
+      close() {},
+    });
+    controller.focus("main");
+    return { controller, calls };
+  }
+
+  it("ヘルプの会話の節に、入力欄の動作を今のキーと使える場所とともに並べる", () => {
+    const controller = new BufferController();
+    const lines = helpLines(controller.entries(), controller.actions, []);
+    const start = lines.findIndex((line) => line.kind === "heading" && line.text === "会話");
+    const end = lines.findIndex((line, index) => index > start && line.kind === "heading");
+    expect(lines.slice(start + 1, end).map((line) => line.text)).toEqual([
+      "i、a  入力欄を開く  共通",
+      "Enter  送る  入力欄 (Normal)",
+      "Ctrl+Enter、Alt+Enter  すぐ送る  入力欄 (Insert、Normal)",
+      "↑  前の項目を入力欄に出す  入力欄 (Insert、Normal。カーソルが先頭の行にあるとき)",
+      "↓  次の項目を入力欄に出す  入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
+      "Tab  候補を入れる  入力欄 (開いた機能が候補の出し方を渡したとき)",
+      "h  左の画像を選ぶ  入力欄の画像の段",
+      "l  右の画像を選ぶ  入力欄の画像の段",
+      "d  選んだ画像を外す  入力欄の画像の段",
+      "Enter  選んだ画像を元の大きさで開く  入力欄の画像の段",
+      "Esc  本文の Normal へ戻る  入力欄の画像の段",
+      "i  本文の Insert へ戻る  入力欄の画像の段",
+    ]);
+  });
+
+  it.each([
+    { name: "prompt.submit", called: "submit" },
+    { name: "prompt.interrupt", called: "interrupt" },
+    { name: "prompt.prev", called: "prev" },
+    { name: "prompt.next", called: "next" },
+  ])(
+    "入力欄を開いたまま主のウィンドウから $name を呼ぶと、入力欄の $called の処理を呼ぶ",
+    async ({ name, called }) => {
+      const { controller, calls } = openFromMain();
+      await controller.run(name);
+      expect(calls).toEqual([[called, "本文"]]);
+    },
+  );
+
+  it.each([
+    { name: "入力欄の外では動かない prompt.complete", action: "prompt.complete", open: true },
+    { name: "入力欄が閉じているときの prompt.submit", action: "prompt.submit", open: false },
+  ])("$name は、入力欄で使うキーだとお知らせに出す", async ({ action, open }) => {
+    const { controller, calls } = openFromMain();
+    if (!open) controller.closePrompt();
+    await controller.run(action);
+    expect({ calls, notice: controller.snapshot().notice }).toEqual({
+      calls: [],
+      notice: { message: "入力欄で使うキーです", kind: "info" },
+    });
   });
 });

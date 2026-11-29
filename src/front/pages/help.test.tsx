@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { KeymapConfig } from "../../shared/settings/keymap-schema";
@@ -62,8 +63,8 @@ function mountHelp(beforeSave?: () => Promise<void>) {
 
 function focusAction(name: string) {
   const editor = screen.getByRole("textbox", { name: "バッファ" });
-  const lines = [...editor.querySelectorAll(".cm-line")];
-  const line = lines.findIndex((node) => node.textContent?.includes(name));
+  const lines = EditorView.findFromDOM(editor)!.state.doc.toString().split("\n");
+  const line = lines.findIndex((text) => text.includes(name));
   expect(line).toBeGreaterThanOrEqual(0);
   return line + 1;
 }

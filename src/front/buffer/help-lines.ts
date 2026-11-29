@@ -32,6 +32,8 @@ const actionOrder = new Map(
     "prompt.open",
     "prompt.submit",
     "prompt.interrupt",
+    "prompt.prev",
+    "prompt.next",
     "prompt.complete",
     "prompt.image.prev",
     "prompt.image.next",
