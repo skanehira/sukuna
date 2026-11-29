@@ -228,6 +228,7 @@ const loadScreen: ScreenLoader = async (route) => {
           id={route.id}
           controller={controller}
           withdraw={inboxApi.withdraw}
+          startConversation={conversationApi.start}
           openClosing={conversations.openClosing}
           onProjectShown={issues.rememberProject}
         />

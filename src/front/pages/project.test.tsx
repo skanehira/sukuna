@@ -32,6 +32,9 @@ function fixture(data?: Partial<OverviewResponse>) {
   const notify = vi.fn();
   const controller = new BufferController({ navigate, notify });
   const withdraw = vi.fn(async () => ({ stoppedDependents: [43, 45] }));
+  const startConversation = vi.fn(async (_projectId: string, _worktree: boolean) => ({
+    conversation: { id: "c9" },
+  }));
   const result = render(
     <Layout
       controller={controller}
@@ -41,6 +44,7 @@ function fixture(data?: Partial<OverviewResponse>) {
           id="p"
           controller={controller}
           withdraw={withdraw}
+          startConversation={startConversation}
           openClosing={() => {
             throw Error("not used");
           }}
@@ -50,7 +54,13 @@ function fixture(data?: Partial<OverviewResponse>) {
   );
   const view = () =>
     EditorView.findFromDOM(result.container.querySelector<HTMLElement>(".cm-editor")!)!;
-  return { ...f, ...result, view, controller, navigate, notify, withdraw };
+  return { ...f, ...result, view, controller, navigate, notify, withdraw, startConversation };
+}
+function placeCursor(view: EditorView, text: string) {
+  act(() => {
+    const index = view.state.field(bufferField).lines.findIndex((line) => line.text.includes(text));
+    view.dispatch({ selection: { anchor: view.state.doc.line(index + 1).from } });
+  });
 }
 describe("プロジェクト", () => {
   it("issueを状態順に、会話を最後に表示し、列に題名・状況・経過を出す", async () => {
@@ -74,6 +84,7 @@ describe("プロジェクト", () => {
       "#9 項目 9  —  1分前",
       "会話  1",
       "会話: (題名なし)  —  1分前",
+      "1  会話を始める  プロジェクトのディレクトリで始める",
     ]);
   });
 
@@ -135,9 +146,17 @@ describe("プロジェクト", () => {
     ]);
   });
 
-  it("何も無いときは作成を案内し、404では一覧に戻れる", async () => {
-    const { store, api } = fixture();
+  it("何も無いときは作成を案内してその下に「会話を始める」を出し、404では一覧に戻れる", async () => {
+    const { store, api, view } = fixture();
     await screen.findByText("issue はまだありません。Space o で作ります。", { exact: true });
+    expect(
+      view()
+        .state.field(bufferField)
+        .lines.map((line) => line.text),
+    ).toEqual([
+      "issue はまだありません。Space o で作ります。",
+      "1  会話を始める  プロジェクトのディレクトリで始める",
+    ]);
     const { InboxApiError } = await import("../lib/inbox-store");
     api.overview.mockRejectedValue(
       new InboxApiError("not_found", "プロジェクトが見つかりません。読み直してください。"),
@@ -147,5 +166,53 @@ describe("プロジェクト", () => {
       "プロジェクトが見つかりません。読み直してください。",
     );
     expect(screen.getByRole("button", { name: "一覧へ戻る" })).toBeEnabled();
+  });
+
+  it("「会話を始める」の行の Enter で、プロジェクトのディレクトリの会話を始めて開き、お知らせを出す", async () => {
+    const { view, navigate, notify, startConversation } = fixture();
+    await screen.findByText("会話を始める", { exact: true });
+    placeCursor(view(), "会話を始める");
+    fireEvent.keyDown(view().contentDOM, { key: "Enter" });
+    await waitFor(() => expect(notify.mock.calls).toHaveLength(1));
+    expect({
+      start: startConversation.mock.calls,
+      navigate: navigate.mock.calls,
+      notify: notify.mock.calls,
+    }).toEqual({
+      start: [["p", false]],
+      navigate: [["/conversations/c9"]],
+      notify: [["shop-api で会話を始めました (プロジェクトのディレクトリ)", "info"]],
+    });
+  });
+
+  it("会話を始められなかったときは、画面を移らずにエラーのお知らせを出す", async () => {
+    const { view, navigate, notify, startConversation } = fixture();
+    startConversation.mockRejectedValue(new Error("プロジェクトのディレクトリが見つかりません"));
+    await screen.findByText("会話を始める", { exact: true });
+    placeCursor(view(), "会話を始める");
+    fireEvent.keyDown(view().contentDOM, { key: "Enter" });
+    await waitFor(() => expect(notify.mock.calls).toHaveLength(1));
+    expect({ navigate: navigate.mock.calls, notify: notify.mock.calls }).toEqual({
+      navigate: [],
+      notify: [["プロジェクトのディレクトリが見つかりません", "error"]],
+    });
+  });
+
+  it("カーソルを「会話を始める」の行に置いたまま、issue が増えた内容で読み直しても、カーソルはその行に残る", async () => {
+    const { view, api, store, controller } = fixture({
+      issueSections: [{ state: "triage", total: 1, rows: [issue("i", 42)] }],
+    });
+    await screen.findByText("会話を始める", { exact: true });
+    placeCursor(view(), "会話を始める");
+    api.overview.mockResolvedValue({
+      project: { id: "p", name: "shop-api", flowPaused: false },
+      issueSections: [{ state: "triage", total: 2, rows: [issue("i", 42), issue("j", 43)] }],
+      conversations: [],
+    });
+    await act(() => store.reload());
+    await screen.findByText("#43 項目 43", { exact: true });
+    expect(controller.currentLine()?.text).toBe(
+      "1  会話を始める  プロジェクトのディレクトリで始める",
+    );
   });
 });

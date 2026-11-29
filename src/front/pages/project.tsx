@@ -33,6 +33,10 @@ const columns: ColumnDef[] = [
   },
 ];
 type Withdraw = RowActions["withdraw"];
+type StartConversation = (
+  projectId: string,
+  worktree: boolean,
+) => Promise<{ conversation: { id: string } }>;
 function projectLines(data: OverviewResponse, now: number, store: InboxStore): LineInfo[] {
   const lines: LineInfo[] = [];
   for (const [state, label] of sections) {
@@ -81,15 +85,22 @@ function projectLines(data: OverviewResponse, now: number, store: InboxStore): L
       ),
     );
   }
-  return lines.length
-    ? lines
-    : [{ kind: "note", text: "issue はまだありません。Space o で作ります。" }];
+  if (!lines.length)
+    lines.push({ kind: "note", text: "issue はまだありません。Space o で作ります。" });
+  lines.push({
+    kind: "menu",
+    text: "会話を始める  プロジェクトのディレクトリで始める",
+    id: "start",
+    action: "project.conversation.start",
+  });
+  return lines;
 }
 export function ProjectPage({
   store,
   id,
   controller,
   withdraw,
+  startConversation,
   openClosing,
   onProjectShown,
 }: {
@@ -97,6 +108,7 @@ export function ProjectPage({
   id: string;
   controller: BufferController;
   withdraw: Withdraw;
+  startConversation: StartConversation;
   openClosing: RowActions["openClosing"];
   onProjectShown?: (id: string) => void;
 }) {
@@ -118,6 +130,24 @@ export function ProjectPage({
           run: () => store.expandClosed(id, closedState),
         }),
       ),
+      ...(data
+        ? [
+            controller.actions.register({
+              name: "project.conversation.start",
+              label: "会話を始める",
+              group: "会話",
+              where: "プロジェクト",
+              views: ["project"],
+              run: async () => {
+                const { conversation } = await startConversation(data.project.id, false);
+                await controller.navigate(`/conversations/${encodeURIComponent(conversation.id)}`);
+                controller.notify(
+                  `${data.project.name} で会話を始めました (プロジェクトのディレクトリ)`,
+                );
+              },
+            }),
+          ]
+        : []),
       controller.actions.register({
         name: "item.edit",
         label: "issue を編集する",
@@ -174,7 +204,7 @@ export function ProjectPage({
       removers.forEach((remove) => remove());
       controller.setHints("project", []);
     };
-  }, [data, store, id, controller, withdraw, openClosing, onProjectShown]);
+  }, [data, store, id, controller, withdraw, startConversation, openClosing, onProjectShown]);
   const missing = state.error?.code === "not_found";
   return (
     <Frame

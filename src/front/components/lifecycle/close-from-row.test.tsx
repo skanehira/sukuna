@@ -212,8 +212,9 @@ function mount(
     send: () => {},
     close: () => {},
   };
+  const conversationApi = createConversationApi(fetcher);
   const workspace = createConversationWorkspace(
-    createConversationApi(fetcher),
+    conversationApi,
     browser.controller,
     { clientId: "test", id: () => "msg", now: () => 120_000, schedule: timer },
     () => socket,
@@ -245,6 +246,7 @@ function mount(
             id={route.id}
             controller={browser.controller}
             withdraw={inboxApi.withdraw}
+            startConversation={conversationApi.start}
             openClosing={workspace.openClosing}
           />
         ),
@@ -494,7 +496,7 @@ it.each([
     "プロジェクトの画面",
     "/projects/p",
     projectTitle,
-    ["#7 済んだ件", "#8 やめた件", "ほか 1 件を表示する"],
+    ["#7 済んだ件", "#8 やめた件", "ほか 1 件を表示する", "会話を始める"],
     "会話: 予約 API の壁打ち",
   ],
 ])(
