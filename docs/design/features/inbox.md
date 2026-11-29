@@ -197,10 +197,14 @@ issue の行のセクション:
 | `j` / `k` / `/` / `n` など | Vim と同じに移動・検索する。セクションの見出しの行と説明の行にはカーソルを置けない (`features/buffer-ui.md`) |
 | 判断待ちか指示待ちの行で `Enter` | 会話の行は会話を、issue の行は issue を開く。未読があれば未読の先頭から表示する (`features/recap.md`) |
 | 作業中の行で `Enter` | その会話を `?tail=1` を付けて開く。開いた時点で AI が作業中 (`run_state` が `working`) なら、カーソルを最後の行に置く (`features/recap.md`)。issue の行は `/issues/<識別子>?tail=1` で会話の表示を同じ規則で開く |
+| 会話の行で `dd` | 会話を開かずに、右のウィンドウ「会話を締めくくる」をその会話で開く。中身と、閉じる・やめるの操作は `features/conversation-lifecycle.md`「締めくくりの確認」の「行から開く」に従う。閉じると、一覧は開いたままで、その会話の行が外れる |
+| issue の行で `dd` | y / n の確認「#<番号> <題名> を取り下げて閉じますか?」を出す。y で取り下げる (`features/issue.md`「取り下げ」)。取り下げると、その issue の行が外れる。ただし、担当の会話のスレッドが判断を待っていれば、閉じた issue の行として残る (「スレッドの扱い」) |
 
 - issue を開いたときに最初に出す表示 (会話・設計・差分) は、issue の状態で決まる。決まりは `features/issue.md` に従う
 - 判断待ちの行が 1 件も無いときは、判断待ちのセクションに「判断待ちはありません」の行を出し、ほかのセクションはそのまま出す。指示待ちと作業中も、行が無ければ「指示待ちはありません」「作業中はありません」を出す
 - セクションの見出しの行には、セクション名と行の件数を出す
+- 完了か取り下げの issue の行は、そのスレッドが判断を待つときだけ一覧に載る (「スレッドの扱い」)。この行で `dd` を押すと、取り下げの確認を出さずに、お知らせ「#<番号> は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます」を出す
+- ステータス行のヒントに「Enter 開く」と「dd 締めくくる・取り下げる」を出す。閉じても取り下げても、記録は残る。閉じた会話は会話とスレッドの一覧と検索から、取り下げた issue はプロジェクトの画面の取り下げのセクションから開ける
 - ステータス行の右に、判断待ち・指示待ち・作業中の件数を出す (UI_SKETCH.html の `pc-home`)
 
 ### 左のツリー
@@ -215,6 +219,9 @@ issue の行のセクション:
 - プロジェクトは登録した順に並べる
 - いま主のウィンドウで開いている会話・issue・プロジェクト・画面の行に、印の桁の `›` を付ける
 - 行で `Enter` を押すと、その画面を開く。プロジェクト名の見出しの行は、プロジェクトの画面を開く
+- `会話: <題名>` の行で `dd` を押すと、一覧の会話の行と同じく、会話を開かずに右のウィンドウ「会話を締めくくる」を開く。`#<番号> <題名>` の行で `dd` を押すと、一覧の issue の行と同じく取り下げの確認を出す (「一覧の操作」)。主のウィンドウの画面は変えない
+- `一覧`、プロジェクト名の見出し、`アプリ` の見出し、`設定`、`ヘルプ` の行の `dd` は何もしない
+- ステータス行のヒントは「Enter 開く」「dd 締めくくる・取り下げる」「Ctrl+w l 主のウィンドウへ」とする
 - 画面は配信の `inbox` を購読し、`changed` を受けたら `GET /api/projects` で読み直して行を書き換える。カーソルは同じ行について行く
 
 ### プロジェクトの画面
@@ -242,6 +249,9 @@ issue の行のセクション:
 - 完了と取り下げは、それぞれ新しい順に 10 件を出し、残りは `ほか <件数> 件を表示する` の 1 行に畳む。その行で `Enter` を押すと、残りを読み込んで展開する。展開したかどうかはブラウザのタブごとに覚える
 - 会話のセクションは、閉じていない会話を最後の更新が新しい順に並べる。状況は、一覧に載っていれば一覧と同じ文、載っていなければ `—` にする
 - issue の行で `Enter` を押すと issue を、下書きの行は `/issues/<識別子>/edit` で作成・編集の画面を開く。issue の行の `cc` も同じ URL で編集の画面を開く。`dd` は取り下げの確認を出す。どれも中身は `features/issue.md` が持つ
+- 完了と取り下げのセクションの行、`ほか <件数> 件を表示する` の行、メニューの行「会話を始める」の `dd` は何もしない。完了と取り下げの行で何も出さないのは、セクションの見出しで閉じていることが分かるためである。一覧では閉じた issue の行が判断待ちなどに混ざるので、お知らせで理由を出す (「一覧の操作」)
+- 会話のセクションの行で `dd` を押すと、一覧の会話の行と同じく、会話を開かずに右のウィンドウ「会話を締めくくる」を開く (「一覧の操作」)。閉じると、プロジェクトの画面は開いたままで、その会話の行が外れる
+- ステータス行のヒントの `dd` の説明を「締めくくる・取り下げる」にする
 - issue も会話も無いときは「issue はまだありません。Space o で作ります。」と出す
 - 画面は配信の `inbox` を購読し、`changed` の `project_ids` にこのプロジェクトがあれば、`GET /api/projects/:id/overview` で読み直す
 
@@ -492,26 +502,27 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 行のセクションと理由の判定 (会話・issue・スレッド) | ドメイン | `src/server/modules/inbox/domain/section.ts` |
-| 状況の文と通知の本文 | ドメイン | `src/server/modules/inbox/domain/status-text.ts` |
-| 並びの決まり、経過の書き方 | 共有 | `src/shared/inbox/order.ts`, `src/shared/inbox/elapsed.ts` |
-| 行と応答の Zod のスキーマ | 共有 | `src/shared/inbox/schema.ts` |
-| 一覧の組み立て → conversations, conversation_events, questions, issues, issue_events, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-inbox.ts` |
-| 変化を受けた行の計算し直し (通知の判定に渡す) | ユースケース | `src/server/modules/inbox/usecase/refresh-row.ts` |
-| ツリーの組み立て → projects, conversations, issues | ユースケース | `src/server/modules/inbox/usecase/build-tree.ts` |
-| プロジェクトの画面の組み立て → issues, issue_events, issue_dependencies, conversations, worktrees, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-overview.ts` |
-| 通知を出すかの判定、取り下げ (会話を閉じたとき・会話の削除・プロジェクトの解除から呼ぶ口を含む) → notifications (見ている対象は `features/runtime.md` の `ws-hub.ts` から読む) | ユースケース | `src/server/modules/inbox/usecase/notify.ts` |
-| Web Push の送信 (Port と `web-push` の実物) → push_subscriptions | アダプター | `src/server/modules/inbox/domain/push-port.ts`, `src/server/modules/inbox/adapter/web-push.ts` |
-| 一覧・ツリー・プロジェクトの画面の読み取り (Repository) | アダプター | `src/server/modules/inbox/adapter/inbox-repository.ts` |
-| API ハンドラ | API ハンドラ | `src/server/modules/inbox/adapter/routes.ts` |
-| 一覧の画面 | UI | `src/front/pages/inbox.tsx` |
-| プロジェクトの画面 | UI | `src/front/pages/project.tsx` |
-| 左のツリー | UI | `src/front/components/tree.tsx` |
-| 一覧の取得、`changed` を受けた読み直し (1 秒のまとめ)、カーソルの追従 | UI | `src/front/lib/inbox-store.ts` |
-| 通知の有効化・購読・画面の中のお知らせ・タブの題名 | UI | `src/front/lib/notifications.ts` |
-| Service Worker (表示・取り下げ・選んだときの遷移) | UI | `src/front/sw.ts` (`/sw.js` に出力する) |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 行のセクションと理由の判定 (会話・issue・スレッド) | ドメイン | `src/server/modules/inbox/domain/section.ts` | 足す |
+| 状況の文と通知の本文 | ドメイン | `src/server/modules/inbox/domain/status-text.ts` | 足す |
+| 並びの決まり、経過の書き方 | 共有 | `src/shared/inbox/order.ts`, `src/shared/inbox/elapsed.ts` | 足す |
+| 行と応答の Zod のスキーマ | 共有 | `src/shared/inbox/schema.ts` | 足す |
+| 一覧の組み立て → conversations, conversation_events, questions, issues, issue_events, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-inbox.ts` | 足す |
+| 変化を受けた行の計算し直し (通知の判定に渡す) | ユースケース | `src/server/modules/inbox/usecase/refresh-row.ts` | 足す |
+| ツリーの組み立て → projects, conversations, issues | ユースケース | `src/server/modules/inbox/usecase/build-tree.ts` | 足す |
+| プロジェクトの画面の組み立て → issues, issue_events, issue_dependencies, conversations, worktrees, projects, settings | ユースケース | `src/server/modules/inbox/usecase/build-overview.ts` | 足す |
+| 通知を出すかの判定、取り下げ (会話を閉じたとき・会話の削除・プロジェクトの解除から呼ぶ口を含む) → notifications (見ている対象は `features/runtime.md` の `ws-hub.ts` から読む) | ユースケース | `src/server/modules/inbox/usecase/notify.ts` | 足す |
+| Web Push の送信の Port → push_subscriptions | ドメイン | `src/server/modules/inbox/domain/push-port.ts` | 足す |
+| Web Push の送信 (`web-push` の実物) → push_subscriptions | アダプター | `src/server/modules/inbox/adapter/web-push.ts` | 作る |
+| 一覧・ツリー・プロジェクトの画面の読み取り (Repository) | アダプター | `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
+| API ハンドラ | API ハンドラ | `src/server/modules/inbox/adapter/routes.ts` | 足す |
+| 一覧の画面。会話の行と issue の行の `dd` (締めくくりの確認を開く、取り下げの確認を出す、閉じた issue の行のお知らせ) | UI | `src/front/pages/inbox.tsx` | 足す |
+| プロジェクトの画面。会話のセクションの行の `dd` (締めくくりの確認を開く) | UI | `src/front/pages/project.tsx` | 足す |
+| 左のツリー。`会話: <題名>` の行と issue の行の `dd` | UI | `src/front/components/tree.tsx` | 足す |
+| 一覧の取得、`changed` を受けた読み直し (1 秒のまとめ)、カーソルの追従。閉じる・取り下げるが成功した直後の読み直し | UI | `src/front/lib/inbox-store.ts` | 足す |
+| 通知の有効化・購読・画面の中のお知らせ・タブの題名 | UI | `src/front/lib/notifications.ts` | 足す |
+| Service Worker (表示・取り下げ・選んだときの遷移)。ビルドで `/sw.js` に出力する | UI | `src/front/sw.ts` | 作る |
 
 ## エッジケースの決定
 
@@ -556,6 +567,7 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 - 通知の 5 行の結合テストは、Web Push の Port を偽物に差し替え、本物の SQLite で行の変化を起こす。番の終わりの待ちは、`recap_seq` と `recap_failed_at` を書いて済ませる
 - 「通知を選ぶと開く」は、Service Worker の処理を、偽物の `clients` で単体テストにする。ヘッドレスのブラウザでは OS の通知を選べないためである
 - 「一覧を開いたまま行が移る」は、配信の `changed` を受けて `GET /api/inbox` を読み直し、行が新しいセクションへ移るまでを結合テストで確かめる。画面を通す流れは `features/issue-flow.md` の E2E が、一覧を開いたままなぞる
+- 一覧・ツリー・プロジェクトの画面の行の `dd` は、受け入れ基準を `features/conversation-lifecycle.md` (会話の行) と `features/issue.md` (issue の行) が持つ。本書の画面の単体テストでは、閉じた issue の行のお知らせと、`dd` で何もしない行 (ツリーの見出しと `一覧`・`設定`・`ヘルプ`、プロジェクトの画面の完了と取り下げの行) を確かめる
 - 「判断待ちの行を選ぶと開く」と「作業中の行を選ぶと末尾から開く」は、画面の単体テストで、開く画面とカーソルの行を確かめる。キーで開く流れは E2E の 1 本が通る
 
 E2E 対象動線: （US-024）一覧の上で、Vim と同じ移動・検索・選択のキーを使い、行を選んで会話を開くまでをキーボードだけで行える
