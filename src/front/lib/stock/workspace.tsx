@@ -443,11 +443,34 @@ export function createStockWorkspace({
   }
 
   function start() {
+    let shownThread: { parent: string; target: string } | undefined;
+    let collapseScheduled = false;
+    const threadOnRight = () => {
+      const view = controller.right.current;
+      return view && isThreadRight(view) && view.parent
+        ? { parent: view.parent, target: view.target }
+        : undefined;
+    };
+    const collapseLeftThread = () => {
+      collapseScheduled = false;
+      const now = threadOnRight();
+      if (
+        shownThread &&
+        (now?.parent !== shownThread.parent || now.target !== shownThread.target)
+      ) {
+        const stock = sessions.get(shownThread.parent);
+        if (stock) threadSessions.get(stock)?.get(shownThread.target)?.collapseResults();
+      }
+      shownThread = now;
+    };
     const stopRoute = controller.subscribe(() => {
       const value = route();
       if (active && !onIssue(value) && (value.kind !== "conversation" || value.id !== active.id))
         leave();
       prepareThread();
+      if (collapseScheduled) return;
+      collapseScheduled = true;
+      queueMicrotask(collapseLeftThread);
     });
     const oldOpen = controller.options.openMarked;
     const open = (ctx: ActionContext) => openMarked(ctx) || oldOpen?.(ctx) || false;

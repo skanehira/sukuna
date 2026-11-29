@@ -1,7 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
-import type { StockItem } from "../../../shared/stock";
+import type { StockItem, Thread } from "../../../shared/stock";
 import type { ServerMessage } from "../../../shared/ws";
 import { Buffer } from "../../buffer/Buffer";
 import { Frame } from "../../buffer/Frame";
@@ -27,6 +27,7 @@ async function fixture(
   view = "conversation",
   initial: StockItem[] = [],
   conversations = createConversationApi(async () => new Response(null, { status: 404 })),
+  threads: Thread[] = [],
 ) {
   let items = initial;
   const callbacks = new Set<(message?: ServerMessage) => void>();
@@ -34,7 +35,7 @@ async function fixture(
   const openFile = vi.fn<() => void>();
   const api = {
     list: vi.fn(async () => items.filter((item) => item.state !== "cancelled")),
-    threads: vi.fn(async () => []),
+    threads: vi.fn(async () => threads),
     add: vi.fn<StockApi["add"]>(async (conversationId, body) => {
       const item: StockItem = {
         ...body,
@@ -142,6 +143,7 @@ async function fixture(
   return {
     api,
     controller,
+    workspace,
     main,
     marks,
     press,
@@ -388,34 +390,42 @@ async function openThread(
     draft = null,
     saved = [],
     closedAt = 100,
-  }: { draft?: Snapshot["draft"]; saved?: unknown[]; closedAt?: number | null } = {},
+    others = [],
+  }: {
+    draft?: Snapshot["draft"];
+    saved?: unknown[];
+    closedAt?: number | null;
+    others?: { id: string; title: string; events: Event[] }[];
+  } = {},
 ) {
   const title = "期限についての質問";
-  const snapshot = {
-    conversation: {
-      id: "thread",
-      projectId: "p",
-      projectName: "予約管理",
-      kind: "thread",
-      issueId: null,
-      parentConversationId: "c",
-      title,
-      cwd: "/tmp/shop",
-      worktree: null,
-      runState: "idle",
-      stopReason: null,
-      resetsAt: null,
-      lastSeq: 0,
-      lastReadSeq: 0,
-      lastPosition: null,
-      closedAt,
-    },
-    draft,
-    queue: [],
-    pendingAnswers: null,
-    pendingPermission: null,
-    commands: [],
-  } satisfies Snapshot;
+  const threads = [{ id: "thread", title, events }, ...others];
+  const snapshot = (id: string, title: string) =>
+    ({
+      conversation: {
+        id,
+        projectId: "p",
+        projectName: "予約管理",
+        kind: "thread",
+        issueId: null,
+        parentConversationId: "c",
+        title,
+        cwd: "/tmp/shop",
+        worktree: null,
+        runState: "idle",
+        stopReason: null,
+        resetsAt: null,
+        lastSeq: 0,
+        lastReadSeq: 0,
+        lastPosition: null,
+        closedAt,
+      },
+      draft,
+      queue: [],
+      pendingAnswers: null,
+      pendingPermission: null,
+      commands: [],
+    }) satisfies Snapshot;
   const conversations = createConversationApi(async (path, init) => {
     if (path === "/api/conversations/thread/draft" && init?.method === "PUT") {
       const body = JSON.parse(init.body as string) as { text: string; images: string[] };
@@ -425,17 +435,25 @@ async function openThread(
         draft: { text: body.text, images: body.images, updatedAt: 2, updatedBy: "test" },
       });
     }
-    if (path === "/api/conversations/thread") return Response.json(snapshot);
-    if (typeof path === "string" && path.startsWith("/api/conversations/thread/events?"))
-      return Response.json({ events, lastSeq: events.length, hasMore: false });
+    for (const thread of threads) {
+      if (path === `/api/conversations/${thread.id}`)
+        return Response.json(snapshot(thread.id, thread.title));
+      if (typeof path === "string" && path.startsWith(`/api/conversations/${thread.id}/events?`))
+        return Response.json({
+          events: thread.events,
+          lastSeq: thread.events.length,
+          hasMore: false,
+        });
+    }
     return new Response(null, { status: 404 });
   });
+  const question = stockSeed("question", "abcd", 0);
   const f = await fixture(
     conversationLines,
     "conversation",
     [
       {
-        ...stockSeed("question", "abcd", 0),
+        ...question,
         kind: "question",
         state: "sent",
         sentAt: 1,
@@ -443,6 +461,17 @@ async function openThread(
       },
     ],
     conversations,
+    others.length
+      ? threads.map((thread) => ({
+          id: thread.id,
+          title: thread.title,
+          stockId: question.id,
+          quote: question.quote,
+          runState: "idle",
+          closedAt,
+          lastActivityAt: null,
+        }))
+      : [],
   );
   try {
     await waitFor(() =>
@@ -671,6 +700,142 @@ it("右に開いたストックのスレッドで結果を開いたまま確定�
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
     expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]);
+  } finally {
+    f.close();
+  }
+});
+
+const bashEvents: Event[] = [
+  {
+    seq: 1,
+    createdAt: 0,
+    type: "tool_use",
+    payload: { tool_use_id: "t", name: "Bash", input: { command: "ls" }, parent_tool_use_id: null },
+  },
+  {
+    seq: 2,
+    createdAt: 0,
+    type: "tool_result",
+    payload: { tool_use_id: "t", is_error: false, content: "a.ts", truncated: false, bytes: 0 },
+  },
+];
+const collapsedBash = ["AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"];
+const openedBash = ["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"];
+const firstThread = { name: "スレッド: 期限についての質問" };
+async function openBashResult(f: Awaited<ReturnType<typeof fixture>>, region: HTMLElement) {
+  await within(region).findByText("● Bash(ls)", { exact: false });
+  await pressOn(f, region, "  ▸ 結果を表示 (1 行)", "Enter");
+  await waitFor(() => expect(toolLines(region)).toEqual(openedBash));
+}
+async function shownBash(name: string) {
+  const region = await screen.findByRole("region", { name });
+  await within(region).findByText("● Bash(ls)", { exact: false });
+  return toolLines(region);
+}
+const nextFrame = () =>
+  act(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+
+it("右に開いたストックのスレッドで結果を開き、スレッドの一覧から別のスレッドに替えて開き直すと、結果は畳まれている", async () => {
+  const { f, thread } = await openThread(bashEvents, {
+    others: [{ id: "other", title: "別の質問", events: [] }],
+  });
+  try {
+    await openBashResult(f, thread);
+    await f.press(" ", "r");
+    const list = await screen.findByRole("region", { name: "スレッド: 予約の会話" });
+    await within(list).findByText("✓ 別の質問", { exact: false });
+    await pressOn(f, list, "✓ 別の質問  終了", "Enter");
+    expect(await screen.findByRole("region", { name: "スレッド: 別の質問" })).toBeVisible();
+    await f.press(" ", "r");
+    const again = await screen.findByRole("region", { name: "スレッド: 予約の会話" });
+    await within(again).findByText("✓ 期限についての質問", { exact: false });
+    await pressOn(f, again, "✓ 期限についての質問  終了", "Enter");
+    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+  } finally {
+    f.close();
+  }
+});
+
+it("右に開いたストックのスレッドで結果を開き、URL の指定と同じく別のスレッドへ直接替えてから開き直すと、結果は畳まれている", async () => {
+  const { f, thread } = await openThread(bashEvents, {
+    others: [{ id: "other", title: "別の質問", events: [] }],
+  });
+  try {
+    await openBashResult(f, thread);
+    await act(async () => f.controller.openRight({ view: "thread", target: "other", parent: "c" }));
+    expect(await screen.findByRole("region", { name: "スレッド: 別の質問" })).toBeVisible();
+    await act(async () =>
+      f.controller.openRight({ view: "thread", target: "thread", parent: "c" }),
+    );
+    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+  } finally {
+    f.close();
+  }
+});
+
+it("右に開いたストックのスレッドで結果を開き、ストックの一覧を開いてから Ctrl+h でスレッドへ戻ると、結果は畳まれている", async () => {
+  const { f, thread } = await openThread(bashEvents);
+  try {
+    await openBashResult(f, thread);
+    await f.press(" ", "l");
+    await waitFor(() => expect(screen.queryByRole("region", firstThread)).toBeNull());
+    await f.press({ key: "h", ctrlKey: true });
+    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+  } finally {
+    f.close();
+  }
+});
+
+it("右に開いたストックのスレッドで結果を開き、主のウィンドウが別の会話へ移って右のウィンドウが閉じたあと、戻ってスレッドを開き直すと、結果は畳まれている", async () => {
+  const { f, thread } = await openThread(bashEvents);
+  try {
+    await openBashResult(f, thread);
+    await act(async () => {
+      f.controller.changeScreen("/conversations/other");
+      f.controller.right.navigate("conversation", "other");
+      f.controller.update({});
+    });
+    expect(f.controller.right.current).toBeNull();
+    await act(async () => {
+      f.controller.changeScreen("/conversations/c");
+      f.workspace.enter({ id: "c", title: "予約の会話", issueId: null, cwd: "/tmp/shop" });
+    });
+    f.focus(0, 0);
+    await f.press("Enter");
+    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+  } finally {
+    f.close();
+  }
+});
+
+it("右にストックのスレッドを出したまま、主のウィンドウでそのスレッドの印を Enter で開くと、開いた結果は配信をつなぎ直しても開いたまま残る", async () => {
+  const { f, thread } = await openThread(bashEvents);
+  try {
+    await openBashResult(f, thread);
+    f.focus(0, 0);
+    await f.press("Enter");
+    await f.reconnect();
+    await nextFrame();
+    expect(f.controller.right.current).toEqual({ view: "thread", target: "thread", parent: "c" });
+    expect(await shownBash(firstThread.name)).toEqual(openedBash);
+  } finally {
+    f.close();
+  }
+});
+
+it("右の表示をストックのスレッドのまま、ストックから出て入り直すと、開いた結果は開いたまま残る", async () => {
+  const { f, thread } = await openThread(bashEvents);
+  try {
+    await openBashResult(f, thread);
+    await act(async () => f.workspace.leave());
+    expect(screen.queryByRole("region", firstThread)).toBeNull();
+    await act(async () =>
+      f.workspace.enter({ id: "c", title: "予約の会話", issueId: null, cwd: "/tmp/shop" }),
+    );
+    await nextFrame();
+    expect(await shownBash(firstThread.name)).toEqual(openedBash);
   } finally {
     f.close();
   }

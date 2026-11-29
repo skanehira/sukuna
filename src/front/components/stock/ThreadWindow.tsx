@@ -78,11 +78,6 @@ export function ThreadWindow({
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
   });
-  const collapsedSession = useRef<ConversationSession | null>(null);
-  if (collapsedSession.current !== session) {
-    collapsedSession.current = session;
-    session.collapseResults();
-  }
   const active = useRef(false);
   const observedThread = useRef(false);
   const pending = useRef<PendingProposal | undefined>(undefined);
