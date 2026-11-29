@@ -903,7 +903,7 @@ function PC() {
        { k: "text", t: "" }, { k: "note", t: "章の名前は AI が付けます。/ で検索できます。" }]
     : right === "decisions"
     ? [...DECISIONS.map((d) => ({ k: d.k === "保留" ? "wait" : "item", t: `${d.k}: ${d.t}`, jump: at(d.id) })),
-       { k: "text", t: "" }, { k: "note", t: "リポジトリの docs/DESIGN_NOTES.md に保存しています。" }]
+       { k: "text", t: "" }, { k: "note", t: "/Users/me/.local/share/sukuna/decisions/01JDX4Q8ZK3W7M2N5P6R9T0V1A.md に保存しています。", change: "xdg:保存先" }]
     : right === "stock"
     ? (stockHere.length ? [...stockHere.flatMap((s) => [{ k: "item", t: `${s.kind === "質問" ? "?" : "!"} ${span(s)}  ${s.text}`, stock: s.id }, ...s.quote.slice(0, 2).map((q) => ({ k: "tool", t: `    > ${q.replace(/^\[[ x]\] /, "")}`, stock: s.id }))]),
         { k: "head", t: `送る  (送り先: ${dest})` }, { k: "action", t: "全部送る", act: "senda" }, { k: "action", t: "質問だけ送る", act: "sendq" }, { k: "action", t: "指示だけ送る", act: "sendc" }]
