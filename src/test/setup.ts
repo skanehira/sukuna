@@ -10,3 +10,11 @@ if (typeof rangePrototype.getClientRects !== "function") {
   rangePrototype.getClientRects = fakeRects;
   rangePrototype.getBoundingClientRect = () => new DOMRect(0, 0, 8, 24);
 }
+
+if (typeof globalThis.ResizeObserver !== "function") {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}

@@ -14,8 +14,8 @@ import {
   timelineNote,
 } from "../lib/timeline-lines";
 
-const columns: ColumnDef[] = [
-  { name: "timeline-task", widths: [11, 3.5, 5], align: ["left", "left", "right"] },
+export const timelineColumns: ColumnDef[] = [
+  { name: "timeline-task", widths: [10.5, 3.3, 4.8], align: ["left", "left", "right"] },
   { name: "timeline-field", widths: [5, 0] },
 ];
 const statusOrder = ["completed", "in_progress", "blocked", "pending"] as const;
@@ -130,7 +130,7 @@ export function TimelinePane({ posKey, lines }: { posKey: string; lines: LineInf
           side="right"
           viewName="timeline"
           posKey={posKey}
-          columns={columns}
+          columns={timelineColumns}
           lines={lines}
         />
       ) : (

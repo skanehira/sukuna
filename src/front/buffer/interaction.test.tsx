@@ -21,6 +21,7 @@ import { Layout } from "./Layout";
 import { Frame } from "./Frame";
 import { Skeleton } from "../shell/loading";
 import { BufferController } from "./controller";
+import { PositionStore } from "./position-store";
 import type { KeymapConfig } from "./keymap/registry";
 import type { LineInfo } from "./line";
 
@@ -454,6 +455,93 @@ describe("ウィンドウの表示", () => {
     key(views[1], "q");
     expect(screen.queryByRole("region", { name: "目次" })).toBeNull();
     expect(views[1].hasFocus).toBe(true);
+  });
+  it("右のウィンドウの境目をダブルクリックすると、覚えた幅が 23rem に戻る", () => {
+    const values = new Map([
+      [
+        "sukuna:positions:v1",
+        JSON.stringify({
+          positions: [],
+          right: { current: null, stack: [] },
+          active: "main",
+          commands: [],
+          jumps: [],
+          rightWidth: 30,
+        }),
+      ],
+    ]);
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
+      },
+    };
+    const controller = new BufferController({ positions: new PositionStore(storage) });
+    mount(controller, lines, { right: true });
+    const right = screen.getByRole("region", { name: "目次" }).parentElement!;
+    expect(right.style.width).toBe("30rem");
+    fireEvent.doubleClick(screen.getByRole("separator", { name: "右のウィンドウの幅" }));
+    expect(right.style.width).toBe("23rem");
+    controller.positions.flush();
+    expect(new PositionStore(storage).rightWidth()).toBe(23);
+  });
+  it("主のウィンドウを操作中に右のウィンドウの境目を押してドラッグし、続けて j を押すと、主のウィンドウのカーソルが下の行へ動く", () => {
+    const controller = new BufferController();
+    mount(
+      controller,
+      [
+        { kind: "text", text: "一" },
+        { kind: "text", text: "二" },
+      ],
+      { right: true },
+    );
+    expect(controller.currentLine()?.text).toBe("一");
+    const right = screen.getByRole("region", { name: "目次" }).parentElement!;
+    const edge = screen.getByRole("separator", { name: "右のウィンドウの幅" });
+    const interaction = controller.interactionRevision();
+    fireEvent.pointerDown(edge, { button: 0, clientX: 600 });
+    fireEvent.mouseDown(edge, { button: 0, clientX: 600 });
+    fireEvent.pointerMove(window, { clientX: 900 });
+    fireEvent.pointerUp(window, { clientX: 900 });
+    fireEvent.mouseUp(edge, { button: 0, clientX: 900 });
+    fireEvent.click(edge, { button: 0, clientX: 900 });
+    expect(right.style.width).toBe("16rem");
+    expect(controller.interactionRevision()).toBe(interaction);
+    act(() => {
+      fireEvent.keyDown(document.activeElement!, { key: "j" });
+    });
+    expect(controller.snapshot().active).toBe("main");
+    expect(controller.currentLine()?.text).toBe("二");
+  });
+  it("右のウィンドウの境目を押して横に動かすまでは、覚えた幅を変えない", () => {
+    const positions = new PositionStore();
+    positions.setRightWidth(30);
+    mount(new BufferController({ positions }), lines, { right: true });
+    const right = screen.getByRole("region", { name: "目次" }).parentElement!;
+    right.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 65 * 16, 600);
+    const edge = screen.getByRole("separator", { name: "右のウィンドウの幅" });
+    fireEvent.pointerDown(edge, { button: 0, clientX: 500, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 500, clientY: 300 });
+    expect([right.style.width, positions.rightWidth()]).toEqual(["30rem", 30]);
+    fireEvent.pointerMove(window, { clientX: 480, clientY: 300 });
+    fireEvent.pointerUp(window, { clientX: 480, clientY: 300 });
+    expect([right.style.width, positions.rightWidth()]).toEqual(["20rem", 20]);
+  });
+  it("右のウィンドウの境目をドラッグしているあいだに右のウィンドウが閉じると、閉じたときの幅を覚え、その後の動きでは変えない", () => {
+    const controller = new BufferController();
+    const { views } = mount(controller, lines, { right: true });
+    const right = screen.getByRole("region", { name: "目次" }).parentElement!;
+    right.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 200 * 16, 600);
+    const edge = screen.getByRole("separator", { name: "右のウィンドウの幅" });
+    fireEvent.pointerDown(edge, { button: 0, clientX: 1000 });
+    fireEvent.pointerMove(window, { clientX: 840 });
+    expect(right.style.width).toBe("33rem");
+    key(views[1], "q");
+    expect(screen.queryByRole("region", { name: "目次" })).toBeNull();
+    fireEvent.pointerMove(window, { clientX: 680 });
+    fireEvent.pointerUp(window, { clientX: 680 });
+    act(() => controller.openRight({ view: "toc", target: "c1" }));
+    expect(screen.getByRole("region", { name: "目次" }).parentElement!.style.width).toBe("33rem");
   });
 });
 

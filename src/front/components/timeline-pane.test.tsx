@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
+import { columnWidth } from "../buffer/line";
 import type { Timeline } from "../../shared/progress/schema";
-import { nextTree, timelineLines } from "./timeline-pane";
+import { nextTree, timelineColumns, timelineLines } from "./timeline-pane";
 
 const data: Timeline = {
   defaultTreeId: "old",
@@ -142,4 +143,13 @@ it("計画がなくても報告を表示し、既読のファイルを返すエ�
       .slice(0, 2)
       .map((row) => row.text),
   ).toEqual([error, "木  2 / 2  新しい木"]);
+});
+it("右のウィンドウが 23rem のとき、タスクの行の桁は指定の幅に届いていて、広げても変わらない", () => {
+  const contentRem = (23 * 16 - 16 - 1) / 16;
+  const { widths } = timelineColumns.find((column) => column.name === "timeline-task")!;
+  const shown = widths.map((_, index) => {
+    const [, rem, cqw] = /^min\(([\d.]+)rem, ([\d.]+)cqw\)$/.exec(columnWidth(widths, index)!)!;
+    return Math.min(Number(rem), (Number(cqw) / 100) * contentRem);
+  });
+  expect(shown).toEqual(widths);
 });

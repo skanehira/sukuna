@@ -67,6 +67,39 @@ describe("タブごとの位置", () => {
     });
     vi.useRealTimers();
   });
+  it.each([
+    ["幅の項目が無い", {}],
+    ["幅の値が数でない", { rightWidth: "wide" }],
+  ])(
+    "%s保存を読むと、ほかの位置はそのまま戻り、右のウィンドウの覚えた幅は 23rem になる",
+    (_, width) => {
+      const saved = {
+        positions: [["/conversations/c1:main", { line: 3, column: 2, topLine: 1 }]],
+        right: { current: { view: "toc", target: "c1" }, stack: [] },
+        active: "right",
+        commands: ["help"],
+        jumps: [],
+        ...width,
+      };
+      const store = new PositionStore({
+        getItem: (key) => (key === "sukuna:positions:v1" ? JSON.stringify(saved) : null),
+        setItem: () => {},
+      });
+      expect({
+        position: store.position("/conversations/c1:main"),
+        right: store.right(),
+        active: store.active(),
+        commands: store.commands(),
+        width: store.rightWidth(),
+      }).toEqual({
+        position: { line: 3, column: 2, topLine: 1 },
+        right: { current: { view: "toc", target: "c1" }, stack: [] },
+        active: "right",
+        commands: ["help"],
+        width: 23,
+      });
+    },
+  );
   it("200 件を越えた位置と 50 件を越えた履歴は古いものから落とす", () => {
     const store = new PositionStore();
     for (let i = 0; i < 201; i += 1)

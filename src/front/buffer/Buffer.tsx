@@ -549,6 +549,10 @@ export function Buffer({
       },
       scrollCursor: () =>
         view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) }),
+      holdScroll: () => {
+        const snapshot = view.scrollSnapshot();
+        return () => view.dispatch({ effects: snapshot });
+      },
     };
     const remember = () => {
       if (!temporary) controller?.positions.setPosition(window.posKey, window.position());

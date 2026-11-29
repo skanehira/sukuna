@@ -84,6 +84,7 @@ export type WindowHandle = {
   identity?: object;
   ready?(): boolean;
   scrollCursor(): void;
+  holdScroll?(): () => void;
   flush?(): void;
 };
 export type RecordTarget = { seq: number; seqLine?: number };
@@ -945,6 +946,14 @@ export class BufferController {
       active: "prompt",
     });
     for (const { handle } of this.windows.values()) handle.scrollCursor();
+  }
+  holdScroll(sides: readonly string[]): () => void {
+    const restores = [...this.windows]
+      .filter(([side]) => sides.includes(windowId(side)))
+      .flatMap(([, { handle }]) => (handle.holdScroll ? [handle.holdScroll()] : []));
+    return () => {
+      for (const restore of restores) restore();
+    };
   }
   closePrompt(text = this.promptDraft): void {
     const spec = this.state.prompt;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { RightState } from "./right-window";
+import { RIGHT_WIDTH } from "./right-width";
 const anchor = {
   id: z.string().optional(),
   seq: z.number().int().nonnegative().optional(),
@@ -31,6 +32,7 @@ const schema = z.object({
   active: z.string(),
   commands: z.array(z.string()),
   jumps: z.array(jumpSchema),
+  rightWidth: z.number().catch(RIGHT_WIDTH.base),
 });
 export type SavedPosition = z.infer<typeof positionSchema>;
 export type Jump = z.infer<typeof jumpSchema>;
@@ -46,6 +48,7 @@ export class PositionStore {
     active: "main",
     commands: [],
     jumps: [],
+    rightWidth: RIGHT_WIDTH.base,
   };
   private cancelTimer: (() => void) | null = null;
   private storage?: StoragePort;
@@ -66,6 +69,7 @@ export class PositionStore {
         active: "main",
         commands: [],
         jumps: [],
+        rightWidth: RIGHT_WIDTH.base,
       };
     }
   }
@@ -84,6 +88,13 @@ export class PositionStore {
   }
   setRight(right: RightState): void {
     this.data.right = right;
+    this.changed();
+  }
+  rightWidth(): number {
+    return this.data.rightWidth;
+  }
+  setRightWidth(width: number): void {
+    this.data.rightWidth = width;
     this.changed();
   }
   active(): string {
