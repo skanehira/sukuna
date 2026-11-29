@@ -61,6 +61,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 5. 会話の状態を直し、利用枠切れの会話のタイマーを張り直す (「ランナーの再起動」)
 6. ソケットで待ち受けを始める
 7. 目次などの更新に反映していない番が残る会話を探し、更新を積み直す (`features/recap.md`「番ごとの更新」)。続けて自動フローを始める
+8. 決まったことのファイルが以前の置き場所にしかない会話を探し、データのディレクトリへ写す (`features/recap.md`「以前の置き場所からの写し」)。待たずに次の仕事を受ける
 
 2 つ目のランナーを起動させないのは、同じ会話を 2 つのプロセスで動かさないためである (DESIGN.md「既知の制約」)。
 
@@ -587,14 +588,14 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | --- | --- |
 | 会話の開始 | `query({ prompt: <非同期の入力の流れ>, options })` で開く。`options.sessionId` に UUID を渡す。`conversations.session_id` は `init` を受けるまで空にし、受け取った識別子を保存する。`init` より前に失敗した実行は、新しい会話として開き直す |
 | 再開 | `options.resume` に保存した `session_id`、`cwd` に `conversations.cwd` を渡す。許可の設定・アプリのツールは毎回同じものを渡す |
-| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`canUseTool`、`mcpServers`。`settingSources` は渡さない (端末と同じ設定を読む) |
-| 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。渡す条件は `features/recap.md`「会話の AI が一覧を読む」に従う |
+| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `features/recap.md`「会話の AI が一覧を読む」の `mcp__sukuna__recap_read` だけ)。`settingSources` は渡さない (端末と同じ設定を読む) |
+| 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い (`features/recap.md`「会話の AI が一覧を読む」)。Port と登録の口は、ほかの機能が使えるように残す |
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
 | 停止 | `Query.interrupt()` を呼ぶ。続けて、動いているバックグラウンドのタスクごとに `stopTask(taskId)` を呼ぶ |
 | 分岐 | `forkSession(元の session_id, { dir: 元の cwd })`。元の会話の履歴が成立していなければ 409 にする。返った ID は成立済みとしてスレッドの会話の行に保存し、最初の指示から `resume` で送る |
 | 質問への回答 | `canUseTool` の `AskUserQuestion` を `onQuestion` が返すまで保留し、`{ behavior: "allow", updatedInput: { questions, answers } }` を返す |
-| 許可の確認 | `AskUserQuestion` 以外の `canUseTool` は、許可の扱いに関係なく `onPermission` に回し、開発者に確かめる |
+| 許可の確認 | `AskUserQuestion` 以外の `canUseTool` は、許可の扱いに関係なく `onPermission` に回し、開発者に確かめる。`allowedTools` に入れたツールは、SDK が `canUseTool` を呼ばずに許可する |
 | 候補の一覧 | 実行中なら `supportedCommands()`。実行が無ければ、同じプロジェクトで最後に受けた `init` の一覧を返す |
 | 1 回きりの呼び出し | `query` を `tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。目次などの更新 (`features/recap.md`) が使う |
 | 1 回きりの呼び出しの中断 | `CompleteParams.signal` があれば SDK の `options.abortController` と結び付ける。要約の期限は `features/recap.md`「番ごとの更新」に従う |
@@ -613,6 +614,7 @@ type AppTool = {
   description: string;
   input: ZodRawShape;
   alwaysLoad: boolean;
+  autoAllow?: boolean; // 真なら、実物は mcp__sukuna__<name> を options.allowedTools に入れ、許可の確認を出さずに使わせる
   handler(input: unknown, ctx: { conversationId: string; projectId: string; issueId: string | null }): Promise<{ text: string; isError: boolean }>;
 };
 ```
@@ -770,37 +772,37 @@ interface GhRunner {
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 記録・操作・知らせ・配信の形 | 共有のスキーマ | `src/shared/events.ts`、`src/shared/ipc.ts`、`src/shared/ws.ts` |
-| 偽物の台本の形 | 共有のスキーマ | `src/shared/agent-script.ts` |
-| テーブルの定義、接続の設定、マイグレーションの当て方 (ロックを取って呼ぶのは `features/operations.md` の `startup.ts`) → 全テーブル | 共有 (インフラ) | `src/shared/db/schema.ts`、`src/shared/db/migrations/`、`src/shared/db/open.ts`、`src/shared/db/migrate.ts` |
-| 環境変数の読み取りと、起動を失敗させる検査 (`features/operations.md`「環境変数」) | 共有 | `src/shared/env.ts` |
-| `gh` の実行器と、その偽物の台本の形 | 共有 (インフラ) | `src/shared/gh/gh-runner.ts`、`src/shared/gh/scripted-gh.ts`、`src/shared/gh-script.ts` |
-| git と `gh` を実行する口の土台。実行の口と偽物への差し替えだけを持ち、各機能が自分の関数を足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/gh-cli.ts` |
-| ロガー | 共有 | `src/shared/log.ts` |
-| ランナーの起動の順序と組み立て | ランナーの入口 | `src/runner/main.ts`、`src/runner/app.ts` |
-| ソケットの待ち受け、`GET /changes` の受け付け、終了時に新しい操作を断る処理 | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-socket.ts` |
-| 操作の振り分け | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-routes.ts` |
-| 知らせの流れ | インフラ (ランナー) | `src/runner/modules/conversation/adapter/change-feed.ts` |
-| AI の Port と出力の型 | ドメイン | `src/runner/modules/conversation/domain/agent-port.ts` |
-| 画像を読み書きする Port と画像の型 | ドメイン | `src/runner/modules/conversation/domain/image-port.ts` |
-| 会話専用ディレクトリの画像の読み取りと、ツールの結果の画像の書き込み | インフラ | `src/runner/modules/conversation/adapter/image-files.ts` |
-| 出力から記録への写し、状態の移り変わり、止まった理由の判定 | ドメイン | `src/runner/modules/conversation/domain/event-mapping.ts`、`src/runner/modules/conversation/domain/run-state.ts`、`src/runner/modules/conversation/domain/stop-reason.ts` |
-| 開始・送信・停止・再開・分岐・回答・許可・手放す → `conversations`、`conversation_events`、`queued_instructions`、`pending_answers`、`questions` | ユースケース | `src/runner/modules/conversation/usecase/*.ts` |
-| 再起動のときの直し → `conversations`、`conversation_events` | ユースケース | `src/runner/modules/conversation/usecase/recover.ts` |
-| 利用枠の戻りを待つタイマー | ユースケース | `src/runner/modules/conversation/usecase/usage-limit-timer.ts` |
-| 利用枠の状態の保存 → `settings` (`usage.rate_limit`) | ユースケース | `src/runner/modules/conversation/usecase/record-rate-limit.ts` |
-| 記録の保存 → `conversation_events`、`conversations` | インフラ (Repository) | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` |
-| SDK の実物と、SDK のメッセージからの写し | インフラ | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts` |
-| 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` |
-| アプリのツールの登録 | ユースケース | `src/runner/modules/conversation/usecase/app-tool-registry.ts` |
-| 子プロセスの記録と停止 | インフラ | `src/runner/modules/conversation/adapter/child-processes.ts` |
-| 時計とタイマー | ドメインの Port と実物 | `src/runner/modules/conversation/domain/clock.ts`、`src/runner/modules/conversation/adapter/system-clock.ts` |
-| データベース・配信・ランナーとのつながりを 1 つ持つ場所 | 画面のサーバーの組み立て | `src/server/runtime.ts` |
-| ランナーへの操作の呼び出しと、知らせの受け取り | 画面のサーバーの組み立て (インフラ) | `src/server/runner-link.ts` |
-| `/ws` の受け口、購読、再送、いま見ているもの → `conversation_events`、`issue_events` (読み取り) | 画面のサーバーの組み立て (インフラ) | `src/server/ws-hub.ts` |
-| 画面の `/ws` の接続、購読、つなぎ直し | UI | `src/front/lib/realtime.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 記録・操作・知らせ・配信の形 | 共有のスキーマ | `src/shared/events.ts`、`src/shared/ipc.ts`、`src/shared/ws.ts` | 足す |
+| 偽物の台本の形 | 共有のスキーマ | `src/shared/agent-script.ts` | 足す |
+| テーブルの定義、接続の設定、マイグレーションの当て方 (ロックを取って呼ぶのは `features/operations.md` の `startup.ts`)。生成した SQL はマイグレーションのディレクトリに置く (上の「マイグレーション」) → 全テーブル | 共有 (インフラ) | `src/shared/db/schema.ts`、`src/shared/db/open.ts`、`src/shared/db/migrate.ts` | 足す |
+| 環境変数の読み取りと、起動を失敗させる検査 (`features/operations.md`「環境変数」) | 共有 | `src/shared/env.ts` | 足す |
+| `gh` の実行器と、その偽物の台本の形 | 共有 (インフラ) | `src/shared/gh/gh-runner.ts`、`src/shared/gh/scripted-gh.ts`、`src/shared/gh-script.ts` | 足す |
+| git と `gh` を実行する口の土台。実行の口と偽物への差し替えだけを持ち、各機能が自分の関数を足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/gh-cli.ts` | 足す |
+| ロガー | 共有 | `src/shared/log.ts` | 足す |
+| ランナーの起動の順序と組み立て | ランナーの入口 | `src/runner/main.ts`、`src/runner/app.ts` | 足す |
+| ソケットの待ち受け、`GET /changes` の受け付け、終了時に新しい操作を断る処理 | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-socket.ts` | 足す |
+| 操作の振り分け | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
+| 知らせの流れ | インフラ (ランナー) | `src/runner/modules/conversation/adapter/change-feed.ts` | 足す |
+| AI の Port と出力の型 | ドメイン | `src/runner/modules/conversation/domain/agent-port.ts` | 足す |
+| 画像を読み書きする Port と画像の型 | ドメイン | `src/runner/modules/conversation/domain/image-port.ts` | 足す |
+| 会話専用ディレクトリの画像の読み取りと、ツールの結果の画像の書き込み | インフラ | `src/runner/modules/conversation/adapter/image-files.ts` | 足す |
+| 出力から記録への写し、状態の移り変わり、止まった理由の判定 | ドメイン | `src/runner/modules/conversation/domain/event-mapping.ts`、`src/runner/modules/conversation/domain/run-state.ts`、`src/runner/modules/conversation/domain/stop-reason.ts` | 足す |
+| 開始・送信・停止・再開・分岐・回答・許可・手放す → `conversations`、`conversation_events`、`queued_instructions`、`pending_answers`、`questions` | ユースケース | `src/runner/modules/conversation/usecase/start.ts`、`src/runner/modules/conversation/usecase/send.ts`、`src/runner/modules/conversation/usecase/stop.ts`、`src/runner/modules/conversation/usecase/resume.ts`、`src/runner/modules/conversation/usecase/fork.ts`、`src/runner/modules/conversation/usecase/answers.ts`、`src/runner/modules/conversation/usecase/permissions.ts`、`src/runner/modules/conversation/usecase/release.ts`、`src/runner/modules/conversation/usecase/deliver-queue.ts` | 足す |
+| 再起動のときの直し → `conversations`、`conversation_events` | ユースケース | `src/runner/modules/conversation/usecase/recover.ts` | 足す |
+| 利用枠の戻りを待つタイマー | ユースケース | `src/runner/modules/conversation/usecase/usage-limit-timer.ts` | 足す |
+| 利用枠の状態の保存 → `settings` (`usage.rate_limit`) | ユースケース | `src/runner/modules/conversation/usecase/record-rate-limit.ts` | 足す |
+| 記録の保存 → `conversation_events`、`conversations` | インフラ (Repository) | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
+| SDK の実物と、SDK のメッセージからの写し | インフラ | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts` | 足す |
+| 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
+| アプリのツールの登録 | ユースケース | `src/runner/modules/conversation/usecase/app-tool-registry.ts` | 足す |
+| 子プロセスの記録と停止 | インフラ | `src/runner/modules/conversation/adapter/child-processes.ts` | 足す |
+| 時計とタイマー | ドメインの Port と実物 | `src/runner/modules/conversation/domain/clock.ts`、`src/runner/modules/conversation/adapter/system-clock.ts` | 足す |
+| データベース・配信・ランナーとのつながりを 1 つ持つ場所 | 画面のサーバーの組み立て | `src/server/runtime.ts` | 足す |
+| ランナーへの操作の呼び出しと、知らせの受け取り | 画面のサーバーの組み立て (インフラ) | `src/server/runner-link.ts` | 足す |
+| `/ws` の受け口、購読、再送、いま見ているもの → `conversation_events`、`issue_events` (読み取り) | 画面のサーバーの組み立て (インフラ) | `src/server/ws-hub.ts` | 足す |
+| 画面の `/ws` の接続、購読、つなぎ直し | UI | `src/front/lib/realtime.ts` | 足す |
 
 作業場所の切り替えは `features/worktree-terminal.md` の処理を使う。ランナーの組み立てで `startRunnerApp` の `ipc.workspace` に渡し、`ipc-routes.ts` が入力と結果を振り分ける。
 

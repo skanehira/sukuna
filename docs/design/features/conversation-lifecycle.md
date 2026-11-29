@@ -164,10 +164,10 @@ Space b (または :convs) で、主のウィンドウ「会話とスレッド�
 4. トランザクションの中で予約が有効であることを確かめる。同じトランザクションで、対象の会話とスレッドの行と、それらを対象とする `notifications` の行を消す
 5. イベント・書きかけ・届く前の指示・送る前の回答・ストック・目次・質問は、外部キーの `ON DELETE CASCADE` で同時に消える (DESIGN.md「データスキーマ」)
 6. スレッドを消したときは、同じトランザクションで、元の会話のストックのうち、そのスレッドを指す件の `thread_conversation_id` を空にする
-7. コミットのあと、会話とスレッドの画像のディレクトリ (`<データのディレクトリ>/images/<conversation_id>/`。貼り付けた画像とツールの結果の画像。`features/runtime.md`「書くプロセスの分担」) を消す。消せなかったファイルはログに残し、応答は成功にする
+7. コミットのあと、会話とスレッドの画像のディレクトリ (`<データのディレクトリ>/images/<conversation_id>/`。貼り付けた画像とツールの結果の画像。`features/runtime.md`「書くプロセスの分担」) と、決まったことのファイル (`<データのディレクトリ>/decisions/<conversation_id>.md`。`features/recap.md`「決まったことのファイル」) を消す。ファイルは、そのファイルの排他を取ってから消す。消せなかったファイルはログに残し、応答は成功にする
 8. 配信の `inbox` へ `changed` を送る。元の会話が残る場合は、その会話にもストックとスレッドの `changed` を送る。削除した会話を開いているタブは、次の API 呼び出しで 404 を受ける
 
-- 消さないもの: worktree とそのファイル、リポジトリに置いた決まったことの一覧のファイル (`features/recap.md`)、Claude Code の会話の記録、タイムラインのファイル
+- 消さないもの: worktree とそのファイル、以前の置き場所 (プロジェクトの `docs/decisions/`) に残った決まったことのファイル (`features/recap.md`「以前の置き場所からの写し」)、Claude Code の会話の記録、タイムラインのファイル
 - この会話から作った issue も消さない。`issues.created_conversation_id` はそのまま残し、issue の画面が「作った会話は削除されています」と出す (`features/issue.md`)
 - 確認は y / n で挟む (方針 P6、DESIGN.md「画面の共通の作り」)。確認で y 以外を押したら、お知らせ「やめました」を出して何もしない
 
@@ -284,7 +284,8 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | 締めくくりの確認 → conversations、conversation_events、issues、stock_items | ユースケース | `src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
 | 閉じる → conversations (`closed_at`)、notifications | ユースケース | `src/server/modules/conversation/usecase/close.ts` | 足す |
 | 開き直す → conversations (`closed_at`) | ユースケース | `src/server/modules/conversation/usecase/reopen.ts` | 足す |
-| 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`) | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
+| 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`)。コミットのあとに画像のディレクトリと決まったことのファイルを消す | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
+| 削除で消すファイルの口と、その実物の配線 (画像と決まったことのファイル) | ドメイン、インフラ | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
 | 会話とスレッドの一覧 → conversations、issues | ユースケース | `src/server/modules/conversation/usecase/list-conversations.ts` | 足す |
 | issue と会話の検索 → issues、conversations | ユースケース | `src/server/modules/conversation/usecase/search.ts` | 足す |
 | git と gh を実行する口 (GitPort) の実物。`features/runtime.md`「実装の配置」の土台に足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
@@ -326,6 +327,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | （US-048）閉じた会話を開いただけでは、会話は再開せず、一覧に戻らない | 結合 |
 | （US-076）未送信のストックがある会話を閉じてから再開すると、ストックが残っている | 結合 |
 | （US-048）会話の削除を選んで確認に答えると、会話とそのスレッドが削除される | 結合 |
+| （US-048）会話を削除すると、その会話とスレッドの決まったことのファイルも消える | 結合 |
 | （US-062）語を入力して検索すると、一致する issue と会話が並び、選ぶと開く | 結合 |
 | （US-024）会話を閉じる、探す、再開するまでを、Vim と同じ操作感のキーボード操作だけで行える | E2E |
 

@@ -109,7 +109,7 @@ plist の中身:
 
 | ディレクトリ | パス | 既定のパス (環境変数が無いとき) | 置くもの |
 | --- | --- | --- | --- |
-| データのディレクトリ | `$XDG_DATA_HOME/sukuna` | `~/.local/share/sukuna` | 失うと困るもの (データベース、画像、鍵、バックアップ) |
+| データのディレクトリ | `$XDG_DATA_HOME/sukuna` | `~/.local/share/sukuna` | 失うと困るもの (データベース、画像、決まったことのファイル、鍵、バックアップ) |
 | 状態のディレクトリ | `$XDG_STATE_HOME/sukuna` | `~/.local/state/sukuna` | 再起動のあとも残すが、失っても作り直せるもの (ログ、ロック、子プロセスの記録、復元の受け渡し) |
 | 実行時のディレクトリ | `$XDG_RUNTIME_DIR/sukuna` | 状態のディレクトリ | プロセスが動いているあいだだけ要るもの (ランナーのソケット) |
 
@@ -128,6 +128,7 @@ plist の中身:
 | --- | --- | --- |
 | `sukuna.db` (と `-wal`・`-shm`) | SQLite のデータベース | 両方 |
 | `images/<conversation_id>/` | 貼り付けた画像とツールの結果の画像。名前と記録の形は `features/runtime.md`「書くプロセスの分担」 | 画面のサーバー (貼り付けた画像)、ランナー (ツールの結果の画像) |
+| `decisions/<conversation_id>.md` | 会話ごとの決まったことの一覧。形と書き方は `features/recap.md`「決まったことのファイル」 | ランナー (番ごとの更新、以前の置き場所からの写し)、画面のサーバー (開発者が直す、読み出しのときの写し、会話の削除) |
 | `vapid.json` | Web Push の VAPID の鍵 (権限 0600) | 導入のコマンド |
 | `backups/` | バックアップ (下の「バックアップ」) | ランナー、復元の処理 |
 | `restore-db.tmp` (と `-journal`・`-wal`・`-shm`) | 復元で置き換える前のデータベースの写し (復元のあいだだけある) | 復元の処理 |
@@ -193,6 +194,7 @@ node dist/server/install.js update
 - バックアップの id は、ファイル名から先頭の `sukuna-` と末尾の `.db` を外したものとする。`sukuna-2026-11-26.db` は `2026-11-26`、`before-restore-20261125-101500.db` は `before-restore-20261125-101500` になる
 - 結果は `settings` の `backup_status` (`{ "lastAt": <時刻>, "lastError": <文か null> }`) に書く。失敗しても、次の 03:00 まで取り直さない
 - 会話の画像 (`images/`) は含めない。復元したあとに無い画像は、会話の表示で見つからないと出す (`features/conversation.md`)
+- 決まったことのファイル (`decisions/`) も含めない。復元しても、ファイルは復元の前のまま残る (`features/recap.md`「決まったことのファイル」)
 
 ### 復元
 
@@ -410,27 +412,27 @@ BR-072 は、次の作りで満たす。
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 導入・更新・登録の解除のコマンド、plist の生成 | インフラ | `src/server/install.ts`, `src/server/modules/settings/domain/launchd-plist.ts` |
-| データ・状態・実行時のディレクトリの求め方 (XDG の環境変数) | 共有 | `src/shared/env.ts`、`src/shared/db/startup.ts` |
-| 求めたディレクトリを受け取って使う処理。開いたデータベースは 3 つのディレクトリを持ち、排他のファイルを使う処理へ状態のディレクトリを渡す | 共有、インフラ | `src/shared/db/open.ts`、`src/shared/workspace/sqlite-worktree-activity.ts`、`src/shared/project/sqlite-project-run-activity.ts`、`src/shared/db/restore-state.ts`、`src/server/modules/settings/adapter/restore-files.ts`、`src/server/modules/settings/adapter/install-files.ts`、`src/server/modules/settings/adapter/launchd-environment.ts`、`src/server/runtime.ts`、`src/server/dev.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` |
-| E2E の起動で 3 つのディレクトリを一時ディレクトリの下に渡す。E2E の前提データは、データのディレクトリのデータベースに書く | E2E | `e2e/start-server.sh`、`e2e/database-path.ts` |
-| 復元の処理 (`install.js restore`。2 つのプロセスを止める、置き換える、登録し直す) → settings | ユースケース | `src/server/modules/settings/usecase/run-restore.ts` |
-| launchd の操作の Port と実物 (`launchctl`) | アダプター | `src/server/modules/settings/domain/launchd-port.ts`, `src/server/modules/settings/adapter/launchctl.ts` |
-| 接続範囲と `/api/me` | TCP の入り口と API ハンドラ | `src/server/network-access.ts`、`src/server/modules/settings/adapter/server-state.ts` |
-| `db.lock` の取り方、ロックの中でのマイグレーションの呼び出し (当て方は `features/runtime.md` の `migrate.ts`)、途中で止まった復元の後始末 → 全テーブル, settings | インフラ | `src/shared/db/startup.ts` |
-| バックアップのタイマーと世代の管理 → settings | ユースケース | `src/runner/modules/settings/usecase/backup.ts` |
-| 復元の依頼 (`restore.json` を書き、復元の処理を起動する) | ユースケース | `src/server/modules/settings/usecase/request-restore.ts` |
-| `keymap` の形の Zod のスキーマ | 共有 | `src/shared/settings/keymap-schema.ts` |
-| キーの割り当ての保存 → settings | ユースケース | `src/server/modules/settings/usecase/save-keymap.ts` |
-| 設定の API ハンドラ | API ハンドラ | `src/server/modules/settings/adapter/routes.ts` |
-| ログのファイルの大きさの管理 | インフラ | `src/shared/log/rotate.ts` |
-| ヘルプの画面 | UI | `src/front/pages/help.tsx` |
-| 設定の画面 | UI | `src/front/pages/settings.tsx` |
-| `:map`・`:unmap`・`:tmap`・`:tunmap` の保存、重なりの確認の行 (重なりの判定は `features/buffer-ui.md` の `conflicts.ts`) | UI | `src/front/lib/keymap-commands.ts` |
-| 初回接続と再読み込みの案内 | UI | `src/front/shell/ServerConnectionGate.tsx` |
-| 更新の案内 (ビルドの識別子の比較、チャンクの取得の失敗) | UI | `src/front/lib/build-check.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 導入・更新・登録の解除のコマンド、plist の生成 | インフラ | `src/server/install.ts`、`src/server/modules/settings/domain/launchd-plist.ts` | 足す |
+| データ・状態・実行時のディレクトリの求め方 (XDG の環境変数) | 共有 | `src/shared/env.ts`、`src/shared/db/startup.ts` | 足す |
+| 求めたディレクトリを受け取って使う処理。開いたデータベースは 3 つのディレクトリを持ち、排他のファイルを使う処理へ状態のディレクトリを渡す | 共有、インフラ | `src/shared/db/open.ts`、`src/shared/workspace/sqlite-worktree-activity.ts`、`src/shared/project/sqlite-project-run-activity.ts`、`src/shared/db/restore-state.ts`、`src/server/modules/settings/adapter/restore-files.ts`、`src/server/modules/settings/adapter/install-files.ts`、`src/server/modules/settings/adapter/launchd-environment.ts`、`src/server/runtime.ts`、`src/server/dev.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
+| E2E の起動で 3 つのディレクトリを一時ディレクトリの下に渡す。E2E の前提データは、データのディレクトリのデータベースに書く | E2E | `e2e/start-server.sh`、`e2e/database-path.ts` | 足す |
+| 復元の処理 (`install.js restore`。2 つのプロセスを止める、置き換える、登録し直す) → settings | ユースケース | `src/server/modules/settings/usecase/run-restore.ts` | 足す |
+| launchd の操作の Port と実物 (`launchctl`) | アダプター | `src/server/modules/settings/domain/launchd-port.ts`、`src/server/modules/settings/adapter/launchctl.ts` | 足す |
+| 接続範囲と `/api/me` | TCP の入り口と API ハンドラ | `src/server/network-access.ts`、`src/server/modules/settings/adapter/server-state.ts` | 足す |
+| `db.lock` の取り方、ロックの中でのマイグレーションの呼び出し (当て方は `features/runtime.md` の `migrate.ts`)、途中で止まった復元の後始末 → 全テーブル, settings | インフラ | `src/shared/db/startup.ts` | 足す |
+| バックアップのタイマーと世代の管理 → settings | ユースケース | `src/runner/modules/settings/usecase/backup.ts` | 足す |
+| 復元の依頼 (`restore.json` を書き、復元の処理を起動する) | ユースケース | `src/server/modules/settings/usecase/request-restore.ts` | 足す |
+| `keymap` の形の Zod のスキーマ | 共有 | `src/shared/settings/keymap-schema.ts` | 足す |
+| キーの割り当ての保存 → settings | ユースケース | `src/server/modules/settings/usecase/save-keymap.ts` | 足す |
+| 設定の API ハンドラ | API ハンドラ | `src/server/modules/settings/adapter/routes.ts` | 足す |
+| ログのファイルの大きさの管理 | インフラ | `src/shared/log/rotate.ts` | 足す |
+| ヘルプの画面 | UI | `src/front/pages/help.tsx` | 足す |
+| 設定の画面 | UI | `src/front/pages/settings.tsx` | 足す |
+| `:map`・`:unmap`・`:tmap`・`:tunmap` の保存、重なりの確認の行 (重なりの判定は `features/buffer-ui.md` の `conflicts.ts`) | UI | `src/front/lib/keymap-commands.ts` | 足す |
+| 初回接続と再読み込みの案内 | UI | `src/front/shell/ServerConnectionGate.tsx` | 足す |
+| 更新の案内 (ビルドの識別子の比較、チャンクの取得の失敗) | UI | `src/front/lib/build-check.ts` | 足す |
 
 `src/server/install.ts` は、`vp build` の入力に足して `dist/server/install.js` に出す。
 
