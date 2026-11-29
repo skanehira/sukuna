@@ -182,6 +182,7 @@ export class ConversationSession {
   private responseInputSeq: number | null = null;
   private reply = "";
   private removers: (() => void)[] = [];
+  private removeRecordOpener: (() => void) | null = null;
   private latestRefresh: Promise<void> | undefined;
   private draft: DraftSync;
   private nextFetch = 0;
@@ -332,9 +333,6 @@ export class ConversationSession {
           this.state.data ? this.prompt() : undefined,
         );
     if (main) this.controller.options.prompt = () => this.prompt();
-    const removeRecordOpener = this.controller.registerRecordOpener(this.view, (seq, seqLine) =>
-      this.openRecord(seq, seqLine),
-    );
     this.activeMonitor = monitor;
     const disconnectMonitor = main ? (monitor?.connect() ?? this.registerStop()) : undefined;
     if (!main) this.bindAction(conversationActions.stop, () => this.stopAgent());
@@ -403,7 +401,8 @@ export class ConversationSession {
       if (this.draft.dirty()) void this.saveDraft();
       if (main) this.controller.options.prompt = oldPrompt;
       removePrompt?.();
-      removeRecordOpener();
+      this.removeRecordOpener?.();
+      this.removeRecordOpener = null;
       this.removers.splice(0).forEach((remove) => remove());
       this.handle = null;
     };
@@ -510,6 +509,9 @@ export class ConversationSession {
   }
   bind = (handle: BufferHandle, openAtTail = false): void => {
     this.handle = handle;
+    this.removeRecordOpener ??= this.controller.registerRecordOpener(this.view, (seq, seqLine) =>
+      this.openRecord(seq, seqLine),
+    );
     this.restyle();
     const body: LineInfo[] =
       this.blocks.length || this.question || this.state.data?.queue.length

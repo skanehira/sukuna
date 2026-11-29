@@ -510,15 +510,18 @@ export class BufferController {
     return window?.lines()[window.position().line];
   }
   placeRecord(side: string, seq: number, seqLine: number, column: number): boolean {
-    const window = this.window(side);
-    const target = window && this.recordOpeners.get(window.view)?.(seq, seqLine);
-    if (target) window.flush?.();
-    const line = target
-      ? findSeqLine(this.windowLines(side), target.seq, target.seqLine)
-      : findSeqLine(this.windowLines(side), seq, seqLine);
+    const line = this.openRecordLine(side, seq, seqLine);
     if (line === null) return false;
     this.place(side, line, column);
     return true;
+  }
+  private openRecordLine(side: string, seq: number, seqLine: number): number | null {
+    const window = this.window(side);
+    const target = window && this.recordOpeners.get(window.view)?.(seq, seqLine);
+    if (target) window.flush?.();
+    return target
+      ? findSeqLine(this.windowLines(side), target.seq, target.seqLine)
+      : findSeqLine(this.windowLines(side), seq, seqLine);
   }
   windowPosition(side: string): SavedPosition | undefined {
     return this.window(side)?.position();
@@ -1123,12 +1126,16 @@ export class BufferController {
     )
       return;
     this.restoration = null;
-    const lines = handle.lines();
-    const byId = jump.id ? lines.findIndex((line) => line.id === jump.id) : -1;
+    const byId = jump.id ? handle.lines().findIndex((line) => line.id === jump.id) : -1;
     const bySeq =
-      byId < 0 && jump.seq !== undefined ? findSeqLine(lines, jump.seq, jump.seqLine) : null;
+      byId >= 0 || jump.seq === undefined
+        ? null
+        : side === "main" && jump.seqLine !== undefined
+          ? this.openRecordLine(side, jump.seq, jump.seqLine)
+          : findSeqLine(handle.lines(), jump.seq, jump.seqLine);
+    const line = byId >= 0 ? byId : (bySeq ?? jump.line);
     if (pending.interaction === this.interaction) this.focus(side);
-    handle.place({ line: byId >= 0 ? byId : (bySeq ?? jump.line), column: 0, topLine: jump.line });
+    handle.place({ line, column: 0, topLine: line });
   }
   async jumpBack(): Promise<void> {
     let opening = this.opening;

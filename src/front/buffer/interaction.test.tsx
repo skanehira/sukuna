@@ -575,6 +575,115 @@ describe("別画面へのジャンプ", () => {
   });
 });
 
+describe("Ctrl+o で記録の行へ戻る", () => {
+  const record: LineInfo[] = [
+    { kind: "text", text: "発言", seq: 1, seqLine: 0 },
+    { kind: "tool", text: "▸ 結果", seq: 2, id: "result:2" },
+    { kind: "text", text: "末尾", seq: 3, seqLine: 0 },
+  ];
+  const opened: LineInfo[] = [
+    { kind: "tool", text: "▾ 結果", seq: 2, id: "result:2" },
+    { kind: "tool", text: "一行目", seq: 2, seqLine: 0 },
+    { kind: "tool", text: "二行目", seq: 2, seqLine: 1 },
+  ];
+  it.each([
+    {
+      name: "主のウィンドウで口が畳んだ記録を開くと、開いた本文の行",
+      window: "main",
+      opener: "opens",
+      jump: { line: 4, seq: 2, seqLine: 1 },
+      doc: "発言\n▾ 結果\n一行目\n二行目\n末尾",
+      cursor: "二行目",
+    },
+    {
+      name: "口の無い表示では、記録と本文の行番号で探した行",
+      window: "main",
+      opener: "none",
+      jump: { line: 0, seq: 3, seqLine: 0 },
+      doc: "発言\n▸ 結果\n末尾",
+      cursor: "末尾",
+    },
+    {
+      name: "口が開かない記録では、記録と本文の行番号で探した行",
+      window: "main",
+      opener: "closed",
+      jump: { line: 0, seq: 3, seqLine: 0 },
+      doc: "発言\n▸ 結果\n末尾",
+      cursor: "末尾",
+    },
+    {
+      name: "どれでも見つからないと、積んだときの行番号",
+      window: "main",
+      opener: "none",
+      jump: { line: 1, seq: 9, seqLine: 0 },
+      doc: "発言\n▸ 結果\n末尾",
+      cursor: "▸ 結果",
+    },
+    {
+      name: "右のウィンドウでは口を使わず、無ければ積んだときの行番号",
+      window: "right",
+      opener: "opens",
+      jump: { line: 2, seq: 2, seqLine: 1 },
+      doc: "発言\n▸ 結果\n末尾",
+      cursor: "末尾",
+    },
+  ] as const)(
+    "$name に置き、その行を画面の先頭に出す",
+    async ({ window, opener, jump, doc, cursor }) => {
+      const controller = new BufferController();
+      const handles: Record<string, BufferHandle> = {};
+      const view = { main: "conversation", right: "thread" }[window];
+      const result = render(
+        <Layout
+          controller={controller}
+          main={
+            <Frame title="会話" side="main">
+              <Buffer
+                side="main"
+                viewName="conversation"
+                lines={record}
+                onReady={(h) => (handles.main = h)}
+              />
+            </Frame>
+          }
+          right={
+            <Frame title="スレッド" side="right">
+              <Buffer
+                side="right"
+                viewName="thread"
+                lines={record}
+                onReady={(h) => (handles.right = h)}
+              />
+            </Frame>
+          }
+        />,
+      );
+      if (opener !== "none")
+        controller.registerRecordOpener(view, (seq, seqLine) => {
+          if (opener === "closed") return undefined;
+          handles[window].replace(1, 2, opened);
+          return { seq, seqLine };
+        });
+      controller.jumps.push({ url: "/", window, ...jump });
+      const scroll = vi.spyOn(EditorView, "scrollIntoView");
+      try {
+        await act(async () => controller.jumpBack());
+        const target = EditorView.findFromDOM(
+          within(
+            result.getByRole("region", { name: window === "main" ? "会話" : "スレッド" }),
+          ).getByRole("textbox", { name: "バッファ" }),
+        )!;
+        const line = target.state.doc.lineAt(target.state.selection.main.head);
+        expect({ doc: target.state.doc.toString(), cursor: line.text }).toEqual({ doc, cursor });
+        const top = scroll.mock.calls.findLast(([, options]) => options?.y === "start");
+        expect(target.state.doc.lineAt(top![0] as number).number).toBe(line.number);
+      } finally {
+        scroll.mockRestore();
+      }
+    },
+  );
+});
+
 describe("バッファの検索から戻る", () => {
   it.each([
     ["Escape", false],
