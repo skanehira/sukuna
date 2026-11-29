@@ -87,6 +87,23 @@ const ISSUES = [
 const STATES = ["停止中", "設計レビュー", "実装中", "設計待ち", "精査待ち", "実装待ち", "下書き", "完了", "取り下げ"];
 
 const mk = (rows) => rows.map(([k, t, x]) => ({ k, t, ...(x || {}) }));
+const TOOL_RESULTS = mk([
+  ["you", "あなた"],
+  ["text", "テストを実行して、Issue #42 の内容も確認して。"],
+  ["ai", "AI", { change: "171:AI の札" }],
+  ["tool", "● Bash(vp test --run)"],
+  ["tool", "", { resultKey: "bash", count: "3 行", change: "171:結果の開閉", details: mk([
+    ["tool", "  ⎿  RUN  会話のテスト", { change: "171:空白行を詰めた本文" }],
+    ["tool", "       ✓ 会話を開く"],
+    ["tool", "     1 passed"],
+  ]) }],
+  ["tool", "● issue_get()", { go: { s: "issue", project: "shop-api", issue: 42, tab: 0 } }],
+  ["tool", "", { resultKey: "issue", count: "1 行", details: mk([
+    ["tool", '  ⎿  {"number":42,"title":"在庫の引き当てを追加する"}'],
+  ]) }],
+  ["ai", "AI"],
+  ["text", "テストはすべて通りました。Issue #42 は承認待ちです。"],
+]);
 const CONV = mk([
   ["you", "あなた", { id: "c1" }],
   ["text", "予約 API を作りたい。まず必要な機能を整理して。"],
@@ -99,8 +116,10 @@ const CONV = mk([
   ["text", "開始の 24 時間前までとします。過ぎたら店舗への連絡を案内します。", { id: "d2" }],
   ["tool", "● Read(src/booking/cancel.ts)  84 行", { id: "lastread", go: { s: "file", file: "src/booking/cancel.ts" } }],
   ["tool", "● take_screenshot()"],
-  ["tool", "  ⎿ Took a screenshot of the current page's viewport."],
-  ["shot", "    画像 1 / 1 (Enter で元の大きさで開く)"],
+  ["tool", "", { resultKey: "screenshot", count: "1 行・画像 1 件", change: "171:画像付きの結果", details: mk([
+    ["tool", "  ⎿  Took a screenshot of the current page's viewport."],
+    ["shot", "    画像 1 / 1 (Enter で元の大きさで開く)"],
+  ]) }],
   ["you", "あなた", { id: "c3" }],
   ["text", "在庫の引き当ても同じ API でやりたい。", { id: "mine" }],
   ["sep", "──── ここから未読 ────", { id: "unread" }],
@@ -483,7 +502,8 @@ function decorate(lines, doc, demo) {
     if (l.k === "you" || l.k === "ai") mine = l.k; else if (END.has(l.k)) mine = false;
     const body = (x) => x && !END.has(x.k) && x.k !== "you" && x.k !== "ai" && x.k !== "act";
     const own = mine && body(l) ? ` app-${mine}` + (!body(lines[n - 1]) ? " app-turn-a" : "") + (!body(lines[n + 1]) ? " app-turn-z" : "") : "";
-    const attrs = { ...(padTop(lines, n) || padBottom(lines, n) ? { style: `padding-top:${PAD[l.k] || 0}px` + gapStyle(lines, n) } : {}), ...(l.k === "shot" ? { "data-sketch-change": "153:ツールの結果の画像" } : {}),
+    const attrs = { ...(padTop(lines, n) || padBottom(lines, n) ? { style: `padding-top:${PAD[l.k] || 0}px` + gapStyle(lines, n) } : {}),
+      ...(l.change || (l.k === "shot") ? { "data-sketch-change": l.change || "153:ツールの結果の画像" } : {}),
       ...(demo === "visual" && l.id === "d1" ? { "data-sketch-change": "165:文字単位の選択" } : {}) };
     b.add(line.from, line.from, Decoration.line({ class: (LINE[l.k] || "") + (l.k === "act" ? (l.first ? " app-act-a" : "") + (l.last ? " app-act-z" : "") : "") + own, ...(Object.keys(attrs).length ? { attributes: attrs } : {}) }));
     if (demo === "normal" && l.id === "d1") b.add(line.from + 4, line.from + 5, Decoration.mark({ attributes: { "data-sketch-change": "165:カーソル" } }));
@@ -764,6 +784,9 @@ function PC() {
   const [threads, setThreads] = useKept("pc.threads", []);
   const [queue, setQueue] = useKept("pc.queue", []);
   const [thinking] = useState(() => once("pc.thinking") ?? false);
+  const [showToolResults] = useState(() => once("pc.toolResults") ?? false);
+  const [openResults, setOpenResults] = useState(() => once("pc.openResults") ?? {});
+  const resultOpen = (l) => Boolean(openResults[l.resultKey]);
   const [bufferDemo] = useState(() => once("pc.bufferDemo"));
   const [chatWorking] = useState(() => once("pc.chatWorking") ?? false);
   const [seen, setSeen] = useState(() => new Set(load("pc.seen", [])));
@@ -805,6 +828,7 @@ function PC() {
   const hasUnread = (x) => isChat(x) && !isWorking(x) && !seen.has(goKey(x)) && (x.s === "issue" || (x.s === "conv" && x.project === "shop-api" && !x.conv));
   /* 画面を開く。replace のときは履歴に積まない (issue の中の表示の切り替え) */
   const open = useCallback((g, replace) => {
+    setOpenResults({});
     setHist((h) => {
       const cur = h[h.length - 1], n = { ...(g.s ? { project: cur.project, ...(g.s === "file" || g.s === "issueForm" ? { issue: cur.issue, conv: cur.conv, from: cur.s } : {}) } : cur), ...g };
       if (!("tab" in g) && g.s) n.tab = 0;
@@ -813,7 +837,7 @@ function PC() {
     if (["home", "help", "settings", "terminal", "project", "issueForm", "search", "grep"].includes(g.s)) { setRight(null); setRstack([]); }
     setFocus("main"); setMode(g.s === "terminal" ? "TERMINAL" : "NORMAL"); setInput(null);
   }, []);
-  const back = () => { if (hist.length < 2) return toast("これより前の画面はありません"); setHist((h) => h.slice(0, -1)); setMode("NORMAL"); setInput(null); };
+  const back = () => { if (hist.length < 2) return toast("これより前の画面はありません"); setOpenResults({}); setHist((h) => h.slice(0, -1)); setMode("NORMAL"); setInput(null); };
   /* 右のウィンドウは、開いた順を覚えておき、Ctrl+h で 1 つ前の表示へ戻れる */
   const openRight = (r) => { if (right && right !== r) setRstack((x) => [...x.filter((y) => y !== r), right]); setRight(r); setFocus("right"); };
   const closeRight = () => { setRight(null); setRstack([]); setFocus("main"); };
@@ -824,7 +848,8 @@ function PC() {
   const chat = isChat(v), working = isWorking(v) || (chatWorking && v.s === "conv");
   /* 見本の会話 (目次や判断することを持つ) を開いているか */
   const stopped = v.s === "issue" && (v.tab || 0) === 0 && issueOf(v)?.why === "利用枠切れで停止";
-  const rich = chat && !working && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
+  const toolResultsDemo = showToolResults && v.s === "conv";
+  const rich = chat && !toolResultsDemo && !working && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
   /* 質問と指示の送り先。会話か issue を開いていればそれ、ファイルなどを開いていれば、開く前の会話 */
   const chatV = [...hist].reverse().find((x) => x.s === "conv" || x.s === "issue");
   const dest = chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") ? (chatV.s === "conv" ? `会話: ${convName(chatV)}` : issueName(chatV)) : "";
@@ -846,11 +871,14 @@ function PC() {
     : v.s === "terminal" ? term.map((t) => ({ k: "code", t }))
     : stopped ? STOPPED
     : working ? [...(chatWorking && v.s === "conv" ? WORKING_CHAT : thinking ? WORKING_THINKING : WORKING), ...queue.map((q) => ({ k: "queued", t: `届く前の指示: ${q.text}`, queued: q.id }))]
+    : toolResultsDemo ? TOOL_RESULTS
     : rich ? [...CONV.flatMap((l) => (l.id === "q2" ? [l, ...(answers.q2 ? [{ k: "text", t: `→ あなたの回答${ansSent ? "" : " (まだ送っていない)"}: ${answers.q2}` }] : [])]
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
       ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
     : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, threads });
+  mainLines = mainLines.flatMap((l) => l.resultKey ?
+    [{ ...l, t: `  ${resultOpen(l) ? "▾ 結果を隠す" : "▸ 結果を表示"} (${l.count})` }, ...(resultOpen(l) ? l.details : [])] : [l]);
   if (chat && !working && fresh !== goKey(v) && seen.has(goKey(v))) mainLines = mainLines.map((l) => (l.id === "unread" ? { k: "gone", t: "", id: l.id } : l));
   const mine = sent.filter((x) => x.key === key);
   if (mine.length) mainLines = [...mainLines, ...mine.flatMap((x) => [{ k: "you", t: "あなた" }, ...x.text.split("\n").map((t) => ({ k: "text", t })), ...(x.images ? [{ k: "tool", t: `画像 ${x.images} 件` }] : [])]), { k: "sep", t: "──── AI が応答を作成中 ────" }];
@@ -1036,6 +1064,7 @@ function PC() {
       const w = views.current[where]; w.dispatch({ selection: { anchor: w.state.doc.line(at + 1).from }, scrollIntoView: true });
     }
     const l = linesFor[where][at]; if (!l) return;
+    if (l.resultKey) return setOpenResults((r) => ({ ...r, [l.resultKey]: !r[l.resultKey] }));
     if (l.act === "answer") return ask("回答", { q: "q2", text: answers.q2 || "" });
     if (l.choice) { if (ansSent) return toast("この質問には、回答を送ってあります"); setAnswers((a) => ({ ...a, q1: a.q1 === l.choice ? undefined : l.choice })); return; }
     if (l.jump !== undefined) return jump(l.jump);
@@ -1171,6 +1200,7 @@ function PC() {
     : focus === "prompt" ? [["Ctrl+w k", "会話へ移る (入力欄は開いたまま)"]]
     : /^VISUAL/.test(mode) ? [["Space q", "選んだ箇所に質問"], ["Space c", "選んだ箇所に指示"], ["y", "コピー"], ["Esc", "やめる"]]
     : hereStock ? [["cc", `この${hereStock.kind}を直す`], ["dd", "取り消す"], ["Space l", "ストックの一覧"], ["Space s a", "全部送る"]]
+    : here?.resultKey ? [["Enter", resultOpen(here) ? "結果を隠す" : "結果を表示"]]
     : here?.choice ? [["Enter", "この選択肢を選ぶ (もう一度で外す)"], ["番号 Enter", "番号で選ぶ"], ["i", "入力"]]
     : here?.num ? [["Enter", "実行する"], ["番号 Enter", "番号の操作を実行する"], ["j k", "選ぶ"]]
     : here?.queued ? [["cc", "直す"], ["dd", "取り消す (届く前だけ)"]]
@@ -1211,7 +1241,7 @@ function PC() {
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal" && mode === "TERMINAL"
               ? <pre className="flex-1 overflow-auto px-3 py-1 text-[13px] leading-5 font-mono">{term.join("\n")}█</pre>
-              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
+              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={toolResultsDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
           {working && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
         </Frame>
@@ -1663,6 +1693,9 @@ const SKETCH_VIEWS = {
   "pc-home--whichkey": pc({ s: "home" }, null, { once: { "pc.leader": " " } }),
   "pc-home--switch": pc({ s: "home" }, "switch"),
   "pc-conv--cursor": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal" } }),
+  "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { screenshot: true } } }),
+  "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
+  "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { bash: true } } }),
   "pc-conv--visual": pc(CONV_V, null, { once: { "pc.bufferDemo": "visual" } }),
   "pc-conv--recent": pc(CONV_V, "recent"),
   "pc-conv--working": pc({ ...CONV_V, conv: 1 }, null, { once: { "pc.chatWorking": true } }),
