@@ -1,5 +1,7 @@
 import type { LineInfo } from "./line";
 
+export const BUFFER_LINE_SEPARATOR = "\n";
+
 export type TailPart = "reply" | "question" | "queue" | "issue-footer";
 
 export const TAIL_ORDER: readonly TailPart[] = ["reply", "question", "queue", "issue-footer"];
@@ -39,7 +41,7 @@ export function contentLines(content: BufferContent): LineInfo[] {
 export function contentText(content: BufferContent): string {
   return contentLines(content)
     .map((line) => line.text)
-    .join("\n");
+    .join(BUFFER_LINE_SEPARATOR);
 }
 
 function tailLineCount(content: BufferContent): number {
@@ -72,7 +74,7 @@ function lineRangeChange(
   const total = contentLines(content).length;
   const fromOffset = lineOffset(content, from);
   const toOffset = lineOffset(content, to);
-  const insert = newLines.map((line) => line.text).join("\n");
+  const insert = newLines.map((line) => line.text).join(BUFFER_LINE_SEPARATOR);
 
   if (newLines.length === 0) {
     if (from === to) return { from: fromOffset, to: fromOffset, insert: "" };
@@ -86,13 +88,17 @@ function lineRangeChange(
       return {
         from: fromOffset,
         to: fromOffset,
-        insert: (total > 0 ? "\n" : "") + insert,
+        insert: (total > 0 ? BUFFER_LINE_SEPARATOR : "") + insert,
       };
     }
-    return { from: fromOffset, to: fromOffset, insert: `${insert}\n` };
+    return { from: fromOffset, to: fromOffset, insert: insert + BUFFER_LINE_SEPARATOR };
   }
 
-  return { from: fromOffset, to: toOffset, insert: insert + (to < total ? "\n" : "") };
+  return {
+    from: fromOffset,
+    to: toOffset,
+    insert: insert + (to < total ? BUFFER_LINE_SEPARATOR : ""),
+  };
 }
 
 function usedSpecs(specs: ChangeSpec[]): ChangeSpec[] {

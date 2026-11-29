@@ -101,6 +101,15 @@ const TOOL_RESULTS = mk([
   ["tool", "", { resultKey: "issue", count: "1 行", details: mk([
     ["tool", '  ⎿  {"number":42,"title":"在庫の引き当てを追加する"}'],
   ]) }],
+  ["tool", "● Bash(git status --short)"],
+  ["tool", "● Bash(rm -f tmp/cache.json)"],
+  ["tool", "● Bash(mkdir -p tmp/out)"],
+  ["tool", "", { resultKey: "status", count: "2 行・Bash(git status --short)", details: mk([
+    ["tool", "  ⎿   M src/booking/cancel.ts"],
+    ["tool", "     ?? tmp/"],
+  ]) }],
+  ["tool", "  ⎿  (出力なし・Bash(rm -f tmp/cache.json))", { change: "7:どのツールの結果か" }],
+  ["tool", "  ⎿  (出力なし・Bash(mkdir -p tmp/out))", { change: "7:どのツールの結果か" }],
   ["ai", "AI"],
   ["text", "テストはすべて通りました。Issue #42 は承認待ちです。"],
 ]);

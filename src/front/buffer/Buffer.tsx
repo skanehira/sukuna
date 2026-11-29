@@ -44,6 +44,7 @@ import {
 } from "./state";
 import {
   appendLines,
+  BUFFER_LINE_SEPARATOR,
   contentLines,
   contentText,
   createContent,
@@ -355,6 +356,7 @@ export function Buffer({
       EditorView.lineWrapping,
       ...(config.scrollPastEnd ? [scrollBeyondEnd()] : []),
       EditorState.allowMultipleSelections.of(true),
+      EditorState.lineSeparator.of(BUFFER_LINE_SEPARATOR),
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       bufferChangeFilter,
@@ -459,7 +461,7 @@ export function Buffer({
       const batch = batchRef.current;
       const base = batch?.content ?? view.state.field(bufferField).content;
       const op = numberMenuOperation(base, build(base));
-      const changes = ChangeSet.of(op.specs, contentText(base).length);
+      const changes = ChangeSet.of(op.specs, contentText(base).length, BUFFER_LINE_SEPARATOR);
       const operation = {
         intent: typeof intent === "function" ? intent(base) : intent,
         op,

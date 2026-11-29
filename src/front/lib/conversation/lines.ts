@@ -120,6 +120,7 @@ function resultLines(
   const { seq } = event;
   const { content, truncated, is_error, images = [], omitted_images: omitted = 0 } = event.payload;
   const body = content
+    .replaceAll("\r\n", "\n")
     .split("\n")
     .flatMap((text, seqLine) => (text.trim() === "" ? [] : [{ text, seqLine }]));
   const truncation = truncated ? "出力の一部は保存されていません" : null;

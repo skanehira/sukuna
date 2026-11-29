@@ -86,9 +86,13 @@ it("Ctrl+l と Ctrl+h で履歴を増やさず表示を切り替える", async (
 });
 
 it("閉じた issue の再開メニューから確認なしで API に送り、精査待ちに切り替える", async () => {
-  const issue = issueView({ state: "withdrawn", closedAt: 10 });
-  const reopen = vi.fn(async () => issueView({ state: "triage" }));
-  const { controller, editor, notify } = mount(issue, reopen);
+  const initial = issueView({ state: "withdrawn", closedAt: 10 });
+  let saved = initial;
+  const reopen = vi.fn(async () => {
+    saved = { ...saved, state: "triage", closedAt: null };
+    return saved;
+  });
+  const { controller, editor, notify } = mount(initial, reopen, { getIssue: async () => saved });
   await screen.findByText("この issue を再開する", { exact: true });
   const view = editor();
   await act(async () => {
