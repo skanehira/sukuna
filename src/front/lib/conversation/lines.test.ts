@@ -212,10 +212,52 @@ describe("会話の行", () => {
       payload: { omitted_images: 2 },
       text: "  ⎿  (出力なし)  画像 2 件は保存できなかったため表示できません",
     },
+    {
+      name: "空で実行の行に続かない",
+      payload: {},
+      source: { use: bash, follows: false },
+      text: "  ⎿  (出力なし・Bash(vp test --run))",
+    },
+    {
+      name: "失敗した空で実行の行に続かない",
+      payload: { is_error: true },
+      source: { use: bash, follows: false },
+      text: "  ⎿  失敗 (出力なし・Bash(vp test --run))",
+    },
+    {
+      name: "空で実行の行に続く",
+      payload: {},
+      source: { use: bash, follows: true },
+      text: "  ⎿  (出力なし)",
+    },
+    {
+      name: "失敗した空で実行の行に続く",
+      payload: { is_error: true },
+      source: { use: bash, follows: true },
+      text: "  ⎿  失敗 (出力なし)",
+    },
+    {
+      name: "空で対応する実行の記録が無い",
+      payload: {},
+      source: { follows: false },
+      text: "  ⎿  (出力なし)",
+    },
+    {
+      name: "失敗した空で対応する実行の記録が無い",
+      payload: { is_error: true },
+      source: { follows: false },
+      text: "  ⎿  失敗 (出力なし)",
+    },
+    {
+      name: "切り詰められた空白だけの行で実行の行に続かない",
+      payload: { content: " \n \n", truncated: true },
+      source: { use: bash, follows: false },
+      text: "  ⎿  (出力なし・Bash(vp test --run))  出力の一部は保存されていません",
+    },
   ])(
     "表示する本文も画像も無い結果が $name なら、開閉しない 1 行だけを出す",
-    ({ payload, text }) => {
-      expect(eventLines(result(4, payload), "c1", "/project", null, true)).toEqual([
+    ({ payload, source, text }) => {
+      expect(eventLines(result(4, payload), "c1", "/project", null, true, source)).toEqual([
         { kind: "tool", text, seq: 4 },
       ]);
     },
