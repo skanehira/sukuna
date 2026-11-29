@@ -73,39 +73,71 @@ test.prop([
   );
 });
 
-test.prop([
-  fc
-    .array(
-      fc.string().filter((text) => !text.includes("\n")),
-      { minLength: 1, maxLength: 20 },
-    )
-    .filter((text) => text.at(-1) !== ""),
-  fc.boolean(),
-])("ツールの結果は先頭 3 行を字下げして出し、残りの行数を数えて添える", (text, newline) => {
-  const event: Event = {
-    seq: 9,
-    createdAt: 0,
-    type: "tool_result",
-    payload: {
-      tool_use_id: "tool",
-      is_error: false,
-      content: text.join("\n") + (newline ? "\n" : ""),
-      truncated: false,
-      bytes: 0,
-    },
-  };
-  const shown = text.slice(0, 3).map((line, index) => ({
-    kind: "tool",
-    text: `${index === 0 ? "  ⎿  " : "     "}${line}`,
-    seq: 9,
-    seqLine: index,
-  }));
-  expect(eventLines(event, "c1", "/project")).toEqual(
-    text.length > 3
-      ? [...shown, { kind: "tool", text: `     … +${text.length - 3} 行`, seq: 9 }]
-      : shown,
-  );
+const resultEvent = (content: string, extra: object = {}): Event => ({
+  seq: 9,
+  createdAt: 0,
+  type: "tool_result",
+  payload: {
+    tool_use_id: "tool",
+    is_error: false,
+    content,
+    truncated: false,
+    bytes: 0,
+    ...extra,
+  },
 });
+const row = fc.oneof(
+  fc.string().filter((text) => !text.includes("\n")),
+  fc.constantFrom("", " ", "\t", "  \t "),
+);
+
+test.prop([fc.array(row, { minLength: 1, maxLength: 20 })])(
+  "開いた結果は、保存した本文の空白でない行をすべて順に、その行番号の seqLine 付きで出し、空白だけの行は出さない",
+  (rows) => {
+    const shown = rows.flatMap((text, seqLine) => (text.trim() === "" ? [] : [{ text, seqLine }]));
+    fc.pre(shown.length > 0);
+    const lines = eventLines(resultEvent(rows.join("\n")), "c1", "/project", null, true);
+    expect(lines.slice(1)).toEqual(
+      shown.map(({ text, seqLine }, index) => ({
+        kind: "tool",
+        text: `${index === 0 ? "  ⎿  " : "     "}${text}`,
+        seq: 9,
+        seqLine,
+      })),
+    );
+  },
+);
+
+test.prop([fc.array(row, { minLength: 1, maxLength: 20 }), fc.boolean(), fc.nat({ max: 3 })])(
+  "畳んだ結果は要約の 1 行だけを出す",
+  (rows, error, images) => {
+    const content = rows.join("\n");
+    fc.pre(images > 0 || rows.some((text) => text.trim() !== ""));
+    const lines = eventLines(
+      resultEvent(content, {
+        is_error: error,
+        ...(images
+          ? {
+              images: Array.from({ length: images }, (_, index) => ({
+                id: `image-${index}`,
+                media_type: "image/png",
+              })),
+            }
+          : {}),
+      }),
+      "c1",
+      "/project",
+    );
+    expect(lines).toEqual([
+      {
+        kind: "tool",
+        text: expect.stringMatching(/^ {2}▸ 結果を表示 \(.+\)$/),
+        seq: 9,
+        id: "result:9",
+      },
+    ]);
+  },
+);
 
 test.prop([
   fc.array(
@@ -115,34 +147,20 @@ test.prop([
   fc.uniqueArray(fc.stringMatching(/^[0-9A-HJKMNP-TV-Z]{26}$/), { maxLength: 20 }),
   fc.nat({ max: 30 }),
 ])(
-  "ツールの結果の文の行の後に、保存できた画像ごとに k / n の行を並べ、保存できなかった画像があれば最後にその数の行を出す",
+  "開いた結果は、本文の行の後に、保存できた画像ごとに k / n の行を並べ、保存できなかった画像があれば最後にその数の行を出す",
   (text, images, omitted) => {
-    const payload = {
-      tool_use_id: "tool",
-      is_error: false,
-      content: text.join("\n"),
-      truncated: false,
-      bytes: 0,
-    };
-    const event = (extra: object): Event => ({
-      seq: 9,
-      createdAt: 0,
-      type: "tool_result",
-      payload: { ...payload, ...extra },
-    });
-    expect(
-      eventLines(
-        event({
-          ...(images.length
-            ? { images: images.map((id) => ({ id, media_type: "image/png" })) }
-            : {}),
-          ...(omitted ? { omitted_images: omitted } : {}),
-        }),
-        "c1",
-        "/project",
-      ),
-    ).toEqual([
-      ...eventLines(event({}), "c1", "/project"),
+    const lines = eventLines(
+      resultEvent(text.join("\n"), {
+        ...(images.length ? { images: images.map((id) => ({ id, media_type: "image/png" })) } : {}),
+        ...(omitted ? { omitted_images: omitted } : {}),
+      }),
+      "c1",
+      "/project",
+      null,
+      true,
+    );
+    expect(lines.slice(1)).toEqual([
+      ...eventLines(resultEvent(text.join("\n")), "c1", "/project", null, true).slice(1),
       ...images.map((id, index) => ({
         kind: "tool",
         text: `     画像 ${index + 1} / ${images.length} (Enter で元の大きさで開く)`,

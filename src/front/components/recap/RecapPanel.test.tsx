@@ -1378,3 +1378,168 @@ it("削除を戻すときは削除で外したリンクだけを戻し、別タ�
   await flush();
   expect(current.items).toEqual([original[0], updated, original[2], last]);
 });
+
+const bashUse = (seq: number): Event => ({
+  seq,
+  createdAt: seq,
+  type: "tool_use",
+  payload: {
+    tool_use_id: "bash",
+    name: "Bash",
+    input: { command: "ls" },
+    parent_tool_use_id: null,
+  },
+});
+const bashResult = (
+  seq: number,
+  content: string,
+  extra: Partial<Extract<Event, { type: "tool_result" }>["payload"]> = {},
+): Event => ({
+  seq,
+  createdAt: seq,
+  type: "tool_result",
+  payload: { tool_use_id: "bash", is_error: false, content, truncated: false, bytes: 0, ...extra },
+});
+it.each([
+  {
+    name: "ツールの実行",
+    events: [...events.slice(0, 3), bashUse(4), bashResult(5, "a.ts")],
+    lastReadSeq: 3,
+    expected: ["最後の指示", "ここから未読", "AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"],
+  },
+  {
+    name: "AI の帯の中のツールの実行のあとの結果",
+    events: [
+      ...events.slice(0, 3),
+      { ...events[3], payload: { text: "調べます", parent_tool_use_id: null } },
+      bashUse(5),
+      bashResult(6, "a.ts"),
+    ],
+    lastReadSeq: 5,
+    expected: ["調べます", "● Bash(ls)", "ここから未読", "AI", "  ▸ 結果を表示 (1 行)"],
+  },
+] as Array<{ name: string; events: Event[]; lastReadSeq: number; expected: string[] }>)(
+  "（US-014）未読の最初が$nameのとき、「ここから未読」のあとに「AI」の札とツールの行が続く",
+  async ({ events, lastReadSeq, expected }) => {
+    await mount({ events, lastReadSeq });
+    expect(editor("会話: 再開").state.doc.toString().split("\n").slice(-expected.length)).toEqual(
+      expected,
+    );
+  },
+);
+
+it("（US-014）目次から畳んだ結果の本文を検索し、一致した行へ移ると結果が開いてその行に移り、開いたあとの検索でもその行が 1 度だけ一致する", async () => {
+  const { controller } = await mount({
+    events: [...events, bashUse(6), bashResult(7, "a.ts\n\n  needle.ts")],
+  });
+  const view = editor("会話: 再開");
+  expect(view.state.doc.toString().split("\n").slice(-2)).toEqual([
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (2 行)",
+  ]);
+  await act(() => controller.run("recap.toc"));
+  await flush();
+  act(() => editor("目次").focus());
+  key(editor("目次"), "/");
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: "needle" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  await flush();
+  expect(editor("検索結果").state.doc.toString()).toBe(
+    "章 0\n決まったこと 0\n本文 1\n       needle.ts",
+  );
+  select(editor("検索結果"), "       needle.ts");
+  key(editor("検索結果"), "Enter");
+  await flush();
+  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+    "  ▾ 結果を隠す (2 行)",
+    "  ⎿  a.ts",
+    "       needle.ts",
+  ]);
+  expect(selected(view)).toBe("       needle.ts");
+  expect(await searchBody(controller, "needle")).toBe(
+    "章 0\n決まったこと 0\n本文 1\n       needle.ts",
+  );
+});
+
+async function searchBody(controller: BufferController, query: string) {
+  await act(() => controller.run("recap.toc"));
+  await flush();
+  act(() => editor("目次").focus());
+  key(editor("目次"), "/");
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: query } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  await flush();
+  return editor("検索結果").state.doc.toString();
+}
+
+it("（US-014）目次の検索で、畳んだ結果は画面に出ている要約の文言で一致する", async () => {
+  const { controller } = await mount({
+    events: [...events, bashUse(6), bashResult(7, "a.ts")],
+  });
+  expect(await searchBody(controller, "結果を")).toBe(
+    "章 0\n決まったこと 0\n本文 1\n  ▸ 結果を表示 (1 行)",
+  );
+});
+
+it.each([
+  {
+    name: "切り詰めの案内",
+    query: "保存されていません",
+    line: "     出力の一部は保存されていません",
+  },
+  { name: "画像の行", query: "元の大きさ", line: "     画像 1 / 1 (Enter で元の大きさで開く)" },
+  {
+    name: "保存できなかった画像の案内",
+    query: "保存できなかった",
+    line: "     画像 1 件は保存できなかったため表示できません",
+  },
+])(
+  "（US-014）目次の検索で、結果の「$name」は畳んでいるあいだは一致せず、開くと一致する",
+  async ({ query, line }) => {
+    const { controller } = await mount({
+      events: [
+        ...events,
+        bashUse(6),
+        bashResult(7, "a.ts", {
+          truncated: true,
+          images: [{ id: "01J0000000000000000000000A", media_type: "image/png" }],
+          omitted_images: 1,
+        }),
+      ],
+    });
+    expect(await searchBody(controller, query)).toBe("章 0\n決まったこと 0\n本文 0");
+    const view = editor("会話: 再開");
+    select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
+    key(view, "Enter");
+    await flush();
+    expect(await searchBody(controller, query)).toBe(`章 0\n決まったこと 0\n本文 1\n${line}`);
+  },
+);
+
+it("（US-014）決まったことから結果の要約の行へ移るときは、結果を開かずに要約の行へ移る", async () => {
+  const { controller } = await mount({
+    events: [...events, bashUse(6), bashResult(7, "a.ts")],
+    api: {
+      decisions: async () => ({
+        ...decisions,
+        items: [
+          { id: "D4", kind: "decision", text: "結果を見る", reason: null, seq: 7, changedTo: null },
+        ],
+      }),
+    },
+  });
+  await act(() => controller.run("recap.decisions"));
+  await flush();
+  select(editor("決まったこと"), "決定: 結果を見る");
+  key(editor("決まったこと"), "Enter");
+  await flush();
+  const view = editor("会話: 再開");
+  expect(selected(view)).toBe("  ▸ 結果を表示 (1 行)");
+  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+    "保留の根拠",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+  ]);
+});

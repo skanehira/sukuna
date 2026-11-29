@@ -61,6 +61,19 @@
       ]
     },
     {
+      "match": "^テストを実行して、Issue #4201 の内容も確認して$",
+      "steps": [
+        {
+          "tool": "Bash",
+          "input": { "command": "vp test --run" },
+          "result": "\n RUN  会話のテスト\n\n   ✓ 会話を開く\n  \n 1 passed\n"
+        },
+        { "tool": "mcp__sukuna__issue_get", "input": { "number": 4201 } },
+        { "text": "テストはすべて通りました。Issue #4201 は下書きです。" },
+        { "end": "success" }
+      ]
+    },
+    {
       "match": "^予約 API を作って$",
       "steps": [
         {

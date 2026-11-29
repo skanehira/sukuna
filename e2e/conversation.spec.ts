@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import Database from "better-sqlite3";
+import { databasePath } from "./database-path";
 import { capture } from "./evidence";
 
 test("キーだけで会話を始め、指示を送り、2 問に答えると AI が続きを返す", async ({ page }) => {
@@ -41,4 +43,80 @@ test("キーだけで会話を始め、指示を送り、2 問に答えると AI
     conversation.getByText("選んだ方針で設計を進めます。", { exact: true }),
   ).toBeVisible();
   await capture(page, "回答を送り、AI の続きが表示された状態");
+});
+
+test("（US-014）開発者の発言の直後に AI がツールを実行すると、「AI」の札の下にツールが並び、結果の行の Enter で開閉できる", async ({
+  page,
+}) => {
+  const home = process.env.SUKUNA_E2E_HOME;
+  if (!home) throw new Error("E2E のデータディレクトリがありません。");
+  const issueId = "e2e-tool-results-4201";
+  const db = new Database(databasePath(home), { fileMustExist: true });
+  try {
+    const now = Date.now();
+    db.prepare(
+      "INSERT INTO issues (id, project_id, number, title, state, created_at, updated_at) VALUES (?, 'e2e-shop-api', 4201, '結果の開閉を確かめる', 'draft', ?, ?)",
+    ).run(issueId, now, now);
+  } finally {
+    db.close();
+  }
+  try {
+    await page.goto("/");
+    await expect(
+      page
+        .getByRole("region", { name: "一覧", exact: true })
+        .getByRole("textbox", { name: "バッファ" }),
+    ).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("n");
+    const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
+    await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
+    await page.keyboard.press("1");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+    const conversation = page.getByRole("region", { name: /^会話: / });
+    await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+    await page.keyboard.press("i");
+    await expect(page.getByRole("textbox", { name: "指示", exact: true })).toBeFocused();
+    await page.keyboard.type("テストを実行して、Issue #4201 の内容も確認して");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+
+    const lines = conversation.locator(".cm-line");
+    const bash = lines.filter({ hasText: "● Bash(vp test --run)" });
+    const bashSummary = bash.locator("xpath=following-sibling::div[1]");
+    const issue = lines.filter({ hasText: "● issue_get()" });
+    const issueSummary = issue.locator("xpath=following-sibling::div[1]");
+    const tag = bash.locator("xpath=preceding-sibling::div[1]");
+    await expect(issueSummary).toContainText("▸ 結果を表示");
+    await expect(bashSummary).toContainText("▸ 結果を表示");
+    await expect(tag.locator(".cm-speaker-ai")).toHaveCount(1);
+    await expect(bash.locator("xpath=following-sibling::div[2]")).toHaveText(/● issue_get\(\)/);
+    await expect(lines.filter({ hasText: "会話を開く" })).toHaveCount(0);
+    await capture(page, "ツールの結果が畳まれた会話");
+
+    await page.keyboard.press("/");
+    await page.keyboard.type("結果を表示");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(bashSummary).toContainText("▾ 結果を隠す");
+    const run = lines.filter({ hasText: "RUN  会話のテスト" });
+    await expect(run).toBeVisible();
+    await expect(run.locator("xpath=following-sibling::div[1]")).toContainText("✓ 会話を開く");
+    await expect(run.locator("xpath=following-sibling::div[2]")).toContainText("1 passed");
+    await expect(issueSummary).toContainText("▸ 結果を表示");
+    await capture(page, "Bash の結果を開いた会話");
+
+    await page.keyboard.press("Enter");
+    await expect(bashSummary).toContainText("▸ 結果を表示");
+    await expect(lines.filter({ hasText: "会話を開く" })).toHaveCount(0);
+    await capture(page, "Bash の結果を畳み直した会話");
+  } finally {
+    const cleanup = new Database(databasePath(home), { fileMustExist: true });
+    try {
+      cleanup.prepare("DELETE FROM issues WHERE id = ?").run(issueId);
+    } finally {
+      cleanup.close();
+    }
+  }
 });

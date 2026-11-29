@@ -174,40 +174,129 @@ describe("会話の行", () => {
     );
     expect(eventLines(diff, "c1", "/project", null, true).length).toBe(count);
   });
+  const result = (
+    seq: number,
+    payload: Partial<Extract<Event, { type: "tool_result" }>["payload"]>,
+  ): Event =>
+    event(seq, {
+      type: "tool_result",
+      payload: {
+        tool_use_id: "t",
+        is_error: false,
+        content: "",
+        truncated: false,
+        bytes: 0,
+        ...payload,
+      },
+    });
+  const bash = event(3, {
+    type: "tool_use",
+    payload: {
+      tool_use_id: "t",
+      name: "Bash",
+      input: { command: "vp test --run\nvp check" },
+      parent_tool_use_id: null,
+    },
+  }) as Extract<Event, { type: "tool_use" }>;
   it.each([
+    { name: "空", payload: {}, text: "  ⎿  (出力なし)" },
+    { name: "空白だけの行", payload: { content: "\n  \n\t\n" }, text: "  ⎿  (出力なし)" },
+    { name: "失敗した空", payload: { is_error: true }, text: "  ⎿  失敗 (出力なし)" },
     {
-      name: "空",
-      content: "",
-      truncated: false,
-      expected: [{ kind: "tool", text: "  ⎿  (出力なし)", seq: 4 }],
+      name: "切り詰められた空白だけの行",
+      payload: { content: " \n \n", truncated: true },
+      text: "  ⎿  (出力なし)  出力の一部は保存されていません",
     },
     {
-      name: "改行だけ",
-      content: "\n\n",
-      truncated: false,
-      expected: [{ kind: "tool", text: "  ⎿  (出力なし)", seq: 4 }],
-    },
-    {
-      name: "切り詰められた 5 行",
-      content: "一\n二\n三\n四\n五",
-      truncated: true,
-      expected: [
-        { kind: "tool", text: "  ⎿  一", seq: 4, seqLine: 0 },
-        { kind: "tool", text: "     二", seq: 4, seqLine: 1 },
-        { kind: "tool", text: "     三", seq: 4, seqLine: 2 },
-        { kind: "tool", text: "     … +2 行以上", seq: 4 },
-      ],
+      name: "1 枚も保存できなかった画像",
+      payload: { omitted_images: 2 },
+      text: "  ⎿  (出力なし)  画像 2 件は保存できなかったため表示できません",
     },
   ])(
-    "ツールの結果が $name のとき、その旨か残りの行数を添える",
-    ({ content, truncated, expected }) => {
-      const result = event(4, {
-        type: "tool_result",
-        payload: { tool_use_id: "t", is_error: false, content, truncated, bytes: 0 },
-      });
-      expect(eventLines(result, "c1", "/project")).toEqual(expected);
+    "表示する本文も画像も無い結果が $name なら、開閉しない 1 行だけを出す",
+    ({ payload, text }) => {
+      expect(eventLines(result(4, payload), "c1", "/project", null, true)).toEqual([
+        { kind: "tool", text, seq: 4 },
+      ]);
     },
   );
+  it.each([
+    { name: "本文の行", payload: { content: "一\n\n二\n三\n" }, source: undefined, count: "3 行" },
+    {
+      name: "本文と画像",
+      payload: { content: "撮った", images: [{ id: "a", media_type: "image/png" }] },
+      source: undefined,
+      count: "1 行・画像 1 件",
+    },
+    {
+      name: "画像だけ",
+      payload: { content: "\n", images: [{ id: "a", media_type: "image/png" }] },
+      source: undefined,
+      count: "画像 1 件",
+    },
+    {
+      name: "失敗",
+      payload: { content: "一\n二", is_error: true },
+      source: undefined,
+      count: "2 行・失敗",
+    },
+    {
+      name: "実行の行に続かない",
+      payload: { content: "一" },
+      source: { use: bash, follows: false },
+      count: "1 行・Bash(vp test --run)",
+    },
+    {
+      name: "実行の行に続く",
+      payload: { content: "一" },
+      source: { use: bash, follows: true },
+      count: "1 行",
+    },
+    {
+      name: "対応する実行の記録が無い",
+      payload: { content: "一" },
+      source: { follows: false },
+      count: "1 行",
+    },
+  ])("結果が $name のとき、要約に「$count」を出す", ({ payload, source, count }) => {
+    const lines = (open: boolean) =>
+      eventLines(result(4, payload), "c1", "/project", null, open, source);
+    expect(lines(false)).toEqual([
+      { kind: "tool", text: `  ▸ 結果を表示 (${count})`, seq: 4, id: "result:4" },
+    ]);
+    expect(lines(true)[0]).toEqual({
+      kind: "tool",
+      text: `  ▾ 結果を隠す (${count})`,
+      seq: 4,
+      id: "result:4",
+    });
+  });
+  it("（US-014）開いた結果は空白だけの行を詰め、本文の字下げと保存した本文の行番号を保つ", () => {
+    expect(
+      eventLines(
+        result(4, { content: "\n  RUN 会話のテスト\n\n    ✓ 会話を開く\n   \n1 passed\n" }),
+        "c1",
+        "/project",
+        null,
+        true,
+      ),
+    ).toEqual([
+      { kind: "tool", text: "  ▾ 結果を隠す (3 行)", seq: 4, id: "result:4" },
+      { kind: "tool", text: "  ⎿    RUN 会話のテスト", seq: 4, seqLine: 1 },
+      { kind: "tool", text: "         ✓ 会話を開く", seq: 4, seqLine: 3 },
+      { kind: "tool", text: "     1 passed", seq: 4, seqLine: 5 },
+    ]);
+  });
+  it("切り詰められた結果を開くと、本文の後に保存されていない旨を出す", () => {
+    expect(
+      eventLines(result(4, { content: "一\n二", truncated: true }), "c1", "/project", null, true),
+    ).toEqual([
+      { kind: "tool", text: "  ▾ 結果を隠す (2 行)", seq: 4, id: "result:4" },
+      { kind: "tool", text: "  ⎿  一", seq: 4, seqLine: 0 },
+      { kind: "tool", text: "     二", seq: 4, seqLine: 1 },
+      { kind: "tool", text: "     出力の一部は保存されていません", seq: 4 },
+    ]);
+  });
   it.each([
     {
       name: "文と保存できた画像と保存できなかった画像",
@@ -215,6 +304,7 @@ describe("会話の行", () => {
       images: ["01J0000000000000000000000A", "01J0000000000000000000000B"],
       omitted: 1,
       expected: [
+        { kind: "tool", text: "  ▾ 結果を隠す (1 行・画像 2 件)", seq: 5, id: "result:5" },
         { kind: "tool", text: "  ⎿  Took a screenshot.", seq: 5, seqLine: 0 },
         {
           kind: "tool",
@@ -243,10 +333,10 @@ describe("会話の行", () => {
       images: ["01J0000000000000000000000A"],
       omitted: 0,
       expected: [
-        { kind: "tool", text: "  ⎿  画像 1 件", seq: 5 },
+        { kind: "tool", text: "  ▾ 結果を隠す (画像 1 件)", seq: 5, id: "result:5" },
         {
           kind: "tool",
-          text: "     画像 1 / 1 (Enter で元の大きさで開く)",
+          text: "  ⎿  画像 1 / 1 (Enter で元の大きさで開く)",
           seq: 5,
           image: {
             url: "/api/conversations/c1/images/01J0000000000000000000000A",
@@ -255,34 +345,18 @@ describe("会話の行", () => {
         },
       ],
     },
-    {
-      name: "文が無く 1 枚も保存できなかった画像",
-      content: "",
-      images: [],
-      omitted: 2,
-      expected: [
-        { kind: "tool", text: "  ⎿  画像 2 件 (表示できません)", seq: 5 },
-        { kind: "tool", text: "     画像 2 件は保存できなかったため表示できません", seq: 5 },
-      ],
-    },
   ])(
-    "ツールの結果が $name のとき、結果の行の下に画像の行を並べる",
+    "画像を含む結果が $name のとき、開くと本文の後に画像の行を並べる",
     ({ content, images, omitted, expected }) => {
-      const result = event(5, {
-        type: "tool_result",
-        payload: {
-          tool_use_id: "t",
-          is_error: false,
-          content,
-          truncated: false,
-          bytes: 0,
-          ...(images.length
-            ? { images: images.map((id) => ({ id, media_type: "image/png" })) }
-            : {}),
-          ...(omitted ? { omitted_images: omitted } : {}),
-        },
+      const value = result(5, {
+        content,
+        ...(images.length ? { images: images.map((id) => ({ id, media_type: "image/png" })) } : {}),
+        ...(omitted ? { omitted_images: omitted } : {}),
       });
-      expect(eventLines(result, "c1", "/project")).toEqual(expected);
+      expect(eventLines(value, "c1", "/project", null, true)).toEqual(expected);
+      expect(eventLines(value, "c1", "/project")).toEqual([
+        { ...expected[0], text: expected[0].text.replace("▾ 結果を隠す", "▸ 結果を表示") },
+      ]);
     },
   );
   it("切替一覧はプロジェクトごとに会話・対象 issue・開始メニューを並べ、現在のプロジェクトだけ worktree の開始を出す", () => {

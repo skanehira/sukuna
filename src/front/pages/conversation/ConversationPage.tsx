@@ -99,7 +99,8 @@ export function ConversationPage({
           let record = handle.findSeq(recordSeq, recordLine);
           if (record === null && recordLine !== undefined) {
             session.expandDiff(recordSeq, true);
-            record = handle.findSeq(recordSeq, recordLine);
+            const target = session.openRecord(recordSeq, recordLine);
+            record = handle.findSeq(target?.seq ?? recordSeq, target ? target.seqLine : recordLine);
           }
           if (record !== null) handle.jumpTo(record, { remember: false, column: recordColumn });
         }}

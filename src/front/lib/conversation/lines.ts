@@ -1,11 +1,14 @@
+import { bandAfter, type Band } from "../../buffer/band";
 import type { LineInfo } from "../../buffer/line";
 import type { Event, Project } from "./types";
 
 const RESULT_HEAD = "  ⎿  ";
 const RESULT_INDENT = "     ";
-const RESULT_ROWS = 3;
 
 export type ConversationLine = LineInfo & { image?: { url: string; alt: string } };
+export type ToolUseEvent = Extract<Event, { type: "tool_use" }>;
+export type ToolResultEvent = Extract<Event, { type: "tool_result" }>;
+export type ResultSource = { use?: ToolUseEvent; follows: boolean };
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -79,12 +82,102 @@ export function stoppedText(
 export function conversationImageUrl(conversationId: string, imageId: string): string {
   return `/api/conversations/${encodeURIComponent(conversationId)}/images/${encodeURIComponent(imageId)}`;
 }
+function toolLabel(name: string, input: unknown, cwd: string): string {
+  const tool = name.startsWith("mcp__") ? name.split("__").at(-1)! : name;
+  return `${tool}(${toolSubject(name, input, cwd)})`;
+}
+const BAND_TOOL_EVENTS: ReadonlySet<Event["type"]> = new Set(["tool_use", "tool_result", "diff"]);
+export function withAiSpeaker(event: Event, before: Band | null, lines: LineInfo[]): LineInfo[] {
+  if (!BAND_TOOL_EVENTS.has(event.type)) return lines;
+  const at = lines.findIndex((line) => line.kind !== "separator");
+  if (at < 0 || bandAfter(lines.slice(0, at), before) === "ai") return lines;
+  return [...lines.slice(0, at), { kind: "speaker", text: "AI" }, ...lines.slice(at)];
+}
+export function resultSource<B extends { event: Event; lines: readonly LineInfo[] }>(
+  blocks: readonly B[],
+  result: ToolResultEvent,
+): { use?: B; follows: boolean } {
+  const use = blocks.find(
+    (block) =>
+      block.event.type === "tool_use" &&
+      block.event.payload.tool_use_id === result.payload.tool_use_id,
+  );
+  return {
+    use,
+    follows: use !== undefined && blocks.findLast((block) => block.lines.length > 0) === use,
+  };
+}
+export function resultSummaryId(seq: number): string {
+  return `result:${seq}`;
+}
+function resultLines(
+  event: ToolResultEvent,
+  id: string,
+  cwd: string,
+  open: boolean,
+  { use, follows }: ResultSource,
+): ConversationLine[] {
+  const { seq } = event;
+  const { content, truncated, is_error, images = [], omitted_images: omitted = 0 } = event.payload;
+  const body = content
+    .split("\n")
+    .flatMap((text, seqLine) => (text.trim() === "" ? [] : [{ text, seqLine }]));
+  const truncation = truncated ? "出力の一部は保存されていません" : null;
+  const unsaved = omitted ? `画像 ${omitted} 件は保存できなかったため表示できません` : null;
+  if (body.length === 0 && images.length === 0)
+    return [
+      {
+        kind: "tool",
+        text: [`${RESULT_HEAD}${is_error ? "失敗 " : ""}(出力なし)`, truncation, unsaved]
+          .filter(Boolean)
+          .join("  "),
+        seq,
+      },
+    ];
+  const count = [
+    body.length ? `${body.length} 行` : null,
+    images.length ? `画像 ${images.length} 件` : null,
+    is_error ? "失敗" : null,
+    use && !follows ? toolLabel(use.payload.name, use.payload.input, cwd) : null,
+  ]
+    .filter(Boolean)
+    .join("・");
+  const summary: ConversationLine = {
+    kind: "tool",
+    text: `  ${open ? "▾ 結果を隠す" : "▸ 結果を表示"} (${count})`,
+    seq,
+    id: resultSummaryId(seq),
+  };
+  if (!open) return [summary];
+  const opened: (Omit<ConversationLine, "kind" | "seq"> & { text: string })[] = [
+    ...body,
+    ...(truncation ? [{ text: truncation }] : []),
+    ...images.map((image, index) => {
+      const alt = `画像 ${index + 1} / ${images.length}`;
+      return {
+        text: `${alt} (Enter で元の大きさで開く)`,
+        image: { url: conversationImageUrl(id, image.id), alt },
+      };
+    }),
+    ...(unsaved ? [{ text: unsaved }] : []),
+  ];
+  return [
+    summary,
+    ...opened.map((line, index): ConversationLine => ({
+      kind: "tool",
+      ...line,
+      text: `${index === 0 ? RESULT_HEAD : RESULT_INDENT}${line.text}`,
+      seq,
+    })),
+  ];
+}
 export function eventLines(
   event: Event,
   id: string,
   cwd: string,
   result: string | null = null,
   expanded = false,
+  source: ResultSource = { follows: true },
 ): ConversationLine[] {
   const { seq } = event;
   const line = (kind: LineInfo["kind"], text: string, extra: Partial<LineInfo> = {}): LineInfo => ({
@@ -122,61 +215,15 @@ export function eventLines(
     case "tool_use": {
       const { name, input } = event.payload;
       const target = toolTarget(name, input, result, id, cwd);
-      const tool = name.startsWith("mcp__") ? name.split("__").at(-1)! : name;
       return [
-        line("tool", `● ${tool}(${toolSubject(name, input, cwd)})`, {
+        line("tool", `● ${toolLabel(name, input, cwd)}`, {
           seqLine: 0,
           ...(target ? { target } : {}),
         }),
       ];
     }
-    case "tool_result": {
-      const { content, truncated, images = [], omitted_images: omitted = 0 } = event.payload;
-      const pictures: ConversationLine[] = [
-        ...images.map((image, index) => {
-          const alt = `画像 ${index + 1} / ${images.length}`;
-          return {
-            ...line("tool", `${RESULT_INDENT}${alt} (Enter で元の大きさで開く)`),
-            image: {
-              url: conversationImageUrl(id, image.id),
-              alt,
-            },
-          };
-        }),
-        ...(omitted
-          ? [line("tool", `${RESULT_INDENT}画像 ${omitted} 件は保存できなかったため表示できません`)]
-          : []),
-      ];
-      const output = content.replace(/\n+$/, "");
-      if (output === "")
-        return [
-          line(
-            "tool",
-            `${RESULT_HEAD}${
-              images.length
-                ? `画像 ${images.length} 件`
-                : omitted
-                  ? `画像 ${omitted} 件 (表示できません)`
-                  : "(出力なし)"
-            }`,
-          ),
-          ...pictures,
-        ];
-      const rows = output.split("\n");
-      const shown = rows
-        .slice(0, RESULT_ROWS)
-        .map((text, seqLine) =>
-          line("tool", `${seqLine === 0 ? RESULT_HEAD : RESULT_INDENT}${text}`, { seqLine }),
-        );
-      const rest = rows.length - RESULT_ROWS;
-      return rest > 0
-        ? [
-            ...shown,
-            line("tool", `${RESULT_INDENT}… +${rest} 行${truncated ? "以上" : ""}`),
-            ...pictures,
-          ]
-        : [...shown, ...pictures];
-    }
+    case "tool_result":
+      return resultLines(event, id, cwd, expanded, source);
     case "diff": {
       let seqLine = 0;
       const created = (event.payload.content ?? "").split("\n");
