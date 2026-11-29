@@ -1565,6 +1565,32 @@ it("2 つのツールが同時に動き、結果が対応する実行の行に�
   ]);
 });
 
+it("（US-014）複数のツールが同時に動くと、実行の行に続かない結果の行に、出力の無い結果も含めて、どのツールの結果かが表示される", async () => {
+  const f = await resultFixture([
+    instruction(1, "片付けて"),
+    toolUse(2, "status", "Bash", { command: "git status --short" }),
+    toolUse(3, "rm", "Bash", { command: "rm -f tmp/cache.json" }),
+    toolUse(4, "mkdir", "Bash", { command: "mkdir -p tmp/out" }),
+    toolResult(5, "status", " M a.ts\n?? b.ts"),
+    toolResult(6, "rm", ""),
+    {
+      seq: 7,
+      createdAt: 7,
+      type: "tool_result",
+      payload: { tool_use_id: "mkdir", is_error: true, content: "", truncated: false, bytes: 0 },
+    },
+  ]);
+  expect(f.shown().slice(2)).toEqual([
+    "AI",
+    "● Bash(git status --short)",
+    "● Bash(rm -f tmp/cache.json)",
+    "● Bash(mkdir -p tmp/out)",
+    "  ▸ 結果を表示 (2 行・Bash(git status --short))",
+    "  ⎿  (出力なし・Bash(rm -f tmp/cache.json))",
+    "  ⎿  失敗 (出力なし・Bash(mkdir -p tmp/out))",
+  ]);
+});
+
 it("許可の答えの行が実行と結果の間に入ると、結果の要約にツール名と対象を付け、その前に「AI」の札を出す", async () => {
   const f = await resultFixture([
     instruction(1, "消して"),

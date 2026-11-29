@@ -125,11 +125,16 @@ function resultLines(
     .flatMap((text, seqLine) => (text.trim() === "" ? [] : [{ text, seqLine }]));
   const truncation = truncated ? "出力の一部は保存されていません" : null;
   const unsaved = omitted ? `画像 ${omitted} 件は保存できなかったため表示できません` : null;
+  const label = use && !follows ? toolLabel(use.payload.name, use.payload.input, cwd) : null;
   if (body.length === 0 && images.length === 0)
     return [
       {
         kind: "tool",
-        text: [`${RESULT_HEAD}${is_error ? "失敗 " : ""}(出力なし)`, truncation, unsaved]
+        text: [
+          `${RESULT_HEAD}${is_error ? "失敗 " : ""}(${["出力なし", label].filter(Boolean).join("・")})`,
+          truncation,
+          unsaved,
+        ]
           .filter(Boolean)
           .join("  "),
         seq,
@@ -139,7 +144,7 @@ function resultLines(
     body.length ? `${body.length} 行` : null,
     images.length ? `画像 ${images.length} 件` : null,
     is_error ? "失敗" : null,
-    use && !follows ? toolLabel(use.payload.name, use.payload.input, cwd) : null,
+    label,
   ]
     .filter(Boolean)
     .join("・");
