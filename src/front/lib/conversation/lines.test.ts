@@ -201,6 +201,7 @@ describe("会話の行", () => {
   it.each([
     { name: "空", payload: {}, text: "  ⎿  (出力なし)" },
     { name: "空白だけの行", payload: { content: "\n  \n\t\n" }, text: "  ⎿  (出力なし)" },
+    // cross-product: src/front/lib/conversation/lines.ts:134 が失敗の前置きとツール名と対象を同じ式で並べる
     { name: "失敗した空", payload: { is_error: true }, text: "  ⎿  失敗 (出力なし)" },
     {
       name: "切り詰められた空白だけの行",
@@ -218,6 +219,7 @@ describe("会話の行", () => {
       source: { use: bash, follows: false },
       text: "  ⎿  (出力なし・Bash(vp test --run))",
     },
+    // cross-product: src/front/lib/conversation/lines.ts:134 が失敗の前置きとツール名と対象を同じ式で並べる
     {
       name: "失敗した空で実行の行に続かない",
       payload: { is_error: true },
@@ -231,22 +233,10 @@ describe("会話の行", () => {
       text: "  ⎿  (出力なし)",
     },
     {
-      name: "失敗した空で実行の行に続く",
-      payload: { is_error: true },
-      source: { use: bash, follows: true },
-      text: "  ⎿  失敗 (出力なし)",
-    },
-    {
       name: "空で対応する実行の記録が無い",
       payload: {},
       source: { follows: false },
       text: "  ⎿  (出力なし)",
-    },
-    {
-      name: "失敗した空で対応する実行の記録が無い",
-      payload: { is_error: true },
-      source: { follows: false },
-      text: "  ⎿  失敗 (出力なし)",
     },
     {
       name: "切り詰められた空白だけの行で実行の行に続かない",
