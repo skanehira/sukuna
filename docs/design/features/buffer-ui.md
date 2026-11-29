@@ -65,7 +65,7 @@ type LineInfo = {
 ```
 
 - 会話の行は、元になったイベントの `seq` を持つ。読んでいた位置 (`features/recap.md`) は、カーソルの行の `seq` で決める
-- `seqLine` は、引用の位置に使える行 (発言・ツールの実行・差分の本文) だけが持つ。畳んだ差分は、開いた状態で数える。引用の形は `features/stock-thread.md`「引用の持ち方」が正本である
+- `seqLine` は、引用に使える行が、元の本文の何行目かを示す。位置の規則は `features/stock-thread.md`「引用の持ち方」に従う
 - どの行にどの `seq` と `seqLine` を付けるかは `features/conversation.md`「会話に並べる行」が決める
 - `markdown` の付いた行は、同じ `seq` で続く行を 1 つの Markdown として読み、`features/files.md`「ファイルの表示」の整えた表示と同じ装飾を当てる。文字列は変えないので、カーソルと選んだ範囲の位置はずれない。どの行に付けるかは `features/conversation.md`「会話に並べる行」が決める
 
@@ -107,7 +107,7 @@ type ColumnDef = {
 
 #### 発言の帯と札
 
-- 札 (`speaker`) の行から、次の札か `separator`・`heading`・`section`・`row`・`note`・`queued` の行の手前までを、その発言者の発言とする
+- 札 (`speaker`) の行から、次の札か `separator`・`heading`・`section`・`row`・`note`・`queued` の行の手前までを、同じ発言者の帯とする。会話で AI の札を置く位置は `features/conversation.md`「会話に並べる行」に従う
 - あなたの発言の行は、地の色を raised にし、左に 3px の accent の帯を引く。右の余白は 16px で、発言の最初と最後の行の右の角を 8px 丸める
 - AI の発言の行は、左に 3px の帯 (ink を 28% にした色) を引く
 - 発言の行の左の余白は 12px、外の左の余白は 8px とする
