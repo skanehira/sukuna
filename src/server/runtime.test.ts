@@ -112,8 +112,8 @@ it("設定ルートと共有スキーマを HMR で読み直しても同じ SQLi
       };
       hub.add(client);
       const read = async (path, init) => {
-        const {default:app} = await loader.ssrLoadModule("/src/server/dev.ts");
-        const response = await app.request("http://127.0.0.1"+path, init, {
+        const {default:getDevApp} = await loader.ssrLoadModule("/src/server/dev.ts");
+        const response = await getDevApp(runtime).request("http://127.0.0.1"+path, init, {
           incoming:{socket:{remoteAddress:"127.0.0.1",remotePort:2500}},
         });
         assert.equal(response.status, 200);

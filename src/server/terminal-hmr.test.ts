@@ -39,19 +39,19 @@ const entry =
   devServer +
   String.raw`
 const sessions = runtime.getPtySessions();
-async function open(app) {
-  const request = new Request("http://127.0.0.1/api/terminals", {
+await loader.listen();
+const address = 'http://127.0.0.1:' + loader.httpServer.address().port;
+async function open() {
+  const response = await fetch(address + '/api/terminals', {
     method: "POST",
     body: JSON.stringify({ projectId: "p", worktreeId: null, conversationId: null, cols: 80, rows: 24 }),
   });
-  const connection = { incoming: { socket: { remoteAddress: "127.0.0.1", remotePort: 50123 } } };
-  const response = await app.fetch(request, connection);
   return { status: response.status, body: await response.json() };
 }
 
 try {
-  const firstApp = (await loader.ssrLoadModule(devPath)).default;
-  const first = await open(firstApp);
+  const first = await open();
+  let previousModule = await loader.ssrLoadModule(devPath);
   assert.equal(first.status, 201);
   const terminal = sessions.find(first.body.id);
   assert.ok(terminal);
@@ -65,14 +65,20 @@ try {
     const changed = await graph.getModuleByUrl(path);
     assert.ok(changed, path);
     graph.invalidateModule(changed, new Set(), Date.now(), true);
-    const nextApp = (await loader.ssrLoadModule(devPath)).default;
-    assert.notEqual(nextApp, firstApp, path);
+    const nextModule = await loader.ssrLoadModule(devPath);
+    assert.notEqual(nextModule, previousModule, path);
+    previousModule = nextModule;
     const latestRuntime = await loader.ssrLoadModule(runtimePath);
     assert.equal(latestRuntime.getDatabase(), database, path);
     assert.equal(latestRuntime.getPtySessions(), sessions, path);
-    assert.deepEqual(await open(nextApp), { status: 200, body: { ...first.body, reused: true } }, path);
+    assert.deepEqual(await open(), { status: 200, body: { ...first.body, reused: true } }, path);
     checked.push(path);
   }
+  loader.watcher.emit("change", join(process.cwd(), "tsconfig.json"));
+  const health = await fetch(address + '/api/health');
+  assert.equal(health.status, 200, await health.text());
+  assert.notEqual(await loader.ssrLoadModule(devPath), previousModule);
+  assert.deepEqual(await open(), { status: 200, body: { ...first.body, reused: true } });
   let exited = false;
   terminal.subscribe((frame) => {
     if (frame.type === "exit") exited = true;
@@ -102,7 +108,7 @@ function devEnvironment(home: string) {
 }
 
 it(
-  "HTTP ルートの再読み込みでは端末を保ち、開発サーバーの終了時に止める",
+  "HTTP ルートと tsconfig.json の再読み込みでは端末を保ち、開発サーバーの終了時に止める",
   { timeout: 15000 },
   async () => {
     const home = createTempHome();

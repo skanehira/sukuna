@@ -52,14 +52,15 @@ function start(home: string, role: "runner" | "server", build = "loaded") {
     role === "runner"
       ? "await loader.ssrLoadModule('/src/runner/main.ts');"
       : `
-        const {initializeRuntime, attachUpgradeHandler} = await loader.ssrLoadModule('/src/server/runtime.ts');
-        const initialized = await initializeRuntime();
+        const runtime = await loader.ssrLoadModule('/src/server/runtime.ts');
+        const initialized = await runtime.initializeRuntime();
         if (initialized.isErr()) throw new Error(initialized.error.message);
-        const {default: app} = await loader.ssrLoadModule('/src/server/dev.ts');
+        const {default: getDevApp} = await loader.ssrLoadModule('/src/server/dev.ts');
+        const app = getDevApp(runtime);
         const {serve} = await import('@hono/node-server');
         const server = serve({fetch:app.fetch, port:0, hostname:'127.0.0.1'},
           ({port}) => console.log(JSON.stringify({port})));
-        attachUpgradeHandler(server);`;
+        runtime.attachUpgradeHandler(server);`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", loader + entry], {
     cwd,
     env: {

@@ -2,8 +2,9 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import devServer from "@hono/vite-dev-server";
 import { execSync } from "node:child_process";
+import { resolve } from "node:path";
 import { defineConfig } from "vite-plus";
-import type { Plugin } from "vite";
+import { normalizePath, type Plugin, type ViteDevServer } from "vite";
 import { launchDevRunner } from "./scripts/dev-runner";
 import {
   allowsRequestAuthority,
@@ -11,20 +12,30 @@ import {
   serverHostnames,
 } from "./src/server/network-access";
 
-type RuntimeModule = Pick<
-  typeof import("./src/server/runtime"),
-  "initializeRuntime" | "createRuntimeUpgradeHandler" | "getPtySessions" | "getRunnerLink"
->;
+type RuntimeModule = typeof import("./src/server/runtime");
+type DevModule = typeof import("./src/server/dev");
+const devRuntimes = new WeakMap<ViteDevServer, RuntimeModule>();
 
-function webSocketUpgrade(): Plugin {
+function developmentRuntime(): Plugin {
   let hostnames: ReadonlySet<string> = new Set();
   let closeDevServices: (() => Promise<void>) | undefined;
   return {
-    name: "sukuna:ws-upgrade",
-    async config(_config, { command }) {
+    name: "sukuna:dev-runtime",
+    async config(config, { command }) {
       if (command !== "serve") return;
       hostnames = await serverHostnames();
-      return { server: { allowedHosts: Array.from(hostnames) } };
+      const worktrees = normalizePath(resolve(config.root ?? ".", ".claude/worktrees"));
+      return {
+        server: {
+          allowedHosts: Array.from(hostnames),
+          watch:
+            config.server?.watch === null
+              ? null
+              : {
+                  ignored: (path: string) => path === worktrees || path.startsWith(worktrees + "/"),
+                },
+        },
+      };
     },
     async configureServer(server) {
       const httpServer = server.httpServer;
@@ -37,6 +48,7 @@ function webSocketUpgrade(): Plugin {
       const runtime = (await server.ssrLoadModule("/src/server/runtime.ts")) as RuntimeModule;
       const initialized = await runtime.initializeRuntime();
       if (initialized.isErr()) throw new Error(initialized.error.message);
+      devRuntimes.set(server, runtime);
       const handleUpgrade = runtime.createRuntimeUpgradeHandler({ hostnames });
       httpServer.on("upgrade", handleUpgrade);
       const terminals = runtime.getPtySessions();
@@ -63,6 +75,7 @@ function webSocketUpgrade(): Plugin {
       };
       process.on("SIGINT", interrupt);
       closeDevServices = async () => {
+        devRuntimes.delete(server);
         httpServer.off("upgrade", handleUpgrade);
         httpServer.off("listening", startRunner);
         runnerStartup.abort();
@@ -104,12 +117,24 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    !isTest && webSocketUpgrade(),
+    !isTest && developmentRuntime(),
     !isTest &&
       devServer({
         entry: "src/server/dev.ts",
         exclude: [/^(?!\/api(\/|$)).*/],
         injectClientScript: false,
+        async loadModule(server, entry) {
+          const runtime = devRuntimes.get(server);
+          if (!runtime) throw new Error("開発サーバーのランタイムが初期化されていません");
+          const { default: getDevApp } = (await server.ssrLoadModule(entry, {
+            fixStacktrace: true,
+          })) as DevModule;
+          const app = getDevApp(runtime);
+          return {
+            fetch: async (request, env, context) =>
+              app.fetch(request, env, { props: {}, ...context }),
+          };
+        },
       }),
   ],
 

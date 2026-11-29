@@ -10,12 +10,14 @@ import {
 import { startRunnerApp } from "../../../../runner/app";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import { incomingWith } from "../../identity/test-support";
-import { getDatabase, getRunnerLink, getWsHub, initializeRuntime } from "../../../runtime";
+import getDevApp from "../../../dev";
+import * as runtime from "../../../runtime";
 import type { HubClient } from "../../../ws-hub";
 import { stockItemResponseSchema, finishThreadResponseSchema } from "../../../../shared/stock";
 import { directoriesIn, testEnvironment } from "../../../../test/directories";
 
 it("開発の入口からもストックを保存・配信でき、スレッドの実行を解放して閉じられる", async () => {
+  const { getDatabase, getRunnerLink, getWsHub, initializeRuntime } = runtime;
   const home = createTempHome();
   const database = openMigratedDatabase(home);
   database.sqlite
@@ -51,7 +53,7 @@ it("開発の入口からもストックを保存・配信でき、スレッド�
   );
   let client: HubClient | undefined;
   try {
-    const { default: app } = await import("../../../dev");
+    const app = getDevApp(runtime);
     const db = getDatabase().sqlite;
     expect(scheduled).toEqual([]);
     expect(db.prepare("SELECT key,value FROM settings ORDER BY key").all()).toEqual([

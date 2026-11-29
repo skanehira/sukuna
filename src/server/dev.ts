@@ -9,7 +9,25 @@ import { createRecapDependencies } from "./modules/recap/adapter/dependencies";
 import { createApp } from "./app";
 import { buildId } from "./build-id";
 import { createIssueDependencies } from "./modules/issue/adapter/dependencies";
-import {
+import { createProjectDependencies } from "./modules/workspace/adapter/project-dependencies";
+import { createWorktreeDependencies } from "./modules/workspace/adapter/worktree-dependencies";
+import { createWorkspaceDependencies } from "./modules/workspace/adapter/dependencies";
+import { ulid } from "ulid";
+import { createStockDependencies } from "./modules/stock/adapter/dependencies";
+
+type Runtime = typeof import("./runtime");
+const apps = new WeakMap<Runtime, ReturnType<typeof createApp>>();
+
+export default function getDevApp(runtime: Runtime) {
+  let app = apps.get(runtime);
+  if (!app) {
+    app = createDevApp(runtime);
+    apps.set(runtime, app);
+  }
+  return app;
+}
+
+function createDevApp({
   getPrDependencies,
   getDatabase,
   getRunnerLink,
@@ -19,73 +37,71 @@ import {
   getConversationDependencies,
   getPtySessions,
   getLifecycleDependencies,
-} from "./runtime";
-import { createProjectDependencies } from "./modules/workspace/adapter/project-dependencies";
-import { createWorktreeDependencies } from "./modules/workspace/adapter/worktree-dependencies";
-import { createWorkspaceDependencies } from "./modules/workspace/adapter/dependencies";
-import { ulid } from "ulid";
-import { createStockDependencies } from "./modules/stock/adapter/dependencies";
+}: Runtime) {
+  const workspace = createWorkspaceDependencies(() => getDatabase().db);
 
-const workspace = createWorkspaceDependencies(() => getDatabase().db);
-
-export default createApp({
-  build: buildId,
-  restoreGeneration: readRestoreGeneration(getDatabase().sqlite),
-  settings: createSettingsDependencies(
-    () => getDatabase().db,
-    getDatabase().directories,
-    () => getWsHub().settingsChanged(),
-    undefined,
-    { runner: getRunnerLink, inboxChanged: () => getWsHub().inbox() },
-  ),
-  workspace,
-  inbox: { repository: createInboxRepository(() => getDatabase().db), resetTime: formatResetTime },
-  pr: getPrDependencies(),
-  progress: getProgressDependencies(),
-  conversations: getConversationDependencies(),
-  lifecycle: getLifecycleDependencies(),
-  stock: createStockDependencies({
-    database: getDatabase,
+  return createApp({
+    build: buildId,
+    restoreGeneration: readRestoreGeneration(getDatabase().sqlite),
+    settings: createSettingsDependencies(
+      () => getDatabase().db,
+      getDatabase().directories,
+      () => getWsHub().settingsChanged(),
+      undefined,
+      { runner: getRunnerLink, inboxChanged: () => getWsHub().inbox() },
+    ),
     workspace,
-    runner: getRunnerLink,
-    changed: (id, parts) =>
-      getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts }),
-    id: ulid,
-    now: () => Date.now(),
-  }),
+    inbox: {
+      repository: createInboxRepository(() => getDatabase().db),
+      resetTime: formatResetTime,
+    },
+    pr: getPrDependencies(),
+    progress: getProgressDependencies(),
+    conversations: getConversationDependencies(),
+    lifecycle: getLifecycleDependencies(),
+    stock: createStockDependencies({
+      database: getDatabase,
+      workspace,
+      runner: getRunnerLink,
+      changed: (id, parts) =>
+        getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts }),
+      id: ulid,
+      now: () => Date.now(),
+    }),
 
-  design: createDesignDependencies(() => getDatabase().db, getRunnerLink, writeRuntimeLog),
-  usage: createUsageDependencies(() => getDatabase().db),
-  githubImport: createGithubImportDependencies(
-    () => getDatabase().db,
-    createGhRunner(process.env.SUKUNA_GH ?? null),
-    {
-      log: writeRuntimeLog,
-      changed: (issueId, projectId) =>
+    design: createDesignDependencies(() => getDatabase().db, getRunnerLink, writeRuntimeLog),
+    usage: createUsageDependencies(() => getDatabase().db),
+    githubImport: createGithubImportDependencies(
+      () => getDatabase().db,
+      createGhRunner(process.env.SUKUNA_GH ?? null),
+      {
+        log: writeRuntimeLog,
+        changed: (issueId, projectId) =>
+          getWsHub().notice({ kind: "issue", issue_id: issueId, project_id: projectId, seq: 0 }),
+      },
+    ),
+    issues: createIssueDependencies(
+      () => getDatabase().db,
+      getRunnerLink,
+      writeRuntimeLog,
+      undefined,
+      (issueId, projectId) =>
         getWsHub().notice({ kind: "issue", issue_id: issueId, project_id: projectId, seq: 0 }),
-    },
-  ),
-  issues: createIssueDependencies(
-    () => getDatabase().db,
-    getRunnerLink,
-    writeRuntimeLog,
-    undefined,
-    (issueId, projectId) =>
-      getWsHub().notice({ kind: "issue", issue_id: issueId, project_id: projectId, seq: 0 }),
-  ),
-  projects: createProjectDependencies(getDatabase, {
-    runner: getRunnerLink,
-    changed: (id) => getWsHub().notice({ kind: "project", project_id: id }),
-    notifications: {
-      dismissProject: (id, at) => getWsHub().projectRemoved(id, at),
-      restoreProject: (id) => getWsHub().projectRestored(id),
-    },
-  }),
-  worktrees: createWorktreeDependencies(getDatabase, { terminals: getPtySessions() }),
-  recap: createRecapDependencies(
-    () => getDatabase().db,
-    { forward: (method, path) => getRunnerLink().forward(method, path) },
-    (id) =>
-      getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
-  ),
-});
+    ),
+    projects: createProjectDependencies(getDatabase, {
+      runner: getRunnerLink,
+      changed: (id) => getWsHub().notice({ kind: "project", project_id: id }),
+      notifications: {
+        dismissProject: (id, at) => getWsHub().projectRemoved(id, at),
+        restoreProject: (id) => getWsHub().projectRestored(id),
+      },
+    }),
+    worktrees: createWorktreeDependencies(getDatabase, { terminals: getPtySessions() }),
+    recap: createRecapDependencies(
+      () => getDatabase().db,
+      { forward: (method, path) => getRunnerLink().forward(method, path) },
+      (id) =>
+        getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
+    ),
+  });
+}
