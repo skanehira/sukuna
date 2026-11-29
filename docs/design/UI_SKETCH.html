@@ -977,7 +977,7 @@ function PC() {
     else if (name === "halt") toast("スレッドの AI を止めました");
     else if (name === "reopen") { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: false } : x))); toast("スレッドを再開しました"); }
     else if (a === "pause") { setPaused((p) => !p); toast(paused ? "自動フローを再開しました" : "自動フローを一時停止しました"); }
-    else if (name === "newconv") { open({ s: "conv", project: arg || project, conv: 0 }); setRight(null); toast(`${arg || project} で会話を始めました (プロジェクトのディレクトリ)`); }
+    else if (name === "newconv") { open({ s: "conv", project: arg || project, conv: 0 }); if (right === "switch") setRight(null); toast(`${arg || project} で会話を始めました (プロジェクトのディレクトリ)`); }
     else if (a === "newconvwt") { setWt("try-2"); open({ s: "conv", project, conv: 0 }); setRight(null); toast("worktree try-2 を作り、その中で会話を始めました", "ok"); }
     else if (name === "worktree") { setWt(arg); toast(`worktree ${arg} に切り替えました`); }
     else if (a === "newworktree") toast("worktree try-2 を作りました", "ok");
