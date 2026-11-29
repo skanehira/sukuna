@@ -1543,3 +1543,209 @@ it("（US-014）決まったことから結果の要約の行へ移るときは�
     "  ▸ 結果を表示 (1 行)",
   ]);
 });
+
+function selectLine(view: EditorView, number: number) {
+  act(() => {
+    view.focus();
+    view.dispatch({ selection: { anchor: view.state.doc.line(number).from } });
+  });
+}
+
+it.each([
+  {
+    name: "切り詰めの案内",
+    query: "保存されていません",
+    line: "     出力の一部は保存されていません",
+  },
+  { name: "画像の行", query: "元の大きさ", line: "     画像 1 / 1 (Enter で元の大きさで開く)" },
+  {
+    name: "保存できなかった画像の案内",
+    query: "保存できなかった",
+    line: "     画像 1 件は保存できなかったため表示できません",
+  },
+])(
+  "（US-074）目次の検索で、開いた結果の「$name」の一致を選ぶと、会話のその行へ移る",
+  async ({ query, line }) => {
+    const { controller } = await mount({
+      events: [
+        ...events,
+        bashUse(6),
+        bashResult(7, "a.ts", {
+          truncated: true,
+          images: [{ id: "01J0000000000000000000000A", media_type: "image/png" }],
+          omitted_images: 1,
+        }),
+      ],
+    });
+    const view = editor("会話: 再開");
+    select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
+    key(view, "Enter");
+    await flush();
+    expect(await searchBody(controller, query)).toBe(`章 0\n決まったこと 0\n本文 1\n${line}`);
+    select(editor("検索結果"), line);
+    key(editor("検索結果"), "Enter");
+    await flush();
+    expect(selected(view)).toBe(line);
+  },
+);
+
+it.each([
+  { name: "章 1 の下の行", row: 2, expected: "スクリーンショット" },
+  { name: "本文 1 の下の行", row: 5, expected: "画像 1 件" },
+])(
+  "（US-074）章の名前と発言の「画像 1 件」が同じ文字のとき、目次の検索で「$name」を選ぶと「$expected」の行へ移る",
+  async ({ row, expected }) => {
+    const { controller } = await mount({
+      events: [
+        ...events,
+        {
+          seq: 6,
+          createdAt: 6,
+          type: "user_message",
+          payload: {
+            text: "スクリーンショット",
+            images: [{ path: "shot.png", media_type: "image/png" }],
+            origin: "developer",
+          },
+        },
+      ],
+      api: {
+        toc: async () => ({
+          chapters: [{ position: 1, title: "画像 1 件", startSeq: 6, endSeq: null, decisions: [] }],
+          state,
+        }),
+      },
+    });
+    expect(await searchBody(controller, "画像")).toBe(
+      "章 1\n画像 1 件\n決まったこと 0\n本文 1\n画像 1 件",
+    );
+    selectLine(editor("検索結果"), row);
+    key(editor("検索結果"), "Enter");
+    await flush();
+    expect(selected(editor("会話: 再開"))).toBe(expected);
+  },
+);
+
+it("（US-074）結果の本文に切り詰めの案内と同じ文字の行があっても、目次の検索で案内の一致を選ぶと案内の行へ移る", async () => {
+  const { controller } = await mount({
+    events: [
+      ...events,
+      bashUse(6),
+      bashResult(7, "a.ts\n出力の一部は保存されていません", { truncated: true }),
+    ],
+  });
+  const view = editor("会話: 再開");
+  select(view, "  ▸ 結果を表示 (2 行)");
+  key(view, "Enter");
+  await flush();
+  expect(await searchBody(controller, "保存されていません")).toBe(
+    "章 0\n決まったこと 0\n本文 2\n     出力の一部は保存されていません\n     出力の一部は保存されていません",
+  );
+  selectLine(editor("検索結果"), 5);
+  key(editor("検索結果"), "Enter");
+  await flush();
+  expect(view.state.doc.toString().split("\n").slice(-4)).toEqual([
+    "  ▾ 結果を隠す (2 行)",
+    "  ⎿  a.ts",
+    "     出力の一部は保存されていません",
+    "     出力の一部は保存されていません",
+  ]);
+  expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(view.state.doc.lines);
+});
+
+it("（US-074）同じ文字の要約を持つ結果が 2 つあるとき、目次の検索で 2 件目の一致を選ぶと 2 つ目の要約の行へ移る", async () => {
+  const { controller } = await mount({
+    events: [
+      ...events,
+      bashUse(6),
+      bashResult(7, "a.ts"),
+      {
+        seq: 8,
+        createdAt: 8,
+        type: "tool_use",
+        payload: {
+          tool_use_id: "bash2",
+          name: "Bash",
+          input: { command: "ls" },
+          parent_tool_use_id: null,
+        },
+      },
+      bashResult(9, "a.ts", { tool_use_id: "bash2" }),
+    ],
+  });
+  expect(await searchBody(controller, "結果を表示")).toBe(
+    "章 0\n決まったこと 0\n本文 2\n  ▸ 結果を表示 (1 行)\n  ▸ 結果を表示 (1 行)",
+  );
+  selectLine(editor("検索結果"), 5);
+  key(editor("検索結果"), "Enter");
+  await flush();
+  const view = editor("会話: 再開");
+  expect(view.state.doc.toString().split("\n").slice(-4)).toEqual([
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+  ]);
+  expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(view.state.doc.lines);
+});
+
+it("（US-074）目次の検索のあとに結果を畳んでから画像の行の一致を選ぶと、結果を開かずに要約の行へ移る", async () => {
+  const { controller } = await mount({
+    events: [
+      ...events,
+      bashUse(6),
+      bashResult(7, "a.ts", {
+        images: [{ id: "01J0000000000000000000000A", media_type: "image/png" }],
+      }),
+    ],
+  });
+  const view = editor("会話: 再開");
+  select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
+  key(view, "Enter");
+  await flush();
+  const image = "     画像 1 / 1 (Enter で元の大きさで開く)";
+  expect(await searchBody(controller, "元の大きさ")).toBe(`章 0\n決まったこと 0\n本文 1\n${image}`);
+  select(view, "  ▾ 結果を隠す (1 行・画像 1 件)");
+  key(view, "Enter");
+  await flush();
+  select(view, "保留の根拠");
+  select(editor("検索結果"), image);
+  key(editor("検索結果"), "Enter");
+  await flush();
+  expect(selected(view)).toBe("  ▸ 結果を表示 (1 行・画像 1 件)");
+  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+    "保留の根拠",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行・画像 1 件)",
+  ]);
+});
+
+it("（US-074）目次の検索で区切りの行だけの記録の一致を選ぶと、主のウィンドウへ移り、カーソルは動かさない", async () => {
+  const { controller } = await mount({
+    events: [
+      ...events,
+      {
+        seq: 6,
+        createdAt: 6,
+        type: "user_message",
+        payload: { text: "続けて", images: [], origin: "flow" },
+      },
+      {
+        seq: 7,
+        createdAt: 7,
+        type: "assistant_text",
+        payload: { text: "後の回答", parent_tool_use_id: null },
+      },
+    ],
+  });
+  const view = editor("会話: 再開");
+  select(view, "前の回答");
+  expect(await searchBody(controller, "自動フロー")).toBe(
+    "章 0\n決まったこと 0\n本文 1\n自動フローが指示を送りました",
+  );
+  select(editor("検索結果"), "自動フローが指示を送りました");
+  key(editor("検索結果"), "Enter");
+  await flush();
+  expect(controller.snapshot().active).toBe("main");
+  expect(selected(view)).toBe("前の回答");
+});
