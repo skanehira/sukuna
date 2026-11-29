@@ -63,13 +63,15 @@ flowchart LR
 - `domain` はフレームワークにも外側の層にも依存しない。`usecase` は `domain` だけに依存する。`src/front` は `src/server` と `src/runner` を import しない。境界は lint で強制する (PoC `vite-plus-node-stack`)
 - 外界 (Agent SDK、`git`、`gh`、時計、乱数、Tailscale、Web Push) は `domain` の Port で受け、組み立ての場所で実物を渡す。テストでは偽物に差し替える
 - コンテキストは次の 8 つとする: `conversation`、`recap`、`stock`、`issue`、`flow`、`workspace` (プロジェクト・worktree・ファイル・ターミナル)、`inbox` (一覧・未読・通知)、`settings`
+- 3 つの層は、コンテキストが使う分だけ置く。画面のサーバーの `issue` は `domain` を持たず、Port を `src/shared/issue/ports.ts` に置く。画面のサーバーとランナーの両方が使うためである
+- `src/server/modules/identity` はコンテキストではない。テストで接続元を組み立てる補助 (`test-support.ts`) だけを置く
 
 ### 技術選定
 
 | 層 | 技術 | 選定理由 |
 | --- | --- | --- |
 | ツール | Vite+ (`vp`)、pnpm、lefthook | テンプレートと同じ。開発・テスト・lint・ビルドを `vp` に揃える。1 つのプロジェクトで SPA とサーバーを開発・テスト・ビルドできた (PoC `vite-plus-node-stack`) |
-| 画面 | React 19、React Router、SWR、Tailwind CSS v4 | テンプレートと同じ |
+| 画面 | React 19、SWR、Tailwind CSS v4 | テンプレートと同じ。ルーティングのライブラリは使わず、URL の解析と今の画面の保持を `src/front/lib/routes.ts` と `src/front/shell/navigation.ts` で持つ |
 | 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
 | 図 | Mermaid (`mermaid`) | 会話と Markdown のファイルの `mermaid` のコードブロックを図にする。図を描くときだけ読み込むので、最初に読む画面のファイルは大きくならない (`features/files.md`「Mermaid の図」) |
 | サーバー | Node.js、Hono (`@hono/node-server`) | テンプレートの Hono を Node.js で動かす。Mac Studio に常駐させるため Cloudflare には依存しない |

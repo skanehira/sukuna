@@ -58,9 +58,9 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 2. データベースを開き、マイグレーションを当てる (「マイグレーション」)
 3. ソケットのファイルがあれば接続を試す。つながったらほかのランナーが動いているので、起動を失敗させる。つながらなければファイルを消す
 4. 前回の起動で残った Claude Code の子プロセスを止める (「ランナーの再起動」)
-5. 会話の状態を直す (「ランナーの再起動」)
-6. 目次などの更新に反映していない番が残る会話を探し、更新を積み直す (`features/recap.md`「番ごとの更新」)
-7. ソケットで待ち受けを始め、利用枠切れのタイマーと自動フローを始める
+5. 会話の状態を直し、利用枠切れの会話のタイマーを張り直す (「ランナーの再起動」)
+6. ソケットで待ち受けを始める
+7. 目次などの更新に反映していない番が残る会話を探し、更新を積み直す (`features/recap.md`「番ごとの更新」)。続けて自動フローを始める
 
 2 つ目のランナーを起動させないのは、同じ会話を 2 つのプロセスで動かさないためである (DESIGN.md「既知の制約」)。
 
@@ -780,7 +780,8 @@ interface GhRunner {
 | git と `gh` を実行する口の土台。実行の口と偽物への差し替えだけを持ち、各機能が自分の関数を足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/gh-cli.ts` |
 | ロガー | 共有 | `src/shared/log.ts` |
 | ランナーの起動の順序と組み立て | ランナーの入口 | `src/runner/main.ts`、`src/runner/app.ts` |
-| ソケットの待ち受けと操作の振り分け | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-routes.ts` |
+| ソケットの待ち受け、`GET /changes` の受け付け、終了時に新しい操作を断る処理 | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-socket.ts` |
+| 操作の振り分け | インフラ (ランナー) | `src/runner/modules/conversation/adapter/ipc-routes.ts` |
 | 知らせの流れ | インフラ (ランナー) | `src/runner/modules/conversation/adapter/change-feed.ts` |
 | AI の Port と出力の型 | ドメイン | `src/runner/modules/conversation/domain/agent-port.ts` |
 | 画像を読み書きする Port と画像の型 | ドメイン | `src/runner/modules/conversation/domain/image-port.ts` |
