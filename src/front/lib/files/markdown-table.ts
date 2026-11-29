@@ -17,7 +17,7 @@ const RULE = "cm-file-table-rule";
 const FIRST = "cm-file-table-first";
 const CELL_PADDING = 1;
 const CELL_SLACK = 0.1;
-const AVAILABLE_MARGIN = 2;
+const AVAILABLE_MARGIN = 0.5;
 const SKIPPED = new Set(["EmphasisMark", "CodeMark", "LinkMark", "LinkLabel", "LinkTitle"]);
 const LINK_TARGETS = new Set(["Link", "Image"]);
 
@@ -59,12 +59,43 @@ export function measureWidth(view: EditorView, base: "sans" | "mono"): TextWidth
 
 const relayout = StateEffect.define<null>();
 
+const CONTENT_SIDES = ["paddingLeft", "paddingRight"] as const;
+const LINE_SIDES = [
+  "marginLeft",
+  "marginRight",
+  "borderLeftWidth",
+  "borderRightWidth",
+  "paddingLeft",
+  "paddingRight",
+] as const;
+
+function sidesWidth(style: CSSStyleDeclaration | undefined, sides: readonly string[]): number {
+  return sides.reduce(
+    (sum, side) => sum + (Number.parseFloat(style?.getPropertyValue(kebab(side)) ?? "") || 0),
+    0,
+  );
+}
+
+function kebab(name: string): string {
+  return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
+}
+
+// 行の余白と左の帯は発言の種類で変わるので、表のある行の内側の幅を測る。
 function availableWidth(view: EditorView): number {
   const width = view.contentDOM.clientWidth;
   if (width === 0) return Number.POSITIVE_INFINITY;
-  const line = view.contentDOM.querySelector(`.${CELL}`)?.closest(".cm-line") ?? view.contentDOM;
-  const style = view.dom.ownerDocument.defaultView?.getComputedStyle(line);
-  return width / (Number.parseFloat(style?.fontSize ?? "") || 16) - AVAILABLE_MARGIN;
+  const styleOf = (element: Element) =>
+    view.dom.ownerDocument.defaultView?.getComputedStyle(element);
+  const line =
+    view.contentDOM.querySelector(`.${CELL}`)?.closest(".cm-line") ??
+    view.contentDOM.querySelector(".cm-line") ??
+    view.contentDOM;
+  const lineStyle = styleOf(line);
+  const inner =
+    width -
+    sidesWidth(styleOf(view.contentDOM), CONTENT_SIDES) -
+    (line === view.contentDOM ? 0 : sidesWidth(lineStyle, LINE_SIDES));
+  return inner / (Number.parseFloat(lineStyle?.fontSize ?? "") || 16) - AVAILABLE_MARGIN;
 }
 
 export class TableLayout {

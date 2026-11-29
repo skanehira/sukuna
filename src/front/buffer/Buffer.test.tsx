@@ -643,9 +643,10 @@ describe("AI の発言の Markdown の表示", () => {
       expect(widthEm(short[0])).toBeGreaterThanOrEqual(url.length * 0.6);
     });
 
-    it("ウィンドウより広い表は、短い列の幅を保って、長い列だけをウィンドウに収まるまで縮める", async () => {
+    it("ウィンドウより広い表は、短い列の幅を保って、長い列だけを発言の行の内側に収まるまで縮める", async () => {
       const { view } = mount({
         lines: [
+          { kind: "speaker", text: "AI" },
           ai("前置き", 1),
           ai("| a | b |", 1),
           ai("| --- | --- |", 1),
@@ -657,10 +658,16 @@ describe("AI の発言の Markdown の表示", () => {
       await nextFrame();
       const [, body] = rows(view);
       const line = body[0].closest<HTMLElement>(".cm-line") ?? view.contentDOM;
-      const size = Number.parseFloat(getComputedStyle(line).fontSize) || 16;
+      const style = getComputedStyle(line);
+      const size = Number.parseFloat(style.fontSize) || 16;
+      const sides = ["marginLeft", "marginRight", "paddingLeft", "paddingRight"] as const;
+      const inner = 300 - sides.reduce((sum, side) => sum + Number.parseFloat(style[side]), 0);
+      const table = (widthEm(body[0]) + widthEm(body[1])) * size;
 
+      expect(300 - inner).toBeGreaterThan(2 * size);
       expect(widthEm(body[0])).toBeCloseTo(1 + 1.1, 6);
-      expect(widthEm(body[0]) + widthEm(body[1])).toBeCloseTo(300 / size - 2, 6);
+      expect(table).toBeLessThanOrEqual(inner);
+      expect(table).toBeGreaterThan(inner - size);
     });
 
     it("画像だけのセルと、端に画像のあるセルも、枠の中に画像の印を出して列を保つ", () => {
