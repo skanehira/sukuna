@@ -577,6 +577,8 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | 偽物の台本の画像付きの結果 | インフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | ツールの結果の要約、結果本文と画像の行の組み立て、AI の札を置く位置の規則 | UI | `src/front/lib/conversation/lines.ts` | 足す |
 | 結果の開閉と結果の行の差し替え、結果を開く操作の登録、行を並べるときに札を置く | UI | `src/front/lib/conversation/session.ts` | 足す |
+| 会話の画面を離れるときに結果を畳み直す (理由は DESIGN.md「既知の制約」の SWR の項) | UI | `src/front/lib/conversation/workspace.tsx` | 足す |
+| 右に開くストックのスレッドを表示し始めたときに結果を畳み直す | UI | `src/front/components/stock/ThreadWindow.tsx` | 足す |
 | 会話とスレッドの一覧から右に開くスレッドの記録で、結果を畳んで開閉し、札を置く | UI | `src/front/components/lifecycle/ThreadPreview.tsx` | 足す |
 | 結果の本文への移動 (URL で指定した箇所、ストックの引用、決まったことなど)、移動前に結果を開く | UI | `src/front/pages/conversation/ConversationPage.tsx`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/recap/session.ts` | 足す |
 | 記録へ移る前に、その窓の会話に畳んだ結果を開かせる口と、行の変更を反映してから探すこと | UI | `src/front/buffer/controller.ts`、`src/front/buffer/Buffer.tsx` | 足す |

@@ -682,6 +682,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 | 行の種類と行の情報、桁の定義 | UI (土台) | `src/front/buffer/line.ts` | 足す |
 | 行の情報と装飾を持つ `StateField`、追記用の `Annotation`、`changeFilter` | UI (土台) | `src/front/buffer/state.ts` | 足す |
 | 装飾の作り直し (帯、桁、メニューの枠、隙間) | UI (土台) | `src/front/buffer/decorate.ts` | 足す |
+| 発言の帯の持ち主の求め方 (装飾と、会話で札を置く位置の規則が共有する) | UI (土台) | `src/front/buffer/band.ts` | 作る |
 | `markdown` の付いた行の装飾と Mermaid の図 (装飾の作りは `src/front/lib/files/markdown-decorations.ts`・`markdown-table.ts`・`markdown-mermaid.ts` と共有する) | UI (土台) | `src/front/buffer/markdown.ts` | 作る |
 | カーソルを置けない行 | UI (土台) | `src/front/buffer/no-cursor.ts` | 足す |
 | 印の桁と行番号 | UI (土台) | `src/front/buffer/gutters.ts` | 足す |
