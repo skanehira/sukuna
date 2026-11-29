@@ -60,14 +60,14 @@ type LineInfo = {
   strong?: boolean; // 未読の題名など
   seq?: number; // 会話の行の元になったイベントの seq
   seqLine?: number; // 引用の位置に使える行だけ。そのイベントを並べた行のうち何行目か (0 から)
-  markdown?: true; // Markdown として整えて出す行 (AI の発言の本文)
+  markdown?: true; // Markdown として整えて出す行 (AI の発言の本文、タイムラインの定期レポートの本文)
 };
 ```
 
 - 会話の行は、元になったイベントの `seq` を持つ。読んでいた位置 (`features/recap.md`) は、カーソルの行の `seq` で決める
 - `seqLine` は、引用に使える行が、元の本文の何行目かを示す。位置の規則は `features/stock-thread.md`「引用の持ち方」に従う
 - どの行にどの `seq` と `seqLine` を付けるかは `features/conversation.md`「会話に並べる行」が決める
-- `markdown` の付いた行は、同じ `seq` で続く行を 1 つの Markdown として読み、`features/files.md`「ファイルの表示」の整えた表示と同じ装飾を当てる。文字列は変えないので、カーソルと選んだ範囲の位置はずれない。どの行に付けるかは `features/conversation.md`「会話に並べる行」が決める
+- `markdown` の付いた行のうち、`seq` が同じで続く行を 1 つの Markdown として読み、`features/files.md`「ファイルの表示」の整えた表示と同じ装飾を当てる。`seq` の無い行どうしは同じ `seq` として扱う。そのため `seq` を付けない行は、あいだに `markdown` の無い行を置いて区切る。文字列は変えないので、カーソルと選んだ範囲の位置はずれない。どの行に付けるかは、会話では `features/conversation.md`「会話に並べる行」、タイムラインでは `features/work-monitor.md`「報告の本文の出し方」が決める
 
 | 種類 | 用途 | 見た目 | カーソル |
 | --- | --- | --- | --- |
