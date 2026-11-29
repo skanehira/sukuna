@@ -331,10 +331,11 @@ function linesOf(v, ctx) {
         const xs = ISSUES.filter((i) => i.project === p.id && i.state === st);
         return xs.length ? [{ k: "head", t: `${st}  ${xs.length}` }, ...xs.map((i) => issueRow(i))] : [];
       });
+      const convs = p.convs.map((c, n) => { const x = LIST.find((y) => y.title === `会話: ${c}` && y.project === p.id); return { k: "irow", cols: [`会話: ${c}`, x?.why || "—", x?.ago || "—"], sect: x?.sect, unread: false, go: { s: "conv", project: p.id, conv: n } }; }).filter((r) => !(ctx.hidden || []).includes(goKey(r.go)));
       return [
-        ...(groups.length ? groups : [{ k: "note", t: "issue はまだありません。Space o で作ります。" }]),
-        { k: "head", t: `会話  ${p.convs.filter((_, n) => !(ctx.hidden || []).includes(convKey(p.id, n))).length}` },
-        ...p.convs.map((c, n) => { const x = LIST.find((y) => y.title === `会話: ${c}` && y.project === p.id); return { k: "irow", cols: [`会話: ${c}`, x?.why || "—", x?.ago || "—"], sect: x?.sect, unread: false, go: { s: "conv", project: p.id, conv: n } }; }).filter((r) => !(ctx.hidden || []).includes(goKey(r.go))),
+        ...groups,
+        ...(convs.length ? [{ k: "head", t: `会話  ${convs.length}` }, ...convs] : []),
+        ...(groups.length || convs.length ? [] : [{ k: "note", t: "issue はまだありません。Space o で作ります。" }]),
         { k: "action", t: "会話を始める", act: "newconv:" + p.id },
       ];
     }
