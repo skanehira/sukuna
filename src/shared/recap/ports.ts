@@ -10,12 +10,16 @@ export type DecisionSnapshot = {
   hash: string | null;
   content: string;
   items: DecisionItem[];
+  legacy: boolean;
 };
+export type DecisionFileTarget = { conversationId: string; projectPath: string };
 export interface DecisionFileStore {
-  read(projectPath: string, conversationId: string): Result<DecisionSnapshot, RecapError>;
+  read(
+    target: DecisionFileTarget,
+    options: { copy: boolean },
+  ): Result<DecisionSnapshot, RecapError>;
   update(
-    projectPath: string,
-    conversationId: string,
+    target: DecisionFileTarget,
     title: string,
     transform: (
       content: string,
@@ -23,11 +27,13 @@ export interface DecisionFileStore {
     ) => string | { content: string; prepare(): void; cancel(): void },
     baseHash?: string | null,
   ): Result<DecisionSnapshot, RecapError>;
+  copyLegacy(target: DecisionFileTarget): Result<boolean, RecapError>;
+  remove(conversationId: string): Result<void, RecapError>;
 }
 
 export interface DecisionFileLock {
   run<T>(
-    projectPath: string,
+    root: string,
     relativePath: string,
     operation: () => Result<T, RecapError>,
   ): Result<T, RecapError>;

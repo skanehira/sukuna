@@ -6,7 +6,7 @@ import type { PendingRecap, PendingRecaps } from "../domain/pending-recap";
 import type { RecapConversation, RecapRepository, RecapTurn } from "../domain/repository";
 
 type Dependencies = {
-  repository: RecapRepository;
+  repository: Pick<RecapRepository, "save">;
   files: DecisionFileStore;
   pending: PendingRecaps;
   id: () => string;
@@ -25,7 +25,8 @@ export function saveRecap(
     const recap = { endSeq, token };
     let conflict = false;
     let firstRead = true;
-    const saved = deps.files.update(path, id, title, (content, currentHash) => {
+    const target = { conversationId: id, projectPath: path };
+    const saved = deps.files.update(target, title, (content, currentHash) => {
       const applied = readDecisionRecap(content);
       if (
         (applied?.endSeq === endSeq && applied.token === token) ||
@@ -50,6 +51,10 @@ export function saveRecap(
     });
     if (conflict)
       throw new Error("決まったことのファイルが変更され、前回の保存を確認できませんでした。");
+    if (saved.isErr() && saved.error.code === "not_found") {
+      deps.pending.remove(id);
+      return;
+    }
     if (saved.isErr()) throw new Error(saved.error.message);
   }
   deps.repository.save(id, reflectedSeq, turn, {

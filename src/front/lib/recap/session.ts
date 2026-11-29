@@ -431,7 +431,12 @@ export class RecapSession {
         ...(item.kind === "pending" ? { tone: "wait" } : {}),
       }));
       if (!data.items.length) rows.push({ kind: "note", text: "まだ決まったことはありません。" });
-      rows.push({ kind: "note", text: `リポジトリの ${data.path} に保存しています。` });
+      rows.push({
+        kind: "note",
+        text: data.legacy
+          ? `以前の置き場所 ${data.path} を読んでいます。AI を動かすプロセスを起動し直すと、新しい置き場所へ写ります。`
+          : `${data.path} に保存しています。`,
+      });
       return [...rows, ...this.status(data.state)];
     }
     const result = searchRecap(

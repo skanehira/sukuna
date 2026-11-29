@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -27,7 +27,6 @@ try {
   const { createDecisionFileLock } = await server.ssrLoadModule('/src/shared/recap/decision-file-lock.ts');
   const io = {
     read: path => { try { return fs.readFileSync(path,'utf8'); } catch(error) { if(error.code==='ENOENT') return null; throw error; } },
-    directory: path => { if(!fs.statSync(path).isDirectory()) throw new Error('directory'); },
     write: (path, content) => { fs.mkdirSync(join(path,'..'),{recursive:true}); fs.writeFileSync(path,content,{flag:'wx'}); },
     rename: (from,to) => {
       if(input.hold) { publish({event:'beforeRename'}); fs.readFileSync(0); }
@@ -37,10 +36,13 @@ try {
     temporary: path => path+'.'+process.pid+'.tmp',
   };
   const lock = createDecisionFileLock({ directory: join(input.root,'locks'), timeoutMs: input.timeout ?? 5000 });
-  const store = createDecisionFileStore(io,lock);
+  const store = createDecisionFileStore({ directory: join(input.root,'data'), exists: () => true, io, lock });
+  const target = { conversationId: input.conversation, projectPath: join(input.root,'project') };
   publish({event:'started'});
-  const result = store.update(input.root,input.conversation,'test', content => replaceDecisionItems(content,[...parseDecisionFile(content),{id:input.id,kind:'decision',text:input.id,reason:null,seq:null,changedTo:null}]),input.baseHash);
-  publish(result.isOk() ? {event:'result',ok:true,items:result.value.items} : {event:'result',ok:false,error:result.error});
+  const result = input.copy
+    ? store.read(target, { copy: true })
+    : store.update(target,'test', content => replaceDecisionItems(content,[...parseDecisionFile(content),{id:input.id,kind:'decision',text:input.id,reason:null,seq:null,changedTo:null}]),input.baseHash);
+  publish(result.isOk() ? {event:'result',ok:true,items:result.value.items,...(input.copy?{legacy:result.value.legacy}:{})} : {event:'result',ok:false,error:result.error});
 } finally { await server.close(); }
 `;
 
@@ -60,7 +62,8 @@ describe("決まったことの複数プロセスの保存", () => {
   });
   function writer(input: {
     conversation: string;
-    id: string;
+    id?: string;
+    copy?: boolean;
     hold?: boolean;
     timeout?: number;
     baseHash?: string;
@@ -104,10 +107,11 @@ describe("決まったことの複数プロセスの保存", () => {
     children.push(child);
     return child;
   }
+  const file = () => join(root, "data/decisions/c.md");
   function initial() {
-    mkdirSync(join(root, "docs/decisions"), { recursive: true });
+    mkdirSync(join(root, "data/decisions"), { recursive: true });
     const source = "手書きの文\n";
-    writeFileSync(join(root, "docs/decisions/c.md"), source);
+    writeFileSync(file(), source);
     return createHash("sha256").update(source).digest("hex");
   }
   it("確認後から置換前も同じファイルを排他し、別会話の保存は通す", async () => {
@@ -145,7 +149,7 @@ describe("決まったことの複数プロセスの保存", () => {
         { id: "D2", kind: "decision", text: "D2", reason: null, seq: null, changedTo: null },
       ],
     });
-    const content = readFileSync(join(root, "docs/decisions/c.md"), "utf8");
+    const content = readFileSync(file(), "utf8");
     expect(content).toBe(
       '<!-- sukuna-decisions:v2 -->\n手書きの文\n- [決定] D1: "D1"\n- [決定] D2: "D2"\n',
     );
@@ -179,7 +183,7 @@ describe("決まったことの複数プロセスの保存", () => {
             { id: "D2", kind: "decision", text: "D2", reason: null, seq: null, changedTo: null },
           ],
         });
-      expect(parseDecisionFile(readFileSync(join(root, "docs/decisions/c.md"), "utf8"))).toEqual(
+      expect(parseDecisionFile(readFileSync(file(), "utf8"))).toEqual(
         useBase
           ? [{ id: "D1", kind: "decision", text: "D1", reason: null, seq: null, changedTo: null }]
           : [
@@ -201,8 +205,34 @@ describe("決まったことの複数プロセスの保存", () => {
       ok: true,
       items: [{ id: "D2", kind: "decision", text: "D2", reason: null, seq: null, changedTo: null }],
     });
-    expect(readFileSync(join(root, "docs/decisions/c.md"), "utf8")).toBe(
+    expect(readFileSync(file(), "utf8")).toBe(
       '<!-- sukuna-decisions:v2 -->\n手書きの文\n- [決定] D2: "D2"\n',
     );
+  });
+  it("別のプロセスが写している間は排他を待ち、取れなければ以前のファイルを返し、写し終えたあとはそのファイルを使う", async () => {
+    const legacy = '<!-- sukuna-decisions:v2 -->\n- [決定] D1: "以前の決定"\n';
+    mkdirSync(join(root, "project/docs/decisions"), { recursive: true });
+    mkdirSync(join(root, "data"));
+    writeFileSync(join(root, "project/docs/decisions/c.md"), legacy);
+    const items = [
+      { id: "D1", kind: "decision", text: "以前の決定", reason: null, seq: null, changedTo: null },
+    ];
+    const first = writer({ conversation: "c", copy: true, hold: true });
+    await first.next("beforeRename");
+    const waiting = writer({ conversation: "c", copy: true, timeout: 0 });
+    expect(await waiting.next("result")).toEqual({
+      event: "result",
+      ok: true,
+      items,
+      legacy: true,
+    });
+    first.process.stdin.end();
+    const copied = { event: "result", ok: true, items, legacy: false };
+    expect(await first.next("result")).toEqual(copied);
+    const after = writer({ conversation: "c", copy: true, timeout: 0 });
+    expect(await after.next("result")).toEqual(copied);
+    expect(readdirSync(join(root, "data/decisions"))).toEqual(["c.md"]);
+    expect(readFileSync(file(), "utf8")).toBe(legacy);
+    expect(readFileSync(join(root, "project/docs/decisions/c.md"), "utf8")).toBe(legacy);
   });
 });

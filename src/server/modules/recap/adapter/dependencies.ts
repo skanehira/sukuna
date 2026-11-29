@@ -1,5 +1,7 @@
+import { eq } from "drizzle-orm";
 import { err, ok } from "neverthrow";
 import type { OpenedDatabase } from "../../../../shared/db/open";
+import { conversations } from "../../../../shared/db/schema";
 import { createDecisionFileStore } from "../../../../shared/recap/decision-file-store";
 import { rebuildRecapResponseSchema } from "../../../../shared/ipc";
 import type { RecapDependencies } from "../domain/ports";
@@ -9,10 +11,19 @@ export function createRecapDependencies(
   database: () => OpenedDatabase["db"],
   runner: { forward(method: string, path: string): Promise<Response> },
   changed: (id: string) => void,
+  directory: string,
 ): RecapDependencies {
   return {
     repository: createRecapRepository(database),
-    files: createDecisionFileStore(),
+    files: createDecisionFileStore({
+      directory,
+      exists: (id) =>
+        database()
+          .select({ id: conversations.id })
+          .from(conversations)
+          .where(eq(conversations.id, id))
+          .get() !== undefined,
+    }),
     changed,
     runner: {
       rebuild: async (id) => {

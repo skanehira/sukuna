@@ -18,6 +18,7 @@ export type AppTool = {
   description: string;
   input: z.ZodRawShape;
   alwaysLoad: boolean;
+  autoAllow?: boolean;
   handler(
     input: unknown,
     ctx: { conversationId: string; projectId: string; issueId: string | null },

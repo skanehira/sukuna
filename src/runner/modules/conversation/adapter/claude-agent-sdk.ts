@@ -76,6 +76,9 @@ export class ClaudeAgentSdk implements AgentPort {
         systemPrompt: { type: "preset", preset: "claude_code", append: params.appendSystemPrompt },
         settings: { cleanupPeriodDays: 36500 },
         mcpServers: { sukuna: server },
+        allowedTools: params.appTools
+          .filter((appTool) => appTool.autoAllow)
+          .map((appTool) => `mcp__sukuna__${appTool.name}`),
         spawnClaudeCodeProcess: this.spawnProcess,
         canUseTool: async (name, value, options) => {
           if (name === "AskUserQuestion") {

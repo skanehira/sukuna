@@ -26,9 +26,10 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
     state,
   };
   const decisions = {
-    path: "docs/decisions/recap-ui.md",
+    path: "/Users/me/.local/share/sukuna/decisions/recap-ui.md",
     exists: true,
     hash: "h",
+    legacy: false,
     state,
     items: [
       {

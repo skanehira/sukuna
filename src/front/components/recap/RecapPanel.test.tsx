@@ -98,8 +98,9 @@ const toc: TocResponse = {
 };
 const decisions: DecisionsResponse = {
   exists: true,
-  path: "docs/decisions/c.md",
+  path: "/Users/me/.local/share/sukuna/decisions/c.md",
   hash: "h",
+  legacy: false,
   state,
   items: [
     { id: "D1", kind: "decision", text: "APIを使う", reason: null, seq: 4, changedTo: null },
@@ -260,7 +261,7 @@ it("質問を原文で並べ、質問・章・決定から本文へ移り、表�
   await act(() => controller.run("recap.decisions"));
   await flush();
   expect(editor("決まったこと").state.doc.toString()).toBe(
-    "決定: APIを使う\n採らなかった案: 新規認証 — 既存を使う\n保留: 期限\nリポジトリの docs/decisions/c.md に保存しています。",
+    "決定: APIを使う\n採らなかった案: 新規認証 — 既存を使う\n保留: 期限\n/Users/me/.local/share/sukuna/decisions/c.md に保存しています。",
   );
   select(editor("決まったこと"), "保留: 期限");
   key(editor("決まったこと"), "Enter");
@@ -421,12 +422,25 @@ it("根拠のない項目は理由を知らせ、後で変わった項目は変�
   await flush();
   const view = editor("決まったこと");
   expect(view.state.doc.toString()).toBe(
-    "決定: APIを使う → 変わった先: 期限\n保留: 期限\nリポジトリの docs/decisions/c.md に保存しています。",
+    "決定: APIを使う → 変わった先: 期限\n保留: 期限\n/Users/me/.local/share/sukuna/decisions/c.md に保存しています。",
   );
   select(view, "決定: APIを使う → 変わった先: 期限");
   key(view, "Enter");
   await flush();
   expect(controller.snapshot().notice).toEqual({ message: "根拠の発言がありません", kind: "info" });
+});
+it("以前の置き場所のファイルを読んでいるときは、最後の行でその置き場所と写し方を知らせる", async () => {
+  const legacy: DecisionsResponse = {
+    ...decisions,
+    path: "/Users/me/project/docs/decisions/c.md",
+    legacy: true,
+  };
+  const { controller } = await mount({ api: { decisions: async () => legacy } });
+  await act(() => controller.run("recap.decisions"));
+  await flush();
+  expect(editor("決まったこと").state.doc.toString()).toBe(
+    "決定: APIを使う\n採らなかった案: 新規認証 — 既存を使う\n保留: 期限\n以前の置き場所 /Users/me/project/docs/decisions/c.md を読んでいます。AI を動かすプロセスを起動し直すと、新しい置き場所へ写ります。",
+  );
 });
 
 it("開いた直後の前回位置はStrictModeでも履歴に1回だけ積まれる", async () => {

@@ -3,6 +3,8 @@ import { ClaudeAgentSdk, type QueryLike } from "./claude-agent-sdk";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { OpenParams } from "../domain/agent-port";
+import { recapRead } from "../../recap/adapter/recap-tool";
+import { createDecisionFileStore } from "../../../../shared/recap/decision-file-store";
 
 it.each(["success", "startup", "stream", "result"] as const)(
   "complete の %s をResultで返し作成済み実行を閉じる",
@@ -182,5 +184,49 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
   await session.interrupt();
   expect(actions).toEqual(["interrupt", "task"]);
   expect(await session.commands()).toEqual([{ name: "dev-spec", description: "設計" }]);
+  session.close();
+});
+
+it("確認なしで使わせるアプリのツールだけを options.allowedTools に渡す", () => {
+  let options: Options | undefined;
+  const messages = new AsyncQueue<unknown>();
+  const sdk = new ClaudeAgentSdk({
+    query: (args) => {
+      options = args.options;
+      return {
+        [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+        interrupt: () => Promise.resolve(),
+        stopTask: () => Promise.resolve(),
+        supportedCommands: () => Promise.resolve([]),
+        close: () => messages.close(),
+      };
+    },
+    forkSession: () => Promise.resolve({ sessionId: "fork" }),
+  });
+  const session = sdk.open({
+    sessionId: "session",
+    resume: false,
+    cwd: "/repo",
+    model: null,
+    permissionMode: "default",
+    appendSystemPrompt: "",
+    appTools: [
+      recapRead(
+        { get: () => undefined, chapters: () => [] },
+        createDecisionFileStore({ directory: "/data", exists: () => true }),
+      ),
+      {
+        name: "issue_get",
+        description: "issue を読む",
+        input: {},
+        alwaysLoad: false,
+        handler: () => Promise.resolve({ text: "", isError: false }),
+      },
+    ],
+    context: { conversationId: "c", projectId: "p", issueId: null },
+    onQuestion: () => Promise.resolve({}),
+    onPermission: () => Promise.resolve({ behavior: "allow" }),
+  });
+  expect(options?.allowedTools).toEqual(["mcp__sukuna__recap_read"]);
   session.close();
 });

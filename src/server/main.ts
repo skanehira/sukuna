@@ -158,6 +158,7 @@ const server = serve(
         { forward: (method, path) => getRunnerLink().forward(method, path) },
         (id) =>
           getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
+        env.directories.data,
       ),
     }).fetch,
     port: env.port,

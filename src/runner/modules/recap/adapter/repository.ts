@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
   conversations,
@@ -25,8 +25,20 @@ export function createRunnerRecapRepository(db: OpenedDatabase["db"]): RecapRepo
         .innerJoin(projects, eq(conversations.projectId, projects.id))
         .where(eq(conversations.id, id))
         .get(),
-    projectPath: (id) =>
-      db.select({ path: projects.path }).from(projects).where(eq(projects.id, id)).get()?.path,
+    exists: (id) =>
+      db
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(eq(conversations.id, id))
+        .get() !== undefined,
+    copyTargets: () =>
+      db
+        .select({ id: conversations.id, path: projects.path })
+        .from(conversations)
+        .innerJoin(projects, eq(conversations.projectId, projects.id))
+        .where(isNull(projects.removedAt))
+        .orderBy(asc(conversations.id))
+        .all(),
     lastTurn: (id) =>
       db
         .select({ seq: conversationEvents.seq, createdAt: conversationEvents.createdAt })

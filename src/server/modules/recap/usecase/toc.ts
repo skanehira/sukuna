@@ -7,26 +7,28 @@ import { getContext, notFound } from "./context";
 export function getToc(id: string, deps: RecapDependencies) {
   return getContext(id, deps).andThen((context) =>
     deps.repository.chapters(id).andThen((chapters) =>
-      deps.files.read(context.projectPath, id).map((file) => ({
-        chapters: chapters.map((chapter, index) => {
-          const endSeq = chapters[index + 1] ? chapters[index + 1].startSeq - 1 : null;
-          return {
-            ...chapter,
-            endSeq,
-            decisions: file.items
-              .filter(
-                (item) =>
-                  item.kind === "decision" &&
-                  item.changedTo === null &&
-                  item.seq !== null &&
-                  item.seq >= chapter.startSeq &&
-                  (endSeq === null || item.seq <= endSeq),
-              )
-              .map((item) => ({ id: item.id, text: item.text })),
-          };
-        }),
-        state: context.recap.state,
-      })),
+      deps.files
+        .read({ conversationId: id, projectPath: context.projectPath }, { copy: false })
+        .map((file) => ({
+          chapters: chapters.map((chapter, index) => {
+            const endSeq = chapters[index + 1] ? chapters[index + 1].startSeq - 1 : null;
+            return {
+              ...chapter,
+              endSeq,
+              decisions: file.items
+                .filter(
+                  (item) =>
+                    item.kind === "decision" &&
+                    item.changedTo === null &&
+                    item.seq !== null &&
+                    item.seq >= chapter.startSeq &&
+                    (endSeq === null || item.seq <= endSeq),
+                )
+                .map((item) => ({ id: item.id, text: item.text })),
+            };
+          }),
+          state: context.recap.state,
+        })),
     ),
   );
 }
