@@ -349,6 +349,57 @@ describe("アプリシェル", () => {
     expect(screen.getByRole("region", { name: "見つかりません" })).toBeInTheDocument();
   });
 
+  it("開き先のあるお知らせを押すとその画面を開き、開き先の無いお知らせに替わると押せなくなる", () => {
+    const notices = createNotices({ schedule: () => () => {} });
+    const navigate = vi.fn();
+    const navigation = createNavigation({ kind: "home" }, reload, navigate);
+    const controller = new BufferController({ notify: notices.notify });
+    render(<App controller={controller} navigation={navigation} notices={notices} />);
+    act(() => {
+      notices.notify("設計書の変更がぶつかりました", "error", "/conversations/design");
+      notices.notify("c: どちらですか", "info", "/conversations/c");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "設計書の変更がぶつかりました" }));
+    fireEvent.click(screen.getByRole("button", { name: "c: どちらですか" }));
+    expect(navigate.mock.calls).toEqual([["/conversations/design"], ["/conversations/c"]]);
+    expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
+      /^設計書の変更がぶつかりました$/,
+    );
+
+    act(() => {
+      notices.notify("保存できません", "error");
+      notices.notify("保存しました");
+    });
+    expect(screen.queryByRole("button", { name: "保存できません" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存しました" })).toBeNull();
+    expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
+      /^保存できません$/,
+    );
+  });
+
+  it("エラーを Esc で消しても、表示中のお知らせは押して開ける", () => {
+    const notices = createNotices({ schedule: () => () => {} });
+    const navigate = vi.fn();
+    const navigation = createNavigation({ kind: "home" }, reload, navigate);
+    render(
+      <App
+        controller={new BufferController({ notify: notices.notify })}
+        navigation={navigation}
+        notices={notices}
+      />,
+    );
+    act(() => {
+      notices.notify("保存できません", "error");
+      notices.notify("c: どちらですか", "info", "/conversations/c");
+    });
+
+    fireEvent.keyDown(screen.getByRole("region", { name: "sukuna" }), { key: "Escape" });
+    expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "c: どちらですか" }));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/conversations/c");
+  });
+
   it("壊れた主のウィンドウを再読み込みでき、ツリーと右のウィンドウは操作できる", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     let broken = true;

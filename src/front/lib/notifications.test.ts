@@ -100,7 +100,11 @@ it("通知付きnoticeを既存のお知らせとして4秒表示する", () => 
         notification: { tag: "conversation:c", url: "/conversations/c" },
       },
     });
-    expect(notices.snapshot()).toEqual({ error: null, info: "c (project-p): どちらですか" });
+    expect(notices.snapshot()).toEqual({
+      error: null,
+      info: "c (project-p): どちらですか",
+      infoUrl: "/conversations/c",
+    });
     vi.advanceTimersByTime(4000);
     expect(notices.snapshot()).toEqual({ error: null, info: null });
   } finally {
@@ -132,6 +136,27 @@ it("通知用メタデータが無い issue の反映失敗もエラーのお知
   expect(notify).toHaveBeenCalledExactlyOnceWith(
     "既定ブランチと設計書の変更がぶつかりました",
     "error",
+  );
+});
+
+it("issue の反映失敗に会話が付いていれば、その会話を開き先にする", () => {
+  const notify = vi.fn();
+  const app = createBrowserNotifications({ notify, title: () => {} });
+  app.receive({
+    topic: "app",
+    seq: 1,
+    type: "notice",
+    payload: {
+      level: "error",
+      message: "既定ブランチと設計書の変更がぶつかりました",
+      issue_id: "issue",
+      conversation_id: "design/1",
+    },
+  });
+  expect(notify).toHaveBeenCalledExactlyOnceWith(
+    "既定ブランチと設計書の変更がぶつかりました",
+    "error",
+    "/conversations/design%2F1",
   );
 });
 

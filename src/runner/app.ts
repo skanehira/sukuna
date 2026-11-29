@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { ulid } from "ulid";
 import type { OpenedDatabase } from "../shared/db/open";
+import { readDesignRecord } from "../shared/db/design-reader";
 import type { Environment } from "../shared/env";
 import type { Logger } from "../shared/log";
 import { agentScriptSchema } from "../shared/agent-script";
@@ -221,8 +222,16 @@ export async function startRunnerApp(options: {
         clock: { now: () => clock.now(), id: ulid },
         notices,
         allowPrInstruction: (projectId) => allows(projectId, "design"),
-        alert: (issue_id, message) =>
-          changes.publish({ kind: "notice", level: "error", issue_id, message }),
+        alert: (issue_id, message) => {
+          const conversation = readDesignRecord(database.db, issue_id)?.conversation;
+          changes.publish({
+            kind: "notice",
+            level: "error",
+            issue_id,
+            ...(conversation ? { conversation_id: conversation.id } : {}),
+            message,
+          });
+        },
         log: (error) =>
           log({
             level: "error",
