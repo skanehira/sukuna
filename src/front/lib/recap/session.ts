@@ -147,6 +147,19 @@ export class RecapSession {
     const found = lines.findIndex((line) => line.seq === seq && canPlaceCursor(line));
     return found >= 0 ? found : null;
   }
+  private bodyHitLine(hit: LineInfo): number | null {
+    if (!hit.id?.startsWith("body:")) return null;
+    const found = this.conversation
+      .bodyLines()
+      .findIndex(
+        (line) =>
+          line.seq === hit.seq &&
+          line.seqLine === undefined &&
+          line.text === hit.text &&
+          canPlaceCursor(line),
+      );
+    return found >= 0 ? found : null;
+  }
   private cursorSeq(): number | null {
     return this.conversation.controller.currentLine("main")?.seq ?? null;
   }
@@ -471,7 +484,9 @@ export class RecapSession {
         kind: "heading" as const,
         text: `${title} ${hits.length + (title === "本文" ? result.remaining : 0)}`,
       },
-      ...hits.map((hit) => this.row(hit.text, hit.seq, undefined, hit.seqLine)),
+      ...hits.map((hit, index) =>
+        this.row(hit.text, hit.seq, title === "本文" ? `body:${index}` : undefined, hit.seqLine),
+      ),
       ...(title === "本文" && result.remaining
         ? [{ kind: "note" as const, text: `ほか ${result.remaining} 件` }]
         : []),
@@ -516,7 +531,9 @@ export class RecapSession {
       }
     }
     const index =
-      seqLine === undefined ? this.findLine(line.seq) : this.main?.findSeq(line.seq, seqLine);
+      seqLine === undefined
+        ? (this.bodyHitLine(line) ?? this.findLine(line.seq))
+        : this.main?.findSeq(line.seq, seqLine);
     this.conversation.controller.focus("main");
     if (index !== null && index !== undefined) this.main?.jumpTo(index);
   }
