@@ -7,7 +7,6 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from "@codemirror/view";
-import { GFM, parser } from "@lezer/markdown";
 import {
   estimateWidth,
   imageLabel,
@@ -16,14 +15,16 @@ import {
   tableTheme,
   type TextWidth,
 } from "./markdown-table";
+import { blockRanges, blockTheme } from "./markdown-blocks";
 import { mermaidPreview, mermaidTheme } from "./markdown-mermaid";
+import { markdown } from "./markdown-syntax";
 
-const markdown = parser.configure(GFM);
 type MarkdownTree = ReturnType<typeof markdown.parse>;
 const format: Record<string, string> = {
   StrongEmphasis: "cm-file-strong",
   Emphasis: "cm-file-emphasis",
   InlineCode: "cm-file-inline-code",
+  Strikethrough: "cm-file-strike",
 };
 const linkClass = "cm-file-link";
 const linkParents = new Set(["Link", "Image", "Autolink", "LinkReference"]);
@@ -73,6 +74,7 @@ export function markdownRanges(
   };
 
   const offset = from;
+  ranges.push(...blockRanges(doc, tree, offset, active));
   tree.iterate({
     enter(ref) {
       const name = ref.name;
@@ -112,7 +114,13 @@ export function markdownRanges(
           hide(closing.from, to);
           mark(opening.to, closing.from, linkClass);
         }
-      } else if (["EmphasisMark", "CodeMark", "CodeInfo"].includes(name)) {
+      } else if (name === "HorizontalRule") {
+        if (doc.lineAt(from).number !== active)
+          ranges.push(Decoration.line({ class: "cm-file-rule" }).range(doc.lineAt(from).from));
+        hide(from, to);
+      } else if (name === "Escape") {
+        hide(from, from + 1);
+      } else if (["EmphasisMark", "StrikethroughMark", "CodeMark", "CodeInfo"].includes(name)) {
         hide(from, to);
       } else if (name === "CodeText") {
         for (let number = doc.lineAt(from).number; number <= doc.lineAt(to).number; number++) {
@@ -149,8 +157,14 @@ export const markdownTheme: Extension = EditorView.theme({
     fontFamily: "var(--font-mono)",
     backgroundColor: "var(--color-ground)",
   },
+  ".cm-file-strike": { textDecoration: "line-through" },
   ".cm-file-link": { color: "var(--color-accent)" },
+  ".cm-file-rule": {
+    background: "linear-gradient(var(--color-line), var(--color-line)) no-repeat 0 50% / 100% 1px",
+    backgroundOrigin: "content-box",
+  },
   ...tableTheme,
+  ...blockTheme,
   ...mermaidTheme,
 });
 
