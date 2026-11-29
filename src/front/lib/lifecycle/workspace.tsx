@@ -21,6 +21,7 @@ export function createLifecycleWorkspace({
   showConversation,
   lookup,
   openExternal,
+  reloadListings,
 }: LifecycleOptions & {
   controller: BufferController;
   conversations: ConversationApi;
@@ -28,6 +29,7 @@ export function createLifecycleWorkspace({
   clock: LifecycleClock;
   showConversation: (id: string) => () => void;
   lookup: (id: string) => Conversation | undefined;
+  reloadListings?: () => Promise<void>;
 }) {
   const openClose = () => {
     const route = parseRoute(controller.options.url ?? "/");
@@ -37,7 +39,7 @@ export function createLifecycleWorkspace({
       (route.kind === "conversation" && conversation?.kind === "issue")
     ) {
       controller.notify(
-        "締めくくれるのは会話です。issue は、プロジェクトの画面で dd を押して取り下げます",
+        "締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
       );
       return;
     }
@@ -58,6 +60,9 @@ export function createLifecycleWorkspace({
     );
   };
   return {
+    openFromRow(id: string, title: string, origin: string) {
+      controller.openRight({ view: closingView, target: id, origin, title });
+    },
     start() {
       controller.setHints(listView, [
         ["open", "開く"],
@@ -144,12 +149,14 @@ export function createLifecycleWorkspace({
     },
     right(view: RightView) {
       if (view.view === closingView) {
-        const title = lookup(view.target)?.title ?? "";
+        const title = view.title ?? lookup(view.target)?.title ?? "";
         return (
           <ClosingWindow
             key={view.target}
             id={view.target}
             conversationTitle={title}
+            origin={view.origin}
+            reloadListings={reloadListings}
             api={api}
             subscribe={subscribe}
             controller={controller}

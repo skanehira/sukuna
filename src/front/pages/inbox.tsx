@@ -4,6 +4,7 @@ import { formatElapsed } from "../../shared/inbox/elapsed";
 import { compareInboxRows } from "../../shared/inbox/order";
 import { sectionNames, type InboxResponse, type InboxRow } from "../../shared/inbox/schema";
 import type { BufferController } from "../buffer/controller";
+import type { ActionContext } from "../buffer/keymap/registry";
 import { Frame } from "../buffer/Frame";
 import type { ColumnDef, LineInfo } from "../buffer/line";
 import { ListingBuffer } from "../components/listing-buffer";
@@ -11,6 +12,10 @@ import type { InboxStore } from "../lib/inbox-store";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 
+export type RowActions = {
+  openClosing(id: string, title: string, origin: string): void;
+  withdraw(id: string): Promise<{ stoppedDependents: number[] }>;
+};
 const sectionLabels = { decision: "判断待ち", instruction: "指示待ち", working: "作業中" };
 const columns: ColumnDef[] = [
   {
@@ -129,4 +134,53 @@ export function InboxPage({
       ) : null}
     </Frame>
   );
+}
+export function withdrawnNotice(stoppedDependents: number[]) {
+  return `issue を取り下げて閉じました${stoppedDependents.length ? `。依存する ${stoppedDependents.map((number) => `#${number}`).join("、")} を停止中にしました` : ""}`;
+}
+export function confirmWithdraw(
+  controller: BufferController,
+  store: InboxStore,
+  rows: RowActions,
+  context: ActionContext,
+  issue: { id: string; label: string },
+) {
+  controller.confirm(`${issue.label} を取り下げて閉じますか?`, context, async () => {
+    const result = await rows.withdraw(issue.id);
+    controller.notify(withdrawnNotice(result.stoppedDependents));
+    await store.reload();
+  });
+}
+export function registerInboxActions(
+  controller: BufferController,
+  store: InboxStore,
+  rows: RowActions,
+) {
+  controller.setHints("inbox", [
+    ["open", "開く"],
+    ["item.delete", "締めくくる・取り下げる"],
+  ]);
+  const remove = controller.registerActionInterceptor("item.delete", {
+    views: ["inbox"],
+    run(context) {
+      const key = controller.windowLines(context.window)[context.line]?.id;
+      const row = store.inbox
+        .snapshot()
+        .data?.sections.flatMap((section) => section.rows)
+        .find((value) => value.key === key);
+      if (row?.kind === "conversation")
+        rows.openClosing(row.id, row.title.replace(/^会話: /, ""), context.window);
+      else if (row?.issue?.state === "done" || row?.issue?.state === "withdrawn")
+        controller.notify(
+          `#${row.issue.number} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`,
+        );
+      else if (row)
+        confirmWithdraw(controller, store, rows, context, { id: row.id, label: row.title });
+      return true;
+    },
+  });
+  return () => {
+    remove();
+    controller.setHints("inbox", []);
+  };
 }

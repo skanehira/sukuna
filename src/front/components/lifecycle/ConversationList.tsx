@@ -35,7 +35,7 @@ export const listDeleteAction = {
   where: "会話一覧",
   views: [listView],
 } satisfies ActionInfo;
-const issueDelete = "issue は、プロジェクトの画面で dd を押して取り下げます";
+const issueDelete = "issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます";
 
 export function ConversationList({
   api,

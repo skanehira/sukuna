@@ -35,7 +35,17 @@ function fixture(data?: Partial<OverviewResponse>) {
   const result = render(
     <Layout
       controller={controller}
-      main={<ProjectPage store={f.store} id="p" controller={controller} withdraw={withdraw} />}
+      main={
+        <ProjectPage
+          store={f.store}
+          id="p"
+          controller={controller}
+          withdraw={withdraw}
+          openClosing={() => {
+            throw Error("not used");
+          }}
+        />
+      }
     />,
   );
   const view = () =>

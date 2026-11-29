@@ -3,6 +3,8 @@ export type RightView = {
   target: string;
   parent?: string;
   task?: { id: string; conversationId: string };
+  origin?: string;
+  title?: string;
 };
 export type RightState = { current: RightView | null; stack: RightView[] };
 export const isThreadRight = (view: RightView) =>
@@ -26,9 +28,13 @@ export class RightWindow {
   }
   open(next: RightView): void {
     this.revision++;
-    if (this.current && sameView(this.current, next)) return;
+    if (this.current && sameView(this.current, next)) {
+      if (next.view === "closing") this.current = next;
+      return;
+    }
     this.stack = this.stack.filter((value) => !sameView(value, next));
-    if (this.current) this.stack = [...this.stack, this.current].slice(-20);
+    if (this.current && !(this.current.view === "closing" && next.view === "closing"))
+      this.stack = [...this.stack, this.current].slice(-20);
     this.current = next;
   }
   back(): RightView | null {

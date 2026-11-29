@@ -10,7 +10,7 @@ import { ListingBuffer } from "../components/listing-buffer";
 import type { InboxStore } from "../lib/inbox-store";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
-import { activityStatus, listingRow } from "./inbox";
+import { activityStatus, listingRow, withdrawnNotice, type RowActions } from "./inbox";
 
 const sections: [IssueState, string][] = [
   ["stopped", "停止中"],
@@ -32,7 +32,7 @@ const columns: ColumnDef[] = [
     align: ["left", "left", "right"],
   },
 ];
-type Withdraw = (id: string) => Promise<{ stoppedDependents: number[] }>;
+type Withdraw = RowActions["withdraw"];
 function projectLines(data: OverviewResponse, now: number, store: InboxStore): LineInfo[] {
   const lines: LineInfo[] = [];
   for (const [state, label] of sections) {
@@ -90,12 +90,14 @@ export function ProjectPage({
   id,
   controller,
   withdraw,
+  openClosing,
   onProjectShown,
 }: {
   store: InboxStore;
   id: string;
   controller: BufferController;
   withdraw: Withdraw;
+  openClosing: RowActions["openClosing"];
   onProjectShown?: (id: string) => void;
 }) {
   const resource = store.overview(id);
@@ -133,9 +135,14 @@ export function ProjectPage({
         group: "そのほか",
         where: "プロジェクト",
         views: ["project"],
-        run: () => {
+        run: (context) => {
           const row = current();
           if (row) return controller.run(`project.withdraw.${row.id}`);
+          const conversation = data?.conversations.find(
+            (value) => value.key === controller.currentLine()?.id,
+          );
+          if (conversation)
+            openClosing(conversation.id, conversation.title || "(題名なし)", context.window);
         },
       }),
       ...(data?.issueSections
@@ -151,9 +158,7 @@ export function ProjectPage({
               confirm: `#${row.number} ${row.title} を取り下げて閉じますか?`,
               run: async () => {
                 const result = await withdraw(row.id);
-                controller.notify(
-                  `issue を取り下げて閉じました${result.stoppedDependents.length ? `。依存する ${result.stoppedDependents.map((number) => `#${number}`).join("、")} を停止中にしました` : ""}`,
-                );
+                controller.notify(withdrawnNotice(result.stoppedDependents));
                 await store.reload();
               },
             }),
@@ -163,13 +168,13 @@ export function ProjectPage({
     controller.setHints("project", [
       ["open", "開く"],
       ["item.edit", "編集"],
-      ["item.delete", "取り下げ"],
+      ["item.delete", "締めくくる・取り下げる"],
     ]);
     return () => {
       removers.forEach((remove) => remove());
       controller.setHints("project", []);
     };
-  }, [data, store, id, controller, withdraw, onProjectShown]);
+  }, [data, store, id, controller, withdraw, openClosing, onProjectShown]);
   const missing = state.error?.code === "not_found";
   return (
     <Frame

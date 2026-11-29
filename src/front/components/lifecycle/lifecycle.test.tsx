@@ -410,6 +410,20 @@ it("プロジェクト横断で親子を並べ、y 以外では削除せず、y 
   }
 });
 
+it("会話とスレッドの一覧の issue の行で dd を押すと、取り下げる場所を知らせて削除しない", async () => {
+  const app = mount("/convs");
+  try {
+    await find(listTitle, "#1 issue の親");
+    key(choose(listTitle, "#1 issue の親"), "d", "d");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
+    );
+    expect(app.requests.filter((r) => r.method === "DELETE")).toEqual([]);
+  } finally {
+    app.close();
+  }
+});
+
 it("作業開始で close が 409 のときに最新の確認を表示し、閉じるには改めて選ぶ", async () => {
   let working = false;
   const app = mount("/conversations/c1", (request) => {
@@ -476,8 +490,8 @@ it("issue の会話を締めくくるキーは取り下げ先を案内し、確�
   try {
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "プロジェクトの画面で dd を押して取り下げます",
+    expect(screen.getByRole("alert").textContent).toBe(
+      "締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
     );
     expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
     expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([]);
