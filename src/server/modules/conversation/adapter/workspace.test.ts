@@ -144,6 +144,7 @@ async function fixture(
     }),
     worktrees: createWorktreeDependencies(() => serverDb, {
       now: () => date.getTime(),
+      inboxChanged: () => {},
       ...(options.git ? { git: options.git } : {}),
     }),
   });

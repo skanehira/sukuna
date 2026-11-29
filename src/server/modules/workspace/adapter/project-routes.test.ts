@@ -156,7 +156,11 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
       now: clock.now,
       id: () => `p${++projectNumber}`,
     }),
-    worktrees: createWorktreeDependencies(() => database, { gh, now: clock.now }),
+    worktrees: createWorktreeDependencies(() => database, {
+      gh,
+      now: clock.now,
+      inboxChanged: () => {},
+    }),
   });
   async function request(path: string, method = "GET", body?: unknown) {
     const response = await app.request(

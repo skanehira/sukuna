@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { useSWRConfig } from "swr";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: プロジェクトのキー操作を登録し、画面を離れたら解除する
 import { useEffect } from "react";
 import type { OverviewResponse } from "../../shared/inbox/schema";
@@ -7,7 +8,10 @@ import type { BufferController } from "../buffer/controller";
 import { Frame } from "../buffer/Frame";
 import type { ColumnDef, LineInfo } from "../buffer/line";
 import { ListingBuffer } from "../components/listing-buffer";
+import { isWorktreeListOf } from "../components/worktree-window";
+import { ConversationApiError } from "../lib/conversation/api";
 import type { InboxStore } from "../lib/inbox-store";
+import type { WorktreeSelection } from "../lib/worktree-location";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 import { activityStatus, listingRow, withdrawnNotice, type RowActions } from "./inbox";
@@ -102,6 +106,8 @@ export function ProjectPage({
   withdraw,
   startConversation,
   openClosing,
+  removeWorktree,
+  worktreeSelection,
   onProjectShown,
 }: {
   store: InboxStore;
@@ -110,15 +116,40 @@ export function ProjectPage({
   withdraw: Withdraw;
   startConversation: StartConversation;
   openClosing: RowActions["openClosing"];
+  removeWorktree: (id: string) => Promise<unknown>;
+  worktreeSelection: WorktreeSelection;
   onProjectShown?: (id: string) => void;
 }) {
   const resource = store.overview(id);
   const state = useSyncExternalStore(resource.subscribe, resource.snapshot);
   const data = state.data;
+  const { mutate } = useSWRConfig();
   useEffect(() => {
     if (data) onProjectShown?.(data.project.id);
-    const rows = data?.issueSections.flatMap((section) => section.rows) ?? [];
+    const rows =
+      data?.issueSections.flatMap((section) =>
+        section.rows.map((row) => ({
+          ...row,
+          closed: section.state === "done" || section.state === "withdrawn",
+        })),
+      ) ?? [];
     const current = () => rows.find((row) => row.key === controller.currentLine()?.id);
+    const forget = (worktreeId: string) => {
+      if (worktreeSelection.read(id) === worktreeId) worktreeSelection.write(id, null);
+      void mutate(isWorktreeListOf(id));
+    };
+    const removeKept = async (worktree: { id: string; path: string }) => {
+      try {
+        await removeWorktree(worktree.id);
+      } catch (error) {
+        if (error instanceof ConversationApiError && error.status === 404) forget(worktree.id);
+        await resource.refresh();
+        throw error;
+      }
+      forget(worktree.id);
+      controller.notify(`worktree ${worktree.path.split("/").at(-1)} を消しました`);
+      await resource.refresh();
+    };
     const removers = [
       ...["done", "withdrawn"].map((closedState) =>
         controller.actions.register({
@@ -167,6 +198,17 @@ export function ProjectPage({
         views: ["project"],
         run: (context) => {
           const row = current();
+          if (row?.closed) {
+            const kept = row.keptWorktree;
+            if (!kept) controller.notify(`#${row.number} に残した worktree はありません`);
+            else
+              controller.confirm(
+                `#${row.number} に残した worktree ${kept.path} を消しますか?`,
+                context,
+                () => removeKept(kept),
+              );
+            return;
+          }
           if (row) return controller.run(`project.withdraw.${row.id}`);
           const conversation = data?.conversations.find(
             (value) => value.key === controller.currentLine()?.id,
@@ -204,7 +246,20 @@ export function ProjectPage({
       removers.forEach((remove) => remove());
       controller.setHints("project", []);
     };
-  }, [data, store, id, controller, withdraw, startConversation, openClosing, onProjectShown]);
+  }, [
+    data,
+    store,
+    resource,
+    id,
+    controller,
+    withdraw,
+    startConversation,
+    openClosing,
+    removeWorktree,
+    worktreeSelection,
+    mutate,
+    onProjectShown,
+  ]);
   const missing = state.error?.code === "not_found";
   return (
     <Frame

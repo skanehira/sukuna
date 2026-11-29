@@ -434,7 +434,16 @@ describe("一覧のHTTP APIとSQLite", () => {
                   {
                     state,
                     total: 1,
-                    rows: [{ key: "issue:i", id: "i", number: 1, title: "i", ...common }],
+                    rows: [
+                      {
+                        key: "issue:i",
+                        id: "i",
+                        number: 1,
+                        title: "i",
+                        ...common,
+                        keptWorktree: null,
+                      },
+                    ],
                   },
                 ],
           conversations:
@@ -459,6 +468,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       lastActivityAt: 10,
       unread: false,
       activity: null,
+      keptWorktree: null,
     });
     const sections = [
       {
@@ -579,6 +589,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       lastActivityAt: 10,
       unread: false,
       activity: null,
+      keptWorktree: null,
     });
     const expected = [
       summary("child", 4, "子の完了を待つ"),
@@ -644,6 +655,7 @@ describe("一覧のHTTP APIとSQLite", () => {
               lastActivityAt: 100,
               unread: false,
               activity: null,
+              keptWorktree: { id: "w", path: "/p/w" },
             },
           ],
         },
@@ -660,6 +672,7 @@ describe("一覧のHTTP APIとSQLite", () => {
               lastActivityAt: 100,
               unread: false,
               activity: null,
+              keptWorktree: null,
             },
           ],
         },

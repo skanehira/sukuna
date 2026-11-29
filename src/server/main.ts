@@ -152,7 +152,10 @@ const server = serve(
           restoreProject: (id) => getWsHub().projectRestored(id),
         },
       }),
-      worktrees: createWorktreeDependencies(getDatabase, { terminals: getPtySessions() }),
+      worktrees: createWorktreeDependencies(getDatabase, {
+        terminals: getPtySessions(),
+        inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds),
+      }),
       recap: createRecapDependencies(
         () => getDatabase().db,
         { forward: (method, path) => getRunnerLink().forward(method, path) },

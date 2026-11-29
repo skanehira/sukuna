@@ -160,10 +160,11 @@ const conversations = createConversationWorkspace(
 const rowActions = { openClosing: conversations.openClosing, withdraw: inboxApi.withdraw };
 const stopInboxActions = registerInboxActions(controller, inbox, rowActions);
 const stopTreeActions = registerTreeActions(controller, inbox, rowActions);
+const worktreeApi = createWorktreeApi(request);
 const worktrees = createWorktreeWorkspace({
   browser: window,
   controller,
-  api: createWorktreeApi(request),
+  api: worktreeApi,
   conversations: conversationApi,
   stock: stockApi,
 });
@@ -230,6 +231,8 @@ const loadScreen: ScreenLoader = async (route) => {
           withdraw={inboxApi.withdraw}
           startConversation={conversationApi.start}
           openClosing={conversations.openClosing}
+          removeWorktree={worktreeApi.remove}
+          worktreeSelection={worktrees.selection}
           onProjectShown={issues.rememberProject}
         />
       ),

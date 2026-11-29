@@ -140,6 +140,7 @@ export function createWorktreeWorkspace({
   const compose = createTerminalComposer(controller, findDestination, stock);
 
   return {
+    selection,
     start() {
       const terminalOpen = registerTerminalOpen(
         controller,

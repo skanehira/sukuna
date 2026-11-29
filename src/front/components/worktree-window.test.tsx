@@ -1,11 +1,11 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
-import { SWRConfig } from "swr";
+import { SWRConfig, useSWRConfig } from "swr";
 import type { WorktreeItem } from "../../shared/api/worktree";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
 import { worktreeSelection, type WorktreeLocation } from "../lib/worktree-location";
-import { WorktreeWindow } from "./worktree-window";
+import { isWorktreeListOf, WorktreeWindow } from "./worktree-window";
 
 const main: WorktreeItem = {
   id: null,
@@ -34,9 +34,29 @@ const next: WorktreeItem = {
   uncommittedSample: ["a.ts"],
   unpushedCount: 2,
 };
+const other: WorktreeItem = {
+  ...next,
+  id: "w2",
+  name: "try-3",
+  branch: "try-3",
+  path: "/sand/main/.claude/worktrees/try-3",
+};
+
+function Refetch() {
+  const { mutate } = useSWRConfig();
+  return (
+    <button type="button" onClick={() => void mutate(isWorktreeListOf("p"))}>
+      一覧を取り直す
+    </button>
+  );
+}
 
 beforeEach(() => window.sessionStorage.clear());
-async function mount(source: WorktreeLocation["source"], initial = [main, next]) {
+async function mount(
+  source: WorktreeLocation["source"],
+  initial = [main, next],
+  worktreeId: string | null = null,
+) {
   let items = initial;
   const controller = new BufferController();
   const selection = worktreeSelection(window.sessionStorage);
@@ -68,6 +88,7 @@ async function mount(source: WorktreeLocation["source"], initial = [main, next])
   };
   render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <Refetch />
       <Layout
         controller={controller}
         main={null}
@@ -80,7 +101,7 @@ async function mount(source: WorktreeLocation["source"], initial = [main, next])
               projectId: "p",
               projectName: "project",
               conversationId: source === "project" ? null : "c",
-              worktreeId: null,
+              worktreeId,
             }}
             selection={selection}
             opening={1}
@@ -204,4 +225,86 @@ it("一覧の更新に失敗しても、確定した切り替え先に印を移�
     ),
   );
   expect(controller.windowLines("right").find((line) => line.mark === "●")?.id).toBe("w");
+});
+
+it("プロジェクトの画面から開き、選んだ worktree が取り直した一覧に無いと、main に印を付けてタブの選んだ worktree も解除する", async () => {
+  window.sessionStorage.setItem("sukuna:worktree:p", "gone");
+  const { controller, selection } = await mount("project", [main, next], "gone");
+
+  expect({
+    mark: controller.windowLines("right").find((line) => line.mark === "●")?.id,
+    selection: selection.read("p"),
+  }).toEqual({ mark: "main", selection: null });
+});
+
+it.each([
+  { refetched: [main, other], expected: { mark: "w2", selection: "w2" } },
+  { refetched: [main], expected: { mark: "main", selection: null } },
+])(
+  "プロジェクトの画面で一覧を取り直す間に別の worktree を選ぶと、取り終えた一覧にその worktree が無いときだけ解除する (印 $expected.mark)",
+  async ({ refetched, expected }) => {
+    window.sessionStorage.setItem("sukuna:worktree:p", "w");
+    const { controller, api, selection, select } = await mount("project", [main, next, other], "w");
+    let finish = (_items: WorktreeItem[]) => {};
+    api.list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "一覧を取り直す" }));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    await select("w2");
+    await act(async () => controller.open());
+    await waitFor(() => expect(selection.read("p")).toBe("w2"));
+
+    await act(async () => finish(refetched));
+    await waitFor(() =>
+      expect(controller.windowLines("right").some((line) => line.id === "w")).toBe(false),
+    );
+
+    expect({
+      mark: controller.windowLines("right").find((line) => line.mark === "●")?.id,
+      selection: selection.read("p"),
+    }).toEqual(expected);
+  },
+);
+
+it("プロジェクトの画面で一覧の取得の途中に worktree を作って選ぶと、その取得が作る前の一覧で終わっても、作った worktree を選んだまま残す", async () => {
+  const { controller, api, selection, select } = await mount("project", [main]);
+  let finish = (_items: WorktreeItem[]) => {};
+  api.list.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "一覧を取り直す" }));
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  await select("main");
+  act(() => {
+    controller.update({ number: "1" });
+    controller.open();
+  });
+  await waitFor(() => expect(controller.snapshot().prompt?.label).toBe("worktree の名前"));
+  act(() => controller.replacePromptText("try-2"));
+  await act(() => controller.submitPrompt("try-2"));
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(3));
+  await select("w");
+  await act(async () => controller.open());
+  await waitFor(() =>
+    expect(controller.windowLines("right").find((line) => line.mark === "●")?.id).toBe("w"),
+  );
+
+  await act(async () => finish([main]));
+  api.list.mockResolvedValueOnce([main, { ...next, name: "try-2" }, other]);
+  fireEvent.click(screen.getByRole("button", { name: "一覧を取り直す" }));
+  await waitFor(() =>
+    expect(controller.windowLines("right").some((line) => line.id === "w2")).toBe(true),
+  );
+
+  expect({
+    mark: controller.windowLines("right").find((line) => line.mark === "●")?.id,
+    selection: selection.read("p"),
+  }).toEqual({ mark: "w", selection: "w" });
 });

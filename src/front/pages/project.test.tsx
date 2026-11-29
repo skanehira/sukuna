@@ -1,11 +1,16 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import type { ReactNode } from "react";
+import { SWRConfig } from "swr";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { EditorView } from "@codemirror/view";
 import type { OverviewResponse } from "../../shared/inbox/schema";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
 import { bufferField } from "../buffer/state";
+import { WorktreeWindow } from "../components/worktree-window";
+import { ConversationApiError } from "../lib/conversation/api";
 import { inboxFixture } from "../lib/inbox.test-support";
+import { worktreeSelection } from "../lib/worktree-location";
 import { ProjectPage } from "./project";
 
 function issue(id: string, number: number) {
@@ -18,9 +23,21 @@ function issue(id: string, number: number) {
     lastActivityAt: 60000,
     unread: false,
     activity: null,
+    keptWorktree: null,
   };
 }
-function fixture(data?: Partial<OverviewResponse>) {
+function closedIssue(id: string, number: number, kept: { id: string; path: string } | null) {
+  return {
+    ...issue(id, number),
+    status: kept ? `worktree を残しました: ${kept.path}` : "—",
+    keptWorktree: kept,
+  };
+}
+const kept8 = { id: "w8", path: "/p/.claude/worktrees/issue-8" };
+function fixture(
+  data?: Partial<OverviewResponse>,
+  right?: (controller: BufferController) => ReactNode,
+) {
   const f = inboxFixture();
   f.api.overview.mockResolvedValue({
     project: { id: "p", name: "shop-api", flowPaused: false },
@@ -35,26 +52,50 @@ function fixture(data?: Partial<OverviewResponse>) {
   const startConversation = vi.fn(async (_projectId: string, _worktree: boolean) => ({
     conversation: { id: "c9" },
   }));
+  const removeWorktree = vi.fn(async (_id: string) => ({
+    removedBranch: false as const,
+    movedConversationIds: [],
+  }));
+  const selection = worktreeSelection(window.sessionStorage);
   const result = render(
-    <Layout
-      controller={controller}
-      main={
-        <ProjectPage
-          store={f.store}
-          id="p"
-          controller={controller}
-          withdraw={withdraw}
-          startConversation={startConversation}
-          openClosing={() => {
-            throw Error("not used");
-          }}
-        />
-      }
-    />,
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <Layout
+        controller={controller}
+        main={
+          <ProjectPage
+            store={f.store}
+            id="p"
+            controller={controller}
+            withdraw={withdraw}
+            startConversation={startConversation}
+            openClosing={() => {
+              throw Error("not used");
+            }}
+            removeWorktree={removeWorktree}
+            worktreeSelection={selection}
+          />
+        }
+        right={right?.(controller)}
+      />
+    </SWRConfig>,
   );
   const view = () =>
     EditorView.findFromDOM(result.container.querySelector<HTMLElement>(".cm-editor")!)!;
-  return { ...f, ...result, view, controller, navigate, notify, withdraw, startConversation };
+  return {
+    ...f,
+    ...result,
+    view,
+    controller,
+    navigate,
+    notify,
+    withdraw,
+    startConversation,
+    removeWorktree,
+    selection,
+  };
+}
+function statusOf(view: EditorView, title: string) {
+  return view.state.field(bufferField).lines.find((line) => line.text.startsWith(title))?.cols?.[1];
 }
 function placeCursor(view: EditorView, text: string) {
   act(() => {
@@ -62,6 +103,7 @@ function placeCursor(view: EditorView, text: string) {
     view.dispatch({ selection: { anchor: view.state.doc.line(index + 1).from } });
   });
 }
+beforeEach(() => window.sessionStorage.clear());
 describe("プロジェクト", () => {
   it("issueを状態順に、会話を最後に表示し、列に題名・状況・経過を出す", async () => {
     const { view } = fixture({
@@ -215,4 +257,241 @@ describe("プロジェクト", () => {
       "1  会話を始める  プロジェクトのディレクトリで始める",
     );
   });
+});
+
+describe("プロジェクトの画面の完了と取り下げの行の dd", () => {
+  const overview = (
+    rows: ReturnType<typeof closedIssue>[],
+    state: "done" | "withdrawn" = "done",
+  ) => ({
+    project: { id: "p", name: "shop-api", flowPaused: false },
+    issueSections: [{ state, total: rows.length, rows }],
+    conversations: [],
+  });
+
+  it("完了の行で dd を押すと確認を出し、y でその行の worktree を消して読み直し、選んでいた worktree を解除する", async () => {
+    const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+    f.selection.write("p", "w8");
+    f.removeWorktree.mockImplementation(async () => {
+      f.api.overview.mockResolvedValue(overview([closedIssue("i8", 8, null)]));
+      return { removedBranch: false, movedConversationIds: [] };
+    });
+    await screen.findByText("#8 項目 8", { exact: true });
+    placeCursor(f.view(), "#8 項目 8");
+
+    await act(() => f.controller.run("item.delete"));
+    const question = screen.getByLabelText("操作の確認").textContent;
+    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+    await waitFor(() => expect(statusOf(f.view(), "#8 項目 8")).toBe("—"));
+
+    expect({
+      question,
+      removed: f.removeWorktree.mock.calls,
+      notices: f.notify.mock.calls,
+      selection: f.selection.read("p"),
+    }).toEqual({
+      question: "#8 に残した worktree /p/.claude/worktrees/issue-8 を消しますか? (y / n)",
+      removed: [["w8"]],
+      notices: [["worktree issue-8 を消しました", "info"]],
+      selection: null,
+    });
+  });
+
+  it("取り下げの行でも確認のあと y で消し、別の worktree を選んでいれば選んだままにする", async () => {
+    const f = fixture(overview([closedIssue("i8", 8, kept8)], "withdrawn"));
+    f.selection.write("p", "w-other");
+    await screen.findByText("#8 項目 8", { exact: true });
+    placeCursor(f.view(), "#8 項目 8");
+
+    await act(() => f.controller.run("item.delete"));
+    const question = screen.getByLabelText("操作の確認").textContent;
+    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+    await waitFor(() => expect(f.notify.mock.calls).toHaveLength(1));
+
+    expect({
+      question,
+      removed: f.removeWorktree.mock.calls,
+      notices: f.notify.mock.calls,
+      selection: f.selection.read("p"),
+    }).toEqual({
+      question: "#8 に残した worktree /p/.claude/worktrees/issue-8 を消しますか? (y / n)",
+      removed: [["w8"]],
+      notices: [["worktree issue-8 を消しました", "info"]],
+      selection: "w-other",
+    });
+  });
+
+  it("確認を出したあとに読み直して行の worktree が替わっても、y では dd を押した時点の worktree を消す", async () => {
+    const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+    await screen.findByText("#8 項目 8", { exact: true });
+    placeCursor(f.view(), "#8 項目 8");
+    await act(() => f.controller.run("item.delete"));
+    f.api.overview.mockResolvedValue(
+      overview([closedIssue("i8", 8, { id: "w9", path: "/p/.claude/worktrees/design-8" })]),
+    );
+    await act(() => f.store.reload());
+    await waitFor(() =>
+      expect(statusOf(f.view(), "#8 項目 8")).toBe(
+        "worktree を残しました: /p/.claude/worktrees/design-8",
+      ),
+    );
+
+    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+    await waitFor(() => expect(f.notify.mock.calls).toHaveLength(1));
+
+    expect({ removed: f.removeWorktree.mock.calls, notices: f.notify.mock.calls }).toEqual({
+      removed: [["w8"]],
+      notices: [["worktree issue-8 を消しました", "info"]],
+    });
+  });
+
+  const worktreeItem = (id: string | null, name: string) => ({
+    id,
+    name,
+    path: id ? `/p/.claude/worktrees/${name}` : "/p",
+    branch: name,
+    origin: "flow" as const,
+    issue: null,
+    conversations: [],
+    uncommittedCount: 0,
+    uncommittedSample: [],
+    unpushedCount: 0,
+    locked: null,
+    missing: false,
+    terminalId: null,
+  });
+  const withWorktreeWindow =
+    (list: () => Promise<ReturnType<typeof worktreeItem>[]>, worktreeId: string | null) =>
+    (controller: BufferController) => (
+      <WorktreeWindow
+        api={{ list: vi.fn(list), create: vi.fn(), remove: vi.fn(), switch: vi.fn() }}
+        controller={controller}
+        location={{
+          source: "project",
+          projectId: "p",
+          projectName: "shop-api",
+          conversationId: null,
+          worktreeId,
+        }}
+        selection={worktreeSelection(window.sessionStorage)}
+        opening={1}
+      />
+    );
+
+  it("消せたとき、同じプロジェクトの右のウィンドウ「worktree」の一覧も取り直す", async () => {
+    let worktrees = [worktreeItem("w8", "issue-8")];
+    const f = fixture(
+      overview([closedIssue("i8", 8, kept8)]),
+      withWorktreeWindow(async () => worktrees, null),
+    );
+    f.removeWorktree.mockImplementation(async () => {
+      worktrees = [];
+      return { removedBranch: false, movedConversationIds: [] };
+    });
+    await waitFor(() =>
+      expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(true),
+    );
+    await screen.findByText("#8 項目 8", { exact: true });
+    placeCursor(f.view(), "#8 項目 8");
+
+    await act(() => f.controller.run("item.delete"));
+    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+
+    await waitFor(() =>
+      expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(false),
+    );
+    expect(f.controller.windowLines("right")[0]?.text).toBe("1  worktree を作る  名前を付けて作る");
+  });
+
+  it.each([
+    ["消せた", null, ["worktree issue-8 を消しました", "info"]],
+    [
+      "404 が返った",
+      new ConversationApiError(404, "not_found", "worktree がありません"),
+      ["worktree がありません", "error"],
+    ],
+  ] as const)(
+    "右のウィンドウ「worktree」で印を付けていた worktree を閉じた行の dd で消そうとして%sとき、一覧を取り直して印が main に移る",
+    async (_case, failure, notice) => {
+      let worktrees = [worktreeItem(null, "main"), worktreeItem("w8", "issue-8")];
+      const f = fixture(
+        overview([closedIssue("i8", 8, kept8)]),
+        withWorktreeWindow(async () => worktrees, "w8"),
+      );
+      f.selection.write("p", "w8");
+      f.removeWorktree.mockImplementation(async () => {
+        worktrees = [worktreeItem(null, "main")];
+        if (failure) throw failure;
+        return { removedBranch: false, movedConversationIds: [] };
+      });
+      const markOf = (id: string) =>
+        f.controller.windowLines("right").find((line) => line.id === id)?.mark;
+      await waitFor(() => expect(markOf("w8")).toBe("●"));
+      await screen.findByText("#8 項目 8", { exact: true });
+      placeCursor(f.view(), "#8 項目 8");
+
+      await act(() => f.controller.run("item.delete"));
+      fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+
+      await waitFor(() =>
+        expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(false),
+      );
+      await waitFor(() => expect(f.notify.mock.calls).toEqual([notice]));
+      expect(markOf("main")).toBe("●");
+    },
+  );
+
+  it("確認で n を押すと消さずに「やめました」を出す", async () => {
+    const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+    await screen.findByText("#8 項目 8", { exact: true });
+    placeCursor(f.view(), "#8 項目 8");
+
+    await act(() => f.controller.run("item.delete"));
+    fireEvent.keyDown(f.view().contentDOM, { key: "n" });
+
+    expect({ removed: f.removeWorktree.mock.calls, notices: f.notify.mock.calls }).toEqual({
+      removed: [],
+      notices: [["やめました", "info"]],
+    });
+  });
+
+  it.each([
+    [
+      409,
+      "未コミットの変更があるため消していません (src/a.ts ほか 2 件)",
+      kept8,
+      "worktree を残しました: /p/.claude/worktrees/issue-8",
+      "w8",
+    ],
+    [404, "worktree がありません", null, "—", null],
+  ] as const)(
+    "API が %s を返すと message をエラーのお知らせに出して読み直し、選んだ worktree は 404 のときだけ解除する",
+    async (status, message, keptAfter, statusAfter, selected) => {
+      const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+      f.selection.write("p", "w8");
+      f.removeWorktree.mockImplementation(async () => {
+        f.api.overview.mockResolvedValue(
+          overview([closedIssue("i8", 8, keptAfter), closedIssue("i9", 9, null)]),
+        );
+        throw new ConversationApiError(status, status === 409 ? "conflict" : "not_found", message);
+      });
+      await screen.findByText("#8 項目 8", { exact: true });
+      placeCursor(f.view(), "#8 項目 8");
+
+      await act(() => f.controller.run("item.delete"));
+      fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+      await screen.findByText("#9 項目 9", { exact: true });
+      await waitFor(() => expect(f.notify.mock.calls).toHaveLength(1));
+
+      expect({
+        status: statusOf(f.view(), "#8 項目 8"),
+        notices: f.notify.mock.calls,
+        selection: f.selection.read("p"),
+      }).toEqual({
+        status: statusAfter,
+        notices: [[message, "error"]],
+        selection: selected,
+      });
+    },
+  );
 });
