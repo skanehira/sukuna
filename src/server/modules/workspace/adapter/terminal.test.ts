@@ -198,7 +198,10 @@ describe("ターミナル API と WebSocket", () => {
     });
     const app = createApp({
       build: "terminal-test",
-      worktrees: createWorktreeDependencies(() => database, { terminals: sessions }),
+      worktrees: createWorktreeDependencies(() => database, {
+        terminals: sessions,
+        inboxChanged: () => {},
+      }),
     });
     server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
     await once(server, "listening");

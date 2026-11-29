@@ -17,6 +17,7 @@ import { response, row } from "../../lib/inbox.test-support";
 import { createLifecycleApi } from "../../lib/lifecycle/api";
 import type { RealtimeSocket } from "../../lib/realtime";
 import { parseRoute } from "../../lib/routes";
+import { worktreeSelection } from "../../lib/worktree-location";
 import { InboxPage, registerInboxActions } from "../../pages/inbox";
 import { ProjectPage } from "../../pages/project";
 import { resolveHints } from "../../buffer/hints";
@@ -100,13 +101,17 @@ function initialData(): Data {
         {
           state: "triage",
           total: 1,
-          rows: [{ ...overviewRow("i1", "在庫の引き当て", 42), number: 42 }],
+          rows: [{ ...overviewRow("i1", "在庫の引き当て", 42), number: 42, keptWorktree: null }],
         },
-        { state: "done", total: 2, rows: [{ ...overviewRow("d1", "済んだ件", 7), number: 7 }] },
+        {
+          state: "done",
+          total: 2,
+          rows: [{ ...overviewRow("d1", "済んだ件", 7), number: 7, keptWorktree: null }],
+        },
         {
           state: "withdrawn",
           total: 1,
-          rows: [{ ...overviewRow("w1", "やめた件", 8), number: 8 }],
+          rows: [{ ...overviewRow("w1", "やめた件", 8), number: 8, keptWorktree: null }],
         },
       ],
       conversations: [overviewRow("c1", "予約 API の壁打ち"), overviewRow("c2", "")],
@@ -248,6 +253,10 @@ function mount(
             withdraw={inboxApi.withdraw}
             startConversation={conversationApi.start}
             openClosing={workspace.openClosing}
+            removeWorktree={async () => {
+              throw Error("not used");
+            }}
+            worktreeSelection={worktreeSelection(window.sessionStorage)}
           />
         ),
       };
@@ -491,12 +500,35 @@ it.each(["done", "withdrawn"] as const)(
 );
 
 it.each([
+  ["#7 済んだ件", 7],
+  ["#8 やめた件", 8],
+] as const)(
+  "プロジェクトの画面の残した worktree の無い完了と取り下げの行 %s で dd を押すと、確認を出さずに残した worktree が無いことを知らせる",
+  async (text, number) => {
+    const app = mount("/projects/p");
+    await find(projectTitle, text);
+    key(choose(projectTitle, text), "d", "d");
+    expect({
+      confirmation: app.controller.snapshot().confirmation,
+      right: app.controller.right.current,
+      notices: app.notify.mock.calls,
+      url: location.pathname,
+    }).toEqual({
+      confirmation: null,
+      right: null,
+      notices: [[`#${number} に残した worktree はありません`, "info"]],
+      url: "/projects/p",
+    });
+  },
+);
+
+it.each([
   ["ツリー", "/", tree, ["一覧", "shop-api", "設定", "ヘルプ"], "  会話: 予約 API の壁打ち"],
   [
     "プロジェクトの画面",
     "/projects/p",
     projectTitle,
-    ["#7 済んだ件", "#8 やめた件", "ほか 1 件を表示する", "会話を始める"],
+    ["ほか 1 件を表示する", "会話を始める"],
     "会話: 予約 API の壁打ち",
   ],
 ])(

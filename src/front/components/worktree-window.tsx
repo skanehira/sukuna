@@ -15,6 +15,8 @@ const columns: ColumnDef[] = [
   { name: "worktrees", widths: [10, 10, 0], heads: ["名前", "ブランチ", "使っているもの"] },
 ];
 const rowId = (item: WorktreeItem) => item.id ?? "main";
+export const isWorktreeListOf = (projectId: string) => (key: unknown) =>
+  Array.isArray(key) && key[0] === "worktrees" && key[2] === projectId;
 const hints: [string, string][] = [
   ["open", "この worktree に切り替える"],
   ["item.delete", "消す"],
@@ -53,6 +55,14 @@ export function WorktreeWindow({
   const { data, error, mutate } = useSWR(
     ["worktrees", api, projectId, opening] as const,
     ([, client, id]) => client.list(id),
+    {
+      onSuccess(items) {
+        if (source !== "project") return;
+        const listed = (worktreeId: string | null) => items.some((row) => row.id === worktreeId);
+        setSelected((current) => (listed(current) ? current : null));
+        if (!listed(selection.read(projectId))) selection.write(projectId, null);
+      },
+    },
   );
 
   const switchTo = useCallback(

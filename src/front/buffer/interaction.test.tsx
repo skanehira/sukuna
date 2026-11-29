@@ -15,6 +15,7 @@ import { createConversationApi } from "../lib/conversation/api";
 import { createBrowserController } from "../lib/browser";
 import { inboxFixture } from "../lib/inbox.test-support";
 import { InboxPage } from "../pages/inbox";
+import { worktreeSelection } from "../lib/worktree-location";
 import { ProjectPage } from "../pages/project";
 import { createNavigation } from "../shell/navigation";
 import { Layout } from "./Layout";
@@ -941,6 +942,10 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
                       openClosing={() => {
                         throw Error("not used");
                       }}
+                      removeWorktree={async () => {
+                        throw Error("not used");
+                      }}
+                      worktreeSelection={worktreeSelection(window.sessionStorage)}
                     />
                   ),
                 }

@@ -40,8 +40,11 @@ export function buildOverview(
           total: issues.length,
           rows: (closed && !allClosed ? issues.slice(0, 10) : issues).map((issue) => {
             const row = refreshRow(project, issue, deps, flowPaused);
+            const keptWorktree = closed ? findKeptWorktree(issue, project) : null;
             const status = closed
-              ? keptWorktreeStatus(issue, project)
+              ? keptWorktree === null
+                ? "—"
+                : `worktree を残しました: ${keptWorktree.path}`
               : state === "draft"
                 ? "—"
                 : state === "ready"
@@ -56,6 +59,7 @@ export function buildOverview(
               lastActivityAt: issueLastActivity(issue, project),
               unread: row?.unread ?? false,
               activity: row?.activity ?? null,
+              keptWorktree,
             };
           }),
         },
@@ -76,7 +80,10 @@ export function buildOverview(
       })),
   };
 }
-function keptWorktreeStatus(issue: InboxIssue, project: InboxProject): string {
+function findKeptWorktree(
+  issue: InboxIssue,
+  project: InboxProject,
+): { id: string; path: string } | null {
   const kept = issue.events
     .filter((e) => e.type === "worktree_kept")
     .map((e) =>
@@ -85,7 +92,7 @@ function keptWorktreeStatus(issue: InboxIssue, project: InboxProject): string {
       ),
     )
     .findLast((w) => w !== undefined);
-  return kept === undefined ? "—" : `worktree を残しました: ${kept.path}`;
+  return kept === undefined ? null : { id: kept.id, path: kept.path };
 }
 function readyStatus(issue: InboxIssue, project: InboxProject, flowPaused: boolean): string {
   if (project.issues.some((i) => i.parentId === issue.id)) return "子の完了を待つ";

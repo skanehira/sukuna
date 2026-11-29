@@ -110,6 +110,7 @@ describe("worktree API", () => {
       gh,
       now: () => 12345,
       id: () => `w${++sequence}`,
+      inboxChanged: () => {},
       ...(git ? { git } : {}),
     });
     const app = createApp({
@@ -322,6 +323,29 @@ describe("worktree API", () => {
     expect(repeated.status).toBe(404);
     expect(await repeated.json()).toEqual({
       error: { code: "not_found", message: "worktree がありません" },
+    });
+  });
+
+  it("消せたときだけ、inbox の changed を worktree のプロジェクト付きで出す", async () => {
+    const path = add("kept");
+    record("w", path, "kept");
+    writeFileSync(join(path, "draft.ts"), "new");
+    const changed: string[][] = [];
+    const withInbox = (deps: WorktreeDependencies): WorktreeDependencies => ({
+      ...deps,
+      inboxChanged: (projectIds) => changed.push(projectIds),
+    });
+
+    const refused = await request("/api/worktrees/w", "DELETE", undefined, undefined, withInbox);
+    const refusedChanges = [...changed];
+    rmSync(join(path, "draft.ts"));
+    const removed = await request("/api/worktrees/w", "DELETE", undefined, undefined, withInbox);
+
+    expect({ refused: refused.status, refusedChanges, removed: removed.status, changed }).toEqual({
+      refused: 409,
+      refusedChanges: [],
+      removed: 200,
+      changed: [["p"]],
     });
   });
 
@@ -2371,7 +2395,7 @@ describe("worktree API", () => {
     const app = createApp({
       build: "test",
       hostnames: new Set(["macstudio"]),
-      worktrees: createWorktreeDependencies(() => database, { gh }),
+      worktrees: createWorktreeDependencies(() => database, { gh, inboxChanged: () => {} }),
     });
     const response = await app.request(
       "/api/projects/p/worktrees",

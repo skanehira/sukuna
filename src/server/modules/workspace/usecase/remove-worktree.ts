@@ -22,7 +22,9 @@ export async function removeWorktree(id: string, deps: WorktreeDependencies) {
   const access = deps.activity.acquire([record.id]);
   if (access.isErr()) return err(access.error);
   try {
-    return await removeReserved();
+    const removed = await removeReserved();
+    if (removed.isOk()) deps.inboxChanged([record.projectId]);
+    return removed;
   } finally {
     access.value.release();
   }

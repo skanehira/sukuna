@@ -18,7 +18,8 @@ export function createWorktreeDependencies(
     now?: () => number;
     id?: () => string;
     terminals?: TerminalSessionsPort;
-  } = {},
+    inboxChanged: (projectIds: string[]) => void;
+  },
 ): WorktreeDependencies {
   const git = options.git ?? createGitCli();
   const activity: WorktreeDependencies["activity"] = {
@@ -50,6 +51,7 @@ export function createWorktreeDependencies(
     git: createWorktreeGit(git, options.gh ?? createGhRunner(process.env.SUKUNA_GH ?? null)),
     now: options.now ?? (() => Date.now()),
     id: options.id ?? ulid,
+    inboxChanged: options.inboxChanged,
     ...(options.terminals && {
       terminals: {
         location: createTerminalLocation(() => database().db),

@@ -79,7 +79,12 @@ export const overviewResponseSchema = z.strictObject({
     z.strictObject({
       state: issueStateSchema,
       total: z.number(),
-      rows: z.array(overviewRowSchema.extend({ number: z.number() })),
+      rows: z.array(
+        overviewRowSchema.extend({
+          number: z.number(),
+          keptWorktree: z.strictObject({ id: z.string(), path: z.string() }).nullable(),
+        }),
+      ),
     }),
   ),
   conversations: z.array(overviewRowSchema),

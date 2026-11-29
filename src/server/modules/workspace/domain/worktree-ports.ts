@@ -120,6 +120,7 @@ export type WorktreeDependencies = {
   git: WorktreeGitPort;
   now: () => number;
   id: () => string;
+  inboxChanged: (projectIds: string[]) => void;
   terminals?: TerminalDependencies;
 };
 export const WORKTREE_CONFLICT: WorktreeError = {
