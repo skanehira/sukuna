@@ -107,6 +107,19 @@ type QueueEdit = {
   judgeRequested: boolean;
   sentByThisTab: boolean;
 };
+/** 画面の 1 行は改行を含められないので、改行を含む文を行ごとに分け、2 行目からは本文の行にする */
+function splitLines(line: LineInfo): LineInfo[] {
+  const [first, ...rest] = line.text.split("\n");
+  return [
+    { ...line, text: first },
+    ...rest.map((text): LineInfo => ({
+      kind: "text",
+      text,
+      seq: line.seq,
+      ...(line.noQuote ? { noQuote: true as const } : {}),
+    })),
+  ];
+}
 function authoredRange(item: QueueItem): { from: number; to: number } | null {
   const context = item.deliveryContext;
   if (context) {
@@ -699,7 +712,7 @@ export class ConversationSession {
         };
       });
       return [
-        { kind: "ask", text: `Q${index + 1}. ${item.question}`, seq: question.seq },
+        ...splitLines({ kind: "ask", text: `Q${index + 1}. ${item.question}`, seq: question.seq }),
         ...choices,
         ...(pending
           ? [
@@ -712,14 +725,12 @@ export class ConversationSession {
             ]
           : []),
         ...(answer?.text
-          ? [
-              {
-                kind: "text" as const,
-                text: `→ あなたの回答${pending ? " (まだ送っていない)" : ""}: ${answer.text}`,
-                noQuote: true as const,
-                seq: question.seq,
-              },
-            ]
+          ? splitLines({
+              kind: "text",
+              text: `→ あなたの回答${pending ? " (まだ送っていない)" : ""}: ${answer.text}`,
+              noQuote: true,
+              seq: question.seq,
+            })
           : []),
       ];
     });
@@ -877,12 +888,12 @@ export class ConversationSession {
       : [];
     const permission = data.pendingPermission;
     if (permission) {
-      questionLines.push({
+      const title = splitLines({
         kind: "ask",
         text: `許可の確認: ${permission.toolName}(${permission.summary})`,
         seq: permission.seq,
-        seqLine: 0,
-      });
+      }).map((line, seqLine) => ({ ...line, seqLine }));
+      questionLines.push(...title);
       const choices = [
         ["allow", "許可する"],
         ["deny", "拒否する"],
@@ -897,7 +908,7 @@ export class ConversationSession {
           text: label,
           action: `conversation.permission.${decision}`,
           seq: permission.seq,
-          seqLine: index + 1,
+          seqLine: title.length + index,
         });
       }
     }

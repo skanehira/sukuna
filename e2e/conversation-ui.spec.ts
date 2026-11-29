@@ -131,7 +131,7 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
             request_id: "ui-question",
             questions: [
               {
-                question: "在庫を戻す方法は?",
+                question: "在庫を戻す方法は?\n\n今は担当者が手で戻しています。",
                 header: "方法",
                 multi_select: false,
                 options: [
@@ -214,6 +214,7 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
   await expect(main.locator(".cm-kind-ask")).toHaveCount(2);
+  await expect(main.locator(".cm-menu").first()).toContainText("定期処理");
   await capture(page, "AIの質問が2問並んだ状態 (API fixture)");
   await page.keyboard.press("1");
   await page.keyboard.press("Enter");

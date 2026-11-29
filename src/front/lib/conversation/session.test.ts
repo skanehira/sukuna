@@ -1385,6 +1385,83 @@ it("履歴では未送信のまま片づけた選択肢を表示だけにし、�
   }
 });
 
+it("改行を含む質問文と回答は 1 行ずつに分けて表示し、選択肢の行をずらさない", async () => {
+  const { f, disconnect } = await answeringFixture([
+    { ...firstQuestion, question: "どれにしますか?\n\n今の状況\nいっぽう" },
+  ]);
+  f.data.pendingAnswers = {
+    questionSeq: 2,
+    answers: { "0": { choices: [], text: "一行目\n二行目" } },
+  };
+  await f.session.refresh();
+
+  try {
+    expect(
+      f
+        .lines()
+        .filter((line) => line.seq === 2)
+        .map(({ kind, text, action, seqLine }) => ({ kind, text, action, seqLine })),
+    ).toEqual([
+      { kind: "ask", text: "Q1. どれにしますか?", action: undefined, seqLine: 0 },
+      { kind: "text", text: "", action: undefined, seqLine: 1 },
+      { kind: "text", text: "今の状況", action: undefined, seqLine: 2 },
+      { kind: "text", text: "いっぽう", action: undefined, seqLine: 3 },
+      {
+        kind: "menu",
+        text: "方式A  この選択肢を選ぶ",
+        action: "conversation.choice.0.0",
+        seqLine: 4,
+      },
+      {
+        kind: "menu",
+        text: "方式B  この選択肢を選ぶ",
+        action: "conversation.choice.0.1",
+        seqLine: 5,
+      },
+      { kind: "menu", text: "Q1 に文章で答える", action: "conversation.answer.0", seqLine: 6 },
+      {
+        kind: "text",
+        text: "→ あなたの回答 (まだ送っていない): 一行目",
+        action: undefined,
+        seqLine: 7,
+      },
+      { kind: "text", text: "二行目", action: undefined, seqLine: 8 },
+      {
+        kind: "menu",
+        text: "回答をまとめて送る (1 / 1 件)  1 通にまとめて AI に届く",
+        action: "conversation.answers.send",
+        seqLine: 9,
+      },
+    ]);
+  } finally {
+    disconnect();
+  }
+});
+
+it("改行を含む許可の確認は 1 行ずつに分けて表示し、許可と拒否の行をずらさない", async () => {
+  const f = fixture();
+  f.data.pendingPermission = {
+    requestId: "p",
+    seq: 2,
+    toolName: "Bash",
+    summary: "cat <<EOF\nabc\nEOF",
+  };
+  await f.session.load();
+
+  expect(
+    f
+      .lines()
+      .filter((line) => line.seq === 2)
+      .map(({ kind, text, action, seqLine }) => ({ kind, text, action, seqLine })),
+  ).toEqual([
+    { kind: "ask", text: "許可の確認: Bash(cat <<EOF", action: undefined, seqLine: 0 },
+    { kind: "text", text: "abc", action: undefined, seqLine: 1 },
+    { kind: "text", text: "EOF)", action: undefined, seqLine: 2 },
+    { kind: "menu", text: "許可する", action: "conversation.permission.allow", seqLine: 3 },
+    { kind: "menu", text: "拒否する", action: "conversation.permission.deny", seqLine: 4 },
+  ]);
+});
+
 it("別の端末から届いた指示の下書きは回答欄に反映せず、次の指示入力で使う", async () => {
   const { f, controller, disconnect, openAnswer } = await answeringFixture();
   const answers: unknown[] = [];
