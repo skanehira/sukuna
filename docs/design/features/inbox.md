@@ -281,7 +281,7 @@ issue の行のセクション:
 - 消せたあとの状況は、残した worktree がほかに無ければ `—` になる。設計の worktree と実装の worktree を両方残した issue では、まだ消していないほうのパスが状況に出る。次の `dd` はその worktree を消す
 - 消す worktree は、`dd` を押した時点の行が指す worktree に決める。確認のあいだに画面を読み直しても、別の worktree には替えない
 - issue と、その会話・記録・ブランチは消さない。worktree を作業ディレクトリにしていた会話は、プロジェクトのディレクトリへ移る (`features/worktree-terminal.md`「消す」)
-- 消せたら、worktree の一覧の `dd` と同じく、このタブの「選んだ worktree」(`features/worktree-terminal.md`「作業場所の切り替え」) がその worktree なら解除する。解除しないと、プロジェクトの画面の Space g が消えたディレクトリでターミナルを開こうとする
+- 消せたときと 404 のときは、worktree の一覧の `dd` と同じく、このタブの「選んだ worktree」(`features/worktree-terminal.md`「作業場所の切り替え」) がその worktree なら解除する。解除しないと、プロジェクトの画面の Space g が消えたディレクトリでターミナルを開こうとする
 - 消せたとき、同じプロジェクトの右のウィンドウ「worktree」が開いていれば、その一覧も取り直す
 - ステータス行のヒントの `dd` の説明は、この行でも「締めくくる・取り下げる」のままにする。閉じた issue の行のためにヒントを替える行の種類は足さない
 
