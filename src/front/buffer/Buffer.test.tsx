@@ -588,6 +588,20 @@ describe("AI の発言の Markdown の表示", () => {
     expect(texts(view, ".cm-file-strong")).toEqual(["次の発言"]);
   });
 
+  it("リストは印に置き換え、左の帯の余白を保ったまま字下げする", () => {
+    const { view } = mount({
+      lines: [{ kind: "speaker", text: "AI" }, ai("前置き", 1), ai("- 項目", 1)],
+    });
+    const line = view.contentDOM.querySelector<HTMLElement>(".cm-file-block")!;
+    const plain = line.previousElementSibling as HTMLElement;
+
+    expect(line.textContent).toBe("•項目");
+    expect(line.style.paddingLeft).toContain("var(--line-pad, 0px)");
+    expect(getComputedStyle(line).getPropertyValue("--line-pad").trim()).toBe(
+      getComputedStyle(plain).paddingLeft,
+    );
+  });
+
   describe("表", () => {
     const table = [
       ai("前置き", 1),

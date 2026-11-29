@@ -80,7 +80,6 @@ function kebab(name: string): string {
   return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
 }
 
-// 行の余白と左の帯は発言の種類で変わるので、表のある行の内側の幅を測る。
 function availableWidth(view: EditorView): number {
   const width = view.contentDOM.clientWidth;
   if (width === 0) return Number.POSITIVE_INFINITY;

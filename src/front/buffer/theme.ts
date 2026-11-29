@@ -52,8 +52,11 @@ export const STEADY_CURSOR = "cm-buffer-steady-cursor";
 export const VISUAL_SELECTION = "cm-buffer-visual-selection";
 export const VISUAL_LINE_END_CURSOR = "cm-buffer-visual-line-end-cursor";
 
+const BAND_PAD = "12px";
+
 function createBufferTheme(side: BufferSide): Extension {
   const metrics = sideMetrics(side);
+  const linePad = side === "tree" || side === "right" ? "4px" : "8px";
   const activeLine = `&.cm-focused > .cm-scroller:not(.${VISUAL_CHAR}) .cm-line.cm-activeLine`;
   return EditorView.theme({
     "&": {
@@ -78,7 +81,8 @@ function createBufferTheme(side: BufferSide): Extension {
       caretColor: "transparent",
     },
     ".cm-line": {
-      padding: side === "tree" ? "0 8px 0 4px" : side === "right" ? "0 12px 0 4px" : "0 16px 0 8px",
+      "--line-pad": linePad,
+      padding: `0 ${side === "tree" ? "8px" : side === "right" ? "12px" : "16px"} 0 ${linePad}`,
       borderRadius: "6px",
     },
     [`.cm-line.${KIND_CLASS}add, .cm-line.${KIND_CLASS}del`]: { borderRadius: "0" },
@@ -123,7 +127,8 @@ function createBufferTheme(side: BufferSide): Extension {
     [`.cm-line.${COLUMN_HANG} > span`]: { textIndent: "0" },
     [`.cm-line.${BAND_YOU}, .cm-line.${BAND_AI}`]: {
       borderRadius: "0",
-      paddingLeft: "12px",
+      "--line-pad": BAND_PAD,
+      paddingLeft: BAND_PAD,
       marginLeft: "8px",
     },
     [`.cm-line.${BAND_YOU}`]: {
