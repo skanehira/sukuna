@@ -492,7 +492,8 @@ export class RecapSession {
     const events = this.conversation.eventRecords();
     const event = events.find((event) => event.seq === line.seq);
     if (event?.type === "diff") this.conversation.expandDiff(event.seq, true);
-    let seqLine = line.seqLine;
+    const result = this.conversation.openRecord(line.seq, line.seqLine);
+    let seqLine = result ? result.seqLine : line.seqLine;
     if (line.id?.startsWith("question:")) {
       if (event?.type === "assistant_text") {
         const offset = event.payload.text.split("\n").findIndex((text) => text === line.text);

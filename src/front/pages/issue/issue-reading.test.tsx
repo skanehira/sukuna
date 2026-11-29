@@ -119,3 +119,71 @@ it("issue に同じ会話を表示したまま StrictMode が購読を張り直�
   });
   expect(storage.getItem("sukuna:recap:triage")).toBeNull();
 });
+
+it("（US-014）issue の会話で開いた結果は、画面を離れて開き直すと畳まれる", async () => {
+  const controller = new BufferController({ url: "/issues/i" });
+  const events: Event[] = [
+    {
+      seq: 1,
+      createdAt: 1,
+      type: "tool_use",
+      payload: {
+        tool_use_id: "t",
+        name: "Bash",
+        input: { command: "ls" },
+        parent_tool_use_id: null,
+      },
+    },
+    {
+      seq: 2,
+      createdAt: 2,
+      type: "tool_result",
+      payload: { tool_use_id: "t", is_error: false, content: "a.ts", truncated: false, bytes: 0 },
+    },
+  ];
+  const api = createConversationApi(async (url) => {
+    const path = typeof url === "string" ? url : url instanceof URL ? url.pathname : url.url;
+    return Response.json(
+      path.includes("/events")
+        ? { events, lastSeq: 2, hasMore: false }
+        : {
+            ...workingConversation(),
+            conversation: { ...workingConversation().conversation, runState: "idle" },
+          },
+    );
+  });
+  const workspace = createConversationWorkspace(
+    api,
+    controller,
+    { clientId: "tab", id: () => "test-id", now: () => 0, schedule: () => () => {} },
+    () => {
+      throw new Error("WebSocket は起動しません");
+    },
+  );
+  const session = await workspace.loadConversation("triage");
+  const show = () =>
+    render(
+      <StrictMode>
+        <Layout
+          controller={controller}
+          main={
+            <ConversationPage session={session} subscribe={workspace.subscribeIssueConversation} />
+          }
+        />
+      </StrictMode>,
+    );
+  const text = () => session.bodyLines().map((line) => line.text);
+  const first = show();
+  await screen.findByText("● Bash(ls)", { exact: true });
+  const summary = session.bodyLines().find((line) => line.id === "result:2")!;
+  await act(async () => summary.open!());
+  expect(text()).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]);
+  await act(async () => {
+    first.unmount();
+  });
+  await workspace.loadConversation("triage");
+  const second = show();
+  await screen.findByText("● Bash(ls)", { exact: true });
+  expect(text()).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"]);
+  second.unmount();
+});

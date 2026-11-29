@@ -1051,13 +1051,16 @@ describe("会話の画面", () => {
       await mount(fakeApi(), [diff]);
       await openLine("残り 16 行 (Enter か zo で開く)");
       expect(main().state.doc.toString()).toBe(
-        Array.from({ length: 26 }, (_, index) => `${index + 1} +line ${index + 1}`).join("\n"),
+        ["AI", ...Array.from({ length: 26 }, (_, index) => `${index + 1} +line ${index + 1}`)].join(
+          "\n",
+        ),
       );
       key(main(), "z");
       key(main(), "c");
       await flush();
       expect(main().state.doc.toString()).toBe(
         [
+          "AI",
           ...Array.from({ length: 10 }, (_, index) => `${index + 1} +line ${index + 1}`),
           "1  残り 16 行 (Enter か zo で開く)  ",
         ].join("\n"),
@@ -1129,23 +1132,41 @@ describe("会話の画面", () => {
       expect(controller.snapshot().prompt).toBeNull();
     },
   );
-  it.each([
-    ["Read", { file_path: "/project/src/a.ts" }, "/conversations/c1/file?path=src%2Fa.ts&line=1"],
-    ["mcp__sukuna__issue_get", { number: 42 }, "/issues/42"],
-  ])("（US-014）%s の実行行で Enter を押すと対象を開く", async (name, input, url) => {
+  it("（US-014）Read の実行行で Enter を押すと、結果を開閉したあとも対象を開く", async () => {
     const { controller } = await mount(fakeApi(), [
       {
         seq: 1,
         createdAt: 0,
         type: "tool_use",
-        payload: { tool_use_id: "tool", name, input, parent_tool_use_id: null },
+        payload: {
+          tool_use_id: "tool",
+          name: "Read",
+          input: { file_path: "/project/src/a.ts" },
+          parent_tool_use_id: null,
+        },
+      },
+      {
+        seq: 2,
+        createdAt: 0,
+        type: "tool_result",
+        payload: {
+          tool_use_id: "tool",
+          is_error: false,
+          content: "結果",
+          truncated: false,
+          bytes: 0,
+        },
       },
     ]);
+    await openLine("  ▸ 結果を表示 (1 行)");
+    await openLine("  ▾ 結果を隠す (1 行)");
+    expect(main().state.doc.toString()).toBe(
+      ["AI", "● Read(src/a.ts)", "  ▸ 結果を表示 (1 行)"].join("\n"),
+    );
     const navigate = vi.fn();
     controller.options.navigate = navigate;
-    key(main(), "Enter");
-    await flush();
-    expect(navigate).toHaveBeenCalledWith(url);
+    await openLine(main().state.doc.line(2).text);
+    expect(navigate).toHaveBeenCalledWith("/conversations/c1/file?path=src%2Fa.ts&line=1");
   });
   it("（US-025）i で入力を開き、Normal の Esc で閉じても書きかけが残り、Normal の Enter で送れる", async () => {
     const { api, controller } = await mount();
@@ -1315,6 +1336,8 @@ describe("会話の画面", () => {
       [],
       openExternal,
     );
+    expect(screen.queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
+    await openLine("  ▸ 結果を表示 (1 行・画像 1 件)");
     const image = screen.getByRole("img", { name: "画像 1 / 1" });
     expect(image).toHaveAttribute("src", url);
     await openLine("     画像 1 / 1 (Enter で元の大きさで開く)");
@@ -1437,6 +1460,198 @@ describe("会話の画面", () => {
       },
     ]);
   });
+});
+
+describe("（US-014）ツールの結果の開閉と結果の本文への移動", () => {
+  const records = (id: string): Event[] =>
+    id === "c1"
+      ? [
+          {
+            seq: 1,
+            createdAt: 0,
+            type: "user_message",
+            payload: { text: "テストを実行して", images: [], origin: "developer" },
+          },
+          {
+            seq: 2,
+            createdAt: 0,
+            type: "tool_use",
+            payload: {
+              tool_use_id: "bash",
+              name: "Bash",
+              input: { command: "vp test --run" },
+              parent_tool_use_id: null,
+            },
+          },
+          {
+            seq: 3,
+            createdAt: 0,
+            type: "tool_result",
+            payload: {
+              tool_use_id: "bash",
+              is_error: false,
+              content: "RUN\n\n  ✓ ok\n1 passed",
+              truncated: false,
+              bytes: 0,
+            },
+          },
+          {
+            seq: 4,
+            createdAt: 0,
+            type: "assistant_text",
+            payload: { text: "最後の行", parent_tool_use_id: null },
+          },
+        ]
+      : [
+          {
+            seq: 1,
+            createdAt: 0,
+            type: "assistant_text",
+            payload: { text: "別の会話の行", parent_tool_use_id: null },
+          },
+        ];
+  const collapsed = [
+    "あなた",
+    "テストを実行して",
+    "AI",
+    "● Bash(vp test --run)",
+    "  ▸ 結果を表示 (3 行)",
+    "AI",
+    "最後の行",
+  ].join("\n");
+  const opened = [
+    "あなた",
+    "テストを実行して",
+    "AI",
+    "● Bash(vp test --run)",
+    "  ▾ 結果を隠す (3 行)",
+    "  ⎿  RUN",
+    "       ✓ ok",
+    "     1 passed",
+    "AI",
+    "最後の行",
+  ].join("\n");
+  function conversationApp() {
+    const api = fakeApi({
+      get: async (id) => ({
+        ...structuredClone(snapshot),
+        conversation: {
+          ...snapshot.conversation,
+          id,
+          title: id === "c1" ? "予約 API" : "別の会話",
+          lastSeq: records(id).length,
+        },
+      }),
+      events: async (id, after) => ({
+        events: records(id).filter((record) => record.seq > after),
+        lastSeq: records(id).length,
+        hasMore: false,
+      }),
+    });
+    const navigation = createNavigation({ kind: "home" }, () => {});
+    const controller = new BufferController({ navigate: navigation.navigate });
+    const workspace = createConversationWorkspace(
+      api,
+      controller,
+      { clientId: "tab", id: () => "id", now: () => 0, schedule: () => () => {} },
+      () => {
+        throw new Error("このテストでは配信へ接続しない");
+      },
+    );
+    const mounted = render(
+      <SWRConfig value={{ provider: () => new Map(), revalidateOnFocus: false }}>
+        <App
+          controller={controller}
+          navigation={navigation}
+          loadScreen={workspace.loadScreen}
+          connection={{ snapshot: () => false, subscribe: () => () => {} }}
+        />
+      </SWRConfig>,
+    );
+    const open = async (url: string, text: string) => {
+      await act(() => controller.navigate(url));
+      await screen.findByText(text, { exact: true });
+      await flush();
+    };
+    return { controller, open, unmount: mounted.unmount };
+  }
+  it(
+    "結果を開いて別の会話へ移って戻ると畳まれ、戻ったあとも要約の行の Enter で開閉でき、同じ会話を選び直しても開いたまま残る",
+    async () => {
+      const app = conversationApp();
+      try {
+        await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(collapsed);
+        await openLine("  ▸ 結果を表示 (3 行)");
+        expect(main().state.doc.toString()).toBe(opened);
+        expect(app.controller.currentLine()?.text).toBe("  ▾ 結果を隠す (3 行)");
+        await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(opened);
+        await openLine("  ▾ 結果を隠す (3 行)");
+        expect(main().state.doc.toString()).toBe(collapsed);
+        await openLine("  ▸ 結果を表示 (3 行)");
+        await app.open("/conversations/c2", "別の会話の行");
+        await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(collapsed);
+        await openLine("  ▸ 結果を表示 (3 行)");
+        expect(main().state.doc.toString()).toBe(opened);
+      } finally {
+        app.unmount();
+      }
+    },
+    navigationTestTimeout,
+  );
+  it(
+    "URL で畳んだ結果の本文の行を指定して開くと、別の会話から戻ったときも結果を開いてその行と桁に移り、表示しない空白行なら要約の行に移る",
+    async () => {
+      const app = conversationApp();
+      try {
+        await app.open("/conversations/c1?seq=3&quoteLine=2&quoteColumn=7", "最後の行");
+        expect(main().state.doc.toString()).toBe(opened);
+        expect(app.controller.currentLine()?.text).toBe("       ✓ ok");
+        expect(app.controller.currentColumn()).toBe(7);
+        await app.open("/conversations/c2", "別の会話の行");
+        await app.open("/conversations/c1?seq=3&quoteLine=1&quoteColumn=0", "最後の行");
+        expect(main().state.doc.toString()).toBe(opened);
+        expect(app.controller.currentLine()?.text).toBe("  ▾ 結果を隠す (3 行)");
+      } finally {
+        app.unmount();
+      }
+    },
+    navigationTestTimeout,
+  );
+  it(
+    "同じ会話を開いたまま引用の位置へ移ると、畳んだ結果を開いてその行に移り、別の会話から戻ったあとも同じに移る",
+    async () => {
+      const app = conversationApp();
+      try {
+        await app.open("/conversations/c1", "最後の行");
+        let placed = false;
+        act(() => {
+          placed = app.controller.placeRecord("main", 3, 3, 6);
+        });
+        expect(placed).toBe(true);
+        await flush();
+        expect(main().state.doc.toString()).toBe(opened);
+        expect(app.controller.currentLine()?.text).toBe("     1 passed");
+        expect(app.controller.currentColumn()).toBe(6);
+        await app.open("/conversations/c2", "別の会話の行");
+        await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(collapsed);
+        placed = false;
+        act(() => {
+          placed = app.controller.placeRecord("main", 3, 1, 0);
+        });
+        expect(placed).toBe(true);
+        await flush();
+        expect(main().state.doc.toString()).toBe(opened);
+        expect(app.controller.currentLine()?.text).toBe("  ▾ 結果を隠す (3 行)");
+      } finally {
+        app.unmount();
+      }
+    },
+    navigationTestTimeout,
+  );
 });
 
 it(

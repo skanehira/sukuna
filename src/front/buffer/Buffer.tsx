@@ -500,6 +500,7 @@ export function Buffer({
         controller?.update({ mode: vimMode(view), number: vimCount(view) });
       },
       lines: () => view.state.field(bufferField).lines,
+      flush: () => flushNow(),
       position: () => {
         const line = view.state.doc.lineAt(view.state.selection.main.head);
         const info = view.state.field(bufferField).lines[line.number - 1];

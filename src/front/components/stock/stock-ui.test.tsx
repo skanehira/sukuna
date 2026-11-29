@@ -147,6 +147,11 @@ async function fixture(
     press,
     submit,
     focus,
+    reconnect: async () => {
+      await act(async () => {
+        callbacks.forEach((callback) => callback());
+      });
+    },
     update: async (replacement: StockItem[]) => {
       items = replacement;
       await act(async () => {
@@ -379,7 +384,11 @@ const stockSeed = (id: string, text: string, start: number, end = start): StockI
 
 async function openThread(
   events: Event[],
-  { draft = null, saved = [] }: { draft?: Snapshot["draft"]; saved?: unknown[] } = {},
+  {
+    draft = null,
+    saved = [],
+    closedAt = 100,
+  }: { draft?: Snapshot["draft"]; saved?: unknown[]; closedAt?: number | null } = {},
 ) {
   const title = "期限についての質問";
   const snapshot = {
@@ -399,7 +408,7 @@ async function openThread(
       lastSeq: 0,
       lastReadSeq: 0,
       lastPosition: null,
-      closedAt: 100,
+      closedAt,
     },
     draft,
     queue: [],
@@ -430,13 +439,17 @@ async function openThread(
         kind: "question",
         state: "sent",
         sentAt: 1,
-        thread: { id: "thread", title, runState: "idle", closed: true },
+        thread: { id: "thread", title, runState: "idle", closed: closedAt !== null },
       },
     ],
     conversations,
   );
   try {
-    await waitFor(() => expect(within(f.main).getByText("✓", { exact: true })).toBeVisible());
+    await waitFor(() =>
+      expect(
+        within(f.main).getByText(closedAt === null ? "»" : "✓", { exact: true }),
+      ).toBeVisible(),
+    );
     f.focus(0, 0);
     await f.press("Enter");
     return { f, thread: await screen.findByRole("region", { name: `スレッド: ${title}` }) };
@@ -478,10 +491,186 @@ it("（US-014）右に開いたスレッドでもツールの結果の画像を�
     },
   ]);
   try {
+    await within(thread).findByText("▸ 結果を表示 (1 行・画像 1 件)", { exact: false });
+    expect(within(thread).queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
+    await pressOn(f, thread, "  ▸ 結果を表示 (1 行・画像 1 件)", "Enter");
     expect(await within(thread).findByRole("img", { name: "画像 1 / 1" })).toHaveAttribute(
       "src",
       "/api/conversations/thread/images/01J0000000000000000000000A",
     );
+  } finally {
+    f.close();
+  }
+});
+
+async function pressOn(
+  f: Awaited<ReturnType<typeof fixture>>,
+  region: HTMLElement,
+  text: string,
+  key: string,
+) {
+  const view = EditorView.findFromDOM(region.querySelector(".cm-editor")!)!;
+  const line = Array.from({ length: view.state.doc.lines }, (_, index) =>
+    view.state.doc.line(index + 1),
+  ).find((line) => line.text === text || line.text.split("  ")[1] === text);
+  expect(line).toBeDefined();
+  act(() => {
+    view.focus();
+    view.dispatch({ selection: { anchor: line!.from } });
+  });
+  await f.press(key);
+}
+function toolLines(region: HTMLElement) {
+  const lines = EditorView.findFromDOM(region.querySelector(".cm-editor")!)!
+    .state.doc.toString()
+    .split("\n");
+  const from = lines.indexOf("● Bash(ls)") - 1;
+  return lines.slice(
+    from,
+    lines.findIndex((line, index) => index > from + 1 && !line.startsWith(" ")),
+  );
+}
+
+it("（US-014）右に開いたストックのスレッドで、要約の行の Enter で結果を開閉でき、つなぎ直しでは開いたまま残り、閉じて開き直すと畳まれる", async () => {
+  const { f, thread } = await openThread([
+    {
+      seq: 1,
+      createdAt: 0,
+      type: "tool_use",
+      payload: {
+        tool_use_id: "t",
+        name: "Bash",
+        input: { command: "ls" },
+        parent_tool_use_id: null,
+      },
+    },
+    {
+      seq: 2,
+      createdAt: 0,
+      type: "tool_result",
+      payload: {
+        tool_use_id: "t",
+        is_error: false,
+        content: "a.ts\n\nb.ts",
+        truncated: false,
+        bytes: 0,
+      },
+    },
+  ]);
+  try {
+    await within(thread).findByText("● Bash(ls)", { exact: false });
+    expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (2 行)"]);
+    await pressOn(f, thread, "  ▸ 結果を表示 (2 行)", "Enter");
+    await waitFor(() =>
+      expect(toolLines(thread)).toEqual([
+        "AI",
+        "● Bash(ls)",
+        "  ▾ 結果を隠す (2 行)",
+        "  ⎿  a.ts",
+        "     b.ts",
+      ]),
+    );
+    await f.reconnect();
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(toolLines(thread)).toEqual([
+      "AI",
+      "● Bash(ls)",
+      "  ▾ 結果を隠す (2 行)",
+      "  ⎿  a.ts",
+      "     b.ts",
+    ]);
+    await f.press("q");
+    await waitFor(() => expect(screen.queryByRole("region", { name: /^スレッド:/ })).toBeNull());
+    f.focus(0, 0);
+    await f.press("Enter");
+    const reopened = await screen.findByRole("region", { name: /^スレッド:/ });
+    await within(reopened).findByText("● Bash(ls)", { exact: false });
+    expect(toolLines(reopened)).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (2 行)"]);
+    await pressOn(f, reopened, "  ▸ 結果を表示 (2 行)", "Enter");
+    await waitFor(() =>
+      expect(toolLines(reopened)).toEqual([
+        "AI",
+        "● Bash(ls)",
+        "  ▾ 結果を隠す (2 行)",
+        "  ⎿  a.ts",
+        "     b.ts",
+      ]),
+    );
+  } finally {
+    f.close();
+  }
+});
+
+it("右に開いたストックのスレッドで結果を開いたまま確定事項の案を読み込んでも、結果は開いたまま残る", async () => {
+  const { f, thread } = await openThread(
+    [
+      {
+        seq: 1,
+        createdAt: 0,
+        type: "tool_use",
+        payload: {
+          tool_use_id: "t",
+          name: "Bash",
+          input: { command: "ls" },
+          parent_tool_use_id: null,
+        },
+      },
+      {
+        seq: 2,
+        createdAt: 0,
+        type: "tool_result",
+        payload: { tool_use_id: "t", is_error: false, content: "a.ts", truncated: false, bytes: 0 },
+      },
+      {
+        seq: 3,
+        createdAt: 0,
+        type: "user_message",
+        payload: { text: "まとめて", images: [], origin: "finish_proposal" },
+      },
+      {
+        seq: 4,
+        createdAt: 0,
+        type: "assistant_text",
+        payload: { text: "期限は 30 分", parent_tool_use_id: null },
+      },
+      {
+        seq: 5,
+        createdAt: 0,
+        type: "turn_end",
+        payload: {
+          subtype: "success",
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          cost_usd: 0,
+          duration_ms: 0,
+          permission_denials: 0,
+        },
+      },
+    ],
+    { closedAt: null },
+  );
+  try {
+    await within(thread).findByText("● Bash(ls)", { exact: false });
+    await pressOn(f, thread, "  ▸ 結果を表示 (1 行)", "Enter");
+    await waitFor(() =>
+      expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]),
+    );
+    await pressOn(f, thread, "確定事項をまとめて終える", "Enter");
+    expect(
+      await screen.findByText("記録 3 の確定事項の案「期限は 30 分」を開きますか?", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await act(async () => {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    });
+    expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]);
   } finally {
     f.close();
   }

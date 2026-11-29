@@ -260,8 +260,10 @@ export function createConversationWorkspace(
     return () => {
       stop();
       const next = parseRoute(controller.options.url ?? "/");
-      if (next.kind !== "conversation" || next.id !== session.id || next.view)
+      if (next.kind !== "conversation" || next.id !== session.id || next.view) {
         session.recap?.leave();
+        queueMicrotask(() => session.collapseResults());
+      }
     };
   };
   const loadConversation = async (
@@ -306,6 +308,7 @@ export function createConversationWorkspace(
       queueMicrotask(() => {
         if (active.has(session)) return;
         session.recap?.leave();
+        session.collapseResults();
         if (currentSession === session) currentSession = null;
       });
     };

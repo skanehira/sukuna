@@ -574,11 +574,107 @@ it("（US-014）右のスレッドの記録でもツールの結果の画像を�
   );
   try {
     const threadTitle = "スレッド: 在庫の質問";
-    await find(threadTitle, "画像 1 / 1 (Enter で元の大きさで開く)");
+    await find(threadTitle, "▸ 結果を表示 (1 行・画像 1 件)");
     const preview = screen.getByRole("region", { name: threadTitle });
+    expect(within(preview).queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
+    key(choose(threadTitle, "▸ 結果を表示 (1 行・画像 1 件)"), "Enter");
+    await find(threadTitle, "画像 1 / 1 (Enter で元の大きさで開く)");
     expect(within(preview).getByRole("img", { name: "画像 1 / 1" })).toHaveAttribute("src", url);
     key(choose(threadTitle, "画像 1 / 1 (Enter で元の大きさで開く)"), "Enter");
     await waitFor(() => expect(app.openExternal.mock.calls).toEqual([[url]]));
+  } finally {
+    app.close();
+  }
+});
+
+it("（US-014）右に開いたスレッドの記録でも結果を畳んで出し、要約の行の Enter で開閉でき、イベントが届いても開いた結果は開いたまま残る", async () => {
+  const records: unknown[] = [
+    {
+      seq: 1,
+      createdAt: 1,
+      type: "user_message",
+      payload: { text: "調べて", images: [], origin: "developer" },
+    },
+    ...[
+      ["read", "Read", { file_path: "/tmp/shop/src/a.ts" }],
+      ["bash", "Bash", { command: "ls" }],
+    ].map(([id, name, input], index) => ({
+      seq: index + 2,
+      createdAt: 1,
+      type: "tool_use",
+      payload: { tool_use_id: id, name, input, parent_tool_use_id: null },
+    })),
+    ...[
+      ["read", "一\n\n  二"],
+      ["bash", "a.ts"],
+      ["missing", "記録の無い実行"],
+    ].map(([id, content], index) => ({
+      seq: index + 4,
+      createdAt: 1,
+      type: "tool_result",
+      payload: { tool_use_id: id, is_error: false, content, truncated: false, bytes: 0 },
+    })),
+  ];
+  const app = mount("/conversations/c1?thread=t1", (request) =>
+    request.path.startsWith("/api/conversations/t1/events?")
+      ? Response.json({ events: records, lastSeq: records.length, hasMore: false })
+      : undefined,
+  );
+  try {
+    act(() => app.socket.onopen?.());
+    const threadTitle = "スレッド: 在庫の質問";
+    await find(threadTitle, "● Bash(ls)");
+    const collapsed = [
+      "あなた",
+      "調べて",
+      "AI",
+      "● Read(/tmp/shop/src/a.ts)",
+      "● Bash(ls)",
+      "  ▸ 結果を表示 (2 行・Read(/tmp/shop/src/a.ts))",
+      "  ▸ 結果を表示 (1 行・Bash(ls))",
+      "  ▸ 結果を表示 (1 行)",
+    ];
+    expect(editor(threadTitle).state.doc.toString()).toBe(collapsed.join("\n"));
+    key(choose(threadTitle, "▸ 結果を表示 (2 行・Read"), "Enter");
+    const opened = [
+      ...collapsed.slice(0, 5),
+      "  ▾ 結果を隠す (2 行・Read(/tmp/shop/src/a.ts))",
+      "  ⎿  一",
+      "       二",
+      ...collapsed.slice(6),
+    ];
+    await waitFor(() => expect(editor(threadTitle).state.doc.toString()).toBe(opened.join("\n")));
+    records.push({
+      seq: 7,
+      createdAt: 1,
+      type: "assistant_text",
+      payload: { text: "読みました", parent_tool_use_id: null },
+    });
+    act(() =>
+      app.socket.onmessage?.({
+        data: JSON.stringify({
+          topic: "conversation:t1",
+          seq: 7,
+          type: "event",
+          payload: {
+            ...(records[6] as object),
+            conversation_id: "t1",
+            created_at: 1,
+            sdk_uuid: null,
+          },
+        }),
+      }),
+    );
+    await find(threadTitle, "読みました");
+    expect(editor(threadTitle).state.doc.toString()).toBe(
+      [...opened, "AI", "読みました"].join("\n"),
+    );
+    key(choose(threadTitle, "▾ 結果を隠す (2 行・Read"), "Enter");
+    await waitFor(() =>
+      expect(editor(threadTitle).state.doc.toString()).toBe(
+        [...collapsed, "AI", "読みました"].join("\n"),
+      ),
+    );
   } finally {
     app.close();
   }

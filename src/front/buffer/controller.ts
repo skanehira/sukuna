@@ -77,7 +77,10 @@ export type WindowHandle = {
   identity?: object;
   ready?(): boolean;
   scrollCursor(): void;
+  flush?(): void;
 };
+export type RecordTarget = { seq: number; seqLine?: number };
+export type RecordOpener = (seq: number, seqLine: number) => RecordTarget | undefined;
 export type Mode =
   | "NORMAL"
   | "INSERT"
@@ -143,6 +146,7 @@ export class BufferController {
   private confirmed: (() => void | Promise<void>) | undefined;
   private interceptors = new Map<string, Set<ActionInterceptor>>();
   private windowPrompts = new Map<string, () => PromptSpec | undefined>();
+  private recordOpeners = new Map<string, RecordOpener>();
   private pending = new Set<string>();
   private status = new Map<string, string>();
   private hints = new Map<string, Hint[]>();
@@ -460,7 +464,12 @@ export class BufferController {
     return window?.lines()[window.position().line];
   }
   placeRecord(side: string, seq: number, seqLine: number, column: number): boolean {
-    const line = findSeqLine(this.windowLines(side), seq, seqLine);
+    const window = this.window(side);
+    const target = window && this.recordOpeners.get(window.view)?.(seq, seqLine);
+    if (target) window.flush?.();
+    const line = target
+      ? findSeqLine(this.windowLines(side), target.seq, target.seqLine)
+      : findSeqLine(this.windowLines(side), seq, seqLine);
     if (line === null) return false;
     this.place(side, line, column);
     return true;
@@ -491,6 +500,12 @@ export class BufferController {
     this.windowPrompts.set(view, prompt);
     return () => {
       if (this.windowPrompts.get(view) === prompt) this.windowPrompts.delete(view);
+    };
+  }
+  registerRecordOpener(view: string, open: RecordOpener): () => void {
+    this.recordOpeners.set(view, open);
+    return () => {
+      if (this.recordOpeners.get(view) === open) this.recordOpeners.delete(view);
     };
   }
   registerActionInterceptor(name: string, interceptor: ActionInterceptor): () => void {

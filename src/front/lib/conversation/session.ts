@@ -28,7 +28,12 @@ import { eventSchema, startsAssistantResponse, type Answers } from "../../../sha
 import { countsFromEvent } from "../../../shared/activity/last-action";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferHandle } from "../../buffer/Buffer";
-import type { BufferController, PastedImage, PromptSpec } from "../../buffer/controller";
+import type {
+  BufferController,
+  PastedImage,
+  PromptSpec,
+  RecordTarget,
+} from "../../buffer/controller";
 import type { LineInfo } from "../../buffer/line";
 import { canPlaceCursor } from "../../buffer/no-cursor";
 import type { WorkMonitor } from "./work-monitor";
@@ -42,7 +47,18 @@ import {
   type CancelledDraft,
 } from "./queue-undo";
 import { ConversationApiError } from "./api";
-import { conversationImageUrl, eventLines, stoppedText, type ConversationLine } from "./lines";
+import { bandAfter, type Band } from "../../buffer/band";
+import {
+  conversationImageUrl,
+  eventLines,
+  resultSource,
+  resultSummaryId,
+  stoppedText,
+  withAiSpeaker,
+  type ConversationLine,
+  type ResultSource,
+  type ToolResultEvent,
+} from "./lines";
 import type {
   ConversationApi,
   DraftContent,
@@ -62,7 +78,13 @@ export type ConversationEnvironment = {
 type QuestionEvent = Extract<Event, { type: "question" }>;
 type WorkingSignals = { online: boolean; outputTokens: number | null };
 type QuestionDisplay = "pending" | "answered" | "retired";
-type Block = { event: Event; lines: LineInfo[] };
+type Block = {
+  event: Event;
+  lines: LineInfo[];
+  shown: LineInfo[];
+  band: Band | null;
+  source?: ResultSource;
+};
 type UndoRequest = { message: ConversationMessage; local: DraftSync };
 type DeferredDraftSave = {
   local: DraftSync;
@@ -88,6 +110,7 @@ export class ConversationSession {
   private head: LineInfo[] = [];
   private footer: LineInfo[] = [];
   private blocks: Block[] = [];
+  private openResults = new Set<number>();
   private events: Event[] = [];
   private contiguousSeq = 0;
   private pendingEvents = new Map<number, Event>();
@@ -237,6 +260,9 @@ export class ConversationSession {
           this.state.data ? this.prompt() : undefined,
         );
     if (main) this.controller.options.prompt = () => this.prompt();
+    const removeRecordOpener = this.controller.registerRecordOpener(this.view, (seq, seqLine) =>
+      this.openRecord(seq, seqLine),
+    );
     this.activeMonitor = monitor;
     const disconnectMonitor = main ? (monitor?.connect() ?? this.registerStop()) : undefined;
     if (!main) this.bindAction(conversationActions.stop, () => this.stopAgent());
@@ -305,6 +331,7 @@ export class ConversationSession {
       if (this.draft.dirty()) void this.saveDraft();
       if (main) this.controller.options.prompt = oldPrompt;
       removePrompt?.();
+      removeRecordOpener();
       this.removers.splice(0).forEach((remove) => remove());
       this.handle = null;
     };
@@ -375,19 +402,26 @@ export class ConversationSession {
         ];
   }
   searchLines(): LineInfo[] {
+    const cwd = this.state.data!.conversation.cwd;
     return [
-      ...this.blocks.flatMap((block) =>
-        block.event.type === "diff"
-          ? eventLines(block.event, this.id, this.state.data!.conversation.cwd, null, true)
-          : block.lines,
-      ),
+      ...this.blocks.flatMap((block) => {
+        if (block.event.type === "diff") return eventLines(block.event, this.id, cwd, null, true);
+        if (block.event.type !== "tool_result" || this.openResults.has(block.event.seq))
+          return block.lines;
+        return [
+          ...block.lines,
+          ...eventLines(block.event, this.id, cwd, null, true, block.source).filter(
+            (line) => line.seqLine !== undefined,
+          ),
+        ];
+      }),
       ...["reply", "question", "queue"].flatMap((part) => this.tailLines[part] ?? []),
     ];
   }
   bodyLines(): LineInfo[] {
     return [
       ...this.head,
-      ...this.blocks.flatMap((block) => this.withUnread(block.lines)),
+      ...this.blocks.flatMap((block) => block.shown),
       ...["reply", "question", "queue"].flatMap((part) => this.tailLines[part] ?? []),
     ];
   }
@@ -404,9 +438,10 @@ export class ConversationSession {
   }
   bind = (handle: BufferHandle, openAtTail = false): void => {
     this.handle = handle;
+    this.restyle();
     const body: LineInfo[] =
       this.blocks.length || this.question || this.state.data?.queue.length
-        ? this.blocks.flatMap((block) => this.withUnread(block.lines))
+        ? this.blocks.flatMap((block) => block.shown)
         : [{ kind: "note", text: "i で指示を書いて送ると、AI が作業を始めます。" }];
     handle.replaceAll([...this.head, ...body]);
     if (this.footer.length > 0) handle.setTail("issue-footer", this.footer);
@@ -415,20 +450,46 @@ export class ConversationSession {
     else if (openAtTail && this.state.data?.conversation.runState === "working")
       handle.jumpTo(Math.max(0, this.bodyLines().length - 1), { remember: false });
   };
-  private append(event: Event, lines: LineInfo[], clearReply = false): void {
+  private display(event: Event, lines: LineInfo[], before: Band | null) {
+    const shown = withAiSpeaker(event, before, this.withUnread(lines));
+    return { shown, band: bandAfter(shown, before) };
+  }
+  private bandBefore(index: number): Band | null {
+    return index > 0 ? this.blocks[index - 1].band : null;
+  }
+  private restyle(): void {
+    this.blocks.forEach((block, index) =>
+      Object.assign(block, this.display(block.event, block.lines, this.bandBefore(index))),
+    );
+  }
+  private append(event: Event, lines: LineInfo[], clearReply = false, source?: ResultSource): void {
     if (this.blocks.length === 0) this.handle?.replaceAll(this.head);
-    this.blocks.push({ event, lines });
-    this.handle?.append(this.withUnread(lines), clearReply ? ["reply"] : []);
+    const block: Block = {
+      event,
+      lines,
+      ...this.display(event, lines, this.bandBefore(this.blocks.length)),
+      ...(source ? { source } : {}),
+    };
+    this.blocks.push(block);
+    this.handle?.append(block.shown, clearReply ? ["reply"] : []);
   }
   private blockOffset(index: number): number {
     return this.blocks
       .slice(0, index)
-      .reduce((sum, block) => sum + this.withUnread(block.lines).length, this.head.length);
+      .reduce((sum, block) => sum + block.shown.length, this.head.length);
+  }
+  private insertBlock(index: number, event: Event, lines: LineInfo[]): void {
+    this.blocks.splice(index, 0, { event, lines: [], shown: [], band: this.bandBefore(index) });
+    this.replaceBlock(this.blocks[index], lines);
   }
   private replaceBlock(block: Block, lines: LineInfo[]): void {
-    const from = this.blockOffset(this.blocks.indexOf(block));
-    this.handle?.replace(from, from + this.withUnread(block.lines).length, this.withUnread(lines));
+    const index = this.blocks.indexOf(block);
+    const { shown } = block;
     block.lines = lines;
+    Object.assign(block, this.display(block.event, lines, this.bandBefore(index)));
+    if (!this.handle) return;
+    const from = this.blockOffset(index);
+    this.handle.replace(from, from + shown.length, block.shown);
   }
   receiveEvent(event: Event): void {
     if (event.seq <= this.contiguousSeq || this.pendingEvents.has(event.seq)) return;
@@ -471,17 +532,16 @@ export class ConversationSession {
     if (event.type === "assistant_text" || event.type === "turn_end") this.reply = "";
     const data = this.state.data;
     if (!data) return;
+    let source: ResultSource | undefined;
     if (event.type === "tool_result") {
-      const use = this.blocks.find(
-        (block) =>
-          block.event.type === "tool_use" &&
-          block.event.payload.tool_use_id === event.payload.tool_use_id,
-      );
-      if (use)
+      const { use, follows } = resultSource(this.blocks, event);
+      if (use?.event.type === "tool_use") {
         this.replaceBlock(
           use,
           eventLines(use.event, this.id, data.conversation.cwd, event.payload.content),
         );
+        source = { use: use.event, follows };
+      } else source = { follows };
     }
     if (event.type === "diff" && this.view === "conversation")
       this.action(`conversation.diff.${event.seq}`, "差分を開く", () =>
@@ -498,8 +558,11 @@ export class ConversationSession {
         ? []
         : event.type === "diff"
           ? this.diffLines(event, data.conversation.cwd, false)
-          : this.withImageOpeners(eventLines(event, this.id, data.conversation.cwd)),
+          : event.type === "tool_result"
+            ? this.resultLines(event, source!)
+            : this.withImageOpeners(eventLines(event, this.id, data.conversation.cwd)),
       event.type === "assistant_text" || event.type === "turn_end",
+      source,
     );
     this.refreshTail();
     this.emit();
@@ -528,9 +591,7 @@ export class ConversationSession {
       this.append(question, lines);
       return;
     }
-    const from = this.blockOffset(index);
-    this.blocks.splice(index, 0, { event: question, lines });
-    this.handle?.replace(from, from, this.withUnread(lines));
+    this.insertBlock(index, question, lines);
   }
   delta(text: string): void {
     if (!this.blocks.length) this.handle?.replaceAll(this.head);
@@ -1471,6 +1532,47 @@ export class ConversationSession {
     if (block?.event.type !== "diff" || !this.state.data) return;
     this.replaceBlock(block, this.diffLines(block.event, this.state.data.conversation.cwd, open));
     if (this.view === "stock-thread") this.emit();
+  }
+  private resultLines(event: ToolResultEvent, source: ResultSource): LineInfo[] {
+    const id = resultSummaryId(event.seq);
+    return this.withImageOpeners(
+      eventLines(
+        event,
+        this.id,
+        this.state.data!.conversation.cwd,
+        null,
+        this.openResults.has(event.seq),
+        source,
+      ),
+    ).map((line) =>
+      line.id === id ? { ...line, open: () => this.toggleResult(event.seq) } : line,
+    );
+  }
+  private showResult(seq: number, open: boolean): Block | undefined {
+    const block = this.blocks.find((block) => block.event.seq === seq);
+    if (block?.event.type !== "tool_result") return undefined;
+    if (open) this.openResults.add(seq);
+    else this.openResults.delete(seq);
+    this.replaceBlock(block, this.resultLines(block.event, block.source!));
+    if (this.view === "stock-thread") this.emit();
+    return block;
+  }
+  private toggleResult(seq: number): void {
+    this.showResult(seq, !this.openResults.has(seq));
+  }
+  openRecord(seq: number, seqLine?: number): RecordTarget | undefined {
+    if (seqLine === undefined) return undefined;
+    const block = this.showResult(seq, true);
+    if (!block) return undefined;
+    return block.lines.some((line) => line.seqLine === seqLine) ? { seq, seqLine } : { seq };
+  }
+  collapseResults(): void {
+    if (this.handle) return;
+    this.openResults.clear();
+    for (const block of this.blocks)
+      if (block.event.type === "tool_result")
+        block.lines = this.resultLines(block.event, block.source!);
+    this.restyle();
   }
   receive(message: ServerMessage): void {
     if (message.topic !== `conversation:${this.id}`) return;
