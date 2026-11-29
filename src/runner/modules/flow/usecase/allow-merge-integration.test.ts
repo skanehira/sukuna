@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { expect, it } from "vite-plus/test";
 import { fixture, flowText, pauseOld, scenarios } from "../merge-integration-test-support";
 import { issueInstructions } from "../../issue/domain/issue-instructions";
@@ -44,7 +43,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions()}\n\nこの会話で決まったことの一覧は ${join(f.home, "docs/decisions/c.md")} にある。前に決めたことを尋ねられたら、このファイルを読んで答える。目次はツール recap_read で読める。`,
+        appendSystemPrompt: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",

@@ -190,7 +190,7 @@ export class RecapUpdates {
   private async summarize(conversation: RecapConversation, turn: RecapTurn) {
     const { id, path, cwd } = conversation;
     const { repository, files, summarizer } = this.deps;
-    const file = files.read(path, id);
+    const file = files.read({ conversationId: id, projectPath: path }, { copy: true });
     if (file.isErr()) throw new Error(file.error.message);
     const { entries, ...references } = turnLines(turn.events, cwd);
     const input = {

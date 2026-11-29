@@ -16,7 +16,8 @@ export type RecapTurn = {
 
 export interface RecapRepository {
   get(id: string): RecapConversation | undefined;
-  projectPath(projectId: string): string | undefined;
+  exists(id: string): boolean;
+  copyTargets(): { id: string; path: string }[];
   lastTurn(id: string): { seq: number; createdAt: number } | undefined;
   unfinished(): { id: string; endSeq: number }[];
   nextTurn(id: string, after: number): RecapTurn | undefined;

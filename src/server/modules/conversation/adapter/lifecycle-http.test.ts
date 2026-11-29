@@ -1,8 +1,15 @@
 import { createStockDependencies } from "../../stock/adapter/dependencies";
 import { ulid } from "ulid";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { ok } from "neverthrow";
 import { z } from "zod";
 import { eventSchema } from "../../../../shared/events";
@@ -198,6 +205,7 @@ async function fixture(
       () => database.db,
       link,
       () => {},
+      home,
     ),
     inbox: { repository: createInboxRepository(() => database.db), resetTime: String },
   });
@@ -629,6 +637,56 @@ it("スレッドだけを削除すると元の会話とストックが残り、�
   expect(f.sqlite.prepare("SELECT id,state,thread_conversation_id FROM stock_items").all()).toEqual(
     [{ id: "question", state: "sent", thread_conversation_id: null }],
   );
+});
+
+it("US-048: 会話を削除すると、会話とスレッドの決まったことのファイルを消し、以前の置き場所と別の会話のファイルは残す", async () => {
+  const f = await fixture();
+  f.addConversation("chat");
+  f.addConversation("thread", { parentId: "chat" });
+  f.addConversation("other");
+  const ledger = join(f.home, "decisions");
+  mkdirSync(ledger);
+  for (const id of ["chat", "thread", "other"]) writeFileSync(join(ledger, `${id}.md`), id);
+  const legacy = join(f.project, "docs/decisions/chat.md");
+  mkdirSync(dirname(legacy), { recursive: true });
+  writeFileSync(legacy, "以前の決定");
+  expect(await f.request("DELETE", "/conversations/chat")).toEqual({
+    status: 200,
+    body: { deleted: ["chat", "thread"] },
+  });
+  expect(readdirSync(ledger)).toEqual(["other.md"]);
+  expect(readFileSync(legacy, "utf8")).toBe("以前の決定");
+});
+
+it("US-048: 削除が予約の確認で失敗して会話が残るときは、会話とスレッドの決まったことのファイルを消さない", async () => {
+  const f = await fixture();
+  f.addConversation("chat");
+  f.addConversation("thread", { parentId: "chat" });
+  const ledger = join(f.home, "decisions");
+  mkdirSync(ledger);
+  for (const id of ["chat", "thread"]) writeFileSync(join(ledger, `${id}.md`), id);
+  f.beforeWithdraw(async () => {
+    f.sqlite
+      .prepare(
+        "UPDATE settings SET value=json_set(value,'$.expiresAt',0) WHERE key='runner-release:chat'",
+      )
+      .run();
+  });
+  expect(await f.request("DELETE", "/conversations/chat")).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "会話の状態が変わりました。読み直してから操作してください。",
+      },
+    },
+  });
+  expect(f.sqlite.prepare("SELECT id FROM conversations ORDER BY id").all()).toEqual([
+    { id: "chat" },
+    { id: "thread" },
+  ]);
+  expect(readFileSync(join(ledger, "chat.md"), "utf8")).toBe("chat");
+  expect(readFileSync(join(ledger, "thread.md"), "utf8")).toBe("thread");
 });
 
 it("会話と閉じたスレッドをまとめ、issue のスレッドを issue ごとに並べる", async () => {

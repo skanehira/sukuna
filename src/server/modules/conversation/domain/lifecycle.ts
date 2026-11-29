@@ -87,6 +87,7 @@ export interface LifecycleDependencies {
   reserve(id: string, onlyIdle: boolean): Promise<Result<Reservation, LifecycleError>>;
   withdraw(target: WithdrawalTarget): Promise<void>;
   removeImages(id: string): Promise<void>;
+  removeDecisions(id: string): void;
   changed(projectId: string, conversationIds: string[], parentId?: string): void;
   logWithdrawalFailure(id: string, error: unknown): void;
   now(): number;

@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
@@ -44,8 +44,9 @@ describe("会話の直近・目次・決まったこと API", () => {
     home = createTempHome();
     database = openMigratedDatabase(home);
     root = join(home, "project");
-    mkdirSync(join(root, "docs/decisions"), { recursive: true });
-    file = join(root, "docs/decisions/c.md");
+    mkdirSync(root);
+    mkdirSync(join(home, "decisions"));
+    file = join(home, "decisions/c.md");
     database.sqlite
       .prepare("INSERT INTO projects (id,name,path,default_branch) VALUES ('p','test',?,'main')")
       .run(root);
@@ -71,6 +72,7 @@ describe("会話の直近・目次・決まったこと API", () => {
           ),
       },
       (id) => notices.push(id),
+      database.directories.data,
     );
   });
   afterEach(() => {
@@ -411,14 +413,15 @@ describe("会話の直近・目次・決まったこと API", () => {
       ).status,
     ).toBe(400);
   });
-  it("US-075: 項目を直すとプロジェクトのファイルが更新され、手書き行が残り、古い hash は競合する", async () => {
+  it("US-075: 項目を直すとデータのディレクトリのファイルが更新されて path がその絶対パスになり、手書き行が残り、古い hash は競合する", async () => {
     const source = `# 手書きの題名\n${line}手書きの文\n`;
     writeFileSync(file, source);
     expect(decisionsResponseSchema.parse(await (await request("c/decisions")).json())).toEqual({
-      path: "docs/decisions/c.md",
+      path: file,
       exists: true,
       hash: hash(source),
       items: [item],
+      legacy: false,
       state,
     });
     const edited = { ...item, kind: "pending", text: "12 時間前", reason: "再検討" };
@@ -430,13 +433,15 @@ describe("会話の直近・目次・決まったこと API", () => {
       '<!-- sukuna-decisions:v2 -->\n# 手書きの題名\n- [保留] D1: "12 時間前" — "再検討" <!-- seq=4 -->\n手書きの文\n';
     expect(response.status).toBe(200);
     expect(decisionsResponseSchema.parse(await response.json())).toEqual({
-      path: "docs/decisions/c.md",
+      path: file,
       exists: true,
       hash: hash(updated),
       items: [edited],
+      legacy: false,
       state,
     });
     expect(readFileSync(file, "utf8")).toBe(updated);
+    expect(readdirSync(root)).toEqual([]);
     expect(
       (await request("c/decisions", "PUT", { baseHash: hash(source), items: [item] })).status,
     ).toBe(409);
@@ -459,15 +464,16 @@ describe("会話の直近・目次・決まったこと API", () => {
     );
     writeFileSync(file, line.replace("24", "48"));
     expect(await (await request("c/decisions")).json()).toEqual({
-      path: "docs/decisions/c.md",
+      path: file,
       exists: true,
       hash: hash(line.replace("24", "48")),
       items: [{ ...item, text: "48 時間前" }],
+      legacy: false,
       state,
     });
   });
   it("ファイルが無い会話には空を返し、空の保存では作らない", async () => {
-    const expected = { path: "docs/decisions/c.md", exists: false, hash: null, items: [], state };
+    const expected = { path: file, exists: false, hash: null, items: [], legacy: false, state };
     expect(await (await request("c/decisions")).json()).toEqual(expected);
     expect(
       await (await request("c/decisions", "PUT", { baseHash: null, items: [] })).json(),
@@ -494,10 +500,11 @@ describe("会話の直近・目次・決まったこと API", () => {
       const source = `${quoted ? "<!-- sukuna-decisions:v2 -->\n" : ""}${line(valid.text, valid.reason, String(valid.seq), valid.id)}\n${invalid.join("\n")}\n`;
       writeFileSync(file, source);
       const expected = {
-        path: "docs/decisions/c.md",
+        path: file,
         exists: true,
         hash: hash(source),
         items: [valid],
+        legacy: false,
         state,
       };
       expect(decisionsResponseSchema.parse(await (await request("c/decisions")).json())).toEqual(
@@ -554,10 +561,11 @@ describe("会話の直近・目次・決まったこと API", () => {
         `<!-- sukuna-decisions:v2 -->\n# 手書きの題名\n- [決定] D1: ${JSON.stringify(edited.text)}${edited.reason === null ? "" : ` — ${JSON.stringify(edited.reason)}`} <!-- seq=4 -->\n手で書いた文\n`,
       );
       const expected = {
-        path: "docs/decisions/c.md",
+        path: file,
         exists: true,
         hash: hash(readFileSync(file, "utf8")),
         items: [edited],
+        legacy: false,
         state,
       };
       expect(decisionsResponseSchema.parse(await saved.json())).toEqual(expected);
@@ -565,16 +573,58 @@ describe("会話の直近・目次・決まったこと API", () => {
       expect(decisionsResponseSchema.parse(await response.json())).toEqual(expected);
     },
   );
-  it("読めないプロジェクトのパスを内部エラーに含める", async () => {
-    rmSync(root, { recursive: true });
+  it("読めない決まったことのファイルのパスを内部エラーに含める", async () => {
+    writeFileSync(file, line);
+    chmodSync(file, 0);
     const response = await request("c/decisions");
+    chmodSync(file, 0o600);
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({
       error: {
         code: "internal",
-        message: `決まったことのファイルを読めませんでした (${root})。パスとアクセス権を確認してください。`,
+        message: `決まったことのファイルを読めませんでした (${file})。パスとアクセス権を確認してください。`,
       },
     });
+  });
+  it("US-075: 以前の置き場所にだけファイルがある会話は、読み出しでは写さずに legacy 付きで返し、直すと写してから直す", async () => {
+    const legacyFile = join(root, "docs/decisions/c.md");
+    mkdirSync(dirname(legacyFile), { recursive: true });
+    writeFileSync(legacyFile, line);
+    database.sqlite.prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1)").run();
+    expect(decisionsResponseSchema.parse(await (await request("c/decisions")).json())).toEqual({
+      path: legacyFile,
+      exists: true,
+      hash: hash(line),
+      items: [item],
+      legacy: true,
+      state,
+    });
+    expect(tocResponseSchema.parse(await (await request("c/toc")).json())).toEqual({
+      chapters: [
+        {
+          position: 1,
+          title: "最初",
+          startSeq: 1,
+          endSeq: null,
+          decisions: [{ id: "D1", text: "24 時間前" }],
+        },
+      ],
+      state,
+    });
+    expect(readdirSync(join(home, "decisions"))).toEqual([]);
+    const edited = { ...item, text: "12 時間前" };
+    const saved = await request("c/decisions", "PUT", { baseHash: hash(line), items: [edited] });
+    const updated = '<!-- sukuna-decisions:v2 -->\n- [決定] D1: "12 時間前" <!-- seq=4 -->\n';
+    expect(decisionsResponseSchema.parse(await saved.json())).toEqual({
+      path: file,
+      exists: true,
+      hash: hash(updated),
+      items: [edited],
+      legacy: false,
+      state,
+    });
+    expect(readFileSync(file, "utf8")).toBe(updated);
+    expect(readFileSync(legacyFile, "utf8")).toBe(line);
   });
   it("作り直す番が無ければ競合、あればランナー未接続を返す", async () => {
     expect((await request("c/recap/rebuild", "POST")).status).toBe(409);
@@ -600,6 +650,7 @@ describe("会話の直近・目次・決まったこと API", () => {
         },
       },
       (id) => notices.push(id),
+      database.directories.data,
     );
     const response = await request("c/recap/rebuild", "POST");
     expect(response.status).toBe(202);
