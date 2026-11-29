@@ -81,6 +81,33 @@ it("選んだタスクの詳細、古い順の相談と新しい順の変更を�
     "このタスクについて相談する",
   ]);
 });
+it("説明・メモ・コメントは、Markdown の記号を含んでも印を付けずにそのまま出す", () => {
+  const marked: Timeline = {
+    ...data,
+    tasks: data.tasks.map((task) =>
+      task.id === "one"
+        ? { ...task, description: "**一行目**\n**二行目**", note: "**途中**" }
+        : task,
+    ),
+    comments: [{ taskId: "one", at: 1000, text: "**質問**" }],
+    history: [],
+  };
+  const rows = taskDetailLines(marked, "one", false, new Date(61000));
+  const at = (text: string) => rows.findIndex((row) => row.text === text);
+
+  expect(rows.slice(at("説明  **一行目**"), at("コメント") + 2)).toEqual([
+    {
+      kind: "pair",
+      text: "説明  **一行目**",
+      cols: ["説明", "**一行目**"],
+      colDef: "timeline-field",
+    },
+    { kind: "text", text: "**二行目**" },
+    { kind: "pair", text: "メモ  **途中**", cols: ["メモ", "**途中**"], colDef: "timeline-field" },
+    { kind: "heading", text: "コメント" },
+    { kind: "text", text: expect.stringMatching(/^\S+  あなた: \*\*質問\*\*$/) },
+  ]);
+});
 it("説明やメモがないときの空欄と、消えたタスクを区別する", () => {
   const rows = taskDetailLines(data, "root", false, new Date(61000));
   expect(rows.map(({ text }) => text)).toContain("説明  —");

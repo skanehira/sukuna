@@ -60,7 +60,10 @@ writeFileSync(
     ],
     reports: [
       { at: now - 6 * 60_000, text: "文字コードの判定を始めた。" },
-      { at: now - 3 * 60_000, text: "正常系を書き出し、商品名を含む行を確認中。" },
+      {
+        at: now - 3 * 60_000,
+        text: "## 書き出し\n- 正常系のテストが通った\n- 次は **BOM** 付きのとき\n\n`export.ts` を確認中。",
+      },
     ],
     comments: [
       {
