@@ -11,11 +11,11 @@
 
 **流れ**:
 
-1. 会話で締めくくりの操作をすると、右のウィンドウに成果 (issue、変えたファイル、コミット、PR) と残り (未コミットの変更、未 push のコミット、未送信のストック、動いているスレッド) が出る
-2. 確かめて閉じると、会話は一覧から外れる。閉じずに会話へ戻ることもできる
+1. 会話で締めくくりの操作をするか、一覧・ツリー・プロジェクトの画面の会話の行で dd を押すと、右のウィンドウに成果 (issue、変えたファイル、コミット、PR) と残り (未コミットの変更、未 push のコミット、未送信のストック、動いているスレッド) が出る
+2. 確かめて閉じると、会話は一覧から外れる。閉じずに元の画面へ戻ることもできる
 3. 会話とスレッドの一覧か、語の検索で、閉じたものを含めて探す
 4. 閉じた会話を開いて続きを送ると、会話が再開して一覧に戻る
-5. 要らない会話は、一覧で確認に答えて削除する
+5. 要らない会話は、会話とスレッドの一覧で確認に答えて削除する
 
 **主な決まり**:
 
@@ -25,7 +25,7 @@
 - AI が作業中なら、止めて閉じるか、やめるかを選ぶ
 - 閉じた会話は、開いただけでは再開しない。続きを送ると再開する (BR-096)
 - 削除は取り消せないので、確認を挟む。会話とそのスレッドをまとめて消す (BR-031)
-- 締めくくるのは開発者が始めた会話だけである。issue はプロジェクトの画面で取り下げ、スレッドはスレッドの表示で終える
+- 締めくくるのは開発者が始めた会話だけである。issue は一覧・ツリー・プロジェクトの画面で取り下げ、スレッドはスレッドの表示で終える
 
 ## 入出力と振る舞い
 
@@ -34,12 +34,17 @@
 - 閉じた会話とは、`conversations.closed_at` が入った会話である。一覧とツリーには出さない (BR-030。一覧とツリーの作りは `features/inbox.md`)
 - 閉じる・開き直すで変わるのは `closed_at` だけで、`run_state` は変えない。`closed_at` は画面のサーバーが書く (`features/runtime.md`「書くプロセスの分担」)
 - スレッドを終える・開き直すも同じ `closed_at` で表す。スレッドを終える操作は `features/stock-thread.md` が持つ
-- 画面は UI_SKETCH.html の `pc-conv--close` (締めくくり)、`pc-convs` (会話とスレッドの一覧)、`pc-search` (issue と会話の検索) を手本にする。部品は `features/buffer-ui.md` に従う
-- 本書のキーとコマンドは `features/buffer-ui.md` の表にある: Space z と `:close` (締めくくる)、Space b と `:convs` (一覧)、Space f と `:find` (検索)
+- 画面は UI_SKETCH.html の `pc-conv--close` (締めくくり)、`pc-home--close` (一覧の行から開いた締めくくり)、`pc-convs` (会話とスレッドの一覧)、`pc-search` (issue と会話の検索) を手本にする。部品は `features/buffer-ui.md` に従う
+- 本書のキーとコマンドは `features/buffer-ui.md` の表にある: Space z と `:close` (締めくくる)、`dd` (行の対象を取り消す・消す。一覧・ツリー・プロジェクトの画面の会話の行では締めくくる)、Space b と `:convs` (一覧)、Space f と `:find` (検索)
 
 ### 締めくくりの確認
 
-Space z を会話で押すと、右のウィンドウ「会話を締めくくる」を開き、`GET /api/conversations/:id/closing-summary` の結果を出す。
+右のウィンドウ「会話を締めくくる」は、次の 2 つの開き方がある。どちらも `GET /api/conversations/:id/closing-summary` の結果を出し、中身と閉じる処理は同じである。
+
+| 開き方 | 対象の会話 | 主のウィンドウ |
+| --- | --- | --- |
+| 会話で Space z (または `:close`) | 主のウィンドウに開いている会話 | 会話のまま |
+| 一覧・ツリー・プロジェクトの画面の会話の行で `dd` | その行の会話 (下の「行から開く」) | 元の画面のまま。会話を開かないので、既読の位置は進まない |
 
 | 見出し | 行 | 求め方 |
 | --- | --- | --- |
@@ -59,18 +64,33 @@ Space z を会話で押すと、右のウィンドウ「会話を締めくくる
 - 作業ディレクトリが Git の管理外なら、コミット・PR・未コミット・未 push の行に「Git の管理外」と出す
 - 項目ごとに 10 秒で打ち切る。失敗した項目は「取得できませんでした (<理由>)」と出し、ほかの項目と閉じる操作には影響させない
 - 何も無い項目は「なし」と出す
-- 最後に「操作」の見出しと、メニューの行「この会話を閉じる」「やめて会話に戻る」を出す。その下に「閉じても、会話の内容・目次・決まったことは残ります。」「worktree とファイルは消しません。」の説明の行を出す
+- 最後に「操作」の見出しと、メニューの行「この会話を閉じる」「やめて会話に戻る」を出す。行から開いたときは、2 つ目のメニューの行を「やめて戻る」にする (戻る先が会話ではないため)。その下に「閉じても、会話の内容・目次・決まったことは残ります。」「worktree とファイルは消しません。」の説明の行を出す
 - AI が作業中 (`working` / `waiting_answer` / `waiting_permission`) なら、先頭に「AI が作業中です。閉じるには AI を止めます」の行を出し、メニューの行を「AI を止めて、この会話を閉じる」にする (UC-006 E1)
 
 | 操作 | 画面に起きること |
 | --- | --- |
-| Space z (または :close) を会話で | 右のウィンドウ「会話を締めくくる」を開く。issue の会話では「締めくくれるのは会話です。issue は、プロジェクトの画面で dd を押して取り下げます」を出す |
-| 「この会話を閉じる」で Enter | 会話を閉じ、一覧を開く。お知らせ「会話: <題名> を閉じました。Space b の一覧から開き直せます」 |
-| 「AI を止めて、この会話を閉じる」で Enter | AI と動いているスレッドを止めてから閉じる。あとは同じ |
-| 「やめて会話に戻る」で Enter、または q | 右のウィンドウを閉じ、会話に戻る。何も変えない |
+| Space z (または :close) を会話で | 右のウィンドウ「会話を締めくくる」を開く。issue の会話では「締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます」を出す |
+| 一覧・ツリー・プロジェクトの画面の会話の行で `dd` | 右のウィンドウ「会話を締めくくる」をその行の会話で開き、カーソルを右のウィンドウへ移す |
+| 「この会話を閉じる」で Enter (Space z で開いたとき) | 会話を閉じ、一覧を開く。お知らせ「会話: <題名> を閉じました。Space b の一覧から開き直せます」 |
+| 「この会話を閉じる」で Enter (行から開いたとき) | 会話を閉じ、右のウィンドウを閉じる。主のウィンドウは元の画面のままにし、閉じる API が成功したらすぐにその画面とツリーを読み直して、閉じた会話の行を外す。カーソルは `dd` を押したウィンドウへ戻す。お知らせは上と同じ。ただし、主のウィンドウにその会話を開いていたとき (ツリーの行から開いたとき) は、Space z で開いたときと同じく一覧を開く |
+| 「AI を止めて、この会話を閉じる」で Enter | AI と動いているスレッドを止めてから閉じる。あとは上の 2 行と同じ |
+| 「やめて会話に戻る」(行から開いたときは「やめて戻る」) で Enter、または q | 右のウィンドウを閉じ、元の画面に戻る。Space z で開いたときは会話に、行から開いたときは `dd` を押したウィンドウにカーソルを戻す。何も変えない |
 | 行の Enter (issue・ファイル・コミット・PR) | issue を開く / ファイルを開く / コミットはそのハッシュをコピーする / PR はブラウザの新しいタブで開く |
 
 閉じる操作は確認を挟まない。閉じた会話は開き直せるので、取り返しのつかない操作 (方針 P6) に当たらない。締めくくりの確認のウィンドウが、内容を確かめる場になる。
+
+#### 行から開く
+
+一覧・ツリー・プロジェクトの画面に並ぶ会話の行で `dd` を押すと、その会話を開かずに締めくくりの確認を開く。作業を終えた会話を、1 件ずつ開かずに続けて片付けられるようにするためである。
+
+- 対象の行は、一覧の会話の行、ツリーの `会話: <題名>` の行、プロジェクトの画面の会話のセクションの行である。どれも開発者が始めた会話 (`kind` が `chat`) だけが並ぶ (`features/inbox.md`)
+- issue の行の `dd` は取り下げの確認を出す (`features/issue.md`「取り下げ」)。そのほかの行の `dd` の扱いは `features/inbox.md`「一覧の操作」「左のツリー」「プロジェクトの画面」に従う
+- 右のウィンドウの題名は「会話を締めくくる: <題名>」にする。主のウィンドウにその会話が出ていないので、どの会話を閉じるかを題名で示す
+- 右のウィンドウの題名とお知らせの `<題名>` には、`dd` を押した行の会話の題名を使う。一覧から開いたときは、会話の中身を読み込んでいないためである。一覧の行の題名は先頭に `会話: ` が付くので、これを除いて使う。題名が空の会話は `(題名なし)` とする
+- 右のウィンドウを開いたまま、主のウィンドウかツリーで別の会話の行の `dd` を押すと、右のウィンドウをその会話に切り替える。前の会話は閉じない。前の会話の締めくくりは、右のウィンドウの表示の順に積まない (Ctrl+h で戻らない)。積むと、片付けを続けるたびに閉じ済みの会話の締めくくりが順に溜まるためである
+- 閉じたときとやめたときは、カーソルを `dd` を押したウィンドウ (主のウィンドウかツリー) へ戻す。続けて隣の行で `dd` を押せるようにするためである
+- 右のウィンドウを開いたまま主のウィンドウで別の画面へ移ると、締めくくりの確認を閉じる (`features/buffer-ui.md`「ウィンドウの構成と移動」の右のウィンドウの決まり)
+- 開いているあいだに、別のタブでその会話が閉じられたか再開されたときの扱いは、「エッジケースの決定」の 4 に従う。会話が削除されていれば、右のウィンドウに会話が見つからないことを出す
 
 ### 閉じる
 
@@ -132,7 +152,7 @@ Space b (または :convs) で、主のウィンドウ「会話とスレッド�
 | issue の行で Enter | その issue を開く |
 | 会話の行で dd | y / n の確認「「<題名>」とそのスレッドを削除しますか? 取り消せません」を出す。y で削除し、お知らせ「会話とそのスレッドを削除しました」を出す |
 | スレッドの行で dd | y / n の確認「「スレッド: <題名>」を削除しますか? 取り消せません」を出す。y でそのスレッドだけを削除する |
-| issue の行で dd | お知らせ「issue は、プロジェクトの画面で dd を押して取り下げます」 |
+| issue の行で dd | お知らせ「issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます」 |
 
 ### 削除
 
@@ -256,20 +276,23 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| API の入出力のスキーマ | 共有 | `src/shared/lifecycle.ts` |
-| 閉じられるか・削除できるかの判定 (種類と状態) | ドメイン | `src/server/modules/conversation/domain/lifecycle.ts` |
-| Git の出力 (`git log`、`git status`、`git rev-list`) と gh の出力の読み取り | ドメイン | `src/server/modules/conversation/domain/closing-summary.ts` |
-| 締めくくりの確認 → conversations、conversation_events、issues、stock_items | ユースケース | `src/server/modules/conversation/usecase/get-closing-summary.ts` |
-| 閉じる → conversations (`closed_at`)、notifications | ユースケース | `src/server/modules/conversation/usecase/close.ts` |
-| 開き直す → conversations (`closed_at`) | ユースケース | `src/server/modules/conversation/usecase/reopen.ts` |
-| 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`) | ユースケース | `src/server/modules/conversation/usecase/delete.ts` |
-| 会話とスレッドの一覧 → conversations、issues | ユースケース | `src/server/modules/conversation/usecase/list-conversations.ts` |
-| issue と会話の検索 → issues、conversations | ユースケース | `src/server/modules/conversation/usecase/search.ts` |
-| git と gh を実行する口 (GitPort) の実物 | インフラ | `src/server/modules/workspace/adapter/git-cli.ts` (`features/runtime.md`「実装の配置」の土台に足す) |
-| API ハンドラ | API ハンドラ | `src/server/modules/conversation/adapter/lifecycle-http.ts` |
-| 締めくくりの確認、会話とスレッドの一覧、検索の結果 | UI | `src/front/components/lifecycle/{ClosingWindow,ConversationList,SearchResults}.tsx` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| API の入出力のスキーマ | 共有 | `src/shared/lifecycle.ts` | 足す |
+| 閉じられるか・削除できるかの判定 (種類と状態) | ドメイン | `src/server/modules/conversation/domain/lifecycle.ts` | 足す |
+| Git の出力 (`git log`、`git status`、`git rev-list`) と gh の出力の読み取り | ドメイン | `src/server/modules/conversation/domain/closing-summary.ts` | 足す |
+| 締めくくりの確認 → conversations、conversation_events、issues、stock_items | ユースケース | `src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
+| 閉じる → conversations (`closed_at`)、notifications | ユースケース | `src/server/modules/conversation/usecase/close.ts` | 足す |
+| 開き直す → conversations (`closed_at`) | ユースケース | `src/server/modules/conversation/usecase/reopen.ts` | 足す |
+| 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`) | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
+| 会話とスレッドの一覧 → conversations、issues | ユースケース | `src/server/modules/conversation/usecase/list-conversations.ts` | 足す |
+| issue と会話の検索 → issues、conversations | ユースケース | `src/server/modules/conversation/usecase/search.ts` | 足す |
+| git と gh を実行する口 (GitPort) の実物。`features/runtime.md`「実装の配置」の土台に足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
+| API ハンドラ | API ハンドラ | `src/server/modules/conversation/adapter/lifecycle-http.ts` | 足す |
+| 締めくくりの確認、会話とスレッドの一覧、検索の結果。行から開いたときの「やめて戻る」、閉じたあとに元の画面に留まること、お知らせに行の題名を使うこと | UI | `src/front/components/lifecycle/ClosingWindow.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
+| 締めくくりの確認を開く口 (Space z と `:close`、一覧・ツリー・プロジェクトの画面の会話の行の `dd` から呼ぶ口)。どこから開いたかと行の題名を右のウィンドウに渡す | UI | `src/front/lib/lifecycle/workspace.tsx` | 足す |
+| 右のウィンドウの表示に、どのウィンドウの行から開いたかと行の会話の題名を持たせる。締めくくりの確認を別の会話へ切り替えるときは、前の表示を順に積まない | UI (土台) | `src/front/buffer/right-window.ts` | 足す |
+| 一覧・ツリー・プロジェクトの画面に、締めくくりの確認を開く口と取り下げの API を渡す | UI | `src/front/main.tsx` | 足す |
 
 - GitPort は、テストでは一時ディレクトリに作った本物の Git のリポジトリを使う。gh だけは偽物に差し替える (外部のネットワークを呼ぶため)
 
@@ -296,6 +319,8 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | （US-076）成果と残りを確かめて閉じることを決めると、会話が閉じて一覧から外れる | 結合 |
 | （US-076）AI が作業中の会話を閉じようとすると、作業中であることが表示され、止めて閉じるか、やめるかを選べる | 結合 |
 | （US-076）閉じるのをやめて会話に戻ると、会話は閉じられずに残り、AI に残りの作業を頼める | 単体 |
+| （US-076）一覧・ツリー・プロジェクトの画面で会話の行の閉じる操作をすると、その会話を開かずに成果と残りが表示され、閉じるとその画面のまま会話の行が外れる | E2E |
+| （US-076）一覧の会話の行から開いた締めくくりで閉じるのをやめると、会話は閉じられずに一覧に残る | 単体 |
 | （US-048）会話とスレッドの一覧を開くと、閉じたものを含む会話とスレッドが並ぶ | 結合 |
 | （US-048）閉じた会話を選んで続きを書くと、会話が再開し、一覧に戻る | 結合 |
 | （US-048）閉じた会話を開いただけでは、会話は再開せず、一覧に戻らない | 結合 |
@@ -311,4 +336,9 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 - 「語を入力して検索すると…選ぶと開く」の「選ぶと開く」は、結果の行の Enter で開く先が種類ごとに決まることを画面の単体テストで確かめる。2 本をあわせてこの行を確かめたことにする
 - E2E は、前提データで閉じていない会話を 1 つ用意し、Space z で締めくくりの確認を開いて閉じ、Space b の一覧で選んで開き、続きを送って一覧に戻るまでをキー操作だけで行う。確かめるのは、一覧から外れること、一覧に「閉じた」で並ぶこと、送ったあと一覧に戻ることまでとする
 
+- 「一覧・ツリー・プロジェクトの画面で会話の行の閉じる操作をすると…」の E2E は、前提データで閉じていない会話を 1 つ用意し、一覧の会話の行で `dd` を押して締めくくりの確認を開き、「この会話を閉じる」で閉じるまでをキー操作だけで行う。確かめるのは、主のウィンドウが一覧のままであること、会話を開いていないこと (URL が一覧のまま)、閉じた会話の行が一覧から外れることまでとする。右のウィンドウの題名とお知らせの文言、ツリーとプロジェクトの画面の会話の行の `dd` が同じ右のウィンドウを開くこと、ツリーで主のウィンドウに開いている会話を閉じると一覧へ移ることは、画面の単体テストで確かめる
+- 「一覧の会話の行から開いた締めくくりで閉じるのをやめると…」は、2 つ目のメニューの行が「やめて戻る」であること、選ぶと右のウィンドウが閉じて閉じる API が呼ばれないこと、カーソルが一覧へ戻ることを画面の単体テストで確かめる
+
 E2E 対象動線: （US-024）会話を閉じる、探す、再開するまでを、Vim と同じ操作感のキーボード操作だけで行える
+
+E2E 対象動線: （US-076）一覧・ツリー・プロジェクトの画面で会話の行の閉じる操作をすると、その会話を開かずに成果と残りが表示され、閉じるとその画面のまま会話の行が外れる

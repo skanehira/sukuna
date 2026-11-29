@@ -179,7 +179,7 @@ issue を開くと、主のウィンドウに issue の画面が出る。下書�
 
 ### 取り下げ
 
-- プロジェクトの画面の issue の行で `dd` を押すと、y / n の確認「#<番号> <題名> を取り下げて閉じますか?」を出す。`y` で取り下げを送る (`features/inbox.md`)
+- 一覧・左のツリー・プロジェクトの画面の issue の行で `dd` を押すと、y / n の確認「#<番号> <題名> を取り下げて閉じますか?」を出す。`y` で取り下げを送る。どの行で `dd` が効くかは `features/inbox.md`「一覧の操作」「左のツリー」「プロジェクトの画面」に従う
 - 成功すると「issue を取り下げて閉じました」のお知らせを出す。依存する issue を停止中にしたときは、「依存する #43、#45 を停止中にしました」を続ける
 - 取り下げられるのは、完了と取り下げ以外の issue である。下書きも取り下げられ、それが下書きを捨てる方法になる
 - `flow` は、状態の移り変わりと、依存する issue の停止中 (`features/issue-flow.md`「依存先の取り下げ」) を 1 つのトランザクションで行う。そのあと、この issue の精査・設計・実装の会話のうち動いているものを止める (UC-007 B)
@@ -406,22 +406,22 @@ issue を読み書きするツール:
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| issue の項目・API・ツールの入出力の Zod のスキーマ | 共有 | `src/shared/issue/schema.ts` |
-| 循環の検査、項目の長さと件数の検査、番号の書式 | 共有 (純粋な関数) | `src/shared/issue/rules.ts` |
-| 一覧と内容の組み立て → issues, issue_dependencies, issue_events, conversations | ユースケース | `src/server/modules/issue/usecase/list-issues.ts`、`src/server/modules/issue/usecase/get-issue.ts` |
-| 下書きの作成と編集 → issues, issue_dependencies | ユースケース | `src/server/modules/issue/usecase/save-draft.ts` |
-| 確定・取り下げ・再開・確定後の編集の検査と、ランナーへの受け渡し | ユースケース | `src/server/modules/issue/usecase/request-issue-op.ts` |
-| issue の読み書き (番号の採番を含む) | インフラ (Repository) | `src/server/modules/issue/adapter/issue-repository.ts` |
-| API ハンドラ (本書の 7 本) | API ハンドラ | `src/server/modules/issue/adapter/issue-routes.ts` |
-| 確定・取り下げ・再開・確定後の編集 → issues, issue_dependencies, issue_events | ユースケース | `src/runner/modules/flow/usecase/issue-ops.ts` |
-| ランナーへの操作の受け口 (`/flow/issues/...`) | API ハンドラ (ソケット) | `src/runner/modules/flow/adapter/issue-ops-handler.ts` |
-| AI に渡すツールの定義と登録 (`AppToolRegistry`) | インフラ (ツールの口) | `src/runner/modules/issue/adapter/app-tools.ts` |
-| ツールの処理 (読む、作る、直す、コメント、報告を `flow` に渡す) → issues, issue_dependencies, issue_events | ユースケース | `src/runner/modules/issue/usecase/tool-handlers.ts` |
-| 追加の指示の文 | ドメイン | `src/runner/modules/issue/domain/issue-instructions.ts` |
-| 作成・編集の画面 (行の組み立て、入力欄、メニュー) | UI | `src/front/pages/issue/issue-form.tsx`、`src/front/pages/issue/issue-form-lines.ts` |
-| issue の画面 (表示の切り替え、会話の表示の先頭と末尾の行) | UI | `src/front/pages/issue/issue-page.tsx`、`src/front/pages/issue/issue-head-lines.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| issue の項目・API・ツールの入出力の Zod のスキーマ | 共有 | `src/shared/issue/schema.ts` | 足す |
+| 循環の検査、項目の長さと件数の検査、番号の書式 | 共有 (純粋な関数) | `src/shared/issue/rules.ts` | 足す |
+| 一覧と内容の組み立て → issues, issue_dependencies, issue_events, conversations | ユースケース | `src/server/modules/issue/usecase/list-issues.ts`、`src/server/modules/issue/usecase/get-issue.ts` | 足す |
+| 下書きの作成と編集 → issues, issue_dependencies | ユースケース | `src/server/modules/issue/usecase/save-draft.ts` | 足す |
+| 確定・取り下げ・再開・確定後の編集の検査と、ランナーへの受け渡し | ユースケース | `src/server/modules/issue/usecase/request-issue-op.ts` | 足す |
+| issue の読み書き (番号の採番を含む) | インフラ (Repository) | `src/server/modules/issue/adapter/issue-repository.ts` | 足す |
+| API ハンドラ (本書の 7 本) | API ハンドラ | `src/server/modules/issue/adapter/issue-routes.ts` | 足す |
+| 確定・取り下げ・再開・確定後の編集 → issues, issue_dependencies, issue_events | ユースケース | `src/runner/modules/flow/usecase/issue-ops.ts` | 足す |
+| ランナーへの操作の受け口 (`/flow/issues/...`) | API ハンドラ (ソケット) | `src/runner/modules/flow/adapter/issue-ops-handler.ts` | 足す |
+| AI に渡すツールの定義と登録 (`AppToolRegistry`) | インフラ (ツールの口) | `src/runner/modules/issue/adapter/app-tools.ts` | 足す |
+| ツールの処理 (読む、作る、直す、コメント、報告を `flow` に渡す) → issues, issue_dependencies, issue_events | ユースケース | `src/runner/modules/issue/usecase/tool-handlers.ts` | 足す |
+| 追加の指示の文 | ドメイン | `src/runner/modules/issue/domain/issue-instructions.ts` | 足す |
+| 作成・編集の画面 (行の組み立て、入力欄、メニュー) | UI | `src/front/pages/issue/issue-form.tsx`、`src/front/pages/issue/issue-form-lines.ts` | 足す |
+| issue の画面 (表示の切り替え、会話の表示の先頭と末尾の行) | UI | `src/front/pages/issue/issue-page.tsx`、`src/front/pages/issue/issue-head-lines.ts` | 足す |
 
 - 循環の検査は、画面のサーバーとランナーの両方が使うので `src/shared` に置く。IO を持たない関数にする
 - テーブルの定義は DESIGN.md「データスキーマ」参照
@@ -457,6 +457,7 @@ issue を読み書きするツール:
 | （US-005）issue を取り下げると、その issue に依存する issue が停止中になる | 結合 |
 | （US-080）会話の中で AI に issue の作成を頼むと、確定済みの issue が作られ、作った会話から開ける | 結合 |
 | （US-005）issue を取り下げると、動いている AI が止まり、issue が閉じる | 結合 |
+| （US-005）一覧かツリーで、判断を待つスレッドの無い issue の行の取り下げを選んで確認に答えると、issue が取り下げられ、一覧とツリーから外れる | 単体 |
 | （US-044）閉じた issue を再開すると、それまでの会話と記録を保ったまま、issue が精査待ちになる | 結合 |
 | （US-024）issue を作り、確定し、編集するまでを、Vim と同じ操作感のキーボード操作だけで行える | E2E |
 
@@ -467,6 +468,7 @@ issue を読み書きするツール:
 - 優先度の行は、実装待ちの issue を 3 件 (高・中・低) 用意し、上限 1 で高から順に始まることを確かめる。並びの規則の全体は `features/implementation-flow.md` のテストが持つ
 - AI に作らせる行は、`chat` の会話の台本が `issue_create` を呼ぶと、精査待ちの issue ができ、`createdConversationId` がその会話になることを確かめる。会話の中のツールの行から issue を開く表示は `features/conversation.md` の単体テストが持つ。作った会話を削除すると `createdConversation.deleted` が真になり、行が「作った会話は削除されています」になることも確かめる
 - 取り下げの 2 行は、偽物の AI が作業中 (`hold`) の issue を取り下げると、会話が止まり、状態が取り下げになり、依存元が停止中 (`dependency_withdrawn`) になることを 1 つのテストで確かめる
+- 一覧かツリーの取り下げの行は、画面の単体テストで、一覧とツリーのそれぞれの issue の行で `dd` を押すと確認の文が出て、`y` で取り下げの API が呼ばれ、成功した直後に読み直すとその行が無くなることを確かめる。取り下げそのものの結果は、上の取り下げの 2 行の結合テストが持つ
 - ツールの検査 (別の issue への報告、状態の合わない報告、下書きの `issue_update`、`designed` を渡せない会話) は、`tool-handlers.ts` の結合テストで確かめる
 - E2E: `Space o` で画面を開き、`i` で題名と本文を書き、「確定する」を番号 + `Enter` で実行し、プロジェクトの画面の `cc` で開いた編集の画面で優先度を変えるまでを、キーボードだけで行う。確定の後に精査が始まったことは、移ったプロジェクトの画面からその issue を開き、精査の会話が出ることで確かめる
 
