@@ -756,9 +756,10 @@ function WorkingStrip({ thinking, chat }) {
   );
 }
 
-function Frame({ title, focused, right, children, edge, sub, change }) {
+function Frame({ title, focused, right, children, edge, sub, change, handle }) {
   return (
-    <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${edge ? "border-l border-line" : "bg-ground"}`} style={{ containerType: "inline-size" }} aria-label={title}>
+    <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${handle ? "relative" : ""} ${edge ? "border-l border-line" : "bg-ground"}`} style={{ containerType: "inline-size" }} aria-label={title}>
+      {handle}
       <div className={`relative h-9 shrink-0 pl-4 pr-2 text-[13px] flex items-center justify-between gap-3 ${focused ? "text-ink font-bold" : "text-muted font-medium"}`}>
         {focused && <span className="absolute left-[5px] top-1/2 -mt-[3px] w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />}
         <span className="truncate min-w-0">{title}</span>{right}
@@ -766,6 +767,23 @@ function Frame({ title, focused, right, children, edge, sub, change }) {
       {sub}
       {children}
     </section>
+  );
+}
+/* 右のウィンドウの幅を変える境目。下限 16rem、主のウィンドウに 30rem を残す幅が上限。ダブルクリックで既定の 23rem に戻す。
+   覚えた幅 (rightW) と出す幅 (fitRight で窓の幅に収めた幅) を分け、窓を広げ直すと覚えた幅に戻る */
+const RIGHT_W = { base: 23, min: 16, mainMin: 30, tree: 15 };
+const fitRight = (w, rowRem) => Math.max(RIGHT_W.min, Math.min(w, rowRem - RIGHT_W.tree - RIGHT_W.mainMin));
+function WidthHandle({ setWidth }) {
+  const [drag, setDrag] = useState(false);
+  const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const follow = (e) => { const row = e.currentTarget.closest("[data-window-row]").getBoundingClientRect(); setWidth(fitRight((row.right - e.clientX) / rem(), row.width / rem())); };
+  return (
+    <div role="separator" aria-orientation="vertical" aria-label="右のウィンドウの幅" data-sketch-change="11:幅を変える境目" className="group absolute -left-1 top-0 bottom-0 z-10 w-2 cursor-col-resize"
+      onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); setDrag(true); }}
+      onPointerMove={(e) => { if (drag) follow(e); }} onPointerUp={() => setDrag(false)} onLostPointerCapture={() => setDrag(false)}
+      onMouseDown={(e) => e.stopPropagation()} onDoubleClick={() => setWidth(RIGHT_W.base)}>
+      <span className={`absolute left-[3px] top-0 bottom-0 w-[2px] ${drag ? "bg-accent" : "group-hover:bg-accent"}`} aria-hidden="true" />
+    </div>
   );
 }
 /* 列の見出し。バッファの行と同じ幅 (W) と同じ文字の大きさで並べ、桁を合わせる */
@@ -792,6 +810,10 @@ function PC() {
   const v = hist[hist.length - 1];
   const [focus, setFocus] = useState(() => (load("once.pc.input", null) ? "prompt" : load("once.pc.focus", null) || "main"));
   const [right, setRight] = useKept("pc.right", null);
+  const [rightW, setRightW] = useKept("pc.rightW", RIGHT_W.base);
+  const windowRow = useRef(null), [rowRem, setRowRem] = useState(null);
+  useEffect(() => { const el = windowRow.current; if (!el) return; const ro = new ResizeObserver(() => setRowRem(el.getBoundingClientRect().width / parseFloat(getComputedStyle(document.documentElement).fontSize))); ro.observe(el); return () => ro.disconnect(); }, []);
+  const shownW = rowRem === null ? rightW : fitRight(rightW, rowRem);
   const [rstack, setRstack] = useKept("pc.rstack", []);
   const [mode, setMode] = useState(() => (load("pc.hist", [{}]).slice(-1)[0].s === "terminal" ? "TERMINAL" : "NORMAL"));
   const [stock, setStock] = useKept("pc.stock", []);
@@ -1258,7 +1280,7 @@ function PC() {
 
   return (
     <div ref={box} tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
-      <div className="flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? "15rem minmax(0,1fr) minmax(0,23rem)" : "15rem minmax(0,1fr)" }}>
+      <div ref={windowRow} data-window-row className="flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
         <Frame title="プロジェクト" focused={focus === "tree"}>
           <Buffer side="tree" posKey="tree" lines={treeLines} marks={treeMarks} {...bufProps("tree")} />
         </Frame>
@@ -1271,7 +1293,7 @@ function PC() {
           {working && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
         </Frame>
         {right && (
-          <Frame edge title={right === "stock" || right === "thread" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
+          <Frame edge title={right === "stock" || right === "thread" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
             <Boundary scope="ウィンドウ"><Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} /></Boundary>
           </Frame>
         )}
