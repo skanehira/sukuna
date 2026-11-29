@@ -896,6 +896,18 @@ export class ConversationRuntime {
     this.log(id, message, error);
     this.options.notice(id, message, "error");
   }
+  private async retryWhileWorktreeBusy(operation: () => Promise<void>): Promise<void> {
+    for (;;) {
+      try {
+        return await operation();
+      } catch (error) {
+        if (!(error instanceof WorktreeActivityBusy) || this.closing) throw error;
+        await new Promise<void>((resolve) => {
+          this.options.clock.setTimeout(resolve, 100);
+        });
+      }
+    }
+  }
   private async retryConversationWrite<T>(write: () => T): Promise<T> {
     for (;;) {
       try {
@@ -947,7 +959,8 @@ export class ConversationRuntime {
   private async consume(id: string, execution: Execution): Promise<void> {
     let failure: { error: unknown } | undefined;
     try {
-      for await (const output of execution.session.output) await this.output(id, execution, output);
+      for await (const output of execution.session.output)
+        await this.retryWhileWorktreeBusy(() => this.output(id, execution, output));
     } catch (error) {
       failure = { error };
     } finally {
@@ -990,15 +1003,19 @@ export class ConversationRuntime {
     if (!failure) return;
     const { error } = failure;
     if (!this.closing)
-      this.record(id, [
-        {
-          type: "stopped",
-          payload: {
-            reason: "error",
-            detail: error instanceof Error ? error.message : "AI の実行に失敗しました。",
+      try {
+        this.record(id, [
+          {
+            type: "stopped",
+            payload: {
+              reason: "error",
+              detail: error instanceof Error ? error.message : "AI の実行に失敗しました。",
+            },
           },
-        },
-      ]);
+        ]);
+      } catch (recordError) {
+        this.log(id, "AI の停止を記録できませんでした。", recordError);
+      }
     this.log(id, "AI の実行に失敗しました。", error);
     execution.session.close();
     this.executions.delete(id);

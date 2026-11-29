@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createImageFiles } from "./image-files";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -17,6 +17,7 @@ import type { AgentScript } from "../../../../shared/agent-script";
 import type { Clock } from "../domain/clock";
 import { recover } from "../usecase/recover";
 import { createIpcRoutes } from "./ipc-routes";
+import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
 
 class TestClock implements Clock {
   time = 100000;
@@ -1213,4 +1214,85 @@ it("サブエージェントの出力は出力トークンの数に数えない"
     { type: "outputTokens", conversationId: id, tokens: 2 },
     { type: "outputTokens", conversationId: id, tokens: 5 },
   ]);
+});
+
+async function startInWorktree(f: ReturnType<typeof fixture>) {
+  const cwd = join(f.home, "worktree");
+  mkdirSync(cwd);
+  f.database.sqlite
+    .prepare(
+      "INSERT INTO worktrees (id, project_id, path, branch, origin) VALUES ('w', 'p', ?, 'sukuna/issue-1', 'flow')",
+    )
+    .run(cwd);
+  const agent = new ControlledAgent({ rules: [] });
+  f.runtime.options.agent = agent;
+  const id = (
+    await f.runtime.start({ projectId: "p", kind: "chat", cwd, title: "会話" })
+  )._unsafeUnwrap().conversationId;
+  await f.runtime.send(id, { text: "run", images: [], origin: "developer" });
+  return { id, cwd, output: agent.outputs[0] };
+}
+
+it("worktree の片付けが排他を持つ間の AI の発言は、片付けが終わってから記録する", async () => {
+  const f = fixture(holdScript);
+  const { id, output } = await startInWorktree(f);
+  const cleanup = createWorktreeActivity(f.database.directories.state)
+    .acquire(["w"])
+    ._unsafeUnwrap();
+  const timers = f.clock.timers.size;
+  output.push({
+    kind: "assistant_text",
+    uuid: "u1",
+    text: "片付けの間の発言",
+    parentToolUseId: null,
+  });
+  output.push({ kind: "text_delta", text: "次", parentToolUseId: null });
+  await expect.poll(() => f.clock.timers.size).toBeGreaterThan(timers);
+  const waiting = f.clock.timers.size;
+  const said = () =>
+    f.store
+      .events(id)
+      .filter((e) => e.type === "assistant_text")
+      .map((e) => (e.payload as { text: string }).text);
+  await f.clock.advance(100);
+  await expect.poll(() => f.clock.timers.size).toBe(waiting);
+  expect(said()).toEqual([]);
+  cleanup.release();
+  await f.clock.advance(100);
+  const order = () =>
+    f.signals.flatMap((s) =>
+      s.conversationId !== id
+        ? []
+        : s.type === "delta"
+          ? ["delta"]
+          : s.type === "event" && s.event.type === "assistant_text"
+            ? ["event"]
+            : [],
+    );
+  await f.until(id, () => order().length === 2);
+  expect({ said: said(), runState: f.store.get(id)?.runState, order: order() }).toEqual({
+    said: ["片付けの間の発言"],
+    runState: "working",
+    order: ["event", "delta"],
+  });
+});
+
+it("AI の失敗による停止を記録できないときも、ランナーを落とさずログに残す", async () => {
+  const f = fixture(holdScript);
+  const logged: string[] = [];
+  f.runtime.options.log = (_context, message) => {
+    logged.push(message);
+  };
+  const { id, cwd, output } = await startInWorktree(f);
+  rmSync(cwd, { recursive: true });
+  output.push({
+    kind: "assistant_text",
+    uuid: "u1",
+    text: "消えた作業場所での発言",
+    parentToolUseId: null,
+  });
+  await expect
+    .poll(() => logged)
+    .toEqual(["AI の停止を記録できませんでした。", "AI の実行に失敗しました。"]);
+  expect(f.store.events(id).some((e) => e.type === "stopped")).toBe(false);
 });
