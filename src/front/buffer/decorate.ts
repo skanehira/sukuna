@@ -1,5 +1,6 @@
 import type { EditorState, Range } from "@codemirror/state";
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
+import { BOUNDARY, bandOf, speakerBand, type Band } from "./band";
 import { columnSpans, columnWidth, type ColumnDef, type LineInfo, type LineKind } from "./line";
 import {
   BAND_AI,
@@ -24,16 +25,6 @@ import {
   toneClass,
 } from "./theme";
 
-const BOUNDARY: ReadonlySet<LineKind> = new Set<LineKind>([
-  "speaker",
-  "separator",
-  "heading",
-  "section",
-  "row",
-  "note",
-  "queued",
-]);
-
 const PAD: Partial<Record<LineKind, number>> = { heading: 14, speaker: 4, section: 8 };
 
 const TOOL_RESULT_HEAD = "  ⎿";
@@ -41,23 +32,6 @@ const TOOL_RESULT_HEAD = "  ⎿";
 const MENU_WIDTHS = [1.4, 17, 13];
 const MENU_SHARE = 76;
 const MENU_GAP = 6;
-const YOU = "あなた";
-
-type Band = "you" | "ai";
-
-function speakerBand(line: LineInfo): Band | null {
-  if (line.kind !== "speaker") return null;
-  return line.text === YOU ? "you" : "ai";
-}
-
-function bandOf(lines: LineInfo[], index: number): Band | null {
-  for (let current = index; current >= 0; current -= 1) {
-    const band = speakerBand(lines[current]);
-    if (band !== null) return band;
-    if (BOUNDARY.has(lines[current].kind)) return null;
-  }
-  return null;
-}
 
 function isBody(line: LineInfo | undefined): boolean {
   return line !== undefined && !BOUNDARY.has(line.kind) && line.kind !== "menu";
