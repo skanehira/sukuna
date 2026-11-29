@@ -94,6 +94,29 @@ it("木の位置、状態、末端の内訳、深さと状態の印、報告、�
   expect(rows[8]).toMatchObject({ id: "paid", action: "timeline.task" });
   expect(rows.at(-1)?.kind).toBe("menu");
 });
+it("報告の本文の行にだけ Markdown の印を付け、見出しと時刻の行と報告の無い案内には付けない", () => {
+  const now = new Date(61000);
+  const reports = [
+    { at: 4000, text: "## 新しい報告\n- 項目" },
+    { at: 2000, text: "**前の報告**" },
+  ];
+  const time = { kind: "note", text: expect.any(String) };
+
+  expect(timelineLines({ ...data, trees: [], tasks: [], reports }, null, false, now)).toEqual([
+    { kind: "note", text: "タスクの木はまだありません。AI が計画を立てると、ここに出ます。" },
+    { kind: "heading", text: "報告 (3 分ごと)" },
+    time,
+    { kind: "text", text: "## 新しい報告", markdown: true },
+    { kind: "text", text: "- 項目", markdown: true },
+    time,
+    { kind: "text", text: "**前の報告**", markdown: true },
+  ]);
+  expect(timelineLines(null, null, false, now)).toEqual([
+    { kind: "note", text: "タスクの木はまだありません。AI が計画を立てると、ここに出ます。" },
+    { kind: "heading", text: "報告 (3 分ごと)" },
+    { kind: "note", text: "報告はまだありません" },
+  ]);
+});
 it("次と前を選び、木が消えたときだけ既定へ戻す", () => {
   expect(nextTree(data, null, 1)).toBe("new");
   expect(nextTree(data, "new", -1)).toBe("old");

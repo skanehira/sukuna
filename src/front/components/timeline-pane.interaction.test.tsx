@@ -50,6 +50,78 @@ const task = (id: string, parent: string | null, title: string): Timeline["tasks
   weight: 1,
   units: "0 / 1",
 });
+it("報告の本文を報告ごとに Markdown として整え、閉じていないコードの囲みは隣の報告と時刻の行に及ばない", async () => {
+  const controller = new BufferController({ url: "/conversations/chat" });
+  const session = new ConversationSession(
+    "chat",
+    {
+      get: async () => state,
+      events: async () => ({ events: [], lastSeq: 0, hasMore: false }),
+    } as Partial<ConversationApi> as ConversationApi,
+    controller,
+    { clientId: "one", id: () => "one", now: () => 1000, schedule: () => () => {} },
+  );
+  await session.load();
+  const monitor = new WorkMonitor(session, {
+    api: async () => ({
+      conversationId: "chat",
+      activity: null,
+      readError: null,
+      timeline: {
+        defaultTreeId: null,
+        trees: [],
+        tasks: [],
+        history: [],
+        reports: [
+          { at: 2000, text: "新しい報告\n```ts\nconst a = 1;" },
+          {
+            at: 1000,
+            text: [
+              "## 古い報告",
+              "- 正常系のテストが通った",
+              "- 次は BOM 付きのとき",
+              "",
+              "**太字** と `origin/main`",
+              "| 列 | 値 |",
+              "| --- | --- |",
+              "| 行 | 1 |",
+            ].join("\n"),
+          },
+        ],
+        comments: [],
+        unresolvedComments: [],
+      },
+    }),
+    now: () => 1000,
+    schedule: () => () => {},
+    storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+  });
+  const disconnect = monitor.connect();
+  try {
+    monitor.open();
+    const { unmount } = render(
+      <BufferControllerContext value={controller}>
+        <MonitorPane monitor={monitor} view="timeline" />
+      </BufferControllerContext>,
+    );
+    const frame = screen.getByRole("region", { name: "タイムライン" });
+    const editor = await within(frame).findByRole("textbox");
+    const view = EditorView.findFromDOM(editor)!;
+    const texts = (selector: string) =>
+      [...view.contentDOM.querySelectorAll(selector)].map((element) => element.textContent);
+    await waitFor(() => expect(view.state.doc.toString()).toContain("古い報告"));
+
+    expect(texts(".cm-file-code-line")).toEqual(["const a = 1;"]);
+    expect(texts(".cm-file-heading-2")).toEqual(["古い報告"]);
+    expect(texts(".cm-file-block")).toEqual(["•正常系のテストが通った", "•次は BOM 付きのとき"]);
+    expect(texts(".cm-file-strong")).toEqual(["太字"]);
+    expect(texts(".cm-file-inline-code")).toEqual(["origin/main"]);
+    expect(texts(".cm-file-table-cell")).toEqual(["列", "値", "行", "1"]);
+    unmount();
+  } finally {
+    disconnect();
+  }
+});
 it("次と前の木に移り、配信で行が増えても同じタスクを選び続ける", async () => {
   const controller = new BufferController({ url: "/conversations/chat" });
   const session = new ConversationSession(

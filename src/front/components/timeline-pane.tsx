@@ -114,7 +114,10 @@ export function timelineLines(
   if (!data?.reports.length) rows.push(timelineNote("報告はまだありません"));
   else
     for (const report of data.reports)
-      rows.push(timelineNote(reportTime(report.at, now)), ...textLines(report.text));
+      rows.push(
+        timelineNote(reportTime(report.at, now)),
+        ...textLines(report.text).map((line): LineInfo => ({ ...line, markdown: true })),
+      );
   if (tree) rows.push({ kind: "menu", text: "続きを依頼する", action: "timeline.continue" });
   return rows;
 }
