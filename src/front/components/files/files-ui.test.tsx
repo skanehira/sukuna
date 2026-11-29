@@ -68,6 +68,7 @@ function mount(
     childSeq?: () => number;
     scheduled?: Set<() => void>;
   } = {},
+  events: Event[] = [reply, diff],
 ) {
   const history: { url: string; entry?: string }[] = [{ url: initial }];
   const navigation = createNavigation(parseRoute(initial), () => {});
@@ -96,8 +97,8 @@ function mount(
     send,
     close: () => {},
   };
-  const fixture = { ...data, conversation: { ...data.conversation, lastSeq: 2 } };
-  const eventHistory = new Map<string, Event[]>([["c1", [reply, diff]]]);
+  const fixture = { ...data, conversation: { ...data.conversation, lastSeq: events.at(-1)!.seq } };
+  const eventHistory = new Map<string, Event[]>([["c1", events]]);
   let lastSeq = fixture.conversation.lastSeq;
   const conversationApi = createConversationApi(async (input) => {
     const path =
@@ -929,6 +930,85 @@ test("右ツリーから続けてファイルを開くと、Ctrl+o で本文と�
     app.close();
   }
 });
+
+const bashRun = (seq: number, command: string, content: string): Event[] => [
+  {
+    type: "tool_use",
+    seq,
+    createdAt: seq,
+    payload: { tool_use_id: command, name: "Bash", input: { command }, parent_tool_use_id: null },
+  },
+  {
+    type: "tool_result",
+    seq: seq + 1,
+    createdAt: seq + 1,
+    payload: { tool_use_id: command, is_error: false, content, truncated: false, bytes: 0 },
+  },
+];
+test.each([
+  {
+    name: "1 件目だけを開いて",
+    open: 1,
+    from: "     src/order.ts:2",
+    returned: [
+      "AI",
+      "● Bash(cat first.log)",
+      "  ▾ 結果を隠す (3 行)",
+      "  ⎿  first",
+      "     src/order.ts:2",
+      "     end",
+      "● Bash(cat second.log)",
+      "  ▸ 結果を表示 (3 行)",
+    ],
+  },
+  {
+    name: "2 件とも開いて 2 件目",
+    open: 2,
+    from: "     src/order.ts:1",
+    returned: [
+      "AI",
+      "● Bash(cat first.log)",
+      "  ▸ 結果を表示 (3 行)",
+      "● Bash(cat second.log)",
+      "  ▾ 結果を隠す (3 行)",
+      "  ⎿  second",
+      "     src/order.ts:1",
+      "     last",
+    ],
+  },
+])(
+  "（US-014）$name の結果の本文の行から gf でファイルを開き Ctrl+o で戻ると、その結果だけが開いて同じ本文の行が画面の先頭に置かれる",
+  async ({ open, from, returned }) => {
+    const app = mount({}, "/conversations/c1", {}, [
+      ...bashRun(1, "cat first.log", "first\nsrc/order.ts:2\nend"),
+      ...bashRun(3, "cat second.log", "second\nsrc/order.ts:1\nlast"),
+    ]);
+    const scroll = vi.spyOn(EditorView, "scrollIntoView");
+    try {
+      const conversation = await buffer("会話: 予約", "▸ 結果を表示");
+      for (let opened = 0; opened < open; opened += 1) {
+        select(conversation, "▸ 結果を表示");
+        key(conversation, "Enter");
+        await waitFor(() =>
+          expect(conversation.state.doc.toString().split("▾ 結果を隠す")).toHaveLength(opened + 2),
+        );
+      }
+      select(conversation, from, "src");
+      key(conversation, "g", "f");
+      await buffer(/src\/order.ts.*読み取り専用/, "const b");
+      scroll.mockClear();
+      await act(() => app.controller.jumpBack());
+      const back = await buffer("会話: 予約", "結果");
+      await waitFor(() => expect(back.state.doc.toString()).toBe(returned.join("\n")));
+      expect(caret(back).text).toBe(from);
+      const top = scroll.mock.calls.findLast(([, options]) => options?.y === "start");
+      expect(back.state.doc.lineAt(top![0] as number).number).toBe(caret(back).line);
+    } finally {
+      scroll.mockRestore();
+      app.close();
+    }
+  },
+);
 
 test("消えたファイルをツリーで選ぶと、主に失敗が出てツリーが読み直される", async () => {
   const list = vi
