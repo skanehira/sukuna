@@ -1250,7 +1250,7 @@ function PC() {
   const onMode = (where) => (m) => { if (focus === where || m !== "NORMAL") setMode((x) => (x === "COMMAND" || x === "TERMINAL" ? x : m)); };
   const bufProps = (where) => ({ act: onAct(where), onKeys, onMode: onMode(where), onView: (w) => { views.current[where] = w; }, onFocus: () => setFocus(where), onLine: (n) => setAt2((x) => (x[where] === n ? x : { ...x, [where]: n })) });
   const issue = v.s === "issue" ? ISSUES.find((i) => i.id === v.issue && i.project === v.project) : null;
-  const tabMark = (n) => !issue ? null : n === 1 && issue.state === "設計レビュー" ? ["●", "text-wait", "判断待ち"] : n === 2 && issue.why === "merge 前の確認" ? ["●", "text-wait", "判断待ち"] : n === 0 && [43, 7].includes(issue.id) ? ["◐", "text-doing", "作業中"] : n === 0 && issue.why === "利用枠切れで停止" ? ["●", "text-wait", "判断待ち"] : null;
+  const tabMark = (n) => !issue ? null : n === 1 && issue.state === "設計レビュー" && v.design !== "resolving" ? ["●", "text-wait", "判断待ち"] : n === 2 && issue.why === "merge 前の確認" ? ["●", "text-wait", "判断待ち"] : n === 0 && [43, 7].includes(issue.id) ? ["◐", "text-doing", "作業中"] : n === 0 && issue.why === "利用枠切れで停止" ? ["●", "text-wait", "判断待ち"] : null;
   const mainTitle = v.s === "terminal" ? `ターミナル  ${project} / ${wt === "main" ? "プロジェクトのディレクトリ" : "worktree: " + wt}` : v.s === "file" && dest ? `${chatV.project} / ${dest} / ${v.file}` : titleOf(v);
   const WIN = { tree: "ツリー", main: v.s === "issue" ? `${issueName(v)} / ${TABS[v.tab || 0]}` : v.s === "conv" ? `会話: ${convName(v)}` : mainTitle, right: RIGHT[right] || "", prompt: KIND[input?.kind] || "" };
   const here = focus === "prompt" ? null : linesFor[focus]?.[at2[focus] ?? 0];

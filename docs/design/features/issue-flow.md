@@ -151,7 +151,7 @@
 - 状態を移すときは、`issues` の更新と `state_changed` の行の追加を 1 つのトランザクションに入れる (DESIGN.md「トランザクション境界」)
 - 移したあとは、ランナーの変化の知らせで画面のサーバーへ伝える (`features/runtime.md`)。一覧と通知はそれを受けて決まる
 - 「設計書の PR の merge 待ち」は、最後の `design_approved` の後に `design_pr_created` があり、その後に `design_reflected` も `design_rejected` も無い設計待ちを指す。停止中から戻った設計待ちも含む
-- 「衝突の解消待ち」は、最後の `design_approved` の後に `design_conflict_found` があり、その後に `design_submitted` が無い設計待ちを指す。停止中から戻った設計待ちも含む (`features/design-review.md`「既定ブランチとの衝突を解く」)
+- 「衝突の解消待ち」は、起点の `state_changed` (本書「段階の AI を始める」の条件 2 の起点) の `cause` が `design_conflict` の設計待ちを指す。停止中から戻った設計待ちも含む (`features/design-review.md`「既定ブランチとの衝突を解く」)
 
 ### `issue_events` の種類
 
@@ -200,6 +200,7 @@
 - 差し戻しで設計待ちに移ったときは、`features/design-review.md` が会話へ指示を送る。評価は 2 の条件でその指示を見つけ、二重には始めない
 - merge を頼む指示の文は `features/design-review.md`「承認と反映」にある。`ai_started` の `reason` は `design_pr_merge` とする。承認のときに一時停止していて送らなかった指示は、一時停止を解いたあとの評価が送る
 - 衝突を解くよう頼む指示の文は `features/design-review.md`「既定ブランチとの衝突を解く」にある。`ai_started` の `reason` は `design_conflict` とする。衝突を見つけたときに一時停止していて送らなかった指示は、一時停止を解いたあとの評価が送る
+- 衝突の解消待ちでは、条件 2 を「起点より後に、`reason` が `design_conflict` の `ai_started` が無い」に読み替える。開発者の発言が先に届いていても、衝突を解く指示は別に送る。AI は、衝突を知らないまま番を終えることがあるためである
 - 停止中から戻ったときは起点が変わらないので、止まる前に送った指示が起点の後にあれば、評価は始めない
 - 精査と設計には、同時に動かす数の上限を設けない (BR-042)
 
@@ -404,6 +405,7 @@ AI は、決められない点を `report_needs_human` で報告する (UC-008 C
 - `dependency_withdrawn` は、取り下げの依存先が無くなった時点で停止前の状態へ戻す。`cause` は `dependency_cleared` とする
 - worktree の排他のために停止前の状態へ戻せなければ、評価で再試行する
 - `dependency_withdrawn` から精査待ち・設計待ち・実装中に戻ったときは、止めた段階の会話の続きに指示を送り、`ai_started` (`reason` は `resume_dependency`) を足す。文は「依存先の取り下げが解消しました。止まったところから続けてください」とする。その段階の会話がまだ無ければ、評価で最初から始める
+- 衝突の解消待ちに戻ったときに、衝突を解くよう頼む指示がまだ届いていなければ、上の続きの指示の代わりに、その指示を送る
 - 戻る先の段階で取り下げの依存先があれば、評価がもう一度停止中に移す
 
 ### 依存先の取り下げ
