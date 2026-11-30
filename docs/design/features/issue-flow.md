@@ -108,14 +108,15 @@
 | 精査待ち / 設計待ち | 報告が無いまま番を 2 回終える | 停止中 (`failed`) | なし | `no_report` | 本書「番の終わりで報告が無いとき」 |
 | 設計待ち | 設計の worktree を作れない | 停止中 (`failed`) | 会話に止まった記録 (`error`) を書く | `worktree_failed` | 本書「段階の AI を始める」 |
 | 精査待ち / 設計待ち | 段階の AI が利用枠切れで止まる | 停止中 (`usage_limit`) | ランナーが枠の戻りを待つ | `agent_usage_limit` | 本書「AI が止まったとき」 |
-| 設計待ち | 設計の AI が設計の完了を報告する | 設計レビュー | なし | `design_submitted` | `features/design-review.md` |
+| 設計待ち | 設計の AI が設計の完了を報告する | 設計レビュー | 衝突の解消待ちで承認を引き継げたら、報告した番が終わってから反映を始める | `design_submitted` | `features/design-review.md` |
 | 設計待ち (設計書の PR の merge 待ち) | AI の番が正常に終わり (`turn_end` の `subtype` が `success` で、止まった記録が続かない)、PR が merge 済み | 実装待ち (子があれば実装待ち (親)) | なし | `design_reflected` | `features/design-review.md` |
 | 設計待ち (設計書の PR の merge 待ち) | AI の番が正常に終わり (同上)、PR が merge されていない | 停止中 (`failed`) | なし | `design_pr_not_merged` | `features/design-review.md` |
-| 設計レビュー | 開発者が承認し、反映が終わる (変更なしを含む)。子が無い | 実装待ち | 実装の開始は `features/implementation-flow.md` | `design_reflected` | `features/design-review.md` |
-| 設計レビュー | 開発者が承認し、反映が終わる。子がある (設計で分けた) | 実装待ち (親) | なし | `design_reflected` | 本書「設計済みの issue と親の issue」 |
+| 設計レビュー | 開発者が承認するか、衝突を解いた版に承認を引き継ぎ、反映が終わる (変更なしを含む)。子が無い | 実装待ち | 実装の開始は `features/implementation-flow.md` | `design_reflected` | `features/design-review.md` |
+| 設計レビュー | 開発者が承認するか、衝突を解いた版に承認を引き継ぎ、反映が終わる。子がある (設計で分けた) | 実装待ち (親) | なし | `design_reflected` | 本書「設計済みの issue と親の issue」 |
 | 設計レビュー | 開発者が承認し、PR で入れる設定で、設計書の PR を作れた | 設計待ち (設計書の PR の merge 待ち) | 設計の AI に PR の merge を頼む | `design_pr_created` | `features/design-review.md` |
 | 設計レビュー | 開発者が差し戻す。設計の会話で発言かストックの指示を送る | 設計待ち | 指摘が設計の会話の続きに届く | `design_rejected` | `features/design-review.md` (BR-046、BR-098) |
-| 設計レビュー | 反映に失敗する | 設計レビュー (変わらない) | なし | (記録しない) | `features/design-review.md` |
+| 設計レビュー | 直接入れる反映が既定ブランチの変更とぶつかり、AI が衝突を解いた回数が上限に達していない | 設計待ち (衝突の解消待ち) | 設計の AI に衝突を解くよう頼む | `design_conflict` | `features/design-review.md`「既定ブランチとの衝突を解く」 (BR-107) |
+| 設計レビュー | 反映に失敗する (衝突は、AI が解いた回数が上限に達したときだけ) | 設計レビュー (変わらない) | なし | (記録しない) | `features/design-review.md` |
 | 実装待ち | 依存先がすべて完了し、空きがあり、段階が有効 | 実装中 | 実装の AI を始める | `impl_started` | `features/implementation-flow.md` |
 | 実装中 | 実装の AI が人の判断が要ることを報告する | 停止中 (`question`) | 会話は回答を待つ | `needs_human` | `features/implementation-flow.md` |
 | 実装中 | 実装の AI が選択式の質問で待つ | 停止中 (`question`) | 会話は回答を待つ | `agent_question` | 本書「人の判断が要るとき」 |
@@ -150,6 +151,7 @@
 - 状態を移すときは、`issues` の更新と `state_changed` の行の追加を 1 つのトランザクションに入れる (DESIGN.md「トランザクション境界」)
 - 移したあとは、ランナーの変化の知らせで画面のサーバーへ伝える (`features/runtime.md`)。一覧と通知はそれを受けて決まる
 - 「設計書の PR の merge 待ち」は、最後の `design_approved` の後に `design_pr_created` があり、その後に `design_reflected` も `design_rejected` も無い設計待ちを指す。停止中から戻った設計待ちも含む
+- 「衝突の解消待ち」は、起点の `state_changed` (本書「段階の AI を始める」の条件 2 の起点) の `cause` が `design_conflict` の設計待ちを指す。停止中から戻った設計待ちも含む (`features/design-review.md`「既定ブランチとの衝突を解く」)
 
 ### `issue_events` の種類
 
@@ -158,12 +160,12 @@
 | 種類 | 足すとき | payload | 正本 |
 | --- | --- | --- | --- |
 | `state_changed` | 状態を移した | `{ "from": "<値>", "to": "<値>", "stopReason": "<値>" \| null, "detail": "<1 行>" \| null, "cause": "<きっかけ>" }` | 本書 |
-| `ai_started` | 段階の AI に最初の指示か続きの指示を送った | `{ "kind": "triage" \| "design" \| "impl", "conversationId": "...", "reason": "start" \| "reopen" \| "worktree_retry" \| "resume_dependency" \| "restart" \| "design_pr_merge" }` | 本書 |
+| `ai_started` | 段階の AI に最初の指示か続きの指示を送った | `{ "kind": "triage" \| "design" \| "impl", "conversationId": "...", "reason": "start" \| "reopen" \| "worktree_retry" \| "resume_dependency" \| "restart" \| "design_pr_merge" \| "design_conflict" }` | 本書 |
 | `triage_reported` | 精査の結果を受けた | `{ "result": "design" \| "parent", "kind": "<種別>", "urgent": <真偽>, "score": <数> \| null, "priority": "<値>" \| null, "summary": "..." }` | 本書 |
 | `needs_human_reported` | 人の判断が要る報告を受けた | `{ "questions": [ { "text": "...", "options": ["..."] } ], "summary": "..." }` | 本書 |
 | `report_nudged` | 報告の無い番の終わりに催促した | `{ "conversationId": "..." }` | 本書 |
 | `created` / `edited` / `comment` | issue を作った、項目を直した、コメントを書いた | `features/issue.md` の表 | `features/issue.md` |
-| `design_submitted` / `design_approved` / `design_reflected` / `design_reflect_failed` / `design_pr_created` / `design_rejected` | 設計の完了、承認、反映、差し戻し | `features/design-review.md` の表 | `features/design-review.md` |
+| `design_submitted` / `design_approved` / `design_reflected` / `design_reflect_failed` / `design_pr_created` / `design_conflict_found` / `design_rejected` | 設計の完了、承認、反映、既定ブランチとの衝突、差し戻し | `features/design-review.md` の表 | `features/design-review.md` |
 | `stage_changed` / `ready_for_merge` / `ci_failed` / `implementation_done` / `worktree_kept` / `worktree_removed` | 実装の段階と結果 | `features/implementation-flow.md` の表 | `features/implementation-flow.md` |
 | `merge_allowed` / `implementation_revision_requested` / `reopened_for_fix` | merge の許可、停止中の修正指示の受理、完了した issue の直し | `features/pr-review.md` | `features/pr-review.md` |
 
@@ -180,11 +182,11 @@
 - 画面のサーバーから `/flow/notify` を受けたとき (項目の変更、設定の変更、一時停止の解除、PR の merge を見たとき。`features/runtime.md`)
 - ランナーの起動のあと (全プロジェクトを 1 回ずつ評価する)
 
-評価は、設計待ちの issue について、最初に記録の並びから「設計書の PR の merge 待ち」かを決める (定義は「状態の移り変わりの表」の後の注)。merge 待ちの issue には、設計の最初の指示を送らない。下の条件の 2〜7 を満たせば、最初の指示の代わりに merge を頼む指示を送る。
+評価は、設計待ちの issue について、最初に記録の並びから「設計書の PR の merge 待ち」か「衝突の解消待ち」かを決める (定義は「状態の移り変わりの表」の後の注)。どちらかに当たる issue には、設計の最初の指示を送らない。下の条件の 2〜7 を満たせば、最初の指示の代わりに、merge 待ちには merge を頼む指示を、衝突の解消待ちには衝突を解くよう頼む指示を送る。
 
 評価で精査と設計の AI を始める条件は、次のすべてを満たすことである。
 
-1. issue が精査待ちか、merge 待ちでない設計待ちである
+1. issue が精査待ちか、merge 待ちでも衝突の解消待ちでもない設計待ちである
 2. 起点の `state_changed` より後に、同じ段階の `ai_started` が無く、その段階の会話に指示 (`user_message`。`origin` を問わない) も届いていない
 3. プロジェクトが解除されていない (`projects.removed_at` が空)
 4. 全体とプロジェクトの自動フローが一時停止していない (本書「一時停止と自動で処理する段階」)
@@ -197,6 +199,8 @@
 - 設計待ちの issue は、子があっても設計する (本書「設計済みの issue と親の issue」)
 - 差し戻しで設計待ちに移ったときは、`features/design-review.md` が会話へ指示を送る。評価は 2 の条件でその指示を見つけ、二重には始めない
 - merge を頼む指示の文は `features/design-review.md`「承認と反映」にある。`ai_started` の `reason` は `design_pr_merge` とする。承認のときに一時停止していて送らなかった指示は、一時停止を解いたあとの評価が送る
+- 衝突を解くよう頼む指示の文は `features/design-review.md`「既定ブランチとの衝突を解く」にある。`ai_started` の `reason` は `design_conflict` とする。衝突を見つけたときに一時停止していて送らなかった指示は、一時停止を解いたあとの評価が送る
+- 衝突の解消待ちでは、条件 2 を「起点より後に、`reason` が `design_conflict` の `ai_started` が無い」に読み替える。開発者の発言が先に届いていても、衝突を解く指示は別に送る。AI は、衝突を知らないまま番を終えることがあるためである
 - 停止中から戻ったときは起点が変わらないので、止まる前に送った指示が起点の後にあれば、評価は始めない
 - 精査と設計には、同時に動かす数の上限を設けない (BR-042)
 
@@ -220,7 +224,7 @@
 - 会話は `failed` になり、末尾に「再開する」が出る。記録の合図 `stopped` が届いても、issue はすでに停止中なので状態を変えない
 - 開発者が再開を選ぶか指示を送ると、`flow` が worktree を作り直す。最初の指示と開発者の指示を 1 通で届ける (本書「停止中から戻る」の `retryStageWorktree`)
 
-`flow` が自分から会話へ送る指示 (最初の指示、報告の催促、続きの指示、設計書の PR の merge を頼む指示) は、どれも `origin` を `flow` として送る。最初の指示を開発者の指示と合わせて届けるとき (本書「停止中から戻る」) を除く。
+`flow` が自分から会話へ送る指示は、どれも `origin` を `flow` として送る。最初の指示、報告の催促、続きの指示、設計書の PR の merge を頼む指示、既定ブランチとの衝突を解くよう頼む指示が当たる。最初の指示を開発者の指示と合わせて届けるとき (本書「停止中から戻る」) を除く。
 
 ### 精査の AI
 
@@ -401,6 +405,7 @@ AI は、決められない点を `report_needs_human` で報告する (UC-008 C
 - `dependency_withdrawn` は、取り下げの依存先が無くなった時点で停止前の状態へ戻す。`cause` は `dependency_cleared` とする
 - worktree の排他のために停止前の状態へ戻せなければ、評価で再試行する
 - `dependency_withdrawn` から精査待ち・設計待ち・実装中に戻ったときは、止めた段階の会話の続きに指示を送り、`ai_started` (`reason` は `resume_dependency`) を足す。文は「依存先の取り下げが解消しました。止まったところから続けてください」とする。その段階の会話がまだ無ければ、評価で最初から始める
+- 衝突の解消待ちに戻ったときに、衝突を解くよう頼む指示がまだ届いていなければ、上の続きの指示の代わりに、その指示を送る
 - 戻る先の段階で取り下げの依存先があれば、評価がもう一度停止中に移す
 
 ### 依存先の取り下げ
@@ -418,14 +423,14 @@ issue を取り下げると、その issue に依存する issue のうち、下
 
 一時停止のあいだは、`flow` が自分から会話へ送る指示を送らない (BR-064)。
 
-- 送らないもの: 段階の最初の指示、報告の催促、依存先の取り下げが解消したときの続きの指示、ランナーの再起動のあとの続きの指示、承認のあとに設計書の PR の merge を頼む指示、利用枠が戻ったときの自動の再開
+- 送らないもの: 段階の最初の指示、報告の催促、依存先の取り下げが解消したときの続きの指示、ランナーの再起動のあとの続きの指示、承認のあとに設計書の PR の merge を頼む指示、既定ブランチとの衝突を解くよう頼む指示、利用枠が戻ったときの自動の再開
 - 送るもの: 開発者の操作から起きる指示 (回答、発言、再開、差し戻し、merge の許可)。開発者が始めた作業の続きだからである (P2)
 - 動いている AI は止めない。番の途中でも最後まで動かす
 - 状態の移り変わりそのものは止めない。報告を受ければ状態を移す
 - 一時停止を解くと、画面のサーバーが `/flow/notify` を送る。評価が、待っていた issue の AI を始め、送らなかった続きの指示を送る (UC-014 A。本書「段階の AI を始める」)
 - 一時停止のあいだに利用枠切れで止まった段階の会話も、解いたあとの評価が再開する。issue が停止中 (`usage_limit`) のままでも対象にする
 
-「自動で処理する段階」(`features/project-settings.md`) から外した段階の会話には、一時停止のあいだに送らないものを同じに送らない。設計書の PR の merge を頼む指示は、設計の段階として扱う。issue はその状態のまま待ち、段階を戻すと評価が始めるか、続きの指示を送る。
+「自動で処理する段階」(`features/project-settings.md`) から外した段階の会話には、一時停止のあいだに送らないものを同じに送らない。設計書の PR の merge を頼む指示と、既定ブランチとの衝突を解くよう頼む指示は、設計の段階として扱う。issue はその状態のまま待ち、段階を戻すと評価が始めるか、続きの指示を送る。
 
 ### 壁打ちから `/dev-spec` で始めるとき
 
@@ -453,7 +458,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 2. `previous_run_state` が `waiting_answer` の段階の会話には、続きの指示を送らない。issue が停止中でなければ停止中 (`question`) に移す。`cause` は `restart_question`、`detail` は 1 件目の質問の 1 行目とする。開発者の回答は指示の文として届く (`features/runtime.md` の `answer_text`)
 3. 開発者が止めた会話 (`stopped` (`user`)) と、失敗で止まった会話 (`failed`) には何も送らない
 4. 利用枠切れで止まっていた会話は、会話のモジュールが待ちのタイマーを張り直す
-5. 最後の `design_approved` の後に結果の記録が無い issue は、反映をやり直す (`features/design-review.md`「承認と反映」)。結果の記録は `design_reflected`・`design_reflect_failed`・`design_pr_created` の 3 つである
+5. 最後の `design_approved` の後に結果の記録が無い issue は、反映をやり直す (`features/design-review.md`「承認と反映」)。結果の記録は `design_reflected`・`design_reflect_failed`・`design_pr_created`・`design_conflict_found` の 4 つである
 6. 評価を全プロジェクトで 1 回ずつ行う。始めるはずだった AI はここで始まる
 7. 実装の会話の扱いのうち、実装に固有のこと (CI の待ちの続き) は `features/implementation-flow.md`「ランナーの再起動のあと」に従う
 
@@ -477,22 +482,22 @@ issue を取り下げると、その issue に依存する issue のうち、下
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 状態と停止中の理由の値、移り変わりの表、`cause` の値 | 共有 | `src/shared/issue/state.ts` |
-| 移り変わりの判定 (元の状態ときっかけから、移った先を返す) | ドメイン | `src/runner/modules/flow/domain/transition.ts` |
-| 評価の条件 (始めるか、親か、依存先の取り下げか) | ドメイン | `src/runner/modules/flow/domain/evaluate.ts` |
-| 優先度の決め方 (スコアと親から) | ドメイン | `src/runner/modules/flow/domain/priority.ts` |
-| 最初の指示の文と読み替えの表、催促と続きの指示の文 | ドメイン | `src/runner/modules/flow/domain/instructions.ts` |
-| 状態を移す → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/move-state.ts` |
-| 評価と段階の AI の開始 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` |
-| 精査の結果と人の判断の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` |
-| 会話の合図を受ける (番の終わり、状態の変化、止まった、指示と再開の記録) → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` |
-| 依存先の取り下げと解消 → issues, issue_events, issue_dependencies | ユースケース | `src/runner/modules/flow/usecase/dependency-withdrawn.ts` |
-| worktree を作り直して最初の指示を届ける (`retryStageWorktree`) → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/retry-stage-worktree.ts` |
-| ランナーの再起動のあとの続き → conversations, issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/recover-after-restart.ts` |
-| issue と `issue_events` の読み書き | インフラ (Repository) | `src/runner/modules/flow/adapter/issue-repository.ts` |
-| `/flow/notify` の受け口 | API ハンドラ (ソケット) | `src/runner/modules/flow/adapter/notify-handler.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 状態と停止中の理由の値、移り変わりの表、`cause` の値 | 共有 | `src/shared/issue/state.ts` | 足す |
+| 移り変わりの判定 (元の状態ときっかけから、移った先を返す) | ドメイン | `src/runner/modules/flow/domain/transition.ts` | 足す |
+| 評価の条件 (始めるか、親か、依存先の取り下げか) | ドメイン | `src/runner/modules/flow/domain/evaluate.ts` | 足す |
+| 優先度の決め方 (スコアと親から) | ドメイン | `src/runner/modules/flow/domain/priority.ts` | 足す |
+| 最初の指示の文と読み替えの表、催促と続きの指示の文 | ドメイン | `src/runner/modules/flow/domain/instructions.ts` | 足す |
+| 状態を移す → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/move-state.ts` | 足す |
+| 評価と段階の AI の開始 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
+| 精査の結果と人の判断の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` | 足す |
+| 会話の合図を受ける (番の終わり、状態の変化、止まった、指示と再開の記録) → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
+| 依存先の取り下げと解消 → issues, issue_events, issue_dependencies | ユースケース | `src/runner/modules/flow/usecase/dependency-withdrawn.ts` | 足す |
+| worktree を作り直して最初の指示を届ける (`retryStageWorktree`) → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/retry-stage-worktree.ts` | 足す |
+| ランナーの再起動のあとの続き → conversations, issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/recover-after-restart.ts` | 足す |
+| issue と `issue_events` の読み書き | インフラ (Repository) | `src/runner/modules/flow/adapter/issue-repository.ts` | 足す |
+| `/flow/notify` の受け口 | API ハンドラ (ソケット) | `src/runner/modules/flow/adapter/notify-handler.ts` | 足す |
 
 - 報告のツールの定義と入力の検査は `features/issue.md` の配置にあり、受けた後の処理を上の `on-report.ts` に渡す
 - テーブルの定義は DESIGN.md「データスキーマ」参照

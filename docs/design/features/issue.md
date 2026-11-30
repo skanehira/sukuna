@@ -362,7 +362,7 @@ issue を読み書きするツール:
 | 名前 | 引数 | 受け付ける状態 | 戻り | 正本 |
 | --- | --- | --- | --- | --- |
 | `report_triage` | `number`、`result` (`design` / `parent`)、`kind`、`urgent?` (緊急枠。真偽、既定は偽)、`score?` (0〜1000)、`summary` (1〜2,000 字) | 精査待ち | 移った先の状態を伝える文 | `features/issue-flow.md`「精査の結果」 |
-| `report_design` | `number`、`policy` (修正方針。1〜20,000 字)、`checks` (人に確かめたい点。0〜50 件、1 件 2,000 字まで) | 設計待ち (設計書の PR の merge 待ちを除く) | 「設計レビューにしました。番を終えてください」 | `features/design-review.md`「設計の完了の記録」 |
+| `report_design` | `number`、`policy` (修正方針。1〜20,000 字)、`checks` (人に確かめたい点。0〜50 件、1 件 2,000 字まで) | 設計待ち (設計書の PR の merge 待ちを除く) | 「設計レビューにしました。番を終えてください」。衝突の解消待ちでは、報告の検査と承認の引き継ぎの結果の文 (`features/design-review.md`「既定ブランチとの衝突を解く」) | `features/design-review.md`「設計の完了の記録」 |
 | `report_needs_human` | `number`、`questions` (1〜20 件。`text` は 2,000 字まで、`options?` は 10 件まで)、`summary` (0〜2,000 字) | 精査待ち、設計待ち、実装中 | 「停止中にしました。番を終えてください。回答はこの会話に届きます」 | `features/issue-flow.md`「人の判断が要るとき」 |
 | `report_stage` | `number`、`stage` (`review` / `pr` / `merge`) | 実装中 | 「記録しました」 | `features/implementation-flow.md`「実装の段階の記録」 |
 | `report_ready_for_merge` | `number`、`pr_url?`、`head_sha` (40 桁の 16 進)、`rebased?` (既定は偽)、`summary` (0〜2,000 字) | 実装中 | 次にすることの文 | `features/implementation-flow.md`「PR の用意ができたとき」 |
