@@ -206,7 +206,8 @@ const listLines = (seen, hidden = []) => SECTIONS.flatMap(([name, desc]) => {
 const listMarks = (lines) => Object.fromEntries(lines.map((l, n) => [n, l.unread ? "●" : ""]).filter((x) => x[1]));
 
 const kv = (a, b, x) => ({ k: "kv", cols: [a, b], ...(x || {}) });
-const designOf = () => [
+/* 設計の表示。v.design で、衝突の解消待ち (resolving) と、衝突を解いた版で承認を引き継げなかった設計レビュー (not-carried) を描く */
+const DESIGN_BODY = [
   { k: "head", t: "修正方針" },
   { k: "text", t: "予約の作成時に在庫を引き当てる。期限は 30 分。" },
   { k: "head", t: "AI が確かめたい点" },
@@ -215,10 +216,19 @@ const designOf = () => [
   { k: "del", t: "  12 - 在庫は出荷時に減らす。" },
   { k: "add", t: "  12 + 在庫は予約の作成時に引き当て、出荷時に減らす。" },
   { k: "add", t: "  13 + 引き当ては 30 分で期限切れになる。" },
+];
+const DESIGN_OPS = [
   { k: "head", t: "操作" },
   { k: "action", t: "承認して実装へ進める", act: "approve" },
   { k: "action", t: "指摘を書いて差し戻す", act: "reject" },
 ];
+const designOf = (v = {}) => v.design === "resolving" ? [
+  { k: "wait", t: "承認済み。既定ブランチの変更とぶつかったため (docs/design/features/stock.md)、AI が既定ブランチを取り込んで衝突を解いています", change: "196:衝突を解いている" },
+  ...DESIGN_BODY,
+] : v.design === "not-carried" ? [
+  { k: "wait", t: "AI が既定ブランチとの衝突を解きました。衝突した箇所のほかにも変わった設計書があるため (docs/design/features/stock.md)、読み直して承認してください", change: "196:承認し直す案内" },
+  ...DESIGN_BODY, ...DESIGN_OPS,
+] : [...DESIGN_BODY, ...DESIGN_OPS];
 const prOf = (v) => v.issue === 8 ? [
   { k: "head", t: "PR #128 予約カレンダーに祝日を表示する" },
   kv("状況", "merge 前の確認"), kv("CI", "test 成功 / lint 成功 / e2e 実行中"),
@@ -1774,6 +1784,8 @@ const SKETCH_VIEWS = {
   "pc-issue-working--task": pc(issueV("shop-api", 43, 0), "task"),
   "pc-issue-design": pc(issueV("shop-api", 42, 1)),
   "pc-issue-design--confirm": pc(issueV("shop-api", 42, 1), null, { once: { "pc.confirm": { a: "approve", t: CONFIRM.approve } } }),
+  "pc-issue-design--resolving": pc({ ...issueV("shop-api", 42, 1), design: "resolving" }),
+  "pc-issue-design--not-carried": pc({ ...issueV("shop-api", 42, 1), design: "not-carried" }),
   "pc-issue-diff": pc(issueV("booking-web", 8, 2)),
   "pc-issue-stopped": pc(issueV("shop-api", 44, 0)),
   "pc-project": pc({ s: "project", project: "shop-api", tab: 0 }),

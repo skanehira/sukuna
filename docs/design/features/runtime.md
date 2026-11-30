@@ -338,7 +338,7 @@ type Stopped = {
 | `interrupt` | 割り込みで、届く前の指示と新しい指示をまとめて届けた |
 | `stock` | ストックの指示を送った (`features/stock-thread.md`) |
 | `resume` | 再開の操作で、アプリが決まった文を送った |
-| `flow` | 開発者が文を書かずに、自動フローが文を作って送った。段階の最初の指示、報告の催促、依存先の取り下げが解けたときの続きの指示、再起動のあとの続きの指示、設計書の PR の merge を頼む指示 (`features/issue-flow.md`)、merge の許可の指示 (`features/pr-review.md`)、worktree を作り直したときの最初の指示 (`features/issue-flow.md`「停止中から戻る」)。会話には「自動フローが指示を送りました」の区切りの行で出す |
+| `flow` | 開発者が文を書かずに、自動フローが文を作って送った。段階の最初の指示、報告の催促、依存先の取り下げが解けたときの続きの指示、再起動のあとの続きの指示、設計書の PR の merge を頼む指示と既定ブランチとの衝突を解くよう頼む指示 (`features/issue-flow.md`)、merge の許可の指示 (`features/pr-review.md`)、worktree を作り直したときの最初の指示 (`features/issue-flow.md`「停止中から戻る」)。会話には「自動フローが指示を送りました」の区切りの行で出す |
 | `answer_text` | 停止か再起動で待ちが消えた質問への回答を、指示として送った |
 | `finish_proposal` | スレッドを終えるときに、確定事項の案を求める決まった文を送った (`features/stock-thread.md`) |
 

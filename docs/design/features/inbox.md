@@ -108,6 +108,7 @@ issue の行のセクション:
 - この行も、会話の行と同じく番の終わりの待ちが済んでから判定する。待ちのあいだは作業中 (`summarizing`) に置く
 - 担当の会話が `stopped` (`restarted`) の issue は、ランナーの再起動のあと `flow` が自動で続きを送る。開発者の対応は要らないので、作業中に置く
 - 設計書を PR で入れる設定で承認した issue は、設計待ちに移り、設計の AI が PR を merge するあいだ作業中に出る (`features/design-review.md`)
+- 直接入れる設定で承認した issue が既定ブランチの変更とぶつかると、設計待ちに移り、設計の AI が衝突を解くあいだ作業中に出る (`features/design-review.md`「既定ブランチとの衝突を解く」)
 - 理由が `flow_waiting` の行は、AI の開始を待つ issue である。状況の文は、自動フローが一時停止しているか、その段階が自動で処理する段階から外れているかで分ける (下の「状況の文」)
 - 一時停止しているとは、全体 (`settings` の `flow_paused`) かプロジェクト (`projects.flow_paused`) のどちらかが一時停止のことを指す。段階が外れているとは、状態の段階 (精査待ちは `triage`、設計待ちは `design`、実装中は `impl`) が `projects.auto_stages` に無いことを指す (`features/project-settings.md`)
 
