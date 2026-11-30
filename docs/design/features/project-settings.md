@@ -176,7 +176,7 @@
 設計の承認と解除が重なったときは、先に予約を取った操作を進める。対象の期間は `features/design-review.md`「承認と反映」に従う。
 
 1. 確認「このプロジェクトの登録を解除しますか? (y / n)」を出す。止める会話があれば「AI を止める会話 <件数> 件があります」を添える。件数は 2 の対象の会話の数で、`GET /api/projects/:id` の `stopTargetCount` から読む。リポジトリのファイルは消さないことも添える
-2. y で答えると、ランナーがそのプロジェクトの会話を止める (下の「ランナーへの操作」)。対象は、作業中、質問か許可の確認を待っている、利用枠の戻りを待っている、ランナーの再起動で止まった (`stopped` (`restarted`)) 会話である。止め方は会話の停止と同じで、作業は保存する。止めた理由は `user` とし、利用枠の戻りを待つタイマーも外す
+2. y で答えると、ランナーがそのプロジェクトの会話を止める (下の「ランナーへの操作」)。対象は、作業中、質問か許可の確認を待っている、利用枠の戻りを待っている、ランナーの再起動で止まった (`stopped` (`restarted`)) 会話である。バックグラウンドのタスクが残る `idle` の会話も止める (`features/runtime.md`「バックグラウンドのタスクの数」)。止め方は会話の停止と同じで、作業は保存する。止めた理由は `user` とし、利用枠の戻りを待つタイマーも外す
 3. `projects.removed_at` に時刻を入れる。ツリー、一覧、プロジェクトの画面から外し、そのプロジェクトの会話と issue の通知を取り下げる。取り下げは `features/inbox.md`「ほかの端末の通知を消す」の口を呼ぶ
 4. issue の状態、会話、worktree、ストックは変えない。開いているターミナルも終わらせない
 5. 同じパスをもう一度登録しても、止めた会話は自動では続かない。自動フローの会話も、開発者が issue の会話に指示を送ると続く (`features/issue-flow.md`「ランナーの再起動のあと」)。まだ AI を始めていない issue は、登録し直したあとの評価で始まる
@@ -276,7 +276,7 @@
 }
 ```
 
-- `stopTargetCount` は、解除で止める会話の数である。対象は「解除」の 2 と同じで、`run_state` が `working` / `waiting_answer` / `waiting_permission` / `usage_limited` の会話と、`stopped` (`restarted`) の会話である
+- `stopTargetCount` は、解除で止める会話の数である。対象は「解除」の 2 と同じで、`run_state` が `working` / `waiting_answer` / `waiting_permission` / `usage_limited` の会話と、`stopped` (`restarted`) の会話と、`idle` で `background_tasks` が 1 以上の会話である
 - 解除したプロジェクトは 404 `not_found`
 
 ### PATCH `/api/projects/:id`
@@ -385,6 +385,7 @@
 | `PUT /api/settings/flow-paused` のハンドラ (`features/operations.md` の設定の API ハンドラに足す) | API ハンドラ | `src/server/modules/settings/adapter/routes.ts` | 足す |
 | 設定の変化を受けて issue を拾い直す。一時停止と段階の検査 | ユースケース | `src/runner/modules/flow/usecase/flow-gate.ts` | 足す |
 | 解除の前に会話を止める (`/flow/projects/:id/stop`) → conversations, conversation_events | ユースケース | `src/runner/modules/flow/usecase/stop-project.ts` | 足す |
+| 解除で止める会話の条件 (`stopTargetCount` と `/flow/projects/:id/stop` が使う) → conversations | 共有 | `src/shared/project/stop-targets.ts` | 足す |
 | 利用枠の状態を保存する → settings (`features/runtime.md` のランナーの会話の実行が作る。本機能は保存した値を読む) | ユースケース | `src/runner/modules/conversation/usecase/record-rate-limit.ts` | 足す |
 | 入出力の Zod のスキーマ (登録のパスの候補を含む) | 共有 | `src/shared/api/project.ts`、`src/shared/api/usage.ts` | 足す |
 | 登録のパスの候補を問い合わせる | UI | `src/front/lib/project-settings-api.ts` | 足す |

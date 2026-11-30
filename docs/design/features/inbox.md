@@ -104,6 +104,7 @@ issue の行のセクション:
 - `issues.state` の値の綴りと、停止中の理由 (`issues.stop_reason`) の値は `features/issue-flow.md` が正本である
 - 段階の AI が選択式の質問で待つか、失敗か利用枠切れで止まると、`flow` が issue を停止中へ移す (`features/issue-flow.md`)。表の 4 行目は、移すまでのあいだの行である。許可の確認では停止中にしないので、3 行目で判断待ちに出す
 - 開発者の発言で始まった番とは、`origin` が `developer`・`stock`・`queued`・`interrupt`・`answer_text` の `user_message` で始まった番である
+- バックグラウンドのタスクの終わりで SDK が始めた番は、指示から始まらないので、直前の `user_message` の `origin` で決める。例: 開発者の発言のあとに AI がサブエージェントを裏で待ち、その終わりで始まった番は、開発者の発言で始まった番として扱う
 - この番が報告なしで終わると、`flow` は催促も停止もしない (`features/issue-flow.md`「番の終わりで報告が無いとき」)。開発者の次の指示を待つので、指示待ちに置く
 - この行も、会話の行と同じく番の終わりの待ちが済んでから判定する。待ちのあいだは作業中 (`summarizing`) に置く
 - 担当の会話が `stopped` (`restarted`) の issue は、ランナーの再起動のあと `flow` が自動で続きを送る。開発者の対応は要らないので、作業中に置く
