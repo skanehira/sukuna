@@ -1,4 +1,9 @@
-import type { DesignResponse } from "../../../shared/api/design";
+import {
+  designCarryRefusal,
+  designPathList,
+  type DesignResponse,
+} from "../../../shared/api/design";
+import type { IssueStopReason } from "../../../shared/issue/state";
 import type { LineInfo } from "../../buffer/line";
 
 export const designViewName = "issue-design";
@@ -12,9 +17,26 @@ export function approvalConfirmation(count: number): string {
     : `${beforeApproval} 送っていない指示が ${count} 件あります。承認しても送られずに残ります`;
 }
 
-function notice({ status, reflection }: DesignResponse): string | undefined {
+const stoppedWhileResolving: Partial<Record<IssueStopReason, string>> = {
+  question:
+    "承認済み。既定ブランチとの衝突について、AI が判断を求めています。設計の会話で答えると続きます",
+  usage_limit: "承認済み。利用枠が戻ると、AI が衝突の解消を続けます",
+  dependency_withdrawn: "承認済み。依存先が取り下げられたため、衝突の解消を止めています",
+};
+const stoppedResolvingFailed =
+  "承認済み。既定ブランチとの衝突を解く途中で、AI が止まりました。設計の会話で再開するか指示を送ると続きます";
+
+function notice(
+  { state, status, reflection, conflict }: DesignResponse,
+  stopReason: IssueStopReason | null,
+): string | undefined {
   const { failure, prUrl, reflectedCommit } = reflection;
   if (status === "none") return noDesign;
+  if (status === "resolving_conflict") {
+    if (state === "stopped")
+      return (stopReason && stoppedWhileResolving[stopReason]) ?? stoppedResolvingFailed;
+    return `承認済み。既定ブランチの変更とぶつかったため (${designPathList(conflict?.paths ?? [])})、AI が既定ブランチを取り込んで衝突を解いています`;
+  }
   if (status === "reflecting") return "設計書を既定ブランチへ反映しています";
   if (status === "merging_pr")
     return `承認済み。設計書の PR ${prUrl} の CI を待って、AI が merge します`;
@@ -22,9 +44,13 @@ function notice({ status, reflection }: DesignResponse): string | undefined {
     return `設計書の PR ${prUrl} を merge できませんでした${failure ? `: ${failure}` : ""}。設計の会話で指示を送ると、AI が merge を続けます`;
   if (status === "approved") {
     if (!reflectedCommit) return "承認済み (設計書の変更はありません)";
+    if (reflection.carried)
+      return `承認済み (AI が既定ブランチとの衝突を解いて反映したコミット ${reflectedCommit.slice(0, 7)})`;
     return `承認済み (${prUrl ? `PR ${prUrl} で` : ""}反映したコミット ${reflectedCommit.slice(0, 7)})`;
   }
   if (failure) return `反映できませんでした: ${failure}`;
+  if (status === "reviewing" && conflict?.carried === false && conflict.reason)
+    return `AI が既定ブランチとの衝突を解きました。${designCarryRefusal(conflict.reason, conflict.changedPaths)}、読み直して承認してください`;
   if (status === "designing") return "設計を直しています";
 }
 
@@ -81,8 +107,9 @@ export function designLines(
   design: DesignResponse,
   expanded: ReadonlySet<string> = new Set(),
   toggle?: (path: string) => void,
+  stopReason: IssueStopReason | null = null,
 ): LineInfo[] {
-  const front = notice(design);
+  const front = notice(design, stopReason);
   if (design.status === "none") return [{ kind: "note", text: noDesign }];
   return [
     ...(front ? [{ kind: "note" as const, text: front }] : []),

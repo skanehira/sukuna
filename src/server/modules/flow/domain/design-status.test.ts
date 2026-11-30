@@ -12,6 +12,22 @@ const created = {
 const reflected = { type: "design_reflected", payload: { mode: "pr" }, createdAt: 5 };
 const failed = { type: "design_reflect_failed", payload: { message: "失敗" }, createdAt: 5 };
 const rejected = { type: "design_rejected", payload: { via: "reject" }, createdAt: 5 };
+const conflicting = {
+  type: "state_changed",
+  payload: {
+    from: "design_review",
+    to: "design",
+    stopReason: null,
+    detail: null,
+    cause: "design_conflict",
+  },
+  createdAt: 5,
+};
+const conflictFound = {
+  type: "design_conflict_found",
+  payload: { paths: ["design.md"], targetCommit: "b".repeat(40), round: 1 },
+  createdAt: 5,
+};
 const stopped = (cause: string) => ({
   type: "state_changed",
   payload: { from: "design", to: "stopped", cause },
@@ -41,6 +57,16 @@ describe("設計の状況", () => {
       state: "design_review",
       history: [submitted, approved, failed, approved],
       status: "reflecting",
+    },
+    {
+      state: "design",
+      history: [submitted, approved, conflicting, conflictFound],
+      status: "resolving_conflict",
+    },
+    {
+      state: "stopped",
+      history: [submitted, approved, conflicting, conflictFound, stopped("needs_human")],
+      status: "resolving_conflict",
     },
   ])("記録順と状態 $state から $status を返す", ({ state, history, status }) => {
     const events = history.map((event, i) => ({ ...event, seq: i + 1 }));

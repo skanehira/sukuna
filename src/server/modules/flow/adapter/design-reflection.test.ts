@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { designFixture, git } from "../design-test-support";
+import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import { designResponseSchema } from "../../../../shared/api/design";
 import { conversations } from "../../../../shared/db/schema";
 
@@ -213,7 +214,8 @@ describe("直接反映で確かめた版の内容を保つ", () => {
     expect(readFileSync(join(f.repository, "design.md"), "utf8")).toBe("first\nnew\nlast\n");
   });
 
-  it("片方の変更を落とすGitのmerge driverが設定されていれば反映失敗にする", async () => {
+  it("片方の変更を落とすGitのmerge driverが設定されていても、標準の合成で衝突を見つけて既定ブランチを変えない", async () => {
+    f.runner.runtime.options.agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
     commit(
       f.repository,
       ".gitattributes",
@@ -235,8 +237,12 @@ describe("直接反映で確かめた版の内容を保つ", () => {
     ).toBe(202);
     await f.runner.design.drain();
 
-    expect(f.state()).toBe("design_review");
-    expect(f.events().at(-1)?.type).toBe("design_reflect_failed");
+    expect(f.state()).toBe("design");
+    expect(f.events().find(({ type }) => type === "design_conflict_found")?.payload).toEqual({
+      paths: ["design.md"],
+      targetCommit: main,
+      round: 1,
+    });
     expect(git(f.repository, "rev-parse", "main")).toBe(main);
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(tree.head);
   });
@@ -291,6 +297,7 @@ describe("直接反映で確かめた版の内容を保つ", () => {
   ])(
     "$kind の合成（GitHub $github、競合 $conflict）で表示した設計を守る",
     async ({ kind, github, conflict }) => {
+      f.runner.runtime.options.agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
       if (kind === "ファイル属性")
         commit(f.repository, ".gitattributes", "design.md merge=union\n", "set union attribute");
       if (kind === "既定設定") git(f.repository, "config", "merge.default", "union");
@@ -322,22 +329,22 @@ describe("直接反映で確かめた版の内容を保つ", () => {
       const target = github ? f.remote : f.repository;
       expect(git(tree.path, "rev-parse", "HEAD")).toBe(head);
       if (conflict) {
-        expect(f.state()).toBe("design_review");
+        expect(f.state()).toBe("design");
         expect(git(target, "rev-parse", "main")).toBe(old);
-        expect(f.events().at(-1)).toMatchObject({
-          type: "design_reflect_failed",
-          payload: { message: expect.stringContaining("design.md") },
+        expect(f.events().find(({ type }) => type === "design_conflict_found")?.payload).toEqual({
+          paths: ["design.md"],
+          targetCommit: old,
+          round: 1,
         });
-        await expect
-          .poll(() => f.changes)
-          .toContainEqual(
-            expect.objectContaining({
-              kind: "notice",
-              level: "error",
-              issue_id: "issue",
-              conversation_id: "design",
+        expect(f.runner.runtime.store.events("design")).toContainEqual(
+          expect.objectContaining({
+            type: "user_message",
+            payload: expect.objectContaining({
+              origin: "flow",
+              text: expect.stringMatching(/^承認された設計を既定ブランチへ反映しようとしたところ/),
             }),
-          );
+          }),
+        );
       } else {
         expect(f.state()).toBe("ready");
         expect(git(target, "show", "main:design.md")).toBe(
@@ -365,7 +372,7 @@ describe("直接反映で確かめた版の内容を保つ", () => {
     const tree = (await f.worktree())._unsafeUnwrap();
     const head = commit(tree.path, "design.md", base.replace("old", "approved"), "approved");
     expect((await f.submit()).isOk()).toBe(true);
-    commit(f.repository, "design.md", base.replace("old", "upstream"), "update default branch");
+    writeFileSync(join(f.repository, "design.md"), base.replace("old", "local uncommitted"));
 
     expect(
       (await f.request("/api/issues/issue/design/approve", "POST", { headCommit: head })).status,

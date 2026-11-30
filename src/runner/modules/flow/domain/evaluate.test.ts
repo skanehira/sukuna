@@ -5,6 +5,7 @@ import { triagePriority } from "./priority";
 const ready: Evaluation = {
   stage: "triage",
   pendingPr: false,
+  pendingConflict: false,
   started: false,
   projectActive: true,
   paused: false,
@@ -17,12 +18,17 @@ it.each([
   [{}, "start"],
   [{ stage: null }, "wait"],
   [{ stage: "design", pendingPr: true }, "pr"],
+  [{ stage: "design", pendingConflict: true }, "conflict"],
   [{ started: true }, "wait"],
   [{ projectActive: false }, "wait"],
   [{ paused: true }, "wait"],
   [{ stageEnabled: false }, "wait"],
   [{ busy: true }, "wait"],
   [{ hasWithdrawnDependencies: true }, "dependency_withdrawn"],
+  [
+    { stage: "design", pendingConflict: true, hasWithdrawnDependencies: true },
+    "dependency_withdrawn",
+  ],
 ] satisfies [Partial<Evaluation>, string][])("評価の条件 %j", (change, expected) => {
   expect(evaluate({ ...ready, ...change })).toBe(expected);
 });

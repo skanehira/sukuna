@@ -217,10 +217,19 @@ export function createEvaluateProject(deps: {
     const activityAfter = (event: FlowEvent) =>
       events.some((row) => row.seq > event.seq && started(row, stage)) ||
       sentAfter(messages, event);
+    const conflictWait = stage === "design" && stateChange(origin)?.cause === "design_conflict";
+    const conflictStarted =
+      conflictWait &&
+      events.some((row) => row.seq > origin!.seq && started(row, "design", "design_conflict"));
     const action = evaluate({
       stage,
       pendingPr: Boolean(pr),
-      started: pr ? Boolean(prStarted) : !origin || activityAfter(origin),
+      pendingConflict: conflictWait,
+      started: pr
+        ? Boolean(prStarted)
+        : conflictWait
+          ? conflictStarted
+          : !origin || activityAfter(origin),
       projectActive: project.removedAt === null,
       paused: !allowed,
       stageEnabled: project.autoStages.includes(stage),
@@ -232,6 +241,10 @@ export function createEvaluateProject(deps: {
       (allowed && context.hasWithdrawnDependencies && cause === "dependency_cleared")
     ) {
       move({ issueId: id, trigger: "dependency_withdrawn" });
+      return;
+    }
+    if (action === "conflict") {
+      await design.sendConflictInstruction(id);
       return;
     }
     if (action === "pr") {

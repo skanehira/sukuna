@@ -21,13 +21,18 @@ import {
 import { constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { err, ok } from "neverthrow";
+import { err, ok, type Result } from "neverthrow";
 import { designStale, type DesignReflectionPlan } from "../../../../shared/api/design";
 import type { DesignProject } from "../../../../shared/design/records";
 import { createWorktreeGit } from "../../../../server/modules/workspace/adapter/git-cli";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import type { ImplementationGit } from "../../flow/domain/impl-ports";
-import type { DesignGit, DesignWorkspaceGit, DesignWorktree } from "../../flow/domain/design-ports";
+import type {
+  DesignGit,
+  DesignReflection,
+  DesignWorkspaceGit,
+  DesignWorktree,
+} from "../../flow/domain/design-ports";
 import { runCommand, type CommandOptions, type CommandResult } from "../../../../shared/command";
 export interface GitRunner {
   run(args: string[], opts: CommandOptions): Promise<CommandResult>;
@@ -164,17 +169,20 @@ export function createRunnerDesignGit(
     return ancestor(cwd, approved, tip);
   }
 
-  async function prepareTree(cwd: string, oldHead: string, base: string, approved: string) {
-    if (oldHead === base) return ok(approved);
+  async function prepareTree(
+    cwd: string,
+    oldHead: string,
+    base: string,
+    approved: string,
+    rewrite = false,
+  ) {
+    if (oldHead === base && !rewrite) return ok({ commit: approved });
     const result = await isolatedMergeTree(git, cwd, oldHead, base, approved, "repository");
     if (result.isErr()) return err(result.error);
     const merge = result.value;
-    const [tree, conflict] = merge.stdout.split("\0");
-    if (merge.exitCode === 1)
-      return err({
-        message: `既定ブランチの変更と設計書の変更がぶつかりました${conflict ? ` (${conflict.split(/\r?\n/)[0]})` : ""}。差し戻して、AI に既定ブランチを取り込ませてください`,
-      });
-    if (merge.exitCode !== 0 || !tree)
+    const composed = mergeTreeOutput(merge.stdout);
+    if (merge.exitCode === 1) return ok({ conflicts: composed.conflicts });
+    if (merge.exitCode !== 0 || !composed.tree)
       return err({ message: `設計書を既定ブランチへ取り込めませんでした: ${gitMessage(merge)}` });
     const currentTree = await checked(cwd, [
       "rev-parse",
@@ -183,12 +191,12 @@ export function createRunnerDesignGit(
       `${oldHead}^{tree}`,
     ]);
     if (currentTree.isErr()) return err(currentTree.error);
-    if (currentTree.value === tree)
+    if (currentTree.value === composed.tree)
       return err({
         message:
           "既定ブランチに同じ内容があります。承認した版の反映を確認できないため、状態を確認してください",
       });
-    return checked(cwd, [
+    const commit = await checked(cwd, [
       "-c",
       "user.name=Sukuna",
       "-c",
@@ -196,12 +204,13 @@ export function createRunnerDesignGit(
       "-c",
       "commit.gpgsign=false",
       "commit-tree",
-      tree,
+      composed.tree,
       "-p",
       oldHead,
       "-m",
       "Reflect approved design",
     ]);
+    return commit.map((value) => ({ commit: value }));
   }
 
   async function pushDesign(
@@ -209,8 +218,9 @@ export function createRunnerDesignGit(
     worktree: DesignWorktree,
     base: string,
     approved: string,
+    rewrite: boolean,
     recovery: Parameters<DesignGit["reflect"]>[3],
-  ) {
+  ): Promise<Result<DesignReflection, { message: string }>> {
     const remote = await pushRemote(worktree.path);
     if (remote.isErr()) return err(remote.error);
     const scratchRef = `refs/sukuna/design-reflect/${randomUUID()}`;
@@ -253,14 +263,21 @@ export function createRunnerDesignGit(
           latest.value === `${current.value}\t${target}` &&
           currentRemote.isOk() &&
           currentRemote.value === remote.value
-          ? ok(current.value)
+          ? ok({ kind: "reflected" as const, commit: current.value })
           : err(changedTarget);
       }
       if (!(await stillApproved(worktree, approved))) return err({ message: designStale.message });
-      const result = await prepareTree(worktree.path, current.value, base, approved);
-      if (result.isErr()) return err(result.error);
+      const prepared = await prepareTree(worktree.path, current.value, base, approved, rewrite);
+      if (prepared.isErr()) return err(prepared.error);
+      if ("conflicts" in prepared.value)
+        return ok({
+          kind: "conflict" as const,
+          paths: prepared.value.conflicts,
+          targetCommit: current.value,
+        });
+      const result = prepared.value.commit;
       if (!(await stillApproved(worktree, approved))) return err({ message: designStale.message });
-      if (!recovery.savePlan({ ...scope, commit: result.value }))
+      if (!recovery.savePlan({ ...scope, commit: result }))
         return err({ message: designStale.message });
       const destination = await pushRemote(worktree.path);
       if (destination.isErr() || destination.value !== remote.value) return err(changedTarget);
@@ -271,13 +288,13 @@ export function createRunnerDesignGit(
         `--force-with-lease=${target}:${current.value}`,
         "--",
         remote.value,
-        `${result.value}:${target}`,
+        `${result}:${target}`,
       ]);
       return pushed.isErr()
         ? err({
             message: `既定ブランチへ push できませんでした: ${pushed.error.message}。反映のしかたを PR にすると入れられます`,
           })
-        : ok(result.value);
+        : ok({ kind: "reflected" as const, commit: result });
     } finally {
       if (current.isOk())
         await checked(worktree.path, ["update-ref", "-d", scratchRef, current.value]);
@@ -331,7 +348,9 @@ export function createRunnerDesignGit(
     },
     async reflect(project, tree, approved, recovery) {
       const { baseCommit, headCommit } = approved;
-      if (project.usesGithub) return pushDesign(project, tree, baseCommit, headCommit, recovery);
+      const rewrite = approved.rewrite === true;
+      if (project.usesGithub)
+        return pushDesign(project, tree, baseCommit, headCommit, rewrite, recovery);
       const target = localRef(project);
       const current = await head(project.path, target);
       if (current.isErr()) return err(current.error);
@@ -340,11 +359,20 @@ export function createRunnerDesignGit(
       if (present.isErr()) return err(present.error);
       if (present.value) {
         const verified = await startRefUpdate(project.path, target, current.value);
-        return verified && (await verified.finish(true)) ? ok(current.value) : err(changedTarget);
+        return verified && (await verified.finish(true))
+          ? ok({ kind: "reflected" as const, commit: current.value })
+          : err(changedTarget);
       }
       if (!(await stillApproved(tree, headCommit))) return err({ message: designStale.message });
-      const prepared = await prepareTree(tree.path, current.value, baseCommit, headCommit);
+      const prepared = await prepareTree(tree.path, current.value, baseCommit, headCommit, rewrite);
       if (prepared.isErr()) return err(prepared.error);
+      if ("conflicts" in prepared.value)
+        return ok({
+          kind: "conflict" as const,
+          paths: prepared.value.conflicts,
+          targetCommit: current.value,
+        });
+      const commit = prepared.value.commit;
       const listed = await worktrees.list(project.path);
       if (listed.isErr()) return err(listed.error);
       const checkout = listed.value.find((entry) => entry.branch === project.defaultBranch);
@@ -354,17 +382,55 @@ export function createRunnerDesignGit(
             "既定ブランチを開いている作業場所がありません。既定ブランチを開き直して、もう一度承認してください",
         });
       if (!(await stillApproved(tree, headCommit))) return err({ message: designStale.message });
-      if (!recovery.savePlan({ ...scope, commit: prepared.value }))
-        return err({ message: designStale.message });
-      return updateLocalDesign(git, (cwd) => worktrees.list(cwd), {
+      if (!recovery.savePlan({ ...scope, commit })) return err({ message: designStale.message });
+      const updated = await updateLocalDesign(git, (cwd) => worktrees.list(cwd), {
         root: project.path,
         fromWorktree: tree.path,
         ref: target,
         branch: project.defaultBranch,
         expectedCheckout: checkout,
         oldHead: current.value,
-        commit: prepared.value,
+        commit,
       });
+      return updated.map((value) => ({ kind: "reflected" as const, commit: value }));
+    },
+    async contains(cwd, commit, tip) {
+      return ancestor(cwd, commit, tip);
+    },
+    async compose(cwd, base, ours, theirs) {
+      const result = await isolatedMergeTree(git, cwd, ours, base, theirs, "repository");
+      if (result.isErr()) return err(result.error);
+      const merge = result.value;
+      const composed = mergeTreeOutput(merge.stdout);
+      if ((merge.exitCode !== 0 && merge.exitCode !== 1) || !composed.tree)
+        return err({ message: gitMessage(merge) });
+      return ok(composed);
+    },
+    async changedPaths(cwd, tree, commit) {
+      const result = await run(cwd, [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        tree,
+        commit,
+        "--",
+      ]);
+      return result.exitCode === 0
+        ? ok(result.stdout.split("\0").filter(Boolean))
+        : err({ message: gitMessage(result) });
+    },
+    async readFile(cwd, revision, path) {
+      const entry = await run(cwd, ["ls-tree", "-z", "--full-tree", revision, "--", path]);
+      if (entry.exitCode !== 0) return err({ message: gitMessage(entry) });
+      const [meta, name] = entry.stdout.split("\0")[0]?.split("\t") ?? [];
+      const [, type, object] = meta?.split(" ") ?? [];
+      if (name !== path || type !== "blob" || !object) return ok(null);
+      const blob = await run(cwd, ["cat-file", "blob", object]);
+      return blob.exitCode === 0 ? ok(blob.stdout) : err({ message: gitMessage(blob) });
     },
     async pushBranch(tree, commit, remote) {
       const current = await head(tree.path, branchRef(tree.branch));
@@ -555,6 +621,37 @@ export function createImplementationGit(git: GitRunner, gh: GhRunner): Implement
       return owns(target, identity) ? ok(undefined) : err(changed);
     },
   };
+}
+
+function mergeTreeOutput(stdout: string) {
+  const parts = stdout.split("\0");
+  const tree = parts[0] ?? "";
+  let at = 1;
+  const conflicts: string[] = [];
+  while (at < parts.length && parts[at] !== "") conflicts.push(parts[at++]!);
+  at++;
+  const types = new Map<string, Set<string>>();
+  while (at < parts.length && parts[at] !== "") {
+    const count = Number(parts[at++]);
+    const paths = parts.slice(at, at + count);
+    at += count;
+    const type = parts[at++] ?? "";
+    at++;
+    for (const path of paths) types.set(path, (types.get(path) ?? new Set()).add(type));
+  }
+  const content = new Set(["Auto-merging", "CONFLICT (contents)"]);
+  const textConflicts = conflicts.filter((path) =>
+    [...(types.get(path) ?? [])].every((type) => content.has(type)),
+  );
+  const fileConflicts = [
+    ...new Set([
+      ...conflicts.filter((path) => !textConflicts.includes(path)),
+      ...[...types].flatMap(([path, kinds]) =>
+        [...kinds].some((type) => !content.has(type)) ? [path] : [],
+      ),
+    ]),
+  ];
+  return { tree, conflicts, textConflicts, fileConflicts };
 }
 
 function gitMessage(result: CommandResult) {

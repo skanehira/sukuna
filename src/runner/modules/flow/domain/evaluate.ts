@@ -5,6 +5,7 @@ export type FlowEvent = { seq: number; createdAt: number; type: string; payload:
 export type Evaluation = {
   stage: Stage | null;
   pendingPr: boolean;
+  pendingConflict: boolean;
   started: boolean;
   projectActive: boolean;
   paused: boolean;
@@ -24,6 +25,7 @@ export function evaluate(input: Evaluation) {
   )
     return "wait";
   if (input.hasWithdrawnDependencies) return "dependency_withdrawn";
+  if (input.pendingConflict) return "conflict";
   return input.pendingPr ? "pr" : "start";
 }
 

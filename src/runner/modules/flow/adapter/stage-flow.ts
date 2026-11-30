@@ -220,7 +220,7 @@ export function createStageFlow(
       retryWorktree(c, input, by, cancelled),
   );
   const unsubscribe = runtime.subscribe((signal) =>
-    onConversationSignal(runtime, repo, notices, schedule, signal),
+    onConversationSignal(runtime, repo, notices, schedule, design, signal),
   );
   return {
     schedule,

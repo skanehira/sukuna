@@ -1,4 +1,9 @@
-import { designEvents, type DesignEvent, type DesignStatus } from "../../../../shared/api/design";
+import {
+  designConflictWait,
+  designEvents,
+  type DesignEvent,
+  type DesignStatus,
+} from "../../../../shared/api/design";
 import type { IssueState } from "../../../../shared/issue/state";
 import { objectOf } from "../../../../shared/activity/stage";
 
@@ -19,6 +24,7 @@ export function designStatus(state: IssueState, events: DesignEvent[]): DesignSt
     if (priorState === "design_review") state = "design_review";
     if (priorState === "design") state = "design";
   }
+  if (state === "design" && designConflictWait(events)) return "resolving_conflict";
   if (history.pr && !history.failure) return "merging_pr";
   if (history.reflecting) return "reflecting";
   return state === "design_review" ? "reviewing" : "designing";

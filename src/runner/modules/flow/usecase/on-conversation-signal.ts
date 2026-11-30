@@ -1,6 +1,6 @@
 import type { ConversationRuntime, RuntimeSignal } from "../../conversation/usecase/runtime";
 import { flowStage, hasFlowHistory } from "../domain/evaluate";
-import type { StageRepository } from "../domain/stage-ports";
+import type { StageDesign, StageRepository } from "../domain/stage-ports";
 import type { IssueNoticePort } from "../domain/ports";
 import { appendImplementationStage, moveStateWithin, type MoveStateCommand } from "./move-state";
 import { firstLine } from "./on-report";
@@ -10,6 +10,7 @@ export function onConversationSignal(
   repo: StageRepository,
   notices: IssueNoticePort,
   schedule: (projectId: string) => void,
+  design: Pick<StageDesign, "startCarried">,
   signal: RuntimeSignal,
 ) {
   if (
@@ -21,6 +22,7 @@ export function onConversationSignal(
     return;
   const c = runtime.store.get(signal.conversationId);
   if (!c?.issueId) return;
+  if (c.kind === "design" && signal.type !== "inputRecorded") design.startCarried(c.issueId);
   const stage = c.kind === "impl" ? "implementing" : flowStage(c.kind);
   if (!stage) return;
 
