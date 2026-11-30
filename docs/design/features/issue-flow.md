@@ -108,7 +108,7 @@
 | 精査待ち / 設計待ち | 報告が無いまま番を 2 回終える | 停止中 (`failed`) | なし | `no_report` | 本書「番の終わりで報告が無いとき」 |
 | 設計待ち | 設計の worktree を作れない | 停止中 (`failed`) | 会話に止まった記録 (`error`) を書く | `worktree_failed` | 本書「段階の AI を始める」 |
 | 精査待ち / 設計待ち | 段階の AI が利用枠切れで止まる | 停止中 (`usage_limit`) | ランナーが枠の戻りを待つ | `agent_usage_limit` | 本書「AI が止まったとき」 |
-| 設計待ち | 設計の AI が設計の完了を報告する | 設計レビュー | 衝突の解消待ちで承認を引き継げたら、反映を始める | `design_submitted` | `features/design-review.md` |
+| 設計待ち | 設計の AI が設計の完了を報告する | 設計レビュー | 衝突の解消待ちで承認を引き継げたら、報告した番が終わってから反映を始める | `design_submitted` | `features/design-review.md` |
 | 設計待ち (設計書の PR の merge 待ち) | AI の番が正常に終わり (`turn_end` の `subtype` が `success` で、止まった記録が続かない)、PR が merge 済み | 実装待ち (子があれば実装待ち (親)) | なし | `design_reflected` | `features/design-review.md` |
 | 設計待ち (設計書の PR の merge 待ち) | AI の番が正常に終わり (同上)、PR が merge されていない | 停止中 (`failed`) | なし | `design_pr_not_merged` | `features/design-review.md` |
 | 設計レビュー | 開発者が承認するか、衝突を解いた版に承認を引き継ぎ、反映が終わる (変更なしを含む)。子が無い | 実装待ち | 実装の開始は `features/implementation-flow.md` | `design_reflected` | `features/design-review.md` |
