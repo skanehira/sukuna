@@ -4,6 +4,7 @@ import { SWRConfig, useSWRConfig } from "swr";
 import type { WorktreeItem } from "../../shared/api/worktree";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
+import { ConversationApiError } from "../lib/conversation/api";
 import { worktreeSelection, type WorktreeLocation } from "../lib/worktree-location";
 import { isWorktreeListOf, WorktreeWindow } from "./worktree-window";
 
@@ -150,6 +151,93 @@ it("一覧に使用中と変更の件数を出し、確認後に消せなけれ�
       kind: "error",
     }),
   );
+});
+
+it.each([
+  {
+    status: 404,
+    message: "worktree がありません",
+    expected: { mark: "main", selection: null, listCalls: 2 },
+  },
+  {
+    status: 409,
+    message: "変更があるため消していません",
+    expected: { mark: "w", selection: "w", listCalls: 1 },
+  },
+])(
+  "プロジェクトの画面で選んだ worktree を消すと status $status のとき、エラーを出して印 $expected.mark とタブの選んだ worktree を決める",
+  async ({ status, message, expected }) => {
+    window.sessionStorage.setItem("sukuna:worktree:p", "w");
+    const { controller, api, selection, select } = await mount("project", [main, next], "w");
+    api.remove.mockRejectedValueOnce(new ConversationApiError(status, "error", message));
+    await select("w");
+    await act(() => controller.run("item.delete"));
+    act(() => {
+      controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+    });
+    await waitFor(() => expect(controller.snapshot().notice).toEqual({ message, kind: "error" }));
+
+    await waitFor(() =>
+      expect({
+        rows: controller
+          .windowLines("right")
+          .filter((line) => line.kind === "row")
+          .map((line) => line.id),
+        mark: controller.windowLines("right").find((line) => line.mark === "●")?.id,
+        selection: selection.read("p"),
+        listCalls: api.list.mock.calls.length,
+      }).toEqual({ rows: ["main", "w"], ...expected }),
+    );
+  },
+);
+
+it("プロジェクトの画面で選んでいない worktree を消すと、タブの選んだ worktree と印をそのままにする", async () => {
+  window.sessionStorage.setItem("sukuna:worktree:p", "w");
+  const { controller, api, selection, select } = await mount("project", [main, next, other], "w");
+  api.remove.mockResolvedValueOnce({ removedBranch: false, movedConversationIds: [] });
+  api.list.mockResolvedValue([main, next]);
+  await select("w2");
+  await act(() => controller.run("item.delete"));
+  act(() => {
+    controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+  });
+  await waitFor(() =>
+    expect(controller.snapshot().notice).toEqual({
+      message: "worktree try-3 を消しました",
+      kind: "info",
+    }),
+  );
+
+  await waitFor(() =>
+    expect({
+      rows: controller
+        .windowLines("right")
+        .filter((line) => line.kind === "row")
+        .map((line) => line.id),
+      mark: controller.windowLines("right").find((line) => line.mark === "●")?.id,
+      selection: selection.read("p"),
+    }).toEqual({ rows: ["main", "w"], mark: "w", selection: "w" }),
+  );
+});
+
+it("会話の画面から開いた一覧でタブの選んだ worktree を消すと、タブの選んだ worktree を解除する", async () => {
+  window.sessionStorage.setItem("sukuna:worktree:p", "w");
+  const { controller, api, selection, select } = await mount("conversation");
+  api.remove.mockResolvedValueOnce({ removedBranch: false, movedConversationIds: [] });
+  await select("w");
+  await act(() => controller.run("item.delete"));
+  act(() => {
+    controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+  });
+  await waitFor(() =>
+    expect(controller.snapshot().notice).toEqual({
+      message: "worktree try-2 を消しました",
+      kind: "info",
+    }),
+  );
+  await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+
+  expect(selection.read("p")).toBeNull();
 });
 
 it("会話の一覧から作業場所を切り替えると印を移し、失敗時はその印を保つ", async () => {

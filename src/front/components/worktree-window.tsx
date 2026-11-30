@@ -5,6 +5,7 @@ import useSWR from "swr";
 import type { WorktreeItem } from "../../shared/api/worktree";
 import { Frame } from "../buffer/Frame";
 import type { BufferController } from "../buffer/controller";
+import { ConversationApiError } from "../lib/conversation/api";
 import type { ColumnDef, LineInfo } from "../buffer/line";
 import type { WorktreeApi } from "../lib/worktree-api";
 import type { WorktreeLocation, WorktreeSelection } from "../lib/worktree-location";
@@ -154,21 +155,28 @@ export function WorktreeWindow({
               controller.currentLine(context.window)?.id !== id
             )
               return;
-            await api.remove(id);
-            if (source === "project" && selection.read(projectId) === id)
-              selection.write(projectId, null);
-            setSelected((currentId) => (currentId === id ? null : currentId));
+            const forget = () => {
+              if (selection.read(projectId) === id) selection.write(projectId, null);
+              setSelected((currentId) => (currentId === id ? null : currentId));
+              void mutate((previous) => previous?.filter((row) => row.id !== id), {
+                revalidate: true,
+              });
+            };
+            try {
+              await api.remove(id);
+            } catch (error) {
+              if (error instanceof ConversationApiError && error.status === 404) forget();
+              throw error;
+            }
+            forget();
             controller.notify(`worktree ${item.name} を消しました`);
-            void mutate((previous) => previous?.filter((row) => row.id !== id), {
-              revalidate: true,
-            });
           },
           true,
         );
         return true;
       },
     });
-  }, [api, controller, data, mutate, projectId, selection, source]);
+  }, [api, controller, data, mutate, projectId, selection]);
 
   const activeRow =
     source === "project" || !conversationId
