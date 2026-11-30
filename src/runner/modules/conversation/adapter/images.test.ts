@@ -61,6 +61,7 @@ class RecordingAgent extends ScriptedAgent {
       send: (message) => {
         this.messages.push(message);
       },
+      stopBackgroundTasks: () => Promise.resolve(),
       interrupt: async () => {
         output.push(turnEnd("error_during_execution"));
       },

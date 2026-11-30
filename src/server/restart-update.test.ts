@@ -33,6 +33,10 @@ const agent = {
       ],
     },
     {
+      match: "^裏で待つ$",
+      steps: [{ text: "裏の作業を待ちます" }, { background: "review" }, { end: "success" }],
+    },
+    {
       match: "^作業を続ける$",
       steps: [{ text: "新しい指示を受け取りました" }, { end: "success" }],
     },
@@ -285,6 +289,33 @@ it("開発者の会話はランナーの再起動後に停止し、指示が来�
     type: "stopped",
     payload: { reason: "restarted", previous_run_state: "working" },
   });
+  expect(await app.send(id, "作業を続ける")).toMatchObject({ result: "delivered" });
+  await expect.poll(() => app.reply(id, "新しい指示を受け取りました")).toBeDefined();
+}, 30_000);
+
+it("開発者の会話で AI がバックグラウンドのタスクを待つあいだにランナーが再起動すると、止まったと表示して指示を待つ", async ({
+  onTestFinished,
+}) => {
+  const app = await application(onTestFinished);
+  const id = await app.chat();
+  await app.send(id, "裏で待つ");
+  await expect.poll(async () => (await app.read(id)).conversation.runState).toBe("idle");
+  const before = (await app.events(id)).events.length;
+
+  await app.restartRunner();
+
+  expect((await app.read(id)).conversation).toMatchObject({
+    id,
+    runState: "stopped",
+    stopReason: "restarted",
+  });
+  const after = (await app.events(id)).events;
+  expect(after.slice(before)).toEqual([
+    expect.objectContaining({
+      type: "stopped",
+      payload: { reason: "restarted", previous_run_state: "idle", background_tasks: 1 },
+    }),
+  ]);
   expect(await app.send(id, "作業を続ける")).toMatchObject({ result: "delivered" });
   await expect.poll(() => app.reply(id, "新しい指示を受け取りました")).toBeDefined();
 }, 30_000);

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { ok } from "neverthrow";
 import { agentScriptSchema, type AgentScript } from "../../../../shared/agent-script";
+
+type AgentScriptSteps = ReturnType<typeof agentScriptSchema.parse>["rules"][number]["steps"];
 import { AsyncQueue } from "../../../../shared/async-queue";
 import { runCommand } from "../../../../shared/command";
 import type {
@@ -36,6 +38,8 @@ export class ScriptedAgent implements AgentPort {
     decision: import("../domain/agent-port").PermissionDecision;
   }[] = [];
   readonly sent: { sessionId: string; text: string }[] = [];
+  readonly stoppedTasks: string[] = [];
+  private finishers = new Set<(taskId: string) => boolean>();
   private script: ReturnType<typeof agentScriptSchema.parse>;
   private uuid: () => string;
   constructor(script: AgentScript, uuid: () => string = randomUUID) {
@@ -44,6 +48,10 @@ export class ScriptedAgent implements AgentPort {
   }
   fork(_sessionId: string, _opts: { dir: string }) {
     return Promise.resolve(ok({ sessionId: this.uuid() }));
+  }
+  finishBackground(taskId: string): void {
+    for (const finish of this.finishers) if (finish(taskId)) return;
+    throw new Error(`バックグラウンドのタスク ${taskId} がありません。`);
   }
   complete(params: CompleteParams) {
     const completion = this.script.completions.find(
@@ -58,14 +66,30 @@ export class ScriptedAgent implements AgentPort {
     let cancelled = false;
     let release: (() => void) | null = null;
     let running = Promise.resolve();
+    let playing = false;
+    const afterTurn: AgentScriptSteps[] = [];
     let turnAbort = new AbortController();
+    type Steps = AgentScriptSteps;
+    const tasks = new Map<string, { ambient: boolean; after: Steps | undefined }>();
+    const emitTasks = () =>
+      output.push({
+        kind: "background_tasks",
+        tasks: [...tasks].map(([taskId, { ambient }]) => ({ taskId, ambient })),
+      });
+    const stopTasks = () => {
+      if (!tasks.size) return;
+      for (const taskId of tasks.keys()) {
+        output.push({ kind: "background_task", taskId, running: false });
+        this.stoppedTasks.push(taskId);
+      }
+      tasks.clear();
+      emitTasks();
+    };
     const emitText = (text: string) => {
       output.push({ kind: "text_delta", text, parentToolUseId: null });
       output.push({ kind: "assistant_text", uuid: this.uuid(), text, parentToolUseId: null });
     };
-    const play = async (text: string) => {
-      const steps = this.script.rules.find((r) => new RegExp(r.match).test(text))?.steps ??
-        this.script.fallback ?? [{ end: "success" }];
+    const play = async (steps: Steps, after: Steps | undefined) => {
       let ended = false;
       for (const step of steps) {
         if (cancelled) break;
@@ -172,6 +196,11 @@ export class ScriptedAgent implements AgentPort {
             errorCode: step.rate_limit.errorCode ?? null,
             raw: { rate_limit_info: step.rate_limit },
           });
+        if ("background" in step) {
+          tasks.set(step.background, { ambient: step.ambient, after });
+          output.push({ kind: "background_task", taskId: step.background, running: true });
+          emitTasks();
+        }
         if ("end" in step) {
           output.push({ ...turnEnd(step.end), terminalReason: step.terminal_reason ?? null });
           ended = true;
@@ -180,24 +209,56 @@ export class ScriptedAgent implements AgentPort {
       }
       if (cancelled && !ended) output.push(turnEnd("error_during_execution"));
     };
+    const startTurn = (steps: Steps, after: Steps | undefined) => {
+      cancelled = false;
+      turnAbort = new AbortController();
+      playing = true;
+      running = play(steps, after)
+        .catch(() => {
+          output.push(turnEnd("error_during_execution"));
+        })
+        .finally(() => {
+          playing = false;
+          if (cancelled) afterTurn.length = 0;
+          const next = afterTurn.shift();
+          if (next) startTurn(next, undefined);
+        });
+    };
+    const finisher = (taskId: string) => {
+      const task = tasks.get(taskId);
+      if (!task) return false;
+      tasks.delete(taskId);
+      output.push({ kind: "background_task", taskId, running: false });
+      emitTasks();
+      if (task.after && playing) afterTurn.push(task.after);
+      else if (task.after) startTurn(task.after, undefined);
+      return true;
+    };
+    this.finishers.add(finisher);
     return {
       output,
       send: ({ text }) => {
         this.sent.push({ sessionId: params.sessionId, text });
-        cancelled = false;
-        turnAbort = new AbortController();
-        running = play(text).catch(() => {
-          output.push(turnEnd("error_during_execution"));
-        });
+        const rule = this.script.rules.find((r) => new RegExp(r.match).test(text));
+        startTurn(
+          rule?.steps ?? this.script.fallback ?? [{ end: "success" }],
+          rule?.after_background,
+        );
       },
       interrupt: async () => {
         cancelled = true;
         turnAbort.abort();
         release?.();
         await running;
+        stopTasks();
+      },
+      stopBackgroundTasks: () => {
+        stopTasks();
+        return Promise.resolve();
       },
       commands: () => Promise.resolve([]),
       close: () => {
+        this.finishers.delete(finisher);
         cancelled = true;
         turnAbort.abort();
         release?.();

@@ -13,6 +13,12 @@ export function onConversationSignal(
   design: Pick<StageDesign, "startCarried">,
   signal: RuntimeSignal,
 ) {
+  if (signal.type === "backgroundTasksChanged") {
+    const c = runtime.store.get(signal.conversationId);
+    if (signal.current === 0 && c?.issueId && (c.kind === "impl" || flowStage(c.kind)))
+      schedule(c.projectId);
+    return;
+  }
   if (
     signal.type !== "stopped" &&
     signal.type !== "inputRecorded" &&

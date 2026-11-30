@@ -26,6 +26,7 @@ class ControlledAgent extends ScriptedAgent {
     return {
       output,
       send: () => {},
+      stopBackgroundTasks: () => Promise.resolve(),
       interrupt: () => {
         output.push(turnEnd("error_during_execution"));
         return Promise.resolve();

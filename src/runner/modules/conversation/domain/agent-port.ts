@@ -59,6 +59,7 @@ export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
   send(msg: { text: string; images: { data: Buffer; mediaType: string }[] }): void;
   interrupt(): Promise<void>;
+  stopBackgroundTasks(): Promise<void>;
   commands(): Promise<{ name: string; description: string }[]>;
   close(): void;
 }
@@ -116,6 +117,7 @@ export type AgentOutput =
       raw: unknown;
     }
   | { kind: "background_task"; taskId: string; running: boolean }
+  | { kind: "background_tasks"; tasks: { taskId: string; ambient: boolean }[] }
   | {
       kind: "turn_end";
       subtype: string;

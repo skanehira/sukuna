@@ -27,6 +27,7 @@ import { implementationInstruction } from "../domain/impl-instructions";
 import { implementationQueue, type ImplementationCandidate } from "../domain/impl-queue";
 import { implementationWorktreeName, reusableImplementationTree } from "../domain/impl-worktree";
 import { restartInstruction } from "../domain/instructions";
+import { withBackgroundTasksNote } from "../../conversation/domain/background-tasks";
 import { firstLine } from "./on-report";
 import { moveStateWithin } from "./move-state";
 import type { createFlowGate } from "./flow-gate";
@@ -397,7 +398,13 @@ export function createImplementationStart(deps: {
       stop?.type === "stopped" &&
       stop.payload.previous_run_state !== "waiting_answer"
     ) {
-      await deliver(conversation, id, restartInstruction, "restart", revision);
+      await deliver(
+        conversation,
+        id,
+        withBackgroundTasksNote(restartInstruction, messages),
+        "restart",
+        revision,
+      );
       return;
     }
     const change = record.events.findLast((event) => event.type === "state_changed");
@@ -421,6 +428,7 @@ export function createImplementationStart(deps: {
     }
     if (
       conversation.runState !== "idle" ||
+      conversation.backgroundTasks > 0 ||
       !started ||
       input?.type !== "user_message" ||
       input.payload.origin !== "flow" ||

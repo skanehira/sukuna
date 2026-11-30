@@ -46,7 +46,7 @@ import type {
   SendResult,
 } from "../domain/conversation-store";
 const acceptedInputPrefix = "runner-accepted-input:";
-const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, session_id AS sessionId, cwd, worktree_id AS worktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, closed_at AS closedAt FROM conversations`;
+const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, session_id AS sessionId, cwd, worktree_id AS worktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
 export class SqliteConversationStore implements ConversationStore {
   private sqlite: Database.Database;
   private stateDirectory: string;
@@ -310,6 +310,11 @@ export class SqliteConversationStore implements ConversationStore {
 
   session(id: string, sessionId: string): void {
     this.sqlite.prepare("UPDATE conversations SET session_id = ? WHERE id = ?").run(sessionId, id);
+  }
+  setBackgroundTasks(id: string, count: number): void {
+    this.sqlite
+      .prepare("UPDATE conversations SET background_tasks = ? WHERE id = ?")
+      .run(count, id);
   }
   events(id: string): StoredEvent[] {
     const rows = this.sqlite

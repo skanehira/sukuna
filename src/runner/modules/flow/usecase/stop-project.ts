@@ -30,7 +30,8 @@ export async function stopProject(
         if (callerCancelled() || runtime.closing) return err(unavailable);
         const current = runtime.store.get(id);
         if (!current || !isProjectStopTarget(current)) return ok(null);
-        if (activeStates.includes(current.runState)) await runtime.interrupt(id, "user");
+        if (activeStates.includes(current.runState) || runtime.turnRunning(id))
+          await runtime.interrupt(id, "user");
         const remaining = runtime.store.get(id);
         if (!remaining) return ok(null);
         if (remaining.runState !== "stopped" || remaining.stopReason !== "user") {

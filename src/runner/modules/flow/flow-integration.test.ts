@@ -1869,3 +1869,103 @@ it("作成済みの旧設計 PR は origin を変えても保存した URL で�
     ["pr", "view", url],
   ]);
 });
+
+it.each([
+  { result: "報告すると次の状態へ進む", reports: true, state: "ready", stopReason: null },
+  {
+    result: "報告なしで終わると停止中になる",
+    reports: false,
+    state: "stopped",
+    stopReason: "failed",
+  },
+])(
+  "催促のあとに精査の AI がバックグラウンドのタスクを待って番を終えても停止せず、タスクの終わりのあとの番で$result",
+  async ({ reports, state, stopReason }) => {
+    const agent = new ScriptedAgent({
+      rules: [
+        { match: "^#47「報告なし」", steps: [{ end: "success" }] },
+        {
+          match: "^この issue の結果を report_triage",
+          after_background: [
+            { text: "テストが終わりました" },
+            ...(reports
+              ? [
+                  {
+                    tool: "mcp__sukuna__report_triage",
+                    input: { number: 47, result: "design", kind: "enhancement", summary: "報告" },
+                  },
+                ]
+              : []),
+            { end: "success" },
+          ],
+          steps: [{ background: "test" }, { end: "success" }],
+        },
+      ],
+      fallback: [{ hold: true }],
+    });
+    f.runner.runtime.options.agent = agent;
+    f.addIssue("i", 47, { title: "報告なし", state: "draft", designed: true });
+    expect((await f.request("/api/issues/i/confirm", "POST")).status).toBe(200);
+    await expect
+      .poll(() => stageConversation("triage"))
+      .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    expect((await snapshot()).state).toBe("triage");
+    expect(f.events("i").filter(({ type }) => type === "report_nudged")).toHaveLength(1);
+    f.setTime(1_001_000);
+
+    agent.finishBackground("test");
+
+    await expect.poll(async () => (await snapshot()).state).toBe(state);
+    expect(await snapshot()).toMatchObject({ state, stopReason });
+    expect(f.events("i").findLast(({ type }) => type === "state_changed")?.createdAt).toBe(
+      1_001_000,
+    );
+  },
+);
+
+it("バックグラウンドのタスクの終わりを待って番を終えた段階の AI には、再起動のあとタスクが止まったことを伝える続きの指示が届く", async () => {
+  f.runner.runtime.options.agent = new ScriptedAgent({
+    rules: [{ match: "^#48「裏で待つ」", steps: [{ background: "test" }, { end: "success" }] }],
+    fallback: [{ hold: true }],
+  });
+  await confirm(48, "裏で待つ");
+  await expect
+    .poll(() => stageConversation("triage"))
+    .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+  const id = stageConversation("triage")!.id;
+  f.setTime(1_001_000);
+
+  await f.restart();
+
+  await expect
+    .poll(() => messages(id).at(-1)?.payload.text)
+    .toBe(
+      `${restartInstruction}\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。`,
+    );
+  expect(f.events("i").findLast(({ type }) => type === "ai_started")?.payload).toEqual({
+    conversationId: id,
+    kind: "triage",
+    reason: "restart",
+  });
+});
+
+it("動いているバックグラウンドのタスクを残した段階の AI は、30 分たつと報告の催促を受ける", async () => {
+  f.runner.runtime.options.agent = new ScriptedAgent({
+    rules: [
+      { match: "^#48「開発サーバー」", steps: [{ background: "server" }, { end: "success" }] },
+    ],
+    fallback: [{ hold: true }],
+  });
+  await confirm(48, "開発サーバー");
+  await expect
+    .poll(() => stageConversation("triage"))
+    .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+  expect(f.events("i").some(({ type }) => type === "report_nudged")).toBe(false);
+
+  await f.advanceTo(1_000_000 + 30 * 60_000);
+
+  await expect
+    .poll(() => f.events("i").filter(({ type }) => type === "report_nudged"))
+    .toHaveLength(1);
+  expect(stageConversation("triage")?.backgroundTasks).toBe(0);
+});

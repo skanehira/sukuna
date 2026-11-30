@@ -520,6 +520,13 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
   ).toEqual([
     { kind: "background_task", taskId: "one", running: true },
     { kind: "background_task", taskId: "two", running: true },
+    {
+      kind: "background_tasks",
+      tasks: [
+        { taskId: "one", ambient: false },
+        { taskId: "two", ambient: false },
+      ],
+    },
   ]);
   const rate = {
     type: "rate_limit_event",
@@ -629,5 +636,35 @@ it("保存上限の直前に元からある置換文字を消さない", () => {
       sdkUuid: "r",
       payload: { tool_use_id: "t", is_error: false, content: text, bytes: 65537, truncated: true },
     },
+  ]);
+});
+
+it("バックグラウンドのタスクの集合の見本は ambient ごと写し、task_started は集合を出さない", () => {
+  expect(
+    mapSdkMessage(
+      {
+        type: "system",
+        subtype: "background_tasks_changed",
+        tasks: [
+          { task_id: "agent", task_type: "local_agent", description: "レビュー" },
+          { task_id: "watch", task_type: "local_bash", description: "監視", ambient: true },
+        ],
+      },
+      new Set(["done"]),
+    ),
+  ).toEqual([
+    { kind: "background_task", taskId: "done", running: false },
+    { kind: "background_task", taskId: "agent", running: true },
+    { kind: "background_task", taskId: "watch", running: true },
+    {
+      kind: "background_tasks",
+      tasks: [
+        { taskId: "agent", ambient: false },
+        { taskId: "watch", ambient: true },
+      ],
+    },
+  ]);
+  expect(mapSdkMessage({ type: "system", subtype: "task_started", task_id: "agent" })).toEqual([
+    { kind: "background_task", taskId: "agent", running: true },
   ]);
 });

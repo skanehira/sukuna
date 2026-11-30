@@ -4,6 +4,7 @@ import { ProjectRunBusy, type Conversation } from "../domain/conversation-store"
 import type { ConversationRuntime, DeliveryError, OperationError, SendInput } from "./runtime";
 import { prepareAcceptance, type PreparedDelivery } from "./run-options";
 import { conflict } from "./runtime";
+import { withBackgroundTasksNote } from "../domain/background-tasks";
 
 type ResumeSource = "developer" | "usage_limit" | "flow";
 type ResumeChecks = {
@@ -59,7 +60,7 @@ export function resume(
         if (!allowed) return err(conflict());
       }
       const input: SendInput = {
-        text: "中断したところから続けてください。",
+        text: withBackgroundTasksNote("中断したところから続けてください。", this.store.events(id)),
         images: [],
         origin: "resume",
       };

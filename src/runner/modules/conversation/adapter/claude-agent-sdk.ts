@@ -43,6 +43,7 @@ export class ClaudeAgentSdk implements AgentPort {
   open(params: OpenParams): AgentSession {
     const input = new AsyncQueue<SDKUserMessage>();
     const tasks = new Set<string>();
+    let activeTasks: string[] = [];
     const server = createSdkMcpServer({
       name: "sukuna",
       tools: params.appTools.map((appTool) =>
@@ -122,6 +123,10 @@ export class ClaudeAgentSdk implements AgentPort {
                 if (output.running) tasks.add(output.taskId);
                 else tasks.delete(output.taskId);
               }
+              if (output.kind === "background_tasks")
+                activeTasks = output.tasks
+                  .filter((task) => !task.ambient)
+                  .map((task) => task.taskId);
               yield output;
             }
         },
@@ -155,6 +160,9 @@ export class ClaudeAgentSdk implements AgentPort {
         await run.interrupt();
         await Promise.all([...tasks].map((id) => run.stopTask(id)));
         tasks.clear();
+      },
+      stopBackgroundTasks: async () => {
+        await Promise.all(activeTasks.map((id) => run.stopTask(id)));
       },
       commands: () => run.supportedCommands(),
       close: () => {

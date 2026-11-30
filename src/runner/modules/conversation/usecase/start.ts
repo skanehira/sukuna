@@ -76,6 +76,7 @@ export async function start(
     resetsAt: null,
     lastSeq: 0,
     lastActivityAt: null,
+    backgroundTasks: 0,
     closedAt: null,
   };
   let projectRun: ProjectRunReservation | undefined;
