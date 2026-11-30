@@ -165,6 +165,7 @@ export const eventSchema = z.discriminatedUnion("type", [
       flow_trigger: z.literal("dependency_withdrawn").optional(),
       resets_at: z.number().optional(),
       previous_run_state: runStateSchema.optional(),
+      background_tasks: z.number().int().positive().optional(),
     }),
   ),
   event("resumed", z.object({ by: z.enum(["developer", "usage_limit", "flow"]) })),

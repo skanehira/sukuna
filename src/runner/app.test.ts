@@ -78,6 +78,7 @@ it("並行する2会話の全ログに対象の会話とissueを載せる", asyn
         [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error("stream")) }),
       },
       send: () => {},
+      stopBackgroundTasks: () => Promise.resolve(),
       interrupt: () => Promise.resolve(),
       close: () => {},
       commands: () => Promise.resolve([]),

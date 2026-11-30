@@ -22,5 +22,6 @@ export async function releaseUnlocked(
   execution?.session.close();
   if (execution) await execution.consuming;
   this.executions.delete(id);
+  this.forgetBackgroundTasks(id);
   return ok({ runState: this.store.get(id)?.runState ?? c.runState });
 }

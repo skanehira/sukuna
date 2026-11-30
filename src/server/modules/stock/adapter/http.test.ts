@@ -391,6 +391,7 @@ describe("ストックとスレッド API", () => {
           output,
           send: () => {},
           commands: async () => [],
+          stopBackgroundTasks: () => Promise.resolve(),
           interrupt: async () => {
             output.push(turnEnd("error_during_execution"));
           },

@@ -36,9 +36,16 @@ const stepSchema = z.union([
     }),
   }),
   z.object({ end: z.string(), terminal_reason: z.string().optional() }),
+  z.object({ background: z.string(), ambient: z.boolean().default(false) }),
 ]);
 export const agentScriptSchema = z.object({
-  rules: z.array(z.object({ match: z.string(), steps: z.array(stepSchema) })),
+  rules: z.array(
+    z.object({
+      match: z.string(),
+      steps: z.array(stepSchema),
+      after_background: z.array(stepSchema).optional(),
+    }),
+  ),
   fallback: z.array(stepSchema).optional(),
   completions: z
     .array(z.object({ purpose: z.string(), match: z.string(), text: z.string() }))

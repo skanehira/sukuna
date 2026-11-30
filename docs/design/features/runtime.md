@@ -205,7 +205,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - 質問番号のある送信は、ランナーが受付を記録するトランザクションで保存済みの回答を再照合する。内容が一致しなければ 409 `answers_changed` を返し、後から保存された回答を残す
 - 画面のサーバーだけを更新したとき、旧ランナーが `/answers/checked` を知らなければ、画面のサーバーは送信を止める。公開 API から 503 `runner_unavailable` を返し、ランナーの更新を案内する (`features/operations.md`「更新」)
 - 回答の操作の `result` は、質問を待っている会話に答えを返したとき `answered` とする。待ちの消えた質問の回答を指示の文にして送ったときは、指示を送る操作と同じく `delivered` か `queued` とする。`seq` は、記録を書いたときだけ返す
-- `/flow/projects/:id/stop` は、作業中と回答待ち・許可待ちの会話を止める。作業中でない `usage_limited` と `stopped` (`restarted`) の会話も、`stopped` (`user`) にし、利用枠の戻りを待つタイマーを外す。`idle` で `background_tasks` が 1 以上の会話も、バックグラウンドのタスクを止めて `stopped` (`user`) にする。この操作では、作業中でない会話も 409 にしない
+- `/flow/projects/:id/stop` は、作業中と回答待ち・許可待ちの会話を止める。作業中でない `usage_limited` と `stopped` (`restarted`) の会話も、`stopped` (`user`) にし、利用枠の戻りを待つタイマーを外す。`idle` で `background_tasks` が 1 以上の会話も、バックグラウンドのタスクを止めて `stopped` (`user`) にする。その会話でタスクの終わりに SDK が始めた番が動いていれば、作業中の会話と同じく番も止める。この操作では、作業中でない会話も 409 にしない
 - `client_id` は、画面が送信ごとに作る ULID である (API の `clientMessageId`)。二重の送信の判定は、ランナーのこの操作の 1 か所だけで行う
 - 同じ会話で、同じ `client_id` が 10 分以内に届いていたら、ランナーは何もせずに前の結果を返す。届いていたかは、届く前の指示の `client_id` と、記録の `user_message` の `client_receipts` で調べる
 - 預けた指示は、`client_id` を `queued_instructions.client_id` に持つ。まとめて届けるときは、`user_message.client_receipts` に各指示の `client_id`、受付時刻、初回の結果を対応付けて残す。預けた指示の `client_receipts` には元の `queued_id` も入れる。`client_ids` と `queued_ids` は、まとめた指示の番号の一覧である。`queued_ids` には、`client_id` がない預かりや、配達できず預かりに戻した元の行の ID も残す
@@ -326,7 +326,7 @@ type Stopped = {
   detail?: string; // 開発者に見せる文
   resets_at?: number; // Unix ミリ秒。usage_limit のときだけ
   previous_run_state?: RunState; // restarted のときだけ。再起動の前の run_state
-  background_tasks?: number; // 止める前の conversations.background_tasks。0 なら省く
+  background_tasks?: number; // 止める前の conversations.background_tasks。タスクも止まる stopped だけに入れ、0 なら省く (「バックグラウンドのタスクの数」)
 };
 ```
 
@@ -475,7 +475,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 番が動いているのは、次の 2 つの間である。
 
 - ランナーが指示を送ってから、その番の `turn_end` まで
-- 指示を送っていない会話に `message_start`・`assistant_text`・`tool_use` のどれかが届いてから、`turn_end` まで。タスクの終わりで SDK が始めた番で、`run_state` は `idle` のままである (本書「エッジケースの決定」の 8)
+- 指示を送っていない会話に `message_start`・`assistant_text`・`tool_use` のどれかが届いてから、`turn_end` まで。タスクの終わりで SDK が始めた番で、`run_state` は `idle` のままである (本書「エッジケースの決定」の 8)。サブエージェントの出力 (`parentToolUseId` があるもの) は、番の始まりに数えない。裏で動くサブエージェントの出力で、30 分の待ちが延びないようにするためである
 
 | きっかけ | 数の変わり方 |
 | --- | --- |
@@ -490,7 +490,8 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 | ランナーの終了の合図で実行を閉じた | 変えない。次の起動で、本書「ランナーの再起動」が読む |
 | ランナーの再起動 | 0 にする (本書「ランナーの再起動」) |
 
-- `stopped` を書くときは、止める前の数を `stopped` の `background_tasks` に入れる。0 なら省く。続きの指示と再開の文に足す文を決めるためである (本書「ランナーの再起動」)
+- `stopped` を書くときに、バックグラウンドのタスクも止まるなら、止める前の数を `stopped` の `background_tasks` に入れる。0 なら省く。続きの指示と再開の文に足す文を決めるためである (本書「ランナーの再起動」)
+- タスクも止まるのは、自動フローの会話の `stopped`、`reason` が `user` の `stopped`、実行を閉じたあとに書く `stopped` である。開発者が始めた会話の失敗と利用枠切れでは、タスクが動き続けるので入れない。動いているタスクを、止まったと AI に伝えないためである
 - 数が変わったら、合図 `backgroundTasksChanged` を出す (本書「ランナーの中の合図」)
 - 60 秒と 30 分の待ちはメモリーにだけ持つ。再起動では数を 0 にするので、待ちを引き継がない
 
@@ -645,7 +646,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
 | 停止 | `Query.interrupt()` を呼ぶ。続けて、動いているバックグラウンドのタスクごとに `stopTask(taskId)` を呼ぶ |
-| バックグラウンドのタスクだけを止める | 動いているバックグラウンドのタスクごとに `stopTask(taskId)` を呼ぶ。`interrupt()` は呼ばない。番が終わったあとの会話で使うためである |
+| バックグラウンドのタスクだけを止める | 動いているバックグラウンドのタスク (最後に受けた `background_tasks_changed` の集合のうち、`ambient` が偽のもの) ごとに `stopTask(taskId)` を呼ぶ。`interrupt()` は呼ばない。番が終わったあとの会話で使うためである |
 | 分岐 | `forkSession(元の session_id, { dir: 元の cwd })`。元の会話の履歴が成立していなければ 409 にする。返った ID は成立済みとしてスレッドの会話の行に保存し、最初の指示から `resume` で送る |
 | 質問への回答 | `canUseTool` の `AskUserQuestion` を `onQuestion` が返すまで保留し、`{ behavior: "allow", updatedInput: { questions, answers } }` を返す |
 | 許可の確認 | `AskUserQuestion` 以外の `canUseTool` は、許可の扱いに関係なく `onPermission` に回し、開発者に確かめる。`allowedTools` に入れたツールは、SDK が `canUseTool` を呼ばずに許可する |
@@ -722,8 +723,10 @@ type AppTool = {
 | `background` | 偽物の持つ集合にタスクを足し、`background_task` (`running: true`) と、集合の全体の `background_tasks` を流す。値はタスクの ID で、`{ "background": "t1", "ambient": true }` のように `ambient` を添えられる (無ければ偽) |
 
 - 指示を受けるたびに、本文が `match` の正規表現に合う最初の規則の `steps` を流す。合う規則が無ければ `fallback` を流す
-- テストは偽物の `finishBackground(taskId)` を呼んで、バックグラウンドのタスクを終わらせる。偽物は、集合からタスクを外して `background_task` (`running: false`) と `background_tasks` を流す。続けて、そのタスクの `background` の段を流した規則の `after_background` の段を、指示を受けずに流す。SDK がタスクの終わりで始める番の代わりである。`after_background` が無い規則では、終わりの出力だけを流す
-- 偽物の `stopBackgroundTasks` と停止は、集合のタスクをすべて外して `background_task` (`running: false`) と空の `background_tasks` を流し、`after_background` は流さない。止めたタスクの ID を覚え、テストから読める
+- テストは偽物の `finishBackground(taskId)` を呼んで、バックグラウンドのタスクを終わらせる。偽物は、いま開いている実行の集合からタスクを外して `background_task` (`running: false`) と `background_tasks` を流す。続けて、そのタスクの `background` の段を流した規則の `after_background` の段を、指示を受けずに流す。SDK がタスクの終わりで始める番の代わりである。`after_background` が無い規則では、終わりの出力だけを流す
+- 番が動いているあいだにタスクを終わらせたときは、`after_background` をその番の `turn_end` のあとに流す。その番を停止の操作で止めたときと、実行を閉じたときは流さない。SDK は番の途中に次の番を始めず、止めた会話と閉じた実行ではタスクの終わりで番を始めないためである
+- 偽物の `stopBackgroundTasks` と停止は、集合にタスクがあれば、すべて外して `background_task` (`running: false`) と空の `background_tasks` を流す。`after_background` は流さない。止めたタスクの ID を覚え、テストから読める
+- `after_background` には、`text`・`tool`・`shell` のどれかの段を入れる。ランナーは、指示を送っていない会話の番の始まりを `message_start`・`assistant_text`・`tool_use` で知る (本書「バックグラウンドのタスクの数」)。`end` だけの段では番の始まりが届かず、終わったタスクが 60 秒まで数に残る
 - 1 回きりの呼び出しには、`purpose` が同じで、`prompt` が `match` に合う最初の `completions` の `text` を返す。合うものが無ければ空の文字を返す。`text` の中身の形は、呼び出す機能が決める
 - 時間を待つ段は持たない。作業中の状態は `hold` で作り、実時間を待たずにテストを進める
 - `shell` は、偽物の AI に git の操作 (コミット、push、merge) をさせるためにある。自動フローのテスト (`features/implementation-flow.md`、`features/design-review.md`) は、この段を使うか、テストのコードが先に git を操作する
@@ -773,7 +776,7 @@ interface GhRunner {
 | `idle` で `background_tasks` が 0 / `stopped` / `failed` | 何もしない |
 
 - `stopped` (`restarted`) には、再起動の前の `background_tasks` を `background_tasks` に入れる。0 なら省く。書いたあと、すべての会話の `background_tasks` を 0 にする。子プロセスを止めると、バックグラウンドのタスクも終わっているためである
-- 最後の `stopped` が `background_tasks` を持つ会話では、続きの指示と再開の文の後ろに次の文を足す。止まった理由は問わない (再起動のほか、失敗・利用枠切れ・開発者の停止でもタスクを止める。本書「バックグラウンドのタスクの数」)。AI がもう届かない結果を待ち続けないためである。開発者が自分で書いた指示には足さない
+- 最後の `stopped` が `background_tasks` を持つ会話では、続きの指示と再開の文の後ろに次の文を足す。`background_tasks` を持つのは、再起動の `stopped` と、本書「バックグラウンドのタスクの数」がタスクも止まるとした `stopped` である。AI がもう届かない結果を待ち続けないためである。開発者が自分で書いた指示には足さない
 
   ```text
   裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。

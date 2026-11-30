@@ -27,6 +27,7 @@ export type Conversation = {
   resetsAt: number | null;
   lastSeq: number;
   lastActivityAt: number | null;
+  backgroundTasks: number;
   closedAt: number | null;
 };
 export type ConversationWorkspace = Pick<Conversation, "cwd" | "worktreeId">;
@@ -79,6 +80,7 @@ export interface ConversationStore {
   list(): Conversation[];
   create(conversation: Conversation): void;
   session(id: string, sessionId: string): void;
+  setBackgroundTasks(id: string, count: number): void;
   events(id: string): StoredEvent[];
   recorded(id: string, sdkUuid: string): boolean;
   latestStopSeq(id: string): number | null;

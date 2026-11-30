@@ -52,32 +52,40 @@ function fixture(script: AgentScript, allowResume = true) {
   const agent = new ScriptedAgent(script);
   const clock = new TestClock();
   const signals: RuntimeSignal[] = [];
-  const runtime = new ConversationRuntime({
-    store,
-    agent,
-    images: createImageFiles(home),
-    clock,
-    id: (() => {
-      let n = 0;
-      return () => `id-${++n}`;
-    })(),
-    uuid: (() => {
-      let n = 0;
-      return () => `session-${++n}`;
-    })(),
-    canResume: () => Promise.resolve(allowResume),
-    log: () => {},
-    notice: () => {},
-  });
-  runtime.subscribe((signal) => {
-    signals.push(signal);
-  });
+  const ids = (() => {
+    let n = 0;
+    return () => `id-${++n}`;
+  })();
+  const uuids = (() => {
+    let n = 0;
+    return () => `session-${++n}`;
+  })();
+  const runtimes: ConversationRuntime[] = [];
+  const createRuntime = () => {
+    const created = new ConversationRuntime({
+      store,
+      agent,
+      images: createImageFiles(home),
+      clock,
+      id: ids,
+      uuid: uuids,
+      canResume: () => Promise.resolve(allowResume),
+      log: () => {},
+      notice: () => {},
+    });
+    created.subscribe((signal) => {
+      signals.push(signal);
+    });
+    runtimes.push(created);
+    return created;
+  };
+  const runtime = createRuntime();
   cleanups.push(async () => {
-    await runtime.shutdown();
+    for (const created of runtimes) await created.shutdown();
     database.close();
     removeTempHome(home);
   });
-  const start = (kind: "chat" | "triage" = "chat", message?: string) =>
+  const start = (kind: "chat" | "triage" | "design" | "impl" = "chat", message?: string) =>
     runtime.start({ projectId: "p", kind, cwd: "/tmp", title: "会話", message }).then((r) => {
       const id = r._unsafeUnwrap().conversationId;
       mkdirSync(join(home, "images", id), { recursive: true });
@@ -101,7 +109,13 @@ function fixture(script: AgentScript, allowResume = true) {
       });
     });
   };
-  return { home, database, store, agent, clock, runtime, start, until, signals };
+  const restart = async () => {
+    await runtime.shutdown();
+    const restarted = createRuntime();
+    recover(restarted);
+    return restarted;
+  };
+  return { home, database, store, agent, clock, runtime, start, until, signals, restart };
 }
 const send = (text: string, clientId = text, interrupt = false) => ({
   text,
@@ -425,6 +439,7 @@ class ControlledAgent extends ScriptedAgent {
       send: ({ text }) => {
         this.sent.push({ sessionId: params.sessionId, text });
       },
+      stopBackgroundTasks: () => Promise.resolve(),
       interrupt: () => {
         output.push(turnEnd("error_during_execution"));
         return Promise.resolve();
@@ -713,6 +728,7 @@ it.each(["sync", "async"] as const)(
           [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error("before init")) }),
         },
         send: () => {},
+        stopBackgroundTasks: () => Promise.resolve(),
         interrupt: () => Promise.resolve(),
         close: () => {},
         commands: () => Promise.resolve([]),
@@ -1295,4 +1311,401 @@ it("AI の失敗による停止を記録できないときも、ランナーを�
     .poll(() => logged)
     .toEqual(["AI の停止を記録できませんでした。", "AI の実行に失敗しました。"]);
   expect(f.store.events(id).some((e) => e.type === "stopped")).toBe(false);
+});
+
+describe("バックグラウンドのタスクの数", () => {
+  const backgroundScript: AgentScript = {
+    rules: [
+      {
+        match: "^裏で待つ",
+        after_background: [{ text: "結果を読みました" }, { end: "success" }],
+        steps: [
+          { text: "裏で動かします" },
+          { background: "t1" },
+          { background: "watch", ambient: true },
+          { end: "success" },
+        ],
+      },
+      { match: "^終わりを待たない", steps: [{ background: "t1" }, { end: "success" }] },
+      { match: "^もう一つ裏で動かす", steps: [{ background: "t2" }, { end: "success" }] },
+      { match: "^止めるまで待つ", steps: [{ text: "作業中" }, { hold: true }] },
+      {
+        match: "^番の途中で終わる",
+        steps: [
+          { background: "t1" },
+          {
+            ask: [{ question: "続けますか?", header: "確認", options: [], multi_select: false }],
+          },
+          { text: "続けます" },
+          { end: "success" },
+        ],
+      },
+      { match: "^失敗する", steps: [{ background: "t1" }, { end: "error_during_execution" }] },
+      {
+        match: "^利用枠を使い切る",
+        steps: [
+          { background: "t1" },
+          { rate_limit: { status: "rejected", resetsAt: 123 } },
+          { end: "error_during_execution" },
+        ],
+      },
+    ],
+    fallback: [{ text: "了解しました" }, { end: "success" }],
+  };
+  const changes = (f: ReturnType<typeof fixture>) =>
+    f.signals.flatMap((signal) =>
+      signal.type === "backgroundTasksChanged"
+        ? [{ previous: signal.previous, current: signal.current }]
+        : [],
+    );
+  const stoppedPayload = (f: ReturnType<typeof fixture>, id: string) =>
+    f.store.events(id).findLast((event) => event.type === "stopped")?.payload;
+  const outputsHandled = () => new Promise((resolve) => setImmediate(resolve));
+  const idleWithTask = (f: ReturnType<typeof fixture>, id: string) =>
+    f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+
+  it("タスクを残して番を終えると数が残り、タスクの終わりで SDK が始めた番が終わると 0 になる", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "裏で待つ");
+    await f.until(id, () => f.store.events(id).some((event) => event.type === "turn_end"));
+    expect(f.store.get(id)).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    let duringSdkTurn: unknown;
+    f.runtime.subscribe((signal) => {
+      if (
+        signal.type === "event" &&
+        signal.event.type === "assistant_text" &&
+        signal.event.payload.text === "結果を読みました"
+      )
+        duringSdkTurn = f.store.get(id)?.backgroundTasks;
+    });
+
+    f.agent.finishBackground("t1");
+    await f.until(
+      id,
+      () => f.store.events(id).filter((event) => event.type === "turn_end").length === 2,
+    );
+
+    expect(duringSdkTurn).toBe(1);
+    expect(f.store.get(id)).toMatchObject({ runState: "idle", backgroundTasks: 0 });
+    expect(changes(f)).toEqual([
+      { previous: 0, current: 1 },
+      { previous: 1, current: 0 },
+    ]);
+  });
+
+  it("番の途中で終わったタスクは番の終わりのあとも数え、番が動かないまま 60 秒たつと 0 になって合図が出る", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "番の途中で終わる");
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+    f.agent.finishBackground("t1");
+    const question = f.store.events(id).findLast((event) => event.type === "question");
+    if (question?.type !== "question") throw new Error("質問がありません");
+    (await f.runtime.answer(id, question.payload.request_id, {}))._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+
+    await f.clock.advance(59_999);
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(1);
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    expect(changes(f)).toEqual([
+      { previous: 0, current: 1 },
+      { previous: 1, current: 0 },
+    ]);
+  });
+
+  it("番の終わりより後にタスクが終わると、60 秒の待ちをタスクが終わった時刻から数える", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await idleWithTask(f, id);
+    await f.clock.advance(120_000);
+
+    f.agent.finishBackground("t1");
+    await outputsHandled();
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(59_999);
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+  });
+
+  it("30 分の待ちを、最初の指示ではなくタスクを残した番の終わりから数える", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "最初の指示");
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    await f.clock.advance(31 * 60_000);
+
+    await f.runtime.send(id, send("終わりを待たない"));
+    await idleWithTask(f, id);
+
+    await f.clock.advance(30 * 60_000 - 1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+  });
+
+  it("終わったタスクが残るまま番が動いていれば、60 秒たっても数から外さない", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await idleWithTask(f, id);
+    f.agent.finishBackground("t1");
+    await outputsHandled();
+    await f.runtime.send(id, send("止めるまで待つ"));
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    await f.clock.advance(60_000);
+
+    expect(f.store.get(id)).toMatchObject({ runState: "working", backgroundTasks: 1 });
+  });
+
+  it("サブエージェントの出力は番の始まりに数えず、30 分の待ちを止めない", async () => {
+    const f = fixture(holdScript);
+    const agent = new ControlledAgent({ rules: [] });
+    f.runtime.options.agent = agent;
+    const id = await f.start();
+    await f.runtime.send(id, send("run"));
+    agent.outputs[0].push({ kind: "background_tasks", tasks: [{ taskId: "t1", ambient: false }] });
+    agent.outputs[0].push(turnEnd("success"));
+    await idleWithTask(f, id);
+    agent.outputs[0].push({ kind: "message_start", parentToolUseId: "task" });
+    agent.outputs[0].push({
+      kind: "assistant_text",
+      uuid: "subagent",
+      text: "サブエージェントの発言",
+      parentToolUseId: "task",
+    });
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    await f.clock.advance(30 * 60_000);
+
+    expect(f.store.get(id)).toMatchObject({ runState: "idle", backgroundTasks: 0 });
+  });
+
+  it("動いているタスクが残り、番が動かないまま 30 分たつと数が 0 になり、そのタスクは集合に残っても数えない", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+
+    await f.clock.advance(30 * 60_000 - 1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    await f.runtime.send(id, send("もう一つ裏で動かす"));
+    await f.until(
+      id,
+      () => f.store.events(id).filter((event) => event.type === "turn_end").length === 2,
+    );
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    expect(changes(f)).toEqual([
+      { previous: 0, current: 1 },
+      { previous: 1, current: 0 },
+      { previous: 0, current: 1 },
+    ]);
+  });
+
+  it("開発者が割り込むと、残っていたタスクも止まって数が 0 になる", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+    await f.runtime.send(id, send("止めるまで待つ 1"));
+    await f.until(id, () => f.store.events(id).some((event) => event.type === "assistant_text"));
+
+    (await f.runtime.send(id, send("止めるまで待つ 2", "second", true)))._unsafeUnwrap();
+
+    expect(f.agent.stoppedTasks).toEqual(["t1"]);
+    expect(f.store.get(id)).toMatchObject({ runState: "working", backgroundTasks: 0 });
+  });
+
+  it("実行を手放すと、タスクが残っていても数が 0 になる", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+
+    (await f.runtime.release(id))._unsafeUnwrap();
+
+    expect(f.store.get(id)).toMatchObject({ runState: "idle", backgroundTasks: 0 });
+    expect(changes(f)).toEqual([
+      { previous: 0, current: 1 },
+      { previous: 1, current: 0 },
+    ]);
+  });
+
+  it("ランナーの終了の合図で実行を閉じても数は変わらず、次の起動でその会話が止まった扱いになる", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+
+    await f.runtime.shutdown();
+    expect(f.store.get(id)).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    await f.restart();
+
+    expect(f.store.get(id)).toMatchObject({ runState: "stopped", stopReason: "restarted" });
+  });
+
+  it.each([
+    {
+      kind: "triage",
+      message: "失敗する",
+      runState: "failed",
+      stoppedTasks: ["t1"],
+      backgroundTasks: 0,
+      payload: { reason: "error", background_tasks: 1 },
+    },
+    {
+      kind: "design",
+      message: "失敗する",
+      runState: "failed",
+      stoppedTasks: ["t1"],
+      backgroundTasks: 0,
+      payload: { reason: "error", background_tasks: 1 },
+    },
+    {
+      kind: "impl",
+      message: "失敗する",
+      runState: "failed",
+      stoppedTasks: ["t1"],
+      backgroundTasks: 0,
+      payload: { reason: "error", background_tasks: 1 },
+    },
+    {
+      kind: "triage",
+      message: "利用枠を使い切る",
+      runState: "usage_limited",
+      stoppedTasks: ["t1"],
+      backgroundTasks: 0,
+      payload: { reason: "usage_limit", resets_at: 123_000, background_tasks: 1 },
+    },
+    {
+      kind: "chat",
+      message: "失敗する",
+      runState: "failed",
+      stoppedTasks: [],
+      backgroundTasks: 1,
+      payload: { reason: "error" },
+    },
+  ] as const)(
+    "$kind の会話が「$message」で $runState になると、止めたタスク $stoppedTasks と数 $backgroundTasks が残る",
+    async ({ kind, message, runState, stoppedTasks, backgroundTasks, payload }) => {
+      const f = fixture(backgroundScript);
+      const id = await f.start(kind, message);
+
+      await f.until(id, () => f.store.get(id)?.runState === runState);
+
+      expect(f.agent.stoppedTasks).toEqual(stoppedTasks);
+      expect(f.store.get(id)?.backgroundTasks).toBe(backgroundTasks);
+      expect(stoppedPayload(f, id)).toEqual(payload);
+    },
+  );
+
+  it("開発者が始めた会話でも、開発者が止めるとタスクも止まり、止める前の数が stopped に残る", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+    await f.runtime.send(id, send("止めるまで待つ"));
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    (await f.runtime.stop(id))._unsafeUnwrap();
+
+    expect(f.agent.stoppedTasks).toEqual(["t1"]);
+    expect(f.store.get(id)).toMatchObject({ runState: "stopped", backgroundTasks: 0 });
+    expect(stoppedPayload(f, id)).toEqual({ reason: "user", background_tasks: 1 });
+  });
+
+  it("開発者が始めた会話でも、出力を読めずに実行を閉じたときは、止める前の数が stopped に残る", async () => {
+    const f = fixture(backgroundScript);
+    const open = f.agent.open.bind(f.agent);
+    f.agent.open = (params) => {
+      const session = open(params);
+      return {
+        ...session,
+        output: (async function* () {
+          for await (const output of session.output) {
+            yield output;
+            if (output.kind === "turn_end") throw new Error("出力を読めませんでした。");
+          }
+        })(),
+      };
+    };
+    const id = await f.start("chat", "終わりを待たない");
+
+    await f.until(id, () => f.store.get(id)?.runState === "failed");
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    expect(stoppedPayload(f, id)).toEqual({
+      reason: "error",
+      detail: "出力を読めませんでした。",
+      background_tasks: 1,
+    });
+  });
+
+  it("タスクの終わりで SDK が始めた番を止めると、その番の turn_end と stopped を記録してから止める操作を終える", async () => {
+    const f = fixture(holdScript);
+    const agent = new ControlledAgent({ rules: [] });
+    const open = agent.open.bind(agent);
+    agent.open = (params) => ({ ...open(params), interrupt: () => Promise.resolve() });
+    f.runtime.options.agent = agent;
+    const id = await f.start();
+    await f.runtime.send(id, send("run"));
+    agent.outputs[0].push(turnEnd("success"));
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    agent.outputs[0].push({
+      kind: "assistant_text",
+      uuid: "sdk-turn",
+      text: "結果を読みました",
+      parentToolUseId: null,
+    });
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    const interrupted = f.runtime
+      .interrupt(id, "user")
+      .then(() => f.store.events(id).map((event) => event.type));
+    await new Promise((resolve) => setImmediate(resolve));
+    agent.outputs[0].push(turnEnd("error_during_execution"));
+
+    expect((await interrupted).slice(-3)).toEqual(["assistant_text", "turn_end", "stopped"]);
+    expect(f.store.get(id)).toMatchObject({ runState: "stopped", stopReason: "user" });
+  });
+
+  it("タスクが残る idle の会話は再起動で数を記録して止まり、再開するとタスクが止まったことが届く", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "終わりを待たない");
+    await f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
+    );
+
+    const restarted = await f.restart();
+    expect(stoppedPayload(f, id)).toEqual({
+      reason: "restarted",
+      previous_run_state: "idle",
+      background_tasks: 1,
+    });
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    (await restarted.resume(id))._unsafeUnwrap();
+
+    expect(f.agent.sent.at(-1)?.text).toBe(
+      "中断したところから続けてください。\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。",
+    );
+  });
 });

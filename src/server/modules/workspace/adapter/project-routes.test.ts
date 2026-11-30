@@ -81,6 +81,13 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
         match: "^limit$",
         steps: [{ rate_limit: { status: "rejected", resetsAt: 5 } }, { end: "success" }],
       },
+      { match: "^background$", steps: [{ background: "t1" }, { end: "success" }] },
+      { match: "^done$", steps: [{ end: "success" }] },
+      {
+        match: "^background-turn$",
+        steps: [{ background: "t1" }, { end: "success" }],
+        after_background: [{ text: "結果を見ます" }, { hold: true }],
+      },
     ],
     fallback: [{ text: "作業中" }, { hold: true }],
   });
@@ -182,7 +189,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
     request("/api/projects", "POST", { path, ...(name === undefined ? {} : { name }) });
   async function start(
     message: string,
-    state: "working" | "usage_limited",
+    state: "working" | "usage_limited" | "idle",
     projectId = "p1",
     cwd = repository,
   ) {
@@ -421,6 +428,68 @@ it("作業中と利用枠待ちを止めて解除し、同じ記録と設定で�
       .prepare("SELECT run_state, stop_reason, resets_at FROM conversations ORDER BY id")
       .all(),
   ).toEqual(stoppedIds.map(() => ({ run_state: "stopped", stop_reason: "user", resets_at: null })));
+});
+
+it("バックグラウンドのタスクが残る作業の無い会話も、解除の件数に数えてタスクごと止める", async () => {
+  const f = await fixture();
+  expect((await f.register()).status).toBe(201);
+  const waiting = await f.start("background", "idle");
+  await f.start("done", "idle");
+  expect(f.runner.runtime.store.get(waiting)?.backgroundTasks).toBe(1);
+  expect(await f.request("/api/projects/p1")).toEqual({
+    status: 200,
+    body: {
+      id: "p1",
+      name: "shop-api",
+      path: f.repository,
+      ...defaultSettings,
+      stopTargetCount: 1,
+    },
+  });
+
+  expect(await f.request("/api/projects/p1", "DELETE")).toEqual({
+    status: 200,
+    body: { stoppedConversationIds: [waiting] },
+  });
+
+  expect(f.agent.stoppedTasks).toEqual(["t1"]);
+  expect(f.runner.runtime.store.get(waiting)).toMatchObject({
+    runState: "stopped",
+    stopReason: "user",
+    backgroundTasks: 0,
+  });
+  expect(f.runner.runtime.store.events(waiting).at(-1)?.payload).toEqual({
+    reason: "user",
+    background_tasks: 1,
+  });
+});
+
+it("タスクの終わりで AI が始めた番が動いている会話を解除すると、その番も止めて止まったままにする", async () => {
+  const f = await fixture();
+  expect((await f.register()).status).toBe(201);
+  const waiting = await f.start("background-turn", "idle");
+  f.agent.finishBackground("t1");
+  await vi.waitFor(() =>
+    expect(f.runner.runtime.store.events(waiting).at(-1)?.type).toBe("assistant_text"),
+  );
+
+  expect(await f.request("/api/projects/p1", "DELETE")).toEqual({
+    status: 200,
+    body: { stoppedConversationIds: [waiting] },
+  });
+
+  expect(
+    f.runner.runtime.store
+      .events(waiting)
+      .slice(-3)
+      .map((event) => (event.type === "turn_end" ? event.payload.subtype : event.type)),
+  ).toEqual(["assistant_text", "error_during_execution", "stopped"]);
+  expect(f.runner.runtime.store.events(waiting).at(-1)?.payload).toEqual({ reason: "user" });
+  expect(f.runner.runtime.store.get(waiting)).toMatchObject({
+    runState: "stopped",
+    stopReason: "user",
+    backgroundTasks: 0,
+  });
 });
 
 it("ランナー接続が無い解除は 503 を返して登録を残す", async () => {

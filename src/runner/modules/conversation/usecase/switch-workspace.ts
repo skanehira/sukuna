@@ -30,7 +30,10 @@ export function switchWorkspace(
     if (execution) {
       execution.session.close();
       await execution.consuming;
-      if (runtime.executions.get(id) === execution) runtime.executions.delete(id);
+      if (runtime.executions.get(id) === execution) {
+        runtime.executions.delete(id);
+        runtime.forgetBackgroundTasks(id);
+      }
     }
     if (cancelled()) return err(unavailable);
     if (runtime.closing) return err(conflict());

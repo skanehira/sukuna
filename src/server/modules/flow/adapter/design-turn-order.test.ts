@@ -124,6 +124,7 @@ describe("差し戻しの番と受理した指摘", () => {
               parentToolUseId: null,
             });
         },
+        stopBackgroundTasks: () => Promise.resolve(),
         interrupt: async () => {
           if (first) {
             entered.resolve();
@@ -604,6 +605,7 @@ describe("差し戻しの番と受理した指摘", () => {
             output.close();
             if (ending === "送信例外") throw new Error("通信の送信に失敗");
           },
+          stopBackgroundTasks: () => Promise.resolve(),
           interrupt: async () => output.push(turnEnd("error_during_execution")),
           commands: async () => [],
           close: () => output.close(),

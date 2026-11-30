@@ -112,7 +112,7 @@ const messageSchema = z.looseObject({
     })
     .optional(),
   task_id: z.string().optional(),
-  tasks: z.array(z.object({ task_id: z.string() })).optional(),
+  tasks: z.array(z.object({ task_id: z.string(), ambient: z.boolean().optional() })).optional(),
 });
 
 function streamOutputs(
@@ -244,12 +244,17 @@ export function mapSdkMessage(
       },
     ];
   if (m.type === "system" && m.subtype === "background_tasks_changed") {
-    const ids = new Set((m.tasks ?? []).map((t) => t.task_id));
+    const tasks = m.tasks ?? [];
+    const ids = new Set(tasks.map((t) => t.task_id));
     return [
       ...[...previousTasks]
         .filter((id) => !ids.has(id))
         .map((taskId) => ({ kind: "background_task" as const, taskId, running: false })),
       ...[...ids].map((taskId) => ({ kind: "background_task" as const, taskId, running: true })),
+      {
+        kind: "background_tasks",
+        tasks: tasks.map((t) => ({ taskId: t.task_id, ambient: t.ambient ?? false })),
+      },
     ];
   }
   if (

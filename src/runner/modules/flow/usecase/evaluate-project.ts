@@ -22,6 +22,7 @@ import {
   resumeDependency,
 } from "../domain/instructions";
 import type { IssueNoticePort } from "../domain/ports";
+import { withBackgroundTasksNote } from "../../conversation/domain/background-tasks";
 import type { createFlowGate } from "./flow-gate";
 import type { createMoveState } from "./move-state";
 import type { createImplementationStart } from "./start-implementation";
@@ -263,7 +264,7 @@ export function createEvaluateProject(deps: {
       if (context.hasWithdrawnDependencies) move({ issueId: id, trigger: "dependency_withdrawn" });
       else
         await deliver(id, stage, c, {
-          text: restartInstruction,
+          text: withBackgroundTasksNote(restartInstruction, messages),
           type: "ai_started",
           reason: "restart",
           revision,
@@ -293,7 +294,7 @@ export function createEvaluateProject(deps: {
       await start(record, stage, c, revision, stateChange(origin)?.cause === "reopen");
       return;
     }
-    if (!pr && c?.runState === "idle" && origin) {
+    if (!pr && c?.runState === "idle" && c.backgroundTasks === 0 && origin) {
       const ai = events.findLast((event) => event.seq > origin.seq && started(event, stage));
       const latestInput = messages.findLast((event) => event.type === "user_message");
       const end = messages.findLast((event) => event.type === "turn_end");

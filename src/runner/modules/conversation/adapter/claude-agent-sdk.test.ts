@@ -230,3 +230,51 @@ it("確認なしで使わせるアプリのツールだけを options.allowedToo
   expect(options?.allowedTools).toEqual(["mcp__sukuna__recap_read"]);
   session.close();
 });
+
+it("バックグラウンドのタスクだけを止める操作は、番を止めずに活動のタスクごとに stopTask を呼ぶ", async () => {
+  const messages = new AsyncQueue<unknown>();
+  const actions: string[] = [];
+  const sdk = new ClaudeAgentSdk({
+    query: () => ({
+      [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+      interrupt: () => {
+        actions.push("interrupt");
+        return Promise.resolve();
+      },
+      stopTask: (id) => {
+        actions.push(id);
+        return Promise.resolve();
+      },
+      supportedCommands: () => Promise.resolve([]),
+      close: () => messages.close(),
+    }),
+    forkSession: () => Promise.resolve({ sessionId: "fork" }),
+  });
+  const session = sdk.open({
+    sessionId: "session",
+    resume: false,
+    cwd: "/repo",
+    model: null,
+    permissionMode: "bypassPermissions",
+    appendSystemPrompt: "",
+    appTools: [],
+    context: { conversationId: "c", projectId: "p", issueId: null },
+    onQuestion: () => Promise.resolve({}),
+    onPermission: () => Promise.resolve({ behavior: "allow" }),
+  });
+  messages.push({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: [
+      { task_id: "agent", task_type: "local_agent", description: "レビュー" },
+      { task_id: "watch", task_type: "local_bash", description: "監視", ambient: true },
+    ],
+  });
+  const iterator = session.output[Symbol.asyncIterator]();
+  for (let index = 0; index < 3; index++) await iterator.next();
+
+  await session.stopBackgroundTasks();
+
+  expect(actions).toEqual(["agent"]);
+  session.close();
+});

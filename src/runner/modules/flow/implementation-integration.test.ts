@@ -1377,3 +1377,79 @@ it("データのない未初期化 gitlink は正常に片付ける", async () =
   expect(f.events("ready").at(-1)?.type).toBe("worktree_removed");
   expect(existsSync(c.cwd)).toBe(false);
 });
+
+it.each([
+  { result: "報告すると次の状態へ進む", reports: true, stopReason: "merge_confirm" },
+  { result: "報告なしで終わると停止中になる", reports: false, stopReason: "failed" },
+])(
+  "催促のあとに AI がバックグラウンドのタスクを待って番を終えても停止せず、タスクの終わりのあとの番で$result",
+  async ({ reports, stopReason }) => {
+    const path = prepareGit();
+    const head = git(path, "rev-parse", "HEAD");
+    const agent = new ScriptedAgent({
+      rules: [
+        { match: "^#42", steps: [{ end: "success" }] },
+        {
+          match: "^この issue の結果を report_ready_for_merge",
+          after_background: [
+            { text: "テストが終わりました" },
+            ...(reports ? [tool("report_ready_for_merge", readyReport(head, null))] : []),
+            { end: "success" },
+          ],
+          steps: [{ background: "test" }, { end: "success" }],
+        },
+      ],
+      fallback: [{ hold: true }],
+    });
+    f.runner.runtime.options.agent = agent;
+    await ready("ready", 42, true);
+    await expect.poll(() => conversation()).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    expect(state("ready")).toBe("implementing");
+    expect(f.events("ready").filter(({ type }) => type === "report_nudged")).toHaveLength(1);
+    f.setTime(1_001_000);
+
+    agent.finishBackground("test");
+
+    await expect.poll(() => state("ready")).toBe("stopped");
+    expect(f.events("ready").at(-1)).toMatchObject({
+      createdAt: 1_001_000,
+      payload: { stopReason },
+    });
+  },
+);
+
+it("動いているバックグラウンドのタスクを残した実装の AI は、30 分たつと報告の催促を受ける", async () => {
+  prepareGit();
+  f.runner.runtime.options.agent = new ScriptedAgent({
+    rules: [{ match: "^#42", steps: [{ background: "server" }, { end: "success" }] }],
+    fallback: [{ hold: true }],
+  });
+  await ready();
+  await expect.poll(() => conversation()).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+  expect(f.events("ready").some(({ type }) => type === "report_nudged")).toBe(false);
+
+  await f.advanceTo(1_000_000 + 30 * 60_000);
+
+  await expect
+    .poll(() => f.events("ready").filter(({ type }) => type === "report_nudged"))
+    .toHaveLength(1);
+  expect(conversation()?.backgroundTasks).toBe(0);
+});
+
+it("バックグラウンドのタスクの終わりを待って番を終えた実装の AI には、再起動のあとタスクが止まったことを伝える続きの指示が届く", async () => {
+  prepareGit();
+  f.runner.runtime.options.agent = new ScriptedAgent({
+    rules: [{ match: "^#42", steps: [{ background: "test" }, { end: "success" }] }],
+    fallback: [{ hold: true }],
+  });
+  await ready();
+  await expect.poll(() => conversation()).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+
+  await f.restart();
+
+  await expect
+    .poll(() => f.agent.sent.map(({ text }) => text))
+    .toEqual([
+      `${restartInstruction}\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。`,
+    ]);
+});
