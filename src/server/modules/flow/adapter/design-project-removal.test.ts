@@ -60,11 +60,8 @@ describe("設計の反映とプロジェクトの解除", () => {
       if (mode === "リモートへ直接" || mode === "PR")
         f.options({ usesGithub: true, designMergeMode: mode === "PR" ? "pr" : "direct" });
       const tree = await f.prepare(mode !== "変更なし");
-      if (mode === "反映の失敗") {
-        writeFileSync(join(f.repository, "design.md"), "first\nconflicting main\nlast\n");
-        git(f.repository, "add", "design.md");
-        git(f.repository, "commit", "-qm", "main changes the same line");
-      }
+      if (mode === "反映の失敗")
+        writeFileSync(join(f.repository, "design.md"), "first\nlocal uncommitted\nlast\n");
       const mainPath = mode === "リモートへ直接" ? f.remote : f.repository;
       const before = git(mainPath, "rev-parse", "main");
       const entered = deferred();

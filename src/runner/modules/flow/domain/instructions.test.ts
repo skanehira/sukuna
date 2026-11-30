@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 import {
+  conflictInstruction,
   firstInstruction,
   missingReport,
   nudgeInstruction,
@@ -58,4 +59,25 @@ it("続きの指示と催促が設計書に一致する", () => {
     doc.match(/文は「(依存先の取り下げが解消しました.*?)」とする/)?.[1],
   );
   expect(missingReport).toBe(doc.match(/detail` は「(結果の報告が無いまま.*?)」とする/)?.[1]);
+});
+
+it.each([
+  { usesGithub: true, merge: "git fetch origin main を実行し、origin/main を" },
+  { usesGithub: false, merge: "手元の main を" },
+])("衝突を解く指示が設計書に一致する (GitHub を使う: $usesGithub)", ({ usesGithub, merge }) => {
+  const review = readFileSync(
+    new URL("../../../../../docs/design/features/design-review.md", import.meta.url),
+    "utf8",
+  );
+  const expected = readBlock(review.split("**衝突を見つけたとき**")[1]!)
+    .replace(/<GitHub を使う: .*? \/ 使わない: .*?を>/, merge)
+    .replace("<パス>", "docs/a.md、docs/b.md、docs/c.md ほか 1 件");
+  expect(
+    conflictInstruction({ defaultBranch: "main", usesGithub }, [
+      "docs/a.md",
+      "docs/b.md",
+      "docs/c.md",
+      "docs/d.md",
+    ]),
+  ).toBe(expected);
 });

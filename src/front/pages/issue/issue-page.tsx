@@ -433,6 +433,7 @@ export function IssuePage({
           controller={controller}
           design={design}
           stopDetail={issue.stopDetail}
+          stopReason={issue.stopReason}
           subscribe={subscribeDesign ?? subscribe}
           loadConversation={loadConversation}
           showConversation={showConversation}

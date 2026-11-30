@@ -1,5 +1,6 @@
 import { err, ok, type Result } from "neverthrow";
 import {
+  designConflictWait,
   designEvents,
   designSubmittedSchema,
   designApprovalEventSchema,
@@ -25,13 +26,16 @@ export async function getDesign(
   const reflection = designReflectedEventSchema.safeParse(history.reflected?.payload);
   const pr = designPrCreatedSchema.safeParse(history.pr?.payload);
   const failure = designFailureSchema.safeParse(history.failure?.payload);
+  const status = designStatus(record.issue.state, record.events);
+  const waiting = status === "resolving_conflict" ? designConflictWait(record.events) : undefined;
+  const resolved = selection.data?.resolvedConflict;
   const diff = selection.success
     ? await deps.git.diff(record.project.path, selection.data.baseCommit, selection.data.headCommit)
     : [];
   return ok({
     issueId: id,
     state: record.issue.state,
-    status: designStatus(record.issue.state, record.events),
+    status,
     designConversationId: record.conversation?.id ?? null,
     submittedAt: history.submission?.createdAt ?? null,
     policy: selection.data?.policy ?? null,
@@ -49,7 +53,12 @@ export async function getDesign(
       prUrl: reflection.data?.prUrl ?? pr.data?.prUrl ?? null,
       failure: failure.data?.message ?? null,
       reflectedCommit: reflection.data?.commit ?? null,
+      carried:
+        approval.data?.carriedFrom !== undefined && (history.reflecting || !!history.reflected),
     },
+    conflict: waiting
+      ? { paths: waiting.payload.paths, carried: null, reason: null, changedPaths: [] }
+      : (resolved ?? null),
     unsentInstructionCount: record.unsentInstructionCount,
   });
 }

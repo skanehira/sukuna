@@ -4,6 +4,7 @@ import type { IssueDataRepository, IssueEvent } from "../../../../shared/issue/p
 import type { IssueRecord } from "../../../../shared/issue/schema";
 import type { WorktreeActivityReservation } from "../../../../shared/workspace/worktree-activity";
 import type { DesignProject } from "../../../../shared/design/records";
+import type { ConflictCarryDecision } from "./conflict-carry";
 import type { DesignWorktree, DesignWorkspaceRequest } from "./design-ports";
 import type { IssueRepositoryPort } from "./ports";
 import type { TransitionContext } from "./transition";
@@ -46,8 +47,10 @@ export interface StageDesign {
     id: string,
     conversationId: string,
     input: { policy: string; checks: string[] },
-  ): Promise<Result<void, DesignError>>;
+  ): Promise<Result<ConflictCarryDecision | null, DesignError>>;
   sendPrInstruction(id: string, url: string): Promise<Result<void, DesignError>>;
+  sendConflictInstruction(id: string): Promise<Result<void, DesignError>>;
+  startCarried(id: string): void;
   completePr(id: string, lastAssistantText: string): Promise<Result<void, DesignError>>;
   recoverApproval(id: string): Promise<void>;
   drain(): Promise<unknown>;

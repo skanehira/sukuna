@@ -1,7 +1,9 @@
 import { err, ok } from "neverthrow";
 import { unavailableRunnerError } from "../../../../shared/ipc";
 import {
+  designConflictWait,
   designEvents,
+  designPathList,
   designSubmittedSchema,
   designPrCreatedSchema,
   designPrTargetFromRecordedUrl,
@@ -15,6 +17,7 @@ import {
   type DesignPrTarget,
 } from "../../../../shared/api/design";
 import { designPrStarted } from "../domain/design-pr-activity";
+import { conflictInstruction } from "../domain/instructions";
 import type { DesignRecord } from "../../../../shared/design/records";
 import type {
   WorktreeActivityLease,
@@ -357,23 +360,30 @@ export function createReflectDesign(
     let commit: string | null = null;
     if (mode === "direct") {
       const plan = designReflectionPlanSchema.safeParse(history.plan?.payload);
-      const reflected = await deps.git.reflect(record.project, tree, submission, {
-        plan: plan.success ? plan.data : undefined,
-        savePlan: (planned) =>
-          deps.transaction((repo) => {
-            const latest = repo.read(record.issue.id);
-            if (
-              !latest ||
-              latest.issue.state !== "design_review" ||
-              designEvents(latest.events).approval?.seq !== history.approval?.seq
-            )
-              return false;
-            repo.append(latest, "design_reflection_prepared", planned, deps.clock.now());
-            return true;
-          }, lease),
-      });
+      const reflected = await deps.git.reflect(
+        record.project,
+        tree,
+        { ...submission, rewrite: submission.resolvedConflict !== undefined },
+        {
+          plan: plan.success ? plan.data : undefined,
+          savePlan: (planned) =>
+            deps.transaction((repo) => {
+              const latest = repo.read(record.issue.id);
+              if (
+                !latest ||
+                latest.issue.state !== "design_review" ||
+                designEvents(latest.events).approval?.seq !== history.approval?.seq
+              )
+                return false;
+              repo.append(latest, "design_reflection_prepared", planned, deps.clock.now());
+              return true;
+            }, lease),
+        },
+      );
       if (reflected.isErr()) return recordFailure(record, reflected.error.message, lease);
-      commit = reflected.value;
+      if (reflected.value.kind === "conflict")
+        return conflictFound(record, history.approval!.seq, reflected.value, lease);
+      commit = reflected.value.commit;
     } else {
       const latest = await deps.git.head(record.project.path, `refs/heads/${tree.branch}`);
       if (latest.isErr() || latest.value !== submission.headCommit)
@@ -392,6 +402,151 @@ export function createReflectDesign(
       );
     lease.release();
     await cleanup(record, mode === "direct" ? submission.headCommit : undefined);
+  }
+
+  async function conflictFound(
+    record: DesignRecord,
+    approvalSeq: number,
+    found: { paths: string[]; targetCommit: string },
+    lease: WorktreeActivityLease,
+  ) {
+    const developerApproval = record.events.findLast(
+      (event) =>
+        event.type === "design_approved" &&
+        designApprovalEventSchema.safeParse(event.payload).data?.carriedFrom === undefined,
+    );
+    const rounds = record.events.filter(
+      (event) =>
+        event.type === "design_conflict_found" && event.seq > (developerApproval?.seq ?? 0),
+    ).length;
+    if (rounds >= 2)
+      return recordFailure(
+        record,
+        `AI が衝突を 2 回解いた後も、既定ブランチの変更と設計書の変更がぶつかりました (${designPathList(found.paths)})。もう一度承認するか、差し戻してください`,
+        lease,
+      );
+    const notice = deps.transaction((repo) => {
+      const latest = repo.read(record.issue.id);
+      if (
+        latest?.issue.state !== "design_review" ||
+        !designEvents(latest.events).reflecting ||
+        designEvents(latest.events).approval?.seq !== approvalSeq
+      )
+        return null;
+      const now = deps.clock.now();
+      if (!repo.move(latest, "design_conflict", now)) return null;
+      return repo.append(
+        latest,
+        "design_conflict_found",
+        { paths: found.paths, targetCommit: found.targetCommit, round: rounds + 1 },
+        now,
+      );
+    }, lease);
+    if (!notice)
+      return recordFailure(
+        record,
+        "設計の反映結果を記録できませんでした。issue を読み直してください",
+        lease,
+      );
+    deps.notices.publish(notice);
+    lease.release();
+    await sendConflictInstruction(record.issue.id);
+  }
+
+  async function sendConflictInstruction(id: string) {
+    const initial = deps.repo.read(id);
+    const conversationId = initial?.conversation?.id;
+    if (!conversationId) return err(designNotFound);
+    return runtime.serial(conversationId, async () => {
+      const latest = deps.repo.read(id);
+      const conversation = runtime.store.get(conversationId);
+      if (!latest || !conversation || conversation.closedAt !== null || runtime.closing)
+        return err(designConflict);
+      if (!allowsDesignInstruction(latest)) return ok(undefined);
+      const waiting = designConflictWait(latest.events);
+      if (latest.issue.state !== "design" || !waiting) return err(designConflict);
+      const eligible = () => {
+        const record = deps.repo.read(id);
+        const current = record && designConflictWait(record.events);
+        return (
+          record?.issue.state === "design" &&
+          current?.event.seq === waiting.event.seq &&
+          allowsDesignInstruction(record) &&
+          !runtime.store
+            .list()
+            .some(
+              (c) =>
+                c.issueId === id &&
+                c.kind !== "chat" &&
+                c.kind !== "thread" &&
+                activeStates.includes(c.runState),
+            ) &&
+          !record.events.some(
+            (event) =>
+              event.type === "ai_started" &&
+              event.seq > current.origin.seq &&
+              typeof event.payload === "object" &&
+              event.payload !== null &&
+              "reason" in event.payload &&
+              event.payload.reason === "design_conflict",
+          )
+        );
+      };
+      if (!eligible()) return ok(undefined);
+      let notice: ReturnType<typeof deps.repo.append> | undefined;
+      const result = await runtime.deliver(
+        conversationId,
+        {
+          text: conflictInstruction(latest.project, waiting.payload.paths),
+          images: [],
+          origin: "flow",
+        },
+        {
+          events: [],
+          check: () => (eligible() ? null : designConflict),
+          before: () => {
+            const recorded = deps.repo.read(id)!;
+            notice = deps.repo.append(
+              recorded,
+              "ai_started",
+              { kind: "design", reason: "design_conflict", conversationId },
+              deps.clock.now(),
+            );
+          },
+        },
+        { includeQueued: false },
+      );
+      if (result.isErr()) {
+        if (!eligible()) return ok(undefined);
+        deps.alert(id, result.error.message);
+        return err(result.error);
+      }
+      if (notice) deps.notices.publish(notice);
+      return ok(undefined);
+    });
+  }
+
+  function startCarried(id: string) {
+    const record = deps.repo.read(id);
+    if (!record || record.issue.state !== "design_review") return;
+    const history = designEvents(record.events);
+    const approval = designApprovalEventSchema.safeParse(history.approval?.payload);
+    if (!history.reflecting || approval.data?.carriedFrom === undefined) return;
+    const conversation = record.conversation && runtime.store.get(record.conversation.id);
+    if (conversation && activeStates.includes(conversation.runState)) return;
+    void recoverApproval(id).catch((error: unknown) => {
+      deps.log(error);
+      try {
+        recordFailure(
+          record,
+          error instanceof ProjectRunBlocked
+            ? error.message
+            : "設計書を反映できませんでした。状態を確認してから、もう一度操作してください",
+        );
+      } catch (failure) {
+        deps.log(failure);
+      }
+    });
   }
 
   async function reflectPr(
@@ -490,7 +645,7 @@ export function createReflectDesign(
     await sendPrInstruction(issue.id, pr.url);
   }
 
-  function allowsPr(record: DesignRecord) {
+  function allowsDesignInstruction(record: DesignRecord) {
     return (
       deps.allowPrInstruction?.(record.project.id) ??
       (!record.project.flowPaused && record.project.autoStages.includes("design"))
@@ -506,7 +661,7 @@ export function createReflectDesign(
       const conversation = runtime.store.get(conversationId);
       if (!latest || !conversation || conversation.closedAt !== null || runtime.closing)
         return err(designConflict);
-      if (!allowsPr(latest)) return ok(undefined);
+      if (!allowsDesignInstruction(latest)) return ok(undefined);
       const pending = designEvents(latest.events);
       const activePr = designPrCreatedSchema.safeParse(pending.pr?.payload);
       if (latest.issue.state !== "design" || !activePr.success || activePr.data.prUrl !== url)
@@ -518,7 +673,7 @@ export function createReflectDesign(
         return (
           record?.issue.state === "design" &&
           latestPr?.seq === mark.seq &&
-          allowsPr(record) &&
+          allowsDesignInstruction(record) &&
           !runtime.store
             .list()
             .some(
@@ -627,6 +782,8 @@ export function createReflectDesign(
     approve,
     completePr,
     sendPrInstruction,
+    sendConflictInstruction,
+    startCarried,
     recoverApproval,
     reflecting: (id: string) => busy.has(id),
     drain,

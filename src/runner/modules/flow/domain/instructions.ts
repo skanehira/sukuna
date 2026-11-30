@@ -1,3 +1,4 @@
+import { designPathList } from "../../../../shared/api/design";
 import type { Stage } from "./evaluate";
 
 const triage = [
@@ -75,6 +76,24 @@ export const resumeDependency = "依存先の取り下げが解消しました�
 export const restartInstruction =
   "ランナーが再起動しました。中断したところから続けてください。直前のツールの実行は結果が分からないので、必要なら確かめ直してください。";
 export const missingReport = "結果の報告が無いまま AI が番を終えました";
+
+export function conflictInstruction(
+  project: { defaultBranch: string; usesGithub: boolean },
+  paths: string[],
+) {
+  const branch = project.defaultBranch;
+  const source = project.usesGithub
+    ? `git fetch origin ${branch} を実行し、origin/${branch} を`
+    : `手元の ${branch} を`;
+  return [
+    `承認された設計を既定ブランチへ反映しようとしたところ、既定ブランチの変更とぶつかりました (${designPathList(paths)})。次の手順で衝突を解いてください。`,
+    "",
+    `1. ${source} このブランチに git merge で取り込んでください。rebase はしないでください。`,
+    "2. 衝突した箇所は、既定ブランチ側で決まった内容を残し、この設計の変更をその上に載せる形で解いてください。衝突した箇所のほかは変えないでください。",
+    "3. どちらの変更を残すか決められないとき (2 つの設計の方針がぶつかるとき) は、選択肢を付けて report_needs_human で開発者に尋ねてください。",
+    "4. 解いたらコミットし、report_design で報告してください。policy と checks は前回の報告と同じにし、policy の末尾に、衝突をどう解いたかを 1〜3 行で足してください。",
+  ].join("\n");
+}
 
 export function nudgeInstruction(stage: Stage) {
   return `この issue の結果を report_${stage} で報告してください。人の判断が要るときは report_needs_human で報告してください`;

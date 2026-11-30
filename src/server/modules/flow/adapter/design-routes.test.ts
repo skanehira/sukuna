@@ -274,18 +274,22 @@ describe("設計のAPIとランナー", () => {
     });
   });
 
-  it("既定ブランチと同じ行の変更が競合すると反映を中止して失敗を返す", async () => {
+  it("既定ブランチと同じ行の変更が競合すると反映を止め、設計の AI に衝突を解かせる", async () => {
+    f.runner.runtime.options.agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
     const tree = await f.prepare();
     writeFileSync(join(f.repository, "design.md"), "first\nincompatible\nlast\n");
     git(f.repository, "add", ".");
     git(f.repository, "commit", "-qm", "advance main");
     const main = git(f.repository, "rev-parse", "HEAD");
     expect((await approve(tree.head)).status).toBe(202);
-    await expect.poll(() => f.events().at(-1)?.type).toBe("design_reflect_failed");
+    await expect
+      .poll(() => f.events().some(({ type }) => type === "design_conflict_found"))
+      .toBe(true);
     expect(await read()).toMatchObject({
-      state: "design_review",
-      status: "reviewing",
-      reflection: { failure: expect.stringContaining("design.md") },
+      state: "design",
+      status: "resolving_conflict",
+      reflection: { failure: null },
+      conflict: { paths: ["design.md"], carried: null, reason: null, changedPaths: [] },
     });
     expect(git(tree.path, "status", "--porcelain")).toBe("");
     expect(git(tree.path, "rev-parse", "HEAD")).toBe(tree.head);

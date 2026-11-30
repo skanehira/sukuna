@@ -2,12 +2,14 @@ import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { expect, it, vi } from "vite-plus/test";
+import type { DesignResponse } from "../../../shared/api/design";
 import type { IssueView } from "../../../shared/issue/schema";
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { ConversationApiError } from "../../lib/conversation/api";
 import type { ConversationSession } from "../../lib/conversation/session";
+import type { IssueDesign } from "./design-view";
 import { IssuePage } from "./issue-page";
 import { issueApi, issueView } from "./issue.test-support";
 
@@ -21,6 +23,7 @@ function mount(
     loadConversation?: (id: string) => Promise<ConversationSession>;
     getIssue?: (id: string) => Promise<IssueView>;
     stopConversation?: (id: string) => Promise<unknown>;
+    design?: IssueDesign;
   } = {},
 ) {
   const navigate = vi.fn();
@@ -50,6 +53,7 @@ function mount(
             positionKey="/issues/i"
             openAtTail={false}
             refreshListings={() => {}}
+            design={extra.design}
           />
         }
       />
@@ -83,6 +87,53 @@ it("Ctrl+l と Ctrl+h で履歴を増やさず表示を切り替える", async (
     ["/issues/i/design", undefined],
     ["/issues/i/conversation", undefined],
   ]);
+});
+
+it("衝突の解消待ちで AI が尋ねて止まった issue は、「設計」の表示の先頭に答えると続くことを出す", async () => {
+  const resolving: DesignResponse = {
+    issueId: "i",
+    state: "stopped",
+    status: "resolving_conflict",
+    policy: "在庫を先に確保する。",
+    checks: [],
+    files: [],
+    reflection: {
+      mode: "direct",
+      failure: null,
+      prUrl: null,
+      reflectedCommit: null,
+      carried: false,
+    },
+    conflict: { paths: ["design.md"], carried: null, reason: null, changedPaths: [] },
+    designConversationId: null,
+    submittedAt: 123,
+    headCommit: "a".repeat(40),
+    unsentInstructionCount: 0,
+  };
+  const { editor } = mount(
+    issueView({ state: "stopped", stoppedFrom: "design", stopReason: "question" }),
+    undefined,
+    {
+      design: {
+        api: {
+          get: async () => resolving,
+          approve: async () => ({ status: "reflecting" }),
+          reject: async () => ({ deliveredStockIds: [] }),
+        },
+      },
+    },
+  );
+  act(() => editor().focus());
+  await act(async () => {
+    fireEvent.keyDown(editor().contentDOM, { key: "l", ctrlKey: true });
+  });
+
+  expect(
+    await screen.findByText(
+      "承認済み。既定ブランチとの衝突について、AI が判断を求めています。設計の会話で答えると続きます",
+      { exact: true },
+    ),
+  ).toBeVisible();
 });
 
 it("閉じた issue の再開メニューから確認なしで API に送り、精査待ちに切り替える", async () => {

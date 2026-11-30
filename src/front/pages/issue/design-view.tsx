@@ -3,6 +3,7 @@ import { useContext, useMemo, useRef, useState } from "react";
 import { useEffect } from "react";
 import useSWR from "swr";
 import { emptyDesignRejection } from "../../../shared/api/design";
+import type { IssueStopReason } from "../../../shared/issue/state";
 import { ScreenOpeningContext, type BufferController } from "../../buffer/controller";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { LineInfo } from "../../buffer/line";
@@ -35,6 +36,7 @@ export function DesignView({
   subscribe,
   loadConversation,
   stopDetail,
+  stopReason = null,
   showConversation,
 }: {
   id: string;
@@ -45,6 +47,7 @@ export function DesignView({
   subscribe: LifecycleFeed;
   loadConversation?: (id: string) => Promise<ConversationSession>;
   stopDetail: string | null;
+  stopReason?: IssueStopReason | null;
   showConversation: (conversationId?: string) => void;
 }) {
   const opening = useContext(ScreenOpeningContext) ?? controller.screenOpening();
@@ -260,6 +263,7 @@ export function DesignView({
           : data,
         expanded,
         open,
+        stopReason,
       )
     : [
         {

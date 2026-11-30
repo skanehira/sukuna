@@ -38,7 +38,8 @@ const design: DesignResponse = {
       ],
     },
   ],
-  reflection: { mode: "direct", failure: null, prUrl: null, reflectedCommit: null },
+  reflection: { mode: "direct", failure: null, prUrl: null, reflectedCommit: null, carried: false },
+  conflict: null,
   designConversationId: "design",
   submittedAt: 123,
   headCommit: "a".repeat(40),
@@ -119,11 +120,112 @@ it.each([
       prUrl: "https://github.com/example/design/pull/1",
       reflectedCommit: "b".repeat(40),
       failure: status === "merge_failed" ? "CI に失敗" : null,
+      carried: false,
     },
   });
   expect(lines[0].text).toBe(front);
   expect(lines.filter(({ kind }) => kind === "menu")).toHaveLength(status === "reviewing" ? 2 : 0);
 });
+
+const resolving = {
+  ...design,
+  state: "design",
+  status: "resolving_conflict",
+  conflict: { paths: ["design.md"], carried: null, reason: null, changedPaths: [] },
+} satisfies DesignResponse;
+
+it("衝突の解消待ちは、ぶつかったファイルと AI が解いていることを先頭に出し、操作を出さない", () => {
+  const lines = designLines(resolving);
+  expect({ front: lines[0].text, menus: lines.filter(({ kind }) => kind === "menu") }).toEqual({
+    front:
+      "承認済み。既定ブランチの変更とぶつかったため (design.md)、AI が既定ブランチを取り込んで衝突を解いています",
+    menus: [],
+  });
+});
+
+it.each([
+  {
+    stopReason: "question",
+    front:
+      "承認済み。既定ブランチとの衝突について、AI が判断を求めています。設計の会話で答えると続きます",
+  },
+  { stopReason: "usage_limit", front: "承認済み。利用枠が戻ると、AI が衝突の解消を続けます" },
+  {
+    stopReason: "dependency_withdrawn",
+    front: "承認済み。依存先が取り下げられたため、衝突の解消を止めています",
+  },
+  {
+    stopReason: "failed",
+    front:
+      "承認済み。既定ブランチとの衝突を解く途中で、AI が止まりました。設計の会話で再開するか指示を送ると続きます",
+  },
+] as const)(
+  "衝突の解消待ちで止まると、止まった理由 $stopReason の文を先頭に出す",
+  ({ stopReason, front }) => {
+    expect(
+      designLines({ ...resolving, state: "stopped" }, new Set(), undefined, stopReason)[0].text,
+    ).toBe(front);
+  },
+);
+
+it.each([
+  {
+    reason: "changed",
+    text: "衝突した箇所のほかにも変わった設計書があるため (docs/b.md)",
+  },
+  {
+    reason: "file_conflict",
+    text: "ファイルの削除か名前の変更がぶつかったため (docs/b.md)",
+  },
+  { reason: "empty", text: "解いた結果、設計書の変更が無くなったため" },
+  { reason: "mode_changed", text: "反映のしかたが変わったため" },
+  { reason: "unregistering", text: "プロジェクトの登録を解除しているため" },
+] as const)("引き継げなかった設計レビューは、理由 $reason の文と操作を出す", ({ reason, text }) => {
+  const lines = designLines({
+    ...design,
+    conflict: { paths: ["docs/a.md"], carried: false, reason, changedPaths: ["docs/b.md"] },
+  });
+  expect({
+    front: lines[0].text,
+    menus: lines.filter(({ kind }) => kind === "menu").length,
+  }).toEqual({
+    front: `AI が既定ブランチとの衝突を解きました。${text}、読み直して承認してください`,
+    menus: 2,
+  });
+});
+
+it("引き継げなかった版を承認して反映に失敗したら、引き継げなかった文の代わりに失敗の理由を出す", () => {
+  const lines = designLines({
+    ...design,
+    conflict: { paths: ["docs/a.md"], carried: false, reason: "empty", changedPaths: [] },
+    reflection: { ...design.reflection, failure: "既定ブランチへ push できませんでした" },
+  });
+  expect(lines[0].text).toBe("反映できませんでした: 既定ブランチへ push できませんでした");
+});
+
+it("引き継いだ承認で反映した設計は、AI が衝突を解いて反映したコミットを出す", () => {
+  const lines = designLines({
+    ...design,
+    state: "ready",
+    status: "approved",
+    reflection: { ...design.reflection, reflectedCommit: "c".repeat(40), carried: true },
+  });
+  expect(lines[0].text).toBe(
+    "承認済み (AI が既定ブランチとの衝突を解いて反映したコミット ccccccc)",
+  );
+});
+
+it.each([
+  { paths: ["a.md", "b.md", "c.md"], listed: "a.md、b.md、c.md" },
+  { paths: ["a.md", "b.md", "c.md", "d.md"], listed: "a.md、b.md、c.md ほか 1 件" },
+])(
+  "ぶつかったファイルは 3 件まで並べ、4 件以上は残りの件数を出す ($listed)",
+  ({ paths, listed }) => {
+    expect(designLines({ ...resolving, conflict: { ...resolving.conflict, paths } })[0].text).toBe(
+      `承認済み。既定ブランチの変更とぶつかったため (${listed})、AI が既定ブランチを取り込んで衝突を解いています`,
+    );
+  },
+);
 
 it("バイナリの差分にはファイルパスと表示できない理由を出す", () => {
   const file = { ...design.files[0], binary: true };

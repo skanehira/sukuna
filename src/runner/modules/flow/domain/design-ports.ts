@@ -50,6 +50,16 @@ export interface DesignWorkspaceGit {
   mergedPrHeads(cwd: string, urls: string[]): Promise<string[]>;
 }
 
+export type DesignReflection =
+  | { kind: "reflected"; commit: string }
+  | { kind: "conflict"; paths: string[]; targetCommit: string };
+export type DesignComposition = {
+  tree: string;
+  conflicts: string[];
+  textConflicts: string[];
+  fileConflicts: string[];
+};
+
 export interface DesignGit {
   head(cwd: string, ref: string): GitResult<string>;
   range(
@@ -61,9 +71,13 @@ export interface DesignGit {
   reflect(
     project: DesignProject,
     tree: DesignWorktree,
-    approved: Pick<DesignSubmission, "baseCommit" | "headCommit">,
+    approved: Pick<DesignSubmission, "baseCommit" | "headCommit"> & { rewrite?: boolean },
     recovery: { plan?: DesignReflectionPlan; savePlan(plan: DesignReflectionPlan): boolean },
-  ): GitResult<string>;
+  ): GitResult<DesignReflection>;
+  contains(cwd: string, commit: string, tip: string): GitResult<boolean>;
+  compose(cwd: string, base: string, ours: string, theirs: string): GitResult<DesignComposition>;
+  changedPaths(cwd: string, tree: string, commit: string): GitResult<string[]>;
+  readFile(cwd: string, revision: string, path: string): GitResult<string | null>;
   pushBranch(tree: DesignWorktree, head: string, remote: string): GitResult<void>;
   canonical(path: string): Promise<string>;
   pushRemote(cwd: string): GitResult<string>;

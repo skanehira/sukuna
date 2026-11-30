@@ -5,6 +5,7 @@ import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
 import { createWorktreeGit } from "../../../../server/modules/workspace/adapter/git-cli";
 import type { ConversationRuntime } from "../../conversation/usecase/runtime";
+import { ProjectRunBlocked } from "../../conversation/domain/conversation-store";
 import {
   createGitCli,
   createImplementationGit,
@@ -63,7 +64,17 @@ export function createDesignFlow(
   return {
     workspace,
     attachWorkspace,
-    submit: createSubmitDesign(deps),
+    submit: createSubmitDesign(deps, {
+      reserveProject(projectId) {
+        try {
+          return runtime.store.reserveProjectRun(projectId);
+        } catch (error) {
+          if (error instanceof ProjectRunBlocked) return null;
+          throw error;
+        }
+      },
+      startCarried: (id) => reflect.startCarried(id),
+    }),
     reject: createRejectDesign(
       deps,
       runtime,
@@ -75,6 +86,8 @@ export function createDesignFlow(
     completePr: reflect.completePr,
     recoverApproval: reflect.recoverApproval,
     sendPrInstruction: reflect.sendPrInstruction,
+    sendConflictInstruction: reflect.sendConflictInstruction,
+    startCarried: reflect.startCarried,
     drain: () =>
       Promise.all([reflect.drain(), runtime.drainAcceptedDeliveries(), ...withdrawnCleanup]),
     hasWorktree(id: string) {

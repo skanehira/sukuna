@@ -1,5 +1,7 @@
 import { err, ok } from "neverthrow";
+import { designCarryRefusal } from "../../../../shared/api/design";
 import { issueConflict } from "../../../../shared/issue/ports";
+import type { ConflictCarryDecision } from "../domain/conflict-carry";
 import { issueToolSchemas } from "../../../../shared/issue/schema";
 import type { IssueReportsPort } from "../../issue/domain/ports";
 import type { StageDesign, StageRepository } from "../domain/stage-ports";
@@ -8,6 +10,15 @@ import { triagePriority } from "../domain/priority";
 import { moveStateWithin } from "./move-state";
 
 class ReportStateChanged extends Error {}
+
+const submitted = "設計レビューにしました。番を終えてください";
+
+function designReply(decision: ConflictCarryDecision | null) {
+  if (!decision) return submitted;
+  if (decision.carried)
+    return "衝突を解いた版を、承認済みの設計として既定ブランチへ反映します。番を終えてください";
+  return `${designCarryRefusal(decision.reason, decision.changedPaths)}、${submitted}`;
+}
 
 export function firstLine(text: string) {
   return text.split(/\r?\n/, 1)[0] ?? "";
@@ -31,7 +42,7 @@ export function createStageReports(
               code: result.error.code === "not_found" ? "not_found" : "conflict",
               message: result.error.message,
             })
-          : ok("設計レビューにしました。番を終えてください");
+          : ok(designReply(result.value));
       }
       if (
         (name !== "report_triage" && name !== "report_needs_human") ||
