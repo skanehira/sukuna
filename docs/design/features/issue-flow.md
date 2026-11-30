@@ -47,7 +47,7 @@
 
 - 本書は、issue の状態の値、停止中の理由の値、状態の移り変わりの表、`state_changed` の `cause` の値、`issue_events` の種類の名前の一覧の正本である
 - 状態を移すのはランナーの自動フロー (`flow`) だけとする (DESIGN.md「横断規約 > 自動フローと既存のスキル」)。AI は `features/issue.md`「AI に渡すツール」で結果を報告し、`flow` がそれを受けて移す
-- 会話の開始・指示の送信・停止・再開は、ランナーの会話のモジュールを直接呼ぶ (`features/runtime.md`「画面のサーバーからランナーへの操作」)。会話の状態の変化は、同書「ランナーの中の合図」の `turnEnded`・`runStateChanged`・`stopped`・`inputRecorded` で受ける
+- 会話の開始・指示の送信・停止・再開は、ランナーの会話のモジュールを直接呼ぶ (`features/runtime.md`「画面のサーバーからランナーへの操作」)。会話の状態の変化は、同書「ランナーの中の合図」の `turnEnded`・`runStateChanged`・`stopped`・`inputRecorded`・`backgroundTasksChanged` で受ける
 - 設計の worktree の作り方と片付け、設計レビューからの移り変わり (承認、反映、差し戻し) は `features/design-review.md` が正本である
 - 実装の始め方、worktree、PR・CI・merge、完了と親の issue を閉じることは `features/implementation-flow.md` が正本である
 - 一覧と通知に何を出すかは、`features/inbox.md` が issue の状態と停止中の理由から決める
@@ -364,7 +364,7 @@ AI は、決められない点を `report_needs_human` で報告する (UC-008 C
 
 ### 番の終わりで報告が無いとき
 
-段階の AI が、報告のツールを呼ばずに番を正常に終えることがある。`flow` は `turnEnded` を受けたら次を行う。
+段階の AI が、報告のツールを呼ばずに番を正常に終えることがある。`flow` は、段階の会話が `idle` で、バックグラウンドのタスクの数が 0 のときに、最後の番の終わりについて次を行う。数は `features/runtime.md`「バックグラウンドのタスクの数」の `conversations.background_tasks` である。判定のきっかけは、合図 `turnEnded` と、数が 0 になった `backgroundTasksChanged` の 2 つである。
 
 1. 最後の `ai_started` より後に、その段階の報告 (`triage_reported` / `design_submitted` / `needs_human_reported`、実装では `features/implementation-flow.md` の報告) が無いかを見る
 2. 無ければ、同じ会話に催促の指示を 1 回だけ送り、`report_nudged` を足す。文は「この issue の結果を <報告のツール名> で報告してください。人の判断が要るときは report_needs_human で報告してください」とする
@@ -373,6 +373,12 @@ AI は、決められない点を `report_needs_human` で報告する (UC-008 C
 - 次の番の終わりは、この規則の対象にしない: 開発者の発言で始まった番、設計書の PR の merge を待つ番 (`features/design-review.md`)、merge 前の確認で止まった後の番
 - 開発者の発言で始まった番の決め方と、その番が報告なしで終わった issue の一覧での扱いは、`features/inbox.md`「一覧のセクション分け」の issue の行の表にある
 - 開発者が段階の AI に発言を送ったときは、その番の終わりでは催促しない。開発者が会話をしている途中とみなす
+- SDK がタスクの終わりで始めた番が開発者の発言で始まった番に当たるかも、`features/inbox.md`「一覧のセクション分け」の決まりで決める
+- バックグラウンドのタスクが残る番の終わりは、報告が無くても数えない。タスクが終わると SDK が AI の番を始めるので、その番の終わりで判定する。例: 催促のあとに AI がテストを裏で流し、Monitor で終わりを待つと決めて番を終えた。この番の終わりでは停止中にしない。テストが終わって始まった番も報告なしで終わったら、停止中 (`failed`) にする
+
+決定: バックグラウンドのタスクが残る番の終わりは、報告の判定に数えない
+理由: Claude Code は、バックグラウンドのタスクの終わりを待つときに番を終え、完了の知らせで次の番を始める。待つ間は番を終えないよう AI に指示しても、この動きと食い違うので守られない。数えると、AI がタスクの結果を報告する前に issue が停止中になり、停止中の issue は報告を受け付けない
+採らなかった案: 待つ間は番を終えないよう、段階の AI への指示で求める (上の理由で守られず、停止中の issue が残る)
 
 ### AI が止まったとき
 
@@ -385,6 +391,7 @@ AI は、決められない点を `report_needs_human` で報告する (UC-008 C
 | `user` | 変えない | なし |
 | `restarted` | 変えない。本書「ランナーの再起動のあと」で扱う | なし |
 
+- 会話のモジュールは、段階の会話の番が止まると、その会話のバックグラウンドのタスクも止める (`features/runtime.md`「バックグラウンドのタスクの数」)。止まった会話で SDK が番を始め、停止中の issue の会話が `idle` に戻ることを防ぐためである
 - 利用枠切れからの自動の再開は、会話のモジュールが行う (`features/conversation.md`)。再開が記録されると、issue は停止前の状態に戻る
 - 会話のモジュールは、自動フローの会話を利用枠の戻りで再開する前に、`flow` に再開してよいかを問う。一時停止のあいだか、その段階が自動で処理する段階から外れていれば、`flow` は断る。断った会話は、解除か段階を戻したあとの評価で再開する
 - 失敗からの再開は、開発者が会話の末尾の「再開する」を選ぶか、指示を送ったときだけ行う (BR-091)
@@ -452,9 +459,9 @@ issue を取り下げると、その issue に依存する issue のうち、下
 
 ### ランナーの再起動のあと
 
-ランナーは起動時に、前回の起動で残った Claude Code の子プロセスを止めてから始める (DESIGN.md「横断規約 > ランナーの再起動」)。会話のモジュールは、前回 `working` / `waiting_answer` / `waiting_permission` だった会話を `stopped` (`restarted`) にし、前の状態を `stopped` の記録の `previous_run_state` に残す (`features/runtime.md`「ランナーの再起動」)。そのあと `flow` は全プロジェクトについて次を行う。
+ランナーは起動時に、前回の起動で残った Claude Code の子プロセスを止めてから始める (DESIGN.md「横断規約 > ランナーの再起動」)。会話のモジュールは、前回 `working` / `waiting_answer` / `waiting_permission` だった会話と、バックグラウンドのタスクが残る `idle` の会話を `stopped` (`restarted`) にする。前の状態は `stopped` の記録の `previous_run_state` に残す (`features/runtime.md`「ランナーの再起動」)。そのあと `flow` は全プロジェクトについて次を行う。
 
-1. 段階の会話 (`kind` が `triage` / `design` / `impl`) のうち、`stopped` (`restarted`) で `previous_run_state` が `working` か `waiting_permission` のものに、続きの指示を送る。`ai_started` (`reason` は `restart`) を足す。`waiting_permission` だった会話では、AI が同じ許可をもう一度求める
+1. 段階の会話 (`kind` が `triage` / `design` / `impl`) のうち、`stopped` (`restarted`) で `previous_run_state` が `working` / `waiting_permission` / `idle` のものに、続きの指示を送る。`ai_started` (`reason` は `restart`) を足す。`waiting_permission` だった会話では、AI が同じ許可をもう一度求める
 2. `previous_run_state` が `waiting_answer` の段階の会話には、続きの指示を送らない。issue が停止中でなければ停止中 (`question`) に移す。`cause` は `restart_question`、`detail` は 1 件目の質問の 1 行目とする。開発者の回答は指示の文として届く (`features/runtime.md` の `answer_text`)
 3. 開発者が止めた会話 (`stopped` (`user`)) と、失敗で止まった会話 (`failed`) には何も送らない
 4. 利用枠切れで止まっていた会話は、会話のモジュールが待ちのタイマーを張り直す
@@ -468,6 +475,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 ランナーが再起動しました。中断したところから続けてください。直前のツールの実行は結果が分からないので、必要なら確かめ直してください。
 ```
 
+- `stopped` (`restarted`) の記録が `background_tasks` を持つ会話には、この文の後ろに `features/runtime.md`「ランナーの再起動」の文を足す。例: AI がレビューのサブエージェントを 3 つ裏で起動して番を終えたあとに再起動すると、サブエージェントが止まったことと、必要なら起動し直すことが続きの指示で届く
 - 一時停止のあいだと、自動で処理する段階から外した段階には、1 の続きの指示を送らない。解除か段階を戻したあとの評価で、`stopped` (`restarted`) のままの段階の会話に送る
 - 解除したプロジェクトの会話には送らない。解除のときに止めた会話 (`stopped` (`user`)) には、同じパスを登録し直しても送らない。開発者が issue の会話に指示を送ると続く (`features/project-settings.md`「解除」)
 - 開発者が始めた会話の扱いは `features/conversation.md` に従う
@@ -492,7 +500,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | 状態を移す → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/move-state.ts` | 足す |
 | 評価と段階の AI の開始 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
 | 精査の結果と人の判断の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` | 足す |
-| 会話の合図を受ける (番の終わり、状態の変化、止まった、指示と再開の記録) → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
+| 会話の合図を受ける (番の終わり、状態の変化、止まった、指示と再開の記録、バックグラウンドのタスクの数の変化) → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
 | 依存先の取り下げと解消 → issues, issue_events, issue_dependencies | ユースケース | `src/runner/modules/flow/usecase/dependency-withdrawn.ts` | 足す |
 | worktree を作り直して最初の指示を届ける (`retryStageWorktree`) → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/retry-stage-worktree.ts` | 足す |
 | ランナーの再起動のあとの続き → conversations, issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/recover-after-restart.ts` | 足す |
@@ -514,7 +522,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 8. **状態の移り変わり**: 「状態の移り変わりの表」のとおりである。開発者が止めた段階の AI は、issue の状態を変えずに指示を待つ。表に無いきっかけでは状態を変えない
 9. **自動で進むこと**: 段階の AI の開始、報告の催促、依存先の取り下げの解消、ランナーの再起動のあとの続きは自動で行う (P2)。失敗からの再開は自動で行わない (BR-091)。一時停止のあいだは、自分から送る指示を止める
 10. **端末と画面をまたぐこと**: issue の状態と停止中の理由はサーバーに置き、どの端末でも同じにする (P3)。どの端末で答えても、同じ会話に届いて同じように戻る
-11. **並びと数え方**: 精査と設計は、評価で見つけた順に始める。見つける順は、プロジェクトの登録順、その中の issue の番号の小さい順とする。報告の無い番は、最後の `ai_started` より後の番の終わりを数える
+11. **並びと数え方**: 精査と設計は、評価で見つけた順に始める。見つける順は、プロジェクトの登録順、その中の issue の番号の小さい順とする。報告の無い番は、最後の `ai_started` より後の番の終わりを数える。バックグラウンドのタスクが残る番の終わりは数えない
 
 ## テスト方針
 
@@ -529,8 +537,9 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | （US-011）AI が決められない点を質問として書くと、issue が停止中になり、答えると止まった段階から再開する | 結合 |
 | （US-032）精査か設計の AI が失敗か利用枠切れで止まると、理由が記録されて停止中になり、再開を選ぶと止まった段階から始まる | 結合 |
 | （US-008）子を持つ issue を確定すると、親として扱われ、設計も実装も始まらない | 結合 |
+| （US-039）段階の AI がバックグラウンドのタスクの終わりを待って番を終えても、催促も停止もされず、タスクが終わったあとの番で報告すると、issue が次の状態へ進む | 結合 |
 
-- 結合: ランナーの `flow` を、本物の SQLite で動かす。Agent SDK は台本どおりに動く偽物に差し替え、台本でアプリのツール (`report_triage`、`report_design`、`report_needs_human`、`issue_create`) を呼ばせる。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の worktree は一時ディレクトリの本物の git のリポジトリに作る
+- 結合: ランナーの `flow` を、本物の SQLite で動かす。Agent SDK は台本どおりに動く偽物に差し替え、台本でアプリのツール (`report_triage`、`report_design`、`report_needs_human`、`issue_create`) を呼ばせる。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の worktree は一時ディレクトリの本物の git のリポジトリに作る。バックグラウンドのタスクは、台本の `background` の段で始め、テストが偽物の `finishBackground` で終わらせる。US-039 のバックグラウンドのタスクの行は、精査か設計の段階と、実装の段階 (`report_ready_for_merge`) の両方で確かめる。判定の処理が段階で分かれているためである (`features/implementation-flow.md`「報告の催促」)
 - 移り変わりの表は、ドメインの `transition.ts` を表の行ごとの単体テストでも確かめる。表の行を足したら、テストの行も足す
 - `/dev-spec` の行は、`chat` の会話の台本が `issue_create` で親と子 (`designed: true`) を作ると、親が実装待ち (親)、子が精査のあと実装待ちになることを確かめる。設計書を作るのはスキルの振る舞いで、アプリは関わらないので確かめない
 - 失敗と利用枠切れの行は、台本で失敗と利用枠切れの番の終わりを流し、時計を偽物に差し替えて枠の戻りの再開を進める。実時間は待たない
