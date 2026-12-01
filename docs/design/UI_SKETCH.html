@@ -1120,7 +1120,7 @@ function PC() {
     [{ ...l, t: `  ${resultOpen(l) ? "▾ 結果を隠す" : "▸ 結果を表示"} (${l.count})` }, ...(resultOpen(l) ? l.details : [])] : [l]);
   if (chat && !working && fresh !== goKey(v) && seen.has(goKey(v))) mainLines = mainLines.map((l) => (l.id === "unread" ? { k: "gone", t: "", id: l.id } : l));
   const mine = sent.filter((x) => x.key === key);
-  if (mine.length) mainLines = [...mainLines, ...mine.flatMap((x) => [{ k: "you", t: "あなた" }, ...x.text.split("\n").map((t) => ({ k: "text", t })), ...(x.images ? [{ k: "tool", t: `画像 ${x.images} 件` }] : [])]), { k: "sep", t: "──── AI が応答を作成中 ────" }];
+  if (mine.length) mainLines = [...mainLines, ...mine.flatMap((x) => [{ k: "you", t: "あなた" }, ...x.text.split("\n").map((t) => ({ k: "text", t })), ...Array.from({ length: x.images }, (_, n) => ({ k: "shot", t: `画像 ${n + 1} / ${x.images} (Enter で元の大きさで開く)` }))]), { k: "sep", t: "──── AI が応答を作成中 ────" }];
   const marks = {};
   stockHere.filter((s) => s.key === key).forEach((s) => { for (let n = s.line; n <= s.line2; n++) marks[n] = s.kind === "質問" ? "?" : "!"; });
   threadsHere.filter((t) => t.key === key).forEach((t) => { marks[t.line] = t.done ? "✓" : "?"; });
