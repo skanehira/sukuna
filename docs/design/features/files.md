@@ -299,7 +299,7 @@ DESIGN.md「API 一覧」のうち、本機能の 4 本を持つ。エラーの�
 | ファイルの表示 (バッファのウィンドウ) | UI | `src/front/components/files/FileView.tsx`、`src/front/components/files/FileBuffer.tsx` | 足す |
 | ファイルツリー、中身と名前の検索の結果、AI が変えた箇所の一覧 (部品のウィンドウ。行を `ItemWindow` で描く) | UI | `src/front/components/files/FileTree.tsx`、`src/front/components/files/SearchResults.tsx`、`src/front/components/files/ChangesView.tsx` | 足す |
 
-- rg とファイルの読み取りは Port で受け、テストでは一時ディレクトリに作った本物のファイルと本物の rg を使う。偽物にするのは、時計 (検索の時間切れ) と、件数の境界を確かめるときの SearchPort のファイルの一覧だけとする
+- rg とファイルの読み取りは Port で受け、テストでは一時ディレクトリに作った本物のファイルと本物の rg を使う。偽物にするのは、時計 (検索の時間切れ)、件数の境界を確かめるときの SearchPort のファイルの一覧、シンボリックリンクを探す git の呼び出し (`features/runtime.md`「git の偽物」) だけとする
 - ツリーの 20,000 件と名前の検索の 200 件の打ち切りは usecase が判定する。上限ちょうどと 1 件超えのパスの配列を渡して確かめる。ツリーでは、打ち切った後ろのパスを名前の検索で探せることも確かめる。本物のファイルを上限の数だけ作ると、全体のテストの中でディスクを取り合い、既定のタイムアウトを超えるためである
 
 ## エッジケースの決定

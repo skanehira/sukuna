@@ -1004,51 +1004,70 @@ interface GhRunner {
 
 決定: ユニットテストは、アプリが `git` に何を頼み、返った結果をどう扱うかだけを確かめる。`git` そのものの挙動は確かめない
 理由: 本物の `git` の起動がテスト全体の時間の大半を占める (1 回の実行で約 13,700 回)。`git` の挙動は `git` 自身が保証している。アプリと本物の `git` のつながりは E2E と、下の「本物の git で確かめる呼び出し」が確かめる
-採らなかった案: テストのリポジトリを使い回して起動の回数を減らす (テストどうしが状態を共有し、順序で結果が変わる)
+採らなかった案: テストのリポジトリを使い回して起動の回数を減らす (テストどうしが状態を共有し、順序で結果が変わる)。結合のテストも git の実行器の層で差し替える (git の出力の文字列で状態を真似ることになり、テストが壊れやすい)
 
 偽物は、テストが確かめる層に合わせて 2 つ使う。
 
 | 確かめる層 | 差し替えるもの | 偽物 |
 | --- | --- | --- |
-| ルート・ユースケース・結合のテスト | `domain` の git の Port (`WorktreeGitPort`、`PrGitPort`、`ProjectGit`、画面のサーバーの `DesignDependencies` の `git`、`LifecycleDependencies` の `git`、`DesignGit`、`DesignWorkspaceGit`、`ImplementationGit`) | Port の偽物。状態をメモリに持つ |
-| アダプタのテスト (git の引数の組み立てと出力の読み取り) | git の実行器 `GitRunner` | `ScriptedGh` をそのまま使う。`GitRunner` は `GhRunner` と同じ形で、台本の `match` は git の引数に当てる |
+| ルート・ユースケース・結合のテスト | `domain` の git の Port (`WorktreeGitPort`、`PrGitPort`、`ProjectGit`、画面のサーバーの `DesignDependencies` の `git`、`LifecycleDependencies` の `git`、`DesignGit`、`DesignWorkspaceGit`、`ImplementationGit`) | Port の偽物 (`src/test/fake-git.ts`)。状態をメモリに持つ |
+| アダプタのテスト (git の引数の組み立てと出力の読み取り) | git の実行器 `GitRunner` | 実行器の偽物 (`src/test/scripted-git.ts`)。git の出力の文字列を台本で返す |
 
 **Port の偽物**: 1 つのテストの中で、画面のサーバーとランナーの Port の偽物は 1 つの状態を共有する。片方が作った worktree やコミットを、もう片方が読むためである。
 
-- 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、変えたファイルとその中身)、worktree (パス、ブランチか detached、未コミットのファイル、未 push のコミット)、リモートのブランチ
+- 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、時刻、変えたファイルとその中身)、worktree (パス、ブランチか detached、上流のブランチ、未コミットのファイル、未 push のコミット)、リモートのブランチ
 - worktree を作ると、偽物はそのパスにディレクトリを作る。消すと、そのディレクトリを消す。ターミナルとファイルの API は、本物のディレクトリを読むためである
-- 状態から決まらない結果は、テストが台本で渡す。例: merge したときに衝突するか、衝突した中身、push と fetch の失敗、`ls-remote` の答え
+- 状態から決まらない結果は、テストが台本で渡す。例: merge したときに衝突するか、衝突した中身、push と fetch の失敗、`ls-remote` の答え、直接の反映の失敗
+- テストは、Port のメソッドごとに、呼ばれる前と後に動く処理を登録できる。Port の呼び出しのあいだに worktree が動かされたり消されたりする競合を、この処理で作る
 - 偽物は、受けた呼び出しを順に覚える。テストは、アプリが何を頼んだかをこの記録で確かめる
 - 台本に無い呼び出しを受けたら、偽物は例外を投げてテストを落とす。黙って成功を返すと、頼んでいない操作に気づけないためである
 
-**git の実行器の偽物**: アダプタのテストは、`ScriptedGh` に git の出力の文字列を台本で渡し、アダプタが組み立てた引数と、出力を読んだ結果を確かめる。git の出力の見本は、本物の git が出す形をそのまま書く。
+**実行器の偽物**: アダプタのテストは、git の出力の文字列を台本で渡し、アダプタが組み立てた引数と、出力を読んだ結果を確かめる。git の出力の見本は、本物の git が出す形をそのまま書く。
 
-**`git` を直接起動している処理**: 次の処理は、テストで差し替えられる口を持たせる。
+- 台本の応答は、引数の正規表現と出力の組である。合う応答を上から順に 1 回ずつ使う。同じ引数の 2 回目に別の出力を返すためである (例: worktree の一覧を 2 回読み、あいだで worktree が動いた場合)
+- 応答には、返す前と後に動く処理を添えられる。アダプタの中の git の呼び出しのあいだで worktree を差し替える競合を、この処理で作る
+- 台本に合う応答が無ければ、例外を投げてテストを落とす
+- 受けた引数・作業ディレクトリ・標準入力を順に覚える
+
+決定: 実行器の偽物は `ScriptedGh` を使わずに作る
+理由: `ScriptedGh` は合った応答を何度でも返し、合わなければ `fallback` を返す。順番に違う出力を返す場面と、台本に無い呼び出しで落とす決まりを表せない。`ScriptedGh` は E2E と共有する `gh` の台本の形に縛られている
+
+**git を直接起動している処理と、`GitRunner` を直接受け取る部品**: 次のとおりに扱う。本番のコードの変更は、差し替えの口と、git の操作を Port のメソッドへ移すことに限る。
 
 | 処理 | 扱い |
 | --- | --- |
 | ファイルの検索が、シンボリックリンクを探す `ls-files` と `check-ignore` (`src/server/modules/workspace/adapter/rg.ts`) | `GitRunner` を受け取る。既定は本物 |
-| 偽物の AI の台本の `shell` の段 (`src/runner/modules/conversation/adapter/scripted-agent.ts`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c`。偽物の AI に git の操作をさせるテストは、コマンドの文字列ごとに処理を登録した口を渡す。登録した処理は、Port の偽物の状態とファイルを変え、ツールの結果に出す文字を返す。登録の無いコマンドは `/bin/sh -c` で実行する。台本の形と E2E の動きは変えない |
-| 設計の直接の反映の `update-ref --stdin` (`src/runner/modules/workspace/adapter/local-design-update.ts`) | 口を足さない。`DesignGit` の Port の後ろにあり、ユニットテストは Port の偽物で通る。本物は E2E (`e2e/design-review.spec.ts`) が通す |
-| `GitRunner` を直接受け取る部品 (`owned-cleanup.ts`、`worktree-removal-storage.ts`、`project-dependencies.ts`、`impl-flow.ts`、`stage-flow.ts`) | 結合のテストで Port の偽物と状態を共有する必要がある部品は、git の操作を Port のメソッドに移す。共有しなくてよい部品は、`ScriptedGh` を渡す |
+| 偽物の AI の台本の `shell` の段 (`src/runner/modules/conversation/adapter/scripted-agent.ts`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c`。偽物の AI に git の操作をさせるテストは、コマンドの文字列ごとに処理を登録した口を渡す。登録した処理は、Port の偽物の状態とファイルを変え、ツールの結果に出す文字を返す。登録の無いコマンドは、`git` を含めば失敗にし、含まなければ `/bin/sh -c` で実行する。台本の形と E2E の動きは変えない |
+| 設計の直接の反映 (`src/runner/modules/workspace/adapter/local-design-update.ts` の `updateLocalDesign` と `startRefUpdate`) | 口を足さない。`startRefUpdate` は `update-ref --stdin` を起動し、標準入力でやりとりを続けるので、実行器の偽物で表せない。ユニットテストは `DesignGit` の Port の偽物で通る。成功の経路は E2E (`e2e/design-review.spec.ts`) が通す。失敗の経路は「本物の git で確かめる呼び出し」に入れる |
+| 実装の worktree の片付け (`src/runner/modules/workspace/adapter/owned-cleanup.ts`) | git の操作を `ImplementationGit` のメソッドに移す。片付ける worktree は、結合のテストでは `ImplementationGit` の偽物が作るためである |
+| worktree の削除の記録 (`src/server/modules/workspace/adapter/worktree-removal-storage.ts`) | `rev-parse --git-common-dir` を `WorktreeGitPort` のメソッドに移す。理由は上と同じである |
+| 組み立ての部品 (`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts`、`src/runner/modules/flow/adapter/stage-flow.ts`) | `GitRunner` の代わりに Port を受け取れるようにする。既定は本物の Port |
 
-画面のサーバーとランナーの組み立て (`createApp` とランナーの `startRunnerApp`、各 `create*Dependencies`) は、git の Port を外から受け取れるようにする。既定は本物である。
+画面のサーバーとランナーの組み立て (`createApp` とランナーの `startRunnerApp`、各 `*-dependencies.ts`) も、git の Port を外から受け取れるようにする。既定は本物である。
 
-**本物の git で確かめる呼び出し**: 本番のコードが呼び、E2E が通らない git の呼び出しは、その呼び出しを持つアダプタのテストに、本物の git で 1 件ずつ残す。git の版が変わって引数や出力の形が変わったことに気づくためである。E2E が通る呼び出しは、E2E が本物の git で確かめるので、ユニットテストに残さない。いまの対象は次の 14 か所である。
+**本物の git で確かめる呼び出し**: 本番のコードが呼び、E2E が通らない git の呼び出しは、その呼び出しを持つアダプタのテストに、本物の git で 1 件ずつ残す。git の版が変わって引数や出力の形が変わったことに気づくためである。E2E が通る呼び出しは、E2E が本物の git で確かめるので、ユニットテストに残さない。
 
-| アダプタ | サブコマンド | テストのファイル |
+- E2E が通るかは、git を記録するラッパーを `PATH` の先頭に置いて `vp run e2e` を流し、記録に出たサブコマンドと引数の形で決める。本番のコードの git の呼び出しのうち、記録に出ないものが対象である
+- 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
+- 本番のコードに git の呼び出しを足したら、同じ手順で E2E が通るかを見て、通らなければこの表に足し、本物のテストを 1 件足す
+- ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
+
+いまの対象は次のとおりである。
+
+| アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
-| `src/server/modules/workspace/adapter/git-cli.ts` | `fetch`、`worktree prune`、`log` | `src/server/modules/workspace/adapter/git-cli.test.ts` |
+| `src/server/modules/workspace/adapter/git-cli.ts` | `fetch`、`worktree prune`、`log`、`rev-list --count @{u}..HEAD` | `src/server/modules/workspace/adapter/git-cli.test.ts` |
 | `src/server/modules/workspace/adapter/rg.ts` | `check-ignore --no-index` | `src/server/modules/workspace/adapter/rg.test.ts` |
-| `src/runner/modules/workspace/adapter/git-cli.ts` | `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`diff-tree`、`ls-tree`、`cat-file`、`check-ignore --quiet` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`check-ignore --quiet` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗 (未コミットの変更で `read-tree` が失敗する場合と、途中で既定ブランチを開く worktree が切り替わる場合) | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 
 - この 3 つのテストのファイルは、本物のリポジトリを一時ディレクトリに作る。リポジトリを用意する `init`・`add`・`commit` などの起動も、このファイルの中だけにある
-- 本番のコードに git の呼び出しを足したら、E2E が通るかを見て、通らなければこの表に足し、本物のテストを 1 件足す
-- ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
+- `commit-tree` の本物のテストは、AI が既定ブランチを merge した設計 (先頭が merge のコミット) を、衝突を解いたあとの作り直しで反映する。既定ブランチに両方の変更が入り、先頭のコミットの親が 1 つであることを確かめる (`features/design-review.md`「テスト方針」の衝突を解いて反映の行)
 
 **git を使っていたテストの手段**: テストのコードが git を起動して状態を作ったり確かめたりしていた箇所は、次の手段に替える。
 
-- 前提の状態 (未コミットのファイル、未 push のコミット、既定ブランチに先に入ったコミット) は、Port の偽物の状態として作る
+- 前提の状態 (未コミットのファイル、未 push のコミット、既定ブランチに先に入ったコミット、上流のブランチ) は、Port の偽物の状態として作る
+- git の呼び出しの前後に割り込む競合のテストは、割り込む場所で分ける。アダプタの中の git の呼び出しのあいだに割り込むものは、実行器の偽物の前後の処理でアダプタのテストに移す。Port の呼び出しのあいだに割り込むものは、Port の偽物の前後の処理で結合のテストに残す
 - 「リポジトリにファイルが増えない」のような確かめは、`git status --porcelain` の代わりに、プロジェクトのディレクトリのファイルの一覧を前後で比べる
 - rg が `.gitignore` を読むには、ディレクトリに `.git` があればよい。`git init` の代わりに `.git` のディレクトリを作る
 - `scripts/mutation-changed.test.ts` は、`git diff` の見本を出す偽の `git` の実行ファイルを `PATH` の先頭に置いて、`scripts/mutation-changed.sh` を流す
@@ -1176,8 +1195,10 @@ interface GhRunner {
 | 偽物の台本の `subagent` の段と `finishSubagent` | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 偽物の `shell` の段のコマンドの実行の口 (既定は `/bin/sh -c`) | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
-| git の Port の偽物 (画面のサーバーとランナーの Port が共有する状態、台本、呼び出しの記録) | テストの補助 | `src/test/fake-git.ts` | 作る |
-| git の Port を外から受け取る口 | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/server/modules/flow/adapter/design-dependencies.ts`、`src/server/modules/flow/adapter/pr-dependencies.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts`、`src/runner/modules/flow/adapter/design-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts` | 足す |
+| git の Port の偽物 (画面のサーバーとランナーの Port が共有する状態、台本、前後の処理、呼び出しの記録) | テストの補助 | `src/test/fake-git.ts` | 作る |
+| git の実行器の偽物 (順に使う応答、前後の処理、呼び出しの記録) | テストの補助 | `src/test/scripted-git.ts` | 作る |
+| 実装の worktree の片付けと、worktree の削除の記録の git の操作を、Port のメソッドに移す | インフラ | `src/runner/modules/workspace/adapter/owned-cleanup.ts`、`src/server/modules/workspace/adapter/worktree-removal-storage.ts`、`src/runner/modules/flow/domain/impl-ports.ts`、`src/server/modules/workspace/domain/worktree-ports.ts` | 足す |
+| git の Port を外から受け取る口 | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/server/modules/flow/adapter/design-dependencies.ts`、`src/server/modules/flow/adapter/pr-dependencies.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts`、`src/server/modules/issue/adapter/github-import-routes.ts`、`src/server/modules/workspace/adapter/dependencies.ts`、`src/runner/modules/flow/adapter/design-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts`、`src/runner/modules/flow/adapter/stage-flow.ts` | 足す |
 | ファイルの検索の `ls-files` と `check-ignore` を `GitRunner` で起動する | インフラ | `src/server/modules/workspace/adapter/rg.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
 | 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
@@ -1266,7 +1287,8 @@ interface GhRunner {
 | 偽物の台本の shell の段は、会話の作業ディレクトリでコマンドを実際に実行し、出力と終了コードをツールの結果に写す | 結合 |
 | 偽物の台本の shell の段は、テストが登録したコマンドでは登録した処理を呼んでその戻り値をツールの結果にし、登録の無いコマンドは実際に実行する | 単体 |
 | git の Port の偽物は、画面のサーバーの Port で作った worktree とコミットをランナーの Port から読め、worktree を作ると消すまでそのディレクトリがあり、台本に無い呼び出しを受けると失敗する | 単体 |
-| 本番が呼び、E2E が通らない git の呼び出し (「git の偽物」の表の 14 か所) は、本物の git でアダプタが組み立てた引数が受け付けられ、出力を読んだ結果が期待どおりになる | 結合 |
+| git の実行器の偽物は、合う応答を上から順に 1 回ずつ返し、応答の前後の処理を呼び、合う応答が無ければ失敗する | 単体 |
+| 本番が呼び、E2E が通らない git の呼び出し (「git の偽物」の「本物の git で確かめる呼び出し」の表) は、本物の git でアダプタが組み立てた引数が受け付けられ、出力を読んだ結果が期待どおりになる | 結合 |
 | gh の偽物は、引数が台本に合う最初の応答を返し、合わなければ fallback を返し、受けた引数を覚える | 単体 |
 | 本番の起動で AI か gh の偽物が指定されていると、そのプロセスの起動が失敗する | 単体 |
 | ランナーへの操作をログに出しても、指示の本文はログに出ない | 単体 |
