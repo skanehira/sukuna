@@ -15,6 +15,47 @@ function cutInput(value: unknown): unknown {
   return value;
 }
 type ToolResultOutput = Extract<AgentOutput, { kind: "tool_result" }>;
+export function subagentEvent(
+  output: Extract<AgentOutput, { kind: "subagent_started" | "subagent_ended" }>,
+  agentToolUseId: string | null,
+): ConversationEvent {
+  if (output.kind === "subagent_started") {
+    const prompt = output.prompt === null ? null : cut(output.prompt, 16 * 1024);
+    return {
+      type: "subagent_started",
+      sdkUuid: `${output.uuid}:subagent_started`,
+      payload: {
+        task_id: output.taskId,
+        run_id: output.runId,
+        agent_tool_use_id: agentToolUseId,
+        tool_use_id: output.toolUseId,
+        background: output.background,
+        description: output.description,
+        subagent_type: output.subagentType,
+        prompt,
+        prompt_truncated: prompt !== output.prompt,
+      },
+    };
+  }
+  const summary = cut(output.summary, 65536);
+  return {
+    type: "subagent_ended",
+    sdkUuid: `${output.uuid}:subagent_ended`,
+    payload: {
+      task_id: output.taskId,
+      run_id: output.runId,
+      agent_tool_use_id: agentToolUseId,
+      status: output.status,
+      summary,
+      truncated: summary !== output.summary,
+      usage: output.usage && {
+        total_tokens: output.usage.totalTokens,
+        tool_uses: output.usage.toolUses,
+        duration_ms: output.usage.durationMs,
+      },
+    },
+  };
+}
 const toolImageBytes = 5 * 1024 * 1024;
 const toolImagesPerResult = 20;
 export function toolResultEvents(
@@ -67,6 +108,8 @@ export function outputEvents(output: AgentOutput): ConversationEvent[] {
       ];
     case "tool_result": {
       const bytes = new TextEncoder().encode(output.content).length;
+      const parent =
+        output.parentToolUseId === null ? {} : { parent_tool_use_id: output.parentToolUseId };
       const result: ConversationEvent[] = [
         {
           type: "tool_result",
@@ -77,6 +120,7 @@ export function outputEvents(output: AgentOutput): ConversationEvent[] {
             content: cut(output.content, 65536),
             bytes,
             truncated: bytes > 65536,
+            ...parent,
           },
         },
       ];
@@ -105,6 +149,7 @@ export function outputEvents(output: AgentOutput): ConversationEvent[] {
             hunks,
             ...(content === undefined ? {} : { content }),
             truncated,
+            ...parent,
           },
         });
       }

@@ -27,3 +27,14 @@ export function designPrStarted(pr: FlowEvent, events: FlowEvent[], messages: St
     )
   );
 }
+
+export function designPrAnswer(messages: StoredEvent[], after: number, before: number): string {
+  const answer = messages.findLast(
+    (event) =>
+      event.type === "assistant_text" &&
+      event.payload.parent_tool_use_id === null &&
+      event.seq > after &&
+      event.seq < before,
+  );
+  return answer?.type === "assistant_text" ? answer.payload.text : "";
+}

@@ -83,6 +83,8 @@ export interface ConversationStore {
   setBackgroundTasks(id: string, count: number): void;
   events(id: string): StoredEvent[];
   recorded(id: string, sdkUuid: string): boolean;
+  hasLaunchTool(id: string, toolUseId: string): boolean;
+  subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[];
   latestStopSeq(id: string): number | null;
   append(id: string, event: ConversationEvent, now: number): StoredEvent | null;
   stageAccepted(instruction: AcceptedInstruction): void;

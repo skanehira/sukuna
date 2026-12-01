@@ -461,6 +461,7 @@ it("バックグラウンドのタスクが残る作業の無い会話も、解�
   expect(f.runner.runtime.store.events(waiting).at(-1)?.payload).toEqual({
     reason: "user",
     background_tasks: 1,
+    tasks_stopped: true,
   });
 });
 
@@ -484,7 +485,10 @@ it("タスクの終わりで AI が始めた番が動いている会話を解除
       .slice(-3)
       .map((event) => (event.type === "turn_end" ? event.payload.subtype : event.type)),
   ).toEqual(["assistant_text", "error_during_execution", "stopped"]);
-  expect(f.runner.runtime.store.events(waiting).at(-1)?.payload).toEqual({ reason: "user" });
+  expect(f.runner.runtime.store.events(waiting).at(-1)?.payload).toEqual({
+    reason: "user",
+    tasks_stopped: true,
+  });
   expect(f.runner.runtime.store.get(waiting)).toMatchObject({
     runState: "stopped",
     stopReason: "user",

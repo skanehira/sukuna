@@ -9,6 +9,9 @@ export type RightView = {
 export type RightState = { current: RightView | null; stack: RightView[] };
 export const isThreadRight = (view: RightView) =>
   view.view === "thread" || view.view === "stock-thread";
+export const isSubagentRight = (view: RightView) =>
+  view.view === "subagents" || view.view === "subagent";
+const followsConversation = (view: RightView) => isThreadRight(view) || isSubagentRight(view);
 export const isTimelineView = (view: string): view is "timeline" | "timeline-task" =>
   view === "timeline" || view === "timeline-task";
 const transient = (view: RightView) =>
@@ -51,8 +54,11 @@ export class RightWindow {
     this.revision++;
     const related = (view: RightView) =>
       !transient(view) &&
-      (!isThreadRight(view) ||
-        ((kind === "conversation" || kind === "file") && view.parent === target));
+      (!followsConversation(view) ||
+        ((kind === "conversation" ||
+          kind === "file" ||
+          (kind === "issue" && isSubagentRight(view))) &&
+          view.parent === target));
     this.stack = this.stack.filter(related);
     if (!this.current) return;
     if (
@@ -63,7 +69,7 @@ export class RightWindow {
       this.close();
       return;
     }
-    const retarget = (view: RightView) => (isThreadRight(view) ? view : { ...view, target });
+    const retarget = (view: RightView) => (followsConversation(view) ? view : { ...view, target });
     this.current = retarget(this.current);
     this.stack = this.stack.map(retarget);
   }

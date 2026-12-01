@@ -58,6 +58,8 @@ export function createStockWorkspace({
   openFile,
   queuedId,
   lookup,
+  prepareThread: prepareThreadSession,
+  launchSeq,
 }: {
   api: StockApi;
   controller: BufferController;
@@ -68,6 +70,8 @@ export function createStockWorkspace({
   lookup?(this: void, id: string): Scope | undefined;
   queuedId(this: void, conversation: string, stockId: string): string | undefined;
   openFile(this: void, id: string, path: string, line: number, col: number): void | Promise<void>;
+  prepareThread?(this: void, session: ConversationSession, parentId: string): void;
+  launchSeq?(this: void, conversationId: string, seq: number): number | null;
 }) {
   const scopes = new Map<string, Scope>();
   const sessions = new Map<string, StockSession>();
@@ -203,7 +207,14 @@ export function createStockWorkspace({
   function scopeSource(view: string): QuoteSources | undefined {
     const review = current()?.review;
     if (review && view === review.view) return review.sources;
-    if (view === "conversation") return conversationSource;
+    if (view === "conversation") {
+      const id = current()?.scope.id;
+      return (lines: Parameters<typeof conversationSource>[0]) =>
+        conversationSource(
+          lines,
+          id === undefined || !launchSeq ? undefined : (seq) => launchSeq(id, seq),
+        );
+    }
     if (view === "file" || view === "markdown-file") {
       const file = new URLSearchParams(route().query).get("path");
       const scope = current()?.scope;
@@ -443,13 +454,13 @@ export function createStockWorkspace({
     if (!stock || !view || !isThreadRight(view) || view.parent !== stock.id) return;
     const entries = threadSessions.get(stock) ?? new Map<string, ConversationSession>();
     threadSessions.set(stock, entries);
-    if (!entries.has(view.target))
-      entries.set(
-        view.target,
-        new ConversationSession(view.target, conversations, controller, env, {
-          view: stockThreadView,
-        }),
-      );
+    if (!entries.has(view.target)) {
+      const thread = new ConversationSession(view.target, conversations, controller, env, {
+        view: stockThreadView,
+      });
+      prepareThreadSession?.(thread, stock.id);
+      entries.set(view.target, thread);
+    }
   }
 
   function missingThread(id: string, parent: string) {
@@ -607,6 +618,10 @@ export function createStockWorkspace({
   };
   const pickThread = (thread: { id: string }) => openThread(thread.id);
   return {
+    threadSession(id: string) {
+      const stock = current()?.stock;
+      return stock ? threadSessions.get(stock)?.get(id) : undefined;
+    },
     start,
     enter,
     enterIssue,

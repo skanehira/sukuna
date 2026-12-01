@@ -4362,3 +4362,144 @@ describe("届く前の指示を入力欄で直す", () => {
     );
   });
 });
+
+describe("サブエージェントの記録", () => {
+  const subText = (seq: number): Event => ({
+    seq,
+    createdAt: seq,
+    type: "assistant_text",
+    payload: { text: "サブの発言", parent_tool_use_id: "agent" },
+  });
+  const sub = (event: Event, parent = "agent"): Event =>
+    ({
+      ...event,
+      payload: { ...event.payload, parent_tool_use_id: parent },
+    }) as Event;
+  const started = (seq: number): Event => ({
+    seq,
+    createdAt: seq,
+    type: "subagent_started",
+    payload: {
+      task_id: "t1",
+      run_id: null,
+      agent_tool_use_id: "agent",
+      tool_use_id: "agent",
+      background: true,
+      description: "調べる",
+      subagent_type: null,
+      prompt: "調べて",
+      prompt_truncated: false,
+    },
+  });
+  it("（US-082）サブエージェントの発言・ツールの実行・結果・差分と始まりは会話の本文に並ばず、ツールの実行のまとまりの件数にも数えない", async () => {
+    const f = await resultFixture([
+      instruction(1, "調べて"),
+      toolUse(2, "agent", "Agent", { description: "調べる", prompt: "調べて" }),
+      started(3),
+      subText(4),
+      sub(toolUse(5, "read", "Read", { file_path: "/project/a.ts" })),
+      sub(toolResult(6, "read", "a")),
+      {
+        seq: 7,
+        createdAt: 7,
+        type: "diff",
+        payload: {
+          tool_use_id: "read",
+          path: "a.ts",
+          change: "edit",
+          hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: ["-a", "+b"] }],
+          truncated: false,
+        },
+      },
+      toolResult(8, "agent", "受け付けました"),
+    ]);
+    await openGroups(f);
+    expect(f.shown()).toEqual([
+      "あなた",
+      "調べて",
+      "AI",
+      "▾ ツールの実行を隠す (1 件)",
+      "● Agent(調べる)",
+      "  ▸ 結果を表示 (1 行)",
+    ]);
+  });
+  it("（US-082）起動したツールの行で Enter を押すと、そのサブエージェントの表示を開き、記録の無い起動の行ではお知らせを出す", async () => {
+    const f = await resultFixture([
+      instruction(1, "調べて"),
+      toolUse(2, "agent", "Agent", { description: "調べる" }),
+      started(3),
+      toolUse(4, "denied", "Agent", { description: "許可されない" }),
+    ]);
+    const opened: string[] = [];
+    f.session.openSubagent = (id) => opened.push(id);
+    const notices: string[] = [];
+    f.session.controller.subscribe(() => {
+      const notice = f.session.controller.snapshot().notice;
+      if (notice && !notices.includes(notice.message)) notices.push(notice.message);
+    });
+    await openGroups(f);
+    const launchLine = (text: string) => f.lines().find((line) => line.text === text)!;
+    await launchLine("● Agent(調べる)").open!();
+    await launchLine("● Agent(許可されない)").open!();
+    expect({ opened, notices }).toEqual({
+      opened: ["agent"],
+      notices: ["このツールの実行では、サブエージェントが始まっていません"],
+    });
+  });
+  it("（US-082）サブエージェントが編集した差分へ移ると、会話の本文ではそれを起動したツールの行に置き、そのサブエージェントの表示をその差分の記録で開く", async () => {
+    const f = await resultFixture([
+      instruction(1, "直して"),
+      toolUse(2, "agent", "Agent", { description: "直す" }),
+      started(3),
+      sub(toolUse(4, "edit", "Edit", { file_path: "/project/a.ts" })),
+      {
+        seq: 5,
+        createdAt: 5,
+        type: "diff",
+        payload: {
+          tool_use_id: "edit",
+          path: "a.ts",
+          change: "edit",
+          hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: ["-a", "+b"] }],
+          truncated: false,
+          parent_tool_use_id: "agent",
+        },
+      },
+    ]);
+    const opened: unknown[] = [];
+    f.session.openSubagent = (id, record) => opened.push({ id, record });
+    const target = f.session.openRecord(5, 1);
+    expect({
+      target,
+      opened,
+      shown: f.shown(),
+    }).toEqual({
+      target: { seq: 2 },
+      opened: [{ id: "agent", record: { seq: 5, seqLine: 1 } }],
+      shown: ["あなた", "直して", "AI", "▾ ツールの実行を隠す (1 件)", "● Agent(直す)"],
+    });
+  });
+  it("サブエージェントの中で起動したサブエージェントの記録へ移ると、親をたどって会話の本文に並ぶ起動の行に置く", async () => {
+    const f = await resultFixture([
+      instruction(1, "調べて"),
+      toolUse(2, "agent", "Agent", { description: "外側" }),
+      started(3),
+      sub(toolUse(4, "inner", "Agent", { description: "内側" })),
+      sub(subText(5), "inner"),
+    ]);
+    const opened: unknown[] = [];
+    f.session.openSubagent = (id, record) => opened.push({ id, record });
+    expect({ target: f.session.openRecord(5), opened }).toEqual({
+      target: { seq: 2 },
+      opened: [{ id: "inner", record: { seq: 5 } }],
+    });
+  });
+  it("会話の AI が書いている途中にサブエージェントの発言が届いても、書きかけの表示は消えない", async () => {
+    const f = await resultFixture([instruction(1, "調べて")]);
+    f.session.delta("書きかけ");
+    f.session.receiveEvent(subText(2));
+    expect(f.shown().at(-1)).toBe("書きかけ");
+    f.session.receiveEvent(event(3));
+    expect(f.shown().slice(2)).toEqual(["AI", "発言3"]);
+  });
+});

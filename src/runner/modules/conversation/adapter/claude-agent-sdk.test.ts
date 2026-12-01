@@ -121,6 +121,7 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
     settings: captured.options?.settings,
     settingSources: captured.options?.settingSources,
     systemPrompt: captured.options?.systemPrompt,
+    forwardSubagentText: captured.options?.forwardSubagentText,
   }).toEqual({
     resume: "session",
     cwd: "/repo",
@@ -128,6 +129,7 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
     settings: { cleanupPeriodDays: 36500 },
     settingSources: undefined,
     systemPrompt: { type: "preset", preset: "claude_code", append: "追加" },
+    forwardSubagentText: true,
   });
   const canUseTool = captured.options?.canUseTool;
   if (!canUseTool) throw new Error("許可の受け口なし");

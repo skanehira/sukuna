@@ -365,3 +365,266 @@ describe("番の途中で終わったタスクの after_background", () => {
     ]);
   });
 });
+
+describe("subagent の段", () => {
+  const counter = () => {
+    let n = 0;
+    return () => `u${++n}`;
+  };
+  it("起動の実行・始まり・サブエージェントの発言とツール・終わり・起動の結果を流し、続きの回は SendMessage から最初の起動に結びつける", async () => {
+    const agent = new ScriptedAgent(
+      {
+        rules: [
+          {
+            match: "^任せる",
+            steps: [
+              {
+                subagent: {
+                  task: "a1",
+                  description: "期限を調べる",
+                  prompt: "決済の期限を調べて",
+                  via: "Agent",
+                  steps: [
+                    { text: "読みます" },
+                    { tool: "Read", input: { file_path: "a.ts" }, result: "x" },
+                  ],
+                  end: { status: "completed", summary: "30 日です" },
+                },
+              },
+              { end: "success" },
+            ],
+          },
+          {
+            match: "^続き",
+            steps: [
+              {
+                subagent: {
+                  task: "a1",
+                  prompt: "60 日の場合も",
+                  via: "SendMessage",
+                  steps: [{ text: "続けます" }],
+                  end: { status: "failed", summary: "分かりません", notify: false },
+                },
+              },
+              { end: "success" },
+            ],
+          },
+        ],
+      },
+      counter(),
+    );
+    const session = agent.open(params);
+    const output = session.output[Symbol.asyncIterator]();
+    try {
+      session.send({ text: "任せる", images: [] });
+      expect(await turn(output)).toEqual([
+        { kind: "init", sessionId: "session", commands: [] },
+        {
+          kind: "tool_use",
+          uuid: "u2",
+          toolUseId: "u1",
+          name: "Agent",
+          input: { description: "期限を調べる", prompt: "決済の期限を調べて" },
+          parentToolUseId: null,
+        },
+        {
+          kind: "subagent_started",
+          uuid: "u3",
+          taskId: "a1",
+          runId: "a1-1",
+          toolUseId: "u1",
+          background: false,
+          description: "期限を調べる",
+          subagentType: null,
+          prompt: "決済の期限を調べて",
+        },
+        { kind: "assistant_text", uuid: "u4", text: "読みます", parentToolUseId: "u1" },
+        {
+          kind: "tool_use",
+          uuid: "u6",
+          toolUseId: "u5",
+          name: "Read",
+          input: { file_path: "a.ts" },
+          parentToolUseId: "u1",
+        },
+        {
+          kind: "tool_result",
+          uuid: "u7",
+          toolUseId: "u5",
+          isError: false,
+          content: "x",
+          images: [],
+          omittedImages: 0,
+          diff: null,
+          parentToolUseId: "u1",
+        },
+        {
+          kind: "subagent_ended",
+          uuid: "u8",
+          taskId: "a1",
+          runId: "a1-1",
+          status: "completed",
+          summary: "30 日です",
+          usage: null,
+        },
+        {
+          kind: "tool_result",
+          uuid: "u9",
+          toolUseId: "u1",
+          isError: false,
+          content: "30 日です",
+          images: [],
+          omittedImages: 0,
+          diff: null,
+          parentToolUseId: null,
+        },
+        turnEnd("success"),
+      ]);
+      session.send({ text: "続き", images: [] });
+      expect(await turn(output)).toEqual([
+        {
+          kind: "tool_use",
+          uuid: "u11",
+          toolUseId: "u10",
+          name: "SendMessage",
+          input: { to: "a1", message: "60 日の場合も" },
+          parentToolUseId: null,
+        },
+        {
+          kind: "subagent_started",
+          uuid: "u12",
+          taskId: "a1",
+          runId: "a1-2",
+          toolUseId: "u10",
+          background: false,
+          description: "",
+          subagentType: null,
+          prompt: "60 日の場合も",
+        },
+        { kind: "assistant_text", uuid: "u13", text: "続けます", parentToolUseId: "u1" },
+        {
+          kind: "tool_result",
+          uuid: "u14",
+          toolUseId: "u10",
+          isError: true,
+          content: "分かりません",
+          images: [],
+          omittedImages: 0,
+          diff: null,
+          parentToolUseId: null,
+        },
+        turnEnd("success"),
+      ]);
+    } finally {
+      session.close();
+    }
+  });
+
+  it("終わりの無い裏の段はタスクに足して番を進め、finishSubagent で終わりと起動の結果を流してタスクから外す", async () => {
+    const agent = new ScriptedAgent(
+      {
+        rules: [
+          {
+            match: "^裏",
+            steps: [
+              {
+                subagent: {
+                  task: "a1",
+                  description: "裏",
+                  via: "Agent",
+                  background: true,
+                  steps: [],
+                },
+              },
+              { end: "success" },
+            ],
+          },
+        ],
+      },
+      counter(),
+    );
+    const session = agent.open(params);
+    const output = session.output[Symbol.asyncIterator]();
+    try {
+      session.send({ text: "裏", images: [] });
+      expect((await turn(output)).map((o) => o.kind)).toEqual([
+        "init",
+        "tool_use",
+        "background_task",
+        "background_tasks",
+        "subagent_started",
+        "turn_end",
+      ]);
+      agent.finishSubagent("a1", { status: "stopped", summary: "止めました" });
+      expect(
+        await Promise.all([output.next(), output.next(), output.next(), output.next()]).then((r) =>
+          r.map((n) => n.value),
+        ),
+      ).toEqual([
+        {
+          kind: "subagent_ended",
+          uuid: "u4",
+          taskId: "a1",
+          runId: "a1-1",
+          status: "stopped",
+          summary: "止めました",
+          usage: null,
+        },
+        {
+          kind: "tool_result",
+          uuid: "u5",
+          toolUseId: "u1",
+          isError: true,
+          content: "止めました",
+          images: [],
+          omittedImages: 0,
+          diff: null,
+          parentToolUseId: null,
+        },
+        { kind: "background_task", taskId: "a1", running: false },
+        { kind: "background_tasks", tasks: [] },
+      ]);
+    } finally {
+      session.close();
+    }
+  });
+
+  it("終わりの無い前景の段を流しているあいだに止めると、起動の結果を失敗で流してから番を終える", async () => {
+    const agent = new ScriptedAgent(
+      {
+        rules: [
+          {
+            match: "^前景",
+            steps: [{ subagent: { task: "a1", description: "前景", via: "Agent", steps: [] } }],
+          },
+        ],
+      },
+      counter(),
+    );
+    const session = agent.open(params);
+    const output = session.output[Symbol.asyncIterator]();
+    try {
+      session.send({ text: "前景", images: [] });
+      await output.next();
+      await output.next();
+      await output.next();
+      await session.interrupt();
+      expect(await turn(output)).toEqual([
+        {
+          kind: "tool_result",
+          uuid: "u4",
+          toolUseId: "u1",
+          isError: true,
+          content: "サブエージェントを止めました",
+          images: [],
+          omittedImages: 0,
+          diff: null,
+          parentToolUseId: null,
+        },
+        turnEnd("error_during_execution"),
+      ]);
+    } finally {
+      session.close();
+    }
+  });
+});

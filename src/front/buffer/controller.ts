@@ -100,6 +100,7 @@ export type ItemKeyTarget = {
   endSearch(): void;
 };
 export type ItemSearch = { query: string; direction: 1 | -1 };
+export type StatusTone = "wait" | "doing" | "done" | "muted";
 export type RecordTarget = { seq: number; seqLine?: number };
 export type RecordOpener = (seq: number, seqLine?: number) => RecordTarget | undefined;
 export type Mode =
@@ -174,8 +175,9 @@ export class BufferController {
   private recordOpeners = new Map<string, RecordOpener>();
   private unfoldedLineSources = new Map<string, () => readonly LineInfo[]>();
   private pending = new Set<string>();
-  private status = new Map<string, string>();
+  private status = new Map<string, { text: string; tone?: StatusTone }>();
   private hints = new Map<string, Hint[]>();
+  private visualHints = new Map<string, Hint[]>();
   private promptUpdate: ((text: string, cursorToEnd?: boolean) => void) | null = null;
   private promptFocus: ((insert: boolean) => void) | null = null;
   private promptImagesFocus: (() => void) | null = null;
@@ -935,6 +937,14 @@ export class BufferController {
     this.hints.set(view, hints);
     this.update({});
   }
+  setVisualHints(view: string, hints: Hint[]): () => void {
+    this.visualHints.set(view, hints);
+    this.update({});
+    return () => {
+      if (this.visualHints.get(view) === hints) this.visualHints.delete(view);
+      this.update({});
+    };
+  }
   currentHints({ belowModal = false } = {}): Hint[] {
     if (this.state.confirmation)
       return [
@@ -976,12 +986,14 @@ export class BufferController {
         }),
       ];
     if (this.state.mode.startsWith("VISUAL"))
-      return [
-        ["stock.question", "選んだ箇所に質問"],
-        ["stock.instruct", "選んだ箇所に指示"],
-        ["y", "コピー"],
-        ["Esc", "やめる"],
-      ];
+      return (
+        this.visualHints.get(active?.view ?? "") ?? [
+          ["stock.question", "選んだ箇所に質問"],
+          ["stock.instruct", "選んだ箇所に指示"],
+          ["y", "コピー"],
+          ["Esc", "やめる"],
+        ]
+      );
     if (this.state.number) return this.numberHint();
     const handle = this.window(this.state.active);
     const lines = handle?.lines() ?? [];
@@ -1097,8 +1109,8 @@ export class BufferController {
         ]
       : [["open", "書く"]];
   }
-  registerStatusItem(name: string, text: string): () => void {
-    this.status.set(name, text);
+  registerStatusItem(name: string, text: string, tone?: StatusTone): () => void {
+    this.status.set(name, { text, ...(tone ? { tone } : {}) });
     this.update({});
     return () => {
       this.status.delete(name);
@@ -1106,7 +1118,10 @@ export class BufferController {
     };
   }
   statusItems(): string[] {
-    return [...new Set(this.status.values())];
+    return [...new Set([...this.status.values()].map((item) => item.text))];
+  }
+  statusTone(text: string): StatusTone | undefined {
+    return [...this.status.values()].find((item) => item.text === text)?.tone;
   }
   openSearch(submit: (query: string) => void | Promise<void>): void {
     this.openCommand();

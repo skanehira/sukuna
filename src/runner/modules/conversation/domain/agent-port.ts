@@ -121,6 +121,26 @@ export type AgentOutput =
   | { kind: "background_task"; taskId: string; running: boolean }
   | { kind: "background_tasks"; tasks: { taskId: string; ambient: boolean }[] }
   | {
+      kind: "subagent_started";
+      uuid: string;
+      taskId: string;
+      runId: string | null;
+      toolUseId: string | null;
+      background: boolean;
+      description: string;
+      subagentType: string | null;
+      prompt: string | null;
+    }
+  | {
+      kind: "subagent_ended";
+      uuid: string;
+      taskId: string;
+      runId: string | null;
+      status: "completed" | "failed" | "stopped";
+      summary: string;
+      usage: { totalTokens: number; toolUses: number; durationMs: number } | null;
+    }
+  | {
       kind: "turn_end";
       subtype: string;
       usage: TokenUsage;

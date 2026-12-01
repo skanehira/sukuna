@@ -3007,7 +3007,7 @@ it.each(["invalid_input", "internal"])(
         { ...queued.body.queueItem!, images: code === "invalid_input" ? [missing] : [image] },
       ],
       messages: [{ text: "最初", images: [] }],
-      stopped: [{ reason: "error", detail: error.message }],
+      stopped: [{ reason: "error", detail: error.message, tasks_stopped: true }],
       receipts: ["最初"],
       notices: [{ kind: "notice", level: "error", conversation_id: id, message: error.message }],
     });

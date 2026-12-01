@@ -49,8 +49,18 @@ export function assignedConversation(
       .sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))[0] ?? null
   );
 }
+const subagentOutputTypes = ["assistant_text", "tool_use", "tool_result", "diff"];
+function isSubagentEvent(e: InboxConversation["events"][number]): boolean {
+  return (
+    e.type === "subagent_started" ||
+    e.type === "subagent_ended" ||
+    (subagentOutputTypes.includes(e.type) && objectOf(e.payload).parent_tool_use_id != null)
+  );
+}
 export function unreadConversation(c: InboxConversation): boolean {
-  return c.events.some((e) => e.seq > c.lastReadSeq && e.type !== "user_message");
+  return c.events.some(
+    (e) => e.seq > c.lastReadSeq && e.type !== "user_message" && !isSubagentEvent(e),
+  );
 }
 export function childThreads(
   c: InboxConversation | null,

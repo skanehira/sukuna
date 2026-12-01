@@ -11,6 +11,7 @@ const colors = {
   TERMINAL: "bg-doing",
   IMAGE: "bg-accent",
 };
+const tones = { wait: "text-wait", doing: "text-doing", done: "text-done", muted: "text-muted" };
 export function StatusLine({
   controller,
   state,
@@ -60,9 +61,14 @@ export function StatusLine({
         <span className="truncate">{controller.currentLine()?.status}</span>
       ) : null}
       <span className="flex shrink-0 gap-4">
-        {controller.statusItems().map((text) => (
-          <span key={text}>{text}</span>
-        ))}
+        {controller.statusItems().map((text) => {
+          const tone = controller.statusTone(text);
+          return (
+            <span key={text} className={tone ? tones[tone] : undefined}>
+              {text}
+            </span>
+          );
+        })}
       </span>
       <span className="shrink-0">
         <span className="font-mono">:h</span> <span className="text-muted">ヘルプ</span>

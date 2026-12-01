@@ -19,6 +19,7 @@ const normal: [string, string][] = [
   ["<Space>sc", "stock.send.instructions"],
   ["<Space>sg", "stock.publish"],
   ["<Space>r", "thread.list"],
+  ["<Space>a", "subagent.list"],
   ["<Space>i", "recap.recent"],
   ["<Space>m", "recap.toc"],
   ["<Space>d", "recap.decisions"],

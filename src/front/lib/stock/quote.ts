@@ -8,7 +8,10 @@ type ConversationPosition = Position & { seq: number };
 export type PrPosition = Position & { side: "old" | "new" };
 type Positions<T> = { positions: readonly (T | undefined)[] };
 export type QuoteSource =
-  | ({ kind: "conversation" } & Positions<ConversationPosition>)
+  | ({
+      kind: "conversation";
+      launchSeq?: (seq: number) => number | null;
+    } & Positions<ConversationPosition>)
   | ({ kind: "file"; path: string } & Positions<Position>)
   | ({ kind: "design_diff"; path: string } & Positions<Omit<DesignQuotePosition, "col">>)
   | ({
@@ -19,9 +22,13 @@ export type QuoteSource =
     } & Positions<PrPosition>)
   | { kind: "terminal" };
 
-export function conversationSource(lines: readonly LineInfo[]): QuoteSource {
+export function conversationSource(
+  lines: readonly LineInfo[],
+  launchSeq?: (seq: number) => number | null,
+): QuoteSource {
   return {
     kind: "conversation",
+    ...(launchSeq ? { launchSeq } : {}),
     positions: lines.map((line) =>
       line.seq !== undefined &&
       line.seqLine !== undefined &&

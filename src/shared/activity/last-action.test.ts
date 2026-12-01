@@ -56,6 +56,29 @@ describe("最後にしたこと", () => {
       ),
     ).toEqual({ lastAction: "応答を作成中", lastActionAt: null, turnStartedAt: 4 });
   });
+
+  it("サブエージェントのツールの実行を飛ばし、会話の AI の最後の実行を返す", () => {
+    const events = [
+      { seq: 1, type: "user_message", payload: {}, createdAt: 1 },
+      {
+        seq: 2,
+        type: "tool_use",
+        payload: { name: "Agent", input: { description: "調査" }, parent_tool_use_id: null },
+        createdAt: 2,
+      },
+      {
+        seq: 3,
+        type: "tool_use",
+        payload: { name: "Read", input: { file_path: "/work/a" }, parent_tool_use_id: "t" },
+        createdAt: 3,
+      },
+    ];
+    expect(lastActionInTurn(events, "/work")).toEqual({
+      lastAction: "Agent(調査)",
+      lastActionAt: 2,
+      turnStartedAt: 1,
+    });
+  });
 });
 
 it.each([

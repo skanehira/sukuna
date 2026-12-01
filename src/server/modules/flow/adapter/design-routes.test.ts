@@ -556,6 +556,7 @@ describe("設計のAPIとランナー", () => {
         payload: {
           reason: "error",
           detail: expect.stringContaining("設計の worktree を作れませんでした"),
+          tasks_stopped: true,
         },
       }),
     ]);

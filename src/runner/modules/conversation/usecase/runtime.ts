@@ -58,7 +58,7 @@ import {
   type BackgroundTaskInput,
   type BackgroundTasks,
 } from "../domain/background-tasks";
-import { outputEvents, toolResultEvents } from "../domain/event-mapping";
+import { outputEvents, subagentEvent, toolResultEvents } from "../domain/event-mapping";
 import {
   startsAssistantResponse,
   type ConversationEvent,
@@ -373,17 +373,18 @@ export class ConversationRuntime {
     if (!flowKinds.includes(c.kind) && stopped.payload.reason !== "user" && live) return null;
     const running = (this.background.get(id)?.state.running.length ?? 0) > 0;
     return {
-      events:
-        c.backgroundTasks > 0
-          ? events.map((event) =>
-              event === stopped
-                ? {
-                    ...stopped,
-                    payload: { ...stopped.payload, background_tasks: c.backgroundTasks },
-                  }
-                : event,
-            )
-          : events,
+      events: events.map((event) =>
+        event === stopped
+          ? {
+              ...stopped,
+              payload: {
+                ...stopped.payload,
+                ...(c.backgroundTasks > 0 ? { background_tasks: c.backgroundTasks } : {}),
+                tasks_stopped: true as const,
+              },
+            }
+          : event,
+      ),
       session: live && running && execution.intent === null ? execution.session : null,
     };
   }
@@ -604,17 +605,23 @@ export class ConversationRuntime {
     const interruptedStart =
       interruptBeforeAcceptance && active && !turnHasEnded(active) ? active.startSeq : null;
     let retiredThroughSeq: number | undefined;
+    let stoppedTasks: number | null = null;
     const finishInterrupted = async (message: string): Promise<void> => {
       if (interruptedStart !== null && active)
-        await this.recordInterruptedStop(id, active, interruptedStart, message, retiredThroughSeq);
+        await this.recordInterruptedStop(id, active, interruptedStart, message, {
+          retiredThroughSeq,
+          stoppedTasks,
+        });
     };
     const reject = async (error: OperationError): Promise<Result<never, OperationError>> => {
       await finishInterrupted(error.message);
       return err(error);
     };
     if (interruptBeforeAcceptance && active && !active.streamEnded) {
+      const tasksBefore = this.store.get(id)?.backgroundTasks ?? 0;
       try {
         await Promise.race([this.interrupt(id, "interrupt"), active.consuming]);
+        stoppedTasks = tasksBefore;
       } catch (error) {
         const message = error instanceof Error ? error.message : "AI を停止できませんでした。";
         if (
@@ -904,14 +911,24 @@ export class ConversationRuntime {
     execution: Execution,
     startSeq: number,
     message: string,
-    retiredThroughSeq?: number,
+    {
+      retiredThroughSeq,
+      stoppedTasks,
+    }: { retiredThroughSeq?: number; stoppedTasks: number | null },
   ): Promise<void> {
     if (!turnHasEnded(execution)) return;
+    const tasks =
+      stoppedTasks === null
+        ? {}
+        : {
+            ...(stoppedTasks > 0 ? { background_tasks: stoppedTasks } : {}),
+            tasks_stopped: true as const,
+          };
     try {
       const stopped = await this.retryConversationWrite(() =>
         this.record(
           id,
-          [{ type: "stopped", payload: { reason: "error", detail: message } }],
+          [{ type: "stopped", payload: { reason: "error", detail: message, ...tasks } }],
           undefined,
           () => {
             const current = this.store.get(id);
@@ -1127,6 +1144,7 @@ export class ConversationRuntime {
           execution,
           refusedInterrupt.startSeq,
           refusedInterrupt.message,
+          { stoppedTasks: null },
         );
         return ok(undefined);
       });
@@ -1295,6 +1313,10 @@ export class ConversationRuntime {
         });
       return;
     }
+    if (output.kind === "subagent_started" || output.kind === "subagent_ended") {
+      this.recordSubagent(id, output);
+      return;
+    }
     this.recordAssistantOutput(
       id,
       execution,
@@ -1304,6 +1326,24 @@ export class ConversationRuntime {
           )
         : outputEvents(output),
     );
+  }
+  private recordSubagent(
+    id: string,
+    output: Extract<AgentOutput, { kind: "subagent_started" | "subagent_ended" }>,
+  ): void {
+    const starts = this.store.subagentStarts(id, output.taskId);
+    if (output.kind === "subagent_ended") {
+      if (!starts.length) return;
+      this.record(id, [subagentEvent(output, starts.at(-1)!.agentToolUseId)]);
+      return;
+    }
+    const agent =
+      output.toolUseId !== null && this.store.hasLaunchTool(id, output.toolUseId)
+        ? output.toolUseId
+        : (starts.find((start) => start.agentToolUseId !== null)?.agentToolUseId ?? null);
+    if (agent === null)
+      this.log(id, `サブエージェントを起動したツールの実行が分かりません: ${output.taskId}`);
+    this.record(id, [subagentEvent(output, agent)]);
   }
   private countOutputTokens(id: string, output: CountedOutput): void {
     const previous = this.outputTokens.get(id) ?? emptyOutputTokens;

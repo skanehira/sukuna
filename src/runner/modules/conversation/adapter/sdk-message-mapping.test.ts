@@ -659,3 +659,139 @@ it("バックグラウンドのタスクの集合の見本は ambient ごと写�
     { kind: "background_task", taskId: "agent", running: true },
   ]);
 });
+
+describe("サブエージェントの始まりと終わり", () => {
+  it("task_type が local_agent の task_started は、タスクの始まりに加えてサブエージェントの始まりになる", () => {
+    expect(
+      mapSdkMessage({
+        type: "system",
+        subtype: "task_started",
+        uuid: "u1",
+        task_id: "a1",
+        run_id: "r1",
+        tool_use_id: "agent-tool",
+        task_type: "local_agent",
+        is_backgrounded: true,
+        description: "期限を調べる",
+        subagent_type: "Explore",
+        prompt: "決済の期限を調べて",
+        spawn_depth: 1,
+      }),
+    ).toEqual([
+      { kind: "background_task", taskId: "a1", running: true },
+      {
+        kind: "subagent_started",
+        uuid: "u1",
+        taskId: "a1",
+        runId: "r1",
+        toolUseId: "agent-tool",
+        background: true,
+        description: "期限を調べる",
+        subagentType: "Explore",
+        prompt: "決済の期限を調べて",
+      },
+    ]);
+  });
+  it("前景の local_agent の task_started で、無い項目は null と偽にする", () => {
+    expect(
+      mapSdkMessage({
+        type: "system",
+        subtype: "task_started",
+        uuid: "u2",
+        task_id: "a2",
+        task_type: "local_agent",
+        description: "前景",
+      }),
+    ).toEqual([
+      { kind: "background_task", taskId: "a2", running: true },
+      {
+        kind: "subagent_started",
+        uuid: "u2",
+        taskId: "a2",
+        runId: null,
+        toolUseId: null,
+        background: false,
+        description: "前景",
+        subagentType: null,
+        prompt: null,
+      },
+    ]);
+  });
+  it("local_bash の task_started は、サブエージェントの始まりにならない", () => {
+    expect(
+      mapSdkMessage({
+        type: "system",
+        subtype: "task_started",
+        uuid: "u3",
+        task_id: "b1",
+        task_type: "local_bash",
+        is_backgrounded: true,
+        description: "監視",
+      }),
+    ).toEqual([{ kind: "background_task", taskId: "b1", running: true }]);
+  });
+  it("task_notification は、タスクの終わりに加えてサブエージェントの終わりになる", () => {
+    expect(
+      mapSdkMessage({
+        type: "system",
+        subtype: "task_notification",
+        uuid: "u4",
+        task_id: "a1",
+        run_id: "r1",
+        tool_use_id: "agent-tool",
+        status: "completed",
+        output_file: "/tmp/out",
+        summary: "期限は 30 日です",
+        usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 4500 },
+      }),
+    ).toEqual([
+      { kind: "background_task", taskId: "a1", running: false },
+      {
+        kind: "subagent_ended",
+        uuid: "u4",
+        taskId: "a1",
+        runId: "r1",
+        status: "completed",
+        summary: "期限は 30 日です",
+        usage: { totalTokens: 1200, toolUses: 3, durationMs: 4500 },
+      },
+    ]);
+  });
+});
+
+it("サブエージェントのツールの結果と差分を記録すると parent_tool_use_id が入る", () => {
+  const output = mapSdkMessage({
+    type: "user",
+    uuid: "s",
+    parent_tool_use_id: "agent-tool",
+    message: { content: [{ type: "tool_result", tool_use_id: "t", content: "ok" }] },
+    tool_use_result: { type: "create", filePath: "b.ts", content: "x" },
+  });
+  expect(output.flatMap(outputEvents)).toEqual([
+    {
+      type: "tool_result",
+      sdkUuid: "s:result:0",
+      payload: {
+        tool_use_id: "t",
+        is_error: false,
+        content: "ok",
+        truncated: false,
+        bytes: 2,
+        parent_tool_use_id: "agent-tool",
+      },
+    },
+    {
+      type: "diff",
+      sdkUuid: "s:result:0:diff",
+      payload: {
+        tool_use_id: "t",
+        path: "b.ts",
+        change: "create",
+        hunks: [],
+        content: "x",
+        truncated: false,
+        parent_tool_use_id: "agent-tool",
+      },
+    },
+  ]);
+});
