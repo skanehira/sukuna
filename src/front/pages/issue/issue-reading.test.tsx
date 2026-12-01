@@ -120,7 +120,7 @@ it("issue に同じ会話を表示したまま StrictMode が購読を張り直�
   expect(storage.getItem("sukuna:recap:triage")).toBeNull();
 });
 
-it("（US-014）issue の会話で開いた結果は、画面を離れて開き直すと畳まれる", async () => {
+it("（US-014）issue の会話で開いたまとまりと結果は、画面を離れて開き直すと畳まれる", async () => {
   const controller = new BufferController({ url: "/issues/i" });
   const events: Event[] = [
     {
@@ -173,17 +173,34 @@ it("（US-014）issue の会話で開いた結果は、画面を離れて開き�
       </StrictMode>,
     );
   const text = () => session.bodyLines().map((line) => line.text);
+  const openLine = async (id: string) => {
+    const line = session.bodyLines().find((line) => line.id === id)!;
+    await act(async () => line.open!());
+  };
   const first = show();
-  await screen.findByText("● Bash(ls)", { exact: true });
-  const summary = session.bodyLines().find((line) => line.id === "result:2")!;
-  await act(async () => summary.open!());
-  expect(text()).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]);
+  await screen.findByText("▸ ツールの実行を表示 (1 件)", { exact: true });
+  await openLine("tools:1");
+  await openLine("result:2");
+  expect(text()).toEqual([
+    "AI",
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▾ 結果を隠す (1 行)",
+    "  ⎿  a.ts",
+  ]);
   await act(async () => {
     first.unmount();
   });
   await workspace.loadConversation("triage");
   const second = show();
-  await screen.findByText("● Bash(ls)", { exact: true });
-  expect(text()).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"]);
+  await screen.findByText("▸ ツールの実行を表示 (1 件)", { exact: true });
+  expect(text()).toEqual(["AI", "▸ ツールの実行を表示 (1 件)"]);
+  await openLine("tools:1");
+  expect(text()).toEqual([
+    "AI",
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+  ]);
   second.unmount();
 });

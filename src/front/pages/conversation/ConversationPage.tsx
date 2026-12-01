@@ -97,8 +97,8 @@ export function ConversationPage({
           }
           if (recordSeq === undefined) return;
           let record = handle.findSeq(recordSeq, recordLine);
-          if (record === null && recordLine !== undefined) {
-            session.expandDiff(recordSeq, true);
+          if (record === null) {
+            if (recordLine !== undefined) session.expandDiff(recordSeq, true);
             const target = session.openRecord(recordSeq, recordLine);
             record = handle.findSeq(target?.seq ?? recordSeq, target ? target.seqLine : recordLine);
           }

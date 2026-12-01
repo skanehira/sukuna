@@ -91,9 +91,9 @@ function toolLabel(name: string, input: unknown, cwd: string): string {
 }
 const BAND_TOOL_EVENTS: ReadonlySet<Event["type"]> = new Set(["tool_use", "tool_result", "diff"]);
 export function withAiSpeaker(event: Event, before: Band | null, lines: LineInfo[]): LineInfo[] {
-  if (!BAND_TOOL_EVENTS.has(event.type)) return lines;
   const at = lines.findIndex((line) => line.kind !== "separator");
-  if (at < 0 || bandAfter(lines.slice(0, at), before) === "ai") return lines;
+  if (at < 0 || (!BAND_TOOL_EVENTS.has(event.type) && lines[at].seqs === undefined)) return lines;
+  if (bandAfter(lines.slice(0, at), before) === "ai") return lines;
   return [...lines.slice(0, at), { kind: "speaker", text: "AI" }, ...lines.slice(at)];
 }
 export function resultSource<B extends { event: Event; lines: readonly LineInfo[] }>(
@@ -109,6 +109,88 @@ export function resultSource<B extends { event: Event; lines: readonly LineInfo[
     use,
     follows: use !== undefined && blocks.findLast((block) => block.lines.length > 0) === use,
   };
+}
+const GROUPED_EVENTS: ReadonlySet<Event["type"]> = new Set([
+  "tool_use",
+  "tool_result",
+  "diff",
+  "permission_decision",
+]);
+export type ToolGroup = { from: number; to: number; count: number; failed: number };
+export function toolGroups(
+  records: readonly { event: Event; lines: readonly unknown[] }[],
+  unreadSeq: number | null = null,
+): ToolGroup[] {
+  const groups: ToolGroup[] = [];
+  let current: (ToolGroup & { uses: Set<string> }) | null = null;
+  records.forEach(({ event, lines }, index) => {
+    if (lines.length === 0) return;
+    if (!GROUPED_EVENTS.has(event.type)) {
+      current = null;
+      return;
+    }
+    if (!current || event.seq === unreadSeq) {
+      current = { from: index, to: index + 1, count: 0, failed: 0, uses: new Set() };
+      groups.push(current);
+    }
+    current.to = index + 1;
+    if (event.type === "tool_use") {
+      current.uses.add(event.payload.tool_use_id);
+      current.count += 1;
+    } else if (event.type === "tool_result") {
+      if (!current.uses.has(event.payload.tool_use_id)) current.count += 1;
+      if (event.payload.is_error) current.failed += 1;
+    }
+  });
+  return groups.map(({ from, to, count, failed }) => ({ from, to, count, failed }));
+}
+export function toolGroupId(seq: number): string {
+  return `tools:${seq}`;
+}
+function toolGroupLine(group: ToolGroup, seqs: number[], open: boolean): LineInfo {
+  const count = [
+    group.count ? `${group.count} 件` : "続き",
+    group.failed ? `失敗 ${group.failed} 件` : null,
+  ]
+    .filter(Boolean)
+    .join("・");
+  return {
+    kind: "tool",
+    text: `${open ? "▾ ツールの実行を隠す" : "▸ ツールの実行を表示"} (${count})`,
+    seq: seqs[0],
+    id: toolGroupId(seqs[0]),
+    seqs,
+  };
+}
+export type GroupedBlock<B> = { lines: LineInfo[]; head: B | null };
+export function groupedLines<B extends { event: Event; lines: LineInfo[] }>(
+  blocks: readonly B[],
+  unreadSeq: number | null,
+  isOpen: (seq: number) => boolean,
+  toggle: (seq: number) => void,
+): GroupedBlock<B>[] {
+  const placed: GroupedBlock<B>[] = blocks.map((block) => ({ lines: block.lines, head: null }));
+  for (const group of toolGroups(blocks, unreadSeq)) {
+    const members = blocks.slice(group.from, group.to);
+    const head = members[0];
+    const seq = head.event.seq;
+    const open = isOpen(seq);
+    const summary: LineInfo = {
+      ...toolGroupLine(
+        group,
+        members.filter((block) => block.lines.length > 0).map((block) => block.event.seq),
+        open,
+      ),
+      open: () => toggle(seq),
+    };
+    members.forEach((block, offset) => {
+      placed[group.from + offset] = {
+        head,
+        lines: block === head ? [summary, ...(open ? block.lines : [])] : open ? block.lines : [],
+      };
+    });
+  }
+  return placed;
 }
 export function resultSummaryId(seq: number): string {
   return `result:${seq}`;

@@ -390,17 +390,33 @@ export function createStockWorkspace({
     return stock.snapshot().items.find((item) => item.id === id && item.state === "stocked");
   }
 
+  function firstMarks(entries: Iterable<[number, StockMark]>) {
+    const seen = new Set<string>();
+    return [...entries]
+      .sort(([a], [b]) => a - b)
+      .filter(([, mark]) => {
+        if (mark.symbol === "›" || seen.has(mark.item.id)) return false;
+        seen.add(mark.item.id);
+        return true;
+      });
+  }
+
+  function foldedMarks(ctx: ActionContext, stock: StockSession): boolean {
+    const source = scopeSource(ctx.view);
+    const lines = controller.unfoldedLines(ctx.view);
+    return source !== undefined && firstMarks(stock.marks(source, lines)).length > 0;
+  }
+
   function navigateMark(ctx: ActionContext, direction: number) {
     const value = current();
     if (!value) return;
-    const entries = [...marks(ctx, value.stock)].sort(([a], [b]) => a - b);
-    const seen = new Set<string>();
-    const first = entries.filter(([, mark]) => {
-      if (mark.symbol === "›" || seen.has(mark.item.id)) return false;
-      seen.add(mark.item.id);
-      return true;
-    });
-    if (!first.length) return controller.notify("この画面に質問・指示の印はありません");
+    const first = firstMarks(marks(ctx, value.stock));
+    if (!first.length)
+      return controller.notify(
+        foldedMarks(ctx, value.stock)
+          ? "この画面の印は、畳んだツールの実行の中にあります"
+          : "この画面に質問・指示の印はありません",
+      );
     const next =
       direction > 0
         ? first.find(([line]) => line > ctx.line)

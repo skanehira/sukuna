@@ -1,6 +1,6 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vite-plus/test";
-import { eventLines } from "./lines";
+import { eventLines, toolGroups } from "./lines";
 import type { Event } from "./types";
 
 test.prop([
@@ -180,5 +180,106 @@ test.prop([
           ]
         : []),
     ]);
+  },
+);
+
+const GROUPED = new Set(["tool_use", "tool_result", "diff", "permission_decision"]);
+const groupRecord = fc
+  .record({
+    type: fc.constantFrom(
+      "tool_use",
+      "tool_result",
+      "diff",
+      "permission_decision",
+      "assistant_text",
+      "user_message",
+      "stopped",
+      "turn_end",
+    ),
+    tool: fc.constantFrom("a", "b", "c"),
+    error: fc.boolean(),
+    rows: fc.nat({ max: 2 }),
+  })
+  .map(({ type, tool, error, rows }) => ({
+    type,
+    tool,
+    error,
+    rows: type === "turn_end" ? 0 : type === "diff" ? rows : Math.max(1, rows),
+  }));
+type GroupRecord = typeof groupRecord extends fc.Arbitrary<infer T> ? T : never;
+function groupInput(records: GroupRecord[]) {
+  return records.map((record, index) => {
+    const seq = index + 1;
+    const event = {
+      seq,
+      createdAt: seq,
+      type: record.type,
+      payload: { tool_use_id: record.tool, is_error: record.error },
+    } as unknown as Event;
+    return { event, lines: Array.from({ length: record.rows }, () => ({})) };
+  });
+}
+const groupCase = fc
+  .array(groupRecord, { maxLength: 30 })
+  .chain((records) =>
+    fc.tuple(
+      fc.constant(records),
+      fc.option(fc.integer({ min: 1, max: Math.max(1, records.length) }), { nil: null }),
+    ),
+  );
+
+test.prop([groupCase])(
+  "ツールの実行・結果・差分・許可の答えの行は、どれもちょうど 1 つのまとまりに入り、まとまりはそれらの行だけを含む",
+  ([records, unread]) => {
+    const groups = toolGroups(groupInput(records), unread);
+    records.forEach((record, index) => {
+      const containing = groups.filter((group) => group.from <= index && index < group.to);
+      if (record.rows > 0 && GROUPED.has(record.type)) expect(containing).toHaveLength(1);
+      if (record.rows > 0 && !GROUPED.has(record.type)) expect(containing).toHaveLength(0);
+    });
+    for (const group of groups) {
+      expect(GROUPED.has(records[group.from].type) && records[group.from].rows > 0).toBe(true);
+      expect(GROUPED.has(records[group.to - 1].type) && records[group.to - 1].rows > 0).toBe(true);
+    }
+  },
+);
+
+test.prop([groupCase])(
+  "隣り合うまとまりの間には、ほかの行か未読の区切りが 1 行以上ある",
+  ([records, unread]) => {
+    const groups = toolGroups(groupInput(records), unread);
+    groups.slice(1).forEach((group, index) => {
+      const between = records.slice(groups[index].to, group.from);
+      const other = between.some((record) => record.rows > 0 && !GROUPED.has(record.type));
+      expect(other || group.from + 1 === unread).toBe(true);
+    });
+  },
+);
+
+test.prop([groupCase])(
+  "件数の和はツールの実行と実行の無い結果の数の和に等しく、失敗の件数の和は失敗した結果の数に等しい",
+  ([records, unread]) => {
+    const groups = toolGroups(groupInput(records), unread);
+    const groupOf = (index: number) =>
+      groups.find((group) => group.from <= index && index < group.to);
+    const runs = records.filter((record) => record.rows > 0 && record.type === "tool_use").length;
+    const orphans = records.filter(
+      (record, index) =>
+        record.rows > 0 &&
+        record.type === "tool_result" &&
+        !records.some(
+          (use, at) =>
+            at < index &&
+            use.rows > 0 &&
+            use.type === "tool_use" &&
+            use.tool === record.tool &&
+            groupOf(at) === groupOf(index),
+        ),
+    ).length;
+    const failures = records.filter(
+      (record) => record.rows > 0 && record.type === "tool_result" && record.error,
+    ).length;
+    expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(runs + orphans);
+    expect(groups.reduce((sum, group) => sum + group.failed, 0)).toBe(failures);
   },
 );

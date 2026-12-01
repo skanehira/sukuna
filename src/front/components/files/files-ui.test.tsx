@@ -291,6 +291,18 @@ async function buffer(title: string | RegExp, text: string) {
     return view;
   });
 }
+async function openToolGroups(view: EditorView) {
+  const summary = () =>
+    view.state.doc
+      .toString()
+      .split("\n")
+      .find((text) => text.startsWith("▸ ツールの実行を表示"));
+  for (let text = summary(); text !== undefined; text = summary()) {
+    select(view, text);
+    key(view, "Enter");
+    await waitFor(() => expect(view.state.doc.toString()).not.toContain(text));
+  }
+}
 function select(view: EditorView, text: string, inLine = "") {
   const line = Array.from({ length: view.state.doc.lines }, (_, i) =>
     view.state.doc.line(i + 1),
@@ -362,6 +374,7 @@ test("スレッド一覧を待つ間の変更は、後から取得した最新�
   const app = mount({ threads });
   try {
     const conversation = await buffer("会話: 予約", "詳しくは");
+    await openToolGroups(conversation);
     key(conversation, " ", "e");
     await buffer("ファイル", "▸ src");
     act(() => app.controller.focus("main"));
@@ -720,6 +733,7 @@ test.each(["gf", "Enter"])(
     );
     try {
       const conversation = await buffer("会話: 予約", "詳しくは");
+      await openToolGroups(conversation);
       key(conversation, " ", "e");
       await buffer("ファイル", "▸ src");
       act(() => app.controller.focus("main"));
@@ -952,6 +966,7 @@ test.each([
     from: "     src/order.ts:2",
     returned: [
       "AI",
+      "▾ ツールの実行を隠す (2 件)",
       "● Bash(cat first.log)",
       "  ▾ 結果を隠す (3 行)",
       "  ⎿  first",
@@ -959,6 +974,9 @@ test.each([
       "     end",
       "● Bash(cat second.log)",
       "  ▸ 結果を表示 (3 行)",
+      "AI",
+      "次を調べます",
+      "▸ ツールの実行を表示 (1 件)",
     ],
   },
   {
@@ -967,6 +985,7 @@ test.each([
     from: "     src/order.ts:1",
     returned: [
       "AI",
+      "▾ ツールの実行を隠す (2 件)",
       "● Bash(cat first.log)",
       "  ▸ 結果を表示 (3 行)",
       "● Bash(cat second.log)",
@@ -974,18 +993,31 @@ test.each([
       "  ⎿  second",
       "     src/order.ts:1",
       "     last",
+      "AI",
+      "次を調べます",
+      "▸ ツールの実行を表示 (1 件)",
     ],
   },
 ])(
-  "（US-014）$name の結果の本文の行から gf でファイルを開き Ctrl+o で戻ると、その結果だけが開いて同じ本文の行が画面の先頭に置かれる",
+  "（US-014）$name の結果の本文の行から gf でファイルを開き Ctrl+o で戻ると、その結果とそれを含むまとまりだけが開いて同じ本文の行が画面の先頭に置かれる",
   async ({ open, from, returned }) => {
     const app = mount({}, "/conversations/c1", {}, [
       ...bashRun(1, "cat first.log", "first\nsrc/order.ts:2\nend"),
       ...bashRun(3, "cat second.log", "second\nsrc/order.ts:1\nlast"),
+      {
+        type: "assistant_text",
+        seq: 5,
+        createdAt: 5,
+        payload: { text: "次を調べます", parent_tool_use_id: null },
+      },
+      ...bashRun(6, "cat third.log", "third"),
     ]);
     const scroll = vi.spyOn(EditorView, "scrollIntoView");
     try {
-      const conversation = await buffer("会話: 予約", "▸ 結果を表示");
+      const conversation = await buffer("会話: 予約", "▸ ツールの実行を表示 (2 件)");
+      select(conversation, "▸ ツールの実行を表示 (2 件)");
+      key(conversation, "Enter");
+      await waitFor(() => expect(conversation.state.doc.toString()).toContain("▸ 結果を表示"));
       for (let opened = 0; opened < open; opened += 1) {
         select(conversation, "▸ 結果を表示");
         key(conversation, "Enter");

@@ -124,6 +124,21 @@ function key(view: EditorView, key: string, extra = {}) {
     fireEvent.keyDown(view.contentDOM, { key, ...extra });
   });
 }
+async function openToolGroups(view: EditorView) {
+  let line = view.state.doc
+    .toString()
+    .split("\n")
+    .find((text) => text.startsWith("▸ ツールの実行を表示"));
+  while (line !== undefined) {
+    select(view, line);
+    key(view, "Enter");
+    await flush();
+    line = view.state.doc
+      .toString()
+      .split("\n")
+      .find((text) => text.startsWith("▸ ツールの実行を表示"));
+  }
+}
 function select(view: EditorView, text: string) {
   const line = Array.from({ length: view.state.doc.lines }, (_, i) =>
     view.state.doc.line(i + 1),
@@ -136,6 +151,7 @@ function select(view: EditorView, text: string) {
 async function mount(
   options: {
     lastReadSeq?: number;
+    lastPosition?: number;
     working?: boolean;
     fail?: boolean;
     memory?: Map<string, string>;
@@ -149,6 +165,7 @@ async function mount(
   const loadedEvents = options.events ?? events;
   data.conversation.lastSeq = loadedEvents.at(-1)?.seq ?? 0;
   data.conversation.lastReadSeq = options.lastReadSeq ?? 3;
+  if (options.lastPosition !== undefined) data.conversation.lastPosition = options.lastPosition;
   data.conversation.runState = options.working ? "working" : "idle";
   if (options.pendingPermission) {
     data.pendingPermission = options.pendingPermission;
@@ -391,6 +408,39 @@ it("本文を移動した後の再検証はカーソルとジャンプの履歴�
   expect(selected(view)).toBe("最後の指示");
   await act(() => controller.jumpBack());
   expect(selected(view)).toBe("前の回答");
+});
+it("（US-014）前回読んでいた行が畳んだまとまりの中にあると、開いた直後の Ctrl+o でまとまりを開いてその行に戻る", async () => {
+  const { controller } = await mount({
+    events: [
+      ...events,
+      bashUse(6),
+      bashResult(7, "a.ts"),
+      {
+        seq: 8,
+        createdAt: 8,
+        type: "assistant_text",
+        payload: { text: "後の回答", parent_tool_use_id: null },
+      },
+    ],
+    lastReadSeq: 8,
+    lastPosition: 7,
+  });
+  const view = editor("会話: 再開");
+  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+    "▸ ツールの実行を表示 (1 件)",
+    "AI",
+    "後の回答",
+  ]);
+  await act(() => controller.jumpBack());
+  await flush();
+  expect(selected(view)).toBe("  ▸ 結果を表示 (1 行)");
+  expect(view.state.doc.toString().split("\n").slice(-5)).toEqual([
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+    "AI",
+    "後の回答",
+  ]);
 });
 it("区切りを動かすコマンドとdd/uは、APIに現在の基準値と編集後の項目を渡す", async () => {
   const { controller, requests } = await mount();
@@ -1419,7 +1469,15 @@ it.each([
     name: "ツールの実行",
     events: [...events.slice(0, 3), bashUse(4), bashResult(5, "a.ts")],
     lastReadSeq: 3,
-    expected: ["最後の指示", "ここから未読", "AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"],
+    folded: ["最後の指示", "ここから未読", "AI", "▸ ツールの実行を表示 (1 件)"],
+    expected: [
+      "最後の指示",
+      "ここから未読",
+      "AI",
+      "▾ ツールの実行を隠す (1 件)",
+      "● Bash(ls)",
+      "  ▸ 結果を表示 (1 行)",
+    ],
   },
   {
     name: "AI の帯の中のツールの実行のあとの結果",
@@ -1430,27 +1488,58 @@ it.each([
       bashResult(6, "a.ts"),
     ],
     lastReadSeq: 5,
-    expected: ["調べます", "● Bash(ls)", "ここから未読", "AI", "  ▸ 結果を表示 (1 行)"],
+    folded: [
+      "調べます",
+      "▸ ツールの実行を表示 (1 件)",
+      "ここから未読",
+      "AI",
+      "▸ ツールの実行を表示 (1 件)",
+    ],
+    expected: [
+      "調べます",
+      "▾ ツールの実行を隠す (1 件)",
+      "● Bash(ls)",
+      "ここから未読",
+      "AI",
+      "▾ ツールの実行を隠す (1 件)",
+      "  ▸ 結果を表示 (1 行)",
+    ],
   },
-] as Array<{ name: string; events: Event[]; lastReadSeq: number; expected: string[] }>)(
-  "（US-014）未読の最初が$nameのとき、「ここから未読」のあとに「AI」の札とツールの行が続く",
-  async ({ events, lastReadSeq, expected }) => {
+] as Array<{
+  name: string;
+  events: Event[];
+  lastReadSeq: number;
+  folded: string[];
+  expected: string[];
+}>)(
+  "（US-014）未読の最初が$nameのとき、「ここから未読」のあとに「AI」の札とツールの実行のまとまりの要約の行が続く",
+  async ({ events, lastReadSeq, folded, expected }) => {
     await mount({ events, lastReadSeq });
-    expect(editor("会話: 再開").state.doc.toString().split("\n").slice(-expected.length)).toEqual(
-      expected,
-    );
+    const view = editor("会話: 再開");
+    expect(view.state.doc.toString().split("\n").slice(-folded.length)).toEqual(folded);
+    await openToolGroups(view);
+    expect(view.state.doc.toString().split("\n").slice(-expected.length)).toEqual(expected);
   },
 );
 
-it("（US-014）目次から畳んだ結果の本文を検索し、一致した行へ移ると結果が開いてその行に移り、開いたあとの検索でもその行が 1 度だけ一致する", async () => {
+it("（US-014）目次から畳んだまとまりの中の結果の本文を検索し、一致した行へ移るとまとまりと結果が開いてその行に移り、開いたあとの検索でもその行が 1 度だけ一致する", async () => {
   const { controller } = await mount({
     events: [...events, bashUse(6), bashResult(7, "a.ts\n\n  needle.ts")],
   });
   const view = editor("会話: 再開");
   expect(view.state.doc.toString().split("\n").slice(-2)).toEqual([
+    "保留の根拠",
+    "▸ ツールの実行を表示 (1 件)",
+  ]);
+  await openToolGroups(view);
+  expect(view.state.doc.toString().split("\n").slice(-2)).toEqual([
     "● Bash(ls)",
     "  ▸ 結果を表示 (2 行)",
   ]);
+  select(view, "▾ ツールの実行を隠す (1 件)");
+  key(view, "Enter");
+  await flush();
+  expect(view.state.doc.toString().split("\n").slice(-1)).toEqual(["▸ ツールの実行を表示 (1 件)"]);
   await act(() => controller.run("recap.toc"));
   await flush();
   act(() => editor("目次").focus());
@@ -1465,7 +1554,9 @@ it("（US-014）目次から畳んだ結果の本文を検索し、一致した�
   select(editor("検索結果"), "       needle.ts");
   key(editor("検索結果"), "Enter");
   await flush();
-  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+  expect(view.state.doc.toString().split("\n").slice(-5)).toEqual([
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
     "  ▾ 結果を隠す (2 行)",
     "  ⎿  a.ts",
     "       needle.ts",
@@ -1474,6 +1565,32 @@ it("（US-014）目次から畳んだ結果の本文を検索し、一致した�
   expect(await searchBody(controller, "needle")).toBe(
     "章 0\n決まったこと 0\n本文 1\n       needle.ts",
   );
+});
+
+it("（US-014）目次の章から畳んだまとまりの中の記録へ移ると、まとまりが開いてその記録の行に置かれる", async () => {
+  const { controller } = await mount({
+    events: [...events, bashUse(6), bashResult(7, "a.ts")],
+    api: {
+      toc: async () => ({
+        chapters: [{ position: 1, title: "結果", startSeq: 7, endSeq: null, decisions: [] }],
+        state,
+      }),
+    },
+  });
+  const view = editor("会話: 再開");
+  expect(view.state.doc.toString().split("\n").slice(-1)).toEqual(["▸ ツールの実行を表示 (1 件)"]);
+  await act(() => controller.run("recap.toc"));
+  await flush();
+  expect(editor("目次").state.doc.toString().split("\n")[0]).toBe("1 結果");
+  select(editor("目次"), "1 結果");
+  key(editor("目次"), "Enter");
+  await flush();
+  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+  ]);
+  expect(selected(view)).toBe("  ▸ 結果を表示 (1 行)");
 });
 
 async function searchBody(controller: BufferController, query: string) {
@@ -1525,12 +1642,52 @@ it.each([
     });
     expect(await searchBody(controller, query)).toBe("章 0\n決まったこと 0\n本文 0");
     const view = editor("会話: 再開");
+    await openToolGroups(view);
     select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
     key(view, "Enter");
     await flush();
     expect(await searchBody(controller, query)).toBe(`章 0\n決まったこと 0\n本文 1\n${line}`);
   },
 );
+
+it("（US-014）目次の検索で、畳んだまとまりの要約の行の一致を選ぶと、まとまりを開かずに要約の行へ移る", async () => {
+  const { controller } = await mount({
+    events: [...events, bashUse(6), bashResult(7, "a.ts")],
+  });
+  expect(await searchBody(controller, "ツールの実行")).toBe(
+    "章 0\n決まったこと 0\n本文 1\n▸ ツールの実行を表示 (1 件)",
+  );
+  select(editor("検索結果"), "▸ ツールの実行を表示 (1 件)");
+  key(editor("検索結果"), "Enter");
+  await flush();
+  const view = editor("会話: 再開");
+  expect(selected(view)).toBe("▸ ツールの実行を表示 (1 件)");
+  expect(view.state.doc.toString().split("\n").slice(-1)).toEqual(["▸ ツールの実行を表示 (1 件)"]);
+});
+
+it("（US-014）目次の検索で、開いた結果の画像の行は、まとまりを畳むと一致しない", async () => {
+  const { controller } = await mount({
+    events: [
+      ...events,
+      bashUse(6),
+      bashResult(7, "a.ts", {
+        images: [{ id: "01J0000000000000000000000A", media_type: "image/png" }],
+      }),
+    ],
+  });
+  const view = editor("会話: 再開");
+  await openToolGroups(view);
+  select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
+  key(view, "Enter");
+  await flush();
+  const image = "     画像 1 / 1 (Enter で元の大きさで開く)";
+  expect(await searchBody(controller, "元の大きさ")).toBe(`章 0\n決まったこと 0\n本文 1\n${image}`);
+  select(view, "▾ ツールの実行を隠す (1 件)");
+  key(view, "Enter");
+  await flush();
+  expect(await searchBody(controller, "元の大きさ")).toBe("章 0\n決まったこと 0\n本文 0");
+  expect(await searchBody(controller, "a.ts")).toBe("章 0\n決まったこと 0\n本文 1\n  ⎿  a.ts");
+});
 
 it("（US-014）決まったことから結果の要約の行へ移るときは、結果を開かずに要約の行へ移る", async () => {
   const { controller } = await mount({
@@ -1551,8 +1708,9 @@ it("（US-014）決まったことから結果の要約の行へ移るときは�
   await flush();
   const view = editor("会話: 再開");
   expect(selected(view)).toBe("  ▸ 結果を表示 (1 行)");
-  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+  expect(view.state.doc.toString().split("\n").slice(-4)).toEqual([
     "保留の根拠",
+    "▾ ツールの実行を隠す (1 件)",
     "● Bash(ls)",
     "  ▸ 結果を表示 (1 行)",
   ]);
@@ -1592,6 +1750,7 @@ it.each([
       ],
     });
     const view = editor("会話: 再開");
+    await openToolGroups(view);
     select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
     key(view, "Enter");
     await flush();
@@ -1657,6 +1816,7 @@ it("（US-074）結果の本文に切り詰めの案内と同じ文字の行が�
     ],
   });
   const view = editor("会話: 再開");
+  await openToolGroups(view);
   select(view, "  ▸ 結果を表示 (2 行)");
   key(view, "Enter");
   await flush();
@@ -1722,6 +1882,7 @@ it("（US-074）目次の検索のあとに結果を畳んでから画像の行�
     ],
   });
   const view = editor("会話: 再開");
+  await openToolGroups(view);
   select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
   key(view, "Enter");
   await flush();
@@ -1735,8 +1896,9 @@ it("（US-074）目次の検索のあとに結果を畳んでから画像の行�
   key(editor("検索結果"), "Enter");
   await flush();
   expect(selected(view)).toBe("  ▸ 結果を表示 (1 行・画像 1 件)");
-  expect(view.state.doc.toString().split("\n").slice(-3)).toEqual([
+  expect(view.state.doc.toString().split("\n").slice(-4)).toEqual([
     "保留の根拠",
+    "▾ ツールの実行を隠す (1 件)",
     "● Bash(ls)",
     "  ▸ 結果を表示 (1 行・画像 1 件)",
   ]);

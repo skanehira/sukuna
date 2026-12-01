@@ -88,7 +88,7 @@ export type WindowHandle = {
   flush?(): void;
 };
 export type RecordTarget = { seq: number; seqLine?: number };
-export type RecordOpener = (seq: number, seqLine: number) => RecordTarget | undefined;
+export type RecordOpener = (seq: number, seqLine?: number) => RecordTarget | undefined;
 export type Mode =
   | "NORMAL"
   | "INSERT"
@@ -155,6 +155,7 @@ export class BufferController {
   private interceptors = new Map<string, Set<ActionInterceptor>>();
   private windowPrompts = new Map<string, () => PromptSpec | undefined>();
   private recordOpeners = new Map<string, RecordOpener>();
+  private unfoldedLineSources = new Map<string, () => readonly LineInfo[]>();
   private pending = new Set<string>();
   private status = new Map<string, string>();
   private hints = new Map<string, Hint[]>();
@@ -516,7 +517,7 @@ export class BufferController {
     this.place(side, line, column);
     return true;
   }
-  private openRecordLine(side: string, seq: number, seqLine: number): number | null {
+  private openRecordLine(side: string, seq: number, seqLine?: number): number | null {
     const window = this.window(side);
     const target = window && this.recordOpeners.get(window.view)?.(seq, seqLine);
     if (target) window.flush?.();
@@ -557,6 +558,15 @@ export class BufferController {
     return () => {
       if (this.recordOpeners.get(view) === open) this.recordOpeners.delete(view);
     };
+  }
+  registerUnfoldedLines(view: string, lines: () => readonly LineInfo[]): () => void {
+    this.unfoldedLineSources.set(view, lines);
+    return () => {
+      if (this.unfoldedLineSources.get(view) === lines) this.unfoldedLineSources.delete(view);
+    };
+  }
+  unfoldedLines(view: string): readonly LineInfo[] {
+    return this.unfoldedLineSources.get(view)?.() ?? [];
   }
   registerActionInterceptor(name: string, interceptor: ActionInterceptor): () => void {
     const entries = this.interceptors.get(name) ?? new Set<ActionInterceptor>();
@@ -1088,10 +1098,11 @@ export class BufferController {
     this.options.url = url;
     this.options.replaceViewUrl?.(url, this.options.entry);
   }
-  pushJump(side: string, line: number): void {
+  pushJump(side: string, line: number, record?: { seq: number }): void {
     const handle = this.window(side);
     if (handle?.temporary) return;
-    const info = handle?.lines()[line];
+    const info: Pick<LineInfo, "id" | "seq" | "seqLine"> | undefined =
+      record ?? handle?.lines()[line];
     this.jumps.push({
       url: this.options.url ?? "/",
       ...(this.options.entry === undefined ? {} : { entry: this.options.entry }),
@@ -1139,7 +1150,7 @@ export class BufferController {
     const bySeq =
       byId >= 0 || jump.seq === undefined
         ? null
-        : side === "main" && jump.seqLine !== undefined
+        : side === "main"
           ? this.openRecordLine(side, jump.seq, jump.seqLine)
           : findSeqLine(handle.lines(), jump.seq, jump.seqLine);
     const line = byId >= 0 ? byId : (bySeq ?? jump.line);

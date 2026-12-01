@@ -52,6 +52,7 @@ import { bandAfter, type Band } from "../../buffer/band";
 import {
   conversationImageUrl,
   eventLines,
+  groupedLines,
   resultSource,
   resultSummaryId,
   stoppedText,
@@ -85,7 +86,10 @@ type Block = {
   shown: LineInfo[];
   band: Band | null;
   source?: ResultSource;
+  head?: Block | null;
+  layout?: string;
 };
+type Redraw = { block: Block; previous: number };
 type UndoRequest = { message: ConversationMessage; local: DraftSync };
 type DeferredDraftSave = {
   local: DraftSync;
@@ -188,6 +192,7 @@ export class ConversationSession {
   private footer: LineInfo[] = [];
   private blocks: Block[] = [];
   private openResults = new Set<number>();
+  private openGroups = new Set<number>();
   private events: Event[] = [];
   private contiguousSeq = 0;
   private pendingEvents = new Map<number, Event>();
@@ -196,6 +201,7 @@ export class ConversationSession {
   private reply = "";
   private removers: (() => void)[] = [];
   private removeRecordOpener: (() => void) | null = null;
+  private removeUnfoldedLines: (() => void) | null = null;
   private latestRefresh: Promise<void> | undefined;
   private draft: DraftSync;
   private nextFetch = 0;
@@ -416,6 +422,8 @@ export class ConversationSession {
       removePrompt?.();
       this.removeRecordOpener?.();
       this.removeRecordOpener = null;
+      this.removeUnfoldedLines?.();
+      this.removeUnfoldedLines = null;
       this.removers.splice(0).forEach((remove) => remove());
       this.handle = null;
     };
@@ -489,11 +497,21 @@ export class ConversationSession {
     const cwd = this.state.data!.conversation.cwd;
     return [
       ...this.blocks.flatMap((block) => {
-        if (block.event.type === "diff") return eventLines(block.event, this.id, cwd, null, true);
-        if (block.event.type !== "tool_result" || this.openResults.has(block.event.seq))
-          return block.lines;
+        const summary = block.head === block ? block.shown.filter((line) => line.seqs) : [];
+        if (block.event.type === "diff")
+          return [...summary, ...eventLines(block.event, this.id, cwd, null, true)];
+        const hidden = block.head ? !this.openGroups.has(block.head.event.seq) : false;
+        if (
+          block.event.type !== "tool_result" ||
+          (this.openResults.has(block.event.seq) && !hidden)
+        )
+          return [...summary, ...block.lines];
+        const id = resultSummaryId(block.event.seq);
         return [
-          ...block.lines,
+          ...summary,
+          ...(this.openResults.has(block.event.seq)
+            ? block.lines.filter((line) => line.id === id)
+            : block.lines),
           ...eventLines(block.event, this.id, cwd, null, true, block.source).filter(
             (line) => line.seqLine !== undefined,
           ),
@@ -525,6 +543,9 @@ export class ConversationSession {
     this.removeRecordOpener ??= this.controller.registerRecordOpener(this.view, (seq, seqLine) =>
       this.openRecord(seq, seqLine),
     );
+    this.removeUnfoldedLines ??= this.controller.registerUnfoldedLines(this.view, () =>
+      this.state.data ? this.searchLines() : [],
+    );
     this.restyle();
     const body: LineInfo[] =
       this.blocks.length || this.question || this.state.data?.queue.length
@@ -544,20 +565,62 @@ export class ConversationSession {
   private bandBefore(index: number): Band | null {
     return index > 0 ? this.blocks[index - 1].band : null;
   }
-  private restyle(): void {
-    this.blocks.forEach((block, index) =>
-      Object.assign(block, this.display(block.event, block.lines, this.bandBefore(index))),
+  private layout(from: number, redraw: ReadonlySet<Block> = new Set()): Redraw[] {
+    let start = Math.min(from, this.blocks.length);
+    while (start > 0 && !this.separatesGroups(this.blocks[start - 1])) start -= 1;
+    const placed = groupedLines(
+      this.blocks.slice(start),
+      this.unreadSeq,
+      (seq) => this.openGroups.has(seq),
+      (seq) => this.toggleGroup(seq),
     );
+    const changed: Redraw[] = [];
+    placed.forEach(({ lines, head }, offset) => {
+      const index = start + offset;
+      const block = this.blocks[index];
+      const before = this.bandBefore(index);
+      const summary = head === block ? lines[0] : undefined;
+      const layout = `${head === null ? "plain" : summary ? `head:${summary.text}:${summary.seqs!.join(",")}` : lines.length ? "open" : "hidden"}:${before}`;
+      block.head = head;
+      if (block.layout === layout && !redraw.has(block)) return;
+      block.layout = layout;
+      changed.push({ block, previous: block.shown.length });
+      Object.assign(block, this.display(block.event, lines, before));
+    });
+    return changed;
+  }
+  private separatesGroups(block: Block): boolean {
+    return block.lines.length > 0 && block.head === null;
+  }
+  private draw(changes: readonly Redraw[]): void {
+    if (!this.handle) return;
+    for (const { block, previous } of changes) {
+      const from = this.blockOffset(this.blocks.indexOf(block));
+      this.handle.replace(from, from + previous, block.shown);
+    }
+  }
+  private relayout(from: number, redraw: ReadonlySet<Block> = new Set()): void {
+    this.draw(this.layout(from, redraw));
+  }
+  private restyle(): void {
+    for (const block of this.blocks) block.layout = undefined;
+    this.layout(0);
   }
   private append(event: Event, lines: LineInfo[], clearReply = false, source?: ResultSource): void {
     if (this.blocks.length === 0) this.handle?.replaceAll(this.head);
     const block: Block = {
       event,
       lines,
-      ...this.display(event, lines, this.bandBefore(this.blocks.length)),
+      shown: [],
+      band: this.bandBefore(this.blocks.length),
       ...(source ? { source } : {}),
     };
     this.blocks.push(block);
+    this.draw(
+      this.layout(this.blocks.length - 1, new Set([block])).filter(
+        (change) => change.block !== block,
+      ),
+    );
     this.handle?.append(block.shown, clearReply ? ["reply"] : []);
   }
   private blockOffset(index: number): number {
@@ -566,17 +629,31 @@ export class ConversationSession {
       .reduce((sum, block) => sum + block.shown.length, this.head.length);
   }
   private insertBlock(index: number, event: Event, lines: LineInfo[]): void {
-    this.blocks.splice(index, 0, { event, lines: [], shown: [], band: this.bandBefore(index) });
-    this.replaceBlock(this.blocks[index], lines);
+    const split = this.blocks[index]?.head;
+    if (split && this.openGroups.has(split.event.seq)) {
+      const rest = this.blocks
+        .slice(index)
+        .find((block) => block.head === split && block.lines.length > 0);
+      if (rest) this.openGroups.add(rest.event.seq);
+    }
+    const block: Block = { event, lines, shown: [], band: this.bandBefore(index) };
+    this.blocks.splice(index, 0, block);
+    this.relayout(index, new Set([block]));
   }
   private replaceBlock(block: Block, lines: LineInfo[]): void {
-    const index = this.blocks.indexOf(block);
-    const { shown } = block;
     block.lines = lines;
-    Object.assign(block, this.display(block.event, lines, this.bandBefore(index)));
-    if (!this.handle) return;
-    const from = this.blockOffset(index);
-    this.handle.replace(from, from + shown.length, block.shown);
+    this.relayout(this.blocks.indexOf(block), new Set([block]));
+  }
+  private toggleGroup(seq: number): void {
+    if (!this.openGroups.delete(seq)) this.openGroups.add(seq);
+    this.relayout(this.blocks.findIndex((block) => block.event.seq === seq));
+    if (this.view === "stock-thread") this.emit();
+  }
+  private openGroupOf(block: Block): boolean {
+    const head = block.head;
+    if (!head || this.openGroups.has(head.event.seq)) return false;
+    this.toggleGroup(head.event.seq);
+    return true;
   }
   receiveEvent(event: Event): void {
     if (event.seq <= this.contiguousSeq || this.pendingEvents.has(event.seq)) return;
@@ -1974,8 +2051,8 @@ export class ConversationSession {
     this.controller.openPrompt(this.prompt());
   }
   private fold(collapse: boolean): void {
-    const seq = this.controller.currentLine()?.seq;
-    if (seq !== undefined) this.expandDiff(seq, !collapse);
+    const line = this.controller.currentLine();
+    if (line?.seq !== undefined && line.seqs === undefined) this.expandDiff(line.seq, !collapse);
   }
   private diffLines(
     event: Extract<Event, { type: "diff" }>,
@@ -2020,14 +2097,19 @@ export class ConversationSession {
     this.showResult(seq, !this.openResults.has(seq));
   }
   openRecord(seq: number, seqLine?: number): RecordTarget | undefined {
-    if (seqLine === undefined) return undefined;
-    const block = this.showResult(seq, true);
+    const block = this.blocks.find((block) => block.event.seq === seq);
     if (!block) return undefined;
-    return block.lines.some((line) => line.seqLine === seqLine) ? { seq, seqLine } : { seq };
+    const opened = this.openGroupOf(block);
+    if (seqLine !== undefined && block.event.type === "tool_result") this.showResult(seq, true);
+    else if (!opened) return undefined;
+    return seqLine !== undefined && block.lines.some((line) => line.seqLine === seqLine)
+      ? { seq, seqLine }
+      : { seq };
   }
   collapseResults(): void {
     if (this.handle) return;
     this.openResults.clear();
+    this.openGroups.clear();
     for (const block of this.blocks)
       if (block.event.type === "tool_result")
         block.lines = this.resultLines(block.event, block.source!);
