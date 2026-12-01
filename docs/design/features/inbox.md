@@ -39,12 +39,13 @@
 
 ### この機能の前提
 
-- 画面は UI_SKETCH.html の `pc-home` (一覧)、`pc-project` (プロジェクトの画面)、`pc-offline` (つながらないとき) を手本にする。どのウィンドウも Vim のバッファとして作る (DESIGN.md「画面の共通の作り」、作りは `features/buffer-ui.md`)
+- 画面は UI_SKETCH.html の `pc-home` (一覧)、`pc-project` (プロジェクトの画面)、`pc-offline` (つながらないとき) を手本にする
+- 一覧・ツリー・プロジェクトの画面は、行を選んで開くか操作するだけなので、部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)。行番号は出さず、カーソルは行の単位で動く
 - 作業中の行の「工程・その工程の経過・最後にしたこと」の求め方は `features/work-monitor.md`「作業の状況の求め方」が正本である。本書はその結果を行に出す
 - 未読かどうかは、会話の既読の位置 (`conversations.last_read_seq`) で決める。既読の位置を進める操作は `features/recap.md` が持つ
 - 一覧・ツリー・プロジェクトの画面は、プロジェクトが解除されたもの (`projects.removed_at` がある) を含めない
 - 一覧の組み立ては、DESIGN.md「データスキーマ」のインデックスを使う。担当の会話は `conversations (issue_id)`、スレッドは `conversations (parent_conversation_id)` で引く
-- BR-005 (Vim のバッファと同じ操作感) は `features/buffer-ui.md` の土台で満たす。本書は一覧に固有のキーだけを書く
+- BR-005 (Vim と同じキーの操作感) は `features/buffer-ui.md`「部品のウィンドウの操作」で満たす。本書は一覧に固有のキーだけを書く
 
 ### 一覧のセクション分け
 
@@ -185,8 +186,8 @@ issue の行のセクション:
 
 - 一覧を開くと、画面は配信の `inbox` を購読する。`changed` を受けたら `GET /api/inbox` で読み直す (配信の形は `features/runtime.md`「配信」)
 - 読み直しは 1 秒に 1 回までにまとめる。1 秒のあいだに届いた `changed` は、最後に 1 回だけ読み直す
-- 画面は、読み直した行で、バッファの行を書き換える。エディターの状態は作り直さない (BR-002、`features/buffer-ui.md`)
-- カーソルのある行が動いたときは、カーソルを同じ行の識別子を持つ行へ移す (BR-083)
+- 画面は、読み直した行でウィンドウの行を丸ごと置き換える (`replaceAll`。`features/buffer-ui.md`「追記と行の書き換え」)。ウィンドウは開き直さない (BR-002)
+- カーソルのある行が動いたときは、カーソルを同じ行の識別子 (`key`) を持つ行へ移す (BR-083)
 - カーソルのある行が一覧から消えたときは、カーソルを同じ行番号の行へ置く。行番号が最後の行を超えるときは最後の行へ置く
 - 配信が途切れたあとにつながったときは、`GET /api/inbox` で読み直してから配信を受ける
 
@@ -196,7 +197,7 @@ issue の行のセクション:
 | --- | --- |
 | `Space h`、`:home`、`:ls` | 一覧を開く |
 | `:project <名前>` | プロジェクトの名前を前方一致で引き、1 件に決まればそのプロジェクトの画面を開く。0 件なら「プロジェクトが見つかりません」、2 件以上なら「複数あります」をお知らせに出す |
-| `j` / `k` / `/` / `n` など | Vim と同じに移動・検索する。セクションの見出しの行と説明の行にはカーソルを置けない (`features/buffer-ui.md`) |
+| `j` / `k` / `/` / `n` / `V` など | 行の単位で移動・検索・選択する (`features/buffer-ui.md`「部品のウィンドウの操作」)。セクションの見出しの行にはカーソルを置けない (同「カーソルを置けない行」) |
 | 判断待ちか指示待ちの行で `Enter` | 会話の行は会話を、issue の行は issue を開く。未読があれば未読の先頭から表示する (`features/recap.md`) |
 | 作業中の行で `Enter` | その会話を `?tail=1` を付けて開く。開いた時点で AI が作業中 (`run_state` が `working`) なら、カーソルを最後の行に置く (`features/recap.md`)。issue の行は `/issues/<識別子>?tail=1` で会話の表示を同じ規則で開く |
 | 会話の行で `dd` | 会話を開かずに、右のウィンドウ「会話を締めくくる」をその会話で開く。中身と、閉じる・やめるの操作は `features/conversation-lifecycle.md`「締めくくりの確認」の「行から開く」に従う。閉じると、一覧は開いたままで、その会話の行が外れる |
@@ -211,7 +212,7 @@ issue の行のセクション:
 
 ### 左のツリー
 
-ツリーは、ほかのウィンドウと同じく読み取り専用の Vim のバッファにする。中身は次の順に並べる。
+ツリーは部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)。中身は次の順に並べる。
 
 1. `一覧` の行
 2. プロジェクトごとに、プロジェクト名の見出しの行。自動フローを一時停止しているプロジェクトは、名前の後に `(自動フロー停止中)` を付ける
@@ -550,11 +551,11 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | Web Push の送信 (`web-push` の実物) → push_subscriptions | アダプター | `src/server/modules/inbox/adapter/web-push.ts` | 作る |
 | 一覧・ツリー・プロジェクトの画面の読み取り (Repository) | アダプター | `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
 | API ハンドラ | API ハンドラ | `src/server/modules/inbox/adapter/routes.ts` | 足す |
-| 一覧の画面。会話の行と issue の行の `dd` (締めくくりの確認を開く、取り下げの確認を出す、閉じた issue の行のお知らせ) | UI | `src/front/pages/inbox.tsx` | 足す |
-| プロジェクトの画面。会話のセクションの行の `dd` (締めくくりの確認を開く)、完了と取り下げの行の `dd` (残した worktree を消す確認、消したあとの読み直し、選んだ worktree の解除、右のウィンドウ「worktree」の取り直し、残した worktree の無い行のお知らせ)、末尾のメニューの行「会話を始める」 | UI | `src/front/pages/project.tsx` | 足す |
+| 一覧の画面。部品のウィンドウ (`src/front/items/` の `ItemWindow`) で描く。会話の行と issue の行の `dd` (締めくくりの確認を開く、取り下げの確認を出す、閉じた issue の行のお知らせ) | UI | `src/front/pages/inbox.tsx` | 足す |
+| プロジェクトの画面。部品のウィンドウ (`ItemWindow`) で描く。会話のセクションの行の `dd` (締めくくりの確認を開く)、完了と取り下げの行の `dd` (残した worktree を消す確認、消したあとの読み直し、選んだ worktree の解除、右のウィンドウ「worktree」の取り直し、残した worktree の無い行のお知らせ)、末尾のメニューの行「会話を始める」 | UI | `src/front/pages/project.tsx` | 足す |
 | プロジェクトの画面に、会話を始める API (`features/conversation.md` の `POST /api/conversations`) と、worktree を消す API (`features/worktree-terminal.md` の `DELETE /api/worktrees/:id`。`src/front/lib/worktree-api.ts` の削除) を呼ぶ口と、タブの選んだ worktree (`src/front/lib/worktree-location.ts` の `WorktreeSelection`) を渡す | UI | `src/front/main.tsx` | 足す |
-| 左のツリー。`会話: <題名>` の行と issue の行の `dd` | UI | `src/front/components/tree.tsx` | 足す |
-| 一覧の取得、`changed` を受けた読み直し (1 秒のまとめ)、カーソルの追従。閉じる・取り下げるが成功した直後の読み直し | UI | `src/front/lib/inbox-store.ts` | 足す |
+| 左のツリー。部品のウィンドウ (`ItemWindow`) で描く。`会話: <題名>` の行と issue の行の `dd` | UI | `src/front/components/tree.tsx` | 足す |
+| 一覧の取得、`changed` を受けた読み直し (1 秒のまとめ)。閉じる・取り下げるが成功した直後の読み直し。カーソルの追従は `ItemWindow` の `replaceAll` が行う | UI | `src/front/lib/inbox-store.ts` | 足す |
 | 通知の有効化・購読・画面の中のお知らせ・タブの題名 | UI | `src/front/lib/notifications.ts` | 足す |
 | Service Worker (表示・取り下げ・選んだときの遷移)。ビルドで `/sw.js` に出力する | UI | `src/front/sw.ts` | 作る |
 
@@ -608,6 +609,8 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 - 「worktree を残した完了の行から消す」の E2E は、本物の git のリポジトリに、変更の無い worktree と、それを指す `worktree_kept` を持つ完了の issue を前提データとして用意して流す
 - プロジェクトの画面の「会話を始める」は、画面の単体テストで確かめる。行が末尾にあること、`Enter` でプロジェクトのディレクトリの会話を始める API を呼び、その会話を開いてお知らせを出すこと、失敗したら画面を移らずにエラーのお知らせを出すことを見る。カーソルをこの行に置いたまま行が増える読み直しをしても、カーソルがこの行に残ることも見る。会話がプロジェクトのディレクトリで始まること (US-018) は、`features/conversation.md` の結合テストが持つ
 - 「判断待ちの行を選ぶと開く」と「作業中の行を選ぶと末尾から開く」は、画面の単体テストで、開く画面とカーソルの行を確かめる。キーで開く流れは E2E の 1 本が通る
+- 「カーソルはその行について行く」は、部品のウィンドウの一覧で確かめる。読み直しで行の位置を替えると、カーソルが同じ `key` の行にあることを見る。その行が消えたときは、同じ行番号の行に置かれることも見る
+- US-024 の E2E は、一覧で `j` / `k`、`/` の検索と `n` で行を移り、`V` で行を選んで Esc で抜け、`Enter` で会話を開くまでをキーだけで行う。一覧は部品のウィンドウなので、選択は行単位で確かめる
 
 E2E 対象動線: （US-024）一覧の上で、Vim と同じ移動・検索・選択のキーを使い、行を選んで会話を開くまでをキーボードだけで行える
 

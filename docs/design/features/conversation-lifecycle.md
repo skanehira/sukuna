@@ -34,7 +34,9 @@
 - 閉じた会話とは、`conversations.closed_at` が入った会話である。一覧とツリーには出さない (BR-030。一覧とツリーの作りは `features/inbox.md`)
 - 閉じる・開き直すで変わるのは `closed_at` だけで、`run_state` は変えない。`closed_at` は画面のサーバーが書く (`features/runtime.md`「書くプロセスの分担」)
 - スレッドを終える・開き直すも同じ `closed_at` で表す。スレッドを終える操作は `features/stock-thread.md` が持つ
-- 画面は UI_SKETCH.html の `pc-conv--close` (締めくくり)、`pc-home--close` (一覧の行から開いた締めくくり)、`pc-convs` (会話とスレッドの一覧)、`pc-search` (issue と会話の検索) を手本にする。部品は `features/buffer-ui.md` に従う
+- 画面は UI_SKETCH.html の `pc-conv--close` (締めくくり)、`pc-home--close` (一覧の行から開いた締めくくり)、`pc-convs` (会話とスレッドの一覧)、`pc-search` (issue と会話の検索) を手本にする
+- 締めくくりの確認、会話とスレッドの一覧、issue と会話の検索の結果は、行を選んで開くか操作するだけなので、部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)。行番号は出さず、カーソルは行の単位で動く
+- スレッドの行の Enter で右に出すスレッドの本文は、バッファのウィンドウである。その作りは `features/conversation.md` が持つ
 - 本書のキーとコマンドは `features/buffer-ui.md` の表にある: Space z と `:close` (締めくくる)、`dd` (行の対象を取り消す・消す。一覧・ツリー・プロジェクトの画面の会話の行では締めくくる)、Space b と `:convs` (一覧)、Space f と `:find` (検索)
 
 ### 締めくくりの確認
@@ -290,7 +292,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | issue と会話の検索 → issues、conversations | ユースケース | `src/server/modules/conversation/usecase/search.ts` | 足す |
 | git と gh を実行する口 (GitPort) の実物。`features/runtime.md`「実装の配置」の土台に足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
 | API ハンドラ | API ハンドラ | `src/server/modules/conversation/adapter/lifecycle-http.ts` | 足す |
-| 締めくくりの確認、会話とスレッドの一覧、検索の結果。行から開いたときの「やめて戻る」、閉じたあとに元の画面に留まること、お知らせに行の題名を使うこと | UI | `src/front/components/lifecycle/ClosingWindow.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
+| 締めくくりの確認、会話とスレッドの一覧、検索の結果。どれも部品のウィンドウ (`src/front/items/` の `ItemWindow`) で描く。行から開いたときの「やめて戻る」、閉じたあとに元の画面に留まること、お知らせに行の題名を使うこと | UI | `src/front/components/lifecycle/ClosingWindow.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
 | 締めくくりの確認を開く口 (Space z と `:close`、一覧・ツリー・プロジェクトの画面の会話の行の `dd` から呼ぶ口)。どこから開いたかと行の題名を右のウィンドウに渡す | UI | `src/front/lib/lifecycle/workspace.tsx` | 足す |
 | 右のウィンドウの表示に、どのウィンドウの行から開いたかと行の会話の題名を持たせる。締めくくりの確認を別の会話へ切り替えるときは、前の表示を順に積まない | UI (土台) | `src/front/buffer/right-window.ts` | 足す |
 | 一覧・ツリー・プロジェクトの画面に、締めくくりの確認を開く口と取り下げの API を渡す | UI | `src/front/main.tsx` | 足す |
@@ -303,7 +305,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 2. **上限・境界値**: コミットは 50 件、未コミットのファイルは 20 件まで出し、残りは「ほか n 件」とする。検索は 100 件で打ち切り、見出しに「(100 件まで)」を添える。検索の語は 200 文字まで。Git と gh の項目は 10 秒で打ち切る。会話とスレッドの一覧は件数で打ち切らない
 3. **エラー時に利用者へ見えるもの**: Git と gh の失敗は、その項目の行に「取得できませんでした (<理由>)」を出し、閉じる操作はできるまま残す。閉じる・削除の 503 は、エラーのお知らせに `message` を出し、右のウィンドウと一覧はそのまま残す。消された会話を開いたタブは、主のウィンドウに見つからないことを出す (DESIGN.md「アプリシェル」)
 4. **並行操作・二重実行**: 2 つのタブで閉じると、2 回目はいまの `closed_at` を返して成功にする。閉じる前に別のタブから指示が届いて作業中になったら、止める指定の無い閉じる操作は 409 になり、画面は締めくくりの確認を読み直す。閉じたあとに別のタブから送ると、その送信で開き直す。削除の 2 回目は 404 になる
-5. **再表示時の整合**: 締めくくりの確認は、開くたびに読む。開いているあいだに、その会話の `state` か `changed` (`stock` / `threads`) が届いたら読み直す。会話とスレッドの一覧と検索の結果は、開くたびと、配信の `inbox` の `changed` を受けたときに読み直す
+5. **再表示時の整合**: 締めくくりの確認は、開くたびに読む。開いているあいだに、その会話の `state` か `changed` (`stock` / `threads`) が届いたら読み直す。会話とスレッドの一覧と検索の結果は、開くたびと、配信の `inbox` の `changed` を受けたときに読み直す。読み直した行はウィンドウの行を丸ごと置き換え、カーソルは同じ行の識別子の行へ移す (BR-083、`features/buffer-ui.md`「追記と行の書き換え」の `replaceAll`)
 6. **表示の寿命**: 締めくくりの確認は、閉じるか、やめるか、別の画面へ移ると閉じる。閉じたお知らせと「閉じた会話です」のお知らせは 4 秒で消える。一覧の状況の「閉じた」は、開き直すまで出る
 7. **送る前のデータ**: 閉じても、ストック、送る前の回答、書きかけ、届く前の指示はサーバーに残り、開き直すとそのまま使える (方針 P1、BR-097)。削除すると、会話とスレッドの分をまとめて消す
 8. **状態の移り変わり**: 会話は、閉じると `closed_at` が入り、開発者が送ってランナーが受け付けると空に戻る。閉じるときに止めた会話は `stopped` のまま残り、送ると再開する。止めたスレッドは閉じずに `stopped` で残る。閉じた会話のスレッドにも返信でき、返信すると元の会話も開き直す

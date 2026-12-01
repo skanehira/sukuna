@@ -36,7 +36,7 @@ issue の PR の差分、CI の状況、動作確認の証跡をアプリの中�
 - PR の画面で作ったストックは、その issue の実装の会話 (`conversations.kind = impl`) に属する。ストックの持ち方・送り方・スレッドは `features/stock-thread.md` に従う
 - PR の差分からの引用 (`pr_diff`。パスと行、元の側か先の側か、コミット) の形は、`features/stock-thread.md`「引用の持ち方」が正本である
 - GitHub の読み取りと、指摘の投稿は、画面のサーバーが `gh` で行う。PR は `issues.pr_url` で指す
-- 画面の部品 (バッファ、メニューの行、y / n の確認) は `features/buffer-ui.md` に従う
+- 画面の作り (バッファのウィンドウ、メニューの行、y / n の確認) は `features/buffer-ui.md` に従う
 
 ### 画面
 
@@ -62,7 +62,7 @@ issue の中の「差分」の表示である (UI_SKETCH.html の `pc-issue-diff
 | Space s q | 質問ごとにスレッドが始まる。issue の状態は変えない |
 | メニュー「GitHub から読み直す」で Enter | PR を取得し直して、表示を入れ替える |
 | Space g | その issue の worktree でターミナルを開く (`features/worktree-terminal.md`)。worktree が片付けられていれば、プロジェクトのディレクトリで開き、「worktree は片付けられています。プロジェクトのディレクトリで開きました」のお知らせを出す |
-| ストックの一覧 (Space l) で、指示の行を選んで Space s g | 確認「選んだ指示 n 件を、PR のレビューコメントとして GitHub に投稿しますか? (y / n)」を出す。y で投稿し、投稿した行に「GitHub に投稿済み」と出す |
+| ストックの一覧 (Space l) で、カーソルの行の指示か、V で選んだ行の指示に Space s g | 確認「選んだ指示 n 件を、PR のレビューコメントとして GitHub に投稿しますか? (y / n)」を出す。y で投稿し、投稿した行に「GitHub に投稿済み」と出す |
 
 PR が無いときの表示:
 
@@ -247,18 +247,18 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| CI の検査の並べ方と集計、証跡の節の切り出し、行のコメントにできるかの判定 | ドメイン | `src/server/modules/flow/domain/pr-view.ts` |
-| PR の画面の内容を組み立て、最後に取得した内容を保存する → issues, issue_events, pr_snapshots, stock_items, worktrees | ユースケース | `src/server/modules/flow/usecase/get-pr.ts` |
-| merge の許可の事前の検査と、ランナーへの受け渡し | ユースケース | `src/server/modules/flow/usecase/allow-merge.ts` |
-| 指摘の投稿 → stock_items | ユースケース | `src/server/modules/flow/usecase/publish-comments.ts` |
-| `gh` の実行 (PR の取得、差分、レビューの投稿) | インフラ (GitHub の Port) | `src/server/modules/flow/adapter/gh-cli.ts` |
-| GitHub を使わないプロジェクトの差分 | インフラ (git の Port) | `src/server/modules/workspace/adapter/git-cli.ts` |
-| API ハンドラ (`/api/issues/:id/pr` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/pr-routes.ts` |
-| 指示を届けるときの移り変わり (`deliverImplInstruction`)、merge の後に直させる、merge の許可 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/impl-instruction.ts`、`src/runner/modules/flow/usecase/allow-merge.ts` |
-| 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` |
-| 「差分」の表示 (行の組み立て、画像の表示、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| CI の検査の並べ方と集計、証跡の節の切り出し、行のコメントにできるかの判定 | ドメイン | `src/server/modules/flow/domain/pr-view.ts` | 足す |
+| PR の画面の内容を組み立て、最後に取得した内容を保存する → issues, issue_events, pr_snapshots, stock_items, worktrees | ユースケース | `src/server/modules/flow/usecase/get-pr.ts` | 足す |
+| merge の許可の事前の検査と、ランナーへの受け渡し | ユースケース | `src/server/modules/flow/usecase/allow-merge.ts` | 足す |
+| 指摘の投稿 → stock_items | ユースケース | `src/server/modules/flow/usecase/publish-comments.ts` | 足す |
+| `gh` の実行 (PR の取得、差分、レビューの投稿) | インフラ (GitHub の Port) | `src/server/modules/flow/adapter/gh-cli.ts` | 足す |
+| GitHub を使わないプロジェクトの差分 | インフラ (git の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
+| API ハンドラ (`/api/issues/:id/pr` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/pr-routes.ts` | 足す |
+| 指示を届けるときの移り変わり (`deliverImplInstruction`)、merge の後に直させる、merge の許可 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/impl-instruction.ts`、`src/runner/modules/flow/usecase/allow-merge.ts` | 足す |
+| 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` | 足す |
+| 「差分」の表示 (行の組み立て、画像の表示、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` | 足す |
 
 - `pr_snapshots` の `payload` は、GET の応答の中身の JSON である。issue ごとに 1 行を上書きする
 - テーブルの定義は DESIGN.md「データスキーマ」参照

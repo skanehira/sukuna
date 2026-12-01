@@ -41,6 +41,24 @@ body { background:var(--ground); color:var(--ink); font-family:"Zen Kaku Gothic 
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 input, textarea, select { color:var(--ink); }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
+/* 部品のウィンドウ (ItemWindow)。行の見た目はバッファのウィンドウ (THEME) と同じにし、行番号と文字の上のカーソルは出さない */
+.iw { position:relative; flex:1; min-height:0; overflow:auto; padding:4px 0 24px; outline:none; }
+.iw-row { display:flex; align-items:flex-start; }
+.iw-sign { flex:none; text-align:center; color:var(--accent); font-weight:700; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; }
+.iw-line { flex:1; min-width:0; border-radius:6px; white-space:pre-wrap; overflow-wrap:anywhere; padding:0 16px 0 8px; }
+.iw-tree .iw-line { padding:0 8px 0 4px; } .iw-right .iw-line { padding:0 12px 0 4px; }
+.iw-line.app-head { border-bottom:1px solid var(--line); border-radius:0; padding-bottom:2px; }
+.iw-tree .iw-line.app-head { color:var(--muted); font-size:12px; border-bottom:0; padding-bottom:0; }
+.iw-line.app-act { margin-left:8px; margin-right:16px; padding:0 8px; border:1px solid var(--line); border-bottom:0; border-radius:0; background:var(--surface); overflow:hidden; text-overflow:clip; }
+.iw-line.app-act-a { border-top-left-radius:6px; border-top-right-radius:6px; } .iw-line.app-act-z { border-bottom:1px solid var(--line); border-bottom-left-radius:6px; border-bottom-right-radius:6px; }
+.iw .app-cap { border:1px solid var(--line); border-radius:4px; line-height:16px; background:var(--surface); } .iw .app-cap-main { border-color:var(--accent); color:var(--accent); }
+.iw-line.app-colhead { border-bottom:1px solid var(--line); border-radius:0; }
+.iw-line.app-hang { padding-left:calc(4rem + 12px); text-indent:calc(-4rem - 8px); } .iw-line.app-hang > span { text-indent:0; }
+.iw-line.bg-add, .iw-line.bg-del { border-radius:0; }
+.iw-line.app-skel { background-image:linear-gradient(var(--raised), var(--raised)); background-size:60% 12px; background-repeat:no-repeat; background-position:8px center; animation:pulse 2s cubic-bezier(0.4,0,0.6,1) infinite; }
+/* カーソルの行は行全体の地を raised にする (メニューの行は sel)。操作中でないウィンドウでは地を付けない */
+.iw:focus-within .iw-cur { background-color:var(--raised); } .iw:focus-within .iw-cur.app-act { background-color:var(--sel); }
+.iw .iw-vis, .iw:focus-within .iw-vis { background-color:var(--sel); }
 </style>
 <script>
 tailwind.config = { theme: { extend: {
@@ -325,16 +343,56 @@ const HELP = [
   hk("h j k l", "1 文字・1 行"), hk("w b e", "単語"), hk("0 ^ $", "行頭・行末"), hk("gg / G", "先頭・末尾"), hk("{ }", "段落"), hk("Ctrl+d / Ctrl+u", "半画面"),
   hk("/ ? n N *", "検索"), hk("f t ; ,", "行の中の文字へ"), hk("v / V / Ctrl+v", "文字・行・矩形の選択"), hk("iw ap など", "テキストオブジェクト", "選択中"), hk("y", "コピー"),
 ];
-const settingsOf = (paused, conf) => {
-  const row = (name) => kv(name, conf[name], { field: name, store: "conf" });
+/* 値の欄 (buffer-ui.md「値の欄」)。設定の値と issue の項目を、入力欄を開かずにその行で書く。
+   type: text / number / choice / multi / toggle。body は issue の本文で、入力欄を開く */
+const opts = (...xs) => xs.map((x) => (Array.isArray(x) ? { value: x[0], label: x[1] } : { value: x, label: x }));
+const FIELDS = {
+  バックアップ: { type: "text" },
+  モデル: { type: "choice", options: opts(["", "Claude Code の既定"], "opus", "sonnet", "haiku") },
+  許可の扱い: { type: "choice", options: opts(["bypassPermissions", "確認しない (bypassPermissions)"], ["acceptEdits", "編集だけ確認しない (acceptEdits)"], ["default", "毎回確認する (default)"]) },
+  自動で処理する段階: { type: "multi", options: opts("精査", "設計", "実装") },
+  実装の同時実行: { type: "number", min: 1, max: 20, unit: "件まで" },
+  merge: { type: "choice", options: opts("自動", "確認する") },
+  設計書の反映のしかた: { type: "choice", options: opts("直接", "PR") },
+  名前: { type: "text" }, パス: { type: "text", editable: false },
+  "GitHub を使う": { type: "toggle", options: opts("使う", "使わない") },
+  既定ブランチ: { type: "text" },
+  プロジェクト: { type: "text", editable: false }, 題名: { type: "text", allowEmpty: true }, 本文: { type: "body" },
+  親: { type: "text", allowEmpty: true }, 依存: { type: "text", allowEmpty: true },
+  優先度: { type: "choice", options: opts("高", "中", "低", "なし") },
+  "merge 前の確認": { type: "choice", options: opts("する", "しない") },
+};
+const CONF0 = { モデル: "opus", 許可の扱い: "bypassPermissions", 自動で処理する段階: ["精査", "設計", "実装"], 実装の同時実行: 5, merge: "自動", 設計書の反映のしかた: "直接", 名前: "shop-api", パス: "/Users/me/src/shop-api", "GitHub を使う": "使う", 既定ブランチ: "main", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)" };
+const FORM0 = { 題名: "在庫の引き当てを追加する", 本文: "予約の作成時に在庫を引き当てる。", 親: "#40", 依存: "", 優先度: "高", "merge 前の確認": "しない" };
+const shownOf = (name, value) => {
+  const f = FIELDS[name];
+  if (f.type === "multi") return value.length ? value.join(" / ") : "なし";
+  if (f.options) return f.options.find((o) => o.value === value)?.label ?? String(value);
+  return value == null ? "" : String(value);
+};
+/* 値の欄の行。選択肢を開いた欄は、行のすぐ下に選択肢をメニューの行で出す */
+const fieldLines = (name, value, store, ui = {}) => {
+  const f = FIELDS[name], shown = shownOf(name, value), editing = ui.edit?.field === name;
+  const line = { k: "field", field: name, store, type: f.type, value, shown, unit: f.unit, editable: f.editable !== false, t: `${name}  ${shown}${f.unit ? " " + f.unit : ""}`,
+    editing, draft: editing ? ui.edit.text : undefined, change: editing ? "15:その場の文字の欄" : undefined };
+  if (ui.open !== name) return [line];
+  return [line, ...f.options.map((o, n) => {
+    const on = f.type === "multi" ? value.includes(o.value) : value === o.value;
+    return { k: "action", t: f.type === "multi" ? `[${on ? "x" : " "}] ${o.label}` : o.label, opt: { field: name, value: o.value }, picked: on,
+      d: f.type === "multi" ? (on ? "選ぶと外す" : "選ぶと入れる") : on ? "今の値" : "選ぶと保存する", change: n === 0 ? "15:下に開いた選択肢" : undefined };
+  })];
+};
+const settingsOf = (paused, conf, ui) => {
+  const row = (name) => fieldLines(name, conf[name], "conf", ui);
   return [
     { k: "head", t: "全体" },
-    kv("自動フロー", paused ? "停止中" : "動作中"), row("バックアップ"),
+    kv("自動フロー", paused ? "停止中" : "動作中", { of: "field" }), ...row("バックアップ"),
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
     { k: "head", t: "プロジェクト shop-api" },
-    row("モデル"), row("許可の扱い"), row("自動で処理する段階"), row("実装の同時実行"), row("merge"),
-    { k: "note", t: "値の行で i を押すと、その値を書けます。" },
+    ...["モデル", "許可の扱い", "自動で処理する段階", "実装の同時実行", "merge", "設計書の反映のしかた"].flatMap(row),
+    kv("このプロジェクトの自動フロー", "動作中", { of: "field" }),
+    ...["名前", "パス", "GitHub を使う", "既定ブランチ"].flatMap(row),
     { k: "action", t: "GitHub の issue を下書きとして取り込む", act: "import" },
     { k: "action", t: "プロジェクトを登録する", act: "project" },
     { k: "action", t: "このプロジェクトの登録を解除する", act: "unregister" },
@@ -342,7 +400,7 @@ const settingsOf = (paused, conf) => {
 };
 
 /* ------------------------------------------------------------------ *
- * 画面の中身 (どの画面も「行の並び」= バッファとして作る)
+ * 画面の中身 (どの画面も「行の並び」として作り、バッファか部品のウィンドウが描く)
  * ------------------------------------------------------------------ */
 const issueGo = (i) => (i.state === "下書き" ? { s: "issueForm", project: i.project } : { s: "issue", project: i.project, issue: i.id, tab: i.state === "設計レビュー" ? 1 : i.why === "merge 前の確認" ? 2 : 0 });
 const issueRow = (i, withProject) => ({ k: withProject ? "row" : "irow", cols: withProject ? [`#${i.id} ${i.title}`, i.why || i.state, i.project, i.ago] : [`#${i.id} ${i.title}`, i.why || "—", i.ago], sect: i.wait ? "判断待ち" : "", go: issueGo(i) });
@@ -380,11 +438,10 @@ function linesOf(v, ctx) {
       { k: "note", t: "閉じた会話は、開くと読めます。続きを書いて送ると再開し、一覧に戻ります。" },
     ];
     case "help": return HELP;
-    case "settings": return settingsOf(ctx.paused, ctx.conf);
+    case "settings": return settingsOf(ctx.paused, ctx.conf, ctx.fieldUi);
     case "issueForm": return [
-      kv("プロジェクト", ctx.project), kv("題名", ctx.form.題名, { field: "題名" }), kv("本文", ctx.form.本文, { field: "本文" }), kv("親", ctx.form.親, { field: "親" }), kv("依存", ctx.form.依存, { field: "依存" }),
-      kv("優先度", ctx.form.優先度, { field: "優先度" }), kv("merge 前の確認", ctx.form["merge 前の確認"], { field: "merge 前の確認" }),
-      { k: "note", t: "項目の行で i を押すと、その項目を書けます。" },
+      ...fieldLines("プロジェクト", ctx.project, null, ctx.fieldUi),
+      ...["題名", "本文", "親", "依存", "優先度", "merge 前の確認"].flatMap((n) => fieldLines(n, ctx.form[n], "form", ctx.fieldUi)),
       { k: "head", t: "操作" },
       { k: "action", t: "確定する (AI が精査を始める)", act: "submit" }, { k: "action", t: "下書きとして保存する", act: "draft" },
     ];
@@ -428,18 +485,18 @@ const padTop = (lines, i) => (PAD[lines[i]?.k] || 0) + (!isAct(lines[i]) && isAc
 const gapStyle = (lines, i) => { const t = padTop(lines, i) - (PAD[lines[i]?.k] || 0), z = padBottom(lines, i); return t || z ? `;border-top:${t}px solid transparent;border-bottom:${z}px solid transparent;background-clip:padding-box` : ""; };
 const padBottom = (lines, i) => (lines[i] && !isAct(lines[i]) && isAct(lines[i + 1]) ? GAP : 0);
 /* 桁の幅 (rem)。バッファの行と、ウィンドウの見出しに置く列の見出しの両方が、この値を使う */
-const W = { act: [0, 17, 13], row: [26, 16, 8, 4.5], irow: [26, 16, 4.5], kv: [9, 0], rkv: [4, 0], key: [11, 24, 0], task: [12.5, 3.5, 3.5], agent: [17, 4, 3.5, 0], ahead: [17, 4, 3.5, 0], step: [4.5, 3.5, 16, 0], wt: [8, 7, 0] };
+const W = { act: [0, 17, 13], row: [26, 16, 8, 4.5], irow: [26, 16, 4.5], kv: [9, 0], field: [12, 0], rkv: [4, 0], key: [11, 24, 0], task: [12.5, 3.5, 3.5], agent: [17, 4, 3.5, 0], ahead: [17, 4, 3.5, 0], step: [4.5, 3.5, 16, 0], wt: [8, 7, 0] };
 const COLC = {
   act: ["app-cap inline-block w-[1.4rem] text-center font-mono text-[11px] text-muted", "text-[13px] font-medium", "text-[12px] text-muted"],
   sect: ["text-[13px] font-bold", "text-[12px] font-mono text-muted"],
   row: ["", "text-[13px]", "font-mono text-[12px] text-muted", "text-right text-[12px] text-muted"],
   irow: ["", "text-[13px]", "text-right text-[12px] text-muted"],
-  kv: ["text-[13px] text-muted", ""], rkv: ["text-[12px] text-muted", ""], key: ["font-mono text-[13px]", "", "text-[12px] text-muted"],
+  kv: ["text-[13px] text-muted", ""], field: ["text-[13px] text-muted", ""], rkv: ["text-[12px] text-muted", ""], key: ["font-mono text-[13px]", "", "text-[12px] text-muted"],
   task: ["", "text-[12px]", "text-right font-mono text-[12px] text-muted"],
   agent: ["", "text-[12px] font-bold", "text-right font-mono text-[12px] text-muted", "text-[13px] text-muted"], ahead: ["text-[12px] text-muted", "text-[12px] text-muted", "text-right text-[12px] text-muted", "text-[12px] text-muted"],
   step: ["font-mono text-[12px] text-muted", "font-mono text-[13px] font-semibold", "font-mono text-[13px]", "text-[12px] text-muted"], wt: ["font-mono", "font-mono text-[12px] text-muted", "text-[12px] text-muted"],
 };
-const HEADS = { row: ["題名", "状況", "プロジェクト", "経過"], irow: ["題名", "状況", "経過"], wt: ["名前", "ブランチ", "使っているもの"], key: ["キー", "動作", "使える場所"], kv: ["項目", "値"] };
+const HEADS = { row: ["題名", "状況", "プロジェクト", "経過"], irow: ["題名", "状況", "経過"], wt: ["名前", "ブランチ", "使っているもの"], key: ["キー", "動作", "使える場所"], kv: ["項目", "値"], field: ["項目", "値"] };
 /* 端末と同じく Ctrl+[ を Esc として扱う。JIS 配列でも効くよう、物理キーではなく文字で判定する */
 const isEsc = (e) => e.key === "Escape" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "[");
 const BTN = "rounded-md border border-line px-3 py-1 text-[13px] font-medium hover:bg-raised";
@@ -459,8 +516,8 @@ class Boundary extends React.Component {
   }
 }
 /* ------------------------------------------------------------------ *
- * Vim のバッファ。どのウィンドウも読み取り専用の CodeMirror + Vim 拡張で表示する。
- * 入力欄 (PromptEditor) だけが編集できる Vim のバッファになる。
+ * Vim のバッファ。文字の位置で選んで引用するウィンドウを、読み取り専用の CodeMirror + Vim 拡張で表示する。
+ * 入力欄 (PromptEditor) だけが編集できる Vim のバッファになる。ほかのウィンドウは ItemWindow (部品のウィンドウ) で描く。
  * ------------------------------------------------------------------ */
 const HANDLERS = new WeakMap();
 const KEYS = [
@@ -506,17 +563,24 @@ const ACT_DESC = { approve: "設計書を反映して、実装を始める", rej
   submit: "AI が精査を始める", draft: "AI は動かない", pause: "全プロジェクトに効く", restore: "確認のうえ復元する", import: "下書きとして入る", unregister: "確認のうえ解除する", newconv: "プロジェクトのディレクトリで始める", newconvwt: "新しい worktree で始める",
   newworktree: "名前を付けて作る", continue: "残りのタスクを進める", answer: "入力欄が開く", reload: "もう一度読み込む" };
 const DANGER = new Set(["halt", "unregister"]);
-function menuize(lines, sent) {
+/* 値の欄の選択肢を開いているあいだ (open) は、選択肢にだけ 1 から番号を振り、ほかのメニューの行の番号は出さない */
+function menuize(lines, sent, open) {
   let n = 0;
   return lines.map((l, i) => {
     if (l.k !== "action" && l.k !== "choice") return l;
     const is = (x) => x && (x.k === "action" || x.k === "choice"), name = (l.act || "").split(":")[0];
-    const label = l.k === "choice" ? l.t.replace(/^\[[ x]\] /, "") : l.t, done = l.k === "choice" && !!l.picked;
-    n += 1;
-    return { ...l, k: "act", num: n, first: !is(lines[i - 1]), last: !is(lines[i + 1]), main: MAIN_ACT.has(l.act), danger: DANGER.has(name), done,
-      cols: [String(n), label, l.d || (l.k === "choice" ? (done ? (sent ? "✓ 送った回答" : "✓ 選んだ (まだ送っていない)") : "この選択肢を選ぶ") : ACT_DESC[name] || (l.go ? "開く" : ""))] };
+    const label = l.k === "choice" ? l.t.replace(/^\[[ x]\] /, "") : l.t, done = (l.k === "choice" || !!l.opt) && !!l.picked;
+    const nonum = !!open && !l.opt;
+    if (!nonum) n += 1;
+    return { ...l, k: "act", num: nonum ? undefined : n, nonum, ...(nonum && !l.change && !is(lines[i - 1]) ? { change: "15:番号を出さない" } : {}), first: !is(lines[i - 1]), last: !is(lines[i + 1]), main: MAIN_ACT.has(l.act), danger: DANGER.has(name), done,
+      cols: [nonum ? " " : String(n), label, l.d || (l.k === "choice" ? (done ? (sent ? "✓ 送った回答" : "✓ 選んだ (まだ送っていない)") : "この選択肢を選ぶ") : ACT_DESC[name] || (l.go ? "開く" : ""))] };
   });
 }
+/* 桁ごとの文字の大きさと色。バッファの装飾と部品のウィンドウの行の両方が使う */
+const colClass = (l, m) => {
+  const extra = l.k === "act" ? (m === 0 && l.nonum ? " invisible" : m === 0 && l.main ? " app-cap-main" : m === 1 ? (l.main ? " font-bold" : l.danger ? " text-wait" : "") + (l.done ? " text-accent" : "") : "") : (l.k === "row" || l.k === "irow") && m === 0 ? (l.unread ? " font-bold" : "") : (l.k === "row" || l.k === "irow") && m === 1 ? (l.sect === "判断待ち" ? " text-wait" : " text-muted") : (l.k === "task" || l.k === "agent") && m === 1 ? " " + ST[l.st][1] : "";
+  return (colW(l.of || l.k, m) ? "inline-block align-bottom whitespace-pre overflow-hidden text-ellipsis " : "") + (COLC[l.k]?.[m] || "") + extra;
+};
 function decorate(lines, doc, demo) {
   const b = new RangeSetBuilder();
   let mine = false;
@@ -538,8 +602,7 @@ function decorate(lines, doc, demo) {
       let p = line.from;
       colsOf(l).forEach((c, m) => {
         const w = colW(l.of || l.k, m);
-        const extra = l.k === "act" ? (m === 0 && l.main ? " app-cap-main" : m === 1 ? (l.main ? " font-bold" : l.danger ? " text-wait" : "") + (l.done ? " text-accent" : "") : "") : (l.k === "row" || l.k === "irow") && m === 0 ? (l.unread ? " font-bold" : "") : (l.k === "row" || l.k === "irow") && m === 1 ? (l.sect === "判断待ち" ? " text-wait" : " text-muted") : (l.k === "task" || l.k === "agent") && m === 1 ? " " + ST[l.st][1] : "";
-        b.add(p, p + c.length, Decoration.mark({ class: (w ? "inline-block align-bottom whitespace-pre overflow-hidden text-ellipsis " : "") + (COLC[l.k]?.[m] || "") + extra, ...(w ? { attributes: { style: `width:${w}` } } : {}) }));
+        b.add(p, p + c.length, Decoration.mark({ class: colClass(l, m), ...(w ? { attributes: { style: `width:${w}` } } : {}) }));
         if (l.st && m === 0) b.add(p + l.d * 4, p + l.d * 4 + 1, Decoration.mark({ class: ST[l.st][1] }));
         p += c.length + 2;
       });
@@ -675,6 +738,128 @@ function Buffer({ lines, marks, side, crash, posKey, startLine, demo, act, onKey
   const modeClass = { NORMAL: "app-buffer-still-cursor", VISUAL: "app-buffer-still-cursor app-buffer-character-visual" }[bufferMode] || "";
   return <div ref={host} className={`flex-1 min-h-0 flex flex-col [&>.cm-editor]:flex-1 ${modeClass}`} />;
 }
+
+/* ------------------------------------------------------------------ *
+ * 部品のウィンドウ (buffer-ui.md「ウィンドウの作り分け」)。バッファと同じ行の並びを受け取り、React の部品で行を並べる。
+ * 行番号と文字の上のカーソルは出さず、カーソルは行の単位で動く。キーは Vim と同じ意味の動きに読み替える
+ * ------------------------------------------------------------------ */
+const itemKey = (e) => {
+  const k = e.key;
+  if (["Shift", "Control", "Alt", "Meta"].includes(k) || e.metaKey || e.altKey) return null;
+  if (e.ctrlKey) return k === "[" ? "<Esc>" : k.length === 1 ? `<C-${k.toLowerCase()}>` : null;
+  return { " ": "<Space>", Enter: "<CR>", Escape: "<Esc>", ArrowDown: "j", ArrowUp: "k" }[k] || (k.length === 1 ? k : null);
+};
+const ITEM_LOCAL = ["j", "k", "gg", "G", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "{", "}", "V", "v", "<C-v>", "yy", "<Esc>", "<C-a>", "<C-x>", "dd", "cc", "u", "i", "a", "<CR>"];
+const ITEM_SEQS = [...ITEM_LOCAL, ...KEYS.map(([k]) => k).filter((k) => !ITEM_LOCAL.includes(k))];
+function ItemBody({ l, cur, onFieldText, onFieldSave, onFieldCancel }) {
+  if (l.k === "field") {
+    const boxed = cur && l.editable && !l.editing && l.type !== "body";
+    return <>
+      <span className={colClass(l, 0)} style={{ width: colW("field", 0) }}>{l.field}</span>{"  "}
+      {l.editing
+        ? <input autoFocus aria-label={l.field} value={l.draft} onChange={(e) => onFieldText?.(e.target.value)} onBlur={() => onFieldCancel?.()}
+            onKeyDown={(e) => { e.stopPropagation(); if (e.nativeEvent.isComposing) return; if (e.key === "Enter") { e.preventDefault(); onFieldSave?.(); } else if (isEsc(e)) { e.preventDefault(); onFieldCancel?.(); } }}
+            className="h-6 w-[16rem] -ml-[7px] px-1.5 align-middle rounded-[6px] border border-line bg-surface text-ink outline outline-2 outline-accent outline-offset-2" />
+        : <span className={`inline-block leading-[22px] -ml-[7px] px-1.5 rounded-[6px] border ${boxed ? "border-line bg-surface" : "border-transparent"} ${l.editable ? "" : "text-muted"}`}>{l.shown}</span>}
+      {l.unit && <span>{l.unit}</span>}
+    </>;
+  }
+  if (l.k === "you" || l.k === "ai") return <span className={"inline-block rounded px-1.5 leading-4 text-[12px] font-bold " + (l.k === "you" ? "bg-accent text-surface" : "bg-raised text-ink")}>{l.t}</span>;
+  if (l.k === "bar") { let p = 0; return l.parts.map((w, m) => { p += w; return w ? <span key={m} className={BAR[m]}>{"━".repeat(w)}</span> : null; }); }
+  if (l.cols) return colsOf(l).map((c, m) => {
+    const w = colW(l.of || l.k, m), at = l.st && m === 0 ? l.d * 4 : -1;
+    return <React.Fragment key={m}>{m > 0 && "  "}<span className={colClass(l, m)} style={w ? { width: w } : undefined}>{at >= 0 ? <>{c.slice(0, at)}<span className={ST[l.st][1]}>{c[at]}</span>{c.slice(at + 1)}</> : c}</span></React.Fragment>;
+  });
+  return l.t || " ";
+}
+function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, range, change, act, onKeys, onMode, onView, onFocus, onLine, onFieldText, onFieldSave, onFieldCancel }) {
+  if (crash) throw new Error("demo");
+  const host = useRef(null), rows = useRef([]), seq = useRef(""), count = useRef(""), latest = useRef({}), lines = linesProp;
+  const place = (n, d = 1) => {
+    const lines = latest.current.lines || linesProp;
+    let t = Math.max(0, Math.min(lines.length - 1, n));
+    while (t >= 0 && t < lines.length && NOCUR(lines[t])) t += d;
+    if (t < 0 || t >= lines.length) { t = Math.max(0, Math.min(lines.length - 1, n)); while (t > 0 && NOCUR(lines[t])) t -= d; }
+    return Math.max(0, Math.min(lines.length - 1, t));
+  };
+  const [cur, setCur] = useState(() => {
+    const top = Math.max(0, lines.findIndex((l) => !["head", "sect"].includes(l.k) && !NOCUR(l)));
+    return place(startLine ?? POS["iw:" + posKey] ?? top);
+  });
+  const [vis, setVis] = useState(null);
+  latest.current = { act, onKeys, onMode, onFocus, onLine, lines, cur, vis, range };
+  /* 行の並びが変わっても、カーソルは同じ番目の行に残す (置けない行なら次の置ける行へ) */
+  useEffect(() => { setCur((c) => place(c)); }, [lines.length]);
+  useEffect(() => {
+    POS["iw:" + posKey] = cur; latest.current.onLine?.(cur);
+    /* カーソルの行が、ウィンドウの上下 2 行の内側に見えるようにスクロールする */
+    const el = rows.current[cur], h = host.current, lh = SIZE[side][1];
+    if (!el || !h) return;
+    if (el.offsetTop - 2 * lh < h.scrollTop) h.scrollTop = Math.max(0, el.offsetTop - 2 * lh);
+    else if (el.offsetTop + el.offsetHeight + 2 * lh > h.scrollTop + h.clientHeight) h.scrollTop = el.offsetTop + el.offsetHeight + 2 * lh - h.clientHeight;
+  }, [cur]);
+  useEffect(() => {
+    onView?.({ item: true, focus: () => (host.current?.querySelector("input") || host.current)?.focus(), getLine: () => latest.current.cur, setLine: (n) => setCur(place(n)),
+      getRange: () => { const { cur: c, vis: v } = latest.current; return v === null ? [c, c] : [Math.min(c, v), Math.max(c, v)]; },
+      exitVisual: () => { setVis(null); latest.current.onMode?.("NORMAL"); } });
+    return () => onView?.(null);
+  }, []);
+  /* range があるあいだ (値の欄の選択肢を開いているとき) は、カーソルはその範囲の中だけで動く */
+  const lo0 = () => latest.current.range?.[0] ?? 0, hi0 = () => latest.current.range?.[1] ?? lines.length - 1;
+  const move = (d, times) => { let c = latest.current.cur; for (let n = 0; n < times; n++) { let t = c + d; while (t >= lo0() && t <= hi0() && NOCUR(lines[t])) t += d; if (t < lo0() || t > hi0()) break; c = t; } setCur(c); };
+  const page = (frac) => Math.max(1, Math.floor((host.current?.clientHeight || 0) / SIZE[side][1] * frac));
+  const copy = (a, b) => { navigator.clipboard?.writeText(lines.slice(a, b + 1).map(textOf).join("\n")).catch(() => { /* コピーできない環境では何もしない */ }); };
+  const run = (s, n) => {
+    const { act: a, cur: c, vis: v } = latest.current;
+    if (s === "j" || s === "k") return move(s === "j" ? 1 : -1, n || 1);
+    if (s === "gg" || s === "G") return setCur(Math.max(lo0(), Math.min(hi0(), place(n ? n - 1 : s === "gg" ? lo0() : hi0(), s === "G" && !n ? -1 : 1))));
+    if (s === "<C-d>" || s === "<C-u>" || s === "<C-f>" || s === "<C-b>") return move(s === "<C-d>" || s === "<C-f>" ? 1 : -1, page(s === "<C-d>" || s === "<C-u>" ? 0.5 : 1));
+    if ((s === "{" || s === "}") && latest.current.range) return;
+    if (s === "{" || s === "}") { const d = s === "}" ? 1 : -1; let t = c + d; while (t >= 0 && t < lines.length && !["head", "sect"].includes(lines[t].k)) t += d; return t >= 0 && t < lines.length ? setCur(place(t)) : undefined; }
+    if (s === "V" || s === "v" || s === "<C-v>") { setVis(c); return latest.current.onMode?.("VISUAL LINE"); }
+    if (s === "<Esc>") { if (v !== null) { setVis(null); return latest.current.onMode?.("NORMAL"); } return a?.("escape"); }
+    if (s === "yy") return copy(c, c);
+    if (s === "<C-a>" || s === "<C-x>") return a?.("inc", { repeat: n || 1, dir: s === "<C-a>" ? 1 : -1 });
+    if (s === "dd") return a?.("drop"); if (s === "cc") return a?.("edit"); if (s === "u") return a?.("undo");
+    if (s === "i" || s === "a") return a?.("prompt");
+    if (s === "<CR>") return a?.("enter", n ? { repeat: n, repeatIsExplicit: true } : {});
+    const k = KEYS.find(([x]) => x === s); if (k) a?.(k[1], {});
+  };
+  const onKeyDown = (e) => {
+    if (e.target !== host.current) return;
+    const t = itemKey(e); if (!t) return;
+    const plain = !e.ctrlKey && !e.metaKey && !e.altKey, { vis: v } = latest.current;
+    if (plain) latest.current.onKeys?.(e.key, !seq.current && v === null);
+    e.preventDefault();
+    if (!seq.current && /^[0-9]$/.test(t) && (count.current || t !== "0")) { count.current += t; return; }
+    if (v !== null && t === "y") { const [a, b] = [Math.min(latest.current.cur, v), Math.max(latest.current.cur, v)]; copy(a, b); setVis(null); latest.current.onMode?.("NORMAL"); return; }
+    const s = seq.current + t;
+    if (ITEM_SEQS.includes(s)) { seq.current = ""; const n = Number(count.current) || 0; count.current = ""; run(s, n); return; }
+    if (ITEM_SEQS.some((x) => x.startsWith(s))) { seq.current = s; return; }
+    seq.current = ""; count.current = "";
+  };
+  const lo = vis === null ? -1 : Math.min(cur, vis), hi = vis === null ? -1 : Math.max(cur, vis);
+  return (
+    <div ref={host} tabIndex={0} role="listbox" aria-label="部品のウィンドウ" {...(change ? { "data-sketch-change": change } : {})} className={`iw iw-${side === "tree" ? "tree" : side === "right" ? "right" : "main"}`}
+      style={{ fontSize: SIZE[side][0], lineHeight: SIZE[side][1] + "px" }} onKeyDown={onKeyDown} onFocus={() => latest.current.onFocus?.()}>
+      <div style={side === "list" || side === "table" ? { maxWidth: `calc(64rem + ${SIGN_W[side]}px)` } : undefined}>
+        {lines.map((l, i) => {
+          const top = padTop(lines, i), gapT = top - (PAD[l.k] || 0), gapB = padBottom(lines, i);
+          const cls = (LINE[l.k] || "") + (l.k === "act" ? (l.first ? " app-act-a" : "") + (l.last ? " app-act-z" : "") : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
+          return (
+            <div key={i} ref={(el) => { rows.current[i] = el; }} className="iw-row" onMouseDown={() => { if (!NOCUR(l) && (!range || (i >= range[0] && i <= range[1]))) setCur(i); }} onDoubleClick={() => latest.current.act?.("enter")}>
+              <span className="iw-sign" style={{ width: SIGN_W[side], fontSize: side === "list" ? 8 : 12, paddingTop: top || undefined }}>{marks?.[i] || ""}</span>
+              <div className={`iw-line ${cls}`} {...(l.change || l.k === "shot" ? { "data-sketch-change": l.change || "153:ツールの結果の画像" } : {})}
+                style={{ paddingTop: PAD[l.k] || undefined, ...(gapT || gapB ? { borderTop: `${gapT}px solid transparent`, borderBottom: `${gapB}px solid transparent`, backgroundClip: "padding-box" } : {}) }}>
+                <ItemBody l={l} cur={i === cur} onFieldText={onFieldText} onFieldSave={onFieldSave} onFieldCancel={onFieldCancel} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 const SKILLS = ["/dev-spec", "/dev-impl", "/workflow-review", "/workflow-commit"];
 /* プロジェクトの登録の欄のパスの候補。Mac Studio の上のディレクトリの見本 (名前, Git のリポジトリか) */
 const DIRS = {
@@ -796,9 +981,9 @@ function WidthHandle({ setWidth }) {
     </div>
   );
 }
-/* 列の見出し。バッファの行と同じ幅 (W) と同じ文字の大きさで並べ、桁を合わせる */
+/* 列の見出し。部品のウィンドウの行と同じ幅 (W) と同じ文字の大きさで並べ、桁を合わせる。部品のウィンドウには行番号が無いので、印の桁の分だけ空ける */
 function ColHead({ kind, side }) {
-  const left = (NUMS.has(side) ? 40 : 0) + SIGN_W[side] + (side === "right" || side === "tree" ? 4 : 8);
+  const left = SIGN_W[side] + (side === "right" || side === "tree" ? 4 : 8);
   return (
     <div className="h-6 shrink-0 border-b border-line whitespace-pre text-muted leading-6 overflow-hidden" style={{ paddingLeft: left, fontSize: SIZE[side][0] }} aria-hidden="true">
       {HEADS[kind].map((h, n) => <React.Fragment key={h}>{n > 0 && "  "}<span className={`inline-block text-[12px] ${COLC[kind][n].includes("text-right") ? "text-right" : ""}`} style={colW(kind, n) ? { width: colW(kind, n) } : undefined}>{h}</span></React.Fragment>)}
@@ -825,7 +1010,7 @@ function PC() {
   useEffect(() => { const el = windowRow.current; if (!el) return; const ro = new ResizeObserver(() => setRowRem(el.getBoundingClientRect().width / parseFloat(getComputedStyle(document.documentElement).fontSize))); ro.observe(el); return () => ro.disconnect(); }, []);
   const shownW = rowRem === null ? rightW : fitRight(rightW, rowRem);
   const [rstack, setRstack] = useKept("pc.rstack", []);
-  const [mode, setMode] = useState(() => (load("pc.hist", [{}]).slice(-1)[0].s === "terminal" ? "TERMINAL" : "NORMAL"));
+  const [mode, setMode] = useState(() => (load("once.pc.fieldEdit", null) ? "INSERT" : load("pc.hist", [{}]).slice(-1)[0].s === "terminal" ? "TERMINAL" : "NORMAL"));
   const [stock, setStock] = useKept("pc.stock", []);
   const [threads, setThreads] = useKept("pc.threads", []);
   const [queue, setQueue] = useKept("pc.queue", []);
@@ -861,8 +1046,13 @@ function PC() {
   /* 一覧・ツリー・プロジェクトの画面の会話の行で dd を押して開いた締めくくりの対象。会話で Space z を押したときは null */
   const [closeFrom, setCloseFrom] = useKept("pc.closeFrom", null);
   const hidden = [...closed, ...gone];
-  const [conf, setConf] = useKept("pc.conf", { モデル: "opus", 許可の扱い: "確認しない (bypassPermissions)", 自動で処理する段階: "精査 / 設計 / 実装", 実装の同時実行: "5 件まで", merge: "自動", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)" });
-  const [form, setForm] = useKept("pc.form", { 題名: "在庫の引き当てを追加する", 本文: "予約の作成時に在庫を引き当てる。", 親: "#40 在庫管理", 依存: "なし", 優先度: "高", "merge 前の確認": "しない" });
+  const [conf, setConf] = useKept("pc.conf2", CONF0);
+  const [form, setForm] = useKept("pc.form2", FORM0);
+  /* 値の欄。fieldEdit はその場の文字の欄で書いている欄 ({ field, text })、fieldOpen は選択肢を開いている欄の名前、fieldAt は最初にカーソルを置く欄 */
+  const [fieldEdit, setFieldEdit] = useState(() => once("pc.fieldEdit"));
+  const [fieldOpen, setFieldOpen] = useState(() => once("pc.fieldOpen"));
+  const [fieldAt] = useState(() => once("pc.fieldAt"));
+  const incTimer = useRef(null);
   const box = useRef(null), views = useRef({}), prev = useRef(null), uid = useRef(0), removed = useRef(null), lead = useRef("");
   const [at2, setAt2] = useState({});
 
@@ -925,7 +1115,7 @@ function PC() {
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
       ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
-    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads });
+    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen } });
   mainLines = mainLines.flatMap((l) => l.resultKey ?
     [{ ...l, t: `  ${resultOpen(l) ? "▾ 結果を隠す" : "▸ 結果を表示"} (${l.count})` }, ...(resultOpen(l) ? l.details : [])] : [l]);
   if (chat && !working && fresh !== goKey(v) && seen.has(goKey(v))) mainLines = mainLines.map((l) => (l.id === "unread" ? { k: "gone", t: "", id: l.id } : l));
@@ -974,12 +1164,56 @@ function PC() {
     : [];
   const wtNow = v.s === "issue" && v.issue ? `issue-${v.issue}` : wt;
   const rightMarks = right === "worktree" ? Object.fromEntries(proj.worktrees.map(([w], n) => [n, w === wtNow ? "●" : ""]).filter((x) => x[1])) : undefined;
-  const mainMenu = menuize(mainLines, ansSent), rightMenu = menuize(rightLines, ansSent);
+  const mainMenu = menuize(mainLines, ansSent, fieldOpen), rightMenu = menuize(rightLines, ansSent);
   const linesFor = { tree: treeLines, main: mainMenu, right: rightMenu };
+  /* 主のウィンドウを部品で作るか。会話・issue・ファイル・ターミナルはバッファのまま */
+  const itemMain = side === "list" || side === "table";
+  const fieldRow = (name) => mainMenu.findIndex((l) => l.k === "field" && l.field === name);
+  /* 値の欄の状態を最初から描く画面では、その欄 (選択肢を開いているなら今の値の選択肢) にカーソルを置く */
+  const fieldStart = (() => {
+    const name = fieldAt || fieldEdit?.field || fieldOpen || (v.s === "issueForm" ? "題名" : null), i = name ? fieldRow(name) : -1;
+    if (i < 0) return undefined;
+    if (fieldOpen !== name) return i;
+    const j = mainMenu.findIndex((l, n) => n > i && l.opt?.field === name && l.picked);
+    return j >= 0 ? j : i + 1;
+  })();
+  const setFieldValue = (l, value) => (l.store === "conf" ? setConf : setForm)((f) => ({ ...f, [l.field]: value }));
+  const saveField = (l, value) => { setFieldValue(l, value); toast(`${l.field}を書き換えました`, "ok"); };
+  const cursorTo = (n) => setTimeout(() => views.current.main?.setLine?.(n), 0);
+  /* 値の欄の行で Enter か i: 文字と数はその場の文字の欄に替え、選択肢は行のすぐ下に開き、切り替えは Enter で切り替える */
+  const startField = (l, how) => {
+    if (!l.editable) return;
+    if (l.type === "body") return ask("項目", { field: l.field, store: l.store, text: l.value });
+    if (l.type === "text" || l.type === "number") { setFieldEdit({ field: l.field, text: String(l.value ?? "") }); setMode("INSERT"); return; }
+    if (l.type === "choice" || l.type === "multi") {
+      const i = fieldRow(l.field), on = FIELDS[l.field].options.findIndex((o) => (l.type === "multi" ? false : o.value === l.value));
+      setFieldOpen(l.field); cursorTo(i + 1 + Math.max(0, on)); return;
+    }
+    if (l.type === "toggle" && how === "enter") saveField(l, FIELDS[l.field].options.find((o) => o.value !== l.value).value);
+  };
+  /* 開いた選択肢の行で Enter: choice はその値を保存して閉じ、multi はその選択肢の有無を切り替えて保存する */
+  const pickOption = (l) => {
+    const i = fieldRow(l.opt.field), row = mainMenu[i], f = FIELDS[l.opt.field];
+    if (f.type === "multi") return saveField(row, f.options.map((o) => o.value).filter((x) => (x === l.opt.value ? !row.value.includes(x) : row.value.includes(x))));
+    saveField(row, l.opt.value); setFieldOpen(null); cursorTo(i);
+  };
+  const saveEdit = () => {
+    const e = fieldEdit; if (!e) return;
+    const f = FIELDS[e.field], row = mainMenu[fieldRow(e.field)];
+    let value = e.text;
+    if (f.type === "number") {
+      const t = e.text.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).trim();
+      if (!/^-?\d+$/.test(t) || Number(t) < f.min || Number(t) > f.max) return toast(`${e.field}に書ける値: ${f.min}〜${f.max} の整数`, "error");
+      value = Number(t);
+    } else if (!e.text.trim() && !f.allowEmpty) return toast(`${e.field}は空にできません`, "error");
+    saveField(row, value); setFieldEdit(null); setMode("NORMAL");
+  };
+  const cancelEdit = () => { if (!fieldEdit) return; setFieldEdit(null); setMode("NORMAL"); };
 
   const ask = (kind, extra) => { uid.current += 1; setInput({ uid: uid.current, kind, text: "", ...extra }); setFocus("prompt"); };
   const jump = (n) => {
     const w = views.current.main; if (!w) return;
+    if (w.item) { w.setLine(n); setFocus("main"); return; }
     prev.current = w.state.selection.main.head;
     const p = w.state.doc.line(Math.min(n + 1, w.state.doc.lines)).from;
     w.dispatch({ selection: { anchor: p }, effects: EditorView.scrollIntoView(p, { y: "center" }) }); setFocus("main");
@@ -1036,10 +1270,12 @@ function PC() {
     else if (a === "reload") setHist([{ s: "home" }]);
     else toast("プロトタイプでは動きを省略しています");
   };
-  const lineNo = (where) => { const w = views.current[where]; return w ? w.state.doc.lineAt(w.state.selection.main.head).number - 1 : 0; };
+  const lineNo = (where) => { const w = views.current[where]; return !w ? 0 : w.item ? w.getLine() : w.state.doc.lineAt(w.state.selection.main.head).number - 1; };
   /* 選択中なら選択した範囲、選択していなければカーソルの行を、引用として取り出す */
   const picked = (where) => {
-    const w = views.current[where], vs = getCM(w).state.vim, doc = w.state.doc;
+    const w = views.current[where];
+    if (w.item) { const [a, b] = w.getRange(); w.exitVisual(); return { quote: linesFor[where].slice(a, b + 1).map(textOf), line: a, line2: b }; }
+    const vs = getCM(w).state.vim, doc = w.state.doc;
     if (!vs.visualMode) { const l = doc.lineAt(w.state.selection.main.head); return { quote: [l.text], line: l.number - 1, line2: l.number - 1 }; }
     const rs = w.state.selection.ranges, a = doc.lineAt(Math.min(...rs.map((r) => r.from))), b = doc.lineAt(Math.max(...rs.map((r) => r.to)));
     const quote = !vs.visualLine && !vs.visualBlock && a.number === b.number ? [doc.sliceString(rs[0].from, Math.min(rs[0].to + (rs[0].to === rs[0].from ? 1 : 0), doc.length))] : Array.from({ length: b.number - a.number + 1 }, (_, n) => doc.line(a.number + n).text);
@@ -1049,7 +1285,7 @@ function PC() {
   /* 引用 1 つごとに文を書いてストックする。印の付いた行で押すと、その件を直す */
   const startStock = (where, kind) => {
     if (!dest) return toast("送り先の会話がありません。会話か issue を開いてから押してください");
-    const old = where === "main" && !getCM(views.current.main).state.vim.visualMode ? stockAt(lineNo("main")) : null;
+    const old = where === "main" && !views.current.main?.item && !getCM(views.current.main).state.vim.visualMode ? stockAt(lineNo("main")) : null;
     if (old) return ask(old.kind, { ...old });
     ask(kind, { ...picked(where), key: where === "main" ? key : "right", ckey, from: where });
   };
@@ -1112,7 +1348,7 @@ function PC() {
     if (args?.repeatIsExplicit) {
       at = linesFor[where].findIndex((x) => x.num === args.repeat);
       if (at < 0) return toast(`${args.repeat} 番の操作は、この画面にありません`);
-      const w = views.current[where]; w.dispatch({ selection: { anchor: w.state.doc.line(at + 1).from }, scrollIntoView: true });
+      const w = views.current[where]; if (w.item) w.setLine(at); else w.dispatch({ selection: { anchor: w.state.doc.line(at + 1).from }, scrollIntoView: true });
     }
     const l = linesFor[where][at]; if (!l) return;
     if (l.resultKey) return setOpenResults((r) => ({ ...r, [l.resultKey]: !r[l.resultKey] }));
@@ -1122,7 +1358,8 @@ function PC() {
     if (l.detail !== undefined) { setRight("task"); return; }
     if (l.stock) { const s = stock.find((x) => x.id === l.stock); if (s && s.key === key) jump(s.line); return; }
     if (l.thread) { const t = threads.find((x) => x.id === l.thread); if (t && t.key === key) jump(t.line); return; }
-    if (l.field) return ask("項目", { field: l.field, store: l.store, text: (l.store === "conf" ? conf : form)[l.field] });
+    if (l.opt) return pickOption(l);
+    if (l.field) return startField(l, "enter");
     if (l.conv && closed.includes(l.conv)) toast("閉じた会話です。続きを書いて送ると再開します");
     if (l.go) open(l.go); else act(l.act);
   };
@@ -1141,7 +1378,7 @@ function PC() {
         if (v.s === "terminal" && where === "main") return setMode("TERMINAL");
         if (where === "right" && right === "thread" && live.length) return ask("スレッドへの返信", { from: "right" });
         const l = linesFor[where]?.[lineNo(where)];
-        if (where === "main" && l?.field) return ask("項目", { field: l.field, store: l.store, text: (l.store === "conf" ? conf : form)[l.field] });
+        if (where === "main" && l?.field) return startField(l, "i");
         if (!chat) return toast("ここには送り先の会話がありません。会話を開いてから i を押してください");
         ask("プロンプト", { text: DRAFT[key] || "" });
       },
@@ -1152,7 +1389,18 @@ function PC() {
       cmd: () => { setCmd(""); setMode("COMMAND"); },
       tabNext: () => { if (where !== "right" && v.s === "issue") tabTo((v.tab || 0) + 1); },
       nextMark: () => jumpMark(1), prevMark: () => jumpMark(-1), closeRight: () => { if (right && where !== "prompt") closeRight(); },
-      jumpBack: () => { const w = views.current.main; if (w && prev.current !== null) { const p = prev.current; prev.current = w.state.selection.main.head; w.dispatch({ selection: { anchor: Math.min(p, w.state.doc.length) }, effects: EditorView.scrollIntoView(p, { y: "center" }) }); setFocus("main"); } },
+      jumpBack: () => { const w = views.current.main; if (w && !w.item && prev.current !== null) { const p = prev.current; prev.current = w.state.selection.main.head; w.dispatch({ selection: { anchor: Math.min(p, w.state.doc.length) }, effects: EditorView.scrollIntoView(p, { y: "center" }) }); setFocus("main"); } },
+      /* 部品のウィンドウの Esc: 開いた選択肢を保存せずに閉じる */
+      escape: () => { if (where === "main" && fieldOpen) { const i = fieldRow(fieldOpen); setFieldOpen(null); cursorTo(i); } },
+      /* 値の欄の Ctrl+a / Ctrl+x: 押すたびに画面の値を変え、最後に押してから 500 ミリ秒後に 1 回だけ保存する */
+      inc: () => {
+        const l = linesFor[where]?.[lineNo(where)]; if (where !== "main" || !l?.field || !l.editable) return;
+        const f = FIELDS[l.field], n = (args?.repeat || 1) * (args?.dir || 1);
+        if (l.type === "number") setFieldValue(l, Math.max(f.min, Math.min(f.max, Number(l.value) + n)));
+        else if (l.type === "choice") { const k = f.options.length, i = f.options.findIndex((o) => o.value === l.value); setFieldValue(l, f.options[(((i + n) % k) + k) % k].value); }
+        else return;
+        clearTimeout(incTimer.current); incTimer.current = setTimeout(() => toast(`${l.field}を書き換えました`, "ok"), 500);
+      },
       winLeft: () => move(-1), winRight: () => move(1), winUp: () => setFocus("main"), winDown: () => { if (input) setFocus("prompt"); },
       drop: () => {
         const q = where === "main" ? mainLines[lineNo("main")]?.queued : null, s = where === "right" && right === "stock" ? stock.find((x) => x.id === cur()?.stock) : where === "main" ? stockAt(lineNo("main")) : null;
@@ -1237,13 +1485,13 @@ function PC() {
   }, [mode, key, focus, right, input?.uid]);
   useEffect(() => { syncScreen(); }, [hist, right]);
   /* 入力欄が開いて主のウィンドウが縮んでも、カーソルの行が隠れないようにする */
-  useEffect(() => { if (!input) return; const t = setTimeout(() => { const w = views.current.main; if (w) w.dispatch({ effects: EditorView.scrollIntoView(w.state.selection.main.head, { y: "nearest" }) }); }, 50); return () => clearTimeout(t); }, [input?.uid]);
+  useEffect(() => { if (!input) return; const t = setTimeout(() => { const w = views.current.main; if (w && !w.item) w.dispatch({ effects: EditorView.scrollIntoView(w.state.selection.main.head, { y: "nearest" }) }); }, 50); return () => clearTimeout(t); }, [input?.uid]);
   /* 会話を開いたら未読を既読にし、直近を右に出す */
   useEffect(() => {
     setMsg((m) => (m && Date.now() - m.at < 600 ? m : null));
     setFresh((f) => (chat && !working && (!seen.has(goKey(v)) || f === goKey(v)) ? goKey(v) : null));
     if (!rich) { if (["recent", "toc", "decisions"].includes(right)) setRight(null); if (chat && !working) setSeen((s) => new Set(s).add(goKey(v))); return; }
-    prev.current = views.current.main ? views.current.main.state.doc.line(at("lastread") + 1).from : null;
+    prev.current = views.current.main && !views.current.main.item ? views.current.main.state.doc.line(at("lastread") + 1).from : null;
     if (!seen.has(goKey(v))) { setSeen((s) => new Set(s).add(goKey(v))); setRight("recent"); }
   }, [key]);
   const count = (name) => LIST.filter((x) => x.sect === name && !hidden.includes(goKey(x.go))).length;
@@ -1261,13 +1509,16 @@ function PC() {
     : mode === "TERMINAL" ? [["Ctrl+]", "Normal へ"]]
     : focus === "prompt" && mode === "IMAGE" ? [["h l", "選ぶ"], ["d", "外す"], ["Enter", "開く"], ["Ctrl+w k", "本文へ"]]
     : focus === "prompt" ? [["Ctrl+w k", "会話へ移る (入力欄は開いたまま)"]]
+    : fieldEdit ? [["Enter", "保存", "15:書いているときのヒント"], ["Esc", "やめる"]]
+    : fieldOpen ? [["Enter", "選ぶ", "15:開いた選択肢のヒント"], ["番号 Enter", "選ぶ"], ["Esc", "閉じる"]]
     : /^VISUAL/.test(mode) ? [["Space q", "選んだ箇所に質問"], ["Space c", "選んだ箇所に指示"], ["y", "コピー"], ["Esc", "やめる"]]
     : hereStock ? [["cc", `この${hereStock.kind}を直す`], ["dd", "取り消す"], ["Space l", "ストックの一覧"], ["Space s a", "全部送る"]]
     : here?.resultKey ? [["Enter", resultOpen(here) ? "結果を隠す" : "結果を表示"]]
     : here?.choice ? [["Enter", "この選択肢を選ぶ (もう一度で外す)"], ["番号 Enter", "番号で選ぶ"], ["i", "入力"]]
     : here?.num ? [["Enter", "実行する"], ["番号 Enter", "番号の操作を実行する"], ["j k", "選ぶ"]]
     : here?.queued ? [["cc", "直す"], ["dd", "取り消す (届く前だけ)"]]
-    : here?.field ? [["i", `${here.field}を書く`], ["-", "戻る"]]
+    : here?.field && here.editable ? (here.type === "number" ? [["Enter", "書く", "15:数の欄のヒント"], ["Ctrl+a / Ctrl+x", "増やす / 減らす"]]
+      : here.type === "choice" || here.type === "multi" ? [["Enter", "選ぶ", "15:選択肢の欄のヒント"]] : here.type === "toggle" ? [["Enter", "切り替える", "15:切り替えの欄のヒント"]] : [["Enter", "書く", "15:文字の欄のヒント"]])
     : here?.wt ? [["Enter", "この worktree に切り替える"], ["dd", "消す"], ["q", "閉じる"]]
     : here?.stock && focus === "right" ? [["Enter", "引用した箇所へ"], ["cc", "直す"], ["dd", "取り消す"], ["Space s a", "全部送る"], ...backHint, ["q", "閉じる"]]
     : here?.jump !== undefined ? [["Enter", "会話のその場所へ"], ["Ctrl+o", "元の位置へ"], ...backHint, ["q", "閉じる"]]
@@ -1292,25 +1543,31 @@ function PC() {
       <span className="ml-auto"><Hint items={[["Ctrl+h", "前の表示"], ["Ctrl+l", "次の表示"]]} /></span>
     </div>
   ) : v.s === "terminal" ? null : HEADS[{ home: "row", project: "irow", search: "row", convs: "row", help: "key" }[v.s]] ? <ColHead kind={{ home: "row", project: "irow", search: "row", convs: "row", help: "key" }[v.s]} side={side} />
-    : v.s === "issueForm" || v.s === "settings" ? <ColHead kind="kv" side={side} /> : null;
+    : v.s === "issueForm" || v.s === "settings" ? <ColHead kind="field" side={side} /> : null;
 
   return (
     <div ref={box} tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
       <div ref={windowRow} data-window-row className="flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
         <Frame title="プロジェクト" focused={focus === "tree"}>
-          <Buffer side="tree" posKey="tree" lines={treeLines} marks={treeMarks} {...bufProps("tree")} />
+          <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" {...bufProps("tree")} />
         </Frame>
         <Frame edge title={mainTitle} focused={focus === "main"} sub={sub} right={dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal" && mode === "TERMINAL"
               ? <pre className="flex-1 overflow-auto px-3 py-1 text-[13px] leading-5 font-mono">{term.join("\n")}█</pre>
+              : itemMain ? <ItemWindow key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} change={v.s === "settings" || v.s === "issueForm" ? "15:値の欄" : "15:部品のウィンドウ"}
+                  range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
+                  startLine={fieldStart ?? (v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined)}
+                  onFieldText={(t) => setFieldEdit((e) => (e ? { ...e, text: t } : e))} onFieldSave={saveEdit} onFieldCancel={cancelEdit} {...bufProps("main")} />
               : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
           {working && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
         </Frame>
         {right && (
           <Frame edge title={right === "stock" || right === "thread" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
-            <Boundary scope="ウィンドウ"><Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} /></Boundary>
+            <Boundary scope="ウィンドウ">{right === "thread"
+              ? <Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} />
+              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" {...bufProps("right")} />}</Boundary>
           </Frame>
         )}
       </div>
@@ -1340,7 +1597,7 @@ function PC() {
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
         <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(mode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[mode] || "bg-muted"}`}>{mode}</span>
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
-        <span className="text-ink font-medium truncate max-w-[20rem]">{WIN[focus]}</span><Hint items={pick && focus !== "prompt" && (linesFor[focus] || []).some((l) => l.num === pick) ? [[`${pick} Enter`, `「${linesFor[focus].find((l) => l.num === pick).cols[1]}」を実行する`], ["Esc", "やめる"]] : !here?.num && !confirm && focus !== "prompt" && (linesFor[focus] || []).some((l) => l.num) ? [...hints, ["番号 Enter", "操作を実行"]] : hints} />
+        <span className="text-ink font-medium truncate max-w-[20rem]">{WIN[focus]}</span><Hint items={pick && focus !== "prompt" && (linesFor[focus] || []).some((l) => l.num === pick) ? [[`${pick} Enter`, `「${linesFor[focus].find((l) => l.num === pick).cols[1]}」を実行する`], ["Esc", "やめる"]] : !here?.num && !confirm && !fieldEdit && !fieldOpen && focus !== "prompt" && (linesFor[focus] || []).some((l) => l.num) ? [...hints, ["番号 Enter", "操作を実行"]] : hints} />
         <span className="ml-auto text-wait shrink-0">判断待ち {count("判断待ち")}</span><span className="text-muted shrink-0">指示待ち {count("指示待ち")}</span><span className="text-muted shrink-0">作業中 {count("作業中")}</span>
         {dest && <span className={`shrink-0 ${stockHere.length ? "text-accent font-bold" : "text-muted"}`}>ストック 指示 {nc} / 質問 {nq}</span>}{paused && <span className="text-wait shrink-0">自動フロー停止中</span>}<span className="shrink-0"><Hint items={[[":h", "ヘルプ"]]} /></span>
       </div>
@@ -1721,14 +1978,14 @@ const POLICY = [
   ["影", "2 段だけ。入力欄とトーストは float、スマホの外枠は overlay"],
   ["操作の一覧", "操作と選択肢は、枠で囲んだメニューの行に並べる。1 行に、番号・操作の名前・実行すると起きることを書く。主の操作は名前を太字にし、番号の枠を強調色にする。行で Enter を押すか、番号を押してから Enter で実行する"],
   ["形", "外枠は角丸 12px、入力欄は 8px、行とボタンは 6px。影は浮いている部品 (入力欄・トースト) にだけ付ける"],
-  ["バッファ", "ツリー・主・右のすべてのウィンドウを、読み取り専用の Vim のバッファとして扱う。文字は本物のテキストのまま、桁と強弱は CSS で付ける"],
+  ["バッファと部品", "文字の位置で選んで引用するウィンドウ (会話・スレッド・ファイル・設計・差分・ターミナルの出力) と入力欄だけを Vim のバッファにする。ほかのウィンドウは React の部品で同じ見た目の行を並べ、行番号と文字の上のカーソルを出さず、カーソルの行の地で位置を示す。設定の値と issue の項目は、その行の値の欄で書く"],
   ["一覧の行", "題名・状況・プロジェクト・経過の 4 桁を 1 行 (26px) に収め、ウィンドウの見出しに列の見出しを置く。未読は左端の点と題名の太字で示す"],
   ["組の書き方", "キーと動作、項目と値は、1 行に 1 組だけ書いて列を揃える (ヘルプ、設定、issue の作成・編集、タスク)。ステータス行のキーは等幅の濃い色、説明は薄い色にする"],
   ["発言の区別", "発言者の小さな札 (あなたは強調色の地、AI は灰色の地) を発言の先頭に置く。発言の全行の左に帯を引き、あなたの発言は強調色の帯と地の色、AI の発言は灰色の帯で示す"],
   ["スマホ", "一覧を起点にし、全幅の行 (56px) を区切り線で分ける。タップ領域は 44px 以上。自分の発言は選択色の吹き出し、AI の発言は左に帯。選択肢は選んでから「答える」で送り、承認などは 5 秒のあいだ取り消せる"],
 ];
 const PAGES = {
-  "PC": () => <><p className="text-[12px] text-muted mb-2">ツリー・主・右のすべてのウィンドウが Vim のバッファとして動く。Space で続けて押せるキー、:h でキーの一覧。:404 :offline :loading :crash でエラー・接続切れ・読み込みの表示を確かめられる。</p><PC /></>,
+  "PC": () => <><p className="text-[12px] text-muted mb-2">会話と文書は Vim のバッファ、ほかは部品のウィンドウ。Space で続けて押せるキー、:h でキーの一覧。:404 :offline :loading :crash でエラー・接続切れ・読み込みの表示を確かめられる。</p><PC /></>,
   "スマホ": () => <Phone />,
   "画面一覧": () => <Table head={["端末", "画面", "内容", "関連 US / UC"]} rows={SCREENS} />,
   "ユーザーフロー": () => <div className="space-y-8">{FLOWS.map((f) => <div key={f.t}><h3 className="font-bold text-lg">{f.t}</h3><p className="my-1">{f.d}</p><p className="text-[12px] text-muted mb-3">関連: {f.us}</p><div className="flex flex-wrap items-center gap-2 text-sm">{f.s.map((x, n) => <React.Fragment key={n}><span className="border border-line px-3 py-2">{x}</span>{n < f.s.length - 1 && <span aria-hidden="true">→</span>}</React.Fragment>)}</div></div>)}</div>,
@@ -1796,6 +2053,9 @@ const SKETCH_VIEWS = {
   "pc-terminal": pc({ s: "terminal", tab: 0 }),
   "pc-help": pc({ s: "help", tab: 0 }),
   "pc-settings": pc({ s: "settings", tab: 0 }),
+  "pc-settings--number": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldAt": "実装の同時実行" } }),
+  "pc-settings--editing": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldEdit": { field: "既定ブランチ", text: "develop" } } }),
+  "pc-settings--choice": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldOpen": "許可の扱い" } }),
   "pc-settings--register": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/sh" } } }),
   "pc-settings--register-candidates": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/shop-", listed: true } } }),
   "pc-settings--register-nomatch": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/x", listed: true } } }),

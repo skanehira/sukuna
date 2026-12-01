@@ -33,6 +33,7 @@
 
 - 会話の本文の表示、イベントの読み込み、表示の追従は `features/conversation.md` が持つ。本書は、開いたときのカーソルの位置と、右のウィンドウの直近・目次・決まったことを持つ
 - 右のウィンドウ、表示の履歴 (Ctrl+h で 1 つ前の表示へ戻る)、ジャンプの履歴 (Ctrl+o) の作りは `features/buffer-ui.md` が正本である
+- 直近・目次・決まったこと・検索の結果は、部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)。行を選んで移る先の会話の本文は、バッファのウィンドウである
 - 質問の一覧 (`questions`) は、選択式の質問と文章の質問の両方を持つ。選択式はランナーが質問を受けたときに追加し、回答を送ると回答済みにする (`features/conversation.md`)。文章の質問は、本書の更新が追加し、回答済みにする
 - 一覧の「判断待ち」の判定 (BR-073) と未読の印 (BR-004) は、本書が持つ質問の一覧と既読の位置を `features/inbox.md` が読んで決める
 - ストックとスレッドの件数は `features/stock-thread.md` から読む
@@ -257,7 +258,7 @@
 - 本文は、主のウィンドウに読み込んだ会話の行を対象にする。畳んだ差分は、隠れた行も含める
 - 畳んだツールの結果は、画面に出ている要約の行と、隠れた本文の行を対象にする。切り詰めの案内・画像の行・保存できなかった画像の案内は、結果を開いているときだけ対象にする。これらの行は引用の位置に使わず、畳んだまま選んでも結果を開けないためである
 - 本文の結果は 200 件までを出し、超えた分は「ほか n 件」の 1 行にまとめる
-- 主のウィンドウとほかの表示の / は、Vim と同じバッファの中の検索のままとする
+- 主のウィンドウの / は、Vim のバッファの中の検索のままとする。直近と検索の結果の / は、`features/buffer-ui.md`「部品のウィンドウの操作」の検索とする
 
 ### 目次と一覧を直す
 
@@ -377,7 +378,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | 決定ファイルを置き換える前に差分を一時保存する | インフラ | `src/runner/modules/recap/adapter/pending-recap-files.ts` | 足す |
 | 要約の呼び出し (Port と Agent SDK の実装) | インフラ | `src/runner/modules/recap/domain/summarizer-port.ts`、`src/runner/modules/recap/adapter/summarizer.ts` | 足す |
 | アプリのツール `recap_read` と、会話の AI に渡す追加の指示。ファイルのパスと追加のディレクトリは渡さない | インフラ | `src/runner/modules/recap/adapter/recap-tool.ts` | 足す |
-| 直近・目次・決まったこと・検索の結果の表示 | UI | `src/front/components/recap/RecapPanel.tsx` | 足す |
+| 直近・目次・決まったこと・検索の結果の表示。`src/front/items/` の部品のウィンドウ (`ItemWindow`) で描く | UI | `src/front/components/recap/RecapPanel.tsx` | 足す |
 | 直近・目次・決まったこと・検索の結果の行から本文へ移る (移る先の行の探し方) | UI | `src/front/lib/recap/session.ts` | 足す |
 | 既読と位置の送信、区切りの記憶 | UI | `src/front/lib/recap/read-tracking.ts` | 足す |
 | 起動時の写し (登録中のプロジェクトの会話のうち、以前の置き場所にしかないものを順に写す) | ユースケース | `src/runner/modules/recap/usecase/copy-legacy-decision-files.ts` | 作る |

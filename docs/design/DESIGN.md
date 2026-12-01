@@ -55,7 +55,7 @@ flowchart LR
 
 | ディレクトリ | 中身 |
 | --- | --- |
-| `src/front` | SPA。`pages`、`components`、`buffer` (Vim のバッファの土台)、`lib` |
+| `src/front` | SPA。`pages`、`components`、`buffer` (画面の土台のうち Vim のバッファ、キー、ウィンドウの並び)、`items` (画面の土台のうち部品のウィンドウと値の欄)、`lib` |
 | `src/server` | 画面のサーバー。`main.ts` (入口)、`app.ts` (組み立て)、`modules/<コンテキスト>/{domain,usecase,adapter}`。プロセスに 1 つだけ置く部品として `runtime.ts` (データベースの接続と WebSocket の受け口)、`ws-hub.ts` (配信)、`runner-link.ts` (ランナーとの接続) |
 | `src/runner` | ランナー。`main.ts` (入口)、`app.ts` (組み立て)、`modules/<コンテキスト>/{domain,usecase,adapter}` |
 | `src/shared` | 画面・サーバー・ランナーが共有する型と Zod のスキーマ (API の入出力、イベント、プロセスの間のやりとり、データベースのスキーマ)。入出力を持たないドメインの関数 (例: 依存の循環の検査) も置く |
@@ -72,7 +72,8 @@ flowchart LR
 | --- | --- | --- |
 | ツール | Vite+ (`vp`)、pnpm、lefthook | テンプレートと同じ。開発・テスト・lint・ビルドを `vp` に揃える。1 つのプロジェクトで SPA とサーバーを開発・テスト・ビルドできた (PoC `vite-plus-node-stack`) |
 | 画面 | React 19、SWR、Tailwind CSS v4 | テンプレートと同じ。ルーティングのライブラリは使わず、URL の解析と今の画面の保持を `src/front/lib/routes.ts` と `src/front/shell/navigation.ts` で持つ |
-| 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
+| 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 会話・ファイル・設計・差分など、文字の位置で選んで引用するウィンドウと入力欄に使う。1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
+| 部品のウィンドウ | React 19 の部品、`@lezer/markdown` | 一覧・設定・操作のウィンドウに使う。Vim と同じキーの操作はアプリのキーの受け口で作り、ライブラリを足さない。Markdown は構文木から React の要素を作って描く (`features/buffer-ui.md`「部品のウィンドウの操作」) |
 | 図 | Mermaid (`mermaid`) | 会話、タイムラインの定期レポート、Markdown のファイルの `mermaid` のコードブロックを図にする。図を描くときだけ読み込むので、最初に読む画面のファイルは大きくならない (`features/files.md`「Mermaid の図」) |
 | サーバー | Node.js、Hono (`@hono/node-server`) | テンプレートの Hono を Node.js で動かす。Mac Studio に常駐させるため Cloudflare には依存しない |
 | AI の実行 | Claude Agent SDK (TypeScript) | 会話、skills、選択式の質問、再開、停止、分岐がすべて成立した (PoC `agent-sdk-conversation`、`agent-sdk-resume`、`agent-sdk-interrupt`、`agent-sdk-thread`) |
@@ -352,7 +353,9 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 
 ### 画面の共通の作り
 
-- すべてのウィンドウ (ツリー、主のウィンドウ、右のウィンドウ) は、読み取り専用の Vim のバッファとして作る。行は本物の文字列で、列・印・枠は装飾で付ける。作りは `features/buffer-ui.md` が正本である
+- 文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル、設計の表示、差分の表示、ターミナルの出力) は、読み取り専用の Vim のバッファとして作る。行は本物の文字列で、列・印・枠は装飾で付ける
+- ほかのウィンドウ (ツリー、一覧、設定、右のウィンドウの一覧など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
+- どちらの作りも、行の種類・キーの割り当て・ステータス行・位置の記憶を共有する。作り分けと両方の作りは `features/buffer-ui.md` が正本である
 - 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、プロジェクトの解除、復元) は、実行の前に y / n の確認を挟む
 - 明るさはライトだけとする
 

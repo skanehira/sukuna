@@ -43,7 +43,7 @@
 - 承認は開発者の操作だけで行う (BR-045)。AI に渡すアプリのツールに、承認の操作は入れない。例外は、衝突を解いた版への承認の引き継ぎである (BR-107)。AI の `report_design` を受けて、アプリが判定して記録する
 - ストックの持ち方・送り方・スレッドは `features/stock-thread.md` の仕組みを使う。設計の表示で作ったストックは、その issue の設計の会話 (`conversations.kind = design`) に属する
 - 設計の差分からの引用 (`design_diff`。パスと行) の形は、`features/stock-thread.md`「引用の持ち方」が正本である
-- 画面の部品 (バッファ、メニューの行、y / n の確認、入力欄) は `features/buffer-ui.md` に従う
+- 画面の作り (バッファのウィンドウ、メニューの行、y / n の確認、入力欄) は `features/buffer-ui.md` に従う
 
 ### 設計の作業場所
 

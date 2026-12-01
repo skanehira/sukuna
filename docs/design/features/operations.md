@@ -36,6 +36,7 @@
 - ランナーの再起動の扱いは DESIGN.md「横断規約 > ランナーの再起動」が正本である。Mac の再起動のあとも、この扱いで動く
 - キーの割り当ての仕組み (既定の割り当て、動作の名前、コマンド行、キーの書き方) は `features/buffer-ui.md` が持つ。本書は、割り当ての保存・API・重なりの扱い・ヘルプの画面を持つ
 - 設定の画面 (`:set`) の作りは本書が持つ。「通知」の節の中身は `features/inbox.md`、プロジェクトと自動フローの節の中身は `features/project-settings.md` が持つ
+- ヘルプの画面、設定の画面、復元で右のウィンドウに出すバックアップの一覧は、部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」「部品のウィンドウの操作」)
 - 画面の手本は UI_SKETCH.html の `pc-help` (ヘルプ) と `pc-settings` (設定) である
 
 ### 導入
@@ -301,21 +302,24 @@ node dist/server/install.js update
 - 行は、`features/buffer-ui.md`「ヘルプの中身」の決まりで、今の割り当てから作る。変えたキーは新しいキーで出す (BR-070)
 - 列は「キー / 動作 / 使える場所」の 3 つにし、キーは読みやすい書き方 (`Space t`、`Ctrl+w h`) で出す
 - カーソルのある行の動作の名前を、ステータス行に `名前: <動作の名前>  (:map <キー> <動作の名前> で割り当てる)` と出す
+- `/` と `?` で行の文字を検索して、キーや動作の行へ移れる (`features/buffer-ui.md`「部品のウィンドウの操作」の検索)
 - 開いているあいだに割り当てが変わったら、作り直す
 
 ### 設定の画面
 
-`:set` で主のウィンドウに設定の画面を開く。値の行は `Enter` でも `i` でも変えられ、メニューの行で操作する (UI_SKETCH.html の `pc-settings`)。値の行ごとの変え方は `features/project-settings.md` の書き方に従う。
+`:set` で主のウィンドウに設定の画面を開く (UI_SKETCH.html の `pc-settings`)。値は、その行の値の欄で書くか選択肢から選び (`features/buffer-ui.md`「値の欄」)、操作はメニューの行で行う。値の欄の種類・選択肢・保存先は、その行の持ち主の機能設計書が決める。
 
 | 節 | 行 | 持ち主 |
 | --- | --- | --- |
-| 全体 | 値の行 `自動フロー  動作中` か `自動フロー  停止中` | `features/project-settings.md` |
-| 全体 | 値の行 `バックアップ  毎日 03:00  (最終: <日時>、<件数> 日分)`。失敗していれば `(最終: 失敗 <日時> <理由>)`。書き換えられない | 本書 |
+| 全体 | 項目と値の行 (`pair`) `自動フロー  動作中` か `自動フロー  停止中`。書き換えられず、メニューの行で切り替える | `features/project-settings.md` |
+| 全体 | 項目と値の行 (`pair`) `バックアップ  毎日 03:00  (最終: <日時>、<件数> 日分)`。失敗していれば `(最終: 失敗 <日時> <理由>)`。書き換えられない | 本書 |
 | 全体 | メニューの行「自動フローを一時停止する」(停止中なら「自動フローを再開する」) | `features/project-settings.md` |
 | 全体 | メニューの行「バックアップから復元する」(説明は「確認のうえ復元する」) | 本書 |
-| 全体 | `キーの割り当て  既定から <件数> 件を変更 (:map で変える)` と、メニューの行「キーの割り当てを既定に戻す」。変更が無ければ `既定のまま` | 本書 |
+| 全体 | 項目と値の行 (`pair`) `キーの割り当て  既定から <件数> 件を変更 (:map で変える)` と、メニューの行「キーの割り当てを既定に戻す」。変更が無ければ `既定のまま` | 本書 |
 | 通知 | 通知の状態と、有効にする方法 | `features/inbox.md` |
-| プロジェクト | プロジェクトごとの設定、登録と解除 | `features/project-settings.md` |
+| プロジェクト | プロジェクトごとの設定の値の欄、登録と解除 | `features/project-settings.md` |
+
+- 「全体」の節の行は状態を示すだけで、値の欄にしない。自動フローはメニューの行で、キーの割り当ては `:map` で変える
 
 ### エージェントが多いときの応答
 
@@ -325,6 +329,7 @@ BR-072 は、次の作りで満たす。
 - 配信で届いたイベントは、画面が描画の 1 回 (`requestAnimationFrame`) ごとにまとめて反映する。10 個の会話から同時に届いても、キーの処理の間に割り込む反映は 1 回に収める
 - 画面のサーバーは、購読している対象の変化だけを配信する (DESIGN.md「配信」)。一覧の同じ行の配信は 1 秒に 1 回にまとめる (`features/inbox.md`)
 - バッファへの追記は transaction の dispatch で行い、エディターの状態を作り直さない (DESIGN.md「既知の制約」)。長い会話の読み込みは範囲を指定して取る (`features/conversation.md`)
+- 部品のウィンドウは、見えている範囲と前後 100 行だけを描く (`features/buffer-ui.md`「追記と行の書き換え」)
 - AI の実行とイベントの保存はランナーが行い、画面のサーバーの処理を塞がない
 - 画面のサーバーのデータベースの読み取りは、DESIGN.md「データスキーマ」のインデックスを使う問い合わせだけにする
 
@@ -428,15 +433,16 @@ BR-072 は、次の作りで満たす。
 | キーの割り当ての保存 → settings | ユースケース | `src/server/modules/settings/usecase/save-keymap.ts` | 足す |
 | 設定の API ハンドラ | API ハンドラ | `src/server/modules/settings/adapter/routes.ts` | 足す |
 | ログのファイルの大きさの管理 | インフラ | `src/shared/log/rotate.ts` | 足す |
-| ヘルプの画面 | UI | `src/front/pages/help.tsx` | 足す |
-| 設定の画面 | UI | `src/front/pages/settings.tsx` | 足す |
+| ヘルプの画面 (`features/buffer-ui.md` の行を部品のウィンドウで描く) | UI | `src/front/pages/help.tsx` | 足す |
+| 設定の画面 (「全体」の行とメニューの行を並べ、プロジェクトの節の値の欄の保存を `onFieldSave` でつなぐ) | UI | `src/front/pages/settings.tsx` | 足す |
+| 設定・ヘルプ・バックアップの一覧のウィンドウを、部品のウィンドウ `ItemWindow` で描く包み | UI | `src/front/components/settings/SettingsBuffer.tsx` | 足す |
 | `:map`・`:unmap`・`:tmap`・`:tunmap` の保存、重なりの確認の行 (重なりの判定は `features/buffer-ui.md` の `conflicts.ts`) | UI | `src/front/lib/keymap-commands.ts` | 足す |
 | 初回接続と再読み込みの案内 | UI | `src/front/shell/ServerConnectionGate.tsx` | 足す |
 | 更新の案内 (ビルドの識別子の比較、チャンクの取得の失敗) | UI | `src/front/lib/build-check.ts` | 足す |
 
 `src/server/install.ts` は、`vp build` の入力に足して `dist/server/install.js` に出す。
 
-- 設定の画面は `src/front/pages/settings.tsx` の 1 つとする。「通知」と「プロジェクト」の節は、持ち主の機能設計書が決めた部品として、この画面が並べる
+- 設定の画面は `src/front/pages/settings.tsx` の 1 つとする。「通知」と「プロジェクト」の節は、持ち主の機能設計書が決めた行として、この画面が 1 つの部品のウィンドウに並べる
 - `/api/settings` で始まる API のハンドラは `src/server/modules/settings/adapter/routes.ts` に置く。ほかの機能が `/api/settings` の下に足す API (例: `PUT /api/settings/flow-paused`) も、このファイルに足す
 
 ## エッジケースの決定

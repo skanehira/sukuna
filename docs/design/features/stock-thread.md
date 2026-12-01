@@ -38,7 +38,8 @@
 - 元の会話が閉じていれば、スレッドへの返信で元の会話も開き直す (`features/conversation-lifecycle.md`「開き直す (再開)」)
 - 右のウィンドウにスレッドを出しているあいだ、画面は `conversation:<スレッドの id>` を購読する。スレッドの記録と状態の変化はこの購読で受ける (`features/runtime.md`「配信 (`/ws`)」)
 - スレッドの中では質問と指示をストックしない。スレッドでは i で直接返信する。スレッドの中にスレッドを作らないためである
-- 画面は UI_SKETCH.html の `pc-conv--stock` (ストック) と `pc-conv--thread` (スレッド) を手本にする。部品 (バッファ、右のウィンドウ、メニューの行、入力欄、y / n の確認) は `features/buffer-ui.md` に従う
+- 画面は UI_SKETCH.html の `pc-conv--stock` (ストック) と `pc-conv--thread` (スレッド) を手本にする。ウィンドウ、右のウィンドウ、メニューの行、入力欄、y / n の確認の作りは `features/buffer-ui.md` に従う
+- ストックの一覧とスレッドの一覧は部品のウィンドウで、スレッドの表示はバッファのウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)。スレッドは会話の 1 種で、会話と同じ行を同じ作りで出すためである
 
 ### 引用の持ち方
 
@@ -166,6 +167,7 @@ type TerminalQuote = {
 
 - 1 件を 2〜4 行で出す。1 行目は「<印> <位置> <本文の 1 行目>」とする。位置は「引用の持ち方」の表の「ストックの一覧の位置」で書く
 - GitHub に投稿した指示 (`github_comment_url` がある件) は、1 行目の末尾に「GitHub に投稿済み」を付ける。投稿の操作 (Space s g) は `features/pr-review.md` が持つ
+- Space s g に複数の件を渡すときは、V の行単位の選択で選ぶ (`features/buffer-ui.md`「部品のウィンドウの操作」)。1 行目が選んだ範囲に入った件を、選んだ件とする
 - 続けて、引用の先頭 2 行を「    > <文>」で出す。古い引用には「    箇所が古くなっています (保存した引用の文を出しています)」の行を足す
 - 最後に「送る (送り先: <会話の題名>)」の見出しと、「全部送る (n 件)」「質問だけ送る (n 件)」「指示だけ送る (n 件)」のメニューの行を出す
 - ストックが無いときは「この会話のストックはありません。」と、作り方の説明の行を出す
@@ -439,24 +441,25 @@ DESIGN.md「API 一覧」のうち、本機能の 7 本を持つ。エラーの�
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| 引用・ストックの 1 件・API の入出力・ランナーの口のスキーマ | 共有 | `src/shared/stock.ts`、`src/shared/ipc.ts` |
-| ストックの状態の移り変わり、本文と引用の長さの検査 | ドメイン | `src/server/modules/stock/domain/stock-item.ts` |
-| 古い引用の判定 (引用といまの行から決める) | ドメイン | `src/server/modules/stock/domain/staleness.ts` |
-| 一覧・追加・直す・取り消す・戻す → stock_items | ユースケース | `src/server/modules/stock/usecase/{list,add,edit,cancel,restore}.ts` |
-| スレッドの一覧 → conversations、stock_items | ユースケース | `src/server/modules/stock/usecase/list-threads.ts` |
-| スレッドを終える → stock_items、conversations (`closed_at`)、drafts | ユースケース | `src/server/modules/stock/usecase/finish-thread.ts` |
-| stock_items の読み書き | インフラ (Repository) | `src/server/modules/stock/adapter/stock-repository.ts` |
-| API ハンドラ | API ハンドラ | `src/server/modules/stock/adapter/http.ts` |
-| 指示の文、スレッドの最初の指示、作業中の注記の組み立て | ドメイン | `src/runner/modules/stock/domain/message-format.ts` |
-| 確定事項の案を求める → conversation_events | ユースケース (ランナー) | `src/runner/modules/stock/usecase/propose-thread-finish.ts` |
-| 終了保存までの実行の予約 → settings (`runner-release:<会話の id>`) | ユースケース (ランナー) | `src/runner/modules/conversation/usecase/release-reservations.ts` |
-| ストックを送る → stock_items、conversations、queued_instructions、conversation_events、settings | ユースケース | `src/runner/modules/stock/usecase/send-stock.ts` |
-| 届く前の指示を届けたときの `sent_seq`、取り消したときの戻し → stock_items | ユースケース | `src/runner/modules/conversation/usecase/run-conversation.ts`、`src/server/modules/conversation/usecase/edit-queue.ts` から `src/server/modules/stock/usecase/return-queued.ts` を呼ぶ |
-| 選んだ範囲から引用を作る (会話・ファイル・設計の差分・PR の差分・ターミナルの行) | UI | `src/front/lib/stock/quote.ts` |
-| 印の計算 (優先の順、古い引用を除く) | UI | `src/front/lib/stock/marks.ts` |
-| ストックの一覧、スレッドの一覧とスレッドの表示 | UI | `src/front/components/stock/StockWindow.tsx`、`src/front/components/stock/ThreadWindow.tsx` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| 引用・ストックの 1 件・API の入出力・ランナーの口のスキーマ | 共有 | `src/shared/stock.ts`、`src/shared/ipc.ts` | 足す |
+| ストックの状態の移り変わり、本文と引用の長さの検査 | ドメイン | `src/server/modules/stock/domain/stock-item.ts` | 足す |
+| 古い引用の判定 (引用といまの行から決める) | ドメイン | `src/server/modules/stock/domain/staleness.ts` | 足す |
+| 一覧・追加・直す・取り消す・戻す → stock_items | ユースケース | `src/server/modules/stock/usecase/list.ts`、`src/server/modules/stock/usecase/add.ts`、`src/server/modules/stock/usecase/edit.ts`、`src/server/modules/stock/usecase/cancel.ts`、`src/server/modules/stock/usecase/restore.ts` | 足す |
+| スレッドの一覧 → conversations、stock_items | ユースケース | `src/server/modules/stock/usecase/list-threads.ts` | 足す |
+| スレッドを終える → stock_items、conversations (`closed_at`)、drafts | ユースケース | `src/server/modules/stock/usecase/finish-thread.ts` | 足す |
+| stock_items の読み書き | インフラ (Repository) | `src/server/modules/stock/adapter/stock-repository.ts` | 足す |
+| API ハンドラ | API ハンドラ | `src/server/modules/stock/adapter/http.ts` | 足す |
+| 指示の文、スレッドの最初の指示、作業中の注記の組み立て | ドメイン | `src/runner/modules/stock/domain/message-format.ts` | 足す |
+| 確定事項の案を求める → conversation_events | ユースケース (ランナー) | `src/runner/modules/stock/usecase/propose-thread-finish.ts` | 足す |
+| 終了保存までの実行の予約 → settings (`runner-release:<会話の id>`) | ユースケース (ランナー) | `src/runner/modules/conversation/usecase/release-reservations.ts` | 足す |
+| ストックを送る → stock_items、conversations、queued_instructions、conversation_events、settings | ユースケース | `src/runner/modules/stock/usecase/send-stock.ts` | 足す |
+| 届く前の指示を届けたときの `sent_seq`、取り消したときの戻し → stock_items。取り消しの戻しは edit-queue.ts から return-queued.ts を呼ぶ | ユースケース | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/server/modules/conversation/usecase/edit-queue.ts`、`src/server/modules/stock/usecase/return-queued.ts` | 足す |
+| 選んだ範囲から引用を作る (会話・ファイル・設計の差分・PR の差分・ターミナルの行) | UI | `src/front/lib/stock/quote.ts` | 足す |
+| 印の計算 (優先の順、古い引用を除く) | UI | `src/front/lib/stock/marks.ts` | 足す |
+| ストックの一覧とスレッドの一覧。`src/front/items/` の部品のウィンドウ (`ItemWindow`) で描く | UI | `src/front/components/stock/StockWindow.tsx`、`src/front/components/stock/ThreadList.tsx` | 足す |
+| スレッドの表示。バッファのウィンドウで描く | UI | `src/front/components/stock/ThreadWindow.tsx` | 足す |
 
 書く列の分担 (`features/runtime.md`「書くプロセスの分担」の表に無い分を本書が決める):
 

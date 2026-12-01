@@ -34,7 +34,9 @@
 - ファイルの読み取りと検索は画面のサーバーが行う (DESIGN.md「全体構成」)。対象のディレクトリは `conversations.cwd` である
 - ファイルツリーは会話ごとに持つ (BR-024)。スレッドは元の会話と同じディレクトリを使うので、スレッドから開いても元の会話のツリーになる
 - ファイルの表示で選んだ箇所の質問と指示は、そのファイルを開いた会話のストックに入る。引用の形と印は `features/stock-thread.md` が持つ
-- 画面は UI_SKETCH.html の `pc-file` (ツリーとファイル) と `pc-grep` (中身の検索の結果) を手本にする。部品 (バッファ、右のウィンドウ、コマンド行) は `features/buffer-ui.md` に従う
+- 画面は UI_SKETCH.html の `pc-file` (ツリーとファイル) と `pc-grep` (中身の検索の結果) を手本にする
+- ファイルの表示はバッファのウィンドウで作る。ファイルツリー、中身と名前の検索の結果、AI が変えた箇所の一覧は、部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)
+- ウィンドウ、右のウィンドウ、コマンド行の作りは `features/buffer-ui.md` に従う
 - ファイルの表示を開いているあいだ、画面はその会話と、そのスレッドの `conversation:<id>` を購読する。スレッドはスレッドの一覧 (`GET /api/conversations/:id/threads`) から求める (`features/runtime.md`「配信 (`/ws`)」)
 - 画面の URL は `/conversations/:id/file?path=<パス>&line=<行>`、`/conversations/:id/grep?q=<語>`、`/conversations/:id/files?q=<語>`、`/conversations/:id/changes` とする。URL の作りは `features/buffer-ui.md` に従う
 
@@ -63,11 +65,17 @@
 | 操作 | 画面に起きること |
 | --- | --- |
 | Space e | 右のウィンドウ「ファイル」を開く。会話を開いていないときは「会話を開いてから使えます」 |
-| フォルダの行で Enter / zo / zc | Enter は開閉を切り替え、zo は開き、zc は閉じる。l と h は Vim のまま、カーソルを左右に動かす |
+| フォルダの行で Enter / zo・l / zc・h | Enter は開閉を切り替える。zo と l は開き、zc と h は閉じる |
 | ファイルの行で Enter | 主のウィンドウにそのファイルを開く。フォーカスは主のウィンドウに移る |
+| ファイルの行で zo・l / zc・h | 何もしない |
 | :e (ツリーで) | 一覧を読み直す |
 
-- zo と zc の割り当ては、`features/buffer-ui.md` の `files.folder-open` と `files.folder-close` で変えられる
+- 開いたフォルダの行の zo・l と、閉じたフォルダの行の zc・h は、何もしない
+- zo・l と zc・h の割り当ては、`features/buffer-ui.md` の `files.folder-open` と `files.folder-close` で変えられる
+
+決定: ファイルツリーでは、l を zo と、h を zc と同じ動作に割り当てる
+理由: 部品のウィンドウでは h と l は何もしないので、空いたキーになる。ツリーの画面では、l で開き h で閉じる操作がよく使われる。既にある動作にキーを足すだけなので、ツリーの動きは増えない
+採らなかった案: h と l を何もしないキーのまま残す (ツリーで手が覚えたキーが効かない)。ファイルの行の h で親のフォルダへ移って閉じる (zc に無い移動が h だけに加わり、同じ動作の 2 つのキーで動きが分かれる)
 
 ### ファイルの表示
 
@@ -174,6 +182,7 @@ Markdown (拡張子 `.md` と `.markdown`) は、次の 2 つの表示を持つ�
 | :files <語> | 主のウィンドウ「ファイルの名前を検索」に、見出し「files "<語>"   n 件」と、一致したパスを並べる |
 | 結果の行で Enter | そのファイルを開き、一致した行へ移る。中身の検索では一致した桁にカーソルを置く |
 
+- 2 つの検索の結果のウィンドウは、部品のウィンドウで作る。結果の行の中を `/` で探すと、部品のウィンドウの検索になる (`features/buffer-ui.md`「部品のウィンドウの操作」)
 - `:rg` の語は、`:rg ` の後ろの文字列を空白を含めてそのまま 1 つのパターンとして rg に渡す。オプションは受け付けない。大文字と小文字を区別しないときは、パターンの先頭に `(?i)` を書く (rg の正規表現の書き方)
 - rg は、対象のディレクトリで、引数の配列として実行する (シェルを通さない)。一覧と中身の検索では、子プロセスの環境から `RIPGREP_CONFIG_PATH` だけを除き、ユーザーの設定ファイルを読ませない。中身の検索へ渡すのは `--json --hidden -g '!.git' --max-columns 500 -e <パターン>` だけとする
 - `:files` の語は、空白で分けた語のすべてを含むパスを返す。大文字と小文字は区別しない。一覧はファイルツリーと同じものを使う
@@ -189,7 +198,7 @@ Markdown (拡張子 `.md` と `.markdown`) は、次の 2 つの表示を持つ�
 - この会話の記録の `diff` イベント (`features/runtime.md`「会話の記録の種類」) から作る。スレッドで AI が変えた箇所は、そのスレッドの記録に残り、ここには含めない
 - 記録の相対パスと、作業ディレクトリ内を指す絶対パスは、同じ正規化済み相対パスへそろえる。変更印、集計の単位、返すパスにはこの表記を使う
 - 記録のパスも実体が作業ディレクトリ内にあることを検査し、外や `.git` を指すものは除く。削除済みのファイルは、残っている最も近い親の実体を検査し、差分は保持する
-- 主のウィンドウ「AI が変えた箇所」に、ファイルごとに見出し「<パス>  追加 n 行、削除 m 行」を出し、その下に編集ごとの差分を並べる
+- 主のウィンドウ「AI が変えた箇所」は部品のウィンドウで作る。ファイルごとに見出し「<パス>  追加 n 行、削除 m 行」を出し、その下に編集ごとの差分を並べる
 - 差分は、会話の中と同じ見せ方 (行番号付きで追加と削除を色分け) にする (BR-075)。ここでは畳まない
 - 編集ごとに「<時刻> <編集 / 作成 / 書き換え>」の行を置く。この行で Enter を押すと、会話のその記録の行へ移る。移動先の URL は `/conversations/:id?seq=<記録の番号>` とする
 - 差分の行で Enter を押すと、ファイルを開いてその行へ移る。追加と前後の行は新しい行番号、削除の行はその位置の新しい行番号を使う
@@ -272,22 +281,23 @@ DESIGN.md「API 一覧」のうち、本機能の 4 本を持つ。エラーの�
 
 ## 実装の配置
 
-| 処理 | 層 | 実装先ファイル |
-| --- | --- | --- |
-| API の入出力のスキーマ | 共有 | `src/shared/files.ts` |
-| パスの検査 (正規化、`.git`、実体のパスの包含) | ドメイン | `src/server/modules/workspace/domain/path-guard.ts` |
-| ファイルの種類の判定 (大きさ、NUL、UTF-8) | ドメイン | `src/server/modules/workspace/domain/file-kind.ts` |
-| AI が変えた箇所の集計 | ドメイン | `src/server/modules/workspace/domain/changes.ts` |
-| ツリー・中身・中身の検索・名前の検索・変えた箇所 → conversations、conversation_events | ユースケース | `src/server/modules/workspace/usecase/{list-files,read-file,search-content,search-names,list-changes}.ts` |
-| ファイルを読む口 (FileSystemPort) と rg を実行する口 (SearchPort) の実物 | インフラ | `src/server/modules/workspace/adapter/{fs.ts,rg.ts}` |
-| API ハンドラ | API ハンドラ | `src/server/modules/workspace/adapter/http.ts` |
-| カーソルの下の語からパスと行を取り出す | UI | `src/front/lib/files/path-at-cursor.ts` |
-| Markdown の装飾 (記号を隠す、見出しと強調と取り消し線) | UI | `src/front/lib/files/markdown-decorations.ts` |
-| Markdown の読み方 (GFM と、日本語の中の強調の規則) | UI | `src/front/lib/files/markdown-syntax.ts` |
-| Markdown のリストと引用と横線の装飾 (印への置き換え、字下げ、引用の線) | UI | `src/front/lib/files/markdown-blocks.ts` |
-| Markdown の表の装飾 (列を揃える、縦棒を隠す、セルの幅を測ってウィンドウに収める) | UI | `src/front/lib/files/markdown-table.ts` |
-| Mermaid のコードブロックの検出と図の描画 | UI | `src/front/lib/files/markdown-mermaid.ts` |
-| ツリー、ファイルの表示、検索の結果、変えた箇所 | UI | `src/front/components/files/{FileTree,FileView,SearchResults,ChangesView}.tsx` |
+| 処理 | 層 | 実装先ファイル | 作る / 足す |
+| --- | --- | --- | --- |
+| API の入出力のスキーマ | 共有 | `src/shared/files.ts` | 足す |
+| パスの検査 (正規化、`.git`、実体のパスの包含) | ドメイン | `src/server/modules/workspace/domain/path-guard.ts` | 足す |
+| ファイルの種類の判定 (大きさ、NUL、UTF-8) | ドメイン | `src/server/modules/workspace/domain/file-kind.ts` | 足す |
+| AI が変えた箇所の集計 | ドメイン | `src/server/modules/workspace/domain/changes.ts` | 足す |
+| ツリー・中身・中身の検索・名前の検索・変えた箇所 → conversations、conversation_events | ユースケース | `src/server/modules/workspace/usecase/list-files.ts`、`src/server/modules/workspace/usecase/read-file.ts`、`src/server/modules/workspace/usecase/search-content.ts`、`src/server/modules/workspace/usecase/search-names.ts`、`src/server/modules/workspace/usecase/list-changes.ts` | 足す |
+| ファイルを読む口 (FileSystemPort) と rg を実行する口 (SearchPort) の実物 | インフラ | `src/server/modules/workspace/adapter/fs.ts`、`src/server/modules/workspace/adapter/rg.ts` | 足す |
+| API ハンドラ | API ハンドラ | `src/server/modules/workspace/adapter/http.ts` | 足す |
+| カーソルの下の語からパスと行を取り出す | UI | `src/front/lib/files/path-at-cursor.ts` | 足す |
+| Markdown の装飾 (記号を隠す、見出しと強調と取り消し線) | UI | `src/front/lib/files/markdown-decorations.ts` | 足す |
+| Markdown の読み方 (GFM と、日本語の中の強調の規則) | UI | `src/front/lib/files/markdown-syntax.ts` | 足す |
+| Markdown のリストと引用と横線の装飾 (印への置き換え、字下げ、引用の線) | UI | `src/front/lib/files/markdown-blocks.ts` | 足す |
+| Markdown の表の装飾 (列を揃える、縦棒を隠す、セルの幅を測ってウィンドウに収める) | UI | `src/front/lib/files/markdown-table.ts` | 足す |
+| Mermaid のコードブロックの検出と図の描画 | UI | `src/front/lib/files/markdown-mermaid.ts` | 足す |
+| ファイルの表示 (バッファのウィンドウ) | UI | `src/front/components/files/FileView.tsx`、`src/front/components/files/FileBuffer.tsx` | 足す |
+| ファイルツリー、中身と名前の検索の結果、AI が変えた箇所の一覧 (部品のウィンドウ。行を `ItemWindow` で描く) | UI | `src/front/components/files/FileTree.tsx`、`src/front/components/files/SearchResults.tsx`、`src/front/components/files/ChangesView.tsx` | 足す |
 
 - rg とファイルの読み取りは Port で受け、テストでは一時ディレクトリに作った本物のファイルと本物の rg を使う。偽物にするのは、時計 (検索の時間切れ) と、件数の境界を確かめるときの SearchPort のファイルの一覧だけとする
 - ツリーの 20,000 件と名前の検索の 200 件の打ち切りは usecase が判定する。上限ちょうどと 1 件超えのパスの配列を渡して確かめる。ツリーでは、打ち切った後ろのパスを名前の検索で探せることも確かめる。本物のファイルを上限の数だけ作ると、全体のテストの中でディスクを取り合い、既定のタイムアウトを超えるためである
@@ -328,6 +338,6 @@ DESIGN.md「API 一覧」のうち、本機能の 4 本を持つ。エラーの�
 - パスの検査は、ドメインの単体テストで、`..` で外に出るパス、絶対パス、`.git`、外を指すシンボリックリンク、中を指すシンボリックリンクを確かめる。結合でも、外を指すリンクを開くと 400 になることを 1 本確かめる
 - 1MB の境界は、1,048,576 バイトと 1,048,577 バイトのファイルで確かめる
 - 中身の検索は、.gitignore に書いたファイルが結果に出ないこと、`--pre` などのオプションを書いた語がパターンとして扱われることを確かめる
-- E2E は、Space e でツリーを開き、j / k と Enter でファイルを開く流れと、Space / で検索して結果の行から開く流れを 1 本の中で行う。確かめるのは、ファイルの中身が出ることと、一致した行にカーソルがあることまでとする
+- E2E は、Space e でツリーを開き、j / k と l でフォルダを開いて Enter でファイルを開く流れと、Space / で検索して結果の行から開く流れを 1 本の中で行う。確かめるのは、ファイルの中身が出ることと、一致した行にカーソルがあることまでとする
 
 E2E 対象動線: （US-024）ファイルを探して開き、読むまでを、Vim と同じ操作感のキーボード操作だけで行える
