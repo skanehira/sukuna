@@ -1484,6 +1484,7 @@ describe("会話の画面", () => {
       [],
       vi.fn(),
     );
+    await openToolGroups();
     await openLine("  ▸ 結果を表示 (画像 1 件)");
     expect(
       ["画像 1 / 2", "画像 2 / 2", "画像 1 / 1"].map(
