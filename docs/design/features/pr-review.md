@@ -47,7 +47,7 @@ issue の中の「差分」の表示である (UI_SKETCH.html の `pc-issue-diff
 1. 取得の状況の行 (取得に失敗したときだけ)。例: 「GitHub から PR を取得できませんでした: <gh の 1 行>。15:20 に取得した内容を表示しています」
 2. 見出し「PR #128 予約カレンダーに祝日を表示する」と、項目と値の行: 状況 (merge 前の確認 / 実装中 / merge 済み / 閉じた)、ブランチ (`sukuna/issue-8 → main`)、merge できるか (できる / ぶつかっている / 確かめ中)、URL
 3. 見出し「CI  成功 n / 失敗 n / 実行中 n」と、検査ごとの行: 名前、状態 (成功 / 失敗 / 実行中 / 待ち / 取り消し / 飛ばした / そのほか)、かかった時間。検査が 0 件なら「CI の検査はありません」。状態の決め方は「CI の状況の対応」にある
-4. 見出し「動作確認」と、PR の本文の「動作確認」の節の中身。画像の行の下に画像を出す。画像を読み込めないときは、行の URL だけを残す。節が無ければ「動作確認の証跡はありません」
+4. 見出し「動作確認」と、PR の本文の「動作確認」の節の中身。画像の行の下に画像を出す。画像を読み込めないときは、行の URL だけを残す。節が無ければ「動作確認の証跡はありません」。画像の行で Enter を押すと、証跡の画像を節に出た順に並べ、その画像から画像のモーダルに出す (`features/buffer-ui.md`「画像のモーダル」)。モーダルの名前は「画像 <k> / <n>」で、<n> は証跡の画像の数である。画像でない URL の行は、Enter で新しいタブに開く
 5. 差分。ファイルごとに見出し「<パス>  +追加 −削除」を置き、行番号付きで削除と追加を色分けする。長い差分の畳み方は会話の差分と同じにする (`features/conversation.md`)
 6. 見出し「以前の PR」と、この issue で前に作った PR の URL (merge の後に直させたときだけ)
 7. メニューの行「操作」
@@ -258,7 +258,7 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | API ハンドラ (`/api/issues/:id/pr` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/pr-routes.ts` | 足す |
 | 指示を届けるときの移り変わり (`deliverImplInstruction`)、merge の後に直させる、merge の許可 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/impl-instruction.ts`、`src/runner/modules/flow/usecase/allow-merge.ts` | 足す |
 | 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` | 足す |
-| 「差分」の表示 (行の組み立て、画像の表示、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` | 足す |
+| 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` | 足す |
 
 - `pr_snapshots` の `payload` は、GET の応答の中身の JSON である。issue ごとに 1 行を上書きする
 - テーブルの定義は DESIGN.md「データスキーマ」参照
@@ -282,6 +282,7 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | 受け入れ基準 (docs/design/USECASES.md) | レベル |
 | --- | --- |
 | （US-033）issue の PR を開くと、差分と、動作確認の証跡が表示される | 単体 |
+| （US-033）動作確認の証跡の画像の行で Enter を押すと、その画像が画面に重ねたモーダルに大きく出て、Ctrl+n / Ctrl+p で証跡のほかの画像に替わる | 単体 |
 | （US-055）issue の PR を開くと、CI の検査ごとの状況が表示される | 単体 |
 | （US-033）PR の差分の箇所を選んで指示を送ると、その issue の実装の会話の AI に届き、AI が PR を更新する | 結合 |
 | （US-054）merge の前の確認を求められた PR で merge を許可すると、AI が merge する | 結合 |
@@ -290,7 +291,7 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | （US-033）GitHub から PR を取得できないと、取得できないことと、最後に取得した内容が表示される | 結合 |
 | （US-024）PR を開き、指摘を送り、merge を許可するまでを、Vim と同じ操作感のキーボード操作だけで行える | E2E |
 
-- 単体: 「差分」の表示の行の組み立てを、PR の API の応答の見本から確かめる (差分、証跡の節と画像の行、CI の並びと見出しの件数)。CI の状況の対応は、表の行ごとに `pr-view.ts` の単体テストで確かめる。証跡の節の切り出しは、見出しのレベル違いと、節が無い本文で確かめる。文言は完全一致で比べる
+- 単体: 「差分」の表示の行の組み立てを、PR の API の応答の見本から確かめる (差分、証跡の節と画像の行、CI の並びと見出しの件数)。CI の状況の対応は、表の行ごとに `pr-view.ts` の単体テストで確かめる。証跡の節の切り出しは、見出しのレベル違いと、節が無い本文で確かめる。証跡の画像 2 件の 2 件目の行で Enter を押すと、画像のモーダルが 2 件の URL の並びと 2 件目の位置で開き、新しいタブを開く処理が呼ばれないことも確かめる。文言は完全一致で比べる
 - 結合: 画面のサーバーを本物の SQLite で動かし、GitHub の Port を偽物 (決めた PR・CI・差分を返し、投稿の要求を記録する) に差し替える。ランナーの `flow` は、Agent SDK の偽物で動かす。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)
 - 指示を送る行は、merge 前の確認で止まった issue に指示を送ると実装中になり、偽物の AI が `report_ready_for_merge` を呼ぶと、また merge 前の確認で止まることまで確かめる
 - GitHub を使わないプロジェクトの許可は、本物の git で作った実装のブランチの先頭と `headSha` を比べ、PR の検査を省いて許可が通ることを結合で確かめる

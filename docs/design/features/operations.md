@@ -429,7 +429,7 @@ BR-072 は、次の作りで満たす。
 | `db.lock` の取り方、ロックの中でのマイグレーションの呼び出し (当て方は `features/runtime.md` の `migrate.ts`)、途中で止まった復元の後始末 → 全テーブル, settings | インフラ | `src/shared/db/startup.ts` | 足す |
 | バックアップのタイマーと世代の管理 → settings | ユースケース | `src/runner/modules/settings/usecase/backup.ts` | 足す |
 | 復元の依頼 (`restore.json` を書き、復元の処理を起動する) | ユースケース | `src/server/modules/settings/usecase/request-restore.ts` | 足す |
-| `keymap` の形の Zod のスキーマ | 共有 | `src/shared/settings/keymap-schema.ts` | 足す |
+| `keymap` の形の Zod のスキーマ (`context` は `features/buffer-ui.md`「キーの割り当て > 仕組み」に従う) | 共有 | `src/shared/settings/keymap-schema.ts` | 足す |
 | キーの割り当ての保存 → settings | ユースケース | `src/server/modules/settings/usecase/save-keymap.ts` | 足す |
 | 設定の API ハンドラ | API ハンドラ | `src/server/modules/settings/adapter/routes.ts` | 足す |
 | ログのファイルの大きさの管理 | インフラ | `src/shared/log/rotate.ts` | 足す |
