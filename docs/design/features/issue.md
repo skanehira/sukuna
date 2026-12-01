@@ -393,7 +393,7 @@ issue を読み書きするツール:
 
 ### issue の扱いの追加の指示
 
-ランナーは、どの会話の実行を開くときも、次の文を追加の指示として渡す (`features/conversation.md`「AI の実行の設定」)。既存のスキルが GitHub の issue を読み書きする手順を、アプリのツールに読み替えさせるためである。
+ランナーは、どの会話の実行を開くときも、次の文を追加の指示として渡す (`features/conversation.md`「AI の実行の設定」)。既存のスキルが GitHub の issue を読み書きする手順を、アプリのツールに読み替えさせるためである。スキルを使わずに issue を作る会話にも、issue の分け方の基準を守らせる。
 
 ```text
 このプロジェクトの issue は、アプリ sukuna が管理しています。
@@ -402,6 +402,7 @@ issue を読み書きするツール:
 - issue の状態はアプリが決めます。ツールで状態を変えることはできません。
 - スキル (dev-spec など) の手順が GitHub に issue を作るときは、issue_create で作ってください。親は parent、依存は depends_on で渡し、設計を終えた issue には designed: true を付けてください。設計書のコミットは、issue を作る前に既定ブランチへ入れてください。
 - 作った issue は確定済みで、すぐに精査が始まります。
+- 作業を issue にするときは、既定で 1 件にしてください。2 件以上に分ける前に、~/.claude/skills/dev-spec/references/issue-template.md の「issue の分け方」を Read し、分けてよい理由に当たるかを確かめてください。分けたときは、親の本文に「## 実装の分け方」の節を書いてください。
 ```
 
 ## 実装の配置
