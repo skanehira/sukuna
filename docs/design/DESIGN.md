@@ -153,7 +153,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | テーブル | 主な列 | 役割 |
 | --- | --- | --- |
 | `projects` | `id`、`name`、`path`、`uses_github`、`default_branch`、`permission_mode`、`model`、`design_merge_mode`、`auto_stages`、`impl_concurrency`、`confirm_before_merge_default`、`flow_paused`、`removed_at` | 登録したプロジェクトと、自動フローの設定。`auto_stages` は自動で処理する段階 (`triage` / `design` / `impl`) の配列。`confirm_before_merge_default` は新しい issue の merge 前の確認の初めの値 |
-| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`last_activity_at`、`background_tasks`、`status_line`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread` |
+| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread` |
 | `conversation_events` | `conversation_id`、`seq`、`type`、`payload`、`sdk_uuid`、`created_at` | 会話のイベントの記録。画面はこの記録を表示する |
 | `drafts` | `conversation_id`、`text`、`images`、`updated_at`、`updated_by`、`timeline_anchors` | 書きかけの入力。会話ごとに 1 つ |
 | `queued_instructions` | `id`、`conversation_id`、`text`、`images`、`position`、`stock_item_id`、`client_id`、`created_at`、`timeline_comments`、`timeline_anchors`、`delivery_context` | 届く前の指示。`client_id` は二重の送信を見分ける値。ストックから送った指示は、元のストックを指す。相談の配列の扱いは `features/work-monitor.md`「相談コメントの保存と抽出」に従う |
@@ -176,7 +176,8 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 - 会話の画像 (貼り付けた画像とツールの結果の画像) はデータのディレクトリ (`features/operations.md`「データの置き場所」) の下のファイルで持つ。`drafts.images`、`queued_instructions.images`、`tool_result` の記録の `images` は画像の識別子で指す
 - どの列をどちらのプロセスが書くかは `features/runtime.md`「書くプロセスの分担」が正本である。同じ列を 2 つのプロセスが書くのは、分担の表に挙げた列だけとし、その更新は元の値を条件にして、前の変化を上書きしないようにする
 - `conversations.run_state` は `idle` / `working` / `waiting_answer` / `waiting_permission` / `stopped` / `failed` / `usage_limited` とする。一覧のセクション (判断待ち・指示待ち・作業中) は、この値と `questions`、issue の状態から求める (決まりは `features/inbox.md`)
-- `conversations.background_tasks` は、動いているか、終わってその後の番の終わりをまだ迎えていないバックグラウンドのタスクの数 (0 以上の整数、既定は 0) とする。数え方は `features/runtime.md`「バックグラウンドのタスクの数」が正本である
+- `conversations.background_tasks` は、生きているか、終わってその後の番の終わりをまだ迎えていないバックグラウンドのタスクの数 (0 以上の整数、既定は 0) とする。反応しないタスクは数えない。数え方は `features/runtime.md`「バックグラウンドのタスクの数」が正本である
+- `conversations.background_wait` は、待っているバックグラウンドのタスクの内訳 (JSON の文字列。持っているタスクが無ければ null) とする。形は `features/runtime.md`「待っている内訳」が正本である
 - 決まったことの一覧は、データベースではなく、データのディレクトリ (`features/operations.md`「データの置き場所」) の会話ごとのファイルで持つ (BR-015。形と置き場所は `features/recap.md`)
 - タイムラインは、タイムラインのプラグインが `~/.claude/timeline/sessions/<session_id>.json` に保存するファイルを読む。アプリのデータベースには写さない
 - インデックス: `conversation_events (conversation_id, seq)` を主キーにする。`conversation_events (conversation_id, type, seq)`、`conversations (project_id, closed_at)`、`conversations (issue_id)`、`conversations (parent_conversation_id)`、`issues (project_id, state)`、`stock_items (conversation_id, state)` に付ける。どれも一覧と会話を開くときの絞り込みに使う
@@ -189,7 +190,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 
 | 操作 | 1 つのトランザクションに入れる書き込み |
 | --- | --- |
-| 会話のイベントの保存 | `conversation_events` への追加、`conversations` の `last_seq`・`run_state`・`last_activity_at` の更新 |
+| 会話のイベントの保存 | `conversation_events` への追加、`conversations` の `last_seq`・`run_state`・`last_activity_at` の更新 (タスクの集合の記録では `last_activity_at` を変えない。`features/runtime.md`「タスクの集合の記録」) |
 | 回答をまとめて送る | `pending_answers` の削除、`questions` の `answered` の更新、送った回答の `conversation_events` への追加 |
 | ストックの質問を送る (質問 1 件ごと) | スレッドの `conversations` の追加、最初の指示の `conversation_events` への追加、その `stock_items` の `state` の更新。1 件の失敗でほかの件を止めない |
 | 届く前の指示を届ける | `queued_instructions` の削除、開発者の発言の `conversation_events` への追加、ストックから来た指示の `stock_items.sent_seq` の更新 |
@@ -346,7 +347,7 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 - ランナーは、起動時に、前回の起動で残った Claude Code の子プロセスを止めてから始める。止めないと、同じ会話の記録に 2 か所から書き込まれる
 - 開発者が始めた会話は、再起動のあと「作業が止まった」と表示し、指示が送られるまで動かさない
 - 自動フローの会話は、再起動のあとに自動で続きから始める
-- AI がバックグラウンドのタスク (サブエージェント、Monitor、バックグラウンドのコマンド) の終わりを待って番を終えた会話も、作業中だった会話と同じに止まった扱いにする。タスクは子プロセスと一緒に止まり、結果が届かないためである。続きの指示と再開の文で、タスクが止まったことを AI に伝える
+- AI がバックグラウンドのタスク (サブエージェント、Monitor、バックグラウンドのコマンド) の終わりを待って番を終えた会話も、作業中だった会話と同じに止まった扱いにする。タスクは子プロセスと一緒に止まり、結果が届かないためである。続きの指示と再開の文で、タスクが止まったことを AI に伝える。どの会話を止まった扱いにするかは、バックグラウンドのタスクの数 (`conversations.background_tasks`) で決め、反応しないタスクだけが残る会話は含めない (`features/runtime.md`「ランナーの再起動」)
 - 利用枠切れで止まっていた会話は、保存してある戻る時刻から、待つタイマーを張り直す
 
 ### ログ

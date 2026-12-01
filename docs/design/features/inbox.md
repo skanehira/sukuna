@@ -74,7 +74,7 @@ issue の「担当の会話」は、issue のいまの段階を進める会話�
 
 番の終わりの待ち: 番が終わって `idle` に移った会話は、その番が質問の一覧に反映されるか、反映に失敗するまで作業中に置く (BR-073)。
 
-- 反映されたとは、`conversations.recap_seq` が `last_seq` 以上になったことを指す (`features/recap.md`)
+- 反映されたとは、`conversations.recap_seq` が最後の `turn_end` の `seq` 以上になったことを指す (`features/recap.md`)。`last_seq` とは比べない。番が終わったあとも、裏で動くサブエージェントの記録とタスクの集合の記録 (`features/runtime.md`「タスクの集合の記録」) が `last_seq` を進めるので、比べると次の番が終わるまで作業中から動かなくなるためである
 - 失敗したとは、`recap_failed_at` が最後の `turn_end` のイベントの `created_at` 以降の時刻で立ったことを指す。失敗したときは、その時点の質問の一覧で判定する
 - 通知の判定も、この待ちが済んでから行う。待たないと、指示待ちの通知のあとに質問が見つかり、判断待ちの通知がもう 1 回出る
 - 待ちに時間の上限は置かない。更新の 1 回は `features/recap.md` が時間で打ち切るので、待ちは反映か失敗のどちらかで終わる
@@ -99,6 +99,7 @@ issue の行のセクション:
 | 精査待ち / 設計待ち / 実装中 | `stopped` (`user`) | 指示待ち | `stopped_by_user` |
 | 精査待ち / 設計待ち / 実装中 | `working` | 作業中 | `working` |
 | 精査待ち / 設計待ち / 実装中 | `idle` で、最後の番が開発者の発言で始まった | 指示待ち | `turn_ended` |
+| 精査待ち / 設計待ち / 実装中 | `idle` で、待っている内訳 (`features/runtime.md`「待っている内訳」) が null でない | 作業中 | `background_waiting` |
 | 精査待ち / 設計待ち / 実装中 | 上記以外 (担当の会話がまだ無い、上に当たらない `idle`、`stopped` (`restarted`)) | 作業中 | `flow_waiting` |
 | 下書き / 実装待ち / 完了 / 取り下げ | — | 載せない (上の「スレッドの扱い」に当たるときを除く) | — |
 
@@ -145,11 +146,13 @@ issue の行のセクション:
 | `stopped_by_user` | 止めました | (通知しない) |
 | `restarted` | 再起動で止まりました | 再起動で作業が止まりました。再開するか指示を送ると続けます |
 | `working` | <工程> <工程の経過> · <最後にしたこと> | (通知しない) |
+| `background_waiting` | 裏の作業を待っています: <生きているタスクの内訳>。生きているタスクが無ければ、裏の作業が反応しません: <反応なしのタスクの内訳> | (通知しない) |
 | `flow_waiting` (一時停止している) | 自動フローを一時停止しています | (通知しない) |
 | `flow_waiting` (段階が外れている) | 自動で処理しない段階です | (通知しない) |
 | `flow_waiting` (そのほか) | 開始を待っています | (通知しない) |
 | `summarizing` | 応答をまとめています | (通知しない) |
 
+- `background_waiting` の内訳は、`features/work-monitor.md`「裏の作業を待つ会話の表示」の内訳と同じ書き方にする (例: 「裏の作業を待っています: サブエージェント 2 体」)
 - 停止中の `<detail>` は、停止中へ移した最後の `state_changed` の `detail` である。中身は `features/issue-flow.md`「停止中の理由」に従う。`detail` が無いときは、`: <detail>` を付けずに書く
 - 停止中 (`usage_limit`) の時刻は、担当の会話の `resets_at` から書く
 - 利用枠の戻る時刻が無いときは、`(<HH:MM> に再開)` の代わりに `(15 分ごとに再開を試みる)` と書く (DESIGN.md「既知の制約」)
@@ -170,7 +173,7 @@ issue の行のセクション:
 ### 未読の印
 
 - 行は、次のどれかのとき未読とする。判断待ちか指示待ちの行に限り、作業中の行は未読にしない
-  - 会話 (issue の行では担当の会話) に、`conversations.last_read_seq` より後の、開発者の発言 (`user_message`) とサブエージェントの記録以外のイベントがある。決め方は `features/recap.md` の「未読の回答」と同じである
+  - 会話 (issue の行では担当の会話) に、`conversations.last_read_seq` より後の、未読の回答に数えるイベントがある。数えるイベントは `features/recap.md` の「未読の回答」が決める (開発者の発言、サブエージェントの記録、タスクの集合の記録は数えない)
   - スレッドの回答の件数が 1 以上ある
 - 担当の会話がまだ無い issue (例: 実装の前に依存先が取り下げられた issue) は未読にしない
 - 未読の行は、行の左の印の桁に `●` を付け、題名を太字にする (UI_SKETCH.html の `listMarks`)
@@ -536,6 +539,8 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | 処理 | 層 | 実装先ファイル | 作る / 足す |
 | --- | --- | --- | --- |
 | 行のセクションと理由の判定 (会話・issue・スレッド) | ドメイン | `src/server/modules/inbox/domain/section.ts` | 足す |
+| issue の行の `background_waiting` の判定と、その状況の文 (文は `features/work-monitor.md` の書き方の関数を使う)。番の終わりの待ちを最後の `turn_end` の `seq` で判定する | ドメイン | `src/server/modules/inbox/domain/section.ts`, `src/server/modules/inbox/domain/conversation.ts`, `src/shared/activity/background-wait.ts` | 足す |
+| 一覧の行の材料に `conversations.background_wait` を読む → conversations | インフラ (Repository) | `src/server/modules/inbox/domain/ports.ts`, `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
 | 状況の文と通知の本文 | ドメイン | `src/server/modules/inbox/domain/status-text.ts` | 足す |
 | 並びの決まり、経過の書き方 | 共有 | `src/shared/inbox/order.ts`, `src/shared/inbox/elapsed.ts` | 足す |
 | 行と応答の Zod のスキーマ (プロジェクトの画面の issue の行だけが持つ `keptWorktree` を含む) | 共有 | `src/shared/inbox/schema.ts` | 足す |

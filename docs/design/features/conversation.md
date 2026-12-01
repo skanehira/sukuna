@@ -45,7 +45,7 @@
 
 | `run_state` | `stop_reason` | 移るきっかけ | 会話の末尾に出す行 | 開発者ができること |
 | --- | --- | --- | --- | --- |
-| `idle` | 空 | 番が正常に終わった。会話を作った直後 | なし | 指示を送る |
+| `idle` | 空 | 番が正常に終わった。会話を作った直後 | なし。AI が裏の作業の終わりを待っていれば、ウィンドウの下端に待っている内訳を出す (例: 「サブエージェント 2 体の終わりを待っています (起動から 2時間40分 · 最後の活動から 1分未満)」。`features/work-monitor.md`「裏の作業を待つ会話の表示」) | 指示を送る |
 | `working` | 空 | 指示を届けた。再開した | ウィンドウの下端に、動く印と「考え中」か「ツールを実行中」、経過、AI が出力したトークンの数を出す。issue では工程を続ける (例: 「✻ 考え中… (8秒 · ↓ 120 トークン)」「✻ ツールを実行中… (2分5秒 · ↓ 2.1k トークン) / 実装 11分」) | 預ける、割り込む、止める |
 | `waiting_answer` | 空 | AI が選択式の質問を出した | 質問と選択肢のメニューの行 | 答える、割り込む、止める |
 | `waiting_permission` | 空 | AI が許可の確認を求めた | 許可の確認のメニューの行 | 許可する、拒否する、割り込む、止める |
@@ -625,12 +625,14 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
   "queue": [{ "id": "01J...", "text": "BOM 付きのときも確かめて", "images": [], "position": 1, "stockItemId": null, "clientId": "01J...", "createdAt": 1764136000000 }],
   "pendingAnswers": { "questionSeq": 121, "answers": { "0": { "choices": ["A (推奨): 1 分ごとの定期処理で戻す"], "text": null } } },
   "pendingPermission": null,
-  "statusLine": { "model": "Opus 5.5", "effort": "high", "thinking": true, "fast": false, "apiDurationMs": 397000, "costUsd": 3.57, "contextPercent": 15.2, "sessionId": "a02857f8-1c2d-4e5f-8a9b-0c1d2e3f4a5b" }
+  "statusLine": { "model": "Opus 5.5", "effort": "high", "thinking": true, "fast": false, "apiDurationMs": 397000, "costUsd": 3.57, "contextPercent": 15.2, "sessionId": "a02857f8-1c2d-4e5f-8a9b-0c1d2e3f4a5b" },
+  "backgroundWait": { "tasks": [{ "kind": "subagent", "alive": true, "startedAt": 1764126400000, "lastActivityAt": 1764135960000 }] }
 }
 ```
 
 - `worktree` は `{ "id", "name", "branch" }` か null
 - `pendingPermission` は `{ "requestId", "seq", "toolName", "summary" }` か null
+- `backgroundWait` は、`conversations.background_wait` (`features/runtime.md`「待っている内訳」) の項目名を camelCase にしたものである。持っているタスクが無ければ null にする
 - `statusLine` は、ステータス行に出す会話の値である。形と値の意味は `features/status-line.md`「値の持ち方」「画面への届け方」に従う。まだ値が無い項目は null にする
 - `queue` の `stockItemId` は、ストックから 1 件ずつ預けた指示の ID である。ほかは null とする
 - 複数のストックをまとめて預けた指示は `deliveryContext.stockIds` に元の ID を持つ。`deliveryContext.original` は、開発者の本文・画像・相談の範囲を持つ。取り消しと再送は「指示を届ける規則」に従う

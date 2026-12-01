@@ -228,6 +228,10 @@ const WORKING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test --
 const WORKING_CHAT = mk([["you", "あなた"], ["text", "決済 API のエラーが続く原因を調べて。"]]);
 /* ツールの結果が届き、AI が次を考えている状態 (pc-issue-working--thinking) */
 const WORKING_THINKING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test -- csv)  成功 12 件"])]);
+/* AI が裏のサブエージェントの終わりを待って番を終えた状態 (pc-issue-waiting・pc-issue-waiting--unresponsive) */
+const WAITING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test -- csv)  成功 12 件"]), ["tool", "● Agent(設計との突き合わせのレビュー)  裏で実行中"], ["tool", "● Agent(テストの質のレビュー)  裏で実行中"], ["text", "レビューを 2 体、裏で起動しました。終わりを待ちます。"]]);
+/* 裏の作業を待つ issue の一覧の状況の文 (inbox.md「状況の文」の background_waiting) */
+const WAITING_WHY = { alive: "裏の作業を待っています: サブエージェント 2 体", unresponsive: "裏の作業が反応しません: サブエージェント 1 体" };
 const LIST = [
   { sect: "判断待ち", project: "shop-api", title: "#42 在庫の引き当てを追加する", why: "設計の承認", ago: "12分前", unread: true, go: { s: "issue", project: "shop-api", issue: 42, tab: 1 } },
   { sect: "判断待ち", project: "shop-api", title: "会話: 予約 API の壁打ち", why: "質問 2 件: 期限切れの戻し方 ほか", ago: "5分前", unread: true, go: { s: "conv", project: "shop-api", conv: 0 } },
@@ -240,10 +244,11 @@ const LIST = [
 ];
 const SECTIONS = [["判断待ち", "判断しないと作業が進まないもの"], ["指示待ち", "作業が一区切りし、次の指示を待つもの"], ["作業中", "AI が作業しているもの"]];
 const goKey = (g) => `${g.s}-${g.project}-${g.issue ?? ""}-${g.conv ?? ""}`;
-const listLines = (seen, hidden = []) => SECTIONS.flatMap(([name, desc]) => {
+const listLines = (seen, hidden = [], waiting = null) => SECTIONS.flatMap(([name, desc]) => {
   const rows = LIST.filter((x) => x.sect === name && !hidden.includes(goKey(x.go)));
+  const waits = (x) => waiting && x.go.issue === 43;
   return [{ k: "sect", cols: [name, String(rows.length)], sect: name },
-    ...(rows.length ? rows.map((x) => ({ k: "row", cols: [x.title, x.why, x.project, x.ago], unread: x.unread && !seen.has(goKey(x.go)), sect: name, go: x.go }))
+    ...(rows.length ? rows.map((x) => ({ k: "row", cols: [x.title, waits(x) ? WAITING_WHY[waiting] : x.why, x.project, x.ago], unread: x.unread && !seen.has(goKey(x.go)), sect: name, go: x.go, ...(waits(x) ? { change: "28:裏の作業を待つ行" } : {}) }))
       : [{ k: "note", t: `${desc}はありません` }])];
 });
 const listMarks = (lines) => Object.fromEntries(lines.map((l, n) => [n, l.unread ? "●" : ""]).filter((x) => x[1]));
@@ -1138,6 +1143,16 @@ function WorkingStrip({ thinking, chat }) {
   );
 }
 
+/* AI が裏の作業の終わりを待って番を終えた会話の下端の表示 (work-monitor.md「裏の作業を待つ会話の表示」)。
+   AI は考えていないので印を出さず、作業中の表示より薄い色にする。「止まっています」とは書かない */
+function WaitingStrip({ unresponsive }) {
+  return (
+    <div data-sketch-change={unresponsive ? "28:反応しない作業" : "28:待っている作業の内訳"} className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-muted" aria-label="裏の作業を待っている状況">
+      {unresponsive ? "裏の作業が反応しません: サブエージェント 1 体 (起動から 50分 · 最後の活動から 16分)" : "サブエージェント 2 体の終わりを待っています (起動から 2時間40分 · 最後の活動から 1分未満)"}
+    </div>
+  );
+}
+
 function Frame({ title, focused, right, children, edge, sub, change, handle }) {
   return (
     <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${handle ? "relative" : ""} ${edge ? "border-l border-line" : "bg-ground"}`} style={{ containerType: "inline-size" }} aria-label={title}>
@@ -1209,6 +1224,8 @@ function PC() {
   /* 右のウィンドウを開いたときに、カーソルを置くボタンの番号 (メニューの行の見本を撮るため) */
   const [rightAct] = useState(() => once("pc.rightAct"));
   const [chatWorking] = useState(() => once("pc.chatWorking") ?? false);
+  /* 裏の作業を待つ見本 ("alive" か "unresponsive")。issue #43 の会話と、一覧の #43 の行に出す */
+  const [waiting] = useState(() => once("pc.waiting") ?? null);
   const [seen, setSeen] = useState(() => new Set(load("pc.seen", [])));
   /* 「ここから未読」の区切りは、未読のある会話を開いているあいだだけ出す。別の画面へ移ると消え、開き直しても出ない */
   const [fresh, setFresh] = useKept("pc.fresh", null);
@@ -1275,11 +1292,12 @@ function PC() {
 
   const key = `${v.s}-${v.project ?? ""}-${v.issue ?? ""}-${v.tab ?? 0}-${v.file ?? ""}-${v.conv ?? ""}-${v.agent ?? ""}`;
   const project = v.project || "shop-api";
-  const chat = isChat(v), working = isWorking(v) || (chatWorking && v.s === "conv");
+  const waitingShown = Boolean(waiting) && isWorking(v);
+  const chat = isChat(v), working = (isWorking(v) && !waitingShown) || (chatWorking && v.s === "conv");
   /* 見本の会話 (目次や判断することを持つ) を開いているか */
   const stopped = v.s === "issue" && (v.tab || 0) === 0 && issueOf(v)?.why === "利用枠切れで停止";
   const toolResultsDemo = showToolResults && v.s === "conv";
-  const rich = chat && !toolResultsDemo && !working && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
+  const rich = chat && !toolResultsDemo && !working && !waitingShown && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
   /* 質問と指示の送り先。会話か issue を開いていればそれ、ファイルなどを開いていれば、開く前の会話 */
   const chatV = [...hist].reverse().find((x) => x.s === "conv" || x.s === "issue");
   const dest = chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") ? (chatV.s === "conv" ? `会話: ${convName(chatV)}` : issueName(chatV)) : "";
@@ -1297,9 +1315,10 @@ function PC() {
     { k: "head", t: "アプリ" },
     { k: "item", t: "設定", go: { s: "settings" } }, { k: "item", t: "ヘルプ", go: { s: "help" } },
   ];
-  let mainLines = v.s === "home" ? listLines(seen, hidden)
+  let mainLines = v.s === "home" ? listLines(seen, hidden, waiting)
     : v.s === "terminal" ? term.map((t) => ({ k: "code", t }))
     : stopped ? STOPPED
+    : waitingShown ? WAITING
     : working ? [...(chatWorking && v.s === "conv" ? WORKING_CHAT : thinking ? WORKING_THINKING : WORKING), ...queue.map((q) => ({ k: "queued", t: `届く前の指示: ${q.text}`, queued: q.id }))]
     : toolResultsDemo ? TOOL_RESULTS
     : rich ? [...CONV.flatMap((l) => (l.id === "q2" ? [l, ...(answers.q2 ? [{ k: "text", t: `→ あなたの回答${ansSent ? "" : " (まだ送っていない)"}: ${answers.q2}` }] : [])]
@@ -1763,6 +1782,7 @@ function PC() {
               : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
           {working && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
+          {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
         {right && (
           <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
@@ -2246,6 +2266,9 @@ const SKETCH_VIEWS = {
   "pc-conv-other": pc({ s: "conv", project: "shop-api", conv: 1, tab: 0 }),
   "pc-issue-working": pc(issueV("shop-api", 43, 0)),
   "pc-issue-working--thinking": pc(issueV("shop-api", 43, 0), null, { once: { "pc.thinking": true } }),
+  "pc-issue-waiting": pc(issueV("shop-api", 43, 0), null, { once: { "pc.waiting": "alive" } }),
+  "pc-issue-waiting--unresponsive": pc(issueV("shop-api", 43, 0), null, { once: { "pc.waiting": "unresponsive" } }),
+  "pc-home--waiting": pc({ s: "home" }, null, { once: { "pc.waiting": "alive" } }),
   "pc-issue-working--input": pc(issueV("shop-api", 43, 0), null, { keep: { "pc.queue": QUEUE_DEMO }, once: { "pc.input": { uid: 1, kind: "プロンプト", text: "" } } }),
   "pc-issue-working--queue-edit": pc(issueV("shop-api", 43, 0), null, { keep: { "pc.queue": QUEUE_DEMO }, once: { "pc.input": { uid: 1, kind: "預けた指示の編集", id: 2, text: QUEUE_DEMO[1].text } } }),
   "pc-issue-working--timeline": pc(issueV("shop-api", 43, 0), "timeline"),
