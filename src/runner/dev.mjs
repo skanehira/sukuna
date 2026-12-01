@@ -1,8 +1,8 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { readFileSync, watch } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { nextWatchState, scanSources } from "./dev-watch.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -30,7 +30,6 @@ if (process.argv[2] === "--run") {
   if (typeof process.send === "function" && !process.connected) process.exit(0);
   let stopping = false;
   let changes = Promise.resolve();
-  const snapshots = new Map();
 
   function startRunner() {
     const child = fork(fileURLToPath(import.meta.url), ["--run"], {
@@ -49,32 +48,26 @@ if (process.argv[2] === "--run") {
     await runner.ended;
   }
 
-  const watchers = ["src/runner", "src/shared", "src/server/modules/issue"].map((directory) => {
-    const path = join(root, directory);
-    return watch(path, { recursive: true }, (_event, filename) => {
-      if (stopping || !filename || !/\.(?:[cm]?[jt]sx?|json|sql)$/.test(filename)) return;
-      const file = join(path, filename);
-      let snapshot;
-      try {
-        snapshot = readFileSync(file, "utf8");
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        snapshot = null;
-      }
-      if (snapshots.has(file) && snapshots.get(file) === snapshot) return;
-      snapshots.set(file, snapshot);
-      changes = changes.then(async () => {
-        if (stopping) return;
-        await stopRunner("SIGTERM");
-        if (!stopping) runner = startRunner();
-      });
+  const sources = ["src/runner", "src/shared", "src/server/modules/issue"].map((directory) =>
+    join(root, directory),
+  );
+  let sourceState = nextWatchState(undefined, scanSources(sources)).state;
+  const polling = setInterval(() => {
+    if (stopping) return;
+    const next = nextWatchState(sourceState, scanSources(sources));
+    sourceState = next.state;
+    if (!next.restart) return;
+    changes = changes.then(async () => {
+      if (stopping) return;
+      await stopRunner("SIGTERM");
+      if (!stopping) runner = startRunner();
     });
-  });
+  }, 200);
 
   async function shutdown(signal) {
     if (stopping) return;
     stopping = true;
-    for (const watcher of watchers) watcher.close();
+    clearInterval(polling);
     try {
       await changes;
       await stopRunner(signal);
