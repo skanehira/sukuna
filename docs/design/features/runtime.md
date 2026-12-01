@@ -1002,7 +1002,7 @@ interface GhRunner {
 
 ユニットテスト (`CI=1 vp test --run`) は、外界を偽物に差し替えて流す。外界とは、テストのプロセスの外で動くコマンドと擬似端末、OS のプロセスとシグナル、実時間の待ちである。一時ディレクトリのファイル、本物の SQLite、テストのプロセスの中で開くソケット・HTTP のサーバー・Worker は外界に数えず、そのまま使う。E2E は外界の実物を使う。
 
-決定: 外界の実物を使ってよいのは、次の 2 つの場合だけにする
+決定: 外界の実物を使ってよいのは、次の 3 つの場合だけにする
 1. アダプタのテストで、本番のコードが外界を呼ぶ形のうち E2E が通らないものを、1 件ずつ確かめる
 2. 確かめる振る舞いそのものがプロセスをまたぐ (2 つのプロセスの SQLite のロック、プロセスの再起動、開発用のコマンドの起動、シェルの中のプロセスをシグナルで止めること)
 3. アプリが頼りにしている外界の振る舞いを、偽物では確かめられない (例: rg が .gitignore を読むこと)。確かめる項目を表に挙げたものに限る
@@ -1019,10 +1019,11 @@ interface GhRunner {
 | --- | --- | --- |
 | git | 下の「git の偽物」 | 「git の偽物」の「本物の git で確かめる呼び出し」の表 |
 | 偽物の AI の台本の `shell` の段 (`/bin/sh -c`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c` で、E2E はこれを使う。ユニットテストは、コマンドの文字列ごとに処理を登録した口を渡し、登録の無いコマンドは失敗にする。`pwd` は作業ディレクトリを返す処理に、合図のファイルを待つループはテストが解く Promise を待つ処理に、git の操作は git の偽物を変える処理に替える。台本の形は変えない | `src/runner/modules/conversation/adapter/scripted-agent.test.ts` の 1 件 (shell の段がコマンドを実際に実行し、出力と終了コードを写す) |
-| rg (ファイルの検索) | ファイルの API を通すテスト (`src/server/modules/workspace/adapter/http.test.ts`) は、検索の Port (`SearchPort` の `files` と `content`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | `src/server/modules/workspace/adapter/rg.test.ts` のまま残す (決定の 3)。アプリが頼りにする rg の振る舞いは、.gitignore に書いたファイルを除くこと、`-e` で渡した語を `--` で始まっても語として扱うこと、壊れた正規表現で rg のエラーの 1 行目を返すこと、`RIPGREP_CONFIG_PATH` の設定を読まないことである |
-| 擬似端末 (`node-pty`) と、シェルの中のジョブを止める `ps` とシグナル | シェルの中のプロセスを止めることを確かめないターミナルのテスト (上限、オリジン、404、入力の大きさ、同じ場所の共有、`snapshot`、開き直し) は、`createPtySessions` の `spawn` に偽物の擬似端末を渡し、ジョブを止める処理 (`stopTerminalJobs`) にも偽物を渡す。偽物の擬似端末は入力を記録し、テストが出力と終了を流す。`terminal-jobs.ts` は変えない。このファイルは監視役のプロセスに文字列で読み込まれ、Node の組み込みだけを import できるためである | シェルの中のプロセスを止めることを確かめるテスト (worktree の削除や片付けでシェルとジョブが終わる、止められないときの結果) と `src/server/terminal-hmr.test.ts` は、本物の擬似端末と `ps` を使う (決定の 2)。擬似端末を開いて、worktree のパスと環境で `pwd` の出力が届くことは、本物の擬似端末で 1 件だけ確かめる。E2E は出力が出ることまでを見て、作業ディレクトリの値は見ないためである |
+| rg (ファイルの検索) | ファイルの API を通すテスト (`src/server/modules/workspace/adapter/http.test.ts`) は、検索の Port (`SearchPort` の `files` と `content`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | アプリが頼りにする rg の振る舞い 4 つを、`src/server/modules/workspace/adapter/http.test.ts` から `src/server/modules/workspace/adapter/rg.test.ts` へ移し、本物の rg で 1 件ずつ確かめる (決定の 3)。4 つは、.gitignore に書いたファイルを除くこと、`-e` で渡した `--pre` のような語を語として扱うこと、壊れた正規表現で rg のエラーの 1 行目を返すこと、`RIPGREP_CONFIG_PATH` の設定を読まないことである |
+| 擬似端末 (`node-pty`) と、シェルの中のジョブを止める `ps` とシグナル | シェルの中のプロセスを止めることを確かめないターミナルのテスト (上限、オリジン、404、入力の大きさ、同じ場所の共有、`snapshot`、開き直し) は、`createPtySessions` の `spawn` に偽物の擬似端末を渡し、ジョブを止める処理 (`stopTerminalJobs`) にも偽物を渡す。偽物の擬似端末は入力を記録し、テストが出力と終了を流す。`terminal-jobs.ts` は変えない。このファイルは監視役のプロセスに文字列で読み込まれ、Node の組み込みだけを import できるためである | シェルの中のプロセスを止めることを確かめるテスト (worktree の削除や片付けでシェルとジョブが終わる、止められないときの結果) は、本物の擬似端末と `ps` を使う (決定の 2)。worktree のパスと環境でシェルが開き、`pwd` の出力が届くことも、本物の擬似端末で 1 件だけ確かめる。E2E は出力が出ることまでを見て、作業ディレクトリの値は見ないためである。これらのテストは `src/server/modules/workspace/adapter/terminal-process.test.ts` (新しく作る) に集め、`terminal.test.ts` には偽物の擬似端末のテストだけを残す。`src/server/modules/workspace/adapter/terminal-cleanup.test.ts` と `src/server/terminal-hmr.test.ts` も本物を使う |
 | タイムラインのファイルを見張るタイマー (`src/server/modules/conversation/adapter/timeline-watch.ts` の 100 ms の間隔と、知らせを遅らせる 300 ms) | 見張りが時計を受け取る。画面のサーバーの組み立て (`src/server/runtime.ts`) は本物の時計を渡す。テストはファイルを書いてから、偽物の時計を間隔と遅らせる時間の合計 (400 ms) だけ進める。届かないことも、時計を進めた後に確かめる | なし (ファイルは一時ディレクトリのものを読む) |
 | テストのコードが起動するコマンド (`/bin/pwd`、`mkdir`) | Node の関数 (`realpathSync`、`mkdirSync`) に替える | なし |
+| SQLite が書き込みのロックの解放を待つ時間 (`src/server/modules/stock/adapter/http.test.ts` の 150 ms) | 変えない。待っているのは本物の SQLite の busy timeout で、時計を偽物にできないためである | なし |
 | 別のプロセス | 上の決定の 2 に当たるテストだけが使う。SQLite の書き込みのロックを持ち続けるだけの相手は、別のプロセスではなく Worker (`node:worker_threads`) で作る (`src/server/modules/stock/adapter/http.test.ts` と同じ作り) | 下の一覧 |
 
 別のプロセスを使ってよいテストは次のとおりである。どれも、プロセスをまたぐことが確かめる振る舞いの一部である。
@@ -1036,7 +1037,7 @@ interface GhRunner {
 | `scripts/mutation-changed.test.ts` | 確かめる対象のシェルのスクリプト。スクリプトが呼ぶ `git` は、`git diff` の見本を出す偽の実行ファイルを `PATH` の先頭に置いて差し替える |
 
 - ユニットテストが外界の実物を使っていないかは、子プロセスの起動を記録する仕組みを付けてテスト全体を流して確かめる。たとえば、`node:child_process` の起動の関数を包み、テストのファイルの名前と起動したコマンドを書き出す。この表と各節の「実物で残すテスト」に無い起動が出たら、偽物に替えるか、表に足す
-- 擬似端末は `node:child_process` を通らないので、`node-pty` を import するテストのファイルで確かめる。上の擬似端末の行で本物を使うテストのファイルだけが import する
+- 擬似端末は `node:child_process` を通らないので、子プロセスの起動の記録には出ない。`terminal.test.ts` では、`createPtySessions` を呼ぶすべての箇所が `spawn` に偽物を渡し、`node-pty` の値を import しない (`import type` はよい)
 - 本番のコードに外界の呼び出しを足したら、E2E が通るかを見る。通らなければ、実物で残すテストを 1 件足す
 
 #### git の偽物
