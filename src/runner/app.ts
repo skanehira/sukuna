@@ -82,7 +82,16 @@ export async function startRunnerApp(options: {
         ? new ScriptedAgent(
             agentScriptSchema.parse(JSON.parse(readFileSync(env.agentScript ?? "", "utf8"))),
           )
-        : new ClaudeAgentSdk(undefined, children.spawn, clock));
+        : new ClaudeAgentSdk(undefined, children.spawn, clock, (context, message, error) =>
+            log({
+              level: "warn",
+              component: "runner.agent",
+              message,
+              conversation_id: context.conversationId,
+              ...(context.issueId === null ? {} : { issue_id: context.issueId }),
+              error,
+            }),
+          ));
     const flowRepo = createStageRepository(database, () => clock.now());
     const allows = createFlowGate({
       globallyPaused: () => flowRepo.globallyPaused(),
@@ -117,6 +126,16 @@ export async function startRunnerApp(options: {
           ...(context.issueId === null ? {} : { issue_id: context.issueId }),
           ...(error === undefined ? {} : { error }),
         }),
+      warn: (context, message, error) =>
+        log({
+          level: "warn",
+          component: "runner.agent",
+          message,
+          conversation_id: context.conversationId,
+          ...(context.issueId === null ? {} : { issue_id: context.issueId }),
+          error,
+        }),
+      usageWindowsChanged: (windows) => changes.publish({ kind: "usage_windows", windows }),
       notice: (conversationId, message, level) => {
         const issueId = runtime.store.get(conversationId)?.issueId;
         changes.publish({

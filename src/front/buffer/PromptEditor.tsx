@@ -87,6 +87,12 @@ function completionKeyHints(entries: KeymapEntry[]): string {
     .filter(Boolean)
     .join("　");
 }
+const promptImageHints: [string, string][] = [
+  ["h l", "選ぶ"],
+  ["prompt.image.delete", "外す"],
+  ["prompt.image.open", "開く"],
+  ["win.up", "本文へ"],
+];
 function hintText(
   controller: BufferController,
   hints: [string, string][],
@@ -514,7 +520,7 @@ export function PromptEditor({
       ) : null}
       <div className="px-3 pb-2 text-xs text-muted">
         {selectedImage !== null
-          ? hintText(controller, controller.currentHints({ belowModal: true }), "prompt-images")
+          ? hintText(controller, promptImageHints, "prompt-images")
           : mode === "INSERT" || mode === "REPLACE"
             ? `Esc Normal へ　Ctrl+Enter ${spec.interruptVerb ?? spec.verb}`
             : `Enter ${spec.verb}　${spec.interrupt ? `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}　` : ""}Esc ${promptCloseHint(spec)}`}

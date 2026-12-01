@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 // oxlint-disable-next-line no-restricted-imports -- ネットワーク購読: 右に出ているあいだ、主のウィンドウに無い会話 (スレッド) の記録を購読する
 import { useEffect } from "react";
-import { collectSubagents } from "../../../shared/conversation/subagents";
 import type { BufferController, RecordTarget } from "../../buffer/controller";
 import { isThreadRight, type RightView } from "../../buffer/right-window";
 import { SubagentList, subagentListView } from "../../components/subagent/SubagentList";
@@ -67,40 +66,6 @@ export function createSubagentWorkspace({
       });
     else controller.notify("会話を開くと、サブエージェントの一覧を使えます。");
   };
-  const watchStatus = () => {
-    let watched: ConversationSession | undefined;
-    let unwatch: (() => void) | undefined;
-    let counted = -1;
-    let running = 0;
-    let shown: string | null = null;
-    let clear: (() => void) | undefined;
-    const refresh = () => {
-      const current = mainSession()?.session;
-      if (current !== watched) {
-        unwatch?.();
-        watched = current;
-        counted = -1;
-        unwatch = current?.subscribe(() => queueMicrotask(refresh));
-      }
-      const records = current?.eventRecords() ?? [];
-      if (records.length !== counted) {
-        counted = records.length;
-        running = collectSubagents(records).filter((agent) => agent.status === "running").length;
-      }
-      const text = running ? `サブエージェント 動作中 ${running}` : null;
-      if (text === shown) return;
-      shown = text;
-      clear?.();
-      clear = text ? controller.registerStatusItem("subagents", text, "doing") : undefined;
-    };
-    const stop = controller.subscribe(refresh);
-    refresh();
-    return () => {
-      stop();
-      unwatch?.();
-      clear?.();
-    };
-  };
   return {
     attach,
     start() {
@@ -121,11 +86,6 @@ export function createSubagentWorkspace({
             },
           }),
         ),
-        controller.setVisualHints(subagentView, [
-          ["y", "コピー"],
-          ["Esc", "やめる"],
-        ]),
-        watchStatus(),
       ];
       return () => removers.forEach((remove) => remove());
     },

@@ -8,6 +8,7 @@ import { createWorktreeWorkspace } from "../../lib/worktree-workspace";
 import type { TerminalOutputFrame } from "../../../shared/api/terminal";
 import { Layout } from "../../buffer/Layout";
 import { BufferController } from "../../buffer/controller";
+import type { KeymapEntry } from "../../buffer/keymap/registry";
 import {
   createTerminalComposer,
   registerTerminalOpen,
@@ -33,8 +34,15 @@ function mount(
   findDestination: (id: string) => Promise<{ title: string } | null> = async () => ({
     title: "作業の会話",
   }),
+  entries: KeymapEntry[] = [],
 ) {
-  const controller = new BufferController();
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({ version: 1, entries }),
+      subscribe: () => () => {},
+      save: async () => {},
+    },
+  });
   const send = vi.fn();
   const recordForPage = {
     ...record,
@@ -438,5 +446,37 @@ it.each([
       unregister();
       window.sessionStorage.removeItem(storageKey);
     }
+  },
+);
+
+it.each([
+  { name: "既定の割り当て", entries: [], heading: "Ctrl+] Normal へ" },
+  {
+    name: ":tmap で変えた割り当て",
+    entries: [
+      { keys: "<C-]>", context: "terminal", to: null },
+      { keys: "<C-g>", context: "terminal", to: { action: "terminal.normal" } },
+    ] satisfies KeymapEntry[],
+    heading: "Ctrl+g Normal へ",
+  },
+])(
+  "ターミナルの入力中は、見出しの右に $name の Normal へ戻るキーを出し、Normal に戻ると消す",
+  async ({ entries, heading }) => {
+    const ui = mount(undefined, null, false, undefined, entries);
+    const header = () =>
+      screen.getByRole("heading", { name: /^ターミナル/ }).parentElement!.textContent;
+    await waitFor(() => expect(header()).toBe(`ターミナル  demo / worktree: demo${heading}`));
+    ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "output" });
+    const onKey = ui.key.mock.calls[0][0] as (event: KeyboardEvent) => boolean;
+    act(() => {
+      onKey(
+        new KeyboardEvent("keydown", {
+          key: heading.startsWith("Ctrl+g") ? "g" : "]",
+          ctrlKey: true,
+        }),
+      );
+    });
+    await screen.findByText("command output");
+    expect(header()).toBe("ターミナル  demo / worktree: demo");
   },
 );

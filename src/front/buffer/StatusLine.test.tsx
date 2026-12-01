@@ -3,11 +3,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { BufferController } from "./controller";
 import { Layout } from "./Layout";
 
-describe("ステータス行のヒント", () => {
-  it("ターミナルの入力中は、その context の復帰キーを表示する", () => {
+describe("ステータス行の並び", () => {
+  it("モードの札、つながらないことの表示、ステータスラインの文字列の順に並べる", () => {
     const controller = new BufferController();
     controller.update({ mode: "TERMINAL" });
-    render(<Layout controller={controller} main={<div>ターミナル</div>} />);
-    expect(screen.getByRole("status").textContent).toBe("TERMINALmainCtrl+] Normal へ:h ヘルプ");
+    render(
+      <Layout
+        controller={controller}
+        main={<div>ターミナル</div>}
+        disconnected
+        statusText="7d:78% →12/6 16:00"
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe("TERMINALつながりません7d:78% →12/6 16:00");
   });
 });

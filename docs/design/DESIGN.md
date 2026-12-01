@@ -461,6 +461,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - 利用枠切れは、利用枠の状態を知らせるイベントの「上限に達した」で判定する。発言に付くエラーの種類だけでは判定しない (クレジット不足にも同じ種類が付く)。超過分の利用が許可されているときは利用枠切れと扱わない。クレジットの購入が要る場合は、時刻を待っても戻らないので自動では再開しない。戻る時刻は秒単位で、省略されることがある。無いときは 15 分ごとに再開を試みる (PoC `usage-limit-detect`)
 - 上限に達したときのイベントの実物は、まだ観測していない。実装の初期にログへ残し、上の判定を実物で確かめる
 - 利用枠の状態を知らせるイベントは、使用率が閾値を超えたときにしか届かない。ステータス行に使用率を常に出すため、Agent SDK の実験的な利用量の問い合わせを使う。予告なく変わる関数なので、失敗しても値の更新が止まるだけで済むように作る (`features/status-line.md`「利用枠の取り方」、PoC `status-line-sources`)
+- ブラウザと Node.js の `setTimeout` は、2^31-1 ms (約 24.8 日) を超える待ちを渡すと、すぐに起きる。遠い時刻を待つタイマーは、待ちを 2^31-1 ms で切り、起きたら残りの待ちで仕掛け直す ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout#maximum_delay_value)、[Node.js](https://nodejs.org/api/timers.html#settimeoutcallback-delay-args))
 - React の StrictMode は、開発時に Effect の生成と破棄を追加で繰り返す。入力欄を閉じて本文を返す処理は、終了操作・画面移動・欄の差し替えで行う。エディターの破棄は、入力欄の終了として扱わない ([React 公式ドキュメント](https://react.dev/reference/react/StrictMode#fixing-bugs-found-by-re-running-effects-in-development))
 - SWR は同じキーへの再訪で、前に取得した画面を先に出してから読み直す。既定では、2 秒以内の再訪で読み直しも省く。開いた時点の状態で会話の位置を決める画面は、開くたびに再取得し、その初回取得の成功後に一度だけ位置を決める。開き直しで初めの形に戻す表示の状態 (ツールの結果の開閉など) は、画面を読み込む関数でも、その状態を表示する部品の描画の中でも戻さない。画面を離れるとき (右のウィンドウでは、表示がほかに替わったとき) に戻す ([SWR 公式ドキュメント](https://swr.vercel.app/docs/api#options))
 - CodeMirror のエディターの状態は、開くときに 1 度だけ作る。追記と行の書き換えは transaction の dispatch で行い、状態を作り直さない。読み取り専用は、追記用の印が付いた transaction だけを通す形で作る (PoC `codemirror-vim-buffer`)

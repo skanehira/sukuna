@@ -117,6 +117,10 @@ export function helpLines(
 ): LineInfo[] {
   const lines: LineInfo[] = [
     { kind: "note", text: "Ctrl を使うキーは macOS のブラウザを前提にしています。" },
+    {
+      kind: "note",
+      text: "名前の列の値を :map <キー> <動作> の <動作> に書くと、その動作にキーを割り当てられます。",
+    },
   ];
   const allActions = Array.isArray(actions) ? actions : actions.snapshot();
   for (const group of helpGroups) {
@@ -138,25 +142,19 @@ export function helpLines(
               .map((entry) => displayKeys(entry.keys)),
           ),
         ].join("、") || "—";
-      const cols = [keys, action.label, action.where];
+      const cols = [keys, action.label, action.name, action.where];
       lines.push({
         kind: "pair",
         text: cols.join("  "),
         cols,
-        ...(column
-          ? {
-              id: action.name,
-              colDef: column,
-              status: `名前: ${action.name}  (:map <キー> ${action.name} で割り当てる)`,
-            }
-          : {}),
+        ...(column ? { id: action.name, colDef: column } : {}),
       });
     }
   }
   lines.push({ kind: "heading", text: "コマンド" });
   const allCommands = Array.isArray(commands) ? commands : commands.all();
   for (const command of allCommands) {
-    const cols = [`:${command.name}`, command.label, command.where ?? "共通"];
+    const cols = [`:${command.name}`, command.label, "—", command.where ?? "共通"];
     lines.push(
       column
         ? { kind: "pair", id: `:${command.name}`, colDef: column, text: cols.join("  "), cols }
@@ -171,7 +169,7 @@ export function helpLines(
       [":tmap <キー> <動作>", "ターミナルのキーを割り当てる"],
       [":tunmap <キー>", "ターミナルの割り当てを外す"],
     ]) {
-      const cols = [keys, label, "共通"];
+      const cols = [keys, label, "—", "共通"];
       lines.push({ kind: "pair", id: keys, colDef: column, text: cols.join("  "), cols });
     }
   }
@@ -190,6 +188,7 @@ export function helpLines(
     const cols = [
       displayKeys(entry.keys),
       `Vim: ${displayKeys(entry.to.keys)}`,
+      "—",
       labels[entry.context],
     ];
     lines.push({

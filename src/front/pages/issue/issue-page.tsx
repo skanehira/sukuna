@@ -378,16 +378,10 @@ export function IssuePage({
         }),
       ),
     ];
-    controller.setHints("issue", [
-      ["view.prev", "前の表示"],
-      ["view.next", "次の表示"],
-      ["back", "戻る"],
-    ]);
     return () => {
       if (controller.options.switchMainView === switchDisplay)
         controller.options.switchMainView = undefined;
       removers.forEach((remove) => remove());
-      controller.setHints("issue", []);
     };
   }, [api, controller, issue, mutate, opening, refreshListings, selectDisplay]);
 

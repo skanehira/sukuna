@@ -246,11 +246,9 @@ export function IssueForm({
         },
       }),
     ];
-    controller.setHints("issue-form", [["back", "戻る"]]);
     return () => {
       if (controller.options.prompt === prompt) controller.options.prompt = previous;
       actions.forEach((remove) => remove());
-      controller.setHints("issue-form", []);
     };
   });
 

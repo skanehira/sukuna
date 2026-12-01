@@ -8,7 +8,7 @@ import { createTempHome, openMigratedDatabase, removeTempHome } from "../shared/
 import { startRunnerApp } from "./app";
 import type { LogEntry } from "../shared/log";
 import type { RunnerNotice } from "../shared/ipc";
-import { ScriptedAgent } from "./modules/conversation/adapter/scripted-agent";
+import { noUsageWindows, ScriptedAgent } from "./modules/conversation/adapter/scripted-agent";
 import { testEnvironment, xdgDirectoriesIn, xdgVariablesIn } from "../test/directories";
 
 it("並行する2会話の全ログに対象の会話とissueを載せる", async () => {
@@ -82,6 +82,7 @@ it("並行する2会話の全ログに対象の会話とissueを載せる", asyn
       interrupt: () => Promise.resolve(),
       close: () => {},
       commands: () => Promise.resolve([]),
+      usageWindows: noUsageWindows,
     });
     await Promise.all(
       ids.map((id) => app.runtime.send(id, { text: "retry", images: [], origin: "developer" })),
@@ -141,7 +142,7 @@ it.each(["working", "waiting_answer", "waiting_permission", "idle"] as const)(
     const server = await createServer({ configFile: false, root: process.cwd(), server: { middlewareMode: true, ws: false, watch: null }, appType: 'custom', optimizeDeps: { entries: [] } });
     const { runnerApp } = await server.ssrLoadModule('/src/runner/main.ts');
     const { AsyncQueue } = await server.ssrLoadModule('/src/shared/async-queue.ts');
-    const { turnEnd } = await server.ssrLoadModule('/src/runner/modules/conversation/adapter/scripted-agent.ts');
+    const { initOutput, noUsageWindows, turnEnd } = await server.ssrLoadModule('/src/runner/modules/conversation/adapter/scripted-agent.ts');
     let params;
     const output = new AsyncQueue();
     const action = name => appendFileSync(${JSON.stringify(actionsPath)}, JSON.stringify(name) + '\\n');
@@ -155,13 +156,14 @@ it.each(["working", "waiting_answer", "waiting_permission", "idle"] as const)(
     runnerApp.runtime.options.agent = {
       open: p => {
         params = p;
-        output.push({ kind: 'init', sessionId: p.sessionId });
+        output.push(initOutput(p.sessionId));
         return {
           output,
           send: () => { output.push({ kind: 'assistant_text', uuid: 'ready', text: '保存済み', parentToolUseId: null }); if (${JSON.stringify(state)} === 'idle') output.push(turnEnd('success')); },
           interrupt: async () => { action('interrupt'); flush(); output.push(turnEnd('error_during_execution')); },
           close: () => { action('close'); flush(); output.close(); },
           commands: async () => [],
+          usageWindows: noUsageWindows,
         };
       },
       fork: () => { throw new Error('unused'); }, complete: () => { throw new Error('unused'); },

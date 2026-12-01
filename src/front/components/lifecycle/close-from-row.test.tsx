@@ -20,7 +20,6 @@ import { parseRoute } from "../../lib/routes";
 import { worktreeSelection } from "../../lib/worktree-location";
 import { InboxPage, registerInboxActions } from "../../pages/inbox";
 import { ProjectPage } from "../../pages/project";
-import { resolveHints } from "../../buffer/hints";
 import { createNavigation } from "../../shell/navigation";
 import { Tree, registerTreeActions } from "../tree";
 import { lineView } from "../../items/item-window.test-support";
@@ -548,52 +547,6 @@ it.each([
     }
     key(choose(region, conversation), "d", "d");
     await screen.findByRole("region", { name: closing("予約 API の壁打ち") });
-  },
-);
-
-it.each([
-  [
-    "一覧",
-    "/",
-    inboxTitle,
-    "会話: 予約 API の壁打ち",
-    [
-      ["Enter", "開く"],
-      ["d d", "締めくくる・取り下げる"],
-    ],
-  ],
-  [
-    "ツリー",
-    "/",
-    tree,
-    "  会話: 予約 API の壁打ち",
-    [
-      ["Enter", "開く"],
-      ["d d", "締めくくる・取り下げる"],
-      ["Ctrl+w l", "主のウィンドウへ"],
-    ],
-  ],
-  [
-    "プロジェクトの画面",
-    "/projects/p",
-    projectTitle,
-    "会話: 予約 API の壁打ち",
-    [
-      ["Enter", "開く"],
-      ["c c", "編集"],
-      ["d d", "締めくくる・取り下げる"],
-      ["番号 Enter", "操作を実行"],
-    ],
-  ],
-])(
-  "%s のステータス行のヒントに dd の締めくくる・取り下げるを出す",
-  async (_place, url, region, line, hints) => {
-    const app = mount(url);
-    await find(region, line);
-    choose(region, line);
-    expect(
-      resolveHints(app.controller.currentHints(), app.controller.entries(), app.controller.actions),
-    ).toEqual(hints);
   },
 );
 

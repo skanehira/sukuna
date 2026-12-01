@@ -5,7 +5,7 @@ import {
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
 import { startRunnerApp } from "../../../app";
-import { ScriptedAgent, turnEnd } from "./scripted-agent";
+import { initOutput, noUsageWindows, ScriptedAgent, turnEnd } from "./scripted-agent";
 import { createIpcRoutes } from "./ipc-routes";
 import { createLogger, type LogEntry } from "../../../../shared/log";
 import { AsyncQueue } from "../../../../shared/async-queue";
@@ -24,7 +24,7 @@ class ControlledAgent extends ScriptedAgent {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
     this.sessions.set(params.context.conversationId, { output, params });
-    output.push({ kind: "init", sessionId: params.sessionId });
+    output.push(initOutput(params.sessionId));
     return {
       output,
       send: () => {},
@@ -34,6 +34,7 @@ class ControlledAgent extends ScriptedAgent {
         return Promise.resolve();
       },
       commands: () => Promise.resolve([{ name: params.cwd, description: "live" }]),
+      usageWindows: noUsageWindows,
       close: () => output.close(),
     };
   }
@@ -251,6 +252,7 @@ it("init を受ける前の実行には、実行の一覧を待たずに読み�
           return new Promise(() => {});
         },
         close: () => output.close(),
+        usageWindows: noUsageWindows,
       };
     }
   }

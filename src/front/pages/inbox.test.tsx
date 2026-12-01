@@ -86,7 +86,6 @@ describe("一覧", () => {
       "作業中  1",
       "#42 決済を追加  レビュー 2分 · Read(src/app.ts)  shop-api  1分前",
     ]);
-    expect(controller.statusItems()).toEqual(["判断待ち 1", "指示待ち 0", "作業中 1"]);
     expect(
       controller
         .windowLines("main")

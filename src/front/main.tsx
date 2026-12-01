@@ -44,6 +44,8 @@ import { createPrApi } from "./pages/issue/pr-api";
 import { createWorktreeApi } from "./lib/worktree-api";
 import { createWorktreeWorkspace } from "./lib/worktree-workspace";
 import { watchVisibility } from "./lib/visibility";
+import { createUsageWindowsApi } from "./lib/status-line/api";
+import { createStatusLineSource } from "./lib/status-line/use-status-line";
 
 const reload = () => window.location.reload();
 const restoreConnection = createRestoreConnection({
@@ -245,6 +247,14 @@ const loadScreen: ScreenLoader = async (route) => {
     conversations.loadScreen(route)
   );
 };
+const statusLine = createStatusLineSource({
+  conversation: conversations.statusLine,
+  subscribeApp: (receive) => conversations.subscribeChanges("app", receive),
+  fetchWindows: createUsageWindowsApi(request),
+  now: () => Date.now(),
+  schedule: timer.schedule,
+});
+const stopStatusLine = statusLine.start();
 const stopConversations = conversations.start();
 const pagehide = () => {
   if (!restoreConnection.reloading()) conversations.pagehide();
@@ -265,6 +275,7 @@ import.meta.hot?.dispose(() => {
   stopRestore();
   stopIssues();
   stopConversations();
+  stopStatusLine();
   stopWorktrees();
   stopInboxNavigation();
   stopInboxActions();
@@ -301,6 +312,7 @@ createRoot(document.getElementById("root")!).render(
               restore.right(view) ?? worktrees.renderRight(view) ?? conversations.renderRight(view)
             }
             connection={connection}
+            statusLine={statusLine}
           />
         )}
       </ServerConnectionGate>

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ScriptedAgent, turnEnd } from "./scripted-agent";
+import { initOutput, ScriptedAgent, turnEnd } from "./scripted-agent";
 import type { OpenParams, AgentOutput } from "../domain/agent-port";
 const params: OpenParams = {
   sessionId: "session",
@@ -181,7 +181,7 @@ it("background の段でタスクを始め、finishBackground で終えると指
   try {
     session.send({ text: "裏で待つ", images: [] });
     expect(await turn(output)).toEqual([
-      { kind: "init", sessionId: "session" },
+      initOutput("session"),
       edge("t1", true),
       { kind: "background_tasks", tasks: [entry("t1")] },
       edge("t2", true),
@@ -323,7 +323,7 @@ describe("番の途中で終わったタスクの after_background", () => {
     ],
   };
   const started = [
-    { kind: "init", sessionId: "session" },
+    initOutput("session"),
     edge("t1", true),
     { kind: "background_tasks", tasks: [entry("t1")] },
   ];
@@ -492,7 +492,7 @@ describe("subagent の段", () => {
     try {
       session.send({ text: "任せる", images: [] });
       expect(await turn(output)).toEqual([
-        { kind: "init", sessionId: "session" },
+        initOutput("session"),
         {
           kind: "tool_use",
           uuid: "u2",
@@ -700,5 +700,142 @@ describe("subagent の段", () => {
     } finally {
       session.close();
     }
+  });
+});
+
+describe("ステータスラインの値の台本", () => {
+  it("session を init に載せ、end の values を番の終わりの前のコンテキストと effort と、番の終わりの値にする", async () => {
+    const agent = new ScriptedAgent({
+      session: {
+        model: "claude-opus-5-5",
+        modelDisplayName: "Opus 5.5",
+        thinking: true,
+        fast: true,
+      },
+      rules: [],
+      fallback: [
+        {
+          end: "success",
+          values: {
+            apiDurationMs: 397_000,
+            costUsd: 3.57,
+            contextTokens: 152_000,
+            contextWindow: 1_000_000,
+            effort: "high",
+          },
+        },
+      ],
+    });
+    const session = agent.open(params);
+    session.send({ text: "hi", images: [] });
+    expect(await turn(session.output[Symbol.asyncIterator]())).toEqual([
+      {
+        kind: "init",
+        sessionId: "session",
+        model: "claude-opus-5-5",
+        modelDisplayName: "Opus 5.5",
+        thinking: true,
+        fast: true,
+      },
+      { kind: "context_usage", model: "claude-opus-5-5", tokens: 152_000 },
+      { kind: "effort", level: "high" },
+      {
+        ...turnEnd("success"),
+        apiDurationMs: 397_000,
+        costUsd: 3.57,
+        contextWindows: { "claude-opus-5-5": 1_000_000 },
+      },
+    ]);
+    session.close();
+  });
+
+  it("session と values が無ければ、init のモデルを fake にし、番の終わりの値を 0 と空にする", async () => {
+    const agent = new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] });
+    const session = agent.open(params);
+    session.send({ text: "hi", images: [] });
+    expect(await turn(session.output[Symbol.asyncIterator]())).toEqual([
+      {
+        kind: "init",
+        sessionId: "session",
+        model: "fake",
+        modelDisplayName: null,
+        thinking: null,
+        fast: false,
+      },
+      {
+        kind: "turn_end",
+        subtype: "success",
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheCreationInputTokens: 0,
+          cacheReadInputTokens: 0,
+        },
+        costUsd: 0,
+        durationMs: 0,
+        apiDurationMs: 0,
+        contextWindows: {},
+        fast: false,
+        permissionDenials: 0,
+        terminalReason: null,
+      },
+    ]);
+    session.close();
+  });
+
+  it("rate_limit の段の利用枠の種類と使用率を流す", async () => {
+    const agent = new ScriptedAgent({
+      rules: [],
+      fallback: [
+        { rate_limit: { status: "allowed", rateLimitType: "seven_day", utilization: 0.82 } },
+        { end: "success" },
+      ],
+    });
+    const session = agent.open(params);
+    session.send({ text: "hi", images: [] });
+    const outputs = await turn(session.output[Symbol.asyncIterator]());
+    expect(outputs.filter((output) => output.kind === "rate_limit")).toEqual([
+      {
+        kind: "rate_limit",
+        status: "allowed",
+        resetsAt: null,
+        overageStatus: null,
+        errorCode: null,
+        rateLimitType: "seven_day",
+        utilization: 0.82,
+        raw: {
+          rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.82 },
+        },
+      },
+    ]);
+    session.close();
+  });
+
+  it.each([
+    {
+      name: "台本の usage_windows を答える",
+      usage: { available: true, fiveHour: null, sevenDay: { percent: 78, resetsAt: 1 } },
+      expected: {
+        value: { available: true, fiveHour: null, sevenDay: { percent: 78, resetsAt: 1 } },
+      },
+    },
+    {
+      name: "usage_windows が fail なら失敗を返す",
+      usage: "fail" as const,
+      expected: { error: { message: "利用量の問い合わせに失敗しました。" } },
+    },
+    {
+      name: "usage_windows が無ければ、利用枠が使えないと答える",
+      usage: undefined,
+      expected: { value: { available: false, fiveHour: null, sevenDay: null } },
+    },
+  ])("利用量の問い合わせは、$name", async ({ usage, expected }) => {
+    const agent = new ScriptedAgent({
+      rules: [],
+      ...(usage === undefined ? {} : { usage_windows: usage }),
+    });
+    const session = agent.open(params);
+    expect(await session.usageWindows()).toEqual(expected);
+    session.close();
   });
 });

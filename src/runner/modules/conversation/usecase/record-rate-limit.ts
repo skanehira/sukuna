@@ -1,10 +1,31 @@
 import type { ConversationStore } from "../domain/conversation-store";
 import type { RateLimit } from "../domain/stop-reason";
+import { updateUsageWindows, type UsageWindowsDeps } from "./usage-windows";
 export function recordRateLimit(store: ConversationStore, rate: RateLimit, now: number): void {
   store.saveRateLimit({
     status: rate.status,
     resetsAt: rate.resetsAt === null ? null : rate.resetsAt * 1000,
     overageStatus: rate.overageStatus,
     observedAt: now,
+  });
+}
+const windowKeys = { five_hour: "fiveHour", seven_day: "sevenDay" } as const;
+export function recordRateLimitWindow(
+  deps: UsageWindowsDeps,
+  rate: { rateLimitType: string | null; utilization: number | null; resetsAt: number | null },
+): void {
+  const key =
+    rate.rateLimitType === "five_hour" || rate.rateLimitType === "seven_day"
+      ? windowKeys[rate.rateLimitType]
+      : null;
+  if (key === null || rate.utilization === null) return;
+  updateUsageWindows(deps, {
+    [key]: {
+      percent: rate.utilization * 100,
+      resetsAt:
+        rate.resetsAt === null
+          ? (deps.store.usageWindows()?.[key]?.resetsAt ?? null)
+          : rate.resetsAt * 1000,
+    },
   });
 }

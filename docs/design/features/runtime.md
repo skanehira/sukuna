@@ -804,7 +804,8 @@ interface AgentSession {
   usageWindows(): Promise<Result<UsageWindowsAnswer, AgentError>>; // 利用量の問い合わせ (features/status-line.md「利用枠の取り方」)
   close(): void;
 }
-type UsageWindowsAnswer = { available: boolean; fiveHour: { percent: number; resetsAt: number | null } | null; sevenDay: { percent: number; resetsAt: number | null } | null }; // percent は 0〜100、resetsAt は Unix ミリ秒
+type UsageWindowsAnswer = { available: boolean; fiveHour: UsageWindowAnswer; sevenDay: UsageWindowAnswer };
+type UsageWindowAnswer = { percent: number | null; resetsAt: number | null } | null; // null は窓が無い (値を消す)。percent は 0〜100 で、null は窓があって使用率が無い (値を変えない)。resetsAt は Unix ミリ秒
 type Command = { name: string; description: string }; // name は先頭の / を含まない (例: "dev-spec"、"codex:review")
 type AgentOutput =
   | { kind: "init"; sessionId: string; model: string; modelDisplayName: string | null; thinking: boolean | null; fast: boolean }

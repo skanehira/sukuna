@@ -9,6 +9,7 @@ import {
   settings,
 } from "../../../../shared/db/schema";
 import { getUsage, type UsageDependencies } from "../usecase/get-usage";
+import { usageWindowsSchema } from "../../../../shared/status-line";
 
 export function createUsageDependencies(
   database: () => OpenedDatabase["db"],
@@ -16,6 +17,15 @@ export function createUsageDependencies(
 ): UsageDependencies {
   return {
     now,
+    windows() {
+      const row = database()
+        .select({ value: settings.value })
+        .from(settings)
+        .where(eq(settings.key, "usage.windows"))
+        .get();
+      const parsed = usageWindowsSchema.safeParse(row?.value);
+      return parsed.success ? parsed.data : null;
+    },
     read(from, until, consume) {
       return database().transaction((db) => {
         const active = db
@@ -77,5 +87,7 @@ export function createUsageDependencies(
 }
 
 export function createUsageRoutes(deps: UsageDependencies) {
-  return new Hono().get("/usage", (c) => c.json(getUsage(deps)));
+  return new Hono()
+    .get("/usage", (c) => c.json(getUsage(deps)))
+    .get("/usage/windows", (c) => c.json({ windows: deps.windows() }));
 }

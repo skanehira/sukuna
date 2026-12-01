@@ -1,9 +1,11 @@
 import { summarizeUsage, usagePeriod, type UsageRecords } from "../domain/usage";
 import type { UsageReport } from "../../../../shared/api/usage";
+import type { UsageWindows } from "../../../../shared/status-line";
 
 export type UsageDependencies = {
   now(): number;
   read<T>(from: number, until: number, consume: (records: UsageRecords) => T): T;
+  windows(): UsageWindows | null;
 };
 
 export function getUsage(deps: UsageDependencies): UsageReport {

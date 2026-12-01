@@ -1,4 +1,4 @@
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { ClaudeAgentSdk, type QueryLike } from "./claude-agent-sdk";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -349,3 +349,266 @@ it.each(["listed", "failed", "timeout"] as const)(
     });
   },
 );
+
+describe("ステータスラインの値", () => {
+  const params: OpenParams = {
+    sessionId: "session",
+    resume: false,
+    cwd: "/repo",
+    model: null,
+    permissionMode: "bypassPermissions",
+    appendSystemPrompt: "",
+    appTools: [],
+    context: { conversationId: "c", projectId: "p", issueId: "i" },
+    onQuestion: () => Promise.resolve({}),
+    onPermission: () => Promise.resolve({ behavior: "allow" }),
+  };
+  const timers: { ms: number; fire: () => void | Promise<void> }[] = [];
+  const clock = {
+    now: () => 0,
+    setTimeout: (fire: () => void | Promise<void>, ms: number) => {
+      timers.push({ ms, fire });
+      return () => {};
+    },
+  };
+  type Extras = Partial<
+    Pick<QueryLike, "supportedModels" | "usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET">
+  >;
+  function start(
+    extras: Extras,
+    resolveSettings?: (options: { cwd: string }) => Promise<{
+      effective: { alwaysThinkingEnabled?: boolean };
+    }>,
+  ) {
+    const messages = new AsyncQueue<unknown>();
+    const warnings: unknown[] = [];
+    let options: Options | undefined;
+    const sdk = new ClaudeAgentSdk(
+      {
+        query: (args) => {
+          options = args.options;
+          return {
+            [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+            interrupt: () => Promise.resolve(),
+            stopTask: () => Promise.resolve(),
+            supportedCommands: () => Promise.resolve([]),
+            close: () => messages.close(),
+            ...extras,
+          };
+        },
+        forkSession: () => Promise.resolve({ sessionId: "fork" }),
+        ...(resolveSettings ? { resolveSettings } : {}),
+      },
+      undefined,
+      clock,
+      (context, message, error) => warnings.push({ context, message, error }),
+    );
+    const session = sdk.open(params);
+    return {
+      session,
+      messages,
+      warnings,
+      iterator: session.output[Symbol.asyncIterator](),
+      hook: (input: Record<string, unknown>) => {
+        const matchers = options?.hooks?.Stop ?? [];
+        return Promise.all(
+          matchers.flatMap((matcher) =>
+            matcher.hooks.map((hook) =>
+              hook(input as never, undefined, { signal: new AbortController().signal }),
+            ),
+          ),
+        );
+      },
+    };
+  }
+  const init = {
+    type: "system",
+    subtype: "init",
+    session_id: "session",
+    model: "claude-opus-5-5",
+    fast_mode_state: "off",
+  };
+
+  it("init のモデルの ID を、default でない最初の一致する行の表示名に直し、思考を有効な設定から決める", async () => {
+    const run = start(
+      {
+        supportedModels: () =>
+          Promise.resolve([
+            {
+              value: "default",
+              resolvedModel: "claude-opus-5-5",
+              displayName: "Default (recommended)",
+              description: "",
+            },
+            {
+              value: "opus",
+              resolvedModel: "claude-opus-5-5",
+              displayName: "Opus 5.5",
+              description: "",
+            },
+            {
+              value: "opus-2",
+              resolvedModel: "claude-opus-5-5",
+              displayName: "別名",
+              description: "",
+            },
+          ]),
+      },
+      ({ cwd }) =>
+        Promise.resolve({ effective: cwd === "/repo" ? { alwaysThinkingEnabled: false } : {} }),
+    );
+    run.messages.push(init);
+    expect((await run.iterator.next()).value).toEqual({
+      kind: "init",
+      sessionId: "session",
+      model: "claude-opus-5-5",
+      modelDisplayName: "Opus 5.5",
+      thinking: false,
+      fast: false,
+    });
+    expect(run.warnings).toEqual([]);
+    run.session.close();
+  });
+
+  it("一覧に無いモデルは ID のまま出し、思考の設定が無ければ有効とする", async () => {
+    const run = start(
+      {
+        supportedModels: () =>
+          Promise.resolve([
+            {
+              value: "sonnet",
+              resolvedModel: "claude-sonnet-5",
+              displayName: "Sonnet 5",
+              description: "",
+            },
+          ]),
+      },
+      () => Promise.resolve({ effective: {} }),
+    );
+    run.messages.push(init);
+    expect((await run.iterator.next()).value).toMatchObject({
+      modelDisplayName: "claude-opus-5-5",
+      thinking: true,
+    });
+    run.session.close();
+  });
+
+  it("モデルの一覧と設定の読み取りに失敗したら null にし、warn を 1 行ずつ出して実行を続ける", async () => {
+    const run = start({ supportedModels: () => Promise.reject(new Error("一覧の失敗")) }, () =>
+      Promise.reject(new Error("設定の失敗")),
+    );
+    run.messages.push(init);
+    expect((await run.iterator.next()).value).toMatchObject({
+      modelDisplayName: null,
+      thinking: null,
+    });
+    expect(run.warnings).toEqual([
+      {
+        context: { conversationId: "c", issueId: "i" },
+        message: "モデルの一覧を読めませんでした。",
+        error: new Error("一覧の失敗"),
+      },
+      {
+        context: { conversationId: "c", issueId: "i" },
+        message: "Claude Code の設定を読めませんでした。",
+        error: new Error("設定の失敗"),
+      },
+    ]);
+    run.session.close();
+  });
+
+  it("会話の AI の Stop のフックの effort を番の終わりの前に流し、サブエージェントのフックは使わない", async () => {
+    const run = start({});
+    expect(
+      await run.hook({ hook_event_name: "Stop", agent_id: "sub", effort: { level: "low" } }),
+    ).toEqual([{}]);
+    await run.hook({ hook_event_name: "Stop", effort: { level: "high" } });
+    await run.hook({ hook_event_name: "Stop" });
+    run.messages.push({ type: "result", subtype: "success" });
+    const outputs = [
+      (await run.iterator.next()).value,
+      (await run.iterator.next()).value,
+      (await run.iterator.next()).value,
+    ];
+    expect(outputs.map((output) => (output.kind === "effort" ? output : output.kind))).toEqual([
+      { kind: "effort", level: "high" },
+      { kind: "effort", level: null },
+      "turn_end",
+    ]);
+    run.session.close();
+  });
+
+  it.each([
+    {
+      name: "使用率と ISO 8601 の戻る時刻を写し、null の窓は null、使用率が null の窓は使用率を null にする",
+      answer: {
+        rate_limits_available: true,
+        rate_limits: {
+          five_hour: { utilization: null, resets_at: "2026-12-01T09:00:00Z" },
+          seven_day: { utilization: 78.5, resets_at: "2026-12-06T07:00:00Z" },
+        },
+      },
+      expected: {
+        value: {
+          available: true,
+          fiveHour: { percent: null, resetsAt: Date.parse("2026-12-01T09:00:00Z") },
+          sevenDay: { percent: 78.5, resetsAt: Date.parse("2026-12-06T07:00:00Z") },
+        },
+      },
+    },
+    {
+      name: "窓のキーが無ければ null、利用枠が使えなければ available を偽にする",
+      answer: { rate_limits_available: false, rate_limits: null },
+      expected: { value: { available: false, fiveHour: null, sevenDay: null } },
+    },
+    {
+      name: "戻る時刻が無い窓は resetsAt を null にする",
+      answer: {
+        rate_limits_available: true,
+        rate_limits: { five_hour: null, seven_day: { utilization: 1, resets_at: null } },
+      },
+      expected: {
+        value: { available: true, fiveHour: null, sevenDay: { percent: 1, resetsAt: null } },
+      },
+    },
+  ])("利用量の問い合わせは、$name", async ({ answer, expected }) => {
+    const calls: unknown[] = [];
+    const run = start({
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: (options) => {
+        calls.push(options);
+        return Promise.resolve(answer as never);
+      },
+    });
+    expect(await run.session.usageWindows()).toEqual(expected);
+    expect(calls).toEqual([{ skipBehaviors: true }]);
+    run.session.close();
+  });
+
+  it.each([
+    { name: "関数が無い", extras: {}, message: "利用量を問い合わせる関数がありません。" },
+    {
+      name: "例外を投げた",
+      extras: {
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
+          Promise.reject(new Error("問い合わせの失敗")),
+      },
+      message: "問い合わせの失敗",
+    },
+    {
+      name: "10 秒で返らない",
+      extras: {
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: () =>
+          new Promise<never>(() => {}),
+      },
+      message: "10 秒たっても届きませんでした",
+    },
+  ])("利用量の問い合わせは、$name ときに失敗を返す", async ({ extras, message }) => {
+    timers.length = 0;
+    const run = start(extras as Extras);
+    const pending = run.session.usageWindows();
+    await Promise.resolve();
+    for (const timer of timers.filter(({ ms }) => ms === 10_000)) await timer.fire();
+    expect(await pending).toEqual({ error: { message } });
+    run.session.close();
+  });
+});

@@ -25,7 +25,6 @@ const registerTitle = "プロジェクトを登録する";
 const removeTitle = "このプロジェクトの登録を解除する";
 const importTitle = "GitHub の issue を下書きとして取り込む";
 const usageTitle = "利用量を見る";
-const flowStatus = "自動フロー停止中";
 
 export type ProjectSectionOptions = {
   api: ProjectSettingsApi;
@@ -115,25 +114,6 @@ export async function setGlobalFlowPaused(
   await api.pause(paused);
   controller.notify(changeMessage(paused));
   await store.refresh();
-}
-
-export function showGlobalFlowStatus(controller: BufferController, store: SettingsStore) {
-  let remove: (() => void) | undefined;
-  const update = () => {
-    const paused = store.snapshot()?.flowPaused === true;
-    if (paused && !remove)
-      remove = controller.registerStatusItem("settings.global-flow", flowStatus);
-    if (!paused && remove) {
-      remove();
-      remove = undefined;
-    }
-  };
-  const unsubscribe = store.subscribe(update);
-  update();
-  return () => {
-    unsubscribe();
-    remove?.();
-  };
 }
 
 function selectedProjectId(
@@ -278,11 +258,6 @@ export function useProjectSection(
         void mutate().catch(() => undefined);
     });
   }, [id, mutate, subscribeInbox]);
-
-  useEffect(() => {
-    if (!project?.flowPaused || settings?.flowPaused) return;
-    return controller.registerStatusItem("settings.project-flow", flowStatus);
-  }, [controller, project?.flowPaused, settings?.flowPaused]);
 
   useEffect(() => {
     if (!settings) return;

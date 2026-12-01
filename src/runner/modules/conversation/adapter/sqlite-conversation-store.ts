@@ -39,6 +39,12 @@ import {
 import { nextRunState } from "../domain/run-state";
 import { timelineAnchorSchema } from "../../../../shared/progress/draft";
 import { timelineInputCommentSchema } from "../../../../shared/progress/schema";
+import {
+  conversationStatusLineSchema,
+  usageWindowsSchema,
+  type ConversationStatusLine,
+  type UsageWindows,
+} from "../../../../shared/status-line";
 import type {
   AcceptedInstruction,
   Conversation,
@@ -621,6 +627,34 @@ export class SqliteConversationStore implements ConversationStore {
     this.sqlite
       .prepare(
         "INSERT INTO settings (key, value) VALUES ('usage.rate_limit', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+      )
+      .run(JSON.stringify(value));
+  }
+  statusLine(id: string): ConversationStatusLine | null {
+    const row = this.sqlite
+      .prepare("SELECT status_line AS value FROM conversations WHERE id = ?")
+      .get(id) as { value: string | null } | undefined;
+    if (!row?.value) return null;
+    const parsed = conversationStatusLineSchema.safeParse(JSON.parse(row.value));
+    return parsed.success ? parsed.data : null;
+  }
+  saveStatusLine(id: string, value: ConversationStatusLine): void {
+    this.sqlite
+      .prepare("UPDATE conversations SET status_line = ? WHERE id = ?")
+      .run(JSON.stringify(value), id);
+  }
+  usageWindows(): UsageWindows | null {
+    const row = this.sqlite
+      .prepare("SELECT value FROM settings WHERE key = 'usage.windows'")
+      .get() as { value: string } | undefined;
+    if (!row) return null;
+    const parsed = usageWindowsSchema.safeParse(JSON.parse(row.value));
+    return parsed.success ? parsed.data : null;
+  }
+  saveUsageWindows(value: UsageWindows): void {
+    this.sqlite
+      .prepare(
+        "INSERT INTO settings (key, value) VALUES ('usage.windows', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       )
       .run(JSON.stringify(value));
   }

@@ -12,6 +12,7 @@ import type {
 } from "../../../../shared/events";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
+import type { ConversationStatusLine, UsageWindows } from "../../../../shared/status-line";
 export type ConversationKind = "chat" | "triage" | "design" | "impl" | "thread";
 export type Conversation = {
   id: string;
@@ -105,6 +106,10 @@ export interface ConversationStore {
   finishAnswers(id: string, questionSeq: number): void;
   clearQuestionsBefore(id: string, startSeq: number): boolean;
   saveRateLimit(value: unknown): void;
+  statusLine(id: string): ConversationStatusLine | null;
+  saveStatusLine(id: string, value: ConversationStatusLine): void;
+  usageWindows(): UsageWindows | null;
+  saveUsageWindows(value: UsageWindows): void;
   reserveRelease(id: string, token: string, milliseconds: number): void;
   clearReleaseInTransaction(id: string, token: string): Result<void, ReleaseCleanupFailure>;
   isUsageTimerRetired(id: string, lastSeq: number): boolean;

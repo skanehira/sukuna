@@ -42,7 +42,9 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
 
   const actionRow = help.getByText("Space p、Space T", { exact: true });
   await actionRow.click();
-  await expect(another.getByRole("status")).toContainText("tree.focus");
+  await expect(help.getByRole("option").filter({ hasText: "Space p、Space T" })).toContainText(
+    "tree.focus",
+  );
   await capture(another, "新しいキーを反映したヘルプと動作の名前");
 
   await page.keyboard.press("Space");

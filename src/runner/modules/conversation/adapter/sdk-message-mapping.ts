@@ -73,7 +73,21 @@ const messageSchema = z.looseObject({
   session_id: z.string().optional(),
   parent_tool_use_id: z.string().nullable().optional(),
   error: z.string().optional(),
-  message: z.object({ content: z.array(blockSchema) }).optional(),
+  model: z.string().optional(),
+  fast_mode_state: z.string().optional(),
+  message: z
+    .object({
+      content: z.array(blockSchema),
+      model: z.string().optional(),
+      usage: z
+        .looseObject({
+          input_tokens: z.number().optional(),
+          cache_creation_input_tokens: z.number().nullable().optional(),
+          cache_read_input_tokens: z.number().nullable().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
   event: z
     .looseObject({
       type: z.string(),
@@ -102,6 +116,8 @@ const messageSchema = z.looseObject({
     .optional(),
   total_cost_usd: z.number().optional(),
   duration_ms: z.number().optional(),
+  duration_api_ms: z.number().optional(),
+  modelUsage: z.record(z.string(), z.looseObject({ contextWindow: z.number() })).optional(),
   permission_denials: z.array(z.unknown()).optional(),
   terminal_reason: z.string().nullable().optional(),
   rate_limit_info: z
@@ -110,6 +126,8 @@ const messageSchema = z.looseObject({
       resetsAt: z.number().nullable().optional(),
       overageStatus: z.string().nullable().optional(),
       errorCode: z.string().nullable().optional(),
+      rateLimitType: z.string().nullable().optional(),
+      utilization: z.number().nullable().optional(),
     })
     .optional(),
   task_id: z.string().optional(),
@@ -175,7 +193,16 @@ export function mapSdkMessage(
   const m = parsed.data;
   const parentToolUseId = m.parent_tool_use_id ?? null;
   if (m.type === "system" && m.subtype === "init")
-    return [{ kind: "init", sessionId: m.session_id ?? "" }];
+    return [
+      {
+        kind: "init",
+        sessionId: m.session_id ?? "",
+        model: m.model ?? "",
+        modelDisplayName: null,
+        thinking: null,
+        fast: m.fast_mode_state === "on",
+      },
+    ];
   if (m.type === "stream_event") return streamOutputs(m.event, parentToolUseId);
   if (m.type === "assistant") {
     const outputs: AgentOutput[] = m.error ? [{ kind: "assistant_error", error: m.error }] : [];
@@ -197,6 +224,16 @@ export function mapSdkMessage(
           parentToolUseId,
         });
     }
+    const usage = m.message?.usage;
+    if (usage && parentToolUseId === null)
+      outputs.push({
+        kind: "context_usage",
+        model: m.message?.model ?? "",
+        tokens:
+          (usage.input_tokens ?? 0) +
+          (usage.cache_creation_input_tokens ?? 0) +
+          (usage.cache_read_input_tokens ?? 0),
+      });
     return outputs;
   }
   if (m.type === "user")
@@ -249,6 +286,11 @@ export function mapSdkMessage(
         },
         costUsd: m.total_cost_usd ?? 0,
         durationMs: m.duration_ms ?? 0,
+        apiDurationMs: m.duration_api_ms ?? 0,
+        contextWindows: Object.fromEntries(
+          Object.entries(m.modelUsage ?? {}).map(([model, value]) => [model, value.contextWindow]),
+        ),
+        fast: m.fast_mode_state === "on",
         permissionDenials: m.permission_denials?.length ?? 0,
         terminalReason: m.terminal_reason ?? null,
       },
@@ -262,6 +304,8 @@ export function mapSdkMessage(
         resetsAt: m.rate_limit_info.resetsAt ?? null,
         overageStatus: m.rate_limit_info.overageStatus ?? null,
         errorCode: m.rate_limit_info.errorCode ?? null,
+        rateLimitType: m.rate_limit_info.rateLimitType ?? null,
+        utilization: m.rate_limit_info.utilization ?? null,
         raw,
       },
     ];

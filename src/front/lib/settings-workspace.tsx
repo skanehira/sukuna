@@ -3,7 +3,6 @@ import type { BufferController } from "../buffer/controller";
 import {
   projectSettingsUrl,
   setGlobalFlowPaused,
-  showGlobalFlowStatus,
   useProjectSection,
   type ProjectSectionOptions,
 } from "../components/settings/project-section";
@@ -88,7 +87,6 @@ export function registerSettingsCommands(
   ];
   if (projects && settings) {
     remove.push(
-      showGlobalFlowStatus(controller, settings),
       ...(
         [
           ["pause", true, "自動フローを一時停止する"],

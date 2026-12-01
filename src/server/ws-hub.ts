@@ -311,7 +311,15 @@ export class WsHub {
       this.publish({ topic, seq: notice.seq, type: "changed", payload: {} });
       this.inbox([], [notice.issue_id], [notice.project_id]);
     } else if (notice.kind === "project") this.inbox([], [], [notice.project_id]);
-    else if (notice.kind === "notice") {
+    else if (notice.kind === "usage_windows") {
+      const message: ServerMessage = {
+        topic: "app",
+        seq: ++this.seq,
+        type: "usage_windows",
+        payload: notice.windows,
+      };
+      for (const client of this.clients.keys()) this.send(client, message);
+    } else if (notice.kind === "notice") {
       const { kind: _, ...payload } = notice;
       this.publish({ topic: "app", seq: ++this.seq, type: "notice", payload });
     }

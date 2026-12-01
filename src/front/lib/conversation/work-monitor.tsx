@@ -170,17 +170,6 @@ export class WorkMonitor {
         );
       }),
     ];
-    controller.setHints("timeline", [
-      ["timeline.next", "次の木"],
-      ["timeline.prev", "前の木"],
-      ["agent.stop", "止める"],
-      ["right.close", "閉じる"],
-    ]);
-    controller.setHints("timeline-task", [
-      ["view.prev", "タイムラインへ"],
-      ["agent.stop", "止める"],
-      ["right.close", "閉じる"],
-    ]);
     let opening = controller.right.openingRevision();
     let screen = controller.screenOpening();
     const unsubscribeRight = controller.subscribe(() => {

@@ -416,17 +416,14 @@ it("全体の一時停止と再開をコマンドで保存し、設定を読み�
   await act(async () => app.controller.command(":pause"));
   await app.select("自動フロー  停止中");
   expect(app.buffer()).toHaveTextContent("自動フローを再開する");
-  expect(screen.getByRole("status")).toHaveTextContent("自動フロー停止中");
   expect(app.notify).toHaveBeenCalledWith("自動フローを一時停止しました", "info");
   await act(async () => app.controller.command(":resume"));
   await app.select("自動フロー  動作中");
   expect(app.buffer()).toHaveTextContent("自動フローを一時停止する");
-  expect(screen.getByRole("status")).not.toHaveTextContent("自動フロー停止中");
   expect(app.notify).toHaveBeenCalledWith("自動フローを再開しました", "info");
   await act(async () => app.externalFlowChange(true));
   await app.select("自動フロー  停止中");
   expect(app.buffer()).toHaveTextContent("自動フローを再開する");
-  expect(screen.getByRole("status")).toHaveTextContent("自動フロー停止中");
   expect(app.writes()).toEqual([
     { path: "/api/settings/flow-paused", method: "PUT", body: { paused: true } },
     { path: "/api/settings/flow-paused", method: "PUT", body: { paused: false } },
@@ -447,8 +444,6 @@ it("プロジェクトの操作で一時停止し、そのプロジェクトの�
   expect(app.fetcher.mock.calls.length).toBe(reads);
   await act(async () => app.inboxChanged([first.id]));
   await app.select("モデル  sonnet");
-  await act(async () => app.externalFlowChange(true));
-  expect(screen.getAllByText("自動フロー停止中", { exact: true })).toHaveLength(1);
 });
 
 it("名前の指定、現在の会話、ツリーに無い issue から設定を開き、取り込みと利用量へ移る", async () => {
@@ -471,15 +466,9 @@ it("名前の指定、現在の会話、ツリーに無い issue から設定を
   expect(app.navigate).toHaveBeenLastCalledWith("/usage");
 });
 
-it("値の欄に欄の種類に合うキーと番号で実行するヒントを示し、番号を受け付ける", async () => {
+it("値の欄の行から、番号を受け付けてメニューの操作を実行する", async () => {
   const app = await setup();
-  await app.select("許可の扱い");
-  const status = screen.getByRole("status");
-  expect(status).toHaveTextContent("Enter 選ぶ");
-  expect(status).toHaveTextContent("番号 Enter 操作を実行");
   await app.select("実装の同時実行");
-  expect(status).toHaveTextContent("Enter 書く");
-  expect(status).toHaveTextContent("Ctrl+a / Ctrl+x 増やす / 減らす");
   const registration = app
     .rows()
     .find((line) => line.textContent?.includes("プロジェクトを登録する"));

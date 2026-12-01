@@ -6,6 +6,7 @@ import { answersSchema, originSchema, runStateSchema } from "./events";
 import { timelineInputCommentSchema } from "./progress/schema";
 import { timelineAnchorSchema, validTimelineAnchors } from "./progress/draft";
 import { restoreConversationDraftSchema, type PublicConversation } from "./conversation/api";
+import { usageWindowsSchema } from "./status-line";
 
 export const RUNNER_IPC_TIMEOUT_MS = 10_000;
 export const RUNNER_IPC_DEADLINE_HEADER = "x-sukuna-ipc-deadline";
@@ -122,9 +123,19 @@ export const runnerNoticeSchema = z.discriminatedUnion("kind", [
     kind: z.literal("conversation_parts"),
     conversation_id: z.string(),
     parts: z.array(
-      z.enum(["queue", "answers", "draft", "recap", "stock", "threads", "background_wait"]),
+      z.enum([
+        "queue",
+        "answers",
+        "draft",
+        "recap",
+        "stock",
+        "threads",
+        "background_wait",
+        "status_line",
+      ]),
     ),
   }),
+  z.object({ kind: z.literal("usage_windows"), windows: usageWindowsSchema }),
   z.object({
     kind: z.literal("issue"),
     issue_id: z.string(),

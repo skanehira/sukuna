@@ -1,4 +1,5 @@
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
+import type { PublicStatusLine } from "../../../../shared/status-line";
 import type { Result } from "neverthrow";
 import type { WorkspaceSwitchAttempt, WorkspaceSwitchReceipt } from "../../../../shared/ipc";
 import type {
@@ -55,6 +56,7 @@ export interface ConversationRepository {
   hasQuestionBefore(id: string, beforeSeq: number): boolean;
   pendingAnswers(id: string): PendingAnswers | null;
   backgroundWait(id: string): BackgroundWait | null;
+  statusLine(id: string): PublicStatusLine;
   saveAnswers(id: string, pending: PendingAnswers, now: number): void;
   reopen(id: string): string[];
 }

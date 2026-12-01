@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: xterm.js と専用 WebSocket を画面の寿命に合わせて管理する
 import { useEffect } from "react";
 import type { OpenTerminalInput, TerminalOpened } from "../../../shared/api/terminal";
@@ -6,7 +6,8 @@ import type { StockItem } from "../../../shared/stock";
 import { Buffer, type BufferHandle } from "../../buffer/Buffer";
 import type { BufferController } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
-import type { ActionContext } from "../../buffer/keymap/registry";
+import { resolveHints } from "../../buffer/hints";
+import type { ActionContext, KeymapEntry } from "../../buffer/keymap/registry";
 import type { LineInfo } from "../../buffer/line";
 import { TerminalInput } from "../../buffer/terminal";
 import type { Conversation } from "../../lib/conversation/types";
@@ -40,12 +41,11 @@ type Status =
   | { kind: "ended"; code: number };
 
 const viewName = "terminal-output";
-const normalHints: [string, string][] = [
-  ["prompt.open", "入力へ戻る"],
-  ["stock.question", "質問"],
-  ["stock.instruct", "指示"],
-  ["back", "戻る"],
-];
+function normalKeyHint(controller: BufferController, entries: KeymapEntry[]): string {
+  return resolveHints([["terminal.normal", "Normal へ"]], entries, controller.actions, "terminal")
+    .map(([key, label]) => `${key} ${label}`)
+    .join("");
+}
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : "ターミナルを開けませんでした";
 
@@ -216,6 +216,7 @@ export function TerminalPage({
 }) {
   const [record, setRecord] = useState(initial);
   const [mode, setMode] = useState(initialMode);
+  const entries = useSyncExternalStore(controller.subscribe, controller.bindingSnapshot);
   const outputMode = useRef(initialMode);
   const [status, setStatus] = useState<Status>({ kind: "connecting" });
   const [lines, setLines] = useState<string[]>([]);
@@ -393,7 +394,6 @@ export function TerminalPage({
       surface.current?.scrollToBottom();
       return true;
     };
-    controller.setHints(viewName, normalHints);
     const remove = [
       controller.registerActionInterceptor("prompt.open", { views: [viewName], run: input }),
       ...(["question", "instruction"] as const).map((kind) =>
@@ -430,7 +430,11 @@ export function TerminalPage({
           : undefined;
 
   return (
-    <Frame title={title} side="main">
+    <Frame
+      title={title}
+      side="main"
+      aside={mode === "input" ? normalKeyHint(controller, entries) : undefined}
+    >
       <div
         ref={host}
         hidden={mode !== "input"}

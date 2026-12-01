@@ -278,14 +278,14 @@ describe("設定の通常操作", () => {
       action: "agent.stop",
     });
     const documented = [
-      "Space x、Q  AI を止める  会話",
-      "z o  差分を開く  会話",
-      "z c  差分を畳む  会話",
-      "d d  預けた指示を取り消す  会話",
-      "c c  預けた指示を直す  会話",
-      "u  預けた指示を戻す  会話",
-      ":stop  AI を止める  会話",
-      ":images  画像を外す  会話",
+      "Space x、Q  AI を止める  agent.stop  会話",
+      "z o  差分を開く  diff.expand  会話",
+      "z c  差分を畳む  diff.collapse  会話",
+      "d d  預けた指示を取り消す  item.delete  会話",
+      "c c  預けた指示を直す  item.edit  会話",
+      "u  預けた指示を戻す  item.undo  会話",
+      ":stop  AI を止める  —  会話",
+      ":images  画像を外す  —  会話",
     ];
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
@@ -308,7 +308,7 @@ describe("設定の通常操作", () => {
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(textInBuffer(f.main)).toContain("Space x、Q  AI を止める  会話");
+    expect(textInBuffer(f.main)).toContain("Space x、Q  AI を止める  agent.stop  会話");
   });
 
   it("会話を開いていないヘルプで、直近・目次・決まったこと・検索の割り当てを編集できる", async () => {
@@ -330,11 +330,11 @@ describe("設定の通常操作", () => {
         .filter((row) => recapLabels.has(row.split("  ")[1]));
     await waitFor(() =>
       expect(recapRows()).toEqual([
-        "Space i  直近  会話",
-        "Space m、Space M  目次  会話",
-        "Space d  決まったこと  会話",
-        "/  目次と決まったことを検索する  目次・決まったこと",
-        ":toc  章の始まりを移す  会話",
+        "Space i  直近  recap.recent  会話",
+        "Space m、Space M  目次  recap.toc  会話",
+        "Space d  決まったこと  recap.decisions  会話",
+        "/  目次と決まったことを検索する  recap.search  目次・決まったこと",
+        ":toc  章の始まりを移す  —  会話",
       ]),
     );
     await f.command(":map <Space>I recap.recent");
@@ -350,11 +350,11 @@ describe("設定の通常操作", () => {
     ]);
     await waitFor(() =>
       expect(recapRows()).toEqual([
-        "Space i、Space I  直近  会話",
-        "Space m、Space M、Space T  目次  会話",
-        "Space d、Space D  決まったこと  会話",
-        "/、Space S  目次と決まったことを検索する  目次・決まったこと",
-        ":toc  章の始まりを移す  会話",
+        "Space i、Space I  直近  recap.recent  会話",
+        "Space m、Space M、Space T  目次  recap.toc  会話",
+        "Space d、Space D  決まったこと  recap.decisions  会話",
+        "/、Space S  目次と決まったことを検索する  recap.search  目次・決まったこと",
+        ":toc  章の始まりを移す  —  会話",
       ]),
     );
   });
@@ -364,12 +364,12 @@ describe("設定の通常操作", () => {
     const rows = () => textInBuffer(f.main).split("\n");
     expect(rows()).toEqual(
       expect.arrayContaining([
-        "Space b  会話とスレッドの一覧  どこでも",
-        "Space z  会話を締めくくる  会話",
-        "Space f  issue と会話を検索  どこでも",
-        ":convs  会話とスレッドの一覧  共通",
-        ":close  会話を締めくくる  会話",
-        ":find  issue と会話を検索  共通",
+        "Space b  会話とスレッドの一覧  conversation.list  どこでも",
+        "Space z  会話を締めくくる  conversation.close  会話",
+        "Space f  issue と会話を検索  search.open  どこでも",
+        ":convs  会話とスレッドの一覧  —  共通",
+        ":close  会話を締めくくる  —  会話",
+        ":find  issue と会話を検索  —  共通",
       ]),
     );
     await f.command(":map <Space>B conversation.list");
@@ -383,9 +383,9 @@ describe("設定の通常操作", () => {
     await waitFor(() =>
       expect(rows()).toEqual(
         expect.arrayContaining([
-          "Space b、Space B  会話とスレッドの一覧  どこでも",
-          "Space z、Space Z  会話を締めくくる  会話",
-          "Space f、Space F  issue と会話を検索  どこでも",
+          "Space b、Space B  会話とスレッドの一覧  conversation.list  どこでも",
+          "Space z、Space Z  会話を締めくくる  conversation.close  会話",
+          "Space f、Space F  issue と会話を検索  search.open  どこでも",
         ]),
       ),
     );
@@ -460,13 +460,17 @@ describe("設定の通常操作", () => {
       screen: "help",
       entries: [{ keys: "Q", context: "normal", to: { action } }],
     });
-    await waitFor(() => expect(textInBuffer(f.main).split("\n")).toContain(`Q  ${label}  会話`));
+    await waitFor(() =>
+      expect(textInBuffer(f.main).split("\n")).toContain(`Q  ${label}  ${action}  会話`),
+    );
     await f.command(`:map W ${action}`);
     expect(f.entries()).toEqual([
       { keys: "Q", context: "normal", to: { action } },
       { keys: "W", context: "normal", to: { action } },
     ]);
-    await waitFor(() => expect(textInBuffer(f.main).split("\n")).toContain(`Q、W  ${label}  会話`));
+    await waitFor(() =>
+      expect(textInBuffer(f.main).split("\n")).toContain(`Q、W  ${label}  ${action}  会話`),
+    );
     expect(f.controller.actions.get(action)).toBeUndefined();
   });
 
@@ -535,7 +539,7 @@ describe("設定の通常操作", () => {
     await f.command(":map Q tree.focus");
     await f.command(":h");
     const help = await screen.findByRole("region", { name: "ヘルプ" });
-    expect(help.textContent).toContain("Space p、Q  ツリー  共通");
+    expect(help.textContent).toContain("Space p、Q  ツリー  tree.focus  共通");
   });
 
   it.each(["agent.stop", "tree.focus"])(

@@ -3,7 +3,6 @@ import { useRef } from "react";
 import { useEffect } from "react";
 import { Buffer, type BufferHandle } from "../buffer/Buffer";
 import { ItemWindow } from "../items/ItemWindow";
-import type { BufferController } from "../buffer/controller";
 import type { BufferMarks } from "../buffer/marks";
 import type { ColumnDef, FieldValue, LineInfo } from "../buffer/line";
 import type { BufferSide } from "../buffer/theme";
@@ -46,8 +45,6 @@ export function ListingBuffer({
   side,
   viewName,
   posKey,
-  controller,
-  status = "",
   ready = true,
   marks,
   initialPosition,
@@ -59,21 +56,12 @@ export function ListingBuffer({
   side: BufferSide;
   viewName: string;
   posKey: string;
-  controller?: BufferController;
-  status?: string;
   ready?: boolean;
   marks?: BufferMarks;
   initialPosition?: { line: number; column: number };
   buffer?: boolean;
   onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
 }) {
-  useEffect(() => {
-    const remove = status
-      .split("|")
-      .filter(Boolean)
-      .map((text, index) => controller?.registerStatusItem(`inbox:${index}`, text));
-    return () => remove.forEach((fn) => fn?.());
-  }, [controller, status]);
   const props = { lines, columns, side, viewName, posKey, ready, marks };
   return buffer ? (
     <ListingCodeBuffer {...props} initialPosition={initialPosition} />

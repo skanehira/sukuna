@@ -5,7 +5,7 @@ export function buildTree(snapshot: InboxSnapshot): ProjectsResponse {
     projects: snapshot.projects.map((p) => ({
       id: p.id,
       name: p.name,
-      flowPaused: p.flowPaused,
+      flowPaused: p.flowPaused || snapshot.flowPaused,
       conversations: p.conversations
         .filter((c) => c.kind === "chat" && c.closedAt === null)
         .map((c) => ({ id: c.id, title: c.title ?? "" })),

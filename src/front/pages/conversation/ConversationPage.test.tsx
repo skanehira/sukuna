@@ -2277,7 +2277,7 @@ describe("入力欄の画像の段", () => {
       selected: 3,
       mode: "IMAGE",
       hint: "h l 選ぶ　d 外す　Enter 開く　Ctrl+w k 本文へ画像 3 件 (送信時に一緒に送る)",
-      status: "IMAGE指示h l 選ぶd 外すEnter 開くCtrl+w k 本文へ:h ヘルプ",
+      status: "IMAGE",
     });
     press("l");
     expect(selected()).toBe(3);

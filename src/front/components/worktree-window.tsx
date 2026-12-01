@@ -18,11 +18,6 @@ const columns: ColumnDef[] = [
 const rowId = (item: WorktreeItem) => item.id ?? "main";
 export const isWorktreeListOf = (projectId: string) => (key: unknown) =>
   Array.isArray(key) && key[0] === "worktrees" && key[2] === projectId;
-const hints: [string, string][] = [
-  ["open", "この worktree に切り替える"],
-  ["item.delete", "消す"],
-  ["right.close", "閉じる"],
-];
 
 function rowText(item: WorktreeItem) {
   const details = [
@@ -127,7 +122,6 @@ export function WorktreeWindow({
   }, [api, controller, location.projectName, mutate, projectId]);
 
   useEffect(() => {
-    controller.setHints(worktreeView, hints);
     return controller.registerActionInterceptor("item.delete", {
       views: [worktreeView],
       run(context) {

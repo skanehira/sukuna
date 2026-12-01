@@ -63,8 +63,15 @@ export interface AgentSession {
   interrupt(): Promise<void>;
   stopBackgroundTasks(): Promise<void>;
   commands(): Promise<Command[]>;
+  usageWindows(): Promise<Result<UsageWindowsAnswer, AgentError>>;
   close(): void;
 }
+export type UsageWindowAnswer = { percent: number | null; resetsAt: number | null } | null;
+export type UsageWindowsAnswer = {
+  available: boolean;
+  fiveHour: UsageWindowAnswer;
+  sevenDay: UsageWindowAnswer;
+};
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -92,12 +99,21 @@ export type BackgroundTaskEntry = {
   ambient: boolean;
 };
 export type AgentOutput =
-  | { kind: "init"; sessionId: string }
+  | {
+      kind: "init";
+      sessionId: string;
+      model: string;
+      modelDisplayName: string | null;
+      thinking: boolean | null;
+      fast: boolean;
+    }
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
   | { kind: "message_start"; parentToolUseId: string | null }
   | { kind: "output_chars"; characters: number; parentToolUseId: string | null }
   | { kind: "message_usage"; outputTokens: number; parentToolUseId: string | null }
   | { kind: "assistant_text"; uuid: string; text: string; parentToolUseId: string | null }
+  | { kind: "context_usage"; model: string; tokens: number }
+  | { kind: "effort"; level: string | null }
   | {
       kind: "tool_use";
       uuid: string;
@@ -124,6 +140,8 @@ export type AgentOutput =
       resetsAt: number | null;
       overageStatus: string | null;
       errorCode: string | null;
+      rateLimitType: string | null;
+      utilization: number | null;
       raw: unknown;
     }
   | {
@@ -161,6 +179,9 @@ export type AgentOutput =
       usage: TokenUsage;
       costUsd: number;
       durationMs: number;
+      apiDurationMs: number;
+      contextWindows: Record<string, number>;
+      fast: boolean;
       permissionDenials: number;
       terminalReason: string | null;
     };

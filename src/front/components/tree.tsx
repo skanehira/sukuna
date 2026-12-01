@@ -115,11 +115,6 @@ export function registerTreeActions(
   store: InboxStore,
   rows: RowActions,
 ) {
-  controller.setHints("tree", [
-    ["open", "開く"],
-    ["item.delete", "締めくくる・取り下げる"],
-    ["win.right", "主のウィンドウへ"],
-  ]);
   const remove = controller.registerActionInterceptor("item.delete", {
     views: ["tree"],
     run(context) {
@@ -143,6 +138,5 @@ export function registerTreeActions(
   });
   return () => {
     remove();
-    controller.setHints("tree", []);
   };
 }

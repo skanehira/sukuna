@@ -928,12 +928,12 @@ it.each([false, true])(
       await find(closeTitle, "この会話を閉じる");
       const view = choose(closeTitle, "この会話を閉じる");
       key(view, "1");
-      expect(screen.getByRole("status")).toHaveTextContent("1 Enter");
+      expect(app.controller.snapshot().number).toBe("1");
       const main = editor(mainTitle);
       if (moveToMain) {
         act(() => main.contentDOM.focus());
         key(main, "3");
-        expect(screen.getByRole("status")).toHaveTextContent("3 Enter");
+        expect(app.controller.snapshot().number).toBe("3");
       }
       working = true;
       act(() =>
@@ -949,7 +949,7 @@ it.each([false, true])(
       await find(closeTitle, "AI を止めて、この会話を閉じる");
       if (moveToMain) {
         expect(main.contentDOM).toHaveFocus();
-        expect(screen.getByRole("status")).toHaveTextContent("3 Enter");
+        expect(app.controller.snapshot().number).toBe("3");
         key(main, "Enter");
         expect(screen.getByRole("alert")).toHaveTextContent("3 番の操作は、この画面にありません");
         choose(closeTitle, "worktree とファイルは消しません。");
@@ -969,7 +969,7 @@ it.each([false, true])(
   },
 );
 
-it("右の締めくくりを更新しても、主の選択とコピーの案内が残る", async () => {
+it("右の締めくくりを更新しても、主の選択が残る", async () => {
   let working = false;
   const app = mount("/conversations/c1", (request) => {
     if (request.path.endsWith("/closing-summary"))
@@ -1021,7 +1021,6 @@ it("右の締めくくりを更新しても、主の選択とコピーの案内�
     await find(closeTitle, "AI を止めて、この会話を閉じる");
     expect(main.contentDOM).toHaveFocus();
     expect(status.getByText("VISUAL", { exact: true })).toBeVisible();
-    expect(status.getByText("コピー", { exact: true })).toBeVisible();
     key(main, "y");
     await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith("在庫"));
     expect(status.getByText("NORMAL", { exact: true })).toBeVisible();
@@ -1139,31 +1138,4 @@ it("一覧の経過表示を環境の30秒タイマーで更新し、画面を�
     app.close();
   }
   expect(scheduled.size).toBe(0);
-});
-
-it("一覧・検索の操作をステータス行に示し、削除の確認では y/n を優先する", async () => {
-  const list = mount("/convs");
-  try {
-    await find(listTitle, "閉じた相談");
-    const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("Enter 開く");
-    expect(status).toHaveTextContent("d d 削除");
-    expect(status).toHaveTextContent("- 戻る");
-    key(choose(listTitle, "閉じた相談"), "d", "d");
-    expect(status).toHaveTextContent("y 実行する");
-    expect(status).toHaveTextContent("n やめる");
-    expect(status).not.toHaveTextContent("d d 削除");
-  } finally {
-    list.close();
-  }
-  const search = mount("/search?q=在庫");
-  try {
-    await find(searchTitle, "在庫の質問");
-    const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("Enter 開く");
-    expect(status).toHaveTextContent("- 戻る");
-    expect(status).not.toHaveTextContent("d d 削除");
-  } finally {
-    search.close();
-  }
 });
