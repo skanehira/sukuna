@@ -685,6 +685,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | 会話とスレッドの一覧から右に開くスレッドの記録で、結果とツールの実行のまとまりを畳んで開閉し、札を置く | UI | `src/front/components/lifecycle/ThreadPreview.tsx` | 足す |
 | 結果の本文とツールの実行のまとまりの中の行への移動 (URL で指定した箇所、ストックの引用、決まったことなど)、移動前にまとまりと結果を開く | UI | `src/front/pages/conversation/ConversationPage.tsx`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/recap/session.ts` | 足す |
 | 記録へ移る前と、主のウィンドウでジャンプの履歴の行を復元する前に、そのウィンドウの会話に畳んだまとまりと結果を開かせる口 (本文の行番号が無い位置でも、記録の `seq` でまとまりを開かせる) と、行の変更を反映してから探すこと。復元した行を画面の先頭に出すこと | UI | `src/front/buffer/controller.ts`、`src/front/buffer/Buffer.tsx` | 足す |
+| 畳んだまとまりと結果の中の行も含めた会話の行を、]c / [c の印の判定に渡す口。印が畳んだ行の中にだけあるときのお知らせ (`features/stock-thread.md`「印」) | UI | `src/front/buffer/controller.ts`、`src/front/lib/conversation/session.ts`、`src/front/lib/stock/workspace.tsx` | 足す |
 | 結果を開かせる口の登録を、会話の接続 (`connect`) から、ウィンドウに行を入れる処理 (`bind`。主のウィンドウの初期化で呼ぶ) へ移す。`bind` は目次の読み込みの後にも呼ばれるので、登録していないときだけ登録する。外すのは `connect` の後始末で、その登録が返した解除を呼び、登録していない状態に戻す | UI | `src/front/lib/conversation/session.ts` | 足す |
 | ツールの結果の画像の表示 (`src/front/pages/issue/pr-images.ts` と同じ作り) | UI | `src/front/pages/conversation/tool-images.ts` | 作る |
 | ツールの結果の画像の表示を会話の画面に組み込む | UI | `src/front/pages/conversation/ConversationPage.tsx` | 足す |
