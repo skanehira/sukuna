@@ -969,7 +969,7 @@ type AppTool = {
 - 1 回きりの呼び出しには、`purpose` が同じで、`prompt` が `match` に合う最初の `completions` の `text` を返す。合うものが無ければ空の文字を返す。`text` の中身の形は、呼び出す機能が決める
 - `commands` は、一覧だけを取る呼び出しと、開いた実行の `commands()` の両方が返す一覧である。無ければ空の一覧を返す。名前は実物と同じく先頭の `/` を含めない
 - 時間を待つ段は持たない。作業中の状態は `hold` で作り、実時間を待たずにテストを進める
-- `shell` は、偽物の AI に git の操作 (コミット、push、merge) をさせるためにある。E2E では本物の git で動く。ユニットテストでは、テストが登録した処理が git の偽物に対して動く (「git の偽物」)
+- `shell` は、偽物の AI に git の操作 (コミット、push、merge) やコマンドの実行をさせるためにある。E2E では `/bin/sh -c` で実行する。ユニットテストでは、テストが登録した処理が動く (「外界を使うテスト」)
 - `fork` は新しい UUID を返し、元の会話の規則をそのまま使う。再開は同じ台本の続きを使う
 - 時計とタイマーは `Clock` の Port で受け、テストでは進められる偽物を渡す
 
@@ -998,12 +998,49 @@ interface GhRunner {
 - 偽物は受けた引数と `stdin` を順に覚え、テストが投稿の中身を確かめられるようにする
 - 台本の中身 (どの `gh` の呼び出しに何を返すか) は、`gh` を呼ぶ機能が決める
 
+#### 外界を使うテスト
+
+ユニットテスト (`CI=1 vp test --run`) は、外界を偽物に差し替えて流す。外界とは、テストのプロセスの外のコマンド・端末・OS の資源と、実時間の待ちである。一時ディレクトリのファイルと本物の SQLite は外界に数えず、そのまま使う。E2E は外界の実物を使う。
+
+決定: 外界の実物を使ってよいのは、次の 2 つの場合だけにする
+1. アダプタのテストで、本番のコードが外界を呼ぶ形のうち E2E が通らないものを、1 件ずつ確かめる
+2. 確かめる振る舞いそのものがプロセスをまたぐ (2 つのプロセスの SQLite のロック、プロセスの再起動、開発用のコマンドの起動)
+
+理由: テストで確かめるのは、アプリが外界に何を頼み、返った結果をどう扱うかである。外界の挙動は外界自身が保証する。外界の実物は起動が遅く、実時間で待つテストは負荷で落ちる
+採らなかった案: git だけを偽物にする (rg・端末・シェル・タイマーの実物が残り、同じ理由で遅く、落ちやすいままになる)
+
+外界ごとの扱いは次のとおりである。
+
+| 外界 | ユニットテストでの扱い | 実物で残すテスト |
+| --- | --- | --- |
+| git | 下の「git の偽物」 | 「git の偽物」の「本物の git で確かめる呼び出し」の表 |
+| 偽物の AI の台本の `shell` の段 (`/bin/sh -c`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c` で、E2E はこれを使う。ユニットテストは、コマンドの文字列ごとに処理を登録した口を渡し、登録の無いコマンドは失敗にする。`pwd` は作業ディレクトリを返す処理に、合図のファイルを待つループはテストが解く Promise を待つ処理に、git の操作は git の偽物を変える処理に替える。台本の形は変えない | `src/runner/modules/conversation/adapter/scripted-agent.test.ts` の 1 件 (shell の段がコマンドを実際に実行し、出力と終了コードを写す) |
+| rg (ファイルの検索) | ファイルの API を通すテストは、検索の Port (`SearchPort`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | `src/server/modules/workspace/adapter/rg.test.ts` に、本物の rg で `--files` の一覧と `--json` の検索を 1 件ずつ |
+| 擬似端末 (`node-pty`) | `createPtySessions` の `spawn` に偽物を渡す。偽物は入力を記録し、テストが出力と終了を流す | 擬似端末のアダプタのテスト (`src/server/modules/workspace/adapter/pty-session.test.ts`) に、本物の `node-pty` でシェルを開いて `pwd` の出力が届くことを 1 件 |
+| ターミナルの中のジョブを止める `ps` とシグナル (`src/server/modules/workspace/adapter/terminal-jobs.ts`) | `createPtySessions` がジョブを止める処理を受け取れるようにし、ターミナルの API のテストは偽物を渡す。`terminal-jobs.ts` は `ps` の実行と待ちの時計を受け取り、アダプタのテストは `ps` の出力の見本を渡す | `src/server/modules/workspace/adapter/terminal-jobs.test.ts` に、本物の子プロセスで、端末を指定した `ps` と pid を指定した `ps` を 1 件ずつ |
+| タイムラインのファイルを見張る間隔のタイマー (`src/server/modules/conversation/adapter/timeline-watch.ts`) | 見張りが時計を受け取る。テストはファイルを書いてから偽物の時計を進める。届かないことも、時計を進めた後に確かめる | なし (ファイルは一時ディレクトリのものを読む) |
+| テストのコードが起動するコマンド (`/bin/pwd`、`mkdir`) | Node の関数 (`realpathSync`、`mkdirSync`) に替える | なし |
+| 結果がまだ出ていないことを、実時間を待って確かめるテスト (`src/server/modules/stock/adapter/http.test.ts` の 150 ms) | 時計を偽物にするか、待っている処理の Promise がまだ決まっていないことを、実時間を待たずに確かめる | なし |
+| 別のプロセス | 上の決定の 2 に当たるテストだけが使う。同じ準備のプロセスを、テストのケースごとに起動し直さない | 下の一覧 |
+
+別のプロセスを使ってよいテストは次のとおりである。どれも、プロセスをまたぐことが確かめる振る舞いの一部である。
+
+| テストのファイル | 別のプロセスで作るもの |
+| --- | --- |
+| `src/shared/db/startup.test.ts`、`src/runner/backup-startup.integration.test.ts`、`src/shared/workspace/sqlite-worktree-activity.test.ts`、`src/shared/recap/decision-file-store.process.test.ts` | 2 つのプロセスが同じデータベースやファイルを同時に扱う場面 |
+| `src/runner/modules/recap/adapter/update-recap.test.ts`、`src/server/modules/conversation/adapter/lifecycle-http.test.ts`、`src/server/modules/flow/adapter/design-turn-order.test.ts` | 書き込みのロックを持ち続ける別の接続。同じスレッドでロックを持つと、待つ側がロックの解放まで止まるためである |
+| `src/server/restart-update.test.ts`、`src/server/runtime-process.test.ts`、`src/server/runtime.test.ts`、`src/server/main.test.ts`、`src/server/terminal-hmr.test.ts`、`src/runner/app.test.ts`、`src/runner/modules/conversation/adapter/child-processes.test.ts`、`src/runner/modules/conversation/adapter/ipc-socket.test.ts` | 起動・再起動・終了するプロセスと、そのソケット |
+| `src/runner/dev.test.ts`、`src/server/dev-startup.test.ts` | 開発用のコマンド (`vp run dev:runner`、`vp dev`) |
+| `src/server/modules/conversation/adapter/http.test.ts` の待ち行列の競合のテスト | 指示を届ける途中に割り込む、別の接続の編集と取り消し。テストのプロセスは `curl` の同期の呼び出しで止まるので、編集を受けるサーバーは別のプロセスに置く。サーバーはテストのファイルで 1 つだけ起動し、データベースのパスを要求ごとに渡す |
+| `scripts/mutation-changed.test.ts` | 確かめる対象のシェルのスクリプト。スクリプトが呼ぶ `git` は、`git diff` の見本を出す偽の実行ファイルを `PATH` の先頭に置いて差し替える |
+
+- ユニットテストが外界の実物を使っていないかは、子プロセスの起動を記録する仕組みを付けてテスト全体を流して確かめる。たとえば、`node:child_process` の起動の関数を包み、テストのファイルの名前と起動したコマンドを書き出す。この表と各節の「実物で残すテスト」に無い起動が出たら、偽物に替えるか、表に足す
+- 本番のコードに外界の呼び出しを足したら、E2E が通るかを見る。通らなければ、実物で残すテストを 1 件足す
+
 #### git の偽物
 
-ユニットテスト (`CI=1 vp test --run`) は本物の `git` を起動せず、偽物に差し替える。E2E は本物の `git` を使う。
+git は、外界の中でテストが最も多く起動するもの (1 回の実行で約 13,700 回) で、テスト全体の時間の大半を占める。決まりは「外界を使うテスト」のとおりで、この節は git の偽物の形を決める。
 
-決定: ユニットテストは、アプリが `git` に何を頼み、返った結果をどう扱うかだけを確かめる。`git` そのものの挙動は確かめない
-理由: 本物の `git` の起動がテスト全体の時間の大半を占める (1 回の実行で約 13,700 回)。`git` の挙動は `git` 自身が保証している。アプリと本物の `git` のつながりは E2E と、下の「本物の git で確かめる呼び出し」が確かめる
 採らなかった案: テストのリポジトリを使い回して起動の回数を減らす (テストどうしが状態を共有し、順序で結果が変わる)。結合のテストも git の実行器の層で差し替える (git の出力の文字列で状態を真似ることになり、テストが壊れやすい)
 
 偽物は、テストが確かめる層に合わせて 2 つ使う。
@@ -1037,7 +1074,6 @@ interface GhRunner {
 | 処理 | 扱い |
 | --- | --- |
 | ファイルの検索が、シンボリックリンクを探す `ls-files` と `check-ignore` (`src/server/modules/workspace/adapter/rg.ts`) | `GitRunner` を受け取る。既定は本物 |
-| 偽物の AI の台本の `shell` の段 (`src/runner/modules/conversation/adapter/scripted-agent.ts`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c`。偽物の AI に git の操作をさせるテストは、コマンドの文字列ごとに処理を登録した口を渡す。登録した処理は、Port の偽物の状態とファイルを変え、ツールの結果に出す文字を返す。登録の無いコマンドは、コマンドとして `git` を起動するもの (例: `git commit`、`cd a && git add`) なら失敗にし、それ以外 (例: `printf x > .gitignore`) は `/bin/sh -c` で実行する。台本の形と E2E の動きは変えない |
 | 設計の直接の反映 (`src/runner/modules/workspace/adapter/local-design-update.ts` の `updateLocalDesign` と `startRefUpdate`) | 口を足さない。`startRefUpdate` は `update-ref --stdin` を起動し、標準入力でやりとりを続けるので、実行器の偽物で表せない。ユニットテストは `DesignGit` の Port の偽物で通る。成功の経路は E2E (`e2e/design-review.spec.ts`) が通す。失敗の経路は「本物の git で確かめる呼び出し」に入れる |
 | 実装の worktree の片付け (`src/runner/modules/workspace/adapter/owned-cleanup.ts`) | git の操作を `ImplementationGit` のメソッドに移す。片付ける worktree は、結合のテストでは `ImplementationGit` の偽物が作るためである |
 | worktree の削除の記録 (`src/server/modules/workspace/adapter/worktree-removal-storage.ts`) | `rev-parse --git-common-dir` を `WorktreeGitPort` のメソッドに移す。理由は上と同じである |
@@ -1202,6 +1238,8 @@ interface GhRunner {
 | 実装の worktree の片付けと、worktree の削除の記録の git の操作を、Port のメソッドに移す | インフラ | `src/runner/modules/workspace/adapter/owned-cleanup.ts`、`src/server/modules/workspace/adapter/worktree-removal-storage.ts`、`src/runner/modules/flow/domain/impl-ports.ts`、`src/server/modules/workspace/domain/worktree-ports.ts` | 足す |
 | git の Port を外から受け取る口 | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/server/modules/flow/adapter/design-dependencies.ts`、`src/server/modules/flow/adapter/pr-dependencies.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts`、`src/server/modules/issue/adapter/github-import-routes.ts`、`src/server/modules/workspace/adapter/dependencies.ts`、`src/runner/modules/flow/adapter/design-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts`、`src/runner/modules/flow/adapter/stage-flow.ts` | 足す |
 | ファイルの検索の `ls-files` と `check-ignore` を `GitRunner` で起動する | インフラ | `src/server/modules/workspace/adapter/rg.ts` | 足す |
+| ターミナルのジョブを止める処理を外から受け取る口と、`ps` の実行と待ちの時計を受け取る口 | インフラ | `src/server/modules/workspace/adapter/pty-session.ts`、`src/server/modules/workspace/adapter/terminal-jobs.ts` | 足す |
+| タイムラインのファイルの見張りが時計を受け取る口 | インフラ | `src/server/modules/conversation/adapter/timeline-watch.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
 | 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
 | アプリのツールの登録 | ユースケース | `src/runner/modules/conversation/usecase/app-tool-registry.ts` | 足す |
@@ -1287,10 +1325,11 @@ interface GhRunner {
 | SDK の実物の一覧だけを取る呼び出しは、`query` の `cwd` に渡された作業ディレクトリを入れ、`supportedCommands()` の結果を名前と説明の一覧で返し、結果が返ったときも 30 秒で返らないときも `close()` を呼ぶ (SDK の `query` を偽物に差し替える) | 単体 |
 | 偽物の台本で名前が mcp__sukuna__ で始まるツールを呼ぶと、登録した処理が呼ばれ、その戻り値がツールの結果になる | 結合 |
 | 偽物の台本の shell の段は、会話の作業ディレクトリでコマンドを実際に実行し、出力と終了コードをツールの結果に写す | 結合 |
-| 偽物の台本の shell の段は、テストが登録したコマンドでは登録した処理を呼んでその戻り値をツールの結果にし、登録の無いコマンドは、コマンドとして git を起動するものなら失敗にし、それ以外は実際に実行する | 単体 |
+| 偽物の台本の shell の段は、テストが登録したコマンドでは登録した処理を呼んでその戻り値をツールの結果にし、登録の無いコマンドではツールの結果を失敗にする | 単体 |
+| 本番のコードが外界を呼ぶ形のうち E2E が通らないもの (「外界を使うテスト」の「実物で残すテスト」) は、外界の実物でアダプタが組み立てた呼び出しが受け付けられ、返った結果を読んだ値が期待どおりになる | 結合 |
+| タイムラインのファイルの見張りは、ファイルが変わってから偽物の時計を見張りの間隔だけ進めると変化を知らせ、変わらないまま進めても知らせない | 単体 |
 | git の Port の偽物は、画面のサーバーの Port で作った worktree とコミットをランナーの Port から読め、worktree を作ると消すまでそのディレクトリがあり、台本に無い呼び出しを受けると失敗する | 単体 |
 | git の実行器の偽物は、合う応答を上から順に 1 回ずつ返し、応答の前後の処理を呼び、合う応答が無ければ失敗する | 単体 |
-| 本番が呼び、E2E が通らない git の呼び出し (「git の偽物」の「本物の git で確かめる呼び出し」の表) は、本物の git でアダプタが組み立てた引数が受け付けられ、出力を読んだ結果が期待どおりになる | 結合 |
 | gh の偽物は、引数が台本に合う最初の応答を返し、合わなければ fallback を返し、受けた引数を覚える | 単体 |
 | 本番の起動で AI か gh の偽物が指定されていると、そのプロセスの起動が失敗する | 単体 |
 | ランナーへの操作をログに出しても、指示の本文はログに出ない | 単体 |
