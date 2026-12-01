@@ -109,25 +109,27 @@ const TOOL_RESULTS = mk([
   ["you", "あなた"],
   ["text", "テストを実行して、Issue #42 の内容も確認して。"],
   ["ai", "AI", { change: "171:AI の札" }],
-  ["tool", "● Bash(vp test --run)"],
-  ["tool", "", { resultKey: "bash", count: "3 行", change: "171:結果の開閉", details: mk([
-    ["tool", "  ⎿  RUN  会話のテスト", { change: "171:空白行を詰めた本文" }],
-    ["tool", "       ✓ 会話を開く"],
-    ["tool", "     1 passed"],
+  ["tool", "", { groupKey: "tools", count: "5 件", details: mk([
+    ["tool", "● Bash(vp test --run)"],
+    ["tool", "", { resultKey: "bash", count: "3 行", change: "171:結果の開閉", details: mk([
+      ["tool", "  ⎿  RUN  会話のテスト", { change: "171:空白行を詰めた本文" }],
+      ["tool", "       ✓ 会話を開く"],
+      ["tool", "     1 passed"],
+    ]) }],
+    ["tool", "● issue_get()", { go: { s: "issue", project: "shop-api", issue: 42, tab: 0 } }],
+    ["tool", "", { resultKey: "issue", count: "1 行", details: mk([
+      ["tool", '  ⎿  {"number":42,"title":"在庫の引き当てを追加する"}'],
+    ]) }],
+    ["tool", "● Bash(git status --short)"],
+    ["tool", "● Bash(rm -f tmp/cache.json)"],
+    ["tool", "● Bash(mkdir -p tmp/out)"],
+    ["tool", "", { resultKey: "status", count: "2 行・Bash(git status --short)", details: mk([
+      ["tool", "  ⎿   M src/booking/cancel.ts"],
+      ["tool", "     ?? tmp/"],
+    ]) }],
+    ["tool", "  ⎿  (出力なし・Bash(rm -f tmp/cache.json))", { change: "7:どのツールの結果か" }],
+    ["tool", "  ⎿  (出力なし・Bash(mkdir -p tmp/out))", { change: "7:どのツールの結果か" }],
   ]) }],
-  ["tool", "● issue_get()", { go: { s: "issue", project: "shop-api", issue: 42, tab: 0 } }],
-  ["tool", "", { resultKey: "issue", count: "1 行", details: mk([
-    ["tool", '  ⎿  {"number":42,"title":"在庫の引き当てを追加する"}'],
-  ]) }],
-  ["tool", "● Bash(git status --short)"],
-  ["tool", "● Bash(rm -f tmp/cache.json)"],
-  ["tool", "● Bash(mkdir -p tmp/out)"],
-  ["tool", "", { resultKey: "status", count: "2 行・Bash(git status --short)", details: mk([
-    ["tool", "  ⎿   M src/booking/cancel.ts"],
-    ["tool", "     ?? tmp/"],
-  ]) }],
-  ["tool", "  ⎿  (出力なし・Bash(rm -f tmp/cache.json))", { change: "7:どのツールの結果か" }],
-  ["tool", "  ⎿  (出力なし・Bash(mkdir -p tmp/out))", { change: "7:どのツールの結果か" }],
   ["ai", "AI"],
   ["text", "テストはすべて通りました。Issue #42 は承認待ちです。"],
 ]);
@@ -141,11 +143,13 @@ const CONV = mk([
   ["text", "取り消しはいつまでできる?"],
   ["ai", "AI"],
   ["text", "開始の 24 時間前までとします。過ぎたら店舗への連絡を案内します。", { id: "d2" }],
-  ["tool", "● Read(src/booking/cancel.ts)  84 行", { id: "lastread", go: { s: "file", file: "src/booking/cancel.ts" } }],
-  ["tool", "● take_screenshot()"],
-  ["tool", "", { resultKey: "screenshot", count: "1 行・画像 1 件", change: "171:画像付きの結果", details: mk([
-    ["tool", "  ⎿  Took a screenshot of the current page's viewport."],
-    ["shot", "    画像 1 / 1 (Enter で元の大きさで開く)"],
+  ["tool", "", { groupKey: "convtools", count: "2 件", id: "lastread", details: mk([
+    ["tool", "● Read(src/booking/cancel.ts)  84 行", { go: { s: "file", file: "src/booking/cancel.ts" } }],
+    ["tool", "● take_screenshot()"],
+    ["tool", "", { resultKey: "screenshot", count: "1 行・画像 1 件", change: "171:画像付きの結果", details: mk([
+      ["tool", "  ⎿  Took a screenshot of the current page's viewport."],
+      ["shot", "    画像 1 / 1 (Enter で元の大きさで開く)"],
+    ]) }],
   ]) }],
   ["you", "あなた", { id: "c3" }],
   ["text", "在庫の引き当ても同じ API でやりたい。", { id: "mine" }],
@@ -154,10 +158,12 @@ const CONV = mk([
   ["text", "在庫の引き当ては、予約の作成と同じトランザクションで行います。"],
   ["text", "在庫が足りないときは、予約を作らずにエラーを返します。", { id: "short" }],
   ["text", "引き当ての期限は 30 分とし、過ぎたら自動で戻します。", { id: "limit" }],
-  ["tool", "● Update(docs/design/features/stock.md)  追加 2 行、削除 1 行", { go: { s: "file", file: "docs/design/features/stock.md" } }],
-  ["del", "  12 - 在庫は出荷時に減らす。"],
-  ["add", "  12 + 在庫は予約の作成時に引き当て、出荷時に減らす。"],
-  ["add", "  13 + 引き当ては 30 分で期限切れになる。"],
+  ["tool", "", { groupKey: "convedit", count: "1 件", details: mk([
+    ["tool", "● Update(docs/design/features/stock.md)  追加 2 行、削除 1 行", { go: { s: "file", file: "docs/design/features/stock.md" } }],
+    ["del", "  12 - 在庫は出荷時に減らす。"],
+    ["add", "  12 + 在庫は予約の作成時に引き当て、出荷時に減らす。"],
+    ["add", "  13 + 引き当ては 30 分で期限切れになる。"],
+  ]) }],
   ["text", "決めてほしいことが 2 つあります。"],
   ["ask", "Q1. 期限切れの引き当てを戻す方法はどちらにしますか?", { id: "q1" }],
   ["choice", "[ ] A (推奨): 1 分ごとの定期処理で戻す", { choice: "A" }],
@@ -193,16 +199,20 @@ const WORKING_HEAD = [
   ["text", "#43 の実装を進めてください。"],
   ["ai", "AI"],
   ["text", "CSV の文字コードの判定から直します。"],
+];
+const WORKING_TOOLS = [
   ["tool", "● Read(src/export/csv.ts)  120 行"],
   ["tool", "● Update(src/export/csv.ts)  追加 6 行、削除 3 行"],
   ["del", "  41 - const text = buffer.toString()"],
   ["add", "  41 + const text = decode(buffer, detectEncoding(buffer))"],
 ];
-const WORKING = mk([...WORKING_HEAD, ["tool", "● Bash(npm test -- csv)  実行中"]]);
+/* 作業中も、続けて実行したツールは 1 行の要約に畳み、届くたびに件数を書き換える */
+const workingGroup = (last) => ["tool", "", { groupKey: "working", count: "3 件", details: mk([...WORKING_TOOLS, last]) }];
+const WORKING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test -- csv)  実行中"])]);
 /* 開発者が始めた会話で、指示を送った直後の状態 (pc-conv--working) */
 const WORKING_CHAT = mk([["you", "あなた"], ["text", "決済 API のエラーが続く原因を調べて。"]]);
 /* ツールの結果が届き、AI が次を考えている状態 (pc-issue-working--thinking) */
-const WORKING_THINKING = mk([...WORKING_HEAD, ["tool", "● Bash(npm test -- csv)  成功 12 件"]]);
+const WORKING_THINKING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test -- csv)  成功 12 件"])]);
 const LIST = [
   { sect: "判断待ち", project: "shop-api", title: "#42 在庫の引き当てを追加する", why: "設計の承認", ago: "12分前", unread: true, go: { s: "issue", project: "shop-api", issue: 42, tab: 1 } },
   { sect: "判断待ち", project: "shop-api", title: "会話: 予約 API の壁打ち", why: "質問 2 件: 期限切れの戻し方 ほか", ago: "5分前", unread: true, go: { s: "conv", project: "shop-api", conv: 0 } },
@@ -265,7 +275,7 @@ const STOPPED = mk([
   ["text", "#44 の方針を決めたい。部分返金を許すかどうかを調べて。"],
   ["ai", "AI"],
   ["text", "決済の仕様と、過去の返金の件数を調べています。"],
-  ["tool", "● Read(docs/payment.md)  210 行"],
+  ["tool", "", { groupKey: "stopped", count: "1 件", details: mk([["tool", "● Read(docs/payment.md)  210 行"]]) }],
   ["sep", "──── 止まっています: 利用枠を使い切りました。15:00 に戻り、自動で再開します ────"],
   ["action", "いま再開する", { act: "resume" }],
 ]);
@@ -1116,6 +1126,8 @@ function PC() {
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
       ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
     : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen } });
+  mainLines = mainLines.flatMap((l) => l.groupKey ?
+    [{ ...l, t: `${openResults[l.groupKey] ? "▾ ツールの実行を隠す" : "▸ ツールの実行を表示"} (${l.count})` }, ...(openResults[l.groupKey] ? l.details : [])] : [l]);
   mainLines = mainLines.flatMap((l) => l.resultKey ?
     [{ ...l, t: `  ${resultOpen(l) ? "▾ 結果を隠す" : "▸ 結果を表示"} (${l.count})` }, ...(resultOpen(l) ? l.details : [])] : [l]);
   if (chat && !working && fresh !== goKey(v) && seen.has(goKey(v))) mainLines = mainLines.map((l) => (l.id === "unread" ? { k: "gone", t: "", id: l.id } : l));
@@ -1350,6 +1362,7 @@ function PC() {
       const w = views.current[where]; if (w.item) w.setLine(at); else w.dispatch({ selection: { anchor: w.state.doc.line(at + 1).from }, scrollIntoView: true });
     }
     const l = linesFor[where][at]; if (!l) return;
+    if (l.groupKey) return setOpenResults((r) => ({ ...r, [l.groupKey]: !r[l.groupKey] }));
     if (l.resultKey) return setOpenResults((r) => ({ ...r, [l.resultKey]: !r[l.resultKey] }));
     if (l.act === "answer") return ask("回答", { q: "q2", text: answers.q2 || "" });
     if (l.choice) { if (ansSent) return toast("この質問には、回答を送ってあります"); setAnswers((a) => ({ ...a, q1: a.q1 === l.choice ? undefined : l.choice })); return; }
@@ -1512,6 +1525,7 @@ function PC() {
     : fieldOpen ? [["Enter", "選ぶ", "15:開いた選択肢のヒント"], ["番号 Enter", "選ぶ"], ["Esc", "閉じる"]]
     : /^VISUAL/.test(mode) ? [["Space q", "選んだ箇所に質問"], ["Space c", "選んだ箇所に指示"], ["y", "コピー"], ["Esc", "やめる"]]
     : hereStock ? [["cc", `この${hereStock.kind}を直す`], ["dd", "取り消す"], ["Space l", "ストックの一覧"], ["Space s a", "全部送る"]]
+    : here?.groupKey ? [["Enter", openResults[here.groupKey] ? "ツールの実行を隠す" : "ツールの実行を表示"]]
     : here?.resultKey ? [["Enter", resultOpen(here) ? "結果を隠す" : "結果を表示"]]
     : here?.choice ? [["Enter", "この選択肢を選ぶ (もう一度で外す)"], ["番号 Enter", "番号で選ぶ"], ["i", "入力"]]
     : here?.num ? [["Enter", "実行する"], ["番号 Enter", "番号の操作を実行する"], ["j k", "選ぶ"]]
@@ -2014,9 +2028,10 @@ const SKETCH_VIEWS = {
   "pc-home--close": pc({ s: "home" }, "close", { keep: { "pc.closeFrom": { go: { s: "conv", project: "shop-api", conv: 1 }, title: "エラー処理の調査", from: "main" } }, once: { "pc.focus": "right" } }),
   "pc-home--closed": pc({ s: "home" }, null, { keep: { "pc.closed": [...CLOSED0, convKey("shop-api", 1)] } }),
   "pc-conv--cursor": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal" } }),
-  "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { screenshot: true } } }),
+  "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { convtools: true, screenshot: true } } }),
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
-  "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { bash: true } } }),
+  "pc-conv--tool-group-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true } } }),
+  "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true, bash: true } } }),
   "pc-conv--visual": pc(CONV_V, null, { once: { "pc.bufferDemo": "visual" } }),
   "pc-conv--recent": pc(CONV_V, "recent"),
   "pc-conv--working": pc({ ...CONV_V, conv: 1 }, null, { once: { "pc.chatWorking": true } }),
