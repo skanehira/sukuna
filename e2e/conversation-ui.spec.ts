@@ -194,11 +194,11 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
     },
   );
   await page.goto("/");
-  await page.getByRole("region", { name: "一覧", exact: true }).locator(".cm-content").focus();
+  await page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox").focus();
   await page.keyboard.press("Space");
   await page.keyboard.press("n");
   const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
-  await expect(switcher.locator(".cm-menu")).toHaveCount(1);
+  await expect(switcher.locator('[data-kind="menu"]')).toHaveCount(1);
   await capture(page, "会話を始めるメニュー (API fixture)");
   await page.keyboard.press("1");
   await page.keyboard.press("Enter");

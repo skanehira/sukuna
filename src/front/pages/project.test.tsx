@@ -2,16 +2,16 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { EditorView } from "@codemirror/view";
 import type { OverviewResponse } from "../../shared/inbox/schema";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
-import { bufferField } from "../buffer/state";
 import { WorktreeWindow } from "../components/worktree-window";
 import { ConversationApiError } from "../lib/conversation/api";
 import { inboxFixture } from "../lib/inbox.test-support";
 import { worktreeSelection } from "../lib/worktree-location";
 import { ProjectPage } from "./project";
+import { itemTexts, lineView } from "../items/item-window.test-support";
+import type { EditorView } from "@codemirror/view";
 
 function issue(id: string, number: number) {
   return {
@@ -79,12 +79,12 @@ function fixture(
       />
     </SWRConfig>,
   );
-  const view = () =>
-    EditorView.findFromDOM(result.container.querySelector<HTMLElement>(".cm-editor")!)!;
+  const view = () => lineView(result.container);
   return {
     ...f,
     ...result,
     view,
+    mainLines: () => controller.windowLines("main"),
     controller,
     navigate,
     notify,
@@ -95,18 +95,20 @@ function fixture(
   };
 }
 function statusOf(view: EditorView, title: string) {
-  return view.state.field(bufferField).lines.find((line) => line.text.startsWith(title))?.cols?.[1];
+  return itemTexts(view.contentDOM)
+    .find((text) => text.startsWith(title))
+    ?.split("  ")[1];
 }
 function placeCursor(view: EditorView, text: string) {
   act(() => {
-    const index = view.state.field(bufferField).lines.findIndex((line) => line.text.includes(text));
+    const index = itemTexts(view.contentDOM).findIndex((line) => line.includes(text));
     view.dispatch({ selection: { anchor: view.state.doc.line(index + 1).from } });
   });
 }
 beforeEach(() => window.sessionStorage.clear());
 describe("プロジェクト", () => {
   it("issueを状態順に、会話を最後に表示し、列に題名・状況・経過を出す", async () => {
-    const { view } = fixture({
+    const { mainLines } = fixture({
       issueSections: [
         { state: "draft", total: 1, rows: [issue("d", 9)] },
         { state: "stopped", total: 1, rows: [issue("s", 2)] },
@@ -115,11 +117,7 @@ describe("プロジェクト", () => {
     });
     await screen.findByRole("heading", { name: "shop-api" });
     await screen.findByText("#2 項目 2", { exact: true });
-    expect(
-      view()
-        .state.field(bufferField)
-        .lines.map((line) => line.text),
-    ).toEqual([
+    expect(mainLines().map((line) => line.text)).toEqual([
       "停止中  1",
       "#2 項目 2  —  1分前",
       "下書き  1",
@@ -128,12 +126,13 @@ describe("プロジェクト", () => {
       "会話: (題名なし)  —  1分前",
       "1  会話を始める  プロジェクトのディレクトリで始める",
     ]);
+    expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
   });
 
   it("完了の残りをEnterで展開し、取り下げの畳みは維持する", async () => {
     const done = Array.from({ length: 11 }, (_, i) => issue(`d${i}`, i + 1));
     const withdrawn = Array.from({ length: 12 }, (_, i) => issue(`w${i}`, i + 20));
-    const { store, api, controller, view } = fixture({
+    const { store, api, controller, view, mainLines } = fixture({
       issueSections: [
         { state: "done", total: 11, rows: done.slice(0, 10) },
         { state: "withdrawn", total: 12, rows: withdrawn.slice(0, 10) },
@@ -149,18 +148,12 @@ describe("プロジェクト", () => {
       conversations: [],
     });
     act(() => {
-      const index = view()
-        .state.field(bufferField)
-        .lines.findIndex((line) => line.action === "project.expand.done");
+      const index = mainLines().findIndex((line) => line.action === "project.expand.done");
       view().dispatch({ selection: { anchor: view().state.doc.line(index + 1).from } });
     });
     fireEvent.keyDown(view().contentDOM, { key: "Enter" });
     await screen.findByText("#11 項目 11", { exact: true });
-    expect(
-      view()
-        .state.field(bufferField)
-        .lines.filter((line) => line.kind === "row"),
-    ).toHaveLength(21);
+    expect(mainLines().filter((line) => line.kind === "row")).toHaveLength(21);
     expect(store.isExpanded("p", "done")).toBe(true);
     expect(store.isExpanded("p", "withdrawn")).toBe(false);
     expect(controller.currentLine()?.id).toBe("issue:d10");
@@ -189,13 +182,9 @@ describe("プロジェクト", () => {
   });
 
   it("何も無いときは作成を案内してその下に「会話を始める」を出し、404では一覧に戻れる", async () => {
-    const { store, api, view } = fixture();
+    const { store, api, mainLines } = fixture();
     await screen.findByText("issue はまだありません。Space o で作ります。", { exact: true });
-    expect(
-      view()
-        .state.field(bufferField)
-        .lines.map((line) => line.text),
-    ).toEqual([
+    expect(mainLines().map((line) => line.text)).toEqual([
       "issue はまだありません。Space o で作ります。",
       "1  会話を始める  プロジェクトのディレクトリで始める",
     ]);

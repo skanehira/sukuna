@@ -41,14 +41,14 @@ export function useLifecycleData<T>(
   return { data, error: error as unknown, mutate };
 }
 
-export function useBufferLines(lines: LineInfo[], missingCursorTarget?: string) {
+export function useBufferLines(lines: LineInfo[]) {
   const current = useRef<{ handle: BufferHandle; lines: LineInfo[] } | null>(null);
   useEffect(() => {
     if (current.current && current.current.lines !== lines) {
-      current.current.handle.replaceAll(lines, { missingCursorTarget });
+      current.current.handle.replaceAll(lines);
       current.current.lines = lines;
     }
-  }, [lines, missingCursorTarget]);
+  }, [lines]);
   return (handle: BufferHandle) => {
     current.current = { handle, lines };
   };

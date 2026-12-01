@@ -1,5 +1,6 @@
 import { issueNumberSchema, type IssueInput, type IssueView } from "../../../shared/issue/schema";
-import type { ColumnDef, LineInfo } from "../../buffer/line";
+import type { ColumnDef, FieldDef, LineInfo } from "../../buffer/line";
+import { halfWidthDigits } from "../../items/field-value";
 
 export const issueFormTitle = "issue の作成・編集";
 export const issueFields = {
@@ -37,14 +38,21 @@ export function issueFieldValue(
     case "body":
       return issue?.body ?? "";
     case "parentNumber":
-      return issue?.parent ? String(issue.parent.number) : "";
+      return issue?.parent ? `#${issue.parent.number}` : "";
     case "dependsOn":
-      return issue?.dependsOn.map(({ number }) => number).join("、") ?? "";
+      return issue?.dependsOn.map(({ number }) => `#${number}`).join(" ") ?? "";
     case "priority":
-      return issue?.priority ? priorityLabels[issue.priority] : "";
+      return issue?.priority ?? "";
     case "confirmBeforeMerge":
-      return (issue?.confirmBeforeMerge ?? confirmDefault) ? "する" : "しない";
+      return String(issue?.confirmBeforeMerge ?? confirmDefault);
   }
+}
+
+function normalizeNumbers(text: string): string {
+  return halfWidthDigits(text)
+    .replace(/＃/g, "#")
+    .replace(/\u3000/g, " ")
+    .trim();
 }
 
 function issueNumber(value: string) {
@@ -54,34 +62,30 @@ function issueNumber(value: string) {
 }
 
 export function issueFieldInput(field: IssueField, raw: string): IssueInput {
-  const value = raw.trim();
   switch (field) {
-    case "title":
+    case "title": {
+      const value = raw.trim();
       if (/[\r\n]/.test(value)) throw new Error("題名は 1 行で書いてください");
       return { title: value };
+    }
     case "body":
-      return { body: value };
+      return { body: raw.trim() };
     case "parentNumber": {
+      const value = normalizeNumbers(raw);
       const number = issueNumber(value);
       if (value && number === null) throw new Error("親は issue の番号で書いてください");
       return { parentNumber: number };
     }
     case "dependsOn": {
+      const value = normalizeNumbers(raw);
       const numbers = value ? value.split(/[\s、,]+/).map(issueNumber) : [];
       if (numbers.includes(null)) throw new Error("依存は issue の番号で書いてください");
       return { dependsOn: numbers.filter((number) => number !== null) };
     }
-    case "priority": {
-      const priority = (Object.keys(priorityLabels) as (keyof typeof priorityLabels)[]).find(
-        (level) => priorityLabels[level] === value,
-      );
-      if (value && !priority) throw new Error("優先度は高・中・低のいずれかで書いてください");
-      return { priority: priority ?? null };
-    }
+    case "priority":
+      return { priority: raw === "" ? null : (raw as keyof typeof priorityLabels) };
     case "confirmBeforeMerge":
-      if (value !== "する" && value !== "しない")
-        throw new Error("merge 前の確認は「する」か「しない」で書いてください");
-      return { confirmBeforeMerge: value === "する" };
+      return { confirmBeforeMerge: raw === "true" };
   }
 }
 
@@ -100,38 +104,114 @@ function issueMenu(name: string, text: string, description?: string): LineInfo {
   };
 }
 
+const choices = (entries: [string, string][]) =>
+  entries.map(([value, label]) => ({ value, label }));
+const LOCKED_NOTE = "(会話で AI に頼んで直します)";
+
+function issueField(
+  field: Exclude<IssueField, "body">,
+  issue: IssueView | null,
+  confirmDefault: boolean,
+): LineInfo {
+  const editable = mayEditIssueField(issue, field);
+  const value = issueFieldValue(field, issue, confirmDefault);
+  const draft = issue === null || issue.state === "draft";
+  const definition: FieldDef =
+    field === "priority"
+      ? {
+          name: field,
+          label: issueFields[field],
+          type: "choice",
+          value,
+          options: choices([
+            ["high", "高"],
+            ["medium", "中"],
+            ["low", "低"],
+            ...(draft ? ([["", "なし"]] as [string, string][]) : []),
+          ]),
+          emptyLabel: "なし",
+          editable,
+        }
+      : field === "confirmBeforeMerge"
+        ? {
+            name: field,
+            label: issueFields[field],
+            type: "choice",
+            value,
+            options: choices([
+              ["true", "する"],
+              ["false", "しない"],
+            ]),
+            editable,
+          }
+        : {
+            name: field,
+            label: issueFields[field],
+            type: "text",
+            value,
+            allowEmpty: true,
+            editable,
+            ...(field === "title" && !editable && !isClosedIssue(issue)
+              ? { note: LOCKED_NOTE }
+              : {}),
+          };
+  return {
+    kind: "field",
+    id: field,
+    colDef: "issue-fields",
+    text: issueFields[field],
+    field: definition,
+  };
+}
+
+function bodyLines(issue: IssueView | null, open: (() => void) | undefined): LineInfo[] {
+  const locked = issue !== null && issue.state !== "draft" && !isClosedIssue(issue);
+  const [first, ...rest] = (issue?.body ?? "").split(/\r?\n/);
+  const edit = open ? { editLabel: issueFields.body, open } : {};
+  return [
+    {
+      ...issuePair(
+        "body",
+        issueFields.body,
+        locked ? `${first} ${LOCKED_NOTE}`.trimStart() : first,
+      ),
+      ...edit,
+    },
+    ...rest.map((line, index) => ({ ...issuePair(`body:${index + 1}`, "", line), ...edit })),
+  ];
+}
+
 export function issueFormLines(
   project: string,
   issue: IssueView | null,
   confirmDefault: boolean,
+  openBody?: () => void,
 ): LineInfo[] {
-  const fields = Object.keys(issueFields) as IssueField[];
   const closed = isClosedIssue(issue);
+  const projectField: FieldDef = {
+    name: "project",
+    label: "プロジェクト",
+    type: "text",
+    value: project,
+    editable: false,
+  };
   return [
-    issuePair("project", "プロジェクト", project),
-    ...fields
-      .map((field) => {
-        const locked =
-          issue !== null && issue.state !== "draft" && (field === "title" || field === "body");
-        const [first, ...rest] = issueFieldValue(field, issue, confirmDefault).split(/\r?\n/);
-        const row = (value: string, index: number) =>
-          issuePair(
-            index === 0 ? field : `${field}:${index}`,
-            index === 0 ? issueFields[field] : "",
-            value,
-          );
-        return [
-          row(locked ? `${first} (会話で AI に頼んで直します)`.trimStart() : first, 0),
-          ...rest.map((line, index) => row(line, index + 1)),
-        ];
-      })
-      .flat(),
     {
-      kind: "note",
-      text: closed
-        ? "閉じた issue は直せません。再開してから直します。"
-        : "項目の行で i を押すと、その項目を書けます。",
+      kind: "field",
+      id: "project",
+      colDef: "issue-fields",
+      text: projectField.label,
+      field: projectField,
     },
+    issueField("title", issue, confirmDefault),
+    ...bodyLines(issue, mayEditIssueField(issue, "body") ? openBody : undefined),
+    issueField("parentNumber", issue, confirmDefault),
+    issueField("dependsOn", issue, confirmDefault),
+    issueField("priority", issue, confirmDefault),
+    issueField("confirmBeforeMerge", issue, confirmDefault),
+    ...(closed
+      ? [{ kind: "note" as const, text: "閉じた issue は直せません。再開してから直します。" }]
+      : []),
     { kind: "heading", text: "操作" },
     ...(issue === null || issue.state === "draft"
       ? [

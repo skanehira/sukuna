@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
 import { SWRConfig } from "swr";
@@ -10,6 +9,7 @@ import { IssueApiError, type IssueApi } from "./issue-api";
 import { IssueForm } from "./issue-form";
 import { createIssueDraft, type IssueDraft, type IssueTabStorage } from "./issue-draft";
 import { issueApi, issueView, tabStorage } from "./issue.test-support";
+import { itemTexts, lineView } from "../../items/item-window.test-support";
 
 const noFeed = () => () => {};
 
@@ -51,8 +51,7 @@ function mount(
       />
     </SWRConfig>,
   );
-  const editor = () =>
-    EditorView.findFromDOM(ui.container.querySelector<HTMLElement>(".cm-editor")!)!;
+  const editor = () => lineView(ui.container);
   return { controller, notify, navigate, editor, draft, unmount: ui.unmount };
 }
 
@@ -71,16 +70,23 @@ it("空の下書きに対する title_required を示して題名へ移る", asy
 });
 
 it("確定済みの題名と本文は案内を添え、入力を開かない", async () => {
-  const { controller } = mount(issueView());
-  const guide = " (会話で AI に頼んで直します)";
-  await screen.findByText("予約を確保する" + guide, { exact: true });
-  expect(screen.getByText("在庫がある場合に確保する" + guide, { exact: true })).toBeVisible();
+  const { controller, editor } = mount(issueView());
+  const guide = "(会話で AI に頼んで直します)";
+  await waitFor(() =>
+    expect(itemTexts(editor().contentDOM).slice(1, 3)).toEqual([
+      `題名  予約を確保する  ${guide}`,
+      `本文  在庫がある場合に確保する ${guide}`,
+    ]),
+  );
   act(() => controller.place("main", 1, 0));
   await act(() => controller.run("prompt.open"));
   expect(controller.snapshot().prompt).toBeNull();
+  expect(screen.queryByRole("textbox", { name: "題名" })).toBeNull();
   act(() => controller.place("main", 2, 0));
   await act(() => controller.run("prompt.open"));
+  fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
   expect(controller.snapshot().prompt).toBeNull();
+  expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
 });
 
 it("閉じた issue は全項目の代わりに再開を案内し、優先度の入力を開かない", async () => {
@@ -89,33 +95,153 @@ it("閉じた issue は全項目の代わりに再開を案内し、優先度の
     expect(screen.getByText("閉じた issue は直せません。再開してから直します。")).toBeVisible();
   });
   act(() => controller.place("main", 5, 0));
+  expect(controller.currentLine()?.id).toBe("priority");
   await act(() => controller.run("prompt.open"));
   expect(controller.snapshot().prompt).toBeNull();
+  expect(screen.queryByRole("menu")).toBeNull();
 });
 
 it.each([
   { index: 3, label: "親", text: "親 issue", message: "親は issue の番号で書いてください" },
-  {
-    index: 5,
-    label: "優先度",
-    text: "大",
-    message: "優先度は高・中・低のいずれかで書いてください",
-  },
-])("無効な $label をサーバーへ送らず入力欄に残す", async ({ index, label, text, message }) => {
+  { index: 4, label: "依存", text: "abc", message: "依存は issue の番号で書いてください" },
+])("無効な $label をサーバーへ送らず欄に残す", async ({ index, label, text, message }) => {
   const issue = issueView({ state: "draft" });
   const update = vi.fn(async () => issue);
   const { controller, notify } = mount(issue, { update });
   act(() => controller.place("main", index, 0));
   await act(() => controller.run("prompt.open"));
   const input = await screen.findByRole("textbox", { name: label });
-  act(() => {
-    controller.replacePromptText(text);
+  await act(async () => {
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
   });
-  await act(() => controller.submitPrompt(text));
   expect(update).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledExactlyOnceWith(message, "error");
-  expect(input).toBeInTheDocument();
-  expect(controller.promptText()).toBe(text);
+  expect(screen.getByRole("textbox", { name: label })).toHaveValue(text);
+});
+
+it("確定した issue の優先度は高・中・低の選択肢だけを出し、選んだ値だけを送る", async () => {
+  const issue = issueView({ state: "triage", priority: "medium" });
+  const update = vi.fn(async () => issue);
+  const { controller, editor } = mount(issue, { update });
+  act(() => controller.place("main", 5, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  const options = [...screen.getByRole("menu").querySelectorAll('[role="menuitemradio"]')].map(
+    (option) => option.textContent,
+  );
+  await act(async () => {
+    fireEvent.keyDown(editor().contentDOM, { key: "3" });
+    fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  });
+  expect(options).toEqual(["1高", "2中", "3低"]);
+  expect(update.mock.calls).toEqual([["i", { priority: "low" }]]);
+});
+
+it("優先度の無い確定した issue の優先度の欄は「なし」と出し、Ctrl+a でも Ctrl+x でも保存しない", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const issue = issueView({ state: "triage", priority: null });
+    const update = vi.fn(async () => issue);
+    const { controller, editor } = mount(issue, { update });
+    await act(async () => {});
+    act(() => controller.place("main", 5, 0));
+    const shown = itemTexts(editor().contentDOM)[5];
+    fireEvent.keyDown(editor().contentDOM, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(editor().contentDOM, { key: "x", ctrlKey: true });
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(shown).toBe("優先度  なし");
+    expect(itemTexts(editor().contentDOM)[5]).toBe("優先度  なし");
+    expect(update).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("優先度で Ctrl+x を押して 500 ミリ秒たつ前に別の画面へ移っても、その値で保存する", async () => {
+  const issue = issueView({ state: "draft", priority: "low" });
+  const update = vi.fn(async () => issue);
+  const { controller, editor, notify, unmount } = mount(issue, { update });
+  await act(async () => {});
+  act(() => controller.place("main", 5, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "x", ctrlKey: true });
+
+  act(() => {
+    void controller.navigate("/projects/p");
+  });
+  await act(async () => unmount());
+
+  expect(update.mock.calls).toEqual([["i", { priority: "medium" }]]);
+  expect(notify).toHaveBeenLastCalledWith("優先度を書き換えました", "info");
+});
+
+it("新しい issue の画面で優先度を Ctrl+x で変えてすぐ別の画面へ移ると、下書きを作らずに保存を断る", async () => {
+  const create = vi.fn(async () => issueView({ state: "draft" }));
+  const { controller, editor, notify, unmount } = mount(null, { create });
+  await act(async () => {});
+  act(() => controller.place("main", 5, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "x", ctrlKey: true });
+
+  act(() => {
+    void controller.navigate("/projects/p");
+  });
+  await act(async () => unmount());
+
+  expect(create).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenLastCalledWith("この画面はもう開いていません", "error");
+});
+
+it("題名の欄で Enter を押して書いて Enter を押すと、その項目だけを保存し、優先度は選択肢の番号で選ぶ", async () => {
+  const issue = issueView({ state: "draft" });
+  const update = vi.fn(async () => issue);
+  const { controller, notify, editor } = mount(issue, { update });
+  act(() => controller.place("main", 1, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  await act(async () => {
+    const input = screen.getByRole("textbox", { name: "題名" });
+    fireEvent.change(input, { target: { value: "新しい題名" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+  act(() => controller.place("main", 5, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  const options = [...screen.getByRole("menu").querySelectorAll('[role="menuitemradio"]')].map(
+    (option) => option.textContent,
+  );
+  await act(async () => {
+    fireEvent.keyDown(editor().contentDOM, { key: "1" });
+    fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  });
+  expect(options).toEqual(["1高", "2中", "3低", "4なし"]);
+  expect(update.mock.calls).toEqual([
+    ["i", { title: "新しい題名" }],
+    ["i", { priority: "high" }],
+  ]);
+  expect(notify).toHaveBeenCalledWith("題名を書き換えました", "info");
+  expect(notify).toHaveBeenCalledWith("優先度を書き換えました", "info");
+});
+
+it("親の欄に全角の番号を書いて保存すると 40 を送り、読み直した親を #40 と出す", async () => {
+  let server = issueView({ state: "draft" });
+  const update = vi.fn(async () => {
+    server = issueView({
+      state: "draft",
+      parent: { id: "p40", number: 40, title: "親の issue", state: "ready" },
+    });
+    return server;
+  });
+  const { controller, editor } = mount(server, { update, get: async () => server });
+  act(() => controller.place("main", 3, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  await act(async () => {
+    const input = screen.getByRole("textbox", { name: "親" });
+    fireEvent.change(input, { target: { value: "＃４０" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  });
+
+  expect(update).toHaveBeenCalledExactlyOnceWith("i", { parentNumber: 40 });
+  await waitFor(() => expect(itemTexts(editor().contentDOM)[3]).toBe("親  #40"));
 });
 
 it("保存せず閉じた本文を同じ項目で開き直すと、書きかけが戻る", async () => {
@@ -137,9 +263,9 @@ it("最初の保存の応答を待つあいだの編集を残し、続けて保�
     finishCreate = resolve;
   });
   const create = vi.fn(() => created);
-  const update = vi.fn(async () => issueView({ title: "あとで続き", state: "draft" }));
+  const update = vi.fn(async () => issueView({ body: "あとで続き", state: "draft" }));
   const { controller, navigate } = mount(null, { create, update });
-  act(() => controller.place("main", 1, 0));
+  act(() => controller.place("main", 2, 0));
   await act(() => controller.run("prompt.open"));
   act(() => controller.replacePromptText("先に保存"));
   let saving: Promise<boolean> | undefined;
@@ -148,15 +274,15 @@ it("最初の保存の応答を待つあいだの編集を残し、続けて保�
   });
   act(() => controller.replacePromptText("あとで続き"));
   await act(async () => {
-    finishCreate(issueView({ title: "先に保存", state: "draft" }));
+    finishCreate(issueView({ body: "先に保存", state: "draft" }));
     await saving;
   });
   expect(navigate).not.toHaveBeenCalled();
-  expect(controller.snapshot().prompt?.label).toBe("題名");
+  expect(controller.snapshot().prompt?.label).toBe("本文");
   expect(controller.promptText()).toBe("あとで続き");
   await act(() => controller.submitPrompt("あとで続き"));
-  expect(create).toHaveBeenCalledExactlyOnceWith("p", { title: "先に保存" });
-  expect(update).toHaveBeenCalledExactlyOnceWith("i", { title: "あとで続き" });
+  expect(create).toHaveBeenCalledExactlyOnceWith("p", { body: "先に保存" });
+  expect(update).toHaveBeenCalledExactlyOnceWith("i", { body: "あとで続き" });
 });
 
 it("最初の保存を待つ間に入力欄を閉じても、その下書きの編集 URL を使う", async () => {
@@ -166,24 +292,24 @@ it("最初の保存を待つ間に入力欄を閉じても、その下書きの�
   });
   const create = vi.fn(() => created);
   const { controller, navigate } = mount(null, { create });
-  act(() => controller.place("main", 1, 0));
+  act(() => controller.place("main", 2, 0));
   await act(() => controller.run("prompt.open"));
-  act(() => controller.replacePromptText("保存する題名"));
+  act(() => controller.replacePromptText("保存する本文"));
   let saving: Promise<boolean> | undefined;
   act(() => {
-    saving = controller.submitPrompt("保存する題名");
+    saving = controller.submitPrompt("保存する本文");
   });
   act(() => controller.closePrompt());
   await act(async () => {
-    finishCreate(issueView({ title: "保存する題名", state: "draft" }));
+    finishCreate(issueView({ body: "保存する本文", state: "draft" }));
     await saving;
   });
   expect(navigate).toHaveBeenCalledExactlyOnceWith("/issues/i/edit", undefined, true);
-  expect(create).toHaveBeenCalledExactlyOnceWith("p", { title: "保存する題名" });
+  expect(create).toHaveBeenCalledExactlyOnceWith("p", { body: "保存する本文" });
 });
 
 it("先の PATCH の遅い応答で、別タブの保存と入力中の文章を上書きしない", async () => {
-  let server = issueView({ title: "編集前の題名", state: "draft" });
+  let server = issueView({ body: "編集前の本文", state: "draft" });
   let finishUpdate!: (issue: IssueView) => void;
   const updated = new Promise<IssueView>((resolve) => {
     finishUpdate = resolve;
@@ -197,25 +323,25 @@ it("先の PATCH の遅い応答で、別タブの保存と入力中の文章を
       receive = undefined;
     };
   });
-  await screen.findByText("編集前の題名", { exact: true });
-  act(() => controller.place("main", 1, 0));
+  await screen.findByText("編集前の本文", { exact: true });
+  act(() => controller.place("main", 2, 0));
   await act(() => controller.run("prompt.open"));
-  act(() => controller.replacePromptText("先に保存した題名"));
+  act(() => controller.replacePromptText("先に保存した本文"));
   let saving: Promise<boolean> | undefined;
   act(() => {
-    saving = controller.submitPrompt("先に保存した題名");
+    saving = controller.submitPrompt("先に保存した本文");
   });
   act(() => controller.replacePromptText("自分の書きかけ"));
-  server = issueView({ title: "後で保存した別タブの題名", state: "draft" });
+  server = issueView({ body: "後で保存した別タブの本文", state: "draft" });
   act(() => receive?.());
-  await screen.findByText("後で保存した別タブの題名", { exact: true });
+  await screen.findByText("後で保存した別タブの本文", { exact: true });
   await act(async () => {
-    finishUpdate(issueView({ title: "先に保存した題名", state: "draft" }));
+    finishUpdate(issueView({ body: "先に保存した本文", state: "draft" }));
     await saving;
   });
-  expect(await screen.findByText("後で保存した別タブの題名", { exact: true })).toBeVisible();
+  expect(await screen.findByText("後で保存した別タブの本文", { exact: true })).toBeVisible();
   expect(controller.promptText()).toBe("自分の書きかけ");
-  expect(update).toHaveBeenCalledExactlyOnceWith("i", { title: "先に保存した題名" });
+  expect(update).toHaveBeenCalledExactlyOnceWith("i", { body: "先に保存した本文" });
 });
 
 it("作成の応答が画面離脱後に来たときも、下書きIDを記録して移動先を保つ", async () => {
@@ -224,18 +350,18 @@ it("作成の応答が画面離脱後に来たときも、下書きIDを記録�
     finishCreate = resolve;
   });
   const { controller, navigate, draft } = mount(null, { create: () => created });
-  act(() => controller.place("main", 1, 0));
+  act(() => controller.place("main", 2, 0));
   await act(() => controller.run("prompt.open"));
-  act(() => controller.replacePromptText("作成する題名"));
+  act(() => controller.replacePromptText("作成する本文"));
   let saving: Promise<boolean> | undefined;
   act(() => {
-    saving = controller.submitPrompt("作成する題名");
+    saving = controller.submitPrompt("作成する本文");
   });
   act(() => {
     void controller.navigate("/projects/other");
   });
   await act(async () => {
-    finishCreate(issueView({ title: "作成する題名", state: "draft" }));
+    finishCreate(issueView({ body: "作成する本文", state: "draft" }));
     await saving;
   });
   expect(navigate).toHaveBeenCalledExactlyOnceWith("/projects/other");
@@ -243,11 +369,11 @@ it("作成の応答が画面離脱後に来たときも、下書きIDを記録�
   expect(controller.options.url).toBe("/projects/other");
 });
 
-it.each(["二度書く題名", "確定済みの題名"])(
+it.each(["二度書く本文", "確定済みの本文"])(
   "保存待ちに前と同じ「%s」を書き直して閉じたら、新しい控えとして残す",
   async (bufferedText) => {
     let finishUpdate!: (issue: IssueView) => void;
-    const original = issueView({ title: "確定済みの題名", state: "draft" });
+    const original = issueView({ body: "確定済みの本文", state: "draft" });
     const updated = new Promise<IssueView>((resolve) => {
       finishUpdate = resolve;
     });
@@ -258,20 +384,20 @@ it.each(["二度書く題名", "確定済みの題名"])(
         controller.replacePromptText(text);
         controller.snapshot().prompt?.change?.(text);
       });
-    act(() => controller.place("main", 1, 0));
+    act(() => controller.place("main", 2, 0));
     await act(() => controller.run("prompt.open"));
     type(bufferedText);
     act(() => controller.closePrompt());
     await act(() => controller.run("prompt.open"));
-    type("先に送る題名");
+    type("先に送る本文");
     let saving: Promise<boolean> | undefined;
     act(() => {
-      saving = controller.submitPrompt("先に送る題名");
+      saving = controller.submitPrompt("先に送る本文");
     });
     type(bufferedText);
     act(() => controller.closePrompt());
     await act(async () => {
-      server = { ...original, title: "先に送る題名" };
+      server = { ...original, body: "先に送る本文" };
       finishUpdate(server);
       await saving;
     });
@@ -286,12 +412,12 @@ it("同じ作成画面を開き直して先の保存を待ちながら、次の�
     finishCreate = resolve;
   });
   const create = vi.fn(() => created);
-  const update = vi.fn(async () => issueView({ title: "次の編集", state: "draft" }));
+  const update = vi.fn(async () => issueView({ body: "次の編集", state: "draft" }));
   const storage = tabStorage();
   const draft = createIssueDraft(storage, "p", "issue-form", create);
   const first = mount(null, { create, update }, noFeed, { draft, storage });
   const start = async (controller: BufferController, text: string) => {
-    act(() => controller.place("main", 1, 0));
+    act(() => controller.place("main", 2, 0));
     await act(() => controller.run("prompt.open"));
     act(() => controller.replacePromptText(text));
   };
@@ -312,33 +438,33 @@ it("同じ作成画面を開き直して先の保存を待ちながら、次の�
   });
   expect(update).not.toHaveBeenCalled();
   await act(async () => {
-    finishCreate(issueView({ title: "最初の編集", state: "draft" }));
+    finishCreate(issueView({ body: "最初の編集", state: "draft" }));
     await Promise.all([firstSave, secondSave]);
   });
-  expect(create).toHaveBeenCalledExactlyOnceWith({ title: "最初の編集" });
-  expect(update).toHaveBeenCalledExactlyOnceWith("i", { title: "次の編集" });
+  expect(create).toHaveBeenCalledExactlyOnceWith({ body: "最初の編集" });
+  expect(update).toHaveBeenCalledExactlyOnceWith("i", { body: "次の編集" });
   expect(first.navigate).toHaveBeenCalledExactlyOnceWith("/projects/other");
   expect(second.navigate).toHaveBeenCalledExactlyOnceWith("/issues/i/edit", undefined, true);
 });
 
 it("初回保存が失敗したときは下書きIDを残さず、同じ入力から保存し直せる", async () => {
-  const saved = issueView({ title: "保存し直す題名", state: "draft" });
+  const saved = issueView({ body: "保存し直す本文", state: "draft" });
   const create = vi
     .fn(async () => saved)
     .mockRejectedValueOnce(new Error("一時的に保存できません"));
   const { controller, draft, navigate, notify } = mount(null, { create });
-  act(() => controller.place("main", 1, 0));
+  act(() => controller.place("main", 2, 0));
   await act(() => controller.run("prompt.open"));
-  act(() => controller.replacePromptText(saved.title));
-  await act(() => controller.submitPrompt(saved.title));
+  act(() => controller.replacePromptText(saved.body));
+  await act(() => controller.submitPrompt(saved.body));
   expect(draft?.snapshot().id).toBeNull();
-  expect(controller.promptText()).toBe(saved.title);
+  expect(controller.promptText()).toBe(saved.body);
   expect(navigate).not.toHaveBeenCalled();
   expect(notify).toHaveBeenCalledWith("一時的に保存できません", "error");
-  await act(() => controller.submitPrompt(saved.title));
+  await act(() => controller.submitPrompt(saved.body));
   expect(create.mock.calls).toEqual([
-    ["p", { title: saved.title }],
-    ["p", { title: saved.title }],
+    ["p", { body: saved.body }],
+    ["p", { body: saved.body }],
   ]);
   expect(navigate).toHaveBeenCalledExactlyOnceWith("/issues/i/edit", undefined, true);
 });

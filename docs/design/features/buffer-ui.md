@@ -182,8 +182,11 @@ type ColumnDef = {
 6. 発言の帯の持ち主は、作り直す範囲の手前から、札か区切りの行まで遡って求める
 7. React のバッファの部品は、届いた行の差分を dispatch に変える。行の配列全体を比べて作り直すことはしない
 
-部品のウィンドウは、行の情報の配列を React の状態に持ち、下の表の操作でその配列を変える。
+部品のウィンドウは、行の情報の配列を部品の中に持ち、下の表の操作と、渡された `lines`・`ready` でその配列を変える。
 
+- 渡された `lines` か `ready` が前の値と違えば、描く前にその行で全体を置き換える。カーソルは `replaceAll` と同じに動く。そのため、部品のウィンドウの画面は、新しい行を `lines` に渡し直すだけで書き換えられる
+- 下の表の操作で書き換える画面 (例: 目次・直近・決まったことの右のウィンドウ) は、開いたときの行を同じ配列のまま渡し続ける。渡し直すと、操作で書いた行がその行で置き換わる
+- 置き換えに伴って外へ知らせること (位置の記憶、モードの変更、履歴の復元の再試行) は、描き終えた後に送る。描いている途中にほかの部品を描き直させないためである
 - 行の部品は `id` (無ければ配列の位置) を鍵にし、変わった行だけを描き直す
 - 描く行は、見えている範囲とその前後 100 行に絞る。行の高さは描いたときに測り、描かない行は測った高さか、測っていなければ行の高さの既定の値で場所を取る。1 万行のウィンドウでも、j / k の応答をキーから 0.1 秒以内に保つためである (BR-072)
 
@@ -193,13 +196,15 @@ type ColumnDef = {
 type BufferProps = {
   side: "tree" | "list" | "table" | "main" | "right"; // 文字の大きさ・行の高さ・印の桁の幅を決める
   posKey: string; // 位置の記憶の鍵 (画面の URL・ウィンドウ・表示)
-  lines: LineInfo[]; // 開いたときの行
+  lines: LineInfo[]; // バッファのウィンドウは開いたときの行。部品のウィンドウは今の行 (上の箇条書き)
   columns?: ColumnDef[]; // 桁を持つ行の定義
   startLine?: number; // 覚えた位置が無いときに最初に置く行
   followTail?: boolean; // 末尾について行く
-  ready?: boolean; // 開いたときの行を履歴の復元に使えるか。既定は true
+  ready?: boolean; // その行を履歴の復元に使えるか。既定は true
   onReady(handle: BufferHandle): void; // 下の表の操作を持つ
   onFieldSave?(name: string, value: FieldDef["value"]): Promise<void>; // 部品のウィンドウだけ。値の欄の保存 (「値の欄」)
+  placement?: { id: string }; // 部品のウィンドウだけ。新しい値を渡すと、その id の行へカーソルを置く。行がまだ無ければ、届いたときに置く
+  missingCursorTarget?: string; // 部品のウィンドウだけ。置き換えでカーソルの行が無くなったときに移る行の id
 };
 ```
 
@@ -299,10 +304,10 @@ type BufferProps = {
 
 - 回数の数字とメニューの番号は、バッファのウィンドウと同じに読む。数字のあとの移動のキーは回数に、Enter はメニューの番号に使う (「メニューの行」)
 - `h l w b e 0 ^ $ f t ; ,`、テキストオブジェクト、`*` は、部品のウィンドウでは何もしない。文字の位置を持たないためである。ただし、表示を `views` で絞った動作をこれらのキーに割り当てた表示では、その動作を呼ぶ (例: ファイルツリーの `l` / `h`)
-- 行単位の選択を使うのは、選んだ範囲を受け取る動作 (例: `stock.publish`) と `y` だけである。ほかの動作は、選択を抜けてからカーソルの行に当てる
+- 行単位の選択を使うのは、選んだ範囲を受け取る動作 (動作の定義で `range` を付けたもの。例: `stock.publish`) と `y` だけである。ほかの動作は、選択を抜けてからカーソルの行に当てる
 - 行単位の選択のあいだにメニューの行を Enter か番号 + Enter で実行すると、押す前に選んでいた範囲の行をその動作に渡し、選択を抜ける。例は GitHub の issue の取り込みの「取り込む」である。番号 + Enter でも、カーソルはメニューの行へ移さず、選んだ範囲は伸ばさない
 - 行単位の選択の割り当ては、`context` が `visual` の行を使う
-- 行単位の選択のあいだに行を丸ごと置き換えたら、選んだ範囲の両端を行の `id` で追う。どちらかの端の行が無くなったら、選択を抜ける
+- 行単位の選択のあいだに行を丸ごと置き換えたら、選んだ範囲の両端を行の `id` で追う。どちらかの端の行が無くなったときと、範囲の中の行が加わるか消えたときは、選択を抜ける。選んだあとに加わった行を、範囲を受け取る動作 (例: 指摘の投稿) に渡さないためである
 - 移動のたびに、カーソルの行がウィンドウの上下 2 行の内側に見えるようにスクロールする。マウスのホイールのスクロールではカーソルを動かさず、次の移動のキーはカーソルの行から動く
 - `markdown` の付いた行のうち、`seq` と `id` が同じで続く行は、Markdown として描いた 1 つのかたまりにし、カーソルはかたまりの単位で動く。描き方は「Markdown の行を部品で描く」に従う
 - かたまりの上の `yy` は、かたまりの元の文字 (Markdown の記号を含む) を写す。`<数>G` と `:<数>` は、かたまりの中の行も 1 行ずつ数え、中の行に当たったらかたまりに置く。位置の記憶とジャンプの履歴は、かたまりの最初の行で覚える
@@ -444,6 +449,7 @@ type ActionDef = {
   where: string; // 使える場所の説明 (例: "会話")
   fromPrompt?: boolean; // 入力欄からも呼べる
   views?: string[]; // 使える表示の名前に絞る (例: 目次と決まったことの表示)。ほかの表示では組み込みの動きに渡す
+  range?: boolean; // 部品のウィンドウの行単位の選択の範囲を受け取る動作 (例: stock.publish)。選んだまま呼ぶと選んだ行を渡す。キーで呼んだときは選択を抜けず、Enter で呼んだときは抜ける
   run(ctx: ActionContext): void | Promise<void>;
 };
 type KeymapEntry = {
@@ -884,12 +890,13 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 | 処理 | 層 | 実装先ファイル | 作る / 足す |
 | --- | --- | --- | --- |
 | 行の種類と行の情報、桁の定義、値の欄の定義 | UI (土台) | `src/front/buffer/line.ts` | 足す |
-| 部品のウィンドウ (行の部品、カーソルの行、見えている範囲だけを描く、行単位の選択、検索の欄、`BufferHandle` の操作) | UI | `src/front/items/ItemWindow.tsx` | 作る |
-| 部品のウィンドウのキーの読み替え (回数、`gg`・`G`・`<数>G`、`Ctrl+d` などのスクロール、`{ }`、`zt`・`zz`・`zb`、検索と `n`・`N`) | UI (土台) | `src/front/items/motions.ts` | 作る |
-| 値の欄 (文字の欄、選択肢と複数の選択肢、切り替え、`Ctrl+a` / `Ctrl+x` の保存を遅らせる処理) | UI | `src/front/items/FieldRow.tsx` | 作る |
+| 部品のウィンドウの描画 (行の部品、見えている範囲だけを描く、検索の欄、一致した文字の地、`BufferHandle` の操作の受け口) | UI | `src/front/items/ItemWindow.tsx`、`src/front/items/highlighted.tsx` | 作る |
+| 部品のウィンドウの状態 (カーソルの行、行単位の選択、検索と `n`・`N`、回数と 2 打目を待つキーの読み替え、`zt`・`zz`・`zb`、渡された行の反映、値の欄の書き換えと `Ctrl+a` / `Ctrl+x` の保存を遅らせる処理) | UI (土台) | `src/front/items/item-model.ts` | 作る |
+| 部品のウィンドウの移動先の計算 (置ける行の単位、`j`・`k` の回数、`gg`・`G`・`<数>G`、`Ctrl+d` などの移動先、`{ }`、検索の一致) | UI (土台) | `src/front/items/motions.ts` | 作る |
+| 値の欄の描画 (文字の欄、選択肢と複数の選択肢、切り替え) | UI | `src/front/items/FieldRow.tsx` | 作る |
 | 値の欄の値の読み取り (全角の数字を半角に直す、範囲と整数の判定、空の判定) | UI (土台) | `src/front/items/field-value.ts` | 作る |
 | 部品のウィンドウの Markdown のかたまり (`@lezer/markdown` の構文木から要素を作る) | UI | `src/front/items/MarkdownBlock.tsx` | 作る |
-| 行を受け取ってウィンドウを描く包み。部品のウィンドウの画面は `ItemWindow` を、バッファのウィンドウの画面は `Buffer` を使うように分ける。`FileBuffer` はバッファの画面 (ファイル、スレッド、差分の表示) だけの包みにする | UI | `src/front/components/listing-buffer.tsx`、`src/front/components/lifecycle/LifecycleBuffer.tsx`、`src/front/components/files/FileBuffer.tsx` | 足す |
+| 行を受け取ってウィンドウを描く包み。`ListingBuffer` と `LifecycleBuffer` は、指定で `ItemWindow` と `Buffer` のどちらかを描く。`SettingsBuffer` は `ItemWindow` だけを描く。`FileBuffer` はバッファの画面 (ファイル、スレッド、差分の表示) だけの包みにし、ほかの部品のウィンドウの画面は `ItemWindow` を直接使う | UI | `src/front/components/listing-buffer.tsx`、`src/front/components/lifecycle/LifecycleBuffer.tsx`、`src/front/components/settings/SettingsBuffer.tsx`、`src/front/components/files/FileBuffer.tsx` | 足す |
 | 読み込み中・描画の失敗・開く前の仮の表示・案内の 1 行だけのウィンドウを `ItemWindow` で描く | UI | `src/front/shell/loading.tsx`、`src/front/shell/ShellBoundary.tsx`、`src/front/App.tsx`、`src/front/lib/worktree-workspace.tsx`、`src/front/lib/conversation/workspace.tsx` | 足す |
 | 行の情報と装飾を持つ `StateField`、追記用の `Annotation`、`changeFilter` | UI (土台) | `src/front/buffer/state.ts` | 足す |
 | 装飾の作り直し (帯、桁、メニューの枠、隙間) | UI (土台) | `src/front/buffer/decorate.ts` | 足す |

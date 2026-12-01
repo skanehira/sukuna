@@ -56,11 +56,11 @@ test("worktree をキーで作って選び、そのターミナルから出力�
 }) => {
   await page.goto(`/projects/${worktreeProject}`);
   const project = page.getByRole("region", { name: "inventory-terminal", exact: true });
-  await expect(project.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(project.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("Space");
   await page.keyboard.press("k");
   const worktrees = page.getByRole("region", { name: "worktree", exact: true });
-  const list = worktrees.getByRole("textbox", { name: "バッファ" });
+  const list = worktrees.getByRole("listbox");
   await expect(list).toBeFocused();
   await expect(worktrees.getByText("worktree を作る", { exact: false })).toBeVisible();
   await capture(page, "プロジェクトの worktree の一覧");
@@ -73,7 +73,9 @@ test("worktree をキーで作って選び、そのターミナルから出力�
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
 
-  await expect(worktrees.locator(".cm-activeLine").filter({ hasText: "try-2" })).toBeVisible();
+  await expect(
+    worktrees.locator('[role="option"][aria-selected="true"]').filter({ hasText: "try-2" }),
+  ).toBeVisible();
   await expect(list).toBeFocused();
   await page.keyboard.press("Enter");
   await capture(page, "作成した worktree を選んだ一覧");

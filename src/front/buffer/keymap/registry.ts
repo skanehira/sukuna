@@ -25,6 +25,7 @@ export type ActionInfo = {
   where: string;
   fromPrompt?: boolean;
   views?: string[];
+  range?: boolean;
 };
 export type ActionDef = ActionInfo & {
   confirm?: string;

@@ -13,6 +13,7 @@ import { createLifecycleApi } from "../../lib/lifecycle/api";
 import type { RealtimeSocket } from "../../lib/realtime";
 import { parseRoute } from "../../lib/routes";
 import { createNavigation } from "../../shell/navigation";
+import { lineView } from "../../items/item-window.test-support";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -245,9 +246,7 @@ function mount(
 }
 
 function editor(region: string): EditorView {
-  return EditorView.findFromDOM(
-    screen.getByRole("region", { name: region }).querySelector(".cm-editor")!,
-  )!;
+  return lineView(screen.getByRole("region", { name: region }));
 }
 
 function key(view: EditorView, ...keys: string[]) {
@@ -302,6 +301,9 @@ it("作業中・取得できない項目・空の項目を見せ、停止を指�
     key(editor(mainTitle), " ", "z");
     await find(closeTitle, "AI を止めて、この会話を閉じる");
     const body = editor(closeTitle).state.doc.toString();
+    expect(
+      screen.getByRole("region", { name: closeTitle }).querySelectorAll(".cm-editor"),
+    ).toHaveLength(0);
     expect(body.split("\n")[0]).toBe("AI が作業中です。閉じるには AI を止めます");
     expect(body).toContain("取得できませんでした (GitHub に接続できません)");
     expect(body).toContain("なし");
@@ -330,6 +332,9 @@ it.each([
     fireEvent.change(command, { target: { value: "find 在庫" } });
     fireEvent.keyDown(command, { key: "Enter" });
     await find(searchTitle, title);
+    expect(
+      screen.getByRole("region", { name: searchTitle }).querySelectorAll(".cm-editor"),
+    ).toHaveLength(0);
     key(choose(searchTitle, title), "Enter");
     await waitFor(() => expect(location.pathname + location.search).toBe(path));
     expect(app.requests).toContainEqual({
@@ -379,6 +384,9 @@ it("プロジェクト横断で親子を並べ、y 以外では削除せず、y 
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "b");
     await find(listTitle, "後の子スレッド");
+    expect(
+      screen.getByRole("region", { name: listTitle }).querySelectorAll(".cm-editor"),
+    ).toHaveLength(0);
     const rows = editor(listTitle)
       .state.doc.toString()
       .split("\n")
@@ -981,7 +989,7 @@ it("右の締めくくりを更新しても、主の選択とコピーの案内�
     await find(closeTitle, "この会話を閉じる");
     key(choose(closeTitle, "worktree とファイルは消しません。"), "v", "1");
     const status = within(screen.getByRole("status"));
-    expect(status.getByText("VISUAL", { exact: true })).toBeVisible();
+    expect(status.getByText("VISUAL LINE", { exact: true })).toBeVisible();
 
     const main = choose(mainTitle, "在庫を確認しました");
     key(main, "v", "l");
@@ -1010,10 +1018,10 @@ it("右の締めくくりを更新しても、主の選択とコピーの案内�
 });
 
 it.each([
-  ["/convs", listTitle, "後の子スレッド"],
-  ["/search?q=在庫", searchTitle, "在庫の質問"],
-  ["/conversations/c1?thread=t1", "スレッド: 在庫の質問", "在庫を確認しました"],
-])("%s の再読込で実行を読み込んでからカーソルを復元する", async (url, title, target) => {
+  ["/convs", listTitle, "後の子スレッド", 0],
+  ["/search?q=在庫", searchTitle, "在庫の質問", 0],
+  ["/conversations/c1?thread=t1", "スレッド: 在庫の質問", "在庫を確認しました", 3],
+])("%s の再読込で実行を読み込んでからカーソルを復元する", async (url, title, target, column) => {
   const first = mount(url);
   try {
     await find(title, target);
@@ -1028,7 +1036,7 @@ it.each([
     const view = editor(title);
     const head = view.state.selection.main.head;
     expect(view.state.doc.lineAt(head).text).toContain(target);
-    expect(head - view.state.doc.lineAt(head).from).toBe(3);
+    expect(head - view.state.doc.lineAt(head).from).toBe(column);
   } finally {
     second.close();
   }

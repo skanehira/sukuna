@@ -11,6 +11,7 @@ import type { FilesApi } from "../../lib/files/api";
 import type { RealtimeSocket } from "../../lib/realtime";
 import { parseRoute } from "../../lib/routes";
 import { createNavigation } from "../../shell/navigation";
+import { lineView } from "../../items/item-window.test-support";
 
 const data: Snapshot = {
   conversation: {
@@ -284,9 +285,8 @@ function caret(view: EditorView) {
 async function buffer(title: string | RegExp, text: string) {
   const region = await screen.findByRole("region", { name: title });
   return waitFor(() => {
-    const editor = region.querySelector(".cm-editor");
-    expect(editor).not.toBeNull();
-    const view = EditorView.findFromDOM(editor as HTMLElement)!;
+    expect(region.querySelector('.cm-editor, [role="listbox"]')).not.toBeNull();
+    const view = lineView(region);
     expect(view.state.doc.toString()).toContain(text);
     return view;
   });
@@ -337,6 +337,32 @@ test("閉じたフォルダを開いてファイルを選ぶと、主に読み�
     expect(caret(tree).text).toContain("▸ src");
     key(tree, "z", "o");
     await waitFor(() => expect(tree.state.doc.toString()).toContain("order.ts"));
+  } finally {
+    app.close();
+  }
+});
+
+test("ファイルツリーでは l でフォルダが開き h で閉じ、ファイルの行の l と h では何も起きない", async () => {
+  const app = mount();
+  try {
+    key(await buffer("会話: 予約", "詳しくは"), " ", "e");
+    const tree = await buffer("ファイル", "▸ src");
+    select(tree, "▸ src");
+    key(tree, "l");
+    await waitFor(() => expect(tree.state.doc.toString()).toContain("order.ts"));
+    select(tree, "order.ts");
+    const opened = tree.state.doc.toString();
+    key(tree, "l");
+    key(tree, "h");
+    expect([tree.state.doc.toString(), caret(tree).text]).toEqual([
+      opened,
+      expect.stringContaining("order.ts"),
+    ]);
+    select(tree, "▾ src");
+    key(tree, "h");
+    await waitFor(() => expect(tree.state.doc.toString()).not.toContain("order.ts"));
+    expect(caret(tree).text).toContain("▸ src");
+    expect(tree.dom.querySelectorAll(".cm-editor")).toHaveLength(0);
   } finally {
     app.close();
   }
@@ -847,6 +873,9 @@ test("履歴でファイルへ戻ると現在の本文を読み、離れてい�
     select(file, "const b", "b");
     await act(() => app.controller.command(":files order"));
     const results = await buffer("ファイルの名前を検索", "src/order.ts");
+    expect(
+      screen.getByRole("region", { name: /ファイルの名前を検索/ }).querySelectorAll(".cm-editor"),
+    ).toHaveLength(0);
     expect(app.socketMessages()).toContainEqual({ op: "unsubscribe", topic: "conversation:c1" });
     app.changeText("const a = 1;\nconst b = 3;\n");
     const previous = { ...diff, seq: 3 };
@@ -1103,6 +1132,9 @@ test("rgの空白を含む式をそのまま送り、一致の行と桁へ移る
     await buffer("会話: 予約", "詳しくは");
     await act(() => app.controller.command(":rg  const  b "));
     const results = await buffer("ファイルの中身を検索", "src/order.ts:2:  const b = 2;");
+    expect(
+      screen.getByRole("region", { name: "ファイルの中身を検索" }).querySelectorAll(".cm-editor"),
+    ).toHaveLength(0);
     expect(app.api.search).toHaveBeenCalledWith(
       "c1",
       "content",
@@ -1152,6 +1184,9 @@ test("差分には概要・合計・省略を表示し、削除行を開くと�
       "コマンド (Bash など) で変えたファイルは含みません",
     );
     expect(view.state.doc.toString()).toContain("src/order.ts  追加 1 行、削除 1 行");
+    expect(
+      screen.getByRole("region", { name: "AI が変えた箇所" }).querySelectorAll(".cm-editor"),
+    ).toHaveLength(0);
     expect(view.state.doc.toString()).toContain("(差分が大きいため、一部を省いています)");
     key(view, " ", "q");
     expect(
@@ -1367,7 +1402,12 @@ test("ファイルの差分メニューは削除済みの差分も数え、印�
     key(await buffer("会話: 予約", "詳しくは"), " ", "e");
     const tree = await buffer("ファイル", "AI が変えた箇所 (1 ファイル)");
     expect(tree.state.doc.toString()).not.toContain("deleted.ts");
-    expect(tree.dom.querySelector(".cm-mark-gutter")?.textContent).not.toContain("●");
+    expect([...tree.dom.querySelectorAll(".item-mark")].map((mark) => mark.textContent)).toEqual(
+      tree.state.doc
+        .toString()
+        .split("\n")
+        .map(() => ""),
+    );
     key(tree, "Enter");
     await buffer("AI が変えた箇所", "deleted.ts");
   } finally {

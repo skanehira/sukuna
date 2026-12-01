@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { render, screen } from "@testing-library/react";
-import { EditorView } from "@codemirror/view";
 import { App } from "./App";
 import { SWRConfig } from "swr";
+import { itemTexts } from "./items/item-window.test-support";
 
 describe("App", () => {
   it("独自の見出しを持つ会話でも、切断時は表示済みの会話と再読み込みの案内を出す", async () => {
@@ -41,9 +41,10 @@ describe("App", () => {
     const { container } = render(<App />);
 
     expect(
-      [...container.querySelectorAll<HTMLElement>(".cm-editor")].map((editor) =>
-        EditorView.findFromDOM(editor)?.state.doc.toString(),
+      [...container.querySelectorAll<HTMLElement>('[role="listbox"]')].map((window) =>
+        itemTexts(window).join("\n"),
       ),
     ).toEqual(["", "表示する項目はありません。"]);
+    expect(container.querySelectorAll(".cm-editor")).toHaveLength(0);
   });
 });

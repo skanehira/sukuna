@@ -21,9 +21,10 @@ import { worktreeSelection } from "../../lib/worktree-location";
 import { InboxPage, registerInboxActions } from "../../pages/inbox";
 import { ProjectPage } from "../../pages/project";
 import { resolveHints } from "../../buffer/hints";
-import { bufferField } from "../../buffer/state";
 import { createNavigation } from "../../shell/navigation";
 import { Tree, registerTreeActions } from "../tree";
+import { lineView } from "../../items/item-window.test-support";
+import { itemRows } from "../../items/item-window.test-support";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -282,9 +283,7 @@ function mount(
 }
 
 function editor(region: string): EditorView {
-  return EditorView.findFromDOM(
-    screen.getByRole("region", { name: region }).querySelector(".cm-editor")!,
-  )!;
+  return lineView(screen.getByRole("region", { name: region }));
 }
 function key(view: EditorView, ...keys: string[]) {
   act(() => {
@@ -335,10 +334,10 @@ it.each([
 );
 
 function menuTexts(region: string) {
-  return editor(region)
-    .state.field(bufferField)
-    .lines.filter((line) => line.kind === "menu")
-    .map((line) => line.text);
+  const window = editor(region).contentDOM;
+  return itemRows(window)
+    .filter((row) => row.dataset.kind === "menu")
+    .map((row) => row.querySelector(".item-text")?.textContent ?? "");
 }
 
 it("（US-076）一覧の行から開いた締めくくりで「やめて戻る」を選ぶと、閉じずに一覧の行へカーソルを戻す", async () => {

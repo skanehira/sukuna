@@ -96,8 +96,9 @@ async function openMenu(f: ReturnType<typeof fixture>) {
     f.controller.run("settings.restore", { window: "main", view: "settings", line: 2 }),
   );
   const editor = await waitFor(() => {
-    const panels = screen.getAllByRole("textbox", { name: "バッファ" });
+    const panels = screen.getAllByRole("listbox");
     expect(panels).toHaveLength(2);
+    expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
     return panels[1]!;
   });
   expect(editor.textContent).toContain("11/26 03:00");

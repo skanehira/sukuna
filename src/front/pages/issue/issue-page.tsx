@@ -159,6 +159,7 @@ function IssueConversation({
     <Frame title={title} side="main">
       <IssueTabs display="conversation" />
       <ListingBuffer
+        buffer
         lines={[
           ...head,
           { kind: "note", text: description },

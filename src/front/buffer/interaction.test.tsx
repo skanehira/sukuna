@@ -25,6 +25,7 @@ import { BufferController } from "./controller";
 import { PositionStore } from "./position-store";
 import type { KeymapConfig } from "./keymap/registry";
 import type { LineInfo } from "./line";
+import { lineView } from "../items/item-window.test-support";
 
 const lines: LineInfo[] = [
   { kind: "text", text: "本文" },
@@ -623,7 +624,7 @@ describe("別画面へのジャンプ", () => {
       );
     };
     await act(async () => controller.jumpBack());
-    const view = EditorView.findFromDOM(first.container.querySelector<HTMLElement>(".cm-editor")!)!;
+    const view = lineView(first.container);
     expect(view.state.doc.toString()).toBe("一\n二\n三");
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
   });
@@ -1048,8 +1049,11 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
     await act(async () => {});
     expect(screen.getByRole("region", { name: "一覧" })).toBeVisible();
     const tree = screen.getByRole("region", { name: "sukuna" });
-    await within(tree).findByText("shop-api", { exact: true, selector: ".cm-kind-heading" });
-    const view = EditorView.findFromDOM(tree.querySelector(".cm-editor")!)!;
+    await within(tree).findByText("shop-api", {
+      exact: true,
+      selector: '[data-kind="heading"] .item-text',
+    });
+    const view = lineView(tree);
     const key = async (value: string, ctrlKey = false) => {
       await act(async () => fireEvent.keyDown(view.contentDOM, { key: value, ctrlKey }));
     };
@@ -1138,8 +1142,7 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
       </SWRConfig>
     </StrictMode>,
   );
-  const getEditor = (region: HTMLElement) =>
-    EditorView.findFromDOM(region.querySelector(".cm-editor")!)!;
+  const getEditor = (region: HTMLElement) => lineView(region);
   const currentLine = (view: EditorView) =>
     view.state.doc.lineAt(view.state.selection.main.head).text;
   const key = async (view: EditorView, value: string, ctrlKey = false) => {
@@ -1167,7 +1170,9 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
     await key(view, "Enter");
     expect(window.location.pathname).toBe("/conversations/c2");
     await screen.findByRole("region", { name: "会話 c2" });
-    expect(getEditor(screen.getByRole("region", { name: "会話を始める・切り替える" }))).toBe(view);
+    expect(
+      getEditor(screen.getByRole("region", { name: "会話を始める・切り替える" })).contentDOM,
+    ).toBe(view.contentDOM);
     choose(view, "会話: 三番目の会話");
     await key(view, "o", true);
     expect(window.location.pathname).toBe(path);
@@ -1210,9 +1215,7 @@ it("Ctrl+o の遷移中に右の表示が置き換わると、別の表示へ履
       }
     />,
   );
-  const original = EditorView.findFromDOM(
-    screen.getByRole("region", { name: "元の右" }).querySelector(".cm-editor")!,
-  )!;
+  const original = lineView(screen.getByRole("region", { name: "元の右" }));
   act(() => {
     original.focus();
     original.dispatch({ selection: { anchor: original.state.doc.line(2).from } });
@@ -1246,9 +1249,7 @@ it("Ctrl+o の遷移中に右の表示が置き換わると、別の表示へ履
     />,
   );
   await act(async () => finish());
-  const replacement = EditorView.findFromDOM(
-    screen.getByRole("region", { name: "別の右" }).querySelector(".cm-editor")!,
-  )!;
+  const replacement = lineView(screen.getByRole("region", { name: "別の右" }));
   expect(controller.options.url).toBe("/conversations/c1");
   expect(replacement.state.doc.toString()).toBe("別の先頭\n別の末尾");
   expect(replacement.state.doc.lineAt(replacement.state.selection.main.head).text).toBe("別の先頭");

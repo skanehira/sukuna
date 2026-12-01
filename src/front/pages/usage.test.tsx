@@ -1,8 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { expect, it } from "vite-plus/test";
 import { Layout } from "../buffer/Layout";
 import { BufferController } from "../buffer/controller";
 import { rateLimitMessage, UsagePage } from "./usage";
+import { itemTexts, itemWindow } from "../items/item-window.test-support";
 
 it.each([
   { status: "allowed", resetsAt: null, usingOverage: true, expected: "余裕があります" },
@@ -57,8 +58,7 @@ it("プロジェクト・issue・issueの無い会話の桁と料金を表示す
       }
     />,
   );
-  const buffer = screen.getByRole("textbox", { name: "バッファ" });
-  expect([...buffer.querySelectorAll(".cm-line")].map((line) => line.textContent)).toEqual([
+  expect(itemTexts(itemWindow())).toEqual([
     "利用枠",
     "まだ分かりません。AI が動くと分かります",
     "プロジェクトと issue ごとの利用量",
@@ -68,4 +68,5 @@ it("プロジェクト・issue・issueの無い会話の桁と料金を表示す
     "料金の目安は API の料金に換算した値で、サブスクリプションの請求額ではありません",
     "目次などの更新に使った分は含みません",
   ]);
+  expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
 });

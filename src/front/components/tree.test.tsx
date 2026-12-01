@@ -1,11 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EditorView } from "@codemirror/view";
 import { Layout } from "../buffer/Layout";
 import { BufferController } from "../buffer/controller";
-import { bufferField } from "../buffer/state";
 import { inboxFixture } from "../lib/inbox.test-support";
 import { Tree, registerInboxNavigation } from "./tree";
+import { lineView } from "../items/item-window.test-support";
 
 describe("左のツリー", () => {
   it("プロジェクト・会話・issue・アプリの順に並び、現在の画面の印と停止中の表示を付ける", async () => {
@@ -31,20 +30,18 @@ describe("左のツリー", () => {
       />,
     );
     await screen.findByText("shop-api (自動フロー停止中)", { exact: true });
-    const view = EditorView.findFromDOM(
-      result.container.querySelector<HTMLElement>(".cm-editor")!,
-    )!;
-    expect(view.state.field(bufferField).lines.map((line) => [line.text, line.mark ?? ""])).toEqual(
-      [
-        ["一覧", ""],
-        ["shop-api (自動フロー停止中)", "›"],
-        ["  会話: (題名なし)", ""],
-        ["  #42 在庫", ""],
-        ["アプリ", ""],
-        ["設定", ""],
-        ["ヘルプ", ""],
-      ],
-    );
+    const view = lineView(result.container);
+    expect(controller.windowLines("tree").map((line) => [line.text, line.mark ?? ""])).toEqual([
+      ["一覧", ""],
+      ["shop-api (自動フロー停止中)", "›"],
+      ["  会話: (題名なし)", ""],
+      ["  #42 在庫", ""],
+      ["アプリ", ""],
+      ["設定", ""],
+      ["ヘルプ", ""],
+    ]);
+    const tree = screen.getByRole("region", { name: "sukuna" });
+    expect(tree.querySelectorAll(".cm-editor")).toHaveLength(0);
     act(() => {
       controller.focus("tree");
       view.dispatch({ selection: { anchor: view.state.doc.line(2).from } });

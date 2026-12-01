@@ -10,7 +10,7 @@ test("右のウィンドウの境目をドラッグして広げると、開き�
 }) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
-  await expect(inbox.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(inbox.getByRole("listbox")).toBeFocused();
   await page.keyboard.press(" ");
   await page.keyboard.press("n");
   const right = page.getByRole("region", { name: "会話を始める・切り替える", exact: true });
@@ -65,12 +65,12 @@ test.describe("末尾の近くまで読んだ右のウィンドウ", () => {
     await page.keyboard.press(" ");
     await page.keyboard.press("t");
     const timeline = page.getByRole("region", { name: "タイムライン", exact: true });
-    await expect(timeline.getByRole("textbox")).toBeFocused();
+    await expect(timeline.getByRole("listbox")).toBeFocused();
     const pane = timeline.locator("..");
     const topLine = () =>
       timeline.evaluate((element) => {
-        const top = element.querySelector(".cm-scroller")!.getBoundingClientRect().top;
-        const lines = [...element.querySelector(".cm-content")!.children];
+        const top = element.querySelector('[role="listbox"]')!.getBoundingClientRect().top;
+        const lines = [...element.querySelectorAll('[role="option"]')];
         const index = lines.findIndex((line) => line.getBoundingClientRect().bottom > top + 1);
         return { index, offset: Math.round(top - lines[index]!.getBoundingClientRect().top) };
       });
@@ -87,7 +87,7 @@ test.describe("末尾の近くまで読んだ右のウィンドウ", () => {
     await drag(112);
     await expect.poll(() => width(pane)).toBe(16 * 16);
     await page.keyboard.press("G");
-    await expect(timeline.locator(".cm-content > :last-child")).toBeInViewport();
+    await expect(timeline.locator('[role="option"]').last()).toBeInViewport();
     const before = await topLine();
 
     await drag(-464);

@@ -71,6 +71,9 @@ describe("今の割り当て", () => {
     expect(
       findConflicts([], { keys: "j", context: "normal", to: { action: action.name } }, registry),
     ).toEqual([{ keys: "j", context: "normal", to: { keys: "j" } }]);
+    expect(
+      findConflicts([], { keys: "zt", context: "normal", to: { action: action.name } }, registry),
+    ).toEqual([{ keys: "zt", context: "normal", to: { keys: "zt" } }]);
   });
   it("表示が重ならない動作どうしのキーは重なりに数えない", () => {
     const registry = new ActionRegistry();

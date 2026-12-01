@@ -1,11 +1,11 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
-import { EditorView } from "@codemirror/view";
 import { BufferController, BufferControllerContext } from "../buffer/controller";
 import { ConversationSession } from "../lib/conversation/session";
 import { MonitorPane, WorkMonitor } from "../lib/conversation/work-monitor";
 import type { ConversationApi, Snapshot } from "../lib/conversation/types";
 import type { ProgressResponse, Timeline } from "../../shared/progress/schema";
+import { lineView } from "../items/item-window.test-support";
 
 const state: Snapshot = {
   conversation: {
@@ -105,18 +105,19 @@ it("報告の本文を報告ごとに Markdown として整え、閉じていな
       </BufferControllerContext>,
     );
     const frame = screen.getByRole("region", { name: "タイムライン" });
-    const editor = await within(frame).findByRole("textbox");
-    const view = EditorView.findFromDOM(editor)!;
+    const window = await within(frame).findByRole("listbox");
     const texts = (selector: string) =>
-      [...view.contentDOM.querySelectorAll(selector)].map((element) => element.textContent);
-    await waitFor(() => expect(view.state.doc.toString()).toContain("古い報告"));
+      [...window.querySelectorAll(selector)].map((element) => element.textContent);
+    await waitFor(() => expect(window).toHaveTextContent("古い報告"));
 
-    expect(texts(".cm-file-code-line")).toEqual(["const a = 1;"]);
-    expect(texts(".cm-file-heading-2")).toEqual(["古い報告"]);
-    expect(texts(".cm-file-block")).toEqual(["•正常系のテストが通った", "•次は BOM 付きのとき"]);
-    expect(texts(".cm-file-strong")).toEqual(["太字"]);
-    expect(texts(".cm-file-inline-code")).toEqual(["origin/main"]);
-    expect(texts(".cm-file-table-cell")).toEqual(["列", "値", "行", "1"]);
+    expect(texts("pre")).toEqual(["const a = 1;"]);
+    expect(texts("h2")).toEqual(["古い報告"]);
+    expect(texts("li")).toEqual(["正常系のテストが通った", "次は BOM 付きのとき"]);
+    expect(texts("strong")).toEqual(["太字"]);
+    expect(texts(":not(pre) > code")).toEqual(["origin/main"]);
+    expect(texts("th, td")).toEqual(["列", "値", "行", "1"]);
+    expect(window.textContent).not.toMatch(/```|\*\*|\||##/);
+    expect(window.querySelectorAll(".cm-editor")).toHaveLength(0);
     unmount();
   } finally {
     disconnect();
@@ -174,8 +175,8 @@ it("次と前の木に移り、配信で行が増えても同じタスクを選�
       </BufferControllerContext>,
     );
     const frame = screen.getByRole("region", { name: "タイムライン" });
-    const editor = await within(frame).findByRole("textbox");
-    const view = EditorView.findFromDOM(editor)!;
+    await within(frame).findByRole("listbox");
+    const view = lineView(frame);
     await waitFor(() => expect(view.state.doc.toString()).toContain("維持する行"));
     await act(() =>
       controller.run("timeline.next", { window: "right", view: "timeline", line: 0 }),

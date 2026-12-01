@@ -164,9 +164,9 @@ for (const { side, scenario } of cases) {
       exact: true,
     });
     const choose = async (value: string) => {
-      await region.locator(".cm-line").getByText(value, { exact: true }).click();
+      await region.locator('[role="option"]').getByText(value, { exact: true }).click();
       await expect(
-        region.locator(".cm-activeLine").getByText(value, { exact: true }),
+        region.locator('[role="option"][aria-selected="true"]').getByText(value, { exact: true }),
       ).toBeVisible();
     };
     await page.goto(origin);
@@ -205,14 +205,16 @@ for (const { side, scenario } of cases) {
       await page.reload({ waitUntil: "domcontentloaded" });
       await request;
       if (scenario === "loaded")
-        await expect(region.locator(".cm-line").getByText(label, { exact: true })).toBeVisible();
+        await expect(
+          region.locator('[role="option"]').getByText(label, { exact: true }),
+        ).toBeVisible();
       else
         await expect(
           region
-            .locator(".cm-line")
+            .locator('[role="option"]')
             .getByText(side === "tree" ? "設定" : "読み込み中", { exact: true }),
         ).toBeVisible();
-      await region.locator(".cm-content").focus();
+      await region.getByRole("listbox").focus();
       if (scenario === "main" || scenario === "default" || scenario === "search") {
         await page.keyboard.press("Control+w");
         await page.keyboard.press(side === "tree" ? "l" : "h");
@@ -270,7 +272,7 @@ for (const { side, scenario } of cases) {
         ).toBeVisible();
       if (newer) {
         await expect(
-          region.locator(".cm-activeLine").getByText(label, { exact: true }),
+          region.locator('[role="option"][aria-selected="true"]').getByText(label, { exact: true }),
         ).toBeVisible();
         if (scenario === "prompt") {
           const input = page.getByRole("textbox", { name: "指示", exact: true });
@@ -297,24 +299,28 @@ for (const { side, scenario } of cases) {
           ).toBeFocused();
       } else if (scenario === "discarded") {
         await expect(
-          page
-            .getByRole("region", { name: side === "tree" ? "一覧" : "会話: 元の会話", exact: true })
-            .locator(".cm-content"),
+          side === "tree"
+            ? page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox")
+            : page
+                .getByRole("region", { name: "会話: 元の会話", exact: true })
+                .locator(".cm-content"),
         ).toBeFocused();
         await expect(
           page
             .getByRole("region", { name: "sukuna", exact: true })
-            .locator(".cm-line")
+            .locator('[role="option"]')
             .getByText("z-history-docs", { exact: true }),
         ).toBeVisible();
         if (side === "tree")
           await expect(
-            region.locator(".cm-activeLine").getByText("一覧", { exact: true }),
+            region
+              .locator('[role="option"][aria-selected="true"]')
+              .getByText("一覧", { exact: true }),
           ).toBeVisible();
         else await expect(region).toHaveCount(0);
       } else {
         await expect(
-          region.locator(".cm-activeLine").getByText(label, { exact: true }),
+          region.locator('[role="option"][aria-selected="true"]').getByText(label, { exact: true }),
         ).toBeVisible();
         await page.keyboard.press("Enter");
         await expect(page).toHaveURL(destination);

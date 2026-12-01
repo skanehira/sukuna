@@ -7,6 +7,7 @@ import { BufferController } from "../buffer/controller";
 import { createSettingsStore } from "../lib/settings-store";
 import { registerSettingsCommands } from "../lib/settings-workspace";
 import { SettingsPage } from "./settings";
+import { itemTexts, itemWindow } from "../items/item-window.test-support";
 
 const entries: KeymapEntry[] = [
   { keys: "Q", context: "normal", to: { action: "open" } },
@@ -39,6 +40,8 @@ describe("設定画面", () => {
       />,
     );
     await waitFor(() => expect(container.textContent).toContain("毎日 03:00  (まだありません)"));
+    expect(container.querySelectorAll('[role="option"]').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll(".cm-editor")).toHaveLength(0);
   });
 
   it.each([false, true])(
@@ -92,9 +95,8 @@ describe("設定画面", () => {
       await act(async () => controller.command(":set"));
       expect(navigate).toHaveBeenCalledWith("/settings");
       const chooseReset = async () => {
-        const editor = screen.getByRole("textbox", { name: "バッファ" });
-        const index = [...editor.querySelectorAll(".cm-line")].findIndex((line) =>
-          line.textContent?.includes("キーの割り当てを既定に戻す"),
+        const index = itemTexts(itemWindow("設定")).findIndex((line) =>
+          line.includes("キーの割り当てを既定に戻す"),
         );
         expect(index).toBeGreaterThanOrEqual(0);
         await act(async () => controller.command(String(index + 1)));

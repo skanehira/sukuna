@@ -19,7 +19,7 @@ import { menuAt } from "./menu";
 import { findSeqLine } from "./seq-index";
 import type { ClipboardPort } from "./clipboard";
 import type { CompletionResult } from "./completion";
-import { eventKey } from "./keymap/notation";
+import { displayKeys, eventKey, parseKeys } from "./keymap/notation";
 
 export function windowId(side: string): string {
   return side === "list" || side === "table" ? "main" : side;
@@ -86,7 +86,20 @@ export type WindowHandle = {
   scrollCursor(): void;
   holdScroll?(): () => void;
   flush?(): void;
+  items?: ItemKeyTarget;
 };
+export type ItemKeyTarget = {
+  visual(): boolean;
+  builtin(key: string, count: number | undefined): boolean;
+  escape(): void;
+  exitVisual(): void;
+  openField(): boolean;
+  editField(): boolean;
+  stepField(delta: number): boolean;
+  search(query: string, direction: 1 | -1, preview: boolean): boolean;
+  endSearch(): void;
+};
+export type ItemSearch = { query: string; direction: 1 | -1 };
 export type RecordTarget = { seq: number; seqLine?: number };
 export type RecordOpener = (seq: number, seqLine?: number) => RecordTarget | undefined;
 export type Mode =
@@ -106,12 +119,13 @@ export type BufferSnapshot = {
   prefix: string;
   number: string;
   command: string | null;
-  commandPrefix?: ":" | "/";
+  commandPrefix?: ":" | "/" | "?";
   prompt: PromptSpec | null;
   promptId: number;
   promptImage: string | null;
   confirmation: { text: string; context: ActionContext; choicesInText?: boolean } | null;
   notice: { message: string; kind: "error" | "info" } | null;
+  field?: "text" | "choice" | null;
 };
 export type ControllerOptions = {
   positions?: PositionStore;
@@ -166,6 +180,8 @@ export class BufferController {
   private commandRevision = 0;
   private commandRetry: { input: string; run: () => Promise<void> } | null = null;
   private searchSubmit: ((query: string) => void | Promise<void>) | null = null;
+  private itemSearch: { side: string; direction: 1 | -1 } | null = null;
+  lastSearch: ItemSearch | null = null;
   private origin = "main";
   private promptOrigin = "main";
   private rightUnavailable = false;
@@ -221,6 +237,10 @@ export class BufferController {
         "会話",
         () => {
           const line = this.currentLine();
+          if (line?.kind === "field") {
+            this.window(this.state.active)?.items?.editField();
+            return;
+          }
           if (line?.editLabel && line.action) return this.run(line.action);
           const prompt = this.windowPrompts.get(this.context().view);
           const spec = prompt ? prompt() : this.options.prompt?.();
@@ -242,13 +262,15 @@ export class BufferController {
         () => this.focus(this.state.promptImage === null ? "main" : "prompt"),
       ],
       ["terminal.normal", "Normal モードへ戻る", "そのほか", () => this.update({ mode: "NORMAL" })],
+      ["field.increment", "値の欄の数を増やす・次の選択肢", "そのほか", () => this.stepField(1)],
+      ["field.decrement", "値の欄の数を減らす・前の選択肢", "そのほか", () => this.stepField(-1)],
     ];
     for (const [name, label, group, run] of builtins)
       this.actions.register({
         name,
         label,
         group: group as "開く・戻る" | "ウィンドウ" | "会話" | "そのほか",
-        where: "共通",
+        where: name.startsWith("field.") ? "部品のウィンドウの値の欄" : "共通",
         fromPrompt: name.startsWith("win.") || name === "cmdline",
         run,
       });
@@ -363,6 +385,21 @@ export class BufferController {
     return this.bindings;
   }
   bindingSnapshot = (): KeymapEntry[] => this.bindings;
+  matchKeys(
+    context: KeymapEntry["context"],
+    view: string,
+    keys: string,
+    prompt = false,
+  ): { matches: KeymapEntry[]; exact: KeymapEntry | undefined } {
+    const matches = this.bindings.filter(
+      (entry) =>
+        entry.context === context &&
+        entry.to !== null &&
+        entry.keys.startsWith(keys) &&
+        ("keys" in entry.to || this.canRun(entry.to.action, view, prompt)),
+    );
+    return { matches, exact: matches.find((entry) => entry.keys === keys) };
+  }
   private adoptKeymap(entries: KeymapEntry[]): void {
     if (entries === this.configured) return;
     this.configured = entries;
@@ -654,7 +691,7 @@ export class BufferController {
     } else this.notify("やめました");
     return true;
   }
-  open(): void {
+  open(options: { keepCursor?: boolean } = {}): void {
     const side = this.state.active;
     const handle = this.window(side);
     if (!handle || this.pending.has(side)) return;
@@ -669,9 +706,14 @@ export class BufferController {
       return;
     }
     if (!chosen?.line) return;
+    if (!number && chosen.line.kind === "field") {
+      handle.items?.openField();
+      return;
+    }
     const source = this.context(side);
     if (!number && this.options.openMarked?.(source)) return;
-    if (number) handle.place({ line: chosen.index, column: 0, topLine: chosen.index });
+    if (number && !options.keepCursor)
+      handle.place({ line: chosen.index, column: 0, topLine: chosen.index });
     const { line } = chosen;
     if (line.open) {
       this.pending.add(side);
@@ -705,6 +747,94 @@ export class BufferController {
       void this.navigate(line.target.url);
     }
   }
+  private stepField(delta: number): void {
+    const count = Number(this.state.number) || 1;
+    if (this.state.number) this.update({ number: "" });
+    this.window(this.state.active)?.items?.stepField(delta * count);
+  }
+  receiveItemKey(event: KeyboardEvent, side: string, view: string, target: ItemKeyTarget): void {
+    const consume = () => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    if (this.answer(event)) {
+      consume();
+      return;
+    }
+    if (event.isComposing || event.defaultPrevented) return;
+    const token = eventKey(event);
+    if (!token) return;
+    const { prefix, number } = this.state;
+    if (!prefix && /^\d$/.test(token) && (number !== "" || token !== "0")) {
+      consume();
+      this.update({ number: number + token });
+      return;
+    }
+    const full = `${prefix}${token}`;
+    const visual = target.visual();
+    const inVisual = visual
+      ? this.matchKeys("visual", view, full)
+      : { matches: [], exact: undefined };
+    const inNormal = this.matchKeys("normal", view, full);
+    const exact = inVisual.exact ?? inNormal.exact;
+    if (token === "<Esc>" && !exact) {
+      consume();
+      this.update({ prefix: "", number: "", notice: null });
+      target.escape();
+      return;
+    }
+    if (exact?.to) {
+      consume();
+      this.update({ prefix: "" });
+      if ("keys" in exact.to) {
+        this.feedItemKeys(parseKeys(exact.to.keys) ?? [], target);
+        return;
+      }
+      const action = exact.to.action;
+      if (action === "open") {
+        this.open({ keepCursor: visual });
+        if (visual) target.exitVisual();
+        return;
+      }
+      if (visual && !(inVisual.exact && this.actions.describe(action)?.range)) target.exitVisual();
+      if (!action.startsWith("field.")) this.update({ number: "" });
+      void this.run(action, { ...this.context(side), view });
+      if (visual && token === "<CR>") target.exitVisual();
+      return;
+    }
+    if (
+      inVisual.matches.length + inNormal.matches.length > 0 ||
+      full === "<Space>" ||
+      full === "<C-w>"
+    ) {
+      consume();
+      this.update({ prefix: full });
+      return;
+    }
+    this.update({ prefix: "" });
+    if (prefix.startsWith("<Space>") || prefix.startsWith("<C-w>")) {
+      consume();
+      return;
+    }
+    if (this.feedItemKeys([...(prefix ? (parseKeys(prefix) ?? []) : []), token], target)) consume();
+  }
+  private feedItemKeys(keys: string[], target: ItemKeyTarget): boolean {
+    let handled = false;
+    for (const key of keys) {
+      const count = this.state.number ? Number(this.state.number) : undefined;
+      if (target.builtin(key, count)) handled = true;
+    }
+    return handled;
+  }
+  openItemSearch(side: string, direction: 1 | -1): void {
+    this.openCommand();
+    this.itemSearch = { side, direction };
+    this.update({ commandPrefix: direction === 1 ? "/" : "?" });
+  }
+  commandInput(value: string): void {
+    const search = this.itemSearch;
+    if (search) this.window(search.side)?.items?.search(value, search.direction, true);
+  }
   busy(side: string): boolean {
     return this.pending.has(side);
   }
@@ -737,6 +867,32 @@ export class BufferController {
       return this.state.mode === "INSERT" || this.state.mode === "REPLACE"
         ? []
         : [["win.up", "主のウィンドウへ移る (入力欄は開いたまま)"]];
+    if (this.state.field === "text")
+      return [
+        ["Enter", "保存"],
+        ["Esc", "やめる"],
+      ];
+    if (this.state.field === "choice")
+      return [
+        ["Enter", "選ぶ"],
+        ["番号 Enter", "選ぶ"],
+        ["Esc", "閉じる"],
+      ];
+    const active = this.window(this.state.active);
+    if (this.state.mode === "VISUAL LINE" && active?.items)
+      return [
+        ["y", "コピー"],
+        ["Esc", "やめる"],
+        ...this.bindings.flatMap((entry): Hint[] => {
+          const action =
+            entry.context === "visual" && entry.to && "action" in entry.to
+              ? this.actions.describe(entry.to.action)
+              : undefined;
+          return action?.range && this.canRun(action.name, active.view)
+            ? [[action.name, action.label]]
+            : [];
+        }),
+      ];
     if (this.state.mode.startsWith("VISUAL"))
       return [
         ["stock.question", "選んだ箇所に質問"],
@@ -755,15 +911,41 @@ export class BufferController {
         ["prompt.open", "入力"],
       ];
     if (line?.kind === "menu") return [["open", "実行する"]];
+    const menus = lines.some((line) => line.kind === "menu");
+    if (line?.kind === "field") {
+      const own = this.fieldHints(line);
+      return menus ? [...own, ["番号 Enter", "操作を実行"]] : own;
+    }
     const hints: Hint[] = line?.editLabel
       ? [
-          ["prompt.open", `${line.editLabel}を書く`],
+          ["open", `${line.editLabel}を書く`],
           ["back", "戻る"],
         ]
       : (this.hints.get(handle?.view ?? "") ?? []);
-    return lines.some((line) => line.kind === "menu")
-      ? [...hints, ["番号 Enter", "操作を実行"]]
-      : hints;
+    return menus ? [...hints, ["番号 Enter", "操作を実行"]] : hints;
+  }
+  private fieldHints(line: LineInfo): Hint[] {
+    const field = line.field;
+    if (!field?.editable) return [];
+    if (field.type === "toggle") return [["open", "切り替える"]];
+    if (field.type === "choice" || field.type === "multi") return [["open", "選ぶ"]];
+    if (field.type === "text") return [["open", "書く"]];
+    const keys = (name: string) =>
+      this.bindings.find(
+        (entry) =>
+          entry.context === "normal" &&
+          entry.to &&
+          "action" in entry.to &&
+          entry.to.action === name,
+      )?.keys;
+    const up = keys("field.increment");
+    const down = keys("field.decrement");
+    return up && down
+      ? [
+          ["open", "書く"],
+          [`${displayKeys(up)} / ${displayKeys(down)}`, "増やす / 減らす"],
+        ]
+      : [["open", "書く"]];
   }
   registerStatusItem(name: string, text: string): () => void {
     this.status.set(name, text);
@@ -785,6 +967,7 @@ export class BufferController {
     this.commandRevision++;
     this.commandRetry = null;
     this.searchSubmit = null;
+    this.itemSearch = null;
     this.origin = this.state.active;
     this.update({ command: initial, mode: "COMMAND", prefix: "", commandPrefix: ":" });
   }
@@ -792,10 +975,25 @@ export class BufferController {
     this.commandRevision++;
     this.commandRetry = null;
     this.searchSubmit = null;
+    const item = this.itemSearch;
+    this.itemSearch = null;
+    if (item) this.window(item.side)?.items?.endSearch();
     this.update({ command: null, mode: "NORMAL" });
     this.restoreInputFocus(this.origin);
   }
   async command(input: string): Promise<void> {
+    const item = this.itemSearch;
+    if (item) {
+      this.itemSearch = null;
+      this.closeCommand();
+      const target = this.window(item.side)?.items;
+      if (input === "") target?.endSearch();
+      else {
+        this.lastSearch = { query: input, direction: item.direction };
+        target?.search(input, item.direction, false);
+      }
+      return;
+    }
     const search = this.searchSubmit;
     if (search) {
       this.closeCommand();

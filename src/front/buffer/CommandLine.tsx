@@ -14,7 +14,7 @@ export function CommandLine({
     <div className="flex h-7 shrink-0 items-center gap-2 border-t border-line bg-surface px-4 font-mono text-[13px]">
       <span>{controller.snapshot().commandPrefix ?? ":"}</span>
       <input
-        aria-label={controller.snapshot().commandPrefix === "/" ? "検索" : "コマンド"}
+        aria-label={(controller.snapshot().commandPrefix ?? ":") === ":" ? "コマンド" : "検索"}
         className="min-w-0 flex-1 outline-none"
         value={value}
         ref={(node) => {
@@ -23,6 +23,7 @@ export function CommandLine({
         onChange={(event) => {
           setValue(event.target.value);
           setIndex(-1);
+          controller.commandInput(event.target.value);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;

@@ -1,4 +1,4 @@
-import { Buffer } from "../buffer/Buffer";
+import { ItemWindow } from "../items/ItemWindow";
 import type { LineInfo } from "../buffer/line";
 import type { BufferSide } from "../buffer/theme";
 
@@ -10,7 +10,7 @@ const skeletonLines: LineInfo[] = Array.from({ length: 6 }, () => ({
 export function Skeleton({ side }: { side: BufferSide }) {
   return (
     <div role="status" aria-label="読み込み中" className="flex min-h-0 flex-1 flex-col">
-      <Buffer side={side} temporary lines={skeletonLines} onReady={() => undefined} />
+      <ItemWindow side={side} temporary lines={skeletonLines} onReady={() => undefined} />
     </div>
   );
 }

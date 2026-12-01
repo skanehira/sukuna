@@ -14,7 +14,7 @@ test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像
   });
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
-  await expect(inbox.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(inbox.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("Space");
   await page.keyboard.press("n");
   const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });

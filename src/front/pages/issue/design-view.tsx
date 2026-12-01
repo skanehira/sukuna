@@ -286,6 +286,7 @@ export function DesignView({
 
   return (
     <ListingBuffer
+      buffer
       side="main"
       viewName={designViewName}
       posKey={positionKey}

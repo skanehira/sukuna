@@ -18,6 +18,7 @@ export const githubImportAction = {
   group: "そのほか",
   where: githubImportTitle,
   views: ["github-import"],
+  range: true,
 } satisfies ActionInfo;
 const columns: ColumnDef[] = [
   {

@@ -119,14 +119,8 @@ export function applyVim(
     const state = cm.state.vim;
     if (state?.insertMode || (state?.expectLiteralNext && !prefix)) return;
     const context = state?.visualMode ? "visual" : prompt ? "prompt" : "normal";
-    const allowed = controller.entries().filter((entry) => {
-      if (entry.context !== context || entry.to === null) return false;
-      if ("keys" in entry.to) return true;
-      return controller.canRun(entry.to.action, viewName, prompt);
-    });
     const full = `${prefix}${token}`;
-    const matches = allowed.filter((entry) => entry.keys.startsWith(full));
-    const exact = matches.find((entry) => entry.keys === full);
+    const { matches, exact } = controller.matchKeys(context, viewName, full, prompt);
     const consume = () => {
       event.preventDefault();
       event.stopImmediatePropagation();

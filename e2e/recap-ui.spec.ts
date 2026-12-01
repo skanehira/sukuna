@@ -197,7 +197,7 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
   await page.keyboard.press("m");
   await expect(page.getByRole("region", { name: "目次" })).toBeVisible();
   await capture(page, "目次に章と決まったことを表示");
-  const tocBuffer = page.getByRole("region", { name: "目次" }).getByLabel("バッファ");
+  const tocBuffer = page.getByRole("region", { name: "目次" }).getByRole("listbox");
   await tocBuffer.focus();
   await page.keyboard.press("j");
   await page.keyboard.press("j");
@@ -218,7 +218,7 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
   await search.press("Enter");
   await expect(page.getByRole("region", { name: "検索結果" })).toBeVisible();
   await capture(page, "章と決まったことと本文を検索");
-  await page.getByRole("region", { name: "検索結果" }).getByLabel("バッファ").focus();
+  await page.getByRole("region", { name: "検索結果" }).getByRole("listbox").focus();
   await page.keyboard.press("Control+h");
   await expect(page.getByRole("region", { name: "目次" })).toBeVisible();
   await page.keyboard.press("Space");

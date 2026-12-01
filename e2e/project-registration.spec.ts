@@ -29,7 +29,7 @@ test("設定から Git リポジトリのパスを Tab で補って登録し、�
   await expect(register).toBeVisible();
   await capture(page, "設定にあるプロジェクトの登録メニュー");
 
-  const lines = settings.locator(".cm-line");
+  const lines = settings.locator('[role="option"]');
   const row = (await lines.allTextContents()).findIndex((text) =>
     text.includes("プロジェクトを登録する"),
   );
@@ -48,7 +48,7 @@ test("設定から Git リポジトリのパスを Tab で補って登録し、�
   const tree = page.getByRole("region", { name: "sukuna" });
   await expect(tree.getByText("tools-ui", { exact: true })).toBeVisible();
   await expect(settings.getByText("プロジェクト tools-ui", { exact: true })).toBeVisible();
-  await expect(settings.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(settings.getByRole("listbox")).toBeFocused();
   await capture(page, "新しいプロジェクトをツリーと設定に表示");
   expect(errors).toEqual([]);
 });

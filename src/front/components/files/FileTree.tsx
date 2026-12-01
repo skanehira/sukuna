@@ -1,7 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: ツリーの配信とコマンドをウィンドウの寿命に合わせて登録する
 import { useEffect } from "react";
-import { EditorView } from "@codemirror/view";
 import useSWR from "swr";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
@@ -11,12 +10,7 @@ import { relativeFilePath } from "../../lib/files/path-at-cursor";
 import { fileDiff } from "../../lib/files/realtime";
 import { buildFileTree, visibleFileTree } from "../../lib/files/tree";
 import { useFileChanges } from "../../lib/files/use-changes";
-import { FileBuffer } from "./FileBuffer";
-
-const treeDisplay = EditorView.theme({
-  ".cm-menu-name": { minWidth: "max-content" },
-  ".cm-menu-effect": { display: "none" },
-});
+import { ItemWindow } from "../../items/ItemWindow";
 
 function revealParents(current: ReadonlySet<string>, path?: string): ReadonlySet<string> {
   if (!path) return current;
@@ -165,14 +159,14 @@ export function FileTree({
   }, [data, changes, diffs, error, expanded, files, id, rows, toggle]);
   return (
     <Frame title="ファイル" side="right">
-      <FileBuffer
+      <ItemWindow
         lines={lines}
         viewName="file-tree"
         side="right"
         posKey={`/conversations/${id}:right:file-tree`}
         placement={placement}
         ready={data !== undefined}
-        display={treeDisplay}
+        onReady={() => {}}
       />
     </Frame>
   );

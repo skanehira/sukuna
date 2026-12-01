@@ -9,7 +9,7 @@ import { ConversationApiError } from "../lib/conversation/api";
 import type { ColumnDef, LineInfo } from "../buffer/line";
 import type { WorktreeApi } from "../lib/worktree-api";
 import type { WorktreeLocation, WorktreeSelection } from "../lib/worktree-location";
-import { FileBuffer } from "./files/FileBuffer";
+import { ItemWindow } from "../items/ItemWindow";
 
 export const worktreeView = "worktree";
 const columns: ColumnDef[] = [
@@ -214,13 +214,14 @@ export function WorktreeWindow({
   }, [active, data, error, create, switchTo]);
   return (
     <Frame title="worktree" side="right" columns={columns}>
-      <FileBuffer
+      <ItemWindow
         side="right"
         viewName={worktreeView}
         columns={columns}
         lines={lines}
         placement={placement}
         ready={!!data || !!error}
+        onReady={() => {}}
       />
     </Frame>
   );

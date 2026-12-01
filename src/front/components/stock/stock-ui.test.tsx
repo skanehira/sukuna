@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
 import type { StockItem, Thread } from "../../../shared/stock";
@@ -14,6 +13,7 @@ import { markdownPreview } from "../../lib/files/markdown-decorations";
 import type { StockApi } from "../../lib/stock/api";
 import { conversationSource, fileSource } from "../../lib/stock/quote";
 import { createStockWorkspace } from "../../lib/stock/workspace";
+import { lineView } from "../../items/item-window.test-support";
 
 const conversationLines: LineInfo[] = [
   { kind: "text", text: "abcd", seq: 1, seqLine: 0 },
@@ -114,7 +114,7 @@ async function fixture(
   );
   await act(async () => {});
   const main = screen.getByRole("region", { name: "本文" });
-  const editor = EditorView.findFromDOM(main.querySelector(".cm-editor")!)!;
+  const editor = lineView(main);
   const press = async (
     ...keys: (string | { key: string; ctrlKey?: boolean; shiftKey?: boolean })[]
   ) => {
@@ -252,6 +252,7 @@ it("選ばない場合は行を引用し、印のEnterでストックへ移っ�
       expect(within(right).getByText("! 会話 直して", { exact: true })).toBeVisible(),
     );
     expect(within(right).getByText("> xyzt", { exact: true })).toBeVisible();
+    expect(right.querySelectorAll(".cm-editor")).toHaveLength(0);
     await f.press("c", "c");
     expect(f.controller.snapshot().prompt?.initialText).toBe("直して");
     await f.submit("追記して");
@@ -540,7 +541,7 @@ async function pressOn(
   text: string,
   key: string,
 ) {
-  const view = EditorView.findFromDOM(region.querySelector(".cm-editor")!)!;
+  const view = lineView(region);
   const line = Array.from({ length: view.state.doc.lines }, (_, index) =>
     view.state.doc.line(index + 1),
   ).find((line) => line.text === text || line.text.split("  ")[1] === text);
@@ -552,9 +553,7 @@ async function pressOn(
   await f.press(key);
 }
 function toolLines(region: HTMLElement) {
-  const lines = EditorView.findFromDOM(region.querySelector(".cm-editor")!)!
-    .state.doc.toString()
-    .split("\n");
+  const lines = lineView(region).state.doc.toString().split("\n");
   const from = lines.findIndex((line) => /^[▸▾] ツールの実行/.test(line)) - 1;
   return lines.slice(
     from,
@@ -770,6 +769,7 @@ it("右に開いたストックのスレッドで結果を開き、スレッド�
     await f.press(" ", "r");
     const list = await screen.findByRole("region", { name: "スレッド: 予約の会話" });
     await within(list).findByText("✓ 別の質問", { exact: false });
+    expect(list.querySelectorAll(".cm-editor")).toHaveLength(0);
     await pressOn(f, list, "✓ 別の質問  終了", "Enter");
     expect(await screen.findByRole("region", { name: "スレッド: 別の質問" })).toBeVisible();
     await f.press(" ", "r");

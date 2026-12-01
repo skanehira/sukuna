@@ -18,3 +18,11 @@ if (typeof globalThis.ResizeObserver !== "function") {
     disconnect() {}
   };
 }
+
+const clientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+  configurable: true,
+  get(this: HTMLElement) {
+    return this.getAttribute("role") === "listbox" ? 10_000 : (clientHeight?.get?.call(this) ?? 0);
+  },
+});

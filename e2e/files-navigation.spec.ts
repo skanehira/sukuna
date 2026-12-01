@@ -64,16 +64,16 @@ test("会話からキーだけでツリーと検索を開き、一致したフ�
   await page.keyboard.press("Space");
   await page.keyboard.press("e");
   const tree = page.getByRole("region", { name: "ファイル", exact: true });
-  await expect(tree.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(tree.getByRole("listbox")).toBeFocused();
   await expect(tree.getByText(/▸ src$/)).toBeInViewport();
   await capture(page, "会話の右にファイルツリーを表示");
 
   await page.keyboard.press("j");
-  await expect(tree.locator(".cm-line.cm-activeLine")).toHaveText(/▸ src$/);
-  await page.keyboard.press("Enter");
+  await expect(tree.locator('[role="option"][aria-selected="true"]')).toHaveText(/▸ src$/);
+  await page.keyboard.press("l");
   await expect(tree.getByText("confirm.ts", { exact: true })).toBeInViewport();
   await page.keyboard.press("j");
-  await expect(tree.locator(".cm-line.cm-activeLine")).toHaveText("confirm.ts");
+  await expect(tree.locator('[role="option"][aria-selected="true"]')).toHaveText("confirm.ts");
   await page.keyboard.press("Enter");
 
   const file = page.getByRole("region", { name: /^src\/confirm\.ts\b/ });
@@ -98,7 +98,7 @@ test("会話からキーだけでツリーと検索を開き、一致したフ�
   await expect(highlightedLine.getByText("tru", { exact: true })).toHaveCSS("color", syntaxColor);
   await capture(page, "TypeScript の構文強調がある行末で最後の文字を選択");
 
-  const treeBuffer = tree.getByRole("textbox", { name: "バッファ", exact: true });
+  const treeBuffer = tree.getByRole("listbox");
   await treeBuffer.focus();
   await expect(treeBuffer).toBeFocused();
   await expect(cursorCharacter).toHaveCSS("color", syntaxColor);
@@ -118,7 +118,7 @@ test("会話からキーだけでツリーと検索を開き、一致したフ�
   await page.keyboard.press("Enter");
 
   const results = page.getByRole("region", { name: "ファイルの中身を検索", exact: true });
-  await expect(results.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(results.getByRole("listbox")).toBeFocused();
   await expect(results.getByText(/src\/confirm\.ts:5:/)).toBeInViewport();
   await capture(page, "reserve が一致した検索結果");
 

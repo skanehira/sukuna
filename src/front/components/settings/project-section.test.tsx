@@ -16,6 +16,7 @@ import { createProjectSettingsApi } from "../../lib/project-settings-api";
 import { parseRoute } from "../../lib/routes";
 import { createSettingsStore } from "../../lib/settings-store";
 import { loadSettingsScreen, registerSettingsCommands } from "../../lib/settings-workspace";
+import { itemRows, itemWindow } from "../../items/item-window.test-support";
 
 const first: ProjectSettings = {
   id: "p1",
@@ -157,8 +158,8 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
       </SWRConfig>,
     );
   });
-  const buffer = () => screen.getByRole("textbox", { name: "バッファ" });
-  const rows = () => [...buffer().querySelectorAll(".cm-line")];
+  const buffer = () => itemWindow("設定");
+  const rows = () => itemRows(buffer());
   const row = (name: string) => rows().findIndex((line) => line.textContent?.includes(name));
   const press = async (key: string) => {
     await act(async () => {
@@ -198,8 +199,26 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
       fireEvent.keyDown(editor, { key: "Enter" });
     });
   };
+  const writeField = async (label: string, value: string) => {
+    const input = screen.getByRole("textbox", { name: label });
+    await act(async () => {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+  };
+  const choose = async (label: string, option: string) => {
+    await select(label);
+    await press("Enter");
+    const options = [...screen.getByRole("menu").querySelectorAll('[role^="menuitem"]')].map(
+      (item) => item.textContent?.replace(/^\d+/, "").replace(/^\[[x ]\] /, ""),
+    );
+    for (const digit of String(options.indexOf(option) + 1)) await press(digit);
+    await press("Enter");
+  };
   return {
     controller,
+    writeField,
+    choose,
     navigate,
     notify,
     details,
@@ -217,28 +236,28 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
   };
 }
 
-it("値を Enter か i で開き、画面の入力を PATCH の値に直して保存する", async () => {
+it("値の欄で選択肢を選ぶか値を書くと、その項目だけを API の値に直して PATCH で保存する", async () => {
   const app = await setup();
   await app.select("許可の扱い");
   await app.press("Enter");
-  const permissionPrompt = await screen.findByRole("textbox", { name: /許可の扱い/ });
-  expect(permissionPrompt).toHaveTextContent("確認しない (bypassPermissions)");
-  await app.typeAndSave("acceptEdits");
+  const permissionOptions = screen.getByRole("menu", { name: "許可の扱いの選択肢" });
+  expect(permissionOptions).toHaveTextContent("1確認しない (bypassPermissions)");
+  await app.press("2");
+  await app.press("Enter");
   expect(app.notify).toHaveBeenCalledWith("許可の扱いを書き換えました", "info");
   await waitFor(() => expect(app.buffer()).toHaveTextContent("編集だけ確認しない (acceptEdits)"));
 
-  for (const [label, value, key] of [
-    ["自動で処理する段階", "精査 / 設計", "i"],
-    ["実装の同時実行", "8 件まで", "Enter"],
-    ["merge", "確認する", "Enter"],
-    ["モデル", "opus", "Enter"],
-    ["モデル", "", "Enter"],
-    ["実装の同時実行", "5 件まで", "Enter"],
-  ]) {
-    await app.select(label);
-    await app.press(key);
-    await app.typeAndSave(value);
-  }
+  await app.choose("自動で処理する段階", "実装");
+  await app.press("Escape");
+  await app.select("実装の同時実行");
+  await app.press("Enter");
+  await app.writeField("実装の同時実行", "8");
+  await app.choose("merge", "確認する");
+  await app.choose("モデル", "opus");
+  await app.choose("モデル", "Claude Code の既定");
+  await app.select("実装の同時実行");
+  await app.press("i");
+  await app.writeField("実装の同時実行", "５");
   expect(app.writes()).toEqual(
     [
       { permissionMode: "acceptEdits" },
@@ -250,27 +269,28 @@ it("値を Enter か i で開き、画面の入力を PATCH の値に直して�
       { implConcurrency: 5 },
     ].map((body) => ({ path: "/api/projects/p1", method: "PATCH", body })),
   );
+  expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
 });
 
-it("変換できない値は送らず、API エラーでも入力を保持して再送できる", async () => {
+it("変換できない値は送らず、API エラーでも欄を書いたままにして再送できる", async () => {
   const app = await setup([first], "/settings", "同時実行数を変更できませんでした");
   await app.select("実装の同時実行");
   await app.press("i");
-  const input = await screen.findByRole("textbox", { name: /実装の同時実行/ });
-  expect(input).toHaveTextContent("5 件まで");
-  await app.typeAndSave("21 件まで");
+  const input = await screen.findByRole("textbox", { name: "実装の同時実行" });
+  expect(input).toHaveValue("5");
+  await app.writeField("実装の同時実行", "21");
   expect(app.notify).toHaveBeenCalledWith(
     expect.stringMatching(/^実装の同時実行に書ける値:/),
     "error",
   );
-  expect(input).toHaveTextContent("21 件まで");
+  expect(input).toHaveValue("21");
   expect(app.writes()).toEqual([]);
-  await app.typeAndSave("3 件まで");
+  await app.writeField("実装の同時実行", "3");
   expect(app.writes()).toEqual([
     { method: "PATCH", path: "/api/projects/p1", body: { implConcurrency: 3 } },
   ]);
   expect(app.notify).toHaveBeenLastCalledWith("同時実行数を変更できませんでした", "error");
-  expect(input).toHaveTextContent("3 件まで");
+  expect(screen.getByRole("textbox", { name: "実装の同時実行" })).toHaveValue("3");
 });
 
 it("設計順に値と操作を並べ、パスとフローの状態行を編集しない", async () => {
@@ -290,7 +310,6 @@ it("設計順に値と操作を並べ、パスとフローの状態行を編集�
     "パス",
     "GitHub を使う",
     "既定ブランチ",
-    "値の行で i を押すと、その値を書けます。",
     "このプロジェクトの自動フローを一時停止する",
     "GitHub の issue を下書きとして取り込む",
     "利用量を見る",
@@ -305,6 +324,7 @@ it("設計順に値と操作を並べ、パスとフローの状態行を編集�
     await app.press("Enter");
     await app.press("i");
     expect(app.controller.snapshot().prompt).toBeNull();
+    expect(screen.queryByRole("textbox", { name: name.split("  ")[0] })).toBeNull();
   }
   expect(app.writes()).toEqual([]);
 });
@@ -451,13 +471,15 @@ it("名前の指定、現在の会話、ツリーに無い issue から設定を
   expect(app.navigate).toHaveBeenLastCalledWith("/usage");
 });
 
-it("値の行に編集、戻る、番号で実行するヒントを示し、番号を受け付ける", async () => {
+it("値の欄に欄の種類に合うキーと番号で実行するヒントを示し、番号を受け付ける", async () => {
   const app = await setup();
   await app.select("許可の扱い");
   const status = screen.getByRole("status");
-  expect(status).toHaveTextContent("i 許可の扱いを書く");
-  expect(status).toHaveTextContent("- 戻る");
+  expect(status).toHaveTextContent("Enter 選ぶ");
   expect(status).toHaveTextContent("番号 Enter 操作を実行");
+  await app.select("実装の同時実行");
+  expect(status).toHaveTextContent("Enter 書く");
+  expect(status).toHaveTextContent("Ctrl+a / Ctrl+x 増やす / 減らす");
   const registration = app
     .rows()
     .find((line) => line.textContent?.includes("プロジェクトを登録する"));
@@ -506,11 +528,13 @@ it("解除の件数を待つ間に値を書き始めると、後から届いた�
   expect(app.writes()).toEqual([]);
 });
 
-it("旧プロジェクトの入力を保存しても、新しい先頭の値に書き込まない", async () => {
+it("旧プロジェクトの欄を書いているあいだに先頭が替わると、書きかけの欄を閉じて新しい先頭の値に書き込まない", async () => {
   const app = await setup([second]);
-  await app.select("許可の扱い");
+  await app.select("名前");
   await app.press("i");
-  expect(await screen.findByRole("textbox", { name: "許可の扱い" })).toHaveFocus();
+  const input = await screen.findByRole("textbox", { name: "名前" });
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: "renamed" } });
 
   await act(async () => {
     app.details.clear();
@@ -519,26 +543,17 @@ it("旧プロジェクトの入力を保存しても、新しい先頭の値に�
     await app.refreshProjects();
   });
   await waitFor(() => expect(app.buffer()).toHaveTextContent(`プロジェクト ${first.name}`));
-  app.fetcher.mockClear();
-  await app.typeAndSave("acceptEdits");
 
-  expect(app.writes()).toEqual([
-    {
-      path: "/api/projects/p2",
-      method: "PATCH",
-      body: { permissionMode: "acceptEdits" },
-    },
-  ]);
-  expect(app.fetcher.mock.calls.some(([path]) => path === "/api/projects/p1")).toBe(false);
-  expect(app.buffer()).toHaveTextContent(`プロジェクト ${first.name}`);
-  expect(app.buffer()).toHaveTextContent("確認しない (bypassPermissions)");
+  expect(screen.queryByRole("textbox", { name: "名前" })).toBeNull();
+  expect(app.writes()).toEqual([]);
+  expect(app.buffer()).toHaveTextContent(`名前 ${first.name}`);
 });
 
 it("明示 URL の対象が解除されたら、別の対象を表示せずその編集欄を閉じる", async () => {
   const app = await setup([first, second], "/settings?project=p2");
   await app.select("許可の扱い");
   await app.press("i");
-  expect(await screen.findByRole("textbox", { name: "許可の扱い" })).toHaveFocus();
+  expect(screen.getByRole("menu", { name: "許可の扱いの選択肢" })).toBeVisible();
 
   await act(async () => {
     app.details.delete(second.id);
@@ -547,13 +562,14 @@ it("明示 URL の対象が解除されたら、別の対象を表示せずそ�
   });
 
   expect(await screen.findByRole("alert")).toHaveTextContent("プロジェクトが見つかりません");
-  expect(screen.queryByRole("textbox", { name: "許可の扱い" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("menu", { name: "許可の扱いの選択肢" })).not.toBeInTheDocument();
+  expect(app.controller.snapshot().field).toBeNull();
   expect(screen.queryByText(`プロジェクト ${first.name}`)).not.toBeInTheDocument();
   expect(app.navigate).not.toHaveBeenCalled();
 });
 
 it.each([
-  { keys: ["k", "v"], mode: "VISUAL", operation: "別の行を選択する" },
+  { keys: ["k", "v"], mode: "VISUAL LINE", operation: "別の行を選択する" },
   { keys: ["k", "j"], mode: "NORMAL", operation: "カーソルを元の行へ戻す" },
   { keys: ["v", "Escape"], mode: "NORMAL", operation: "選択して Normal に戻る" },
 ])("件数を待つ間に別の操作を始めると確認を出さない ($operation)", async ({ keys, mode }) => {

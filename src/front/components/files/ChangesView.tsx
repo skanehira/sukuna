@@ -6,7 +6,7 @@ import type { FileViewContext } from "../../lib/files/context";
 import { singleLine } from "../../lib/files/display";
 import { useFileChanges } from "../../lib/files/use-changes";
 import { Skeleton } from "../../shell/loading";
-import { FileBuffer } from "./FileBuffer";
+import { ItemWindow } from "../../items/ItemWindow";
 
 const labels = { edit: "編集", create: "作成", update: "書き換え" };
 const time = new Intl.DateTimeFormat("ja-JP", { timeStyle: "short" });
@@ -67,7 +67,7 @@ export function ChangesView({ files, id }: { files: FileViewContext; id: string 
   return (
     <Frame title="AI が変えた箇所" side="main" active>
       {data || error ? (
-        <FileBuffer lines={lines} viewName="file-changes" />
+        <ItemWindow side="main" lines={lines} viewName="file-changes" onReady={() => {}} />
       ) : (
         <Skeleton side="main" />
       )}

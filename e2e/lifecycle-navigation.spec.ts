@@ -45,9 +45,9 @@ test.afterAll(() =>
 );
 
 async function chooseConversation(page: Page, region: Locator) {
-  await expect(region.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(region.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("/");
-  await expect(region.locator(".cm-vim-panel input")).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "検索" })).toBeFocused();
   await page.keyboard.insertText(title);
   await page.keyboard.press("Enter");
   await page.keyboard.press("Enter");
@@ -70,12 +70,12 @@ test("閉じた会話を一覧で選び、続きを送ってキーボードだ�
   await page.keyboard.press("z");
   const closing = page.getByRole("region", { name: "会話を締めくくる", exact: true });
   await expect(closing.getByText("この会話を閉じる", { exact: true })).toBeVisible();
-  await expect(closing.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(closing.getByRole("listbox")).toBeFocused();
   await capture(page, "締めくくりの確認を開いた状態");
   await page.keyboard.press("1");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL("/");
-  await expect(inbox.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(inbox.getByRole("listbox")).toBeFocused();
   await expect(row(inbox)).toHaveCount(0);
   await capture(page, "閉じた会話が外れた一覧");
 
@@ -83,7 +83,7 @@ test("閉じた会話を一覧で選び、続きを送ってキーボードだ�
   await page.keyboard.press("b");
   const conversations = page.getByRole("region", { name: "会話とスレッドの一覧", exact: true });
   const closedRow = conversations
-    .locator(".cm-kind-row")
+    .locator('[data-kind="row"]')
     .filter({ has: page.getByText("会話: " + title, { exact: true }) });
   await expect(closedRow.getByText("閉じた", { exact: true })).toBeVisible();
   await capture(page, "会話とスレッドの一覧に閉じた会話が並ぶ状態");

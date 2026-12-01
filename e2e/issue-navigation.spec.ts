@@ -38,6 +38,15 @@ const test = base.extend<{ project: string }>({
 
 async function writeField(page: Page, label: string, text: string) {
   const input = page.getByRole("textbox", { name: label, exact: true });
+  await page.keyboard.press("Enter");
+  await expect(input).toBeFocused();
+  await page.keyboard.insertText(text);
+  await page.keyboard.press("Enter");
+  await expect(input).toHaveCount(0);
+}
+
+async function writeBody(page: Page, text: string) {
+  const input = page.getByRole("textbox", { name: "本文", exact: true });
   await page.keyboard.press("i");
   await expect(input).toBeFocused();
   await page.keyboard.insertText(text);
@@ -51,30 +60,30 @@ test.use({ viewport: { width: 1440, height: 900 } });
 test("プロジェクトで issue を作り、精査を開いてから優先度を編集する", async ({ page, project }) => {
   await page.goto(`/projects/${project}`);
   const overview = page.getByRole("region", { name: "reservation-api", exact: true });
-  await expect(overview.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(overview.getByRole("listbox")).toBeFocused();
 
   await page.keyboard.press("Space");
   await page.keyboard.press("o");
   const form = page.getByRole("region", { name: "issue の作成・編集", exact: true });
-  await expect(form.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(form.getByRole("listbox")).toBeFocused();
   await capture(page, "項目を入力する前の issue 作成画面");
 
   await page.keyboard.press("j");
   await writeField(page, "題名", title);
   await expect(page).toHaveURL(/\/issues\/[^/]+\/edit$/);
   await expect(form.getByText(title, { exact: true })).toBeVisible();
-  await expect(form.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(form.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("g");
   await page.keyboard.press("g");
   await page.keyboard.press("j");
   await page.keyboard.press("j");
-  await writeField(page, "本文", "予約が確定した時刻と予約番号を記録する。");
+  await writeBody(page, "予約が確定した時刻と予約番号を記録する。");
   await expect(form.getByText(/予約が確定した時刻/)).toBeInViewport();
   await capture(page, "題名と本文を保存した下書き");
 
   await page.keyboard.press("1");
   await page.keyboard.press("Enter");
-  await expect(overview.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(overview.getByRole("listbox")).toBeFocused();
   await expect(overview.getByText(new RegExp(title))).toBeInViewport();
   await capture(page, "issue を確定したプロジェクトの画面");
 
@@ -93,14 +102,20 @@ test("プロジェクトで issue を作り、精査を開いてから優先度�
   await capture(page, "自動で始まった精査の会話");
 
   await page.keyboard.press("-");
-  await expect(overview.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(overview.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("c");
   await page.keyboard.press("c");
-  await expect(form.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(form.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("/");
   await page.keyboard.insertText("優先度");
   await page.keyboard.press("Enter");
-  await writeField(page, "優先度", "高");
+  await page.keyboard.press("Enter");
+  const choices = form.getByRole("menu", { name: "優先度の選択肢" });
+  await expect(choices).toBeVisible();
+  await capture(page, "優先度の選択肢を開いた編集画面");
+  await page.keyboard.press("1");
+  await page.keyboard.press("Enter");
+  await expect(choices).toHaveCount(0);
   await expect(form.getByText("高", { exact: true })).toBeInViewport();
   await capture(page, "編集画面で優先度を変更した issue");
 });
@@ -169,7 +184,7 @@ test("担当会話を切り替えると同じ issue のタスク詳細が新し�
   await page.keyboard.press("t");
   expect((await progress).ok()).toBe(true);
   const timeline = page.getByRole("region", { name: "タイムライン", exact: true });
-  await timeline.locator(".cm-kind-row").filter({ hasText: stages[0]!.task }).click();
+  await timeline.locator('[data-kind="row"]').filter({ hasText: stages[0]!.task }).click();
   await page.keyboard.press("Enter");
   const detail = page.getByRole("region", { name: "タスクの詳細", exact: true });
   await expect(detail.getByText(stages[0]!.task, { exact: true })).toBeVisible();
@@ -186,8 +201,10 @@ test("担当会話を切り替えると同じ issue のタスク詳細が新し�
   await expect(detail.getByText(stages[0]!.task, { exact: true })).toHaveCount(0);
   await page.keyboard.press("Control+w");
   await page.keyboard.press("l");
-  await expect(detail.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(detail.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("Control+h");
-  await expect(timeline.locator(".cm-kind-row").filter({ hasText: stages[1]!.task })).toBeVisible();
+  await expect(
+    timeline.locator('[data-kind="row"]').filter({ hasText: stages[1]!.task }),
+  ).toBeVisible();
   await capture(page, "担当会話を切り替えたあとのタイムライン");
 });

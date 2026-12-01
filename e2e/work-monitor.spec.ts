@@ -25,11 +25,11 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   await page.keyboard.press("Space");
   await page.keyboard.press("t");
   const timeline = page.getByRole("region", { name: "タイムライン", exact: true });
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
   await expect(timeline.getByText("報告 (3 分ごと)", { exact: true })).toBeVisible();
   await capture(page, "タイムラインを開いた状態");
 
-  const row = timeline.locator(".cm-activeLine");
+  const row = timeline.locator('[role="option"][aria-selected="true"]');
   for (let attempt = 0; attempt < 10; attempt++) {
     if ((await row.textContent())?.includes("CSV の書き出し")) break;
     await page.keyboard.press("j");
@@ -37,17 +37,17 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   await expect(row).toContainText("CSV の書き出し");
   await page.keyboard.press("Enter");
   const details = page.getByRole("region", { name: "タスクの詳細", exact: true });
-  await expect(details.getByRole("textbox")).toBeFocused();
+  await expect(details.getByRole("listbox")).toBeFocused();
   await capture(page, "タスクの詳細を開いた状態");
   await page.keyboard.press("Control+h");
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
 
   await page.keyboard.press("Space");
   await page.keyboard.press("e");
   const files = page.getByRole("region", { name: "ファイル", exact: true });
-  await expect(files.getByRole("textbox")).toBeFocused();
+  await expect(files.getByRole("listbox")).toBeFocused();
   await expect(files.getByText("monitor-notes.md", { exact: false })).toBeVisible();
-  const fileRow = files.locator(".cm-activeLine");
+  const fileRow = files.locator('[role="option"][aria-selected="true"]');
   for (let attempt = 0; attempt < 20; attempt++) {
     if ((await fileRow.textContent())?.includes("monitor-notes.md")) break;
     await page.keyboard.press("j");
@@ -58,15 +58,15 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   await expect(file.getByText("CSV の検証手順")).toBeVisible();
   await page.keyboard.press("Control+w");
   await page.keyboard.press("l");
-  await expect(files.getByRole("textbox")).toBeFocused();
+  await expect(files.getByRole("listbox")).toBeFocused();
   await page.reload();
-  await expect(files.getByRole("textbox")).toBeFocused();
+  await expect(files.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("Control+h");
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
   recordReport(home, "ファイルを読みながら確認した報告");
   await expect(timeline.getByText("ファイルを読みながら確認した報告")).toBeVisible();
   await page.reload();
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
   await expect(timeline.getByText("ファイルを読みながら確認した報告")).toBeVisible();
   recordReport(home, "再読み込み後も受け取った報告");
   await expect(timeline.getByText("再読み込み後も受け取った報告")).toBeVisible();
@@ -81,11 +81,11 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   await expect(timeline.getByText("会話に戻って確認した報告")).toBeVisible();
   await page.keyboard.press("Control+w");
   await page.keyboard.press("l");
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
 
   await page.goForward();
   await expect(file.getByText("CSV の検証手順")).toBeVisible();
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
   unlinkSync(join(home, "shop-api", "monitor-notes.md"));
   await page.reload();
   await expect(timeline).toHaveCount(0);
@@ -95,7 +95,7 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   await expect(conversation.getByRole("textbox")).toBeFocused();
   await page.keyboard.press("Control+w");
   await page.keyboard.press("l");
-  await expect(timeline.getByRole("textbox")).toBeFocused();
+  await expect(timeline.getByRole("listbox")).toBeFocused();
 
   const stopped = page.waitForResponse(
     (response) =>

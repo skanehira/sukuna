@@ -1,0 +1,636 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type { BufferHandle } from "../buffer/Buffer";
+import { BufferController } from "../buffer/controller";
+import { Frame } from "../buffer/Frame";
+import type { ClipboardPort } from "../buffer/clipboard";
+import { Layout } from "../buffer/Layout";
+import type { FieldDef, FieldValue, LineInfo } from "../buffer/line";
+import { ItemWindow } from "./ItemWindow";
+import { cursorText, itemRows, itemWindow, press, visualTexts } from "./item-window.test-support";
+
+const text = (value: string, id?: string): LineInfo => ({
+  kind: "text",
+  text: value,
+  ...(id ? { id } : {}),
+});
+
+function setup(
+  lines: LineInfo[],
+  options: {
+    onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
+    clipboard?: ClipboardPort;
+  } = {},
+) {
+  const controller = new BufferController({ clipboard: options.clipboard });
+  let handle: BufferHandle | null = null;
+  render(
+    <Layout
+      controller={controller}
+      main={
+        <Frame title="一覧" side="main">
+          <ItemWindow
+            side="main"
+            viewName="list"
+            lines={lines}
+            onReady={(ready) => {
+              handle = ready;
+            }}
+            onFieldSave={options.onFieldSave}
+          />
+        </Frame>
+      }
+    />,
+  );
+  act(() => controller.focus("main"));
+  return { controller, window: itemWindow("一覧"), handle: () => handle! };
+}
+
+const flush = () => act(async () => {});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("部品のウィンドウの移動", () => {
+  it("j・k・5j・gg・G・Ctrl+d・{ } で、置ける行の単位で動き、列の見出しと空の行を飛ばす", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
+    const { window } = setup([
+      { kind: "colhead", text: "列" },
+      text("a1"),
+      text(""),
+      text("a2"),
+      { kind: "heading", text: "見出し B" },
+      text("b1"),
+      text("b2"),
+      text("b3"),
+      { kind: "section", text: "区分 C" },
+      text("c1"),
+    ]);
+    const moves: (string | null)[] = [cursorText(window)];
+    for (const keys of ["j", "k", "5j", "gg", "G", "gg", "<C-d>", "}", "}", "k", "{"]) {
+      press(window, keys);
+      moves.push(cursorText(window));
+    }
+
+    expect(moves).toEqual(["a1", "a2", "a1", "c1", "a1", "c1", "a1", "a2", "b1", "c1", "b3", "b1"]);
+  });
+
+  it("h・w・$ を押してもカーソルの行は変わらない", () => {
+    const { window } = setup([text("一行目"), text("二行目")]);
+    press(window, "j");
+
+    press(window, "hw$");
+
+    expect(cursorText(window)).toBe("二行目");
+  });
+
+  it("全体を置き換えると、カーソルは同じ識別子の行へ移る", () => {
+    const { window, handle } = setup([text("a", "a"), text("b", "b"), text("c", "c")]);
+    press(window, "j");
+
+    act(() =>
+      handle().replaceAll([text("c", "c"), text("a", "a"), text("x", "x"), text("b", "b")]),
+    );
+
+    expect(cursorText(window)).toBe("b");
+  });
+
+  it("履歴で戻った画面は、渡す行が同じままでも ready が true に変わった時点で戻る先の行へ移る", () => {
+    const controller = new BufferController({ url: "/list" });
+    const lines = [text("a", "a"), text("b", "b"), text("c", "c")];
+    controller.changeScreen("/list", undefined, true, {
+      url: "/list",
+      window: "main",
+      line: 2,
+      id: "c",
+    });
+    const view = (ready: boolean) => (
+      <Layout
+        controller={controller}
+        main={
+          <Frame title="一覧" side="main">
+            <ItemWindow side="main" lines={lines} ready={ready} onReady={() => {}} />
+          </Frame>
+        }
+      />
+    );
+    const { rerender } = render(view(false));
+    const waiting = cursorText(itemWindow("一覧"));
+
+    rerender(view(true));
+
+    expect([waiting, cursorText(itemWindow("一覧"))]).toEqual(["a", "c"]);
+  });
+
+  it("開くときに置く行を渡すと、覚えた位置よりその行を優先し、後から渡し直した置く行へも移る", () => {
+    const controller = new BufferController();
+    const lines = [text("a", "a"), text("b", "b"), text("c", "c")];
+    controller.positions.setPosition("list:main", { line: 1, column: 0, topLine: 0, id: "b" });
+    const view = (placement: { id: string }) => (
+      <Layout
+        controller={controller}
+        main={
+          <Frame title="一覧" side="main">
+            <ItemWindow
+              side="main"
+              posKey="list:main"
+              lines={lines}
+              placement={placement}
+              onReady={() => {}}
+            />
+          </Frame>
+        }
+      />
+    );
+    const { rerender } = render(view({ id: "c" }));
+    const opened = cursorText(itemWindow("一覧"));
+
+    rerender(view({ id: "a" }));
+
+    expect([opened, cursorText(itemWindow("一覧"))]).toEqual(["c", "a"]);
+  });
+});
+
+describe("部品のウィンドウの検索", () => {
+  it("/ で一致した行へ移り、n / N で次と前の一致へ移り、Esc で始めた行へ戻る。語に大文字があるときだけ大文字と小文字を区別する", () => {
+    const { window } = setup([
+      text("alpha"),
+      text("Beta one"),
+      text("gamma"),
+      text("beta two"),
+      text("Gamma"),
+    ]);
+    const visited: (string | null)[] = [];
+
+    press(window, "/");
+    fireEvent.change(screen.getByRole("textbox", { name: "検索" }), { target: { value: "beta" } });
+    visited.push(cursorText(window));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "検索" }), { key: "Enter" });
+    press(window, "n");
+    visited.push(cursorText(window));
+    press(window, "N");
+    visited.push(cursorText(window));
+    press(window, "n");
+    press(window, "/");
+    fireEvent.change(screen.getByRole("textbox", { name: "検索" }), { target: { value: "Beta" } });
+    visited.push(cursorText(window));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "検索" }), { key: "Escape" });
+    visited.push(cursorText(window));
+
+    expect(visited).toEqual(["Beta one", "beta two", "Beta one", "Beta one", "beta two"]);
+  });
+
+  it("/ で打った語に一致した文字は、値の欄の行と Markdown のかたまりでも sel の地で示される", () => {
+    const { window } = setup([
+      text("zzz"),
+      fieldLine(textField),
+      { kind: "text", text: "**太字** の shop", markdown: true, seq: 1 },
+      text("shop text"),
+    ]);
+
+    press(window, "/");
+    fireEvent.change(screen.getByRole("textbox", { name: "検索" }), { target: { value: "shop" } });
+
+    expect(
+      [...window.querySelectorAll("mark")].map((mark) => [
+        mark.closest<HTMLElement>("[data-line]")?.dataset.line,
+        mark.textContent,
+      ]),
+    ).toEqual([
+      ["1", "shop"],
+      ["2", "shop"],
+      ["3", "shop"],
+    ]);
+  });
+});
+
+describe("部品のウィンドウの行単位の選択", () => {
+  it("V で 3 行を選んで y を押すと、3 行の文字が改行でつながってクリップボードに書かれる", () => {
+    const write = vi.fn(async () => {});
+    const { window, controller } = setup([text("a"), text("b"), text("c"), text("d")], {
+      clipboard: { secure: true, write, fallback: () => false, notify: () => {} },
+    });
+
+    press(window, "Vjj");
+    const selected = visualTexts(window);
+    press(window, "y");
+
+    expect(selected).toEqual(["a", "b", "c"]);
+    expect(write).toHaveBeenCalledExactlyOnceWith("a\nb\nc");
+    expect(controller.snapshot().mode).toBe("NORMAL");
+  });
+
+  it("2 行を選んでメニューの行の番号 + Enter を押すと、選んだ 2 行だけが動作に渡り、カーソルはメニューの行へ移らない", async () => {
+    const { window, controller } = setup([
+      text("a", "a"),
+      text("b", "b"),
+      text("c", "c"),
+      { kind: "menu", text: "取り込む", action: "test.take" },
+    ]);
+    const take = vi.fn();
+    act(() => {
+      controller.actions.register({
+        name: "test.take",
+        label: "取り込む",
+        group: "そのほか",
+        where: "一覧",
+        range: true,
+        run: (context) => take(context.selectedLines?.map((line) => line.text)),
+      });
+    });
+
+    press(window, "Vj1<CR>");
+    await flush();
+
+    expect(take).toHaveBeenCalledExactlyOnceWith(["a", "b"]);
+    expect(cursorText(window)).toBe("b");
+    expect(controller.snapshot().mode).toBe("NORMAL");
+  });
+
+  it("選んでいるあいだに行を置き換えると、選んだ範囲は同じ識別子の行に付いて行き、端の行が無くなると選択を抜ける", () => {
+    const { window, controller, handle } = setup([
+      text("a", "a"),
+      text("b", "b"),
+      text("c", "c"),
+      text("d", "d"),
+    ]);
+    press(window, "jVj");
+
+    act(() =>
+      handle().replaceAll([text("a", "a"), text("x", "x"), text("b", "b"), text("c", "c")]),
+    );
+    const followed = visualTexts(window);
+    act(() => handle().replaceAll([text("a", "a"), text("b", "b"), text("d", "d")]));
+
+    expect(followed).toEqual(["b", "c"]);
+    expect([visualTexts(window), controller.snapshot().mode]).toEqual([[], "NORMAL"]);
+  });
+});
+
+describe("部品のウィンドウの印の桁", () => {
+  it("印の持ち主が変化を知らせると、その時点の印を行の印の桁に出し直す", () => {
+    let marked = new Map<number, string>();
+    let notify = () => {};
+    const marks = {
+      read: () => marked,
+      subscribe: (listener: () => void) => {
+        notify = listener;
+        return () => {};
+      },
+    };
+    render(
+      <ItemWindow side="main" lines={[text("a"), text("b")]} marks={marks} onReady={() => {}} />,
+    );
+    const shown = () =>
+      itemRows(itemWindow()).map((row) => row.querySelector(".item-mark")?.textContent);
+    const before = shown();
+
+    marked = new Map([[1, "S"]]);
+    act(() => notify());
+
+    expect([before, shown()]).toEqual([
+      ["", ""],
+      ["", "S"],
+    ]);
+  });
+});
+
+describe("部品のウィンドウの描く範囲", () => {
+  it("1 万行のウィンドウでは、見えている範囲と前後 100 行だけを描く", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
+    const { window } = setup(Array.from({ length: 10_000 }, (_, index) => text(`行 ${index}`)));
+    const lines = () => itemRows(window).map((row) => Number(row.dataset.line));
+    const first = lines();
+
+    press(window, "G");
+
+    expect([first[0], first.at(-1), first.length]).toEqual([0, 109, 110]);
+    expect([lines()[0], lines().at(-1), lines().length]).toEqual([9892, 9999, 108]);
+  });
+});
+
+const numberField: FieldDef = {
+  name: "project.maxParallel",
+  label: "実装の同時実行",
+  type: "number",
+  value: 2,
+  min: 1,
+  max: 5,
+  unit: "件まで",
+  editable: true,
+};
+const choiceField: FieldDef = {
+  name: "project.permission",
+  label: "許可の扱い",
+  type: "choice",
+  value: "bypassPermissions",
+  options: [
+    { value: "bypassPermissions", label: "確認しない (bypassPermissions)" },
+    { value: "acceptEdits", label: "編集だけ確認しない (acceptEdits)" },
+    { value: "default", label: "毎回確認する (default)" },
+  ],
+  editable: true,
+};
+const textField: FieldDef = {
+  name: "project.name",
+  label: "名前",
+  type: "text",
+  value: "shop",
+  editable: true,
+};
+const fieldLine = (field: FieldDef): LineInfo => ({
+  kind: "field",
+  id: field.name,
+  text: field.label,
+  field,
+});
+
+describe("値の欄", () => {
+  it("数の欄で Ctrl+a を 3 回続けて押すと、値が 3 増えて出て、最後に押してから 500 ミリ秒後に保存が 1 回だけ呼ばれる。max の値では増えない", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn(async () => {});
+    const { window } = setup([fieldLine({ ...numberField, value: 1 }), text("次")], {
+      onFieldSave: save,
+    });
+
+    press(window, "<C-a><C-a><C-a>");
+    const shown = cursorText(window);
+    act(() => {
+      vi.advanceTimersByTime(499);
+    });
+    const before = save.mock.calls.length;
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    await flush();
+    press(window, "<C-a><C-a>");
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    await flush();
+    press(window, "<C-a>");
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    await flush();
+
+    expect([shown, before]).toEqual(["実装の同時実行  4 件まで", 0]);
+    expect(save.mock.calls).toEqual([
+      ["project.maxParallel", 4],
+      ["project.maxParallel", 5],
+    ]);
+    expect(cursorText(window)).toBe("実装の同時実行  5 件まで");
+  });
+
+  it("数の欄で Ctrl+a を押して 500 ミリ秒たつ前に j で別の行へ移ると、その時点で保存が 1 回呼ばれる", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn(async () => {});
+    const { window } = setup([fieldLine(numberField), text("次")], { onFieldSave: save });
+
+    press(window, "<C-a>j");
+    await flush();
+    const onMove = [...save.mock.calls];
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(onMove).toEqual([["project.maxParallel", 3]]);
+    expect(save.mock.calls).toEqual([["project.maxParallel", 3]]);
+  });
+
+  it("数の欄で Ctrl+a を押して 500 ミリ秒たつ前に行が読み直されても、増えた値のまま出て、その値で保存される", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn(async () => {});
+    const { window, handle } = setup([fieldLine(numberField)], { onFieldSave: save });
+
+    press(window, "<C-a>");
+    act(() => handle().replaceAll([fieldLine(numberField)]));
+    const reloaded = cursorText(window);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    await flush();
+
+    expect(reloaded).toBe("実装の同時実行  3 件まで");
+    expect(save.mock.calls).toEqual([["project.maxParallel", 3]]);
+  });
+
+  it("数の欄で Enter を押して全角の「３」を書いて Enter を押すと 3 で保存され、範囲の外の値では保存されずにお知らせが出て欄が書いたままになる", async () => {
+    const save = vi.fn(async () => {});
+    const { window, controller } = setup([fieldLine(numberField)], { onFieldSave: save });
+
+    press(window, "<CR>");
+    const input = screen.getByRole("textbox", { name: "実装の同時実行" });
+    fireEvent.change(input, { target: { value: "９" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const rejected = [
+      save.mock.calls.length,
+      controller.snapshot().notice,
+      (screen.getByRole("textbox", { name: "実装の同時実行" }) as HTMLInputElement).value,
+    ];
+    fireEvent.change(input, { target: { value: " ３ " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+
+    expect(rejected).toEqual([
+      0,
+      { message: "実装の同時実行に書ける値: 1〜5 の整数", kind: "error" },
+      "９",
+    ]);
+    expect(save.mock.calls).toEqual([["project.maxParallel", 3]]);
+    expect(screen.queryByRole("textbox", { name: "実装の同時実行" })).toBeNull();
+    expect(cursorText(window)).toBe("実装の同時実行  3 件まで");
+  });
+
+  it("選択肢の欄で Enter を押すと選択肢が番号付きで開き、番号 + Enter でその値が保存されて閉じ、Esc では保存されずに閉じる", async () => {
+    const save = vi.fn(async () => {});
+    const { window } = setup([fieldLine(choiceField)], { onFieldSave: save });
+
+    press(window, "<CR>");
+    const options = screen
+      .getAllByRole("menuitemradio")
+      .map((option) => [option.textContent, option.getAttribute("aria-checked")]);
+    press(window, "<Esc>");
+    const afterEscape = [screen.queryByRole("menu"), save.mock.calls.length];
+    press(window, "<CR>2<CR>");
+    await flush();
+
+    expect(options).toEqual([
+      ["1確認しない (bypassPermissions)", "true"],
+      ["2編集だけ確認しない (acceptEdits)", "false"],
+      ["3毎回確認する (default)", "false"],
+    ]);
+    expect(afterEscape).toEqual([null, 0]);
+    expect(save.mock.calls).toEqual([["project.permission", "acceptEdits"]]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(cursorText(window)).toBe("許可の扱い  編集だけ確認しない (acceptEdits)");
+  });
+
+  it("文字の欄で、かな漢字変換を確定する Enter では保存されず、確定した後の Enter で保存される。Esc では元の値に戻る", async () => {
+    const save = vi.fn(async () => {});
+    const { window } = setup([fieldLine(textField)], { onFieldSave: save });
+
+    press(window, "i");
+    const input = () => screen.getByRole("textbox", { name: "名前" });
+    fireEvent.change(input(), { target: { value: "うりば" } });
+    fireEvent.keyDown(input(), { key: "Enter", isComposing: true });
+    const composing = save.mock.calls.length;
+    fireEvent.keyDown(input(), { key: "Escape" });
+    const cancelled = cursorText(window);
+    press(window, "<CR>");
+    fireEvent.change(input(), { target: { value: "売り場" } });
+    fireEvent.mouseDown(input());
+    fireEvent.keyDown(input(), { key: "Enter" });
+    await flush();
+
+    expect([composing, cancelled]).toEqual([0, "名前  shop"]);
+    expect(save.mock.calls).toEqual([["project.name", "売り場"]]);
+    expect(cursorText(window)).toBe("名前  売り場");
+  });
+
+  it("切り替えの欄で Enter を押すと反対の値で保存して選択肢の語で出し、i では何もしない", async () => {
+    const save = vi.fn(async () => {});
+    const toggle: FieldDef = {
+      name: "project.github",
+      label: "GitHub を使う",
+      type: "toggle",
+      value: true,
+      options: [
+        { value: "true", label: "使う" },
+        { value: "false", label: "使わない" },
+      ],
+      editable: true,
+    };
+    const { window } = setup([fieldLine(toggle)], { onFieldSave: save });
+
+    press(window, "i");
+    const afterInsert = [
+      save.mock.calls.length,
+      screen.queryByRole("textbox"),
+      screen.queryByRole("menu"),
+    ];
+    press(window, "<CR>");
+    await flush();
+
+    expect(afterInsert).toEqual([0, null, null]);
+    expect(save.mock.calls).toEqual([["project.github", false]]);
+    expect(cursorText(window)).toBe("GitHub を使う  使わない");
+  });
+
+  it("保存が失敗すると、文字の欄は書いた値のまま開いていて、選択肢の欄は保存する前の値に戻る", async () => {
+    const save = vi.fn(async () => {
+      throw new Error("保存できませんでした");
+    });
+    const { window, controller } = setup([fieldLine(textField), fieldLine(choiceField)], {
+      onFieldSave: save,
+    });
+
+    press(window, "<CR>");
+    fireEvent.change(screen.getByRole("textbox", { name: "名前" }), { target: { value: "x y" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "名前" }), { key: "Enter" });
+    await flush();
+    const typed = (screen.getByRole("textbox", { name: "名前" }) as HTMLInputElement).value;
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "名前" }), { key: "Escape" });
+    press(window, "j<CR>3<CR>");
+    await flush();
+
+    expect([typed, controller.snapshot().notice]).toEqual([
+      "x y",
+      { message: "保存できませんでした", kind: "error" },
+    ]);
+    expect(cursorText(window)).toBe("許可の扱い  確認しない (bypassPermissions)");
+  });
+
+  it("保存の応答を待つあいだは、その欄の Enter・Ctrl+a を受け付けず、保存はもう 1 つ始まらない", () => {
+    const save = vi.fn(() => new Promise<void>(() => {}));
+    const multi: FieldDef = {
+      name: "project.stages",
+      label: "自動で処理する段階",
+      type: "multi",
+      value: [],
+      options: [
+        { value: "a", label: "段階 A" },
+        { value: "b", label: "段階 B" },
+      ],
+      editable: true,
+    };
+    const toggle: FieldDef = {
+      name: "project.github",
+      label: "GitHub を使う",
+      type: "toggle",
+      value: true,
+      editable: true,
+    };
+    const { window } = setup([fieldLine(multi), fieldLine(numberField), fieldLine(toggle)], {
+      onFieldSave: save,
+    });
+
+    press(window, "<CR><CR><CR><Esc>");
+    press(window, "j<C-a><CR>");
+    const opened = screen.queryByRole("textbox");
+    press(window, "<C-a>");
+    const shown = cursorText(window);
+    press(window, "j<CR><CR>");
+
+    expect([opened, shown]).toEqual([null, "実装の同時実行  3 件まで"]);
+    expect(save.mock.calls).toEqual([
+      ["project.stages", ["a"]],
+      ["project.maxParallel", 3],
+      ["project.github", false],
+    ]);
+  });
+
+  it("選択肢を開いたまま別のウィンドウの行を押すと、保存せずに選択肢が閉じ、選択肢のヒントが残らない", () => {
+    const save = vi.fn(async () => {});
+    const controller = new BufferController();
+    render(
+      <Layout
+        controller={controller}
+        tree={
+          <Frame title="ツリー" side="tree">
+            <ItemWindow side="tree" lines={[text("一"), text("二")]} onReady={() => {}} />
+          </Frame>
+        }
+        main={
+          <Frame title="一覧" side="main">
+            <ItemWindow
+              side="main"
+              lines={[fieldLine(choiceField)]}
+              onReady={() => {}}
+              onFieldSave={save}
+            />
+          </Frame>
+        }
+      />,
+    );
+    act(() => controller.focus("main"));
+    press(itemWindow("一覧"), "<CR>");
+    const opened = screen.getAllByRole("menuitemradio").length;
+
+    fireEvent.mouseDown(itemRows(itemWindow("ツリー"))[1]);
+
+    expect(opened).toBe(3);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect([controller.snapshot().active, controller.snapshot().field]).toEqual(["tree", null]);
+    expect(document.activeElement).toBe(itemWindow("ツリー"));
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("選択肢を開いているあいだに Space か q を押すと、保存せずに選択肢が閉じてから、そのキーの動作が呼ばれる", () => {
+    const save = vi.fn(async () => {});
+    const { window, controller } = setup([fieldLine(choiceField)], { onFieldSave: save });
+    const close = vi.spyOn(controller, "closeRight");
+
+    press(window, "<CR><Space>");
+    const space = [screen.queryByRole("menu"), controller.snapshot().prefix];
+    press(window, "<Esc><CR>q");
+
+    expect(space).toEqual([null, "<Space>"]);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    expect(save).not.toHaveBeenCalled();
+  });
+});

@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { EditorView } from "@codemirror/view";
 import { SWRConfig } from "swr";
 import { expect, it, vi } from "vite-plus/test";
 import { BufferController } from "../../buffer/controller";
@@ -7,6 +6,7 @@ import { Buffer } from "../../buffer/Buffer";
 import { Layout } from "../../buffer/Layout";
 import { createConversationApi } from "../../lib/conversation/api";
 import { ConversationSwitch, registerConversationSwitch } from "./ConversationSwitch";
+import { lineView } from "../../items/item-window.test-support";
 
 it.each([false, true])(
   "Space n でプロジェクト別メニューを開き、worktree作成 %s で会話を始める",
@@ -61,11 +61,12 @@ it.each([false, true])(
     await screen.findByRole("region", { name: "会話を始める・切り替える" });
     const region = screen.getByRole("region", { name: "会話を始める・切り替える" });
     await waitFor(() =>
-      expect(region.querySelector(".cm-content")?.textContent).toBe(
+      expect(region.querySelector('[role="listbox"]')?.textContent).toBe(
         "one会話: 相談#4 ready1  one で会話を始める  2  worktree を作って会話を始める  two3  two で会話を始める  ",
       ),
     );
-    const view = EditorView.findFromDOM(region.querySelector(".cm-editor")!)!;
+    expect(region.querySelectorAll(".cm-editor")).toHaveLength(0);
+    const view = lineView(region);
     act(() => {
       fireEvent.keyDown(view.contentDOM, { key: worktree ? "2" : "1" });
       fireEvent.keyDown(view.contentDOM, { key: "Enter" });

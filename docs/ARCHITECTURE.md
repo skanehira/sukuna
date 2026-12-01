@@ -16,7 +16,9 @@ flowchart LR
   subgraph B[ブラウザ src/front]
     BM[main.tsx<br>依存の組み立て] --> BA[App.tsx と shell/<br>画面の切り替え]
     BA --> BP[pages/ と components/]
-    BP --> BB[buffer/<br>Vim のバッファ]
+    BP --> BB[buffer/<br>Vim のバッファ・キー・ウィンドウの並び]
+    BP --> BI[items/<br>部品のウィンドウと値の欄]
+    BI --> BB
     BP --> BL[lib/<br>API の呼び出しとストア]
     BL --> BR[lib/realtime.ts<br>/ws の購読]
   end
@@ -99,19 +101,36 @@ URL と画面の対応は `lib/routes.ts` が解析する。今の画面は `she
 
 アプリシェルの部品は `shell/` にある。`ServerConnectionGate.tsx` は `/api/me` でサーバーの状態を確かめてから画面を開き、`ShellBoundary.tsx` はウィンドウごとに描画の失敗を受け止める。アプリシェルの決定は DESIGN.md「横断規約 > アプリシェル」にある。
 
-### バッファ
+### ウィンドウ (バッファと部品のウィンドウ)
 
-ツリー、主のウィンドウ、右のウィンドウは、どれも CodeMirror 6 と `@replit/codemirror-vim` で作った読み取り専用のバッファである。
+ウィンドウは 2 つの作りに分かれる。文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル、設計の表示、差分の表示、ターミナルの出力) と入力欄は、CodeMirror 6 と `@replit/codemirror-vim` で作ったバッファである。ほかのウィンドウ (ツリー、一覧、プロジェクトの画面、設定、ヘルプ、issue の作成・編集、右のウィンドウの一覧など) は、React の部品で行を並べる部品のウィンドウである。
+
+どちらの作りも、同じ行の情報 (`buffer/line.ts` の `LineInfo`) を受け取り、同じ操作 (`BufferHandle`) で行を書き換え、同じ口で `buffer/controller.ts` に登録する。そのため、キーの割り当て、ステータス行、位置の記憶、ジャンプの履歴は、ウィンドウの作りによらず同じに働く。部品のウィンドウは、渡し直した行でも書き換わる。
+
+どちらの作りを使うかは、画面の部品が包みか `items/ItemWindow.tsx` を選んで決める。
+
+| 包み | 描くウィンドウ |
+| --- | --- |
+| `components/listing-buffer.tsx`、`components/lifecycle/LifecycleBuffer.tsx` | 指定で、部品のウィンドウかバッファのどちらか |
+| `components/settings/SettingsBuffer.tsx` | 部品のウィンドウだけ |
+| `components/files/FileBuffer.tsx` | バッファだけ (ファイル、スレッド、差分の表示) |
+
+包みを使わない部品のウィンドウの画面 (ファイルツリー、ストック、worktree など) は、`items/ItemWindow.tsx` を直接使う。
 
 | ファイル | 役割 |
 | --- | --- |
 | `buffer/Layout.tsx` | 左のツリー、主のウィンドウ、右のウィンドウ、ステータス行の並び |
-| `buffer/Buffer.tsx` | 行の一覧を CodeMirror で描く |
+| `buffer/Buffer.tsx` | 行の一覧を CodeMirror で描く (バッファ) |
 | `buffer/state.ts` | 追記用の印が付いた変更だけを通し、それ以外の書き換えを拒む |
-| `buffer/controller.ts` | モード、入力欄、`:` のコマンド、確認、右のウィンドウ、お知らせ、画面の移動を持つ |
+| `buffer/controller.ts` | モード、入力欄、`:` のコマンド、確認、右のウィンドウ、お知らせ、画面の移動を持つ。部品のウィンドウのキーの受け口 (`receiveItemKey`) と、値の欄を書いている状態もここにある |
 | `buffer/keymap/` | 既定のキー割り当て、利用者の設定との合成、衝突の検出、Vim への反映 |
+| `items/ItemWindow.tsx` | 行の一覧を React の部品で描く (部品のウィンドウ)。見えている範囲と前後 100 行だけを描く |
+| `items/item-model.ts` | 部品のウィンドウのカーソル、行単位の選択、検索、キーの読み替え、渡された行の反映、値の欄の書き換えと保存 |
+| `items/motions.ts` | j / k、gg / G、`{ }`、検索の一致の移動先を、置ける行の単位で求める |
+| `items/FieldRow.tsx`、`items/field-value.ts` | 値の欄 (文字・数・選択肢・複数の選択肢・切り替え) の描画と、書いた値の読み取り |
+| `items/MarkdownBlock.tsx` | Markdown の行を `@lezer/markdown` の構文木から React の要素にして描く |
 
-バッファの作りの正本は `features/buffer-ui.md` である。
+ウィンドウの作り分けと、両方の作りの正本は `features/buffer-ui.md` である。
 
 ### サーバーとの通信
 
@@ -296,6 +315,6 @@ sequenceDiagram
 | どのプロセスがどの列を書くか | `features/runtime.md`「書くプロセスの分担」 |
 | 画面のサーバーとランナーの間の口、配信、Agent SDK の Port | `features/runtime.md` |
 | issue の状態と自動フロー | `features/issue-flow.md`、`features/implementation-flow.md` |
-| バッファとキー割り当て | `features/buffer-ui.md` |
+| バッファ、部品のウィンドウ、値の欄、キー割り当て | `features/buffer-ui.md` |
 | 環境変数、データの置き場所、バックアップと復元 | `features/operations.md` |
 | 実装で踏んだ制約 | DESIGN.md「既知の制約」 |

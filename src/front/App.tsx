@@ -5,7 +5,7 @@ import {
   BufferControllerContext,
   ScreenOpeningContext,
 } from "./buffer/controller";
-import { Buffer } from "./buffer/Buffer";
+import { ItemWindow } from "./items/ItemWindow";
 import { Frame } from "./buffer/Frame";
 import { Layout } from "./buffer/Layout";
 import type { LineInfo } from "./buffer/line";
@@ -123,7 +123,7 @@ export function App({
               renderTree(route)
             ) : (
               <Frame title="sukuna" side="tree">
-                <Buffer side="tree" lines={empty} onReady={() => undefined} />
+                <ItemWindow side="tree" lines={empty} onReady={() => undefined} />
               </Frame>
             )}
           </ShellBoundary>
@@ -259,7 +259,7 @@ function MainWindow({
               (data?.kind === "ready" ? (
                 data.content
               ) : (
-                <Buffer side="main" lines={initial} onReady={() => undefined} />
+                <ItemWindow side="main" lines={initial} onReady={() => undefined} />
               ))}
           </div>
         )}

@@ -6,7 +6,7 @@ import { capture } from "./evidence";
 test("キーだけで会話を始め、指示を送り、2 問に答えると AI が続きを返す", async ({ page }) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
-  await expect(inbox.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(inbox.getByRole("listbox")).toBeFocused();
 
   await page.keyboard.press("Space");
   await page.keyboard.press("n");
@@ -63,9 +63,7 @@ test("（US-014）開発者の発言の直後に AI がツールを続けて実�
   try {
     await page.goto("/");
     await expect(
-      page
-        .getByRole("region", { name: "一覧", exact: true })
-        .getByRole("textbox", { name: "バッファ" }),
+      page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
     ).toBeFocused();
     await page.keyboard.press("Space");
     await page.keyboard.press("n");

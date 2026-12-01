@@ -1,5 +1,5 @@
-import { EditorView } from "@codemirror/view";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { itemRows, itemTexts, itemWindow } from "../items/item-window.test-support";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { KeymapConfig } from "../../shared/settings/keymap-schema";
 import { Layout } from "../buffer/Layout";
@@ -62,8 +62,7 @@ function mountHelp(beforeSave?: () => Promise<void>) {
 }
 
 function focusAction(name: string) {
-  const editor = screen.getByRole("textbox", { name: "バッファ" });
-  const lines = EditorView.findFromDOM(editor)!.state.doc.toString().split("\n");
+  const lines = itemTexts(itemWindow("ヘルプ"));
   const line = lines.findIndex((text) => text.includes(name));
   expect(line).toBeGreaterThanOrEqual(0);
   return line + 1;
@@ -96,12 +95,28 @@ describe("ヘルプとキーの設定", () => {
     const f = mountHelp();
     await act(async () => f.controller.command(":map <Space>T j"));
     await waitFor(() => {
-      const line = screen.getByText("Vim: j").closest(".cm-line");
+      const line = screen.getByText("Vim: j").closest('[role="option"]');
       expect(line?.textContent).toContain("Space T");
       expect(line?.textContent).toContain("Normal");
     });
     await act(async () => f.controller.command(":unmap <Space>T"));
     await waitFor(() => expect(screen.queryByText("Vim: j")).toBeNull());
+    act(() => f.unregister());
+  });
+
+  it("部品のウィンドウで何もしない組み込みのキーには「バッファだけ」と書く", async () => {
+    const f = mountHelp();
+    await act(async () => {});
+    const nativeKeys = helpLines(
+      f.controller.entries(),
+      f.controller.actions,
+      f.controller.commands,
+    )
+      .at(-1)
+      ?.text.split("、");
+    expect(nativeKeys).toContain("h (バッファだけ)");
+    expect(nativeKeys).toContain("$ (バッファだけ)");
+    expect(nativeKeys).toContain("j");
     act(() => f.unregister());
   });
 
@@ -177,9 +192,9 @@ describe("ヘルプとキーの設定", () => {
 
   it("ウィンドウ内の移動を先に、閉じる動作を最後に表示する", async () => {
     const f = mountHelp();
-    const editor = screen.getByRole("textbox", { name: "バッファ" });
     await act(async () => {});
-    const windowLabels = [...editor.querySelectorAll(".cm-line")]
+    expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
+    const windowLabels = itemRows(itemWindow("ヘルプ"))
       .map((line) => line.textContent)
       .filter((line) => /  (左へ|右へ|入力欄へ|会話へ|右を閉じる)  /.test(line ?? ""));
     expect(windowLabels.map((line) => line?.split("  ")[1])).toEqual([

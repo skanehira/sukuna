@@ -1,8 +1,5 @@
-import { useRef } from "react";
-// oxlint-disable-next-line no-restricted-imports -- CodeMirror の既存 EditorView に外部の行データを dispatch する
-import { useEffect } from "react";
-import { Buffer, type BufferHandle } from "../../buffer/Buffer";
-import type { ColumnDef, LineInfo } from "../../buffer/line";
+import type { ColumnDef, FieldValue, LineInfo } from "../../buffer/line";
+import { ItemWindow } from "../../items/ItemWindow";
 
 export function SettingsBuffer({
   view,
@@ -10,32 +7,25 @@ export function SettingsBuffer({
   columns,
   side = "main",
   startLine,
+  onFieldSave,
 }: {
   view: "help" | "settings" | "backups";
   side?: "main" | "right";
   lines: LineInfo[];
   columns: ColumnDef[];
   startLine?: number;
+  onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
 }) {
-  const handle = useRef<BufferHandle | null>(null);
-  const previous = useRef(lines);
-  useEffect(() => {
-    if (previous.current === lines) return;
-    handle.current?.replaceAll(lines, {
-      missingCursorTarget: view === "settings" ? "settings.flow" : undefined,
-    });
-    previous.current = lines;
-  }, [lines, view]);
   return (
-    <Buffer
+    <ItemWindow
       side={side}
       viewName={view}
       lines={lines}
       columns={columns}
       startLine={startLine}
-      onReady={(ready) => {
-        handle.current = ready;
-      }}
+      missingCursorTarget={view === "settings" ? "settings.flow" : undefined}
+      onFieldSave={onFieldSave}
+      onReady={() => {}}
     />
   );
 }

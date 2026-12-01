@@ -1,12 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { EditorView } from "@codemirror/view";
-import { getCM, Vim } from "@replit/codemirror-vim";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { expect, it } from "vite-plus/test";
 import { SWRConfig } from "swr";
 import type { GithubImportResponse } from "../../shared/api/github-import";
 import { Layout } from "../buffer/Layout";
 import { BufferController } from "../buffer/controller";
 import { GithubImportPage } from "./github-import";
+import { itemTexts, itemWindow, lineView, press } from "../items/item-window.test-support";
 
 it("取り込み済みと上限を表示し、Vの3件を送って理由別の結果と再取得を知らせる", async () => {
   let reads = 0;
@@ -63,9 +62,9 @@ it("取り込み済みと上限を表示し、Vの3件を送って理由別の�
       />
     </SWRConfig>,
   );
-  const buffer = screen.getByRole("textbox", { name: "バッファ" });
+  const buffer = itemWindow();
   await waitFor(() =>
-    expect([...buffer.querySelectorAll(".cm-line")].map((line) => line.textContent)).toEqual([
+    expect(itemTexts(buffer)).toEqual([
       "新しい 200 件だけを並べています",
       "#21 課題 21  bug  11/28  ",
       "#20 課題 20  bug  11/28  ",
@@ -74,16 +73,13 @@ it("取り込み済みと上限を表示し、Vの3件を送って理由別の�
       "1  選んだ issue を下書きとして取り込む  ",
     ]),
   );
-  const view = EditorView.findFromDOM(buffer.closest(".cm-editor")!);
-  expect(view).not.toBeNull();
-  const cm = getCM(view!)!;
+  expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
+  const view = lineView(buffer);
   act(() => {
-    view!.dispatch({ selection: { anchor: view!.state.doc.line(2).from } });
-    view!.focus();
-    Vim.handleKey(cm, "V", "user");
-    Vim.handleKey(cm, "4", "user");
-    Vim.handleKey(cm, "G", "user");
+    view.dispatch({ selection: { anchor: view.state.doc.line(2).from } });
+    view.focus();
   });
+  press(buffer, "V4G");
   await act(async () => fireEvent.keyDown(buffer, { key: "Enter" }));
   await waitFor(() =>
     expect({ requests, notices, reads }).toEqual({
@@ -98,4 +94,6 @@ it("取り込み済みと上限を表示し、Vの3件を送って理由別の�
       reads: 2,
     }),
   );
+  expect(controller.snapshot().mode).toBe("NORMAL");
+  expect(buffer.querySelectorAll("[data-visual]")).toHaveLength(0);
 });

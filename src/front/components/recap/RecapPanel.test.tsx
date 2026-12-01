@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { EditorView } from "@codemirror/view";
+import { lineView } from "../../items/item-window.test-support";
 import { expect, it, vi } from "vite-plus/test";
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
@@ -12,6 +12,7 @@ import type { Event, Snapshot } from "../../lib/conversation/types";
 import type { DecisionsResponse, RecapResponse, TocResponse } from "../../../shared/recap/api";
 import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { RecapPanel } from "./RecapPanel";
+import type { EditorView } from "@codemirror/view";
 
 vi.setConfig({ testTimeout: 15_000 });
 
@@ -114,7 +115,7 @@ async function flush() {
   });
 }
 function editor(name: string) {
-  return EditorView.findFromDOM(screen.getByRole("region", { name }).querySelector(".cm-editor")!)!;
+  return lineView(screen.getByRole("region", { name }));
 }
 function selected(view: EditorView) {
   return view.state.doc.lineAt(view.state.selection.main.head).text;
@@ -268,6 +269,9 @@ it("質問を原文で並べ、質問・章・決定から本文へ移り、表�
   expect(selected(editor("会話: 再開"))).toBe("どうしますか?");
   await act(() => controller.run("recap.toc"));
   await flush();
+  expect(screen.getByRole("region", { name: "目次" }).querySelectorAll(".cm-editor")).toHaveLength(
+    0,
+  );
   expect(editor("目次").state.doc.toString()).toBe(
     "1 APIの整理\n決定: APIを使う\n2 実装  いまここ\n章の名前は AI が付けます。/ で検索できます。",
   );
@@ -277,6 +281,9 @@ it("質問を原文で並べ、質問・章・決定から本文へ移り、表�
   expect(selected(editor("会話: 再開"))).toBe("前の指示");
   await act(() => controller.run("recap.decisions"));
   await flush();
+  expect(
+    screen.getByRole("region", { name: "決まったこと" }).querySelectorAll(".cm-editor"),
+  ).toHaveLength(0);
   expect(editor("決まったこと").state.doc.toString()).toBe(
     "決定: APIを使う\n採らなかった案: 新規認証 — 既存を使う\n保留: 期限\n/Users/me/.local/share/sukuna/decisions/c.md に保存しています。",
   );
@@ -344,6 +351,24 @@ it.each([false, true])(
   },
 );
 
+it("直近の / は目次と決まったことの検索を呼ばず、部品のウィンドウの中の行を探す", async () => {
+  await mount();
+  const view = editor("直近");
+  act(() => view.focus());
+  key(view, "/");
+  fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
+    target: { value: "ストック" },
+  });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "検索" }), { key: "Enter" });
+  await flush();
+
+  expect(selected(editor("直近"))).toBe("ストック 2 件");
+  expect(screen.getByRole("region", { name: "直近" }).querySelectorAll(".cm-editor")).toHaveLength(
+    0,
+  );
+  expect(screen.queryByRole("region", { name: "検索結果" })).toBeNull();
+});
+
 it("目次の/はステータス行で3種類を検索し、Ctrl+hで元の目次へ戻る", async () => {
   const { controller } = await mount();
   await act(() => controller.run("recap.toc"));
@@ -355,6 +380,9 @@ it("目次の/はステータス行で3種類を検索し、Ctrl+hで元の目�
   fireEvent.change(search, { target: { value: "api" } });
   fireEvent.keyDown(search, { key: "Enter" });
   await flush();
+  expect(
+    screen.getByRole("region", { name: "検索結果" }).querySelectorAll(".cm-editor"),
+  ).toHaveLength(0);
   expect(editor("検索結果").state.doc.toString()).toBe(
     "章 1\nAPIの整理\n決まったこと 1\n決定: APIを使う\n本文 1\nAPIを使います。",
   );

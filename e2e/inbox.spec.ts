@@ -59,7 +59,7 @@ test("一覧のVim移動・検索・選択で、本物のAPIの会話をキー�
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
   const rows = inbox
-    .locator(".cm-kind-row")
+    .locator('[data-kind="row"]')
     .filter({ has: page.getByText(projectName, { exact: true }) });
   await expect(rows).toHaveCount(conversations.length);
   for (const [, title] of conversations)
@@ -68,11 +68,22 @@ test("一覧のVim移動・検索・選択で、本物のAPIの会話をキー�
   await page.keyboard.press("j");
   await page.keyboard.press("k");
   await page.keyboard.press("/");
-  await expect(inbox.locator(".cm-vim-panel input")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "検索" })).toBeFocused();
   await page.keyboard.insertText("予約 API");
   await page.keyboard.press("Enter");
   await page.keyboard.press("n");
   await capture(page, "Vim検索で次の会話を選んだ状態");
+  const selected = inbox.locator('[role="option"][data-visual]');
+  await page.keyboard.press("Shift+V");
+  await page.keyboard.press("k");
+  await expect(selected).toHaveCount(2);
+  await expect(page.getByRole("status").filter({ hasText: ":h ヘルプ" })).toContainText(
+    "VISUAL LINE",
+  );
+  await capture(page, "V で 2 行を選んだ状態");
+  await page.keyboard.press("Escape");
+  await expect(selected).toHaveCount(0);
+  await page.keyboard.press("j");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`/conversations/${targetId}`);
   await capture(page, "会話URLへの遷移後（会話APIは別issueで接続）");

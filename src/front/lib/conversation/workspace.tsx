@@ -6,7 +6,7 @@ import { isTimelineView, type RightView } from "../../buffer/right-window";
 import { listDeleteAction } from "../../components/lifecycle/ConversationList";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { createLifecycleWorkspace, type LifecycleOptions } from "../lifecycle/workspace";
-import { Buffer } from "../../buffer/Buffer";
+import { ItemWindow } from "../../items/ItemWindow";
 import type { BufferController } from "../../buffer/controller";
 import {
   ConversationSwitch,
@@ -412,7 +412,7 @@ export function createConversationWorkspace(
         kind: "ready",
         title: "一覧",
         content: (
-          <Buffer
+          <ItemWindow
             side="main"
             lines={[{ kind: "note", text: "表示する項目はありません。" }]}
             onReady={() => {}}
