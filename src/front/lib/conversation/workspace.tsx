@@ -15,6 +15,7 @@ import {
 import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { RecapPanel } from "../../components/recap/RecapPanel";
 import { RecapSession } from "../recap/session";
+import { ShownRead } from "../recap/shown-read";
 import { recapActions, recapCommands, recapItemActions } from "../recap/keymap";
 import type { RecapApi } from "../recap/api";
 import type { TabStorage } from "../recap/read-tracking";
@@ -72,6 +73,7 @@ export function createConversationWorkspace(
   const changes = new Map<string, Set<(message?: ServerMessage) => void>>();
   let connected = true;
   let visible = true;
+  const threadReads = new Set<ShownRead>();
   let currentSession: ConversationSession | null = null;
   let currentIssueMonitor: WorkMonitor | undefined;
   const issueMonitors = new WeakMap<ConversationSession, WorkMonitor>();
@@ -177,7 +179,16 @@ export function createConversationWorkspace(
           .get(id)
           ?.snapshot()
           .data?.queue.find((queued) => queuedStockIds(queued).includes(item))?.id,
-      prepareThread: (thread, parent) => subagents.attach(thread, parent),
+      prepareThread: (thread, parent) => {
+        subagents.attach(thread, parent);
+        if (!recap) return;
+        thread.shownRead = new ShownRead(
+          (body, keepalive) => recap.api.read(thread.id, body, keepalive),
+          (fn, ms) => env.schedule(fn, ms),
+          () => visible,
+        );
+        threadReads.add(thread.shownRead);
+      },
       launchSeq: (id, seq) => sessions.get(id)?.launchSeqInBody(seq) ?? null,
     });
   const subagents = createSubagentWorkspace({
@@ -701,10 +712,14 @@ export function createConversationWorkspace(
         realtime.stop();
       };
     },
-    pagehide: () => currentSession?.recap?.pagehide(),
+    pagehide: () => {
+      currentSession?.recap?.pagehide();
+      threadReads.forEach((read) => read.pagehide());
+    },
     visibility: (value: boolean) => {
       visible = value;
       currentSession?.recap?.visibility(value);
+      threadReads.forEach((read) => read.visibility(value));
       realtime.visibility(value);
     },
   };

@@ -49,6 +49,7 @@ import { withImageModal, type LineInfo } from "../../buffer/line";
 import { canPlaceCursor } from "../../buffer/no-cursor";
 import type { WorkMonitor } from "./work-monitor";
 import type { RecapSession } from "../recap/session";
+import type { ShownRead } from "../recap/shown-read";
 import { DraftSync, sameDraftContent } from "./draft-sync";
 import {
   appendCancelledDraft,
@@ -196,6 +197,7 @@ const undoPending =
 const undoConflict = "戻した指示を書きかけの中で確認できません。書きかけはそのまま残しました。";
 export class ConversationSession {
   recap?: RecapSession;
+  shownRead?: ShownRead;
   monitor?: WorkMonitor;
   private activeMonitor?: WorkMonitor;
   unreadSeq: number | null = null;
@@ -422,6 +424,7 @@ export class ConversationSession {
     }
     this.installQuestionActions();
     const disconnectRecap = this.recap?.connect();
+    const hideRead = this.shownRead?.show(this.receivedThrough());
     this.loadSkills();
     return () => {
       this.stopSkills();
@@ -431,6 +434,7 @@ export class ConversationSession {
       this.dismissAnswerConfirmation = undefined;
       this.questionRemovers.splice(0).forEach((remove) => remove());
       disconnectRecap?.();
+      hideRead?.();
       disconnectMonitor?.();
       if (this.activeMonitor === monitor) this.activeMonitor = undefined;
       this.cancelSave?.();
@@ -700,6 +704,7 @@ export class ConversationSession {
       next = this.pendingEvents.get(this.contiguousSeq + 1);
     }
     this.recap?.received();
+    this.shownRead?.received(this.contiguousSeq);
   }
   receivedThrough(): number {
     return this.contiguousSeq;

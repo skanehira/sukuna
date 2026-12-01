@@ -64,6 +64,8 @@
 
 - 会話を開いてイベントを読み終えたら、`POST /api/conversations/:id/read` で既読の位置を最後の `seq` まで進める
 - 会話を主のウィンドウに出していて、タブが見えているあいだは、届いたイベントを読んだものとし、1 秒ごとにまとめて既読の位置を進める。タブが隠れているあいだは進めない
+- ストックのスレッド (`features/stock-thread.md`) を右のウィンドウに出したときも、上の 2 つと同じ規則でスレッドの既読の位置を進める。右のウィンドウの表示がそのスレッドでなくなったら、進めるのをやめる。一覧のスレッドの回答の件数 (`features/inbox.md`「スレッドの回答の件数」) は、この既読の位置が進むと減る
+- 右のウィンドウのスレッドでは、読んでいた位置を保存しない。本書は、開いたときのカーソルの位置と区切りを主のウィンドウの会話にだけ持つためである
 - 既読の位置は増やす方向にだけ動かす。サーバーは、届いた値と保存済みの値の大きい方を残す
 - 読んでいた位置は、カーソルのある行のイベントの `seq` とする。カーソルが 2 秒止まったときと、会話から離れるとき (別の画面へ移る、タブを閉じる) に保存する
 - タブを閉じるときの保存は、ページを離れても届く送り方 (`fetch` の `keepalive`) で送る
@@ -440,6 +442,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | 判断済みにする API を呼ぶ口 | UI | `src/front/lib/recap/api.ts` | 足す |
 | E2E の偽の直近の応答から `lastUserMessage` を外す | E2E | `e2e/recap-ui.spec.ts`、`e2e/lifecycle-ui.spec.ts` | 足す |
 | 既読と位置の送信、区切りの記憶 | UI | `src/front/lib/recap/read-tracking.ts` | 足す |
+| 右のウィンドウに出したスレッドの既読の送信 | UI | `src/front/lib/recap/shown-read.ts`、`src/front/lib/conversation/workspace.tsx` | 足す |
 | 起動時の写し (登録中のプロジェクトの会話のうち、以前の置き場所にしかないものを順に写す) | ユースケース | `src/runner/modules/recap/usecase/copy-legacy-decision-files.ts` | 作る |
 | 起動時の写しの対象の会話の一覧と、会話の有無の確かめ | ドメイン、インフラ (Repository) | `src/runner/modules/recap/domain/repository.ts`、`src/runner/modules/recap/adapter/repository.ts` | 足す |
 | 起動時に、更新の積み直しのあとで写しを呼ぶ。決まったことのストアにデータのディレクトリを渡す | インフラ | `src/runner/app.ts`、`src/server/modules/recap/adapter/dependencies.ts` | 足す |
