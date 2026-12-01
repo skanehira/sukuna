@@ -20,6 +20,8 @@ import {
 import type { DecisionItem } from "../../../../shared/recap/decision-file";
 import type { RecapDependencies } from "../domain/ports";
 import { directoriesIn } from "../../../../test/directories";
+import { WsHub, type HubClient } from "../../../ws-hub";
+import type { ServerMessage } from "../../../../shared/ws";
 
 const state = { reflectedSeq: 0, failedAt: null, updating: false };
 const item: DecisionItem = {
@@ -101,9 +103,8 @@ describe("会話の直近・目次・決まったこと API", () => {
       )
       .run(seq, type, JSON.stringify(payload), createdAt);
   }
-  it("US-073: 最後の発言・順序通りの未回答質問・画像の書きかけ・未送信の件数と終了済みスレッドを返す", async () => {
+  it("US-073: 順序通りの未回答質問・画像の書きかけ・未送信の件数と終了済みスレッドを返す", async () => {
     event(1, "user_message", { text: "最初", origin: "developer", images: [] });
-    event(4, "user_message", { text: "最後の自分の発言", origin: "developer", images: [] });
     event(5, "user_message", { text: "自動の指示", origin: "flow", images: [] });
     event(6, "turn_end", {});
     database.sqlite
@@ -160,7 +161,6 @@ describe("会話の直近・目次・決まったこと API", () => {
     const response = await request("c/recap");
     expect(response.status).toBe(200);
     expect(recapResponseSchema.parse(await response.json())).toEqual({
-      lastUserMessage: { seq: 4, text: "最後の自分の発言" },
       questions: [
         { id: "b", seq: 2, kind: "text", text: "そのままの質問?" },
         { id: "z", seq: 5, kind: "choice", text: "どちらにしますか?" },
@@ -181,7 +181,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       )
       .run();
     expect(recapResponseSchema.parse(await (await request("c/recap")).json())).toEqual({
-      lastUserMessage: null,
       questions: [],
       pendingPermission: null,
       draft: { exists: false },
@@ -226,7 +225,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       .prepare("UPDATE conversations SET run_state='waiting_permission' WHERE id='c'")
       .run();
     const expected = {
-      lastUserMessage: null,
       questions: [],
       pendingPermission: { requestId: "r", seq: 4, toolName: "Write", summary: "docs/a.md" },
       draft: { exists: false },
@@ -260,7 +258,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       .prepare("UPDATE conversations SET run_state='waiting_permission' WHERE id='c'")
       .run();
     const expected = {
-      lastUserMessage: null,
       questions: [],
       pendingPermission: { requestId: "r", seq: 4, toolName: "Write", summary: "docs/a.md" },
       draft: { exists: false },
@@ -270,6 +267,131 @@ describe("会話の直近・目次・決まったこと API", () => {
       state,
     };
     expect(await (await request("c/recap")).json()).toEqual(expected);
+  });
+  function question(id: string, seq: number, kind: "text" | "choice", conversationId = "c") {
+    database.sqlite
+      .prepare("INSERT INTO questions (id,conversation_id,seq,kind,text) VALUES (?,?,?,?,?)")
+      .run(id, conversationId, seq, kind, `質問 ${id}`);
+  }
+  async function questionIds() {
+    return recapResponseSchema
+      .parse(await (await request("c/recap")).json())
+      .questions.map((value) => value.id);
+  }
+  it.each([
+    { origin: "developer", kept: false },
+    { origin: "interrupt", kept: false },
+    { origin: "stock", kept: false },
+    { origin: "answer_text", kept: false },
+    { origin: "queued", kept: true },
+    { origin: "flow", kept: true },
+    { origin: "resume", kept: true },
+    { origin: "finish_proposal", kept: true },
+  ])(
+    "US-073: 文章の質問の後に由来 $origin の発言があると、判断待ちに残る: $kept",
+    async ({ origin, kept }) => {
+      event(2, "assistant_text", { text: "質問 t", parent_tool_use_id: null });
+      question("t", 2, "text");
+      event(3, "user_message", { text: "次の指示", origin, images: [] });
+      expect(await questionIds()).toEqual(kept ? ["t"] : []);
+    },
+  );
+  it("US-073: 選択式の質問と、開発者の発言より後の文章の質問は、発言があっても判断待ちに残る", async () => {
+    question("choice", 2, "choice");
+    event(3, "user_message", { text: "次の指示", origin: "developer", images: [] });
+    question("later", 4, "text");
+    expect(await questionIds()).toEqual(["choice", "later"]);
+  });
+  it("US-073: 開発者の発言の後に、更新が前の番の文章の質問を足しても判断待ちに出さない", async () => {
+    event(3, "user_message", { text: "次の指示", origin: "developer", images: [] });
+    question("earlier", 2, "text");
+    question("current", 4, "text");
+    expect(await questionIds()).toEqual(["current"]);
+  });
+  describe("文章の質問を判断済みにする", () => {
+    function subscribe() {
+      const hub = new WsHub(database.sqlite);
+      const sent: ServerMessage[] = [];
+      const client: HubClient = {
+        bufferedAmount: 0,
+        send: (data) => sent.push(JSON.parse(data)),
+        close: () => {},
+      };
+      hub.add(client);
+      hub.receive(client, { op: "subscribe", topic: "conversation:c" });
+      hub.receive(client, { op: "subscribe", topic: "inbox" });
+      sent.length = 0;
+      deps = {
+        ...deps,
+        changed: (id) =>
+          hub.notice({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
+      };
+      return sent;
+    }
+    it("US-073: 204 で answered を立て、直近と一覧の変化を配り、2 回目は何も配らない", async () => {
+      question("t", 2, "text");
+      question("other", 3, "text");
+      const sent = subscribe();
+      const first = await request("c/questions/t/dismiss", "POST");
+      expect({ status: first.status, sent }).toEqual({
+        status: 204,
+        sent: [
+          { topic: "conversation:c", seq: 20, type: "changed", payload: { parts: ["recap"] } },
+          {
+            topic: "inbox",
+            seq: 1,
+            type: "changed",
+            payload: { conversation_ids: ["c"], issue_ids: [], project_ids: ["p"] },
+          },
+        ],
+      });
+      const second = await request("c/questions/t/dismiss", "POST");
+      expect({ status: second.status, sent: sent.length }).toEqual({ status: 204, sent: 2 });
+      expect(
+        database.sqlite.prepare("SELECT id,answered FROM questions ORDER BY id").all(),
+      ).toEqual([
+        { id: "other", answered: 0 },
+        { id: "t", answered: 1 },
+      ]);
+    });
+    it("選択式の質問は 400 で拒み、answered を立てない", async () => {
+      question("choice", 2, "choice");
+      const sent = subscribe();
+      const response = await request("c/questions/choice/dismiss", "POST");
+      expect({ status: response.status, body: await response.json(), sent }).toEqual({
+        status: 400,
+        body: {
+          error: { code: "invalid_input", message: "選択式の質問は、会話で答えてください" },
+        },
+        sent: [],
+      });
+      expect(database.sqlite.prepare("SELECT answered FROM questions").get()).toEqual({
+        answered: 0,
+      });
+    });
+    it.each([
+      { name: "無い質問", path: "c/questions/missing/dismiss" },
+      { name: "別の会話の質問", path: "c/questions/elsewhere/dismiss" },
+      { name: "無い会話", path: "missing/questions/elsewhere/dismiss" },
+    ])("$name は 404 を返し、answered を立てない", async ({ path }) => {
+      database.sqlite
+        .prepare("INSERT INTO conversations (id,project_id,kind,cwd) VALUES ('d','p','chat',?)")
+        .run(root);
+      question("elsewhere", 2, "text", "d");
+      const response = await request(path, "POST");
+      expect({ status: response.status, body: await response.json() }).toEqual({
+        status: 404,
+        body: {
+          error: {
+            code: "not_found",
+            message: "会話か質問が見つかりません。会話を開き直してください。",
+          },
+        },
+      });
+      expect(database.sqlite.prepare("SELECT answered FROM questions").get()).toEqual({
+        answered: 0,
+      });
+    });
   });
   it("SQLite が書き込み中でも内部のエラーコードを公開せず再操作を案内する", async () => {
     database.sqlite.prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1)").run();

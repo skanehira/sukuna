@@ -29,7 +29,12 @@ const editable = ["toc", "decisions"];
 const editingPlace = "目次・決定";
 export const recapItemActions = {
   edit: recapAction(conversationActions.editItem.name, "直す", editable, editingPlace),
-  delete: recapAction(conversationActions.deleteItem.name, "消す", editable, editingPlace),
+  delete: recapAction(
+    conversationActions.deleteItem.name,
+    "消す",
+    ["recent", ...editable],
+    "直近・目次・決定",
+  ),
   undo: recapAction(conversationActions.undoItem.name, "戻す", editable, editingPlace),
 };
 

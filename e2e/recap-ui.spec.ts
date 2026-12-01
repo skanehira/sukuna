@@ -117,7 +117,6 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
       if (path.endsWith("/recap"))
         return route.fulfill({
           json: {
-            lastUserMessage: { seq: 3, text: "在庫の引き当ても同じAPIでやりたい。" },
             questions: [
               {
                 id: "q1",

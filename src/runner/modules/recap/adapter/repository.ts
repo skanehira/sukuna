@@ -8,6 +8,7 @@ import {
   tocEntries,
 } from "../../../../shared/db/schema";
 import type { RecapRepository } from "../domain/repository";
+import { awaitingDecision } from "../../../../shared/conversation/sqlite-question";
 
 export function createRunnerRecapRepository(db: OpenedDatabase["db"]): RecapRepository {
   return {
@@ -99,11 +100,7 @@ export function createRunnerRecapRepository(db: OpenedDatabase["db"]): RecapRepo
         .select({ id: questions.id, text: questions.text })
         .from(questions)
         .where(
-          and(
-            eq(questions.conversationId, id),
-            eq(questions.kind, "text"),
-            eq(questions.answered, false),
-          ),
+          and(eq(questions.conversationId, id), eq(questions.kind, "text"), awaitingDecision()),
         )
         .orderBy(asc(questions.seq), sql`${questions}.rowid`)
         .all(),

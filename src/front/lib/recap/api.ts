@@ -20,6 +20,7 @@ export type RecapApi = {
   ): Promise<TocResponse>;
   putDecisions(id: string, body: z.infer<typeof putDecisionsSchema>): Promise<DecisionsResponse>;
   rebuild(id: string): Promise<{ state: RecapResponse["state"] }>;
+  dismiss(id: string, questionId: string): Promise<void>;
 };
 export function createRecapApi(fetcher: typeof fetch): RecapApi {
   async function request<T>(
@@ -50,5 +51,7 @@ export function createRecapApi(fetcher: typeof fetch): RecapApi {
     patchToc: (id, position, body) => request(id, `toc/${position}`, "PATCH", body),
     putDecisions: (id, body) => request(id, "decisions", "PUT", body),
     rebuild: (id) => request(id, "recap/rebuild", "POST"),
+    dismiss: (id, questionId) =>
+      request(id, `questions/${encodeURIComponent(questionId)}/dismiss`, "POST"),
   };
 }

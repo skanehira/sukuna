@@ -10,10 +10,12 @@ export type RecapContext = {
   lastTurnSeq: number;
 };
 export type Chapter = { position: number; title: string; startSeq: number };
+export type DismissOutcome = "dismissed" | "unchanged" | "choice" | "missing";
 export interface RecapRepository {
   context(id: string): Result<RecapContext | undefined, RecapError>;
   saveRead(id: string, input: { readSeq?: number; position?: number }): Result<boolean, RecapError>;
   chapters(id: string): Result<Chapter[], RecapError>;
+  dismissQuestion(id: string, questionId: string): Result<DismissOutcome, RecapError>;
   transaction<T>(
     operation: (repository: RecapRepository) => Result<T, RecapError>,
   ): Result<T, RecapError>;

@@ -25,6 +25,7 @@ import type { RunnerNotice } from "../../../../shared/ipc";
 import { testEnvironment } from "../../../../test/directories";
 import type { LogEntry } from "../../../../shared/log";
 import { issueInstructions } from "../../issue/domain/issue-instructions";
+import type { Origin } from "../../../../shared/events";
 
 const chapter = (title: string) => ({
   chapter: { kind: "new", title },
@@ -144,8 +145,8 @@ async function fixture(responses: unknown[], clock?: Clock) {
       (
         await runner.runtime.start({ projectId: "p", cwd, kind: "chat", title: "会話", message })
       )._unsafeUnwrap().conversationId,
-    send: async (id: string, text: string) =>
-      (await runner.runtime.send(id, { text, images: [], origin: "developer" }))._unsafeUnwrap(),
+    send: async (id: string, text: string, origin: Origin = "developer") =>
+      (await runner.runtime.send(id, { text, images: [], origin }))._unsafeUnwrap(),
     stop: async (id: string) => (await runner.runtime.stop(id))._unsafeUnwrap(),
     toc: async (id: string) => tocResponseSchema.parse(await (await request(id, "toc")).json()),
     decisions: async (id: string) =>
@@ -307,7 +308,7 @@ it("変わった決定の根拠とリンクを保存し、開発者が直した�
       changes: [{ id: "D1", to: 1 }],
       answered: [question.id],
     }));
-    await f.send(id, "一か月保管する方針に変更する");
+    await f.send(id, "一か月保管する方針に変更する", "queued");
     await vi.waitFor(async () =>
       expect((await f.decisions(id)).items).toMatchObject([
         { id: "D1", text: "一週間保管する（手動修正）", seq: 2, changedTo: "D2" },

@@ -124,7 +124,6 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
         recapRequests++;
         return route.fulfill({
           json: {
-            lastUserMessage: null,
             questions: [],
             pendingPermission: null,
             draft: { exists: false },

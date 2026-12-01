@@ -225,8 +225,6 @@ export class RecapSession {
       register(recapAction(name, label, ["recent", "toc", "decisions", "recap-search"]), run);
     };
     jump("recap.jump", "本文へ移る", () => this.selectedJump());
-    jump("recap.open-toc", "目次", () => this.open("toc"));
-    jump("recap.open-decisions", "決まったこと", () => this.open("decisions"));
     jump("recap.rebuild", "目次を作り直す", async () => {
       const current = this.beginRightOpening();
       await this.api.rebuild(this.conversation.id);
@@ -383,22 +381,21 @@ export class RecapSession {
           kind: "heading",
           text: `判断すること ${data.questions.length + (data.pendingPermission ? 1 : 0)}`,
         },
-        ...data.questions.map((question) =>
-          this.row(question.text, question.seq, `question:${question.id}`),
-        ),
+        ...data.questions.map((question) => ({
+          ...this.row(question.text, question.seq, `question:${question.id}`),
+          markdown: true as const,
+        })),
       ];
       if (data.pendingPermission)
         rows.push(
           this.row(
             `許可の確認: ${data.pendingPermission.toolName}(${data.pendingPermission.summary})`,
             data.pendingPermission.seq,
+            `permission:${data.pendingPermission.requestId}`,
           ),
         );
       if (!data.questions.length && !data.pendingPermission)
         rows.push({ kind: "note", text: "ありません" });
-      rows.push({ kind: "heading", text: "自分の最後の発言" });
-      if (data.lastUserMessage)
-        rows.push(this.row(data.lastUserMessage.text, data.lastUserMessage.seq));
       rows.push({ kind: "heading", text: "書きかけ" });
       if (data.draft.exists)
         rows.push({ kind: "text", text: "入力の書きかけ (i で続きを書く)", action: "recap.draft" });
@@ -412,14 +409,6 @@ export class RecapSession {
       );
       if (data.counts.queue)
         rows.push({ kind: "text", text: `届く前の指示 ${data.counts.queue} 件` });
-      rows.push({ kind: "heading", text: "遡る" });
-      if (this.position?.unreadSeq !== null && this.position?.unreadSeq !== undefined)
-        rows.push(this.row("未読の先頭へ", this.position.unreadSeq));
-      rows.push(
-        this.row("前回読んでいた位置へ", this.opening?.lastPosition ?? null),
-        { kind: "text", text: "目次", action: "recap.open-toc" },
-        { kind: "text", text: "決まったこと", action: "recap.open-decisions" },
-      );
       return rows;
     }
     if (view === "toc") {
@@ -665,6 +654,7 @@ export class RecapSession {
     this.repaint();
   }
   private async remove(): Promise<void> {
+    if (this.conversation.controller.context().view === "recent") return this.dismiss();
     const base = this.decisions;
     if (this.conversation.controller.context().view !== "decisions" || !base) return;
     const id = this.conversation.controller.currentLine()?.id;
@@ -689,6 +679,24 @@ export class RecapSession {
       if (conflict(error)) await this.reloadDecisions();
       throw error;
     }
+  }
+  private async dismiss(): Promise<void> {
+    const controller = this.conversation.controller;
+    const id = controller.currentLine()?.id;
+    const question = this.recent?.questions.find((question) => id === `question:${question.id}`);
+    if (question?.kind === "text") {
+      try {
+        await this.api.dismiss(this.conversation.id, question.id);
+      } finally {
+        await this.reloadRecent();
+      }
+      controller.notify("判断済みにしました");
+    } else if (question || id?.startsWith("permission:"))
+      controller.notify("選択式の質問と許可の確認は、会話で答えてください");
+  }
+  private async reloadRecent(): Promise<void> {
+    await this.loadView("recent");
+    if (this.right?.view === "recent") this.repaint();
   }
   private async restore(): Promise<void> {
     const undo = this.undo;

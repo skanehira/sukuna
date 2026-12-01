@@ -7,6 +7,7 @@ import { saveRead } from "../usecase/save-read";
 import { getToc, patchToc } from "../usecase/toc";
 import { getDecisions, putDecisions } from "../usecase/decisions";
 import { rebuild } from "../usecase/rebuild";
+import { dismissQuestion } from "../usecase/dismiss-question";
 const invalid: RecapError = {
   code: "invalid_input",
   message: "入力の形式が正しくありません。内容を確認してください。",
@@ -43,6 +44,10 @@ export function createRecapRoutes(deps: RecapDependencies): Hono {
     return result.isErr() ? response(c, result) : c.body(null, 204);
   });
   app.get("/:id/recap", (c) => response(c, getRecap(c.req.param("id"), deps)));
+  app.post("/:id/questions/:questionId/dismiss", (c) => {
+    const result = dismissQuestion(c.req.param("id"), c.req.param("questionId"), deps);
+    return result.isErr() ? response(c, result) : c.body(null, 204);
+  });
   app.get("/:id/toc", (c) => response(c, getToc(c.req.param("id"), deps)));
   app.patch("/:id/toc/:position", async (c) => {
     const parsed = patchTocSchema.safeParse(await c.req.json().catch(() => null));

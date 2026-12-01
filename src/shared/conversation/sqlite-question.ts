@@ -1,5 +1,21 @@
 import type Database from "better-sqlite3";
-import { assistantResponseEventTypes } from "../events";
+import { sql, type SQL } from "drizzle-orm";
+import { questions } from "../db/schema";
+import { assistantResponseEventTypes, type Origin } from "../events";
+
+const readerOrigins: Origin[] = ["developer", "interrupt", "stock", "answer_text"];
+
+export function awaitingDecision(): SQL {
+  return sql`(${questions.answered} = 0 AND (${questions.kind} <> 'text' OR NOT EXISTS (
+    SELECT 1 FROM conversation_events AS reply
+    WHERE reply.conversation_id = ${questions.conversationId} AND reply.seq > ${questions.seq}
+      AND reply.type = 'user_message'
+      AND reply.payload ->> 'origin' IN (${sql.join(
+        readerOrigins.map((origin) => sql`${origin}`),
+        sql`, `,
+      )})
+  )))`;
+}
 
 const responseTypes = assistantResponseEventTypes.map(() => "?").join(", ");
 

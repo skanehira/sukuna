@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { lineView } from "../../items/item-window.test-support";
+import { itemTexts, itemWindow, lineView } from "../../items/item-window.test-support";
 import { expect, it, vi } from "vite-plus/test";
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
@@ -75,7 +75,6 @@ const snapshot: Snapshot = {
   commands: [],
 };
 const recent: RecapResponse = {
-  lastUserMessage: { seq: 3, text: "最後の指示" },
   questions: [{ id: "q", seq: 4, kind: "text", text: "どうしますか?" }],
   pendingPermission: null,
   draft: { exists: true },
@@ -191,6 +190,7 @@ async function mount(
       return { ...decisions, items: body.items };
     },
     rebuild: async () => ({ state }),
+    dismiss: async () => {},
     ...options.api,
   };
   const controller = new BufferController({ url: "/conversations/c" });
@@ -261,7 +261,7 @@ it.each([
 it("質問を原文で並べ、質問・章・決定から本文へ移り、表示とジャンプの履歴で戻れる", async () => {
   const { controller } = await mount();
   expect(editor("直近").state.doc.toString()).toBe(
-    "判断すること 1\nどうしますか?\n自分の最後の発言\n最後の指示\n書きかけ\n入力の書きかけ (i で続きを書く)\nストック 2 件\nスレッド 1 件 (動いているもの 1 件)\n届く前の指示 1 件\n遡る\n未読の先頭へ\n前回読んでいた位置へ\n目次\n決まったこと",
+    "判断すること 1\nどうしますか?\n書きかけ\n入力の書きかけ (i で続きを書く)\nストック 2 件\nスレッド 1 件 (動いているもの 1 件)\n届く前の指示 1 件",
   );
   select(editor("直近"), "どうしますか?");
   key(editor("直近"), "Enter");
@@ -1168,6 +1168,104 @@ const permission: Event = {
     title: pending.summary,
   },
 };
+it("US-073: 直近の文章の質問を Markdown のかたまりで描き、dd でカーソルの質問だけを判断済みにする", async () => {
+  const dismissed: { id: string; questionId: string }[] = [];
+  const questions: RecapResponse["questions"] = [
+    { id: "q1", seq: 4, kind: "text", text: "- 手元で `npm run dev` が動いたままです。" },
+    { id: "q2", seq: 4, kind: "text", text: "どうしますか?" },
+    { id: "q3", seq: 6, kind: "choice", text: "どちらにしますか?" },
+  ];
+  const { controller } = await mount({
+    events: [...events, choices, { ...permission, seq: 7 }],
+    pendingPermission: { ...pending, seq: 7 },
+    api: {
+      recent: async () => ({
+        ...recent,
+        questions: questions.filter(
+          (question) => !dismissed.some(({ questionId }) => questionId === question.id),
+        ),
+        pendingPermission: { ...pending, seq: 7 },
+      }),
+      dismiss: async (id, questionId) => {
+        dismissed.push({ id, questionId });
+      },
+    },
+  });
+  const region = screen.getByRole("region", { name: "直近" });
+  expect({
+    rows: itemTexts(itemWindow("直近")),
+    code: [...region.querySelectorAll("code")].map((code) => code.textContent),
+  }).toEqual({
+    rows: [
+      "判断すること 4",
+      "手元で npm run dev が動いたままです。",
+      "どうしますか?",
+      "どちらにしますか?",
+      "許可の確認: Write(docs/a.md)",
+      "書きかけ",
+      "入力の書きかけ (i で続きを書く)",
+      "ストック 2 件",
+      "スレッド 1 件 (動いているもの 1 件)",
+      "届く前の指示 1 件",
+    ],
+    code: ["npm run dev"],
+  });
+  const right = editor("直近");
+  for (const text of ["どちらにしますか?", "許可の確認: Write(docs/a.md)"]) {
+    select(right, text);
+    key(right, "Escape");
+    expect(controller.snapshot().notice).toBeNull();
+    key(right, "d");
+    key(right, "d");
+    await flush();
+    expect(controller.snapshot().notice).toEqual({
+      message: "選択式の質問と許可の確認は、会話で答えてください",
+      kind: "info",
+    });
+  }
+  expect(dismissed).toEqual([]);
+  select(right, "どうしますか?");
+  key(right, "d");
+  key(right, "d");
+  await flush();
+  expect({
+    dismissed,
+    notice: controller.snapshot().notice,
+    rows: itemTexts(itemWindow("直近")).slice(0, 4),
+  }).toEqual({
+    dismissed: [{ id: "c", questionId: "q2" }],
+    notice: { message: "判断済みにしました", kind: "info" },
+    rows: [
+      "判断すること 3",
+      "手元で npm run dev が動いたままです。",
+      "どちらにしますか?",
+      "許可の確認: Write(docs/a.md)",
+    ],
+  });
+});
+it("判断済みにできなかったときは、エラーの文を知らせて直近を読み直す", async () => {
+  let deleted = false;
+  const { controller } = await mount({
+    api: {
+      recent: async () => (deleted ? { ...recent, questions: [] } : recent),
+      dismiss: async () => {
+        deleted = true;
+        throw new ConversationApiError(404, "not_found", "会話か質問が見つかりません。");
+      },
+    },
+  });
+  select(editor("直近"), "どうしますか?");
+  key(editor("直近"), "d");
+  key(editor("直近"), "d");
+  await flush();
+  expect({
+    notice: controller.snapshot().notice,
+    rows: itemTexts(itemWindow("直近")).slice(0, 2),
+  }).toEqual({
+    notice: { message: "会話か質問が見つかりません。", kind: "error" },
+    rows: ["判断すること 0", "ありません"],
+  });
+});
 it("直近の許可の確認から本文の対応する行へ移る", async () => {
   const { controller } = await mount({
     events: [...events, permission],
