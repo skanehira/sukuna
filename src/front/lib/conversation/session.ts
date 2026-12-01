@@ -785,6 +785,7 @@ export class ConversationSession {
           cols: [option.label, description],
           action: pending ? `conversation.choice.${index}.${choice}` : "conversation.answered",
           done: selected,
+          group: `question:${index}`,
           seq: question.seq,
         };
       });
@@ -797,6 +798,7 @@ export class ConversationSession {
                 kind: "menu" as const,
                 text: `Q${index + 1} に文章で答える`,
                 action: `conversation.answer.${index}`,
+                group: `question:${index}`,
                 seq: question.seq,
               },
             ]
@@ -823,6 +825,7 @@ export class ConversationSession {
         text: `回答をまとめて送る (${count} / ${total} 件)  ${description}`,
         cols: [`回答をまとめて送る (${count} / ${total} 件)`, description],
         action: "conversation.answers.send",
+        group: "send",
         seq: question.seq,
         main: true,
       });

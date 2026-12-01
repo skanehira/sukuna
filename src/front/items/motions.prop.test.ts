@@ -10,6 +10,7 @@ const line = fc.oneof(
   fc.constant<LineInfo>({ kind: "text", text: "  " }),
   fc.constant<LineInfo>({ kind: "heading", text: "見出し" }),
   fc.constant<LineInfo>({ kind: "menu", text: "操作" }),
+  fc.constant<LineInfo>({ kind: "menu", text: "操作", group: "a" }),
 );
 const lines = fc
   .array(line, { minLength: 1, maxLength: 30 })
@@ -21,10 +22,16 @@ test.prop([
   lines.chain((all) => fc.tuple(fc.constant(all), fc.constantFrom(...placeable(all)))),
   fc.integer({ min: -40, max: 40 }),
 ])(
-  "回数だけ進むと、置ける行を回数だけ数えた行に止まり、端を越えると端の置ける行に止まる",
+  "回数だけ進むと、ボタンの並びを 1 行と数えて置ける行を回数だけ進み、端を越えると端の置ける行に止まる",
   ([all, cursor], count) => {
-    const order = placeable(all);
-    const at = order.indexOf(cursor);
+    const follows = (index: number) =>
+      all[index].kind === "menu" &&
+      all[index - 1]?.kind === "menu" &&
+      all[index - 1].group === all[index].group;
+    const order = placeable(all).filter((index) => !follows(index));
+    let first = cursor;
+    while (follows(first)) first -= 1;
+    const at = order.indexOf(first);
     const expected = order[Math.min(order.length - 1, Math.max(0, at + count))];
     expect(stepLines(all, cursor, count)).toBe(expected);
   },

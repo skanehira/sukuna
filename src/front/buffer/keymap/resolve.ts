@@ -24,6 +24,21 @@ export function keymapViewsOverlap(
   return first === undefined || second === undefined || first.some((view) => second.includes(view));
 }
 
+function keymapLines(entry: KeymapEntry, describe: DescribeAction): string[] | undefined {
+  return entry.to !== null && "action" in entry.to ? describe(entry.to.action)?.lines : undefined;
+}
+
+export function keymapLinesOverlap(
+  previous: KeymapEntry,
+  next: KeymapEntry,
+  describe: DescribeAction,
+): boolean {
+  const first = keymapLines(previous, describe);
+  const second = keymapLines(next, describe);
+  if (first === undefined || second === undefined) return first === second;
+  return first.some((kind) => second.includes(kind));
+}
+
 export function resolveKeymap(
   defaults: KeymapEntry[],
   configured: KeymapEntry[],
@@ -36,7 +51,11 @@ export function resolveKeymap(
       (current) =>
         current.keys !== entry.keys ||
         current.context !== entry.context ||
-        (entry.to !== null && !keymapViewsOverlap(current, entry, describe)),
+        (entry.to !== null &&
+          !(
+            keymapViewsOverlap(current, entry, describe) &&
+            keymapLinesOverlap(current, entry, describe)
+          )),
     );
     if (entry.to !== null) result.push(entry);
   }

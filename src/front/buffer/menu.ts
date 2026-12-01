@@ -8,6 +8,27 @@ import {
   type BufferContent,
   type BufferOp,
 } from "./tail";
+export type MenuRun = { start: number; end: number };
+
+function sameRun(left: LineInfo | undefined, right: LineInfo | undefined): boolean {
+  return left?.kind === "menu" && right?.kind === "menu" && left.group === right.group;
+}
+
+export function menuRun(lines: readonly LineInfo[], index: number): MenuRun | null {
+  if (lines[index]?.kind !== "menu") return null;
+  let start = index;
+  while (sameRun(lines[start - 1], lines[start])) start -= 1;
+  let end = index + 1;
+  while (sameRun(lines[end - 1], lines[end])) end += 1;
+  return { start, end };
+}
+
+export function stepMenu(lines: readonly LineInfo[], index: number, direction: 1 | -1): number {
+  const run = menuRun(lines, index);
+  if (!run) return index;
+  return Math.max(run.start, Math.min(run.end - 1, index + direction));
+}
+
 export function menuAt(
   lines: LineInfo[],
   number: number,

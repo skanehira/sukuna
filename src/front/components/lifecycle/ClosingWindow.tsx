@@ -152,7 +152,6 @@ function createClosingContent(
   lines.push(
     {
       kind: "menu",
-      colDef: "closing-menu",
       main: true,
       danger: working,
       text: working ? "AI を止めて、この会話を閉じる" : "この会話を閉じる",
@@ -161,7 +160,6 @@ function createClosingContent(
     },
     {
       kind: "menu",
-      colDef: "closing-menu",
       id: cancelClose,
       text: cancelLabel(fromRow),
       action: cancelClose,
@@ -174,10 +172,7 @@ function createClosingContent(
 
 const cancelLabel = (fromRow: boolean) => (fromRow ? "やめて戻る" : "やめて会話に戻る");
 
-const columns = [
-  { name: "closing-pair", widths: [5, 0], classes: ["text-[12px] text-muted", ""] },
-  { name: "closing-menu", widths: [1.4, 30, 0] },
-];
+const columns = [{ name: "closing-pair", widths: [5, 0], classes: ["text-[12px] text-muted", ""] }];
 
 export function ClosingWindow({
   id,

@@ -346,7 +346,7 @@ it("（US-076）一覧の行から開いた締めくくりで「やめて戻る�
   key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
   const right = closing("予約 API の壁打ち");
   await find(right, "やめて戻る");
-  expect(menuTexts(right)).toEqual(["1  この会話を閉じる  ", "2  やめて戻る  "]);
+  expect(menuTexts(right)).toEqual(["1  この会話を閉じる", "2  やめて戻る"]);
   key(choose(right, "やめて戻る"), "Enter");
   await waitFor(() => expect(app.controller.right.current).toBeNull());
   expect(app.controller.snapshot().active).toBe("main");

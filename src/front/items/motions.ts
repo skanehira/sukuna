@@ -1,4 +1,5 @@
 import type { LineInfo } from "../buffer/line";
+import { menuRun } from "../buffer/menu";
 import { canPlaceCursor } from "../buffer/no-cursor";
 
 function sameBlock(left: LineInfo | undefined, right: LineInfo | undefined): boolean {
@@ -56,10 +57,14 @@ export function settleLine(lines: readonly LineInfo[], previous: number, next: n
   return forward ? starts[starts.length - 1] : starts[0];
 }
 
+function runStart(lines: readonly LineInfo[], index: number): number {
+  return menuRun(lines, index)?.start ?? index;
+}
+
 export function stepLines(lines: readonly LineInfo[], cursor: number, count: number): number {
-  const starts = placeableStarts(lines);
+  const starts = placeableStarts(lines).filter((start) => runStart(lines, start) === start);
   if (starts.length === 0) return 0;
-  const current = unitStart(lines, cursor);
+  const current = runStart(lines, unitStart(lines, cursor));
   let at = starts.indexOf(current);
   if (at < 0) at = Math.max(0, starts.findIndex((start) => start > current) - (count < 0 ? 1 : 0));
   return starts[Math.min(starts.length - 1, Math.max(0, at + count))];
@@ -78,7 +83,10 @@ export function gotoLine(lines: readonly LineInfo[], cursor: number, number: num
 
 export function offsetLine(lines: readonly LineInfo[], cursor: number, offset: number): number {
   const target = Math.max(0, Math.min(cursor + offset, lines.length - 1));
-  return settleLine(lines, cursor, target);
+  const settled = settleLine(lines, cursor, target);
+  const run = menuRun(lines, settled);
+  if (!run) return settled;
+  return cursor >= run.start && cursor < run.end ? cursor : run.start;
 }
 
 export function paragraphLine(

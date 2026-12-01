@@ -2,6 +2,7 @@ import type { EditorState, Range } from "@codemirror/state";
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
 import { BOUNDARY, bandOf, speakerBand, type Band } from "./band";
 import { columnSpans, columnWidth, type ColumnDef, type LineInfo, type LineKind } from "./line";
+import { menuRun } from "./menu";
 import {
   BAND_AI,
   BAND_FIRST,
@@ -11,14 +12,19 @@ import {
   COLUMN_HANG,
   KIND_CLASS,
   MENU,
+  MENU_BUTTON,
+  MENU_BUTTON_DANGER,
+  MENU_BUTTON_DONE,
+  MENU_BUTTON_MAIN,
+  MENU_CURSOR,
   MENU_DANGER,
+  MENU_DESCRIPTION,
   MENU_DONE,
-  MENU_EFFECT,
-  MENU_END,
+  MENU_GAP,
   MENU_MAIN,
   MENU_NAME,
   MENU_NUMBER,
-  MENU_START,
+  MENU_SELECTED,
   STRONG,
   TOOL_ELBOW,
   speakerTagClass,
@@ -29,49 +35,26 @@ const PAD: Partial<Record<LineKind, number>> = { heading: 14, speaker: 4, sectio
 
 const TOOL_RESULT_HEAD = "  ⎿";
 
-const MENU_WIDTHS = [1.4, 17, 13];
-const MENU_SHARE = 76;
-const MENU_GAP = 6;
-
 export function isBody(line: LineInfo | undefined): boolean {
   return line !== undefined && !BOUNDARY.has(line.kind) && line.kind !== "menu";
 }
 
-function isMenu(line: LineInfo | undefined): boolean {
-  return line?.kind === "menu";
-}
-
 function paddingStyle(lines: LineInfo[], index: number): string | null {
   const base = PAD[lines[index].kind] ?? 0;
-  const gapTop = !isMenu(lines[index]) && isMenu(lines[index - 1]) ? MENU_GAP : 0;
-  const gapBottom = !isMenu(lines[index]) && isMenu(lines[index + 1]) ? MENU_GAP : 0;
-  if (base === 0 && gapTop === 0 && gapBottom === 0) return null;
-  let style = base === 0 ? "" : `padding-top:${base}px`;
-  if (gapTop !== 0 || gapBottom !== 0) {
-    style += `${style === "" ? "" : ";"}border-top:${gapTop}px solid transparent;border-bottom:${gapBottom}px solid transparent;background-clip:padding-box`;
-  }
-  return style;
+  return base === 0 ? null : `padding-top:${base}px`;
 }
 
-function columnClasses(line: LineInfo, def: ColumnDef | undefined, index: number): string[] {
+function columnClasses(def: ColumnDef | undefined, index: number): string[] {
   const classes = [COLUMN];
-  if (line.kind === "menu") {
-    classes.push(index === 0 ? MENU_NUMBER : index === 1 ? MENU_NAME : MENU_EFFECT);
-    if (line.main === true && index <= 1) classes.push(MENU_MAIN);
-    if (line.danger === true && index === 1) classes.push(MENU_DANGER);
-    if (line.done === true && index === 1) classes.push(MENU_DONE);
-  }
   for (const name of def?.classes?.[index]?.split(" ") ?? []) {
     if (name !== "") classes.push(name);
   }
   return classes;
 }
 
-function columnStyle(line: LineInfo, def: ColumnDef | undefined, index: number): string | null {
-  const menu = line.kind === "menu";
-  const widths = def?.widths ?? (menu ? MENU_WIDTHS : []);
-  const width = columnWidth(widths, index, menu ? MENU_SHARE : undefined);
-  const align = menu ? undefined : def?.align?.[index];
+function columnStyle(def: ColumnDef | undefined, index: number): string | null {
+  const width = columnWidth(def?.widths ?? [], index);
+  const align = def?.align?.[index];
   const parts: string[] = [];
   if (width !== null) parts.push(`width:${width}`);
   if (align === "right") parts.push("text-align:right");
@@ -140,8 +123,6 @@ function lineDecoration(
   const classes = [`${KIND_CLASS}${line.kind}`];
   if (line.kind === "menu") {
     classes.push(MENU);
-    if (!isMenu(lines[index - 1])) classes.push(MENU_START);
-    if (!isMenu(lines[index + 1])) classes.push(MENU_END);
   } else if (isBody(line) && band !== null) {
     classes.push(band === "you" ? BAND_YOU : BAND_AI);
     if (!isBody(lines[index - 1])) classes.push(BAND_FIRST);
@@ -167,6 +148,92 @@ function lineDecoration(
   });
 }
 
+class MenuDescription extends WidgetType {
+  private readonly text: string;
+
+  constructor(text: string) {
+    super();
+    this.text = text;
+  }
+
+  eq(other: MenuDescription): boolean {
+    return other.text === this.text;
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const element = view.dom.ownerDocument.createElement("div");
+    element.className = MENU_DESCRIPTION;
+    element.textContent = this.text;
+    return element;
+  }
+}
+
+type MenuState = { cursor: number; selected: [number, number] | null };
+
+export function menuState(state: EditorState): MenuState {
+  const { main } = state.selection;
+  const cursor = state.doc.lineAt(main.head).number - 1;
+  if (main.empty) return { cursor, selected: null };
+  return {
+    cursor,
+    selected: [state.doc.lineAt(main.from).number - 1, state.doc.lineAt(main.to - 1).number - 1],
+  };
+}
+
+function menuDecorations(
+  state: EditorState,
+  lines: LineInfo[],
+  index: number,
+  menu: MenuState,
+): Range<Decoration>[] {
+  const line = lines[index];
+  const run = menuRun(lines, index)!;
+  const docLine = state.doc.line(index + 1);
+  const [number, name] = columnSpans(line);
+  const ranges: Range<Decoration>[] = [];
+  if (index === run.start)
+    ranges.push(lineDecoration(lines, index, null, undefined).range(docLine.from));
+  if (number === undefined || name === undefined) return ranges;
+  const cursor = menu.cursor >= run.start && menu.cursor < run.end ? menu.cursor : null;
+  const selected = menu.selected !== null && index >= menu.selected[0] && index <= menu.selected[1];
+  const button = [MENU_BUTTON];
+  if (line.main === true) button.push(MENU_BUTTON_MAIN);
+  if (line.danger === true) button.push(MENU_BUTTON_DANGER);
+  if (line.done === true) button.push(MENU_BUTTON_DONE);
+  if (cursor === index) button.push(MENU_CURSOR);
+  if (selected) button.push(MENU_SELECTED);
+  const nameClasses = [MENU_NAME];
+  if (line.main === true) nameClasses.push(MENU_MAIN);
+  if (line.danger === true) nameClasses.push(MENU_DANGER);
+  if (line.done === true) nameClasses.push(MENU_DONE);
+  const at = (offset: number) => docLine.from + offset;
+  ranges.push(Decoration.mark({ class: button.join(" ") }).range(at(number.from), at(name.to)));
+  if (number.to > number.from)
+    ranges.push(
+      Decoration.mark({
+        class: line.main === true ? `${MENU_NUMBER} ${MENU_MAIN}` : MENU_NUMBER,
+      }).range(at(number.from), at(number.to)),
+    );
+  if (name.from > number.to)
+    ranges.push(Decoration.mark({ class: MENU_GAP }).range(at(number.to), at(name.from)));
+  if (name.to > name.from)
+    ranges.push(
+      Decoration.mark({ class: nameClasses.join(" ") }).range(at(name.from), at(name.to)),
+    );
+  const hiddenTo = index + 1 < run.end ? state.doc.line(index + 2).from : docLine.to;
+  if (hiddenTo > at(name.to)) ranges.push(Decoration.replace({}).range(at(name.to), hiddenTo));
+  const description = cursor === null ? undefined : lines[cursor].cols;
+  if (index === run.end - 1 && description?.[2])
+    ranges.push(
+      Decoration.widget({
+        widget: new MenuDescription(`${description[1]}: ${description[2]}`),
+        block: true,
+        side: 1,
+      }).range(docLine.to),
+    );
+  return ranges;
+}
+
 export function buildDecorations(
   state: EditorState,
   lines: LineInfo[],
@@ -176,12 +243,18 @@ export function buildDecorations(
 ): Range<Decoration>[] {
   const ranges: Range<Decoration>[] = [];
   let band = from === 0 ? null : bandOf(lines, from - 1);
+  const menu = menuState(state);
 
   for (let index = from; index < to && index < lines.length; index += 1) {
     if (index + 1 > state.doc.lines) break;
     const line = lines[index];
     const docLine = state.doc.line(index + 1);
     const def = columns.find((column) => column.name === line.colDef);
+
+    if (line.kind === "menu") {
+      ranges.push(...menuDecorations(state, lines, index, menu));
+      continue;
+    }
 
     if (line.kind === "speaker") {
       band = speakerBand(line);
@@ -205,12 +278,7 @@ export function buildDecorations(
     const spans = columnSpans(line);
     spans.forEach((span, columnIndex) => {
       ranges.push(
-        mark(
-          docLine.from,
-          span,
-          columnClasses(line, def, columnIndex),
-          columnStyle(line, def, columnIndex),
-        ),
+        mark(docLine.from, span, columnClasses(def, columnIndex), columnStyle(def, columnIndex)),
       );
     });
   }

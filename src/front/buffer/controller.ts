@@ -14,8 +14,8 @@ import { PositionStore, type Jump, type SavedPosition } from "./position-store";
 import { RightWindow, type RightView } from "./right-window";
 import { JumpHistory } from "./jump-history";
 import type { Hint } from "./hints";
-import type { LineInfo, OpenTarget } from "./line";
-import { menuAt } from "./menu";
+import type { LineInfo, LineKind, OpenTarget } from "./line";
+import { menuAt, menuRun, stepMenu } from "./menu";
 import { findSeqLine } from "./seq-index";
 import type { ClipboardPort } from "./clipboard";
 import type { CompletionResult } from "./completion";
@@ -72,6 +72,7 @@ export type WindowHandle = {
   position(): SavedPosition;
   selectionLines?(): [number, number] | undefined;
   place(position: SavedPosition): void;
+  moveCursor?(line: number): void;
   view: string;
   name: string;
   posKey: string;
@@ -265,6 +266,18 @@ export class BufferController {
       ["field.increment", "値の欄の数を増やす・次の選択肢", "そのほか", () => this.stepField(1)],
       ["field.decrement", "値の欄の数を減らす・前の選択肢", "そのほか", () => this.stepField(-1)],
     ];
+    for (const [name, label, direction] of [
+      ["menu.prev", "並びの左のボタンへ", -1],
+      ["menu.next", "並びの右のボタンへ", 1],
+    ] as const)
+      this.actions.register({
+        name,
+        label,
+        group: "そのほか",
+        where: "メニューの行",
+        lines: ["menu"],
+        run: () => this.stepMenu(direction),
+      });
     for (const [name, label, group, run] of builtins)
       this.actions.register({
         name,
@@ -390,15 +403,20 @@ export class BufferController {
     view: string,
     keys: string,
     prompt = false,
+    lineKind?: LineKind,
   ): { matches: KeymapEntry[]; exact: KeymapEntry | undefined } {
-    const matches = this.bindings.filter(
-      (entry) =>
-        entry.context === context &&
-        entry.to !== null &&
-        entry.keys.startsWith(keys) &&
-        ("keys" in entry.to || this.canRun(entry.to.action, view, prompt)),
-    );
-    return { matches, exact: matches.find((entry) => entry.keys === keys) };
+    const lines = (entry: KeymapEntry) =>
+      entry.to && "action" in entry.to ? this.actions.describe(entry.to.action)?.lines : undefined;
+    const matches = this.bindings.filter((entry) => {
+      if (entry.context !== context || entry.to === null || !entry.keys.startsWith(keys))
+        return false;
+      if ("keys" in entry.to) return true;
+      const kinds = lines(entry);
+      if (kinds && (lineKind === undefined || !kinds.includes(lineKind))) return false;
+      return this.canRun(entry.to.action, view, prompt);
+    });
+    const exact = matches.filter((entry) => entry.keys === keys);
+    return { matches, exact: exact.find((entry) => lines(entry)) ?? exact[0] };
   }
   private adoptKeymap(entries: KeymapEntry[]): void {
     if (entries === this.configured) return;
@@ -747,6 +765,13 @@ export class BufferController {
       void this.navigate(line.target.url);
     }
   }
+  private stepMenu(direction: 1 | -1): void {
+    const handle = this.window(this.state.active);
+    if (!handle) return;
+    const line = handle.position().line;
+    const next = stepMenu(handle.lines(), line, direction);
+    if (next !== line) handle.moveCursor?.(next);
+  }
   private stepField(delta: number): void {
     const count = Number(this.state.number) || 1;
     if (this.state.number) this.update({ number: "" });
@@ -775,7 +800,13 @@ export class BufferController {
     const inVisual = visual
       ? this.matchKeys("visual", view, full)
       : { matches: [], exact: undefined };
-    const inNormal = this.matchKeys("normal", view, full);
+    const inNormal = this.matchKeys(
+      "normal",
+      view,
+      full,
+      false,
+      visual ? undefined : this.currentLine(side)?.kind,
+    );
     const exact = inVisual.exact ?? inNormal.exact;
     if (token === "<Esc>" && !exact) {
       consume();
@@ -904,13 +935,18 @@ export class BufferController {
     const handle = this.window(this.state.active);
     const lines = handle?.lines() ?? [];
     const line = lines[handle?.position().line ?? 0];
-    if (line?.kind === "menu" && line.action?.startsWith("conversation.choice."))
-      return [
-        ["open", "この選択肢を選ぶ (もう一度で外す)"],
-        ["番号 Enter", "番号で選ぶ"],
-        ["prompt.open", "入力"],
-      ];
-    if (line?.kind === "menu") return [["open", "実行する"]];
+    if (line?.kind === "menu") {
+      const run = menuRun(lines, handle?.position().line ?? 0)!;
+      const choose = run.end - run.start > 1 ? this.menuStepHint() : [];
+      return line.action?.startsWith("conversation.choice.")
+        ? [
+            ["open", "この選択肢を選ぶ (もう一度で外す)"],
+            ...choose,
+            ["番号 Enter", "番号で選ぶ"],
+            ["prompt.open", "入力"],
+          ]
+        : [["open", "実行する"], ...choose];
+    }
     const menus = lines.some((line) => line.kind === "menu");
     if (line?.kind === "field") {
       const own = this.fieldHints(line);
@@ -924,22 +960,25 @@ export class BufferController {
       : (this.hints.get(handle?.view ?? "") ?? []);
     return menus ? [...hints, ["番号 Enter", "操作を実行"]] : hints;
   }
+  private menuStepHint(): Hint[] {
+    const prev = this.firstKeys("menu.prev");
+    const next = this.firstKeys("menu.next");
+    return prev && next ? [[`${displayKeys(prev)} / ${displayKeys(next)}`, "ボタンを選ぶ"]] : [];
+  }
+  private firstKeys(name: string): string | undefined {
+    return this.bindings.find(
+      (entry) =>
+        entry.context === "normal" && entry.to && "action" in entry.to && entry.to.action === name,
+    )?.keys;
+  }
   private fieldHints(line: LineInfo): Hint[] {
     const field = line.field;
     if (!field?.editable) return [];
     if (field.type === "toggle") return [["open", "切り替える"]];
     if (field.type === "choice" || field.type === "multi") return [["open", "選ぶ"]];
     if (field.type === "text") return [["open", "書く"]];
-    const keys = (name: string) =>
-      this.bindings.find(
-        (entry) =>
-          entry.context === "normal" &&
-          entry.to &&
-          "action" in entry.to &&
-          entry.to.action === name,
-      )?.keys;
-    const up = keys("field.increment");
-    const down = keys("field.decrement");
+    const up = this.firstKeys("field.increment");
+    const down = this.firstKeys("field.decrement");
     return up && down
       ? [
           ["open", "書く"],

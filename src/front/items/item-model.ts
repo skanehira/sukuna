@@ -1,7 +1,7 @@
 import type { BufferController } from "../buffer/controller";
 import type { FieldDef, FieldValue, LineInfo } from "../buffer/line";
 import { copyText } from "../buffer/clipboard";
-import { menuAt, numberMenus } from "../buffer/menu";
+import { menuAt, menuRun, numberMenus } from "../buffer/menu";
 import { initialLine } from "../buffer/no-cursor";
 import { findSeqLine } from "../buffer/seq-index";
 import type { SavedPosition } from "../buffer/position-store";
@@ -140,6 +140,10 @@ export class ItemModel {
     if (height > 0) this.heights.set(index, height);
   }
 
+  collapse(index: number): void {
+    this.heights.set(index, 0);
+  }
+
   offsetOf(index: number): number {
     let offset = 0;
     for (let at = 0; at < index && at < this.lines.length; at += 1) offset += this.rowHeight(at);
@@ -167,17 +171,13 @@ export class ItemModel {
   renderRange(): [number, number] {
     const top = this.scroller?.scrollTop ?? 0;
     const height = this.scroller?.clientHeight ?? 0;
-    if (height === 0)
-      return [
-        Math.max(0, this.cursor - RENDER_MARGIN),
-        Math.min(this.lines.length, this.cursor + RENDER_MARGIN + 1),
-      ];
-    const first = this.indexAt(top);
-    const last = this.indexAt(top + height - 1);
-    return [
-      Math.max(0, first - RENDER_MARGIN),
-      Math.min(this.lines.length, last + RENDER_MARGIN + 1),
-    ];
+    const [start, end] =
+      height === 0
+        ? [this.cursor - RENDER_MARGIN, this.cursor + RENDER_MARGIN + 1]
+        : [this.indexAt(top) - RENDER_MARGIN, this.indexAt(top + height - 1) + RENDER_MARGIN + 1];
+    const from = Math.max(0, start);
+    const to = Math.min(this.lines.length, end);
+    return [menuRun(this.lines, from)?.start ?? from, to];
   }
 
   private scrollTo(top: number): void {
@@ -201,12 +201,17 @@ export class ItemModel {
     return false;
   }
 
+  private cursorRow(): number {
+    return menuRun(this.lines, this.cursor)?.start ?? this.cursor;
+  }
+
   private revealCursor(): void {
     const scroller = this.scroller;
     if (!scroller) return;
     const margin = 2 * this.env.rowHeight;
-    const top = this.offsetOf(this.cursor);
-    const bottom = top + this.rowHeight(this.cursor);
+    const row = this.cursorRow();
+    const top = this.offsetOf(row);
+    const bottom = top + this.rowHeight(row);
     if (top - margin < scroller.scrollTop) this.scrollTo(top - margin);
     else if (
       scroller.clientHeight > 0 &&
@@ -217,8 +222,8 @@ export class ItemModel {
 
   scrollCursorTo(where: "top" | "center" | "bottom"): void {
     const height = this.scroller?.clientHeight ?? 0;
-    const top = this.offsetOf(this.cursor);
-    const row = this.rowHeight(this.cursor);
+    const top = this.offsetOf(this.cursorRow());
+    const row = this.rowHeight(this.cursorRow());
     this.scrollTo(
       where === "top" ? top : where === "center" ? top - (height - row) / 2 : top + row - height,
     );

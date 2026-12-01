@@ -109,6 +109,18 @@ async function openMenu(f: ReturnType<typeof fixture>) {
   return editor;
 }
 
+it("バックアップの一覧は 1 つの行を 1 つのボタンの並びにして縦に重ね、ボタンの名前に時刻と大きさと復元の直前を書く", async () => {
+  const f = fixture();
+  const editor = await openMenu(f);
+
+  expect(
+    [...editor.querySelectorAll('[role="group"]')].map((group) =>
+      [...group.querySelectorAll(".item-text")].map((button) => button.textContent),
+    ),
+  ).toEqual([["1  11/26 03:00 (12.0 MB)"], ["2  11/25 10:15 (3.0 MB) (復元の直前)"]]);
+  act(() => f.dispose());
+});
+
 it("直前の稼働件数で確認し、取り消した場合は送らない", async () => {
   const f = fixture();
   await openMenu(f);

@@ -78,7 +78,7 @@ describe("部品のウィンドウの移動", () => {
     expect(moves).toEqual(["a1", "a2", "a1", "c1", "a1", "c1", "a1", "a2", "b1", "c1", "b3", "b1"]);
   });
 
-  it("h・w・$ を押してもカーソルの行は変わらない", () => {
+  it("メニューの行の外で h・w・$ を押してもカーソルの行は変わらない", () => {
     const { window } = setup([text("一行目"), text("二行目")]);
     press(window, "j");
 
@@ -151,6 +151,201 @@ describe("部品のウィンドウの移動", () => {
     rerender(view({ id: "a" }));
 
     expect([opened, cursorText(itemWindow("一覧"))]).toEqual(["c", "a"]);
+  });
+});
+
+describe("部品のウィンドウのメニューの行", () => {
+  const buttons = (): LineInfo[] => [
+    text("上の行"),
+    { kind: "menu", text: "送る  1 通にまとめて届く", action: "t.send", main: true },
+    { kind: "menu", text: "下書き  AI は動かない", action: "t.draft", done: true },
+    { kind: "menu", text: "止める  このスレッドだけ", action: "t.halt", danger: true },
+    text("下の行"),
+  ];
+  const runs = (window: HTMLElement) =>
+    [...window.querySelectorAll<HTMLElement>('[role="group"]')].map((group) =>
+      itemRows(group).map((row) => row.querySelector(".item-text")?.textContent),
+    );
+  const outlined = (window: HTMLElement) =>
+    itemRows(window)
+      .filter((row) => row.classList.contains("outline-accent"))
+      .map((row) => row.querySelector(".item-text")?.textContent);
+  const cursorButton = (window: HTMLElement) =>
+    window.querySelector<HTMLElement>('[role="option"][aria-selected="true"]')!;
+
+  it("続く 3 つのメニューの行が 1 つの並びのボタンとして描かれ、カーソルのあるボタンにだけ sel の地と輪郭が付き、並びの下にそのボタンの名前と説明が出る。並びの外へ出ると説明の行が消える", () => {
+    const { window } = setup(buttons());
+
+    press(window, "jl");
+    const onSecond = {
+      runs: runs(window),
+      outlined: outlined(window),
+      selected: cursorButton(window).classList.contains("bg-sel"),
+    };
+    expect(cursorButton(window)).toHaveAccessibleDescription("下書き: AI は動かない");
+    press(window, "j");
+
+    expect(onSecond).toEqual({
+      runs: [["1  送る", "2  下書き", "3  止める"]],
+      outlined: ["2  下書き"],
+      selected: true,
+    });
+    expect(cursorText(window)).toBe("下の行");
+    expect(screen.queryByText("下書き: AI は動かない")).toBeNull();
+  });
+
+  it("並びの上の行から j で最初のボタンに置かれ、l で次のボタン、端では l で動かず、j で並びの下の行へ移り、k で並びに戻ると最初のボタンに置かれる", () => {
+    const { window } = setup(buttons());
+    const moves: (string | null)[] = [];
+
+    for (const keys of ["j", "l", "l", "l", "j", "k"]) {
+      press(window, keys);
+      moves.push(cursorText(window));
+    }
+
+    expect(moves).toEqual(["1  送る", "2  下書き", "3  止める", "3  止める", "下の行", "1  送る"]);
+  });
+
+  it("group の違う続くメニューの行は別の並びになり、group の無い続くメニューの行は 1 つの並びになる", () => {
+    const { window } = setup([
+      { kind: "menu", text: "一", action: "t.a" },
+      { kind: "menu", text: "二", action: "t.b" },
+      { kind: "menu", text: "三", action: "t.c", group: "x" },
+      { kind: "menu", text: "四", action: "t.d", group: "y" },
+      { kind: "menu", text: "五", action: "t.e", group: "y" },
+    ]);
+
+    expect(runs(window)).toEqual([["1  一", "2  二"], ["3  三"], ["4  四", "5  五"]]);
+  });
+
+  it("主の操作は塗りのボタン、danger は wait の色、done は「✓」付きで描かれ、操作中でないウィンドウではカーソルのボタンに輪郭も説明の行も出ない", () => {
+    const { window, controller } = setup(buttons());
+    press(window, "j");
+    const [main, done, danger] = itemRows(window).slice(1, 4);
+    const name = (row: HTMLElement) => row.querySelector(".item-text")!.lastElementChild!;
+
+    act(() => controller.update({ active: "right" }));
+
+    expect({
+      main: main.classList.contains("bg-accent"),
+      done: name(done).classList.contains("before:content-['✓_']"),
+      danger: name(danger).classList.contains("text-wait"),
+      outlined: outlined(window),
+      described: cursorButton(window).getAttribute("aria-describedby"),
+    }).toEqual({ main: true, done: true, danger: true, outlined: [], described: null });
+  });
+
+  const tall = (): LineInfo[] => [
+    ...Array.from({ length: 10 }, (_, index) => text(`上${index}`)),
+    { kind: "menu", text: "一", action: "t.a" },
+    { kind: "menu", text: "二", action: "t.b" },
+    { kind: "menu", text: "三", action: "t.c" },
+    ...Array.from({ length: 10 }, (_, index) => text(`下${index}`)),
+  ];
+
+  it("Ctrl+d で並びの途中のボタンに当たると、並びの最初のボタンに置かれる", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
+    const { window } = setup(tall());
+    press(window, "9j");
+
+    press(window, "<C-d>");
+
+    expect(cursorText(window)).toBe("1  一");
+  });
+
+  it("2 番目のボタンで zt を押すと、ボタンの並びがウィンドウの上に出る", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
+    const { window } = setup(tall());
+    press(window, "12G");
+
+    press(window, "zt");
+
+    expect([cursorText(window), window.scrollTop]).toEqual(["2  二", 10 * 26]);
+  });
+
+  it("並びより下の行で zt を押すと、並びを 1 行分の高さに数えてその行がウィンドウの上に出る", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
+    const { window } = setup(tall());
+    press(window, "14G");
+
+    press(window, "zt");
+
+    expect([cursorText(window), window.scrollTop]).toEqual(["下0", 11 * 26]);
+  });
+
+  it("値の欄の選択肢を開いているあいだはボタンの番号を隠し、選択肢を閉じると番号を出す", () => {
+    const { window } = setup([fieldLine(choiceField), ...buttons().slice(1, 4)]);
+    const hidden = () =>
+      [...window.querySelectorAll<HTMLElement>('[data-kind="menu"]')].map((button) =>
+        button.querySelector(".item-text")!.firstElementChild!.classList.contains("invisible"),
+      );
+
+    press(window, "<CR>");
+    const opened = hidden();
+    press(window, "<Esc>");
+
+    expect([opened, hidden()]).toEqual([
+      [true, true, true],
+      [false, false, false],
+    ]);
+  });
+
+  it("描く範囲の端が並びの途中に来ても、並び全体を描き、上の空きは並びの手前までの高さになる", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
+    const { window } = setup([
+      { kind: "menu", text: "一", action: "t.a" },
+      { kind: "menu", text: "二", action: "t.b" },
+      { kind: "menu", text: "三", action: "t.c" },
+      ...Array.from({ length: 200 }, (_, index) => text(`行${index}`)),
+    ]);
+
+    press(window, "104G");
+
+    expect([
+      runs(window)[0],
+      (window.firstElementChild!.firstElementChild as HTMLElement).style.height,
+    ]).toEqual([["1  一", "2  二", "3  三"], "0px"]);
+  });
+
+  it("行単位の選択に入ったボタンは地が sel になり、選択のあいだの l ではボタンを移らない", () => {
+    const { window, controller } = setup(buttons());
+    press(window, "Vj");
+
+    press(window, "l");
+
+    expect({
+      selected: itemRows(window)
+        .filter((row) => row.classList.contains("bg-sel"))
+        .map((row) => row.querySelector(".item-text")?.textContent),
+      cursor: cursorText(window),
+      mode: controller.snapshot().mode,
+    }).toEqual({ selected: ["上の行", "1  送る"], cursor: "1  送る", mode: "VISUAL LINE" });
+  });
+
+  it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
+    const { window, controller } = setup(buttons());
+    const draft = vi.fn();
+    act(() => {
+      controller.actions.register({
+        name: "t.draft",
+        label: "下書き",
+        group: "そのほか",
+        where: "一覧",
+        run: draft,
+      });
+    });
+    const second = itemRows(window)[2];
+
+    fireEvent.mouseDown(second);
+    fireEvent.click(second, { detail: 1 });
+    await flush();
+    fireEvent.mouseDown(second);
+    fireEvent.click(second, { detail: 2 });
+    fireEvent.doubleClick(second);
+    await flush();
+
+    expect(draft).toHaveBeenCalledOnce();
+    expect(cursorText(window)).toBe("2  下書き");
   });
 });
 

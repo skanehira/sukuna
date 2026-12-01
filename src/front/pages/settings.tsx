@@ -10,10 +10,7 @@ import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 
 const columns: ColumnDef[] = [{ name: "settings", widths: [12, 38], heads: ["項目", "値"] }];
-const projectColumns: ColumnDef[] = [
-  { ...columns[0], widths: [18, 36] },
-  { name: "settings-menu", widths: [1.4, 22, 13] },
-];
+const projectColumns: ColumnDef[] = [{ ...columns[0], widths: [18, 36] }];
 const waiting: LineInfo[] = [{ kind: "skeleton", text: "読み込み中" }];
 
 export const resetKeymapAction = "settings.keymap-reset";

@@ -54,7 +54,6 @@ function menu(action: string, label: string, detail = "", danger = false): LineI
     kind: "menu",
     id: action,
     action,
-    colDef: "settings-menu",
     text: label,
     cols: [label, detail],
     danger,

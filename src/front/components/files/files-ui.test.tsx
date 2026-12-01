@@ -368,6 +368,24 @@ test("ファイルツリーでは l でフォルダが開き h で閉じ、フ�
   }
 });
 
+test("ファイルツリーのメニューの行で l を押しても、フォルダの開閉は呼ばれない", async () => {
+  const app = mount();
+  try {
+    key(await buffer("会話: 予約", "詳しくは"), " ", "e");
+    const tree = await buffer("ファイル", "▸ src");
+    const folder = vi.spyOn(app.controller.actions.get("files.folder-open")!, "run");
+    select(tree, "AI が変えた箇所");
+    key(tree, "l");
+    const onMenu = folder.mock.calls.length;
+    select(tree, "▸ src");
+    key(tree, "l");
+
+    expect([onMenu, folder.mock.calls.length]).toEqual([0, 1]);
+  } finally {
+    app.close();
+  }
+});
+
 test("回答のパスで gf を押すと指定行へ移り、戻ると元の行に戻る", async () => {
   const app = mount();
   try {

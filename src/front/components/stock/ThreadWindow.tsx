@@ -6,7 +6,7 @@ import type { Quote } from "../../../shared/stock";
 import { isThreadRight } from "../../buffer/right-window";
 import type { BufferController } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
-import type { ColumnDef, LineInfo } from "../../buffer/line";
+import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
 import type { ConversationSession } from "../../lib/conversation/session";
 import type { ConversationApi } from "../../lib/conversation/types";
@@ -18,7 +18,6 @@ import type { LifecycleFeed } from "../lifecycle/use-lifecycle";
 import { quotePreview } from "./StockWindow";
 
 export const stockThreadView = "stock-thread";
-const menuColumns: ColumnDef[] = [{ name: "thread-menu", widths: [1.4, 21, 0] }];
 const singleLine = (value: string) => value.split(/\r?\n/, 1)[0];
 
 type Interaction = {
@@ -244,7 +243,6 @@ export function ThreadWindow({
             {
               kind: "menu",
               text: "確定事項をまとめて終える",
-              colDef: "thread-menu",
               main: true,
               open: async () => {
                 if (pending.current) return;
@@ -338,7 +336,6 @@ export function ThreadWindow({
       <FileBuffer
         side="right"
         viewName={stockThreadView}
-        columns={menuColumns}
         lines={lines}
         display={toolImageDisplay}
         ready={ready || error !== undefined}

@@ -29,7 +29,8 @@ function linesFor(items: BackupItem[], formatTime: (at: number) => string): Line
       id: item.id,
       kind: "menu",
       action: selectAction,
-      text: `${formatTime(item.createdAt)}  ${(item.sizeBytes / 1_000_000).toFixed(1)} MB${item.kind === "before_restore" ? " (復元の直前)" : ""}`,
+      group: item.id,
+      text: `${formatTime(item.createdAt)} (${(item.sizeBytes / 1_000_000).toFixed(1)} MB)${item.kind === "before_restore" ? " (復元の直前)" : ""}`,
     }));
 }
 

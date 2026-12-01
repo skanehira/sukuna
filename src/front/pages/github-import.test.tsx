@@ -70,7 +70,7 @@ it("取り込み済みと上限を表示し、Vの3件を送って理由別の�
       "#20 課題 20  bug  11/28  ",
       "#19 課題 19  bug  11/28  ",
       "#12 前に取り込んだもの  bug  11/28  取り込み済み",
-      "1  選んだ issue を下書きとして取り込む  ",
+      "1  選んだ issue を下書きとして取り込む",
     ]),
   );
   expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);

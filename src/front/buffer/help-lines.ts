@@ -82,6 +82,8 @@ const actionOrder = new Map(
     "recap.toc",
     "recap.decisions",
     "recap.search",
+    "menu.prev",
+    "menu.next",
     "cmdline",
     "issue.new",
     "timeline.open",
@@ -189,7 +191,10 @@ export function helpLines(
   }
   const globalMappings = entries.filter(({ context, to }) => {
     if (context !== "normal" || to === null) return false;
-    return "keys" in to || allActions.some((action) => action.name === to.action && !action.views);
+    return (
+      "keys" in to ||
+      allActions.some((action) => action.name === to.action && !action.views && !action.lines)
+    );
   });
   const available = vimKeys.filter(
     (keys) => !globalMappings.some((entry) => keys.startsWith(entry.keys)),
