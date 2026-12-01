@@ -1000,14 +1000,18 @@ interface GhRunner {
 
 #### 外界を使うテスト
 
-ユニットテスト (`CI=1 vp test --run`) は、外界を偽物に差し替えて流す。外界とは、テストのプロセスの外のコマンド・端末・OS の資源と、実時間の待ちである。一時ディレクトリのファイルと本物の SQLite は外界に数えず、そのまま使う。E2E は外界の実物を使う。
+ユニットテスト (`CI=1 vp test --run`) は、外界を偽物に差し替えて流す。外界とは、テストのプロセスの外で動くコマンドと擬似端末、OS のプロセスとシグナル、実時間の待ちである。一時ディレクトリのファイル、本物の SQLite、テストのプロセスの中で開くソケット・HTTP のサーバー・Worker は外界に数えず、そのまま使う。E2E は外界の実物を使う。
 
 決定: 外界の実物を使ってよいのは、次の 2 つの場合だけにする
 1. アダプタのテストで、本番のコードが外界を呼ぶ形のうち E2E が通らないものを、1 件ずつ確かめる
-2. 確かめる振る舞いそのものがプロセスをまたぐ (2 つのプロセスの SQLite のロック、プロセスの再起動、開発用のコマンドの起動)
+2. 確かめる振る舞いそのものがプロセスをまたぐ (2 つのプロセスの SQLite のロック、プロセスの再起動、開発用のコマンドの起動、シェルの中のプロセスをシグナルで止めること)
+3. アプリが頼りにしている外界の振る舞いを、偽物では確かめられない (例: rg が .gitignore を読むこと)。確かめる項目を表に挙げたものに限る
 
 理由: テストで確かめるのは、アプリが外界に何を頼み、返った結果をどう扱うかである。外界の挙動は外界自身が保証する。外界の実物は起動が遅く、実時間で待つテストは負荷で落ちる
 採らなかった案: git だけを偽物にする (rg・端末・シェル・タイマーの実物が残り、同じ理由で遅く、落ちやすいままになる)
+
+決定: 外界の実物を使うテストは、下の表の「実物で残すテスト」と「別のプロセスを使ってよいテスト」に挙げたものだけにする
+理由: 表に無い起動を、子プロセスの起動の記録で機械的に見つけられるようにするため
 
 外界ごとの扱いは次のとおりである。
 
@@ -1015,32 +1019,32 @@ interface GhRunner {
 | --- | --- | --- |
 | git | 下の「git の偽物」 | 「git の偽物」の「本物の git で確かめる呼び出し」の表 |
 | 偽物の AI の台本の `shell` の段 (`/bin/sh -c`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c` で、E2E はこれを使う。ユニットテストは、コマンドの文字列ごとに処理を登録した口を渡し、登録の無いコマンドは失敗にする。`pwd` は作業ディレクトリを返す処理に、合図のファイルを待つループはテストが解く Promise を待つ処理に、git の操作は git の偽物を変える処理に替える。台本の形は変えない | `src/runner/modules/conversation/adapter/scripted-agent.test.ts` の 1 件 (shell の段がコマンドを実際に実行し、出力と終了コードを写す) |
-| rg (ファイルの検索) | ファイルの API を通すテストは、検索の Port (`SearchPort`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | `src/server/modules/workspace/adapter/rg.test.ts` に、本物の rg で `--files` の一覧と `--json` の検索を 1 件ずつ |
-| 擬似端末 (`node-pty`) | `createPtySessions` の `spawn` に偽物を渡す。偽物は入力を記録し、テストが出力と終了を流す | 擬似端末のアダプタのテスト (`src/server/modules/workspace/adapter/pty-session.test.ts`) に、本物の `node-pty` でシェルを開いて `pwd` の出力が届くことを 1 件 |
-| ターミナルの中のジョブを止める `ps` とシグナル (`src/server/modules/workspace/adapter/terminal-jobs.ts`) | `createPtySessions` がジョブを止める処理を受け取れるようにし、ターミナルの API のテストは偽物を渡す。`terminal-jobs.ts` は `ps` の実行と待ちの時計を受け取り、アダプタのテストは `ps` の出力の見本を渡す | `src/server/modules/workspace/adapter/terminal-jobs.test.ts` に、本物の子プロセスで、端末を指定した `ps` と pid を指定した `ps` を 1 件ずつ |
-| タイムラインのファイルを見張る間隔のタイマー (`src/server/modules/conversation/adapter/timeline-watch.ts`) | 見張りが時計を受け取る。テストはファイルを書いてから偽物の時計を進める。届かないことも、時計を進めた後に確かめる | なし (ファイルは一時ディレクトリのものを読む) |
+| rg (ファイルの検索) | ファイルの API を通すテスト (`src/server/modules/workspace/adapter/http.test.ts`) は、検索の Port (`SearchPort` の `files` と `content`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | `src/server/modules/workspace/adapter/rg.test.ts` のまま残す (決定の 3)。アプリが頼りにする rg の振る舞いは、.gitignore に書いたファイルを除くこと、`-e` で渡した語を `--` で始まっても語として扱うこと、壊れた正規表現で rg のエラーの 1 行目を返すこと、`RIPGREP_CONFIG_PATH` の設定を読まないことである |
+| 擬似端末 (`node-pty`) と、シェルの中のジョブを止める `ps` とシグナル | シェルの中のプロセスを止めることを確かめないターミナルのテスト (上限、オリジン、404、入力の大きさ、同じ場所の共有、`snapshot`、開き直し) は、`createPtySessions` の `spawn` に偽物の擬似端末を渡し、ジョブを止める処理 (`stopTerminalJobs`) にも偽物を渡す。偽物の擬似端末は入力を記録し、テストが出力と終了を流す。`terminal-jobs.ts` は変えない。このファイルは監視役のプロセスに文字列で読み込まれ、Node の組み込みだけを import できるためである | シェルの中のプロセスを止めることを確かめるテスト (worktree の削除や片付けでシェルとジョブが終わる、止められないときの結果) と `src/server/terminal-hmr.test.ts` は、本物の擬似端末と `ps` を使う (決定の 2)。擬似端末を開いて、worktree のパスと環境で `pwd` の出力が届くことは、本物の擬似端末で 1 件だけ確かめる。E2E は出力が出ることまでを見て、作業ディレクトリの値は見ないためである |
+| タイムラインのファイルを見張るタイマー (`src/server/modules/conversation/adapter/timeline-watch.ts` の 100 ms の間隔と、知らせを遅らせる 300 ms) | 見張りが時計を受け取る。画面のサーバーの組み立て (`src/server/runtime.ts`) は本物の時計を渡す。テストはファイルを書いてから、偽物の時計を間隔と遅らせる時間の合計 (400 ms) だけ進める。届かないことも、時計を進めた後に確かめる | なし (ファイルは一時ディレクトリのものを読む) |
 | テストのコードが起動するコマンド (`/bin/pwd`、`mkdir`) | Node の関数 (`realpathSync`、`mkdirSync`) に替える | なし |
-| 結果がまだ出ていないことを、実時間を待って確かめるテスト (`src/server/modules/stock/adapter/http.test.ts` の 150 ms) | 時計を偽物にするか、待っている処理の Promise がまだ決まっていないことを、実時間を待たずに確かめる | なし |
-| 別のプロセス | 上の決定の 2 に当たるテストだけが使う。同じ準備のプロセスを、テストのケースごとに起動し直さない | 下の一覧 |
+| 別のプロセス | 上の決定の 2 に当たるテストだけが使う。SQLite の書き込みのロックを持ち続けるだけの相手は、別のプロセスではなく Worker (`node:worker_threads`) で作る (`src/server/modules/stock/adapter/http.test.ts` と同じ作り) | 下の一覧 |
 
 別のプロセスを使ってよいテストは次のとおりである。どれも、プロセスをまたぐことが確かめる振る舞いの一部である。
 
 | テストのファイル | 別のプロセスで作るもの |
 | --- | --- |
 | `src/shared/db/startup.test.ts`、`src/runner/backup-startup.integration.test.ts`、`src/shared/workspace/sqlite-worktree-activity.test.ts`、`src/shared/recap/decision-file-store.process.test.ts` | 2 つのプロセスが同じデータベースやファイルを同時に扱う場面 |
-| `src/runner/modules/recap/adapter/update-recap.test.ts`、`src/server/modules/conversation/adapter/lifecycle-http.test.ts`、`src/server/modules/flow/adapter/design-turn-order.test.ts` | 書き込みのロックを持ち続ける別の接続。同じスレッドでロックを持つと、待つ側がロックの解放まで止まるためである |
 | `src/server/restart-update.test.ts`、`src/server/runtime-process.test.ts`、`src/server/runtime.test.ts`、`src/server/main.test.ts`、`src/server/terminal-hmr.test.ts`、`src/runner/app.test.ts`、`src/runner/modules/conversation/adapter/child-processes.test.ts`、`src/runner/modules/conversation/adapter/ipc-socket.test.ts` | 起動・再起動・終了するプロセスと、そのソケット |
 | `src/runner/dev.test.ts`、`src/server/dev-startup.test.ts` | 開発用のコマンド (`vp run dev:runner`、`vp dev`) |
-| `src/server/modules/conversation/adapter/http.test.ts` の待ち行列の競合のテスト | 指示を届ける途中に割り込む、別の接続の編集と取り消し。テストのプロセスは `curl` の同期の呼び出しで止まるので、編集を受けるサーバーは別のプロセスに置く。サーバーはテストのファイルで 1 つだけ起動し、データベースのパスを要求ごとに渡す |
+| `src/server/modules/conversation/adapter/http.test.ts` の待ち行列の競合のテスト | 指示を届ける途中に割り込む、別の接続の編集と取り消し。テストのプロセスは `curl` の同期の呼び出しで止まるので、編集を受けるサーバーは別のプロセスに置く。サーバーはテストのファイルで 1 つだけ起動し、データベースのパスと HOME のディレクトリを要求ごとに渡す。テストのケースごとにサーバーを起動し直さない。要求を送る `curl` も、この表の起動に含める |
 | `scripts/mutation-changed.test.ts` | 確かめる対象のシェルのスクリプト。スクリプトが呼ぶ `git` は、`git diff` の見本を出す偽の実行ファイルを `PATH` の先頭に置いて差し替える |
 
 - ユニットテストが外界の実物を使っていないかは、子プロセスの起動を記録する仕組みを付けてテスト全体を流して確かめる。たとえば、`node:child_process` の起動の関数を包み、テストのファイルの名前と起動したコマンドを書き出す。この表と各節の「実物で残すテスト」に無い起動が出たら、偽物に替えるか、表に足す
+- 擬似端末は `node:child_process` を通らないので、`node-pty` を import するテストのファイルで確かめる。上の擬似端末の行で本物を使うテストのファイルだけが import する
 - 本番のコードに外界の呼び出しを足したら、E2E が通るかを見る。通らなければ、実物で残すテストを 1 件足す
 
 #### git の偽物
 
 git は、外界の中でテストが最も多く起動するもの (1 回の実行で約 13,700 回) で、テスト全体の時間の大半を占める。決まりは「外界を使うテスト」のとおりで、この節は git の偽物の形を決める。
 
+決定: 確かめる層ごとに、Port の偽物と実行器の偽物の 2 つを使い分ける
+理由: ルートや結合のテストは、ブランチや worktree の状態の移り変わりを確かめたい。アダプタのテストは、git の引数と出力の文字列を確かめたい
 採らなかった案: テストのリポジトリを使い回して起動の回数を減らす (テストどうしが状態を共有し、順序で結果が変わる)。結合のテストも git の実行器の層で差し替える (git の出力の文字列で状態を真似ることになり、テストが壊れやすい)
 
 偽物は、テストが確かめる層に合わせて 2 つ使う。
@@ -1086,7 +1090,6 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - E2E が通るかは、git を記録するラッパーを、`e2e/start-server.sh` が起動する画面のサーバーとランナーの `PATH` の先頭にだけ置いて `vp run e2e` を流し、記録に出たサブコマンドと引数の形で決める。E2E のテスト自身が前提を作るために起動する git は記録しない。本番のコードの git の呼び出しのうち、記録に出ないものが対象である
 - E2E が成功の経路だけを通る処理の失敗の経路は、記録では決めずに、表に手で入れる。呼び出しは記録に出るが、失敗の扱いは E2E で確かめられないためである (例: 直接の反映の失敗)
 - 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
-- 本番のコードに git の呼び出しを足したら、同じ手順で E2E が通るかを見て、通らなければこの表に足し、本物のテストを 1 件足す
 - ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
 
 いまの対象は次の 19 件である。
@@ -1238,8 +1241,8 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | 実装の worktree の片付けと、worktree の削除の記録の git の操作を、Port のメソッドに移す | インフラ | `src/runner/modules/workspace/adapter/owned-cleanup.ts`、`src/server/modules/workspace/adapter/worktree-removal-storage.ts`、`src/runner/modules/flow/domain/impl-ports.ts`、`src/server/modules/workspace/domain/worktree-ports.ts` | 足す |
 | git の Port を外から受け取る口 | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/server/modules/flow/adapter/design-dependencies.ts`、`src/server/modules/flow/adapter/pr-dependencies.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts`、`src/server/modules/issue/adapter/github-import-routes.ts`、`src/server/modules/workspace/adapter/dependencies.ts`、`src/runner/modules/flow/adapter/design-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts`、`src/runner/modules/flow/adapter/stage-flow.ts` | 足す |
 | ファイルの検索の `ls-files` と `check-ignore` を `GitRunner` で起動する | インフラ | `src/server/modules/workspace/adapter/rg.ts` | 足す |
-| ターミナルのジョブを止める処理を外から受け取る口と、`ps` の実行と待ちの時計を受け取る口 | インフラ | `src/server/modules/workspace/adapter/pty-session.ts`、`src/server/modules/workspace/adapter/terminal-jobs.ts` | 足す |
-| タイムラインのファイルの見張りが時計を受け取る口 | インフラ | `src/server/modules/conversation/adapter/timeline-watch.ts` | 足す |
+| ターミナルのジョブを止める処理 (`stopTerminalJobs`) を外から受け取る口 | インフラ | `src/server/modules/workspace/adapter/pty-session.ts` | 足す |
+| タイムラインのファイルの見張りが時計を受け取る口と、本物の時計を渡す組み立て | インフラ | `src/server/modules/conversation/adapter/timeline-watch.ts`、`src/server/runtime.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
 | 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
 | アプリのツールの登録 | ユースケース | `src/runner/modules/conversation/usecase/app-tool-registry.ts` | 足す |
@@ -1327,7 +1330,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | 偽物の台本の shell の段は、会話の作業ディレクトリでコマンドを実際に実行し、出力と終了コードをツールの結果に写す | 結合 |
 | 偽物の台本の shell の段は、テストが登録したコマンドでは登録した処理を呼んでその戻り値をツールの結果にし、登録の無いコマンドではツールの結果を失敗にする | 単体 |
 | 本番のコードが外界を呼ぶ形のうち E2E が通らないもの (「外界を使うテスト」の「実物で残すテスト」) は、外界の実物でアダプタが組み立てた呼び出しが受け付けられ、返った結果を読んだ値が期待どおりになる | 結合 |
-| タイムラインのファイルの見張りは、ファイルが変わってから偽物の時計を見張りの間隔だけ進めると変化を知らせ、変わらないまま進めても知らせない | 単体 |
+| タイムラインのファイルの見張りは、ファイルが変わってから偽物の時計を見張りの間隔と知らせを遅らせる時間の合計だけ進めると変化を知らせ、変わらないまま進めても知らせない | 単体 |
 | git の Port の偽物は、画面のサーバーの Port で作った worktree とコミットをランナーの Port から読め、worktree を作ると消すまでそのディレクトリがあり、台本に無い呼び出しを受けると失敗する | 単体 |
 | git の実行器の偽物は、合う応答を上から順に 1 回ずつ返し、応答の前後の処理を呼び、合う応答が無ければ失敗する | 単体 |
 | gh の偽物は、引数が台本に合う最初の応答を返し、合わなければ fallback を返し、受けた引数を覚える | 単体 |

@@ -299,7 +299,7 @@ DESIGN.md「API 一覧」のうち、本機能の 4 本を持つ。エラーの�
 | ファイルの表示 (バッファのウィンドウ) | UI | `src/front/components/files/FileView.tsx`、`src/front/components/files/FileBuffer.tsx` | 足す |
 | ファイルツリー、中身と名前の検索の結果、AI が変えた箇所の一覧 (部品のウィンドウ。行を `ItemWindow` で描く) | UI | `src/front/components/files/FileTree.tsx`、`src/front/components/files/SearchResults.tsx`、`src/front/components/files/ChangesView.tsx` | 足す |
 
-- rg とファイルの読み取りは Port で受ける。ファイルの API を通すテストは、一時ディレクトリに作った本物のファイルと、SearchPort の偽物 (テストが決めたパスの一覧と一致の行を返す) を使う。時計 (検索の時間切れ) とシンボリックリンクを探す git の呼び出しも偽物にする。本物の rg は、rg のアダプタのテストで `--files` の一覧と `--json` の検索を 1 件ずつ確かめる (`features/runtime.md`「外界を使うテスト」)
+- rg とファイルの読み取りは Port で受ける。ファイルの API を通すテストは、一時ディレクトリに作った本物のファイルと、SearchPort の偽物 (テストが決めたパスの一覧と一致の行を返す) を使う。時計 (検索の時間切れ) とシンボリックリンクを探す git の呼び出しも偽物にする。本物の rg は、rg のアダプタのテストで、アプリが頼りにする rg の振る舞いを確かめるときだけ使う (`features/runtime.md`「外界を使うテスト」)
 - ツリーの 20,000 件と名前の検索の 200 件の打ち切りは usecase が判定する。上限ちょうどと 1 件超えのパスの配列を渡して確かめる。ツリーでは、打ち切った後ろのパスを名前の検索で探せることも確かめる。本物のファイルを上限の数だけ作ると、全体のテストの中でディスクを取り合い、既定のタイムアウトを超えるためである
 
 ## エッジケースの決定
