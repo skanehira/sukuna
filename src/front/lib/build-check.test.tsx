@@ -37,7 +37,8 @@ function setup() {
   return { check, fetcher, notices, connect, escape, restore, reload };
 }
 
-it("再接続で実行中の画面とサーバーのビルドが異なると、Escまで案内を表示する", async () => {
+it("再接続で実行中の画面とサーバーのビルドが異なると、10秒たっても案内を残し、押すかEscで消す", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { fetcher, notices, connect, escape } = setup();
   try {
     await connect("loaded");
@@ -57,6 +58,14 @@ it("再接続で実行中の画面とサーバーのビルドが異なると、E
       "バックアップから戻しました。",
     );
     expect(screen.getByRole("alert", { name: "アプリの更新" })).toHaveTextContent(message);
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
+    expect(screen.getByRole("status", { name: "操作の結果" })).toHaveTextContent(
+      "バックアップから戻しました。",
+    );
+    expect(screen.getByRole("alert", { name: "アプリの更新" })).toHaveTextContent(message);
 
     escape();
     await connect("new");
@@ -68,8 +77,11 @@ it("再接続で実行中の画面とサーバーのビルドが異なると、E
 
     await connect("loaded");
     expect(screen.getByRole("alert")).toHaveTextContent(message);
+    fireEvent.click(screen.getByRole("alert", { name: "アプリの更新" }));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
   } finally {
     notices.dispose();
+    vi.useRealTimers();
   }
 });
 

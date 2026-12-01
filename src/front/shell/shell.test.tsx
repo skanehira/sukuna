@@ -312,7 +312,7 @@ describe("アプリシェル", () => {
     },
   );
 
-  it("エラーと通常のお知らせは各最新の1件を保持し、通常は4秒、エラーは画面移動後もEscまで残る", () => {
+  it("エラーと通常のお知らせは各最新の1件を保持し、通常は4秒、エラーは画面移動後も10秒まで残る", () => {
     vi.useFakeTimers();
     const notices = createNotices({
       schedule: (fn, ms) => {
@@ -341,15 +341,20 @@ describe("アプリシェル", () => {
       vi.advanceTimersByTime(1);
     });
     expect(screen.queryByRole("status", { name: "お知らせ" })).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(4999);
+    });
     expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
       /^保存できません。再試行してください。$/,
     );
-    fireEvent.keyDown(screen.getByRole("region", { name: "sukuna" }), { key: "Escape" });
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
     expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
     expect(screen.getByRole("region", { name: "見つかりません" })).toBeInTheDocument();
   });
 
-  it("開き先のあるお知らせを押すとその画面を開き、開き先の無いお知らせに替わると押せなくなる", () => {
+  it("開き先のあるお知らせを押すとその画面を開き、開き先の無いお知らせに替わると押して消せる", () => {
     const notices = createNotices({ schedule: () => () => {} });
     const navigate = vi.fn();
     const navigation = createNavigation({ kind: "home" }, reload, navigate);
@@ -376,6 +381,12 @@ describe("アプリシェル", () => {
     expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
       /^保存できません$/,
     );
+    fireEvent.click(screen.getByRole("alert", { name: "エラーのお知らせ" }));
+    expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
+    expect(screen.getByRole("status", { name: "お知らせ" })).toHaveTextContent(/^保存しました$/);
+    fireEvent.click(screen.getByRole("status", { name: "お知らせ" }));
+    expect(screen.queryByRole("status", { name: "お知らせ" })).toBeNull();
+    expect(navigate).toHaveBeenCalledTimes(2);
   });
 
   it("エラーを Esc で消しても、表示中のお知らせは押して開ける", () => {
