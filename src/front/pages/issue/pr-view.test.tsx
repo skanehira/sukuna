@@ -50,7 +50,6 @@ const snapshot: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
-  commands: [],
 };
 const item = (
   id: string,

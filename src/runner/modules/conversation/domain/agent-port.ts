@@ -45,6 +45,7 @@ export type CompleteParams = {
   purpose: string;
   signal?: AbortSignal;
 };
+export type Command = { name: string; description: string };
 export interface AgentPort {
   open(params: OpenParams): AgentSession;
   fork(
@@ -54,13 +55,14 @@ export interface AgentPort {
   complete(
     params: CompleteParams,
   ): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, AgentError>>;
+  commands(params: { cwd: string }): Promise<Result<Command[], AgentError>>;
 }
 export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
   send(msg: { text: string; images: { data: Buffer; mediaType: string }[] }): void;
   interrupt(): Promise<void>;
   stopBackgroundTasks(): Promise<void>;
-  commands(): Promise<{ name: string; description: string }[]>;
+  commands(): Promise<Command[]>;
   close(): void;
 }
 export type TokenUsage = {
@@ -82,7 +84,7 @@ export type DiffOutput = {
   content?: string;
 };
 export type AgentOutput =
-  | { kind: "init"; sessionId: string; commands: { name: string; description: string }[] }
+  | { kind: "init"; sessionId: string }
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
   | { kind: "message_start"; parentToolUseId: string | null }
   | { kind: "output_chars"; characters: number; parentToolUseId: string | null }
@@ -129,10 +131,6 @@ export type AgentOutput =
     };
 
 export interface CommandCache {
-  remember(
-    conversationId: string,
-    projectId: string,
-    commands: { name: string; description: string }[],
-  ): void;
-  read(conversationId: string, projectId: string): { name: string; description: string }[];
+  remember(conversationId: string, projectId: string, commands: Command[]): void;
+  read(conversationId: string, projectId: string): Command[] | undefined;
 }

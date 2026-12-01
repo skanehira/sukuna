@@ -494,16 +494,7 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
       slash_commands: ["dev-spec"],
       skills: ["dev-spec", "test"],
     }),
-  ).toEqual([
-    {
-      kind: "init",
-      sessionId: "session",
-      commands: [
-        { name: "dev-spec", description: "" },
-        { name: "test", description: "" },
-      ],
-    },
-  ]);
+  ).toEqual([{ kind: "init", sessionId: "session" }]);
   expect(
     mapSdkMessage({
       type: "stream_event",

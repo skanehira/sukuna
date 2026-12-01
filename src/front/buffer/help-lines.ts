@@ -56,6 +56,10 @@ const actionOrder = new Map(
     "prompt.prev",
     "prompt.next",
     "prompt.complete",
+    "prompt.completion.next",
+    "prompt.completion.prev",
+    "prompt.completion.accept",
+    "prompt.completion.close",
     "prompt.image.prev",
     "prompt.image.next",
     "prompt.image.delete",
@@ -176,6 +180,7 @@ export function helpLines(
     visual: "Visual",
     prompt: "入力欄",
     "prompt-images": "入力欄の画像の段",
+    "prompt-completion": "入力欄の補完のウィンドウ",
     "image-modal": "画像のモーダル",
     terminal: "ターミナル",
   };

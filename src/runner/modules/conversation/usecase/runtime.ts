@@ -12,7 +12,7 @@ import {
   queueReceipts,
 } from "./accepted-delivery";
 import { RunOptions } from "./run-options";
-import type { CommandCache } from "../domain/agent-port";
+import type { Command, CommandCache } from "../domain/agent-port";
 import {
   ConversationWorkspaceChanged,
   ConversationWriteBusy,
@@ -190,7 +190,10 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
   refusedInterrupt?: { startSeq: number; message: string };
   streamEnded: boolean;
   turnActive: boolean;
+  initialized: boolean;
 };
+export type CommandsResult = { commands: Command[]; loading: boolean };
+export type CommandsError = { code: "commands_failed" | "not_found"; message: string };
 function turnHasEnded(execution: Execution): boolean {
   return !execution.turnActive || execution.streamEnded;
 }
@@ -205,6 +208,8 @@ export class ConversationRuntime {
   readonly timers: UsageLimitTimer;
   readonly releases: ReleaseReservations;
   executions = new Map<string, Execution>();
+  private commandLoads = new Map<string, Promise<void>>();
+  private commandFailures = new Map<string, string>();
   private operations = new Map<string, Promise<unknown>>();
   private acceptedDeliveries = new Map<string, { instructionId: string; job: Promise<void> }>();
   private listeners = new Set<(signal: RuntimeSignal) => void | Promise<void>>();
@@ -500,6 +505,7 @@ export class ConversationRuntime {
       reopening: null,
       streamEnded: false,
       turnActive: false,
+      initialized: false,
     };
     this.executions.set(c.id, execution);
     return execution;
@@ -1186,8 +1192,10 @@ export class ConversationRuntime {
     }
     if (output.kind === "init") {
       this.store.transaction(() => this.store.session(id, output.sessionId));
-      const projectId = this.store.get(id)?.projectId;
-      if (projectId) this.options.commands?.remember(id, projectId, output.commands);
+      execution.initialized = true;
+      void this.rememberLiveCommands(id, execution).catch((error: unknown) =>
+        this.log(id, "スキルの一覧を取れませんでした。", error),
+      );
       return;
     }
     if (
@@ -1334,16 +1342,55 @@ export class ConversationRuntime {
     execution.responseStarted = started;
     if (answersChanged) this.partsChanged(id, ["answers"]);
   }
-  async commands(id: string): Promise<{ name: string; description: string }[]> {
-    const execution = this.executions.get(id);
+  private async rememberLiveCommands(
+    id: string,
+    execution: Execution,
+  ): Promise<Command[] | undefined> {
     const projectId = this.store.get(id)?.projectId;
-    if (!projectId) return [];
-    if (execution) {
-      const commands = await execution.session.commands();
-      this.options.commands?.remember(id, projectId, commands);
-      return commands;
+    if (!projectId) return undefined;
+    const commands = await execution.session.commands();
+    this.options.commands?.remember(id, projectId, commands);
+    return commands;
+  }
+  async commands(id: string): Promise<Result<CommandsResult, CommandsError>> {
+    const conversation = this.store.get(id);
+    if (!conversation) return err({ code: "not_found", message: "会話がありません。" });
+    const projectId = conversation.projectId;
+    const execution = this.executions.get(id);
+    if (execution?.initialized) {
+      const live = await this.rememberLiveCommands(id, execution).catch((error: unknown) => {
+        this.log(id, "スキルの一覧を取れませんでした。", error);
+        return undefined;
+      });
+      if (live) return ok({ commands: live, loading: false });
     }
-    return this.options.commands?.read(id, projectId) ?? [];
+    const remembered = this.options.commands?.read(id, projectId);
+    if (remembered) return ok({ commands: remembered, loading: false });
+    const failure = this.commandFailures.get(projectId);
+    if (failure !== undefined) {
+      this.commandFailures.delete(projectId);
+      return err({
+        code: "commands_failed",
+        message: `スキルの一覧を読み込めませんでした: ${failure}`,
+      });
+    }
+    if (!this.commandLoads.has(projectId)) {
+      const load = this.options.agent
+        .commands({ cwd: conversation.cwd })
+        .then((result) => {
+          if (result.isOk()) this.options.commands?.remember(id, projectId, result.value);
+          else this.commandFailures.set(projectId, result.error.message);
+        })
+        .catch((error: unknown) => {
+          this.commandFailures.set(
+            projectId,
+            error instanceof Error ? error.message : "一覧を取れませんでした",
+          );
+        })
+        .finally(() => this.commandLoads.delete(projectId));
+      this.commandLoads.set(projectId, load);
+    }
+    return ok({ commands: [], loading: true });
   }
   private question(
     id: string,

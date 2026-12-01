@@ -160,7 +160,7 @@ it("background の段でタスクを始め、finishBackground で終えると指
   try {
     session.send({ text: "裏で待つ", images: [] });
     expect(await turn(output)).toEqual([
-      { kind: "init", sessionId: "session", commands: [] },
+      { kind: "init", sessionId: "session" },
       { kind: "background_task", taskId: "t1", running: true },
       { kind: "background_tasks", tasks: [{ taskId: "t1", ambient: false }] },
       { kind: "background_task", taskId: "t2", running: true },
@@ -245,7 +245,7 @@ describe("番の途中で終わったタスクの after_background", () => {
     ],
   };
   const started = [
-    { kind: "init", sessionId: "session", commands: [] },
+    { kind: "init", sessionId: "session" },
     { kind: "background_task", taskId: "t1", running: true },
     { kind: "background_tasks", tasks: [{ taskId: "t1", ambient: false }] },
   ];

@@ -21,7 +21,18 @@ import {
 import { resolveHints } from "./hints";
 import { applyVim, vimMode } from "./keymap/apply-vim";
 import { pasteClipboard } from "./clipboard";
-import { eventKey } from "./keymap/notation";
+import { displayKeys, eventKey } from "./keymap/notation";
+import { CompletionWindow } from "./CompletionWindow";
+import {
+  acceptCompletion,
+  completionShown,
+  findCompletionWord,
+  shownCompletionItems,
+  stepSelection,
+  type CompletionAnswer,
+  type CompletionWord,
+} from "./completion-window";
+import type { KeymapEntry } from "./keymap/registry";
 function PastedThumbnail({
   image,
   number,
@@ -57,6 +68,25 @@ function PastedThumbnail({
     </div>
   );
 }
+function completionKeyHints(entries: KeymapEntry[]): string {
+  const first = (action: string) => {
+    const entry = entries.find(
+      ({ context, to }) =>
+        context === "prompt-completion" && to !== null && "action" in to && to.action === action,
+    );
+    return entry ? displayKeys(entry.keys) : null;
+  };
+  const select = [first("prompt.completion.next"), first("prompt.completion.prev")].filter(
+    (keys) => keys !== null,
+  );
+  return [
+    select.length ? `${select.join(" ")} 選ぶ` : null,
+    first("prompt.completion.accept") && `${first("prompt.completion.accept")} 入れる`,
+    first("prompt.completion.close") && `${first("prompt.completion.close")} 閉じる`,
+  ]
+    .filter(Boolean)
+    .join("　");
+}
 function hintText(
   controller: BufferController,
   hints: [string, string][],
@@ -78,26 +108,136 @@ export function PromptEditor({
   selectedImage?: string | null;
 }) {
   const host = useRef<HTMLDivElement | null>(null);
+  const frame = useRef<HTMLDivElement | null>(null);
   const imageRow = useRef<HTMLDivElement | null>(null);
+  const placer = useRef<(element: HTMLDivElement | null) => void>(() => {});
+  const picker = useRef<(index: number) => void>(() => {});
   const [mode, setMode] = useState("INSERT");
-  const [candidate, setCandidate] = useState<string | null>(null);
   const [panel, setPanel] = useState<CompletionPanel | null>(null);
+  const [completion, setCompletion] = useState<{
+    answer: CompletionAnswer;
+    selected: number;
+  } | null>(null);
   const initial = useRef(spec);
-  const [query, setQuery] = useState(() => controller.promptText());
-  const commands = spec.commands?.filter((command) => command.name.startsWith(query.trimEnd()));
-  const candidates = commands?.map((command) => command.name) ?? spec.candidates ?? [];
-  const [completing, setCompleting] = useState(() => /^\/\S*$/.test(controller.promptText()));
   useEffect(() => {
     if (!host.current) return;
     const spec = initial.current;
     const text = controller.promptText();
-    let cycling = false;
     let changingCompletion = false;
-    let index = -1;
     let submitting = false;
     let externalChange = false;
     let destroyed = false;
-    let completionCandidates: string[] = [];
+    let ready = false;
+    const sources = spec.completion?.sources ?? [];
+    let shown: { word: CompletionWord; answer: CompletionAnswer; selected: number } | null = null;
+    let closedFrom: number | null = null;
+    let windowElement: HTMLDivElement | null = null;
+    let placement: { anchor: number; frameLeft: number; frameWidth: number } | null = null;
+    const place = () => {
+      if (!windowElement || !placement) return;
+      const width = Math.min(640, placement.frameWidth);
+      const left = Math.max(
+        0,
+        Math.min(placement.anchor - placement.frameLeft, placement.frameWidth - width),
+      );
+      windowElement.style.width = `${width}px`;
+      windowElement.style.left = `${left}px`;
+    };
+    placer.current = (element) => {
+      windowElement = element;
+      place();
+    };
+    const measure = (from: number) =>
+      view.requestMeasure({
+        key: placer,
+        read: () => {
+          const box = frame.current?.getBoundingClientRect();
+          const coords = view.coordsAtPos(from);
+          return box && coords
+            ? { anchor: coords.left, frameLeft: box.left, frameWidth: box.width }
+            : null;
+        },
+        write: (measured) => {
+          placement = measured;
+          place();
+        },
+      });
+    const showCompletion = (next: typeof shown) => {
+      const previous = shown;
+      shown = next;
+      if (destroyed || (!previous && !next)) return;
+      setCompletion(next && { answer: next.answer, selected: next.selected });
+    };
+    const keptSelection = (word: CompletionWord, answer: CompletionAnswer): number => {
+      if (
+        shown?.answer.kind !== "items" ||
+        answer.kind !== "items" ||
+        shown.word.from !== word.from ||
+        shown.word.query !== word.query
+      )
+        return 0;
+      const chosen = shownCompletionItems(shown.answer.items).items[shown.selected];
+      const kept = shownCompletionItems(answer.items).items.findIndex(
+        (item) => item.insert === chosen?.insert,
+      );
+      return Math.max(kept, 0);
+    };
+    const refreshCompletion = () => {
+      if (!ready || destroyed || !sources.length) return;
+      const { main } = view.state.selection;
+      const word =
+        cm.state.vim?.insertMode && view.hasFocus && !view.composing && main.empty
+          ? findCompletionWord(view.state.doc.toString(), main.head, sources)
+          : null;
+      if (word?.from !== closedFrom) closedFrom = null;
+      const answer = word && closedFrom === null ? sources[word.index].query(word.query) : null;
+      showCompletion(
+        word && answer && completionShown(answer)
+          ? { word, answer, selected: keptSelection(word, answer) }
+          : null,
+      );
+      if (word && shown) measure(word.from);
+    };
+    const acceptItem = (index: number) => {
+      if (shown?.answer.kind !== "items") return;
+      const item = shownCompletionItems(shown.answer.items).items[index];
+      if (!item) return;
+      const { word } = shown;
+      const doc = view.state.doc.toString();
+      const next = acceptCompletion(doc, word, item.insert);
+      view.dispatch({
+        changes: {
+          from: word.from,
+          to: word.to,
+          insert: next.text.slice(word.from, next.text.length - (doc.length - word.to)),
+        },
+        selection: { anchor: next.cursor },
+        scrollIntoView: true,
+      });
+    };
+    picker.current = acceptItem;
+    const completionKey = (token: string): boolean => {
+      if (!shown || !cm.state.vim?.insertMode) return false;
+      const action = controller.completionAction(token);
+      if (action === "prompt.completion.close") {
+        closedFrom = shown.word.from;
+        showCompletion(null);
+        return true;
+      }
+      const count =
+        shown.answer.kind === "items" ? shownCompletionItems(shown.answer.items).items.length : 0;
+      if (!count) return false;
+      if (action === "prompt.completion.next" || action === "prompt.completion.prev") {
+        const step = action === "prompt.completion.next" ? 1 : -1;
+        showCompletion({ ...shown, selected: stepSelection(shown.selected, count, step) });
+        return true;
+      }
+      if (action === "prompt.completion.accept") {
+        acceptItem(shown.selected);
+        return true;
+      }
+      return false;
+    };
     const gate = createCompletionGate();
     const replaceText = (text: string) => {
       changingCompletion = true;
@@ -157,17 +297,14 @@ export function PromptEditor({
             if (update.docChanged) {
               const text = update.state.doc.toString();
               controller.setPromptDraft(text);
-              setQuery(text);
               if (!externalChange) spec.change?.(text, update.changes);
-              setCompleting(changingCompletion || /^\/\S*$/.test(text));
               if (!changingCompletion) {
-                cycling = false;
-                index = -1;
-                setCandidate(null);
                 gate.cancel();
                 setPanel(null);
               }
             }
+            if (update.docChanged || update.selectionSet || update.focusChanged)
+              refreshCompletion();
           }),
         ],
       }),
@@ -190,6 +327,7 @@ export function PromptEditor({
       const next = vimMode(view);
       setMode(next);
       controller.update({ mode: next });
+      refreshCompletion();
     };
     cm.on("vim-mode-change", syncMode);
     const receive = (event: KeyboardEvent) => {
@@ -197,7 +335,9 @@ export function PromptEditor({
       const token = eventKey(event);
       const state = cm.state.vim;
       let consumed = false;
-      if (token === "<Esc>") {
+      if (token && completionKey(token)) {
+        consumed = true;
+      } else if (token === "<Esc>") {
         consumed = true;
         if (state?.insertMode || state?.visualMode) Vim.handleKey(cm, "<Esc>", "user");
         else {
@@ -235,26 +375,6 @@ export function PromptEditor({
         }
       } else if (token === "<Tab>") {
         consumed = true;
-        const text = view.state.doc.toString();
-        if (!cycling)
-          completionCandidates =
-            spec.commands
-              ?.filter((command) => command.name.startsWith(text))
-              .map((command) => command.name) ??
-            spec.candidates ??
-            [];
-        if ((cycling || /^\/\S*$/.test(text)) && completionCandidates.length) {
-          index = (index + 1) % completionCandidates.length;
-          const candidate = `${completionCandidates[index]} `;
-          changingCompletion = true;
-          view.dispatch({
-            changes: { from: 0, to: text.length, insert: candidate },
-            selection: { anchor: candidate.length },
-          });
-          changingCompletion = false;
-          cycling = true;
-          setCandidate(completionCandidates[index]);
-        }
       } else if (token === "<C-v>" && state?.insertMode && controller.options.clipboard?.mac) {
         consumed = true;
         void pasteClipboard(controller.options.clipboard, {
@@ -290,6 +410,9 @@ export function PromptEditor({
     };
     view.dom.addEventListener("keydown", receive, true);
     view.dom.addEventListener("paste", paste, true);
+    view.contentDOM.addEventListener("compositionstart", refreshCompletion);
+    view.contentDOM.addEventListener("compositionend", refreshCompletion);
+    const unsubscribeCompletion = spec.completion?.subscribe(refreshCompletion);
     const removeKeys = applyVim(view, controller, "prompt", "prompt", true);
     const focus = () => controller.focus("prompt");
     view.dom.addEventListener("focusin", focus);
@@ -299,12 +422,16 @@ export function PromptEditor({
       syncMode();
     });
     const removeImagesFocus = controller.registerPromptImagesFocus(() => imageRow.current?.focus());
+    ready = true;
     Vim.handleKey(cm, "a", "user");
     view.dispatch({ selection: { anchor: view.state.doc.length } });
     controller.focus("prompt");
     return () => {
       destroyed = true;
       gate.cancel();
+      unsubscribeCompletion?.();
+      view.contentDOM.removeEventListener("compositionstart", refreshCompletion);
+      view.contentDOM.removeEventListener("compositionend", refreshCompletion);
       removeLabel();
       removeUpdate();
       removeFocus();
@@ -319,9 +446,19 @@ export function PromptEditor({
   }, [controller]);
   return (
     <div
-      className={`mx-2 mb-2 shrink-0 rounded-lg border ${active ? "border-accent" : "border-line"} bg-raised shadow-lg`}
+      ref={frame}
+      className={`relative mx-2 mb-2 shrink-0 rounded-lg border ${active ? "border-accent" : "border-line"} bg-raised shadow-lg`}
       aria-label={spec.label}
     >
+      {completion ? (
+        <CompletionWindow
+          answer={completion.answer}
+          selected={completion.selected}
+          keys={completionKeyHints(controller.entries())}
+          place={(element) => placer.current(element)}
+          pick={(index) => picker.current(index)}
+        />
+      ) : null}
       <div className="flex items-center gap-3 px-3 pt-2 text-xs">
         <span className="font-bold">{spec.label}</span>
         <span className="text-muted">{spec.target}</span>
@@ -336,26 +473,6 @@ export function PromptEditor({
           ))}
           {spec.quote.length > 5 ? <div>…ほか {spec.quote.length - 5} 行</div> : null}
         </div>
-      ) : null}
-      {completing && candidates.length ? (
-        <div
-          aria-label="スキルの候補"
-          className="flex gap-3 overflow-hidden px-3 pt-2 font-mono text-[13px]"
-        >
-          {candidates.map((text, index) => (
-            <span
-              key={text}
-              className={text === (candidate ?? candidates[0]) ? "text-accent" : "text-muted"}
-            >
-              {text}
-              {commands ? ` ${commands[index].description.split("\n")[0]}` : ""}
-            </span>
-          ))}
-          <span className="text-muted">Tab で選ぶ</span>
-        </div>
-      ) : null}
-      {completing && spec.commands?.length === 0 ? (
-        <div className="px-3 pt-2 text-[13px] text-muted">最初の指示を送ると候補が出ます</div>
       ) : null}
       {panel?.kind === "note" ? (
         <div aria-label="候補" className="px-3 pt-2 text-[13px] text-muted">
@@ -402,6 +519,9 @@ export function PromptEditor({
             ? `Esc Normal へ　Ctrl+Enter ${spec.interruptVerb ?? spec.verb}`
             : `Enter ${spec.verb}　${spec.interrupt ? `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}　` : ""}Esc ${promptCloseHint(spec)}`}
         {spec.complete && selectedImage === null ? `　Tab ${spec.complete.verb}` : null}
+        {spec.completion && selectedImage === null && (mode === "INSERT" || mode === "REPLACE")
+          ? spec.completion.sources.map(({ char, name }) => `　${char} ${name}`).join("")
+          : null}
         {spec.paste && (mode === "INSERT" || mode === "REPLACE")
           ? `　${controller.options.clipboard?.mac && !controller.options.clipboard.secure ? "Cmd+V" : "Ctrl+v"} 貼り付け`
           : null}

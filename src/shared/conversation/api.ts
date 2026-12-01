@@ -142,8 +142,12 @@ export type ConversationSnapshot = {
   queue: ConversationQueueItem[];
   pendingAnswers: PendingAnswers | null;
   pendingPermission: { requestId: string; seq: number; toolName: string; summary: string } | null;
-  commands: { name: string; description: string }[];
 };
+export const conversationCommandsSchema = z.object({
+  commands: z.array(z.object({ name: z.string(), description: z.string() })),
+  loading: z.boolean(),
+});
+export type ConversationCommands = z.infer<typeof conversationCommandsSchema>;
 export type ConversationEventsPage = {
   events: (import("../events").ConversationEvent & {
     seq: number;

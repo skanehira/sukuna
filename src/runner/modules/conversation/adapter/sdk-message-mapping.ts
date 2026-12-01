@@ -74,8 +74,6 @@ const messageSchema = z.looseObject({
   parent_tool_use_id: z.string().nullable().optional(),
   error: z.string().optional(),
   message: z.object({ content: z.array(blockSchema) }).optional(),
-  slash_commands: z.array(z.string()).optional(),
-  skills: z.array(z.string()).optional(),
   event: z
     .looseObject({
       type: z.string(),
@@ -146,16 +144,7 @@ export function mapSdkMessage(
   const m = parsed.data;
   const parentToolUseId = m.parent_tool_use_id ?? null;
   if (m.type === "system" && m.subtype === "init")
-    return [
-      {
-        kind: "init",
-        sessionId: m.session_id ?? "",
-        commands: [...new Set([...(m.slash_commands ?? []), ...(m.skills ?? [])])].map((name) => ({
-          name,
-          description: "",
-        })),
-      },
-    ];
+    return [{ kind: "init", sessionId: m.session_id ?? "" }];
   if (m.type === "stream_event") return streamOutputs(m.event, parentToolUseId);
   if (m.type === "assistant") {
     const outputs: AgentOutput[] = m.error ? [{ kind: "assistant_error", error: m.error }] : [];

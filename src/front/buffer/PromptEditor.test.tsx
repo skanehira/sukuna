@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
@@ -10,6 +10,7 @@ import { BufferController, type PromptSpec } from "./controller";
 import type { ClipboardPort } from "./clipboard";
 import { createBrowserController } from "../lib/browser";
 import type { CompletionResult } from "./completion";
+import type { CompletionAnswer, CompletionItem } from "./completion-window";
 function mount(text: string, extra: Partial<PromptSpec> = {}) {
   const controller = new BufferController();
   const submit = vi.fn();
@@ -31,6 +32,25 @@ function mount(text: string, extra: Partial<PromptSpec> = {}) {
   const editor = result.container.querySelector<HTMLElement>(".cm-editor")!;
   const view = EditorView.findFromDOM(editor)!;
   return { controller, submit, close, view };
+}
+function type(view: EditorView, text: string) {
+  act(() => {
+    const at = view.state.selection.main.head;
+    view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+  });
+}
+function commandCompletion(label: string): NonNullable<PromptSpec["completion"]> {
+  return {
+    sources: [
+      {
+        char: "/",
+        anywhere: false,
+        name: "スキル",
+        query: () => ({ kind: "items", items: [{ insert: label, label, description: "" }] }),
+      },
+    ],
+    subscribe: () => () => {},
+  };
 }
 function key(view: EditorView, key: string, ctrlKey = false, extra = {}) {
   act(() => {
@@ -86,20 +106,6 @@ describe("入力欄", () => {
     expect(controller.snapshot().prompt?.label).toBe("指示");
     expect(screen.getByRole("alert").textContent).toBe("送信できません");
   });
-  it("/ で始まる一語は Tab で候補を順に入れ、ほかの本文では補完しない", () => {
-    const { view } = mount("/de", { candidates: ["/dev-impl", "/dev-spec"] });
-    key(view, "Tab");
-    expect(view.state.doc.toString()).toBe("/dev-impl ");
-    key(view, "Tab");
-    expect(view.state.doc.toString()).toBe("/dev-spec ");
-    key(view, "Tab");
-    expect(view.state.doc.toString()).toBe("/dev-impl ");
-    act(() =>
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "本文 /de" } }),
-    );
-    key(view, "Tab");
-    expect(view.state.doc.toString()).toBe("本文 /de");
-  });
 });
 
 describe("すぐ送るキー", () => {
@@ -129,7 +135,7 @@ describe("すぐ送るキー", () => {
 });
 
 describe("前と次の項目", () => {
-  // cross-product: src/front/buffer/PromptEditor.tsx:232 が矢印と行の位置を同じ条件で読む
+  // cross-product: src/front/buffer/PromptEditor.tsx:372 が矢印と行の位置を同じ条件で読む
   it.each([
     { name: "先頭の行の ↑", text: "一行目\n二行目", line: 1, arrow: "ArrowUp", called: "prev" },
     { name: "末尾の行の ↓", text: "一行目\n二行目", line: 2, arrow: "ArrowDown", called: "next" },
@@ -235,6 +241,30 @@ describe("入力欄のヒント", () => {
       extra: { prevHint: "届く前の指示を直す" },
       text: "Esc Normal へ　Ctrl+Enter 送る　↑ 届く前の指示を直す",
     },
+    {
+      name: "補完のウィンドウを渡した Insert",
+      normal: false,
+      extra: {
+        completion: {
+          sources: [
+            {
+              char: "/",
+              anywhere: false,
+              name: "スキル",
+              query: () => ({ kind: "items", items: [] }),
+            },
+            {
+              char: "@",
+              anywhere: true,
+              name: "ファイル",
+              query: () => ({ kind: "items", items: [] }),
+            },
+          ],
+          subscribe: () => () => {},
+        } satisfies PromptSpec["completion"],
+      },
+      text: "Esc Normal へ　Ctrl+Enter 送る　/ スキル　@ ファイル",
+    },
   ])("$name の下の段に、渡した動詞と説明を出す", ({ normal, extra, text }) => {
     const { view } = mount("本文", extra);
     if (normal) key(view, "Escape");
@@ -262,41 +292,248 @@ describe("入力欄のヒント", () => {
   );
 });
 
-describe("スキルの候補の表示", () => {
-  it("Tabの循環と手入力の絞り込みで、本文と強調する候補が一致する", () => {
-    const { view } = mount("/dev-", {
-      commands: [
-        { name: "/dev-a", description: "A" },
-        { name: "/dev-b", description: "B" },
-        { name: "/dev-c", description: "C" },
-      ],
-    });
-    const highlighted = () =>
-      [...screen.getByLabelText("スキルの候補").querySelectorAll(".text-accent")].map(
-        (node) => node.textContent,
-      );
-    expect(highlighted()).toEqual(["/dev-a A"]);
-    for (const name of ["a", "b", "c", "a"]) {
-      key(view, "Tab");
-      expect({ text: view.state.doc.toString(), selected: highlighted() }).toEqual({
-        text: `/dev-${name} `,
-        selected: [`/dev-${name} ${name.toUpperCase()}`],
-      });
-    }
-    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "/dev-b" } }));
-    expect(highlighted()).toEqual(["/dev-b B"]);
-    key(view, "Tab");
-    expect({ text: view.state.doc.toString(), selected: highlighted() }).toEqual({
-      text: "/dev-b ",
-      selected: ["/dev-b B"],
-    });
-    expect(EditorView.findFromDOM(view.dom)).toBe(view);
+describe("補完のウィンドウ", () => {
+  const items = (...labels: string[]): CompletionItem[] =>
+    labels.map((label) => ({ insert: label, label, description: `${label} の説明\n2 行目` }));
+  const skills = (
+    answer: (term: string) => CompletionAnswer,
+  ): NonNullable<PromptSpec["completion"]> => ({
+    sources: [
+      { char: "/", anywhere: false, name: "スキル", query: answer },
+      { char: "@", anywhere: true, name: "ファイル", query: () => ({ kind: "items", items: [] }) },
+    ],
+    subscribe: () => () => {},
   });
-  it("普通の本文には候補を出さず、/ で始まる一語のときだけ出す", () => {
-    const { view } = mount("普通の本文", { candidates: ["/dev-impl", "/dev-spec"] });
-    expect(screen.queryByLabelText("スキルの候補")).toBeNull();
-    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "/de" } }));
-    expect(screen.getByLabelText("スキルの候補").textContent).toBe("/dev-impl/dev-specTab で選ぶ");
+  const shown = () => {
+    const window = screen.queryByLabelText("補完の候補");
+    if (!window) return null;
+    const list = within(window).queryByRole("listbox");
+    if (!list) return window.textContent;
+    return within(list)
+      .getAllByRole("option")
+      .map(
+        (option) =>
+          `${option.getAttribute("aria-selected") === "true" ? ">" : " "}${option.firstElementChild?.textContent}`,
+      );
+  };
+  it.each(["Enter", "Tab"])(
+    "書き出しの語を打つと先頭の行が選ばれ、Ctrl+n と ↓ で次、Ctrl+p と ↑ で前へ端を回って移り、%s で語を候補と空白 1 つに置き換える",
+    (accept) => {
+      const prev = vi.fn();
+      const { view } = mount("", {
+        prev,
+        completion: skills((term) => ({
+          kind: "items",
+          items: items("/dev-a", "/dev-b", "/dev-c").filter(({ label }) =>
+            label.startsWith(`/${term}`),
+          ),
+        })),
+      });
+      type(view, "/de");
+      const steps = [shown()];
+      for (const [name, ctrl] of [
+        ["n", true],
+        ["ArrowDown", false],
+        ["n", true],
+        ["p", true],
+        ["ArrowUp", false],
+      ] as const) {
+        key(view, name, ctrl);
+        steps.push(shown());
+      }
+      key(view, accept);
+      expect({
+        steps: steps.map((rows) =>
+          Array.isArray(rows) ? rows.find((row) => row[0] === ">") : rows,
+        ),
+        text: view.state.doc.toString(),
+        cursor: view.state.selection.main.head,
+        insert: getCM(view)?.state.vim?.insertMode,
+        prev: prev.mock.calls,
+        after: shown(),
+      }).toEqual({
+        steps: [">/dev-a", ">/dev-b", ">/dev-c", ">/dev-a", ">/dev-c", ">/dev-b"],
+        text: "/dev-b ",
+        cursor: 7,
+        insert: true,
+        prev: [],
+        after: null,
+      });
+    },
+  );
+  it("Ctrl+n で選んだ後に語を打ち足すと、並べ直した候補の先頭の行を選ぶ", () => {
+    const { view } = mount("", {
+      completion: skills((term) => ({
+        kind: "items",
+        items: items("/dev-a", "/dev-b").filter(({ label }) => label.startsWith(`/${term}`)),
+      })),
+    });
+    type(view, "/d");
+    key(view, "n", true);
+    const moved = shown();
+    type(view, "e");
+    expect({ moved, typed: shown() }).toEqual({
+      moved: [" /dev-a", ">/dev-b"],
+      typed: [">/dev-a", " /dev-b"],
+    });
+  });
+  it("Ctrl+n で選んだ後に、同じ絞る語の別の @ の語へカーソルを移すと、先頭の行を選ぶ", () => {
+    const { view } = mount("", {
+      completion: {
+        sources: [
+          {
+            char: "@",
+            anywhere: true,
+            name: "ファイル",
+            query: () => ({ kind: "items", items: items("@a.ts", "@b.ts") }),
+          },
+        ],
+        subscribe: () => () => {},
+      },
+    });
+    type(view, "@ @");
+    key(view, "n", true);
+    const moved = shown();
+    act(() => view.dispatch({ selection: { anchor: 1 } }));
+    expect({ moved, jumped: shown() }).toEqual({
+      moved: [" @a.ts", ">@b.ts"],
+      jumped: [">@a.ts", " @b.ts"],
+    });
+  });
+  it.each([
+    {
+      name: "選んでいた候補が別の位置に移ると、その候補を選んだままにする",
+      listed: ["/dev-a", "/dev-new", "/dev-b"],
+      rows: [" /dev-a", " /dev-new", ">/dev-b"],
+    },
+    {
+      name: "選んでいた候補が並びから消えると、先頭の行を選ぶ",
+      listed: ["/dev-a"],
+      rows: [">/dev-a"],
+    },
+  ])("Ctrl+n で選んだ後に候補の元が変わった知らせで並べ直すと、$name", ({ listed, rows }) => {
+    let labels = ["/dev-a", "/dev-b"];
+    let changed = () => {};
+    const { view } = mount("", {
+      completion: {
+        sources: [
+          {
+            char: "/",
+            anywhere: false,
+            name: "スキル",
+            query: () => ({ kind: "items", items: items(...labels) }),
+          },
+        ],
+        subscribe: (listener) => {
+          changed = listener;
+          return () => {};
+        },
+      },
+    });
+    type(view, "/");
+    key(view, "n", true);
+    labels = listed;
+    act(() => changed());
+    expect(shown()).toEqual(rows);
+  });
+  it.each([
+    {
+      name: "Ctrl+e で閉じた後 (同じ語に打ち足しても出し直さない)",
+      answer: { kind: "items", items: items("/dev-a") } as CompletionAnswer,
+      close: true,
+      before: [">/dev-a"],
+      text: "/dev",
+    },
+    {
+      name: "候補が 0 件のとき",
+      answer: { kind: "items", items: [] } as CompletionAnswer,
+      close: false,
+      before: null,
+      text: "/de",
+    },
+    {
+      name: "読み込み中の案内だけのとき",
+      answer: { kind: "message", text: "スキルを読み込んでいます…" } as CompletionAnswer,
+      close: false,
+      before: "スキルを読み込んでいます…",
+      text: "/de",
+    },
+  ])(
+    "$name は、↑ で開いた機能の前の項目を出し、Enter で改行する",
+    ({ answer, close, before, text }) => {
+      const prev = vi.fn();
+      const { view } = mount("", { prev, completion: skills(() => answer) });
+      type(view, "/de");
+      const opened = shown();
+      if (close) {
+        key(view, "e", true);
+        type(view, "v");
+      }
+      const closed = shown();
+      key(view, "ArrowUp");
+      key(view, "Enter");
+      expect({
+        opened,
+        closed,
+        prev: prev.mock.calls,
+        text: view.state.doc.toString(),
+      }).toEqual({
+        opened: before,
+        closed: close ? null : before,
+        prev: [[text]],
+        text: `${text}\n`,
+      });
+    },
+  );
+  it("Ctrl+e で閉じた後も、語を消して打ち直すとウィンドウを出し直す", () => {
+    const { view } = mount("", {
+      completion: skills(() => ({ kind: "items", items: items("/dev-a") })),
+    });
+    type(view, "/de");
+    key(view, "e", true);
+    const closed = shown();
+    act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length } }));
+    type(view, "/d");
+    expect({ closed, reopened: shown() }).toEqual({ closed: null, reopened: [">/dev-a"] });
+  });
+  it.each([
+    { count: 100, note: undefined, rows: 100, left: "100 件" },
+    {
+      count: 101,
+      note: "ファイルが多いため、先頭の 20,000 件から探しています",
+      rows: 100,
+      left: "先頭 100 件 (全 101 件)　ファイルが多いため、先頭の 20,000 件から探しています",
+    },
+  ])(
+    "$count 件の候補では $rows 行を並べ、下の段に件数と今の割り当てのキーの案内を出す",
+    ({ count, note, rows, left }) => {
+      const labels = Array.from({ length: count }, (_, index) => `/s${index}`);
+      const { view } = mount("", {
+        completion: skills(() => ({ kind: "items", items: items(...labels), note })),
+      });
+      type(view, "/");
+      const footer = screen.getByLabelText("補完の候補").lastElementChild!;
+      expect({
+        rows: (shown() as string[]).length,
+        footer: [...footer.children].map((child) => child.textContent),
+      }).toEqual({
+        rows,
+        footer: [left, "Ctrl+n Ctrl+p 選ぶ　Enter 入れる　Ctrl+e 閉じる"],
+      });
+    },
+  );
+  it("候補の行をクリックすると、その候補を入れる", () => {
+    const { view } = mount("", {
+      completion: skills(() => ({ kind: "items", items: items("/dev-a", "/dev-b") })),
+    });
+    type(view, "/");
+    act(() => {
+      fireEvent.mouseDown(within(screen.getByLabelText("補完の候補")).getAllByRole("option")[1]);
+    });
+    expect({ text: view.state.doc.toString(), after: shown() }).toEqual({
+      text: "/dev-b ",
+      after: null,
+    });
   });
 });
 
@@ -515,7 +752,7 @@ describe("入力欄の所有と StrictMode", () => {
         target: "会話",
         verb: "送る",
         initialText: "/old",
-        candidates: ["/old-command"],
+        completion: commandCompletion("/old-command"),
         submit: vi.fn(),
         close: oldClose,
       });
@@ -535,7 +772,7 @@ describe("入力欄の所有と StrictMode", () => {
         target: "目次",
         verb: "決める",
         initialText: "/new",
-        candidates: ["/new-command"],
+        completion: commandCompletion("/new-command"),
         submit: vi.fn(),
         close: newClose,
       });
@@ -547,14 +784,16 @@ describe("入力欄の所有と StrictMode", () => {
       text: newView.state.doc.toString(),
       cursor: newView.state.selection.main.head,
       insert: getCM(newView)?.state.vim?.insertMode,
-      candidates: screen.getByLabelText("スキルの候補").textContent,
+      candidates: within(screen.getByLabelText("補完の候補"))
+        .getAllByRole("option")
+        .map((option) => option.firstElementChild?.textContent),
     }).toEqual({
       oldClosed: [["最新の旧欄"]],
       newClosed: [],
       text: "/new",
       cursor: 4,
       insert: true,
-      candidates: "/new-commandTab で選ぶ",
+      candidates: ["/new-command"],
     });
     key(newView, "Escape");
     key(newView, "Escape");

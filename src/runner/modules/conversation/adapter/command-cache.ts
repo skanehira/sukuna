@@ -1,12 +1,14 @@
-type Command = { name: string; description: string };
+import type { Command } from "../domain/agent-port";
 export class CommandCache {
-  private conversations = new Map<string, Command[]>();
+  private conversations = new Map<string, { projectId: string; commands: Command[] }>();
   private projects = new Map<string, Command[]>();
   remember(conversationId: string, projectId: string, commands: Command[]): void {
-    this.conversations.set(conversationId, commands);
+    for (const [id, remembered] of this.conversations)
+      if (remembered.projectId === projectId) this.conversations.delete(id);
+    this.conversations.set(conversationId, { projectId, commands });
     this.projects.set(projectId, commands);
   }
-  read(conversationId: string, projectId: string): Command[] {
-    return this.conversations.get(conversationId) ?? this.projects.get(projectId) ?? [];
+  read(conversationId: string, projectId: string): Command[] | undefined {
+    return this.conversations.get(conversationId)?.commands ?? this.projects.get(projectId);
   }
 }

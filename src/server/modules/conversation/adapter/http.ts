@@ -98,10 +98,6 @@ export function createConversationRoutes(
     const id = c.req.param("id");
     const conversation = deps.repository.conversation(id);
     if (!conversation) return c.json({ error: missingConversation }, 404);
-    const commands = await deps.runner.call(
-      "GET",
-      `/conversations/${encodeURIComponent(id)}/commands`,
-    );
     const permission =
       conversation.runState === "waiting_permission"
         ? deps.repository
@@ -129,16 +125,17 @@ export function createConversationRoutes(
                   : ""),
           }
         : null,
-      commands:
-        commands.isOk() && commands.value.status < 400
-          ? z
-              .object({
-                commands: z.array(z.object({ name: z.string(), description: z.string() })),
-              })
-              .parse(commands.value.body).commands
-          : [],
     });
   });
+  app.get("/conversations/:id/commands", async (c) =>
+    wire(
+      c,
+      await deps.runner.call(
+        "GET",
+        `/conversations/${encodeURIComponent(c.req.param("id"))}/commands`,
+      ),
+    ),
+  );
   app.get("/conversations/:id/events", (c) => {
     const parsed = eventPageSchema.safeParse(c.req.query());
     if (!parsed.success) return c.json({ error: invalid }, 400);

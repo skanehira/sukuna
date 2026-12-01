@@ -266,6 +266,11 @@
       "steps": [{ "text": "預けた指示を 2 件受け取りました。" }, { "end": "success" }]
     }
   ],
+  "commands": [
+    { "name": "dev-spec", "description": "設計ループ。要件から設計書を作る" },
+    { "name": "dev-impl", "description": "実装ループ。issue を実装する" },
+    { "name": "code-review", "description": "差分をレビューする" }
+  ],
   "completions": [
     {
       "purpose": "recap",

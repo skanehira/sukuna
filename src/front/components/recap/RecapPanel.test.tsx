@@ -72,7 +72,6 @@ const snapshot: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
-  commands: [],
 };
 const recent: RecapResponse = {
   questions: [{ id: "q", seq: 4, kind: "text", text: "どうしますか?" }],

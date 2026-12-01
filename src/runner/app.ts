@@ -81,7 +81,7 @@ export async function startRunnerApp(options: {
         ? new ScriptedAgent(
             agentScriptSchema.parse(JSON.parse(readFileSync(env.agentScript ?? "", "utf8"))),
           )
-        : new ClaudeAgentSdk(undefined, children.spawn));
+        : new ClaudeAgentSdk(undefined, children.spawn, clock));
     const flowRepo = createStageRepository(database, () => clock.now());
     const allows = createFlowGate({
       globallyPaused: () => flowRepo.globallyPaused(),

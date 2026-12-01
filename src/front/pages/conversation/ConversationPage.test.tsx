@@ -45,11 +45,11 @@ const snapshot: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
-  commands: [
-    { name: "/dev-spec", description: "設計を進める\n詳細" },
-    { name: "/review", description: "レビューする" },
-  ],
 };
+const skillList = [
+  { name: "dev-spec", description: "設計を進める\n詳細" },
+  { name: "review", description: "レビューする" },
+];
 const question: Event = {
   seq: 1,
   createdAt: 0,
@@ -102,6 +102,8 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     deleteQueue: vi.fn(async () => {}),
     sendStock: vi.fn(async () => ({})),
     upload: async () => ({ image: { id: "image-1" } }),
+    commands: async () => ({ commands: skillList, loading: false }),
+    files: async () => ({ files: [], truncated: false }),
     ...overrides,
   };
 }
@@ -150,12 +152,13 @@ async function mount(
     const timer = setTimeout(fn, ms);
     return () => clearTimeout(timer);
   },
+  now: () => number = () => 1000,
 ) {
   const controller = new BufferController({ url: "/conversations/c1" });
   const session = new ConversationSession("c1", api, controller, {
     clientId: "tab",
     id: () => "message-id",
-    now: () => 1000,
+    now,
     schedule,
   });
   await session.load();
@@ -704,6 +707,51 @@ function key(view: EditorView, key: string, extra = {}) {
     fireEvent.keyDown(view.contentDOM, { key, ...extra });
   });
 }
+function type(view: EditorView, text: string) {
+  act(() => {
+    const at = view.state.selection.main.head;
+    view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+  });
+}
+function completionRows(): string[] | string | null {
+  const window = screen.queryByLabelText("補完の候補");
+  const list = window && within(window).queryByRole("listbox");
+  if (!list) return window?.textContent ?? null;
+  return within(list)
+    .getAllByRole("option")
+    .map(
+      (option) =>
+        `${option.getAttribute("aria-selected") === "true" ? ">" : " "}${option.textContent ? [...option.children].map((child) => child.textContent).join(" ") : ""}`,
+    );
+}
+function fakeClock() {
+  const clock = {
+    time: 1000,
+    timers: new Set<{ at: number; fn: () => void }>(),
+    schedule: (fn: () => void, ms: number) => {
+      const timer = { at: clock.time + ms, fn };
+      clock.timers.add(timer);
+      return () => {
+        clock.timers.delete(timer);
+      };
+    },
+    async advance(ms: number) {
+      const until = clock.time + ms;
+      for (;;) {
+        const next = [...clock.timers].sort((a, b) => a.at - b.at)[0];
+        if (!next || next.at > until) break;
+        clock.timers.delete(next);
+        clock.time = next.at;
+        await act(async () => {
+          next.fn();
+        });
+        await act(async () => {});
+      }
+      clock.time = until;
+    },
+  };
+  return clock;
+}
 async function flush() {
   await act(async () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -1244,13 +1292,11 @@ describe("会話の画面", () => {
     });
     expect(controller.snapshot().prompt).toBeNull();
   });
-  it("（US-046）/ の候補は前方一致と説明の一行目で表示し、Tab で選んだスキルをそのまま送る", async () => {
+  it("（US-046）/ の候補は名前に絞る語を含むスキルを説明の一行目と並べ、Tab で選んだスキルを書いた文字列のまま送る", async () => {
     const { api } = await mount();
     key(main(), "i");
-    act(() => prompt().dispatch({ changes: { from: 0, insert: "/de" } }));
-    expect(screen.getByLabelText("スキルの候補").textContent).toBe(
-      "/dev-spec 設計を進めるTab で選ぶ",
-    );
+    act(() => prompt().dispatch({ changes: { from: 0, insert: "/de" }, selection: { anchor: 3 } }));
+    expect(completionRows()).toEqual([">/dev-spec 設計を進める"]);
     key(prompt(), "Tab");
     key(prompt(), "Escape");
     key(prompt(), "Enter");
@@ -1261,6 +1307,236 @@ describe("会話の画面", () => {
       mode: "send",
       clientMessageId: "message-id",
     });
+  });
+  it("入力欄を開いたときのスキルの一覧の問い合わせ直しが Ctrl+n の後に届いても、選んだ行のまま Enter でそのスキルを入れる", async () => {
+    let release = () => {};
+    let asked = 0;
+    const commands = vi.fn<ConversationApi["commands"]>(async () => {
+      asked += 1;
+      if (asked > 1)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return { commands: skillList, loading: false };
+    });
+    await mount(fakeApi({ commands }));
+    key(main(), "i");
+    type(prompt(), "/");
+    const before = completionRows();
+    key(prompt(), "n", { ctrlKey: true });
+    const moved = completionRows();
+    await act(async () => release());
+    const after = completionRows();
+    key(prompt(), "Enter");
+    expect({ before, moved, after, text: prompt().state.doc.toString() }).toEqual({
+      before: [">/dev-spec 設計を進める", " /review レビューする"],
+      moved: [" /dev-spec 設計を進める", ">/review レビューする"],
+      after: [" /dev-spec 設計を進める", ">/review レビューする"],
+      text: "/review ",
+    });
+  });
+  it("本文の途中の / の語にはスキルの候補を出さず、Enter で改行する", async () => {
+    await mount();
+    key(main(), "i");
+    type(prompt(), "直して /de");
+    await flush();
+    const rows = completionRows();
+    key(prompt(), "Enter");
+    expect({ rows, text: prompt().state.doc.toString() }).toEqual({
+      rows: null,
+      text: "直して /de\n",
+    });
+  });
+  it("（US-082）@ に続けてファイルの名前の一部を打つと、作業ディレクトリのファイルが並び、Ctrl+n / Ctrl+p で選んで Enter で @<パス> を入れ、空白を含むパスは引用符で囲む", async () => {
+    const files = vi.fn<ConversationApi["files"]>(async () => ({
+      files: ["src/order/confirm.ts", "src/old/docs/c.ts", "docs/設計 メモ.md"],
+      truncated: false,
+    }));
+    await mount(fakeApi({ files }));
+    key(main(), "i");
+    type(prompt(), "直して @odc");
+    await flush();
+    const listed = completionRows();
+    key(prompt(), "n", { ctrlKey: true });
+    const moved = completionRows();
+    key(prompt(), "p", { ctrlKey: true });
+    key(prompt(), "p", { ctrlKey: true });
+    key(prompt(), "Enter");
+    type(prompt(), "と @設計");
+    key(prompt(), "Enter");
+    expect({
+      listed,
+      moved,
+      text: prompt().state.doc.toString(),
+      loaded: files.mock.calls,
+    }).toEqual({
+      listed: [">src/old/docs/c.ts ", " src/order/confirm.ts "],
+      moved: [" src/old/docs/c.ts ", ">src/order/confirm.ts "],
+      text: '直して @src/order/confirm.ts と @"docs/設計 メモ.md" ',
+      loaded: [["c1"]],
+    });
+  });
+  it.each([
+    {
+      name: "一覧を読めないと、読み込み中の案内のあと失敗の案内を出し、次に打ったときに読み直す",
+      files: [
+        new ConversationApiError(503, "runner_unavailable", "サーバーにつながりません"),
+        { files: ["src/a.ts"], truncated: false },
+      ],
+      shown: [
+        "ファイルを読み込んでいます…",
+        "ファイルの一覧を読み込めませんでした: サーバーにつながりません",
+        ["src/a.ts"],
+      ],
+    },
+    {
+      name: "20,000 件で切れた一覧では、下の段に先頭から探していると出す",
+      files: [{ files: ["src/a.ts"], truncated: true }],
+      shown: [
+        "ファイルを読み込んでいます…",
+        "1 件　ファイルが多いため、先頭の 20,000 件から探しています",
+        ["src/a.ts"],
+      ],
+    },
+  ])("@ の語のファイルの一覧: $name", async ({ files, shown }) => {
+    const responses = [...files];
+    let release = () => {};
+    const list = vi.fn<ConversationApi["files"]>(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const next = responses.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    const { controller } = await mount(fakeApi({ files: list }));
+    key(main(), "i");
+    type(prompt(), "@");
+    const loading = completionRows();
+    await act(async () => release());
+    const settled =
+      typeof completionRows() === "string"
+        ? completionRows()
+        : screen.getByLabelText("補完の候補").lastElementChild!.firstElementChild!.textContent;
+    type(prompt(), "a");
+    await act(async () => release());
+    expect({
+      rows: [loading, settled, completionRows()],
+      notice: controller.snapshot().notice,
+    }).toEqual({
+      rows: [shown[0], shown[1], (shown[2] as string[]).map((path) => `>${path} `)],
+      notice: null,
+    });
+  });
+  it("@ の語を打ち終えたあいだにファイルの一覧の失敗が届くと、次に @ を打ったときに読み直して候補を並べる", async () => {
+    const responses: (Error | { files: string[]; truncated: boolean })[] = [
+      new ConversationApiError(503, "runner_unavailable", "サーバーにつながりません"),
+      { files: ["src/a.ts"], truncated: false },
+    ];
+    let release = () => {};
+    const list = vi.fn<ConversationApi["files"]>(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const next = responses.shift()!;
+      if (next instanceof Error) throw next;
+      return next;
+    });
+    await mount(fakeApi({ files: list }));
+    key(main(), "i");
+    type(prompt(), "@");
+    type(prompt(), " ");
+    await act(async () => release());
+    type(prompt(), "@");
+    const reloading = completionRows();
+    await act(async () => release());
+    expect({ reloading, listed: completionRows(), calls: list.mock.calls.length }).toEqual({
+      reloading: "ファイルを読み込んでいます…",
+      listed: [">src/a.ts "],
+      calls: 2,
+    });
+  });
+  it("スキルの一覧が読み込み中のあいだは案内を出し、1 秒後の問い合わせで一覧が届くと候補を並べる", async () => {
+    const clock = fakeClock();
+    const commands = vi.fn<ConversationApi["commands"]>(async () =>
+      clock.time < 3000 ? { commands: [], loading: true } : { commands: skillList, loading: false },
+    );
+    await mount(fakeApi({ commands }), [], clock.schedule, () => clock.time);
+    key(main(), "i");
+    type(prompt(), "/");
+    await flush();
+    const loading = completionRows();
+    await clock.advance(1000);
+    const before = completionRows();
+    await clock.advance(1000);
+    expect({ loading, before, after: completionRows() }).toEqual({
+      loading: "スキルを読み込んでいます…",
+      before: "スキルを読み込んでいます…",
+      after: [">/dev-spec 設計を進める", " /review レビューする"],
+    });
+  });
+  it("スキルの一覧が 30 秒たっても読み込み中なら、問い合わせをやめて失敗の案内を出す", async () => {
+    const clock = fakeClock();
+    const commands = vi.fn<ConversationApi["commands"]>(async () => ({
+      commands: [],
+      loading: true,
+    }));
+    await mount(fakeApi({ commands }), [], clock.schedule, () => clock.time);
+    key(main(), "i");
+    type(prompt(), "/");
+    await flush();
+    const asked = commands.mock.calls.length;
+    await clock.advance(29_000);
+    const before = completionRows();
+    await clock.advance(1_000);
+    const after = completionRows();
+    await clock.advance(5_000);
+    expect({ before, after, asked: commands.mock.calls.length - asked }).toEqual({
+      before: "スキルを読み込んでいます…",
+      after: "スキルの一覧を読み込めませんでした: 30 秒たっても届きませんでした",
+      asked: 30,
+    });
+  });
+  it("スキルの一覧の問い合わせが失敗したら、/ の語のウィンドウに message を出し、お知らせは出さない", async () => {
+    const { controller } = await mount(
+      fakeApi({
+        commands: async () => {
+          throw new ConversationApiError(
+            500,
+            "commands_failed",
+            "スキルの一覧を読み込めませんでした: ログインが切れています",
+          );
+        },
+      }),
+    );
+    key(main(), "i");
+    type(prompt(), "/");
+    await flush();
+    expect({ rows: completionRows(), notice: controller.snapshot().notice }).toEqual({
+      rows: "スキルの一覧を読み込めませんでした: ログインが切れています",
+      notice: null,
+    });
+  });
+  it("会話を開いたときのスキルの一覧の問い合わせが失敗しても、入力欄を開くと問い合わせ直して候補を並べる", async () => {
+    let failing = true;
+    await mount(
+      fakeApi({
+        commands: async () => {
+          if (failing)
+            throw new ConversationApiError(
+              500,
+              "commands_failed",
+              "スキルの一覧を読み込めませんでした: ログインが切れています",
+            );
+          return { commands: skillList, loading: false };
+        },
+      }),
+    );
+    failing = false;
+    key(main(), "i");
+    type(prompt(), "/");
+    await flush();
+    expect(completionRows()).toEqual([">/dev-spec 設計を進める", " /review レビューする"]);
   });
   it("（US-015）503 の送信失敗で本文と未送信の理由が入力欄に残る", async () => {
     const api = fakeApi({

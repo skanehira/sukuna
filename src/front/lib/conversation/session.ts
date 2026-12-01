@@ -61,7 +61,10 @@ import {
   type ResultSource,
   type ToolResultEvent,
 } from "./lines";
+import { fileItem, matchFiles, matchSkills, skillItem } from "./completion-sources";
+import type { CompletionSource, CompletionSpec } from "../../buffer/completion-window";
 import type {
+  Commands,
   ConversationApi,
   DraftContent,
   DraftRequest,
@@ -77,6 +80,9 @@ export type ConversationEnvironment = {
   schedule(callback: () => void, ms: number): () => void;
 };
 type QuestionEvent = Extract<Event, { type: "question" }>;
+type SkillList = { commands: Commands["commands"] | null; failure: string | null };
+const skillsTimeoutMs = 30_000;
+const skillsRetryMs = 1_000;
 type WorkingSignals = { online: boolean; outputTokens: number | null };
 type QuestionDisplay = "pending" | "answered" | "retired";
 type Block = {
@@ -228,6 +234,10 @@ export class ConversationSession {
   private readonly questionRemovers: (() => void)[] = [];
   private dismissAnswerConfirmation: (() => void) | undefined;
   private readonly view: "conversation" | "stock-thread";
+  private skills: SkillList = { commands: null, failure: null };
+  private skillsRequest = 0;
+  private cancelSkillsRetry: (() => void) | null = null;
+  private readonly completionListeners = new Set<() => void>();
   constructor(
     id: string,
     api: ConversationApi,
@@ -398,7 +408,9 @@ export class ConversationSession {
     }
     this.installQuestionActions();
     const disconnectRecap = this.recap?.connect();
+    this.loadSkills();
     return () => {
+      this.stopSkills();
       connecting = false;
       this.viewConnection = null;
       this.dismissAnswerConfirmation?.();
@@ -1080,7 +1092,7 @@ export class ConversationSession {
       initialText: content.text,
       removeImage: (id) => this.removeImage(id),
       clearImages: () => this.clearImages(),
-      commands: this.state.data!.commands,
+      completion: this.completion(),
       allowEmpty: true,
       allowChange: (text, edits) =>
         this.queueEditing !== null || this.allowUndoEdit({ ...this.draft.content(), text }, edits),
@@ -1097,6 +1109,120 @@ export class ConversationSession {
         void this.paste(files).catch((error: unknown) =>
           this.controller.notify(this.reason(error), "error"),
         );
+      },
+    };
+  }
+  private completionChanged(): void {
+    this.completionListeners.forEach((listener) => listener());
+  }
+  private stopSkills(): void {
+    this.skillsRequest += 1;
+    this.cancelSkillsRetry?.();
+    this.cancelSkillsRetry = null;
+  }
+  private loadSkills(): void {
+    this.stopSkills();
+    const request = this.skillsRequest;
+    const started = this.env.now();
+    this.skills = { ...this.skills, failure: null };
+    const settle = (skills: SkillList) => {
+      this.skills = skills;
+      this.completionChanged();
+    };
+    const ask = () => {
+      this.api.commands(this.id).then(
+        (response) => {
+          if (request !== this.skillsRequest) return;
+          if (!response.loading) settle({ commands: response.commands, failure: null });
+          else if (this.env.now() - started >= skillsTimeoutMs)
+            settle({
+              ...this.skills,
+              failure: "スキルの一覧を読み込めませんでした: 30 秒たっても届きませんでした",
+            });
+          else this.cancelSkillsRetry = this.env.schedule(ask, skillsRetryMs);
+        },
+        (error: unknown) => {
+          if (request !== this.skillsRequest) return;
+          settle({
+            ...this.skills,
+            failure:
+              error instanceof ConversationApiError
+                ? error.message
+                : `スキルの一覧を読み込めませんでした: ${this.reason(error)}`,
+          });
+        },
+      );
+    };
+    ask();
+  }
+  private skillSource(): CompletionSource {
+    return {
+      char: "/",
+      anywhere: false,
+      name: "スキル",
+      query: (term) => {
+        const { commands, failure } = this.skills;
+        if (failure !== null) return { kind: "message", text: failure };
+        if (commands === null) return { kind: "message", text: "スキルを読み込んでいます…" };
+        return { kind: "items", items: matchSkills(commands, term).map(skillItem) };
+      },
+    };
+  }
+  private fileSource(): CompletionSource {
+    type Files =
+      | { kind: "idle" }
+      | { kind: "loading" }
+      | { kind: "ready"; files: string[]; truncated: boolean }
+      | { kind: "failed"; message: string };
+    let files: Files = { kind: "idle" };
+    const load = () => {
+      const loading: Files = { kind: "loading" };
+      files = loading;
+      this.api.files(this.id).then(
+        (list) => {
+          if (files !== loading) return;
+          files = { kind: "ready", ...list };
+          this.completionChanged();
+        },
+        (error: unknown) => {
+          if (files !== loading) return;
+          files = { kind: "failed", message: this.reason(error) };
+          this.completionChanged();
+          files = { kind: "idle" };
+        },
+      );
+    };
+    return {
+      char: "@",
+      anywhere: true,
+      name: "ファイル",
+      query: (term) => {
+        if (files.kind === "idle") load();
+        if (files.kind === "failed")
+          return {
+            kind: "message",
+            text: `ファイルの一覧を読み込めませんでした: ${files.message}`,
+          };
+        if (files.kind !== "ready") return { kind: "message", text: "ファイルを読み込んでいます…" };
+        return {
+          kind: "items",
+          items: matchFiles(files.files, term).map(fileItem),
+          ...(files.truncated
+            ? { note: "ファイルが多いため、先頭の 20,000 件から探しています" }
+            : {}),
+        };
+      },
+    };
+  }
+  private completion(): CompletionSpec {
+    this.loadSkills();
+    return {
+      sources: [this.skillSource(), this.fileSource()],
+      subscribe: (changed) => {
+        this.completionListeners.add(changed);
+        return () => {
+          this.completionListeners.delete(changed);
+        };
       },
     };
   }

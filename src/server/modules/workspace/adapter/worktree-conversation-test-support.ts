@@ -146,6 +146,7 @@ export function createWorkspaceAgent(backend: "scripted" | "sdk") {
     opened,
     fork: delegate.fork.bind(delegate),
     complete: delegate.complete.bind(delegate),
+    commands: delegate.commands.bind(delegate),
     open(params) {
       const index = opened.length;
       opened.push(params);

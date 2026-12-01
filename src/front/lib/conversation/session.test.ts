@@ -41,7 +41,6 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
-    commands: [],
   };
   const events = [event(1)];
   const afters: number[] = [];
@@ -82,6 +81,8 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     deleteQueue: async () => {},
     sendStock: async () => {},
     upload: async () => ({ image: { id: "img" } }),
+    commands: async () => ({ commands: [], loading: false }),
+    files: async () => ({ files: [], truncated: false }),
   };
   let committed: LineInfo[] = [];
   let nextId = 0;

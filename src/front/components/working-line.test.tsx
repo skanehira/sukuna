@@ -78,7 +78,6 @@ async function open({
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
-    commands: [],
   };
   const controller = new BufferController({ url: "/conversations/c" });
   const env = { clientId: "one", id: () => "one", now: () => Date.now(), schedule };

@@ -85,7 +85,7 @@ class RecordingAgent extends ScriptedAgent {
         await this.beforeInterrupt?.();
         await session.interrupt();
       },
-      commands: async () => [{ name: "/dev-spec", description: "設計ループ。手順を進める" }],
+      commands: async () => [{ name: "dev-spec", description: "設計ループ。手順を進める" }],
     };
   }
 }
@@ -1088,7 +1088,6 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       queue: [],
       pendingAnswers: null,
       pendingPermission: null,
-      commands: [],
     },
   });
   expect(f.database.sqlite.prepare("SELECT * FROM worktrees").all()).toEqual([]);
@@ -1145,9 +1144,13 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     },
   });
   expect((await f.snapshot(id)).body.conversation.title).toBe("/dev-spec 要件を整理");
-  expect((await f.snapshot(id)).body.commands).toEqual([
-    { name: "/dev-spec", description: "設計ループ。手順を進める" },
-  ]);
+  expect(await f.request(`/conversations/${id}/commands`)).toEqual({
+    status: 200,
+    body: {
+      commands: [{ name: "dev-spec", description: "設計ループ。手順を進める" }],
+      loading: false,
+    },
+  });
   const sessionId = f.runner().runtime.store.get(id)!.sessionId;
   await f.restart();
   f.runner().runtime.runOptions.registerInstructions(() => "追加の指示");
@@ -2510,9 +2513,13 @@ it("正常終了した番だけが預かった画像付き指示を順に届け�
     decisions: f.agent.permissionDecisions,
   }).toEqual({ permissionMode: "bypassPermissions", decisions: [] });
   await f.snapshot(id);
-  expect((await f.snapshot(await f.start())).body.commands).toEqual([
-    { name: "/dev-spec", description: "設計ループ。手順を進める" },
-  ]);
+  expect(await f.request(`/conversations/${await f.start()}/commands`)).toEqual({
+    status: 200,
+    body: {
+      commands: [{ name: "dev-spec", description: "設計ループ。手順を進める" }],
+      loading: false,
+    },
+  });
 });
 
 it("自動配達で消えた画像は外して届け、info通知を配信する", async () => {
@@ -3534,7 +3541,7 @@ async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
-// cross-product: src/runner/modules/conversation/usecase/runtime.ts:541 配達経路が選んだキューを画像準備後に再照合する。別接続の編集、取消し、配達が確定する順で採用する本文と画像が変わる。
+// cross-product: src/runner/modules/conversation/usecase/runtime.ts:547 配達経路が選んだキューを画像準備後に再照合する。別接続の編集、取消し、配達が確定する順で採用する本文と画像が変わる。
 it.each(
   ["send", "queue", "interrupt", "automatic"].flatMap((delivery) =>
     ["edit", "cancel-all-draft", "cancel-all-stock", "cancel-one"].flatMap((action) =>
@@ -3986,4 +3993,24 @@ it("画像準備中のキュー編集で再試行しても、停止した質問�
     f.runner().runtime.options.images = imageFiles;
     sqlite.close();
   }
+});
+
+it("ランナーが一覧だけを取る呼び出しに失敗すると、スキルの一覧の API は 500 commands_failed をそのまま返す", async () => {
+  const f = await fixture();
+  f.agent.commands = () => Promise.resolve(err({ message: "ログインが切れています" }));
+  const id = await f.start();
+  const loading = await f.request(`/conversations/${id}/commands`);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect([loading, await f.request(`/conversations/${id}/commands`)]).toEqual([
+    { status: 200, body: { commands: [], loading: true } },
+    {
+      status: 500,
+      body: {
+        error: {
+          code: "commands_failed",
+          message: "スキルの一覧を読み込めませんでした: ログインが切れています",
+        },
+      },
+    },
+  ]);
 });

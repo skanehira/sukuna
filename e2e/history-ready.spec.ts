@@ -102,6 +102,8 @@ for (const { side, scenario } of cases) {
         drafts.set(url.pathname.split("/")[3], draft);
         return route.fulfill({ json: { draft, applied: true } });
       }
+      if (/^\/api\/conversations\/history-e2e-(first|target)\/commands$/.test(url.pathname))
+        return route.fulfill({ json: { commands: [], loading: false } });
       const match = url.pathname.match(
         /^\/api\/conversations\/(history-e2e-first|history-e2e-target)(\/events)?$/,
       );
@@ -147,7 +149,6 @@ for (const { side, scenario } of cases) {
         queue: [],
         pendingAnswers: null,
         pendingPermission: null,
-        commands: [],
       };
       return route.fulfill({ json: snapshot });
     });

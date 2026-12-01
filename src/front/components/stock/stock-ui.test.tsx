@@ -425,7 +425,6 @@ async function openThread(
       queue: [],
       pendingAnswers: null,
       pendingPermission: null,
-      commands: [],
     }) satisfies Snapshot;
   const conversations = createConversationApi(async (path, init) => {
     if (path === "/api/conversations/thread/draft" && init?.method === "PUT") {

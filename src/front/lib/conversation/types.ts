@@ -38,8 +38,9 @@ export type Snapshot = {
   queue: QueueItem[];
   pendingAnswers: { questionSeq: number; answers: Answers } | null;
   pendingPermission: { requestId: string; seq: number; toolName: string; summary: string } | null;
-  commands: { name: string; description: string }[];
 };
+export type Commands = { commands: { name: string; description: string }[]; loading: boolean };
+export type FileList = { files: string[]; truncated: boolean };
 export type Project = {
   id: string;
   name: string;
@@ -78,4 +79,6 @@ export type ConversationApi = {
   deleteQueue(this: void, id: string, itemId: string): Promise<void>;
   sendStock(this: void, id: string, input: StockSendInput): Promise<unknown>;
   upload(this: void, id: string, file: File): Promise<{ image: { id: string } }>;
+  commands(this: void, id: string): Promise<Commands>;
+  files(this: void, id: string): Promise<FileList>;
 };

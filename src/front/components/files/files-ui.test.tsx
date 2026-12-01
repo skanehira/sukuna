@@ -34,7 +34,6 @@ const data: Snapshot = {
   },
   draft: null,
   queue: [],
-  commands: [],
   pendingAnswers: null,
   pendingPermission: null,
 };
