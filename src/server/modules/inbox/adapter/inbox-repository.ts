@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { ok } from "neverthrow";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
@@ -13,82 +13,167 @@ import {
   worktrees,
 } from "../../../../shared/db/schema";
 import type { InboxRepositoryPort } from "../domain/ports";
+
 export function createInboxRepository(database: () => OpenedDatabase["db"]): InboxRepositoryPort {
   return {
     load(projectId) {
       const db = database();
+      const projectRows = db
+        .select()
+        .from(projects)
+        .where(
+          and(
+            isNull(projects.removedAt),
+            projectId === undefined ? undefined : eq(projects.id, projectId),
+          ),
+        )
+        .orderBy(sql`projects.rowid`)
+        .all();
+      const projectIds = projectRows.map((project) => project.id);
+      const conversationIds = db
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(inArray(conversations.projectId, projectIds));
+      const issueIds = db
+        .select({ id: issues.id })
+        .from(issues)
+        .where(inArray(issues.projectId, projectIds));
+
+      const events = groupBy(
+        conversationEventsForInbox(db, projectIds),
+        (event) => event.conversationId,
+      );
+      const openQuestions = groupBy(
+        db
+          .select()
+          .from(questions)
+          .where(
+            and(inArray(questions.conversationId, conversationIds), eq(questions.answered, false)),
+          )
+          .orderBy(asc(questions.seq), asc(questions.id))
+          .all(),
+        (question) => question.conversationId,
+      );
+      const issueEventRows = groupBy(
+        db
+          .select()
+          .from(issueEvents)
+          .where(inArray(issueEvents.issueId, issueIds))
+          .orderBy(asc(issueEvents.seq))
+          .all(),
+        (event) => event.issueId,
+      );
+      const conversationRows = groupBy(
+        db
+          .select()
+          .from(conversations)
+          .where(inArray(conversations.projectId, projectIds))
+          .orderBy(sql`conversations.rowid`)
+          .all(),
+        (conversation) => conversation.projectId,
+      );
+      const issueRows = groupBy(
+        db
+          .select()
+          .from(issues)
+          .where(inArray(issues.projectId, projectIds))
+          .orderBy(sql`issues.rowid`)
+          .all(),
+        (issue) => issue.projectId,
+      );
+      const dependencies = groupBy(
+        db
+          .select({
+            projectId: issues.projectId,
+            issueId: issueDependencies.issueId,
+            dependsOnId: issueDependencies.dependsOnId,
+          })
+          .from(issueDependencies)
+          .innerJoin(issues, eq(issues.id, issueDependencies.issueId))
+          .where(inArray(issues.projectId, projectIds))
+          .all(),
+        (dependency) => dependency.projectId,
+      );
+      const worktreeRows = groupBy(
+        db.select().from(worktrees).where(inArray(worktrees.projectId, projectIds)).all(),
+        (worktree) => worktree.projectId,
+      );
+
       return ok({
         flowPaused:
           db.select().from(settings).where(eq(settings.key, "flow_paused")).get()?.value === true,
-        projects: db
-          .select()
-          .from(projects)
-          .where(
-            and(
-              isNull(projects.removedAt),
-              projectId === undefined ? undefined : eq(projects.id, projectId),
-            ),
-          )
-          .orderBy(sql`projects.rowid`)
-          .all()
-          .map((project) => ({
-            ...project,
-            conversations: db
-              .select()
-              .from(conversations)
-              .where(eq(conversations.projectId, project.id))
-              .orderBy(sql`conversations.rowid`)
-              .all()
-              .map((conversation) => ({
-                ...conversation,
-                events: db
-                  .select()
-                  .from(conversationEvents)
-                  .where(eq(conversationEvents.conversationId, conversation.id))
-                  .orderBy(asc(conversationEvents.seq))
-                  .all(),
-                questions: db
-                  .select()
-                  .from(questions)
-                  .where(
-                    and(
-                      eq(questions.conversationId, conversation.id),
-                      eq(questions.answered, false),
-                    ),
-                  )
-                  .orderBy(asc(questions.seq), asc(questions.id))
-                  .all()
-                  .map((q) => q.text),
-              })),
-            issues: db
-              .select()
-              .from(issues)
-              .where(eq(issues.projectId, project.id))
-              .all()
-              .map((issue) => ({
-                ...issue,
-                events: db
-                  .select()
-                  .from(issueEvents)
-                  .where(eq(issueEvents.issueId, issue.id))
-                  .orderBy(asc(issueEvents.seq))
-                  .all(),
-              })),
-            dependencies: db
-              .select({
-                issueId: issueDependencies.issueId,
-                dependsOnId: issueDependencies.dependsOnId,
-              })
-              .from(issueDependencies)
-              .innerJoin(issues, eq(issues.id, issueDependencies.issueId))
-              .where(eq(issues.projectId, project.id))
-              .all(),
-            worktrees: db.select().from(worktrees).where(eq(worktrees.projectId, project.id)).all(),
+        projects: projectRows.map((project) => ({
+          ...project,
+          conversations: (conversationRows.get(project.id) ?? []).map((conversation) => ({
+            ...conversation,
+            events: events.get(conversation.id) ?? [],
+            questions: (openQuestions.get(conversation.id) ?? []).map((q) => q.text),
           })),
+          issues: (issueRows.get(project.id) ?? []).map((issue) => ({
+            ...issue,
+            events: issueEventRows.get(issue.id) ?? [],
+          })),
+          dependencies: (dependencies.get(project.id) ?? []).map(({ issueId, dependsOnId }) => ({
+            issueId,
+            dependsOnId,
+          })),
+          worktrees: worktreeRows.get(project.id) ?? [],
+        })),
       });
     },
   };
 }
+
+function conversationEventsForInbox(db: OpenedDatabase["db"], projectIds: string[]) {
+  const picked = sql`
+    WITH RECURSIVE
+      c AS (SELECT id FROM conversations WHERE ${inArray(conversations.projectId, projectIds)}),
+      stored_types(conversation_id, type) AS (
+        SELECT c.id, (SELECT min(e.type) FROM conversation_events e WHERE e.conversation_id = c.id)
+        FROM c
+        UNION ALL
+        SELECT t.conversation_id, (
+          SELECT min(e.type) FROM conversation_events e
+          WHERE e.conversation_id = t.conversation_id AND e.type > t.type
+        )
+        FROM stored_types t WHERE t.type IS NOT NULL
+      )
+    SELECT (
+      SELECT e.rowid FROM conversation_events e
+      WHERE e.conversation_id = t.conversation_id AND e.type = t.type
+      ORDER BY e.seq DESC LIMIT 1
+    )
+    FROM stored_types t WHERE t.type IS NOT NULL
+    UNION
+    SELECT (
+      SELECT e.rowid FROM conversation_events e
+      WHERE e.conversation_id = c.id AND e.type = 'assistant_text'
+        AND e.payload ->> 'parent_tool_use_id' IS NULL
+      ORDER BY e.seq DESC LIMIT 1
+    )
+    FROM c
+    UNION
+    SELECT rowid FROM conversation_events
+    WHERE type = 'stopped' AND conversation_id IN (SELECT id FROM c)
+  `;
+  return db
+    .select()
+    .from(conversationEvents)
+    .where(sql`conversation_events.rowid IN (${picked})`)
+    .orderBy(asc(conversationEvents.seq))
+    .all();
+}
+
+function groupBy<T>(rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const group = groups.get(key(row));
+    if (group) group.push(row);
+    else groups.set(key(row), [row]);
+  }
+  return groups;
+}
+
 export function formatResetTime(at: number): string {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;

@@ -88,6 +88,45 @@ describe("一覧のHTTP APIとSQLite", () => {
       expectedRow({ status: "応答", notice: "応答" }),
     ]);
   });
+  it("ツールの結果・差分・サブエージェントの応答が後に続いても、最後のツールの実行と応答と未読を出す", async () => {
+    f.conversation("c", { lastSeq: 4, recapSeq: 4, lastReadSeq: 2 });
+    f.event("c", 1, "user_message", { origin: "developer", text: "開始" }, 10);
+    f.event("c", 2, "assistant_text", { text: "応答" }, 20);
+    f.event("c", 3, "tool_result", { content: "結果" }, 30);
+    f.event("c", 4, "assistant_text", { text: "子の応答", parent_tool_use_id: "t" }, 40);
+    f.conversation("work", { runState: "working" });
+    f.event("work", 1, "user_message", { origin: "developer", text: "開始" }, 20);
+    f.event("work", 2, "tool_use", { name: "Bash", input: { command: "vp test" } }, 30);
+    f.event("work", 3, "tool_result", { content: "結果" }, 40);
+    f.event("work", 4, "diff", { path: "/p/a.ts" }, 50);
+    f.event("work", 5, "assistant_text", { text: "作業中の応答" }, 60);
+    const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+    expect(body.sections.slice(1)).toEqual([
+      {
+        name: "instruction",
+        rows: [expectedRow({ unread: true, status: "応答", notice: "応答" })],
+      },
+      {
+        name: "working",
+        rows: [
+          expectedRow({
+            key: "conversation:work",
+            id: "work",
+            title: "会話: work",
+            section: "working",
+            reason: "working",
+            activity: {
+              stage: "reply",
+              stageLabel: "応答",
+              stageStartedAt: 20,
+              lastAction: "Bash(vp test)",
+              lastActionAt: 30,
+            },
+          }),
+        ],
+      },
+    ]);
+  });
   it("番末の反映・失敗を待ち、文章の質問と開発者発言以外の未読だけを数える", async () => {
     f.conversation("c", { lastSeq: 3, recapSeq: 0, recapFailedAt: 99 });
     f.event("c", 1, "user_message", { text: "依頼", origin: "developer" }, 10);

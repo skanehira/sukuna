@@ -1,0 +1,1 @@
+CREATE INDEX `conversation_events_conversation_id_type_seq_index` ON `conversation_events` (`conversation_id`,`type`,`seq`);

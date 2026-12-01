@@ -111,6 +111,11 @@ export const conversationEvents = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.conversationId, table.seq] }),
+    index("conversation_events_conversation_id_type_seq_index").on(
+      table.conversationId,
+      table.type,
+      table.seq,
+    ),
     uniqueIndex("conversation_events_conversation_id_sdk_uuid_unique")
       .on(table.conversationId, table.sdkUuid)
       .where(sql`${table.sdkUuid} is not null`),
