@@ -870,7 +870,52 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
     </div>
   );
 }
-const SKILLS = ["/dev-spec", "/dev-impl", "/workflow-review", "/workflow-commit"];
+/* 会話の入力欄の補完のウィンドウ (buffer-ui.md「補完のウィンドウ」、conversation.md「スキルとファイルの候補」)。
+   スキルは名前に絞る語をひと続きに含むもの、ファイルは絞る語の文字が順に現れるものを候補にする */
+const SKILLS = [["dev-feat-spec", "機能追加の設計ループ。needs-design の issue を設計する (user)"], ["dev-impl", "実装ループ。ready の issue を依存順に実装する (user)"], ["dev-spec", "設計ループ。ユーザーストーリーから issue まで作る (user)"], ["shop-release", "本番へリリースする手順 (project)"], ["workflow-review", "ローカルの差分をレビューする (user)"], ["workflow-commit", "変更を Conventional Commit でコミットする (user)"], ["code-review", "Review the current diff for correctness bugs"], ["codex:review", "(codex) Run a Codex code review against local git state"]];
+const SKETCH_PATHS = ["docs/DESIGN.md", "docs/order-flow.md", "package.json", "src/order/confirm.ts", "src/order/order-api.ts", "src/order/stock.ts"];
+const byName = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
+const subseq = (q, t) => { let n = 0; for (const c of t) if (n < q.length && c === q[n]) n += 1; return n === q.length; };
+/* 語: カーソルの直前から前へたどり、空白か改行に当たるまでに見つかった、認める位置の書き出しの文字から始まる。
+   / は本文の先頭だけ、@ は本文の先頭か英数字でない文字の直後だけを認める */
+const completionToken = (doc, pos) => {
+  for (let i = pos - 1; i >= 0 && !/\s/.test(doc[i]); i -= 1) {
+    const c = doc[i], ok = c === "/" ? i === 0 : c === "@" ? i === 0 || !/[A-Za-z0-9]/.test(doc[i - 1]) : false;
+    if (ok) return { kind: c, start: i, end: pos, q: doc.slice(i + 1, pos).toLowerCase() };
+  }
+  return null;
+};
+const completionCands = (tok) => {
+  if (!tok) return [];
+  if (tok.kind === "/") {
+    const xs = SKILLS.filter(([n]) => n.toLowerCase().includes(tok.q));
+    const head = (n) => (n.toLowerCase().startsWith(tok.q) ? 0 : 1);
+    return xs.sort(([a], [b]) => head(a) - head(b) || byName(a, b)).map(([n, d]) => ({ text: "/" + n, main: "/" + n, desc: d }));
+  }
+  const group = (p) => (p.slice(p.lastIndexOf("/") + 1).toLowerCase().startsWith(tok.q) ? 0 : p.toLowerCase().includes(tok.q) ? 1 : 2);
+  const xs = SKETCH_PATHS.filter((p) => subseq(tok.q, p.toLowerCase()));
+  return (tok.q ? xs.sort((a, b) => group(a) - group(b) || a.length - b.length || byName(a, b)) : xs).map((p) => ({ text: /\s/.test(p) ? `@"${p}"` : "@" + p, main: p, desc: "" }));
+};
+function CompletionWindow({ cands, sel, left, onPick }) {
+  const list = useRef(null);
+  useEffect(() => { list.current?.querySelector("[aria-selected='true']")?.scrollIntoView({ block: "nearest" }); }, [sel]);
+  return (
+    <div data-sketch-change="completion:補完のウィンドウ" role="listbox" aria-label="候補" className="absolute bottom-full mb-1 z-20 w-[640px] max-w-[calc(100%-1rem)] rounded-lg border border-line bg-raised shadow-float" style={{ left }}>
+      <div ref={list} className="max-h-[240px] overflow-y-auto py-1">
+        {cands.slice(0, 100).map((c, n) => (
+          <div key={c.text} role="option" aria-selected={n === sel} onMouseDown={(e) => { e.preventDefault(); onPick(n); }} className={`h-6 px-3 flex items-baseline gap-3 cursor-pointer ${n === sel ? "bg-sel" : ""}`}>
+            <span className={`font-mono text-[13px] shrink-0 ${n === sel ? "text-accent" : "text-ink"}`}>{c.main}</span>
+            {c.desc && <span className="text-[13px] text-muted truncate min-w-0">{c.desc.split("\n")[0]}</span>}
+          </div>
+        ))}
+      </div>
+      <div className="border-t border-line px-3 h-6 text-[12px] text-muted flex items-center justify-between gap-4">
+        <span>{cands.length > 100 ? `先頭 100 件 (全 ${cands.length} 件)` : `${cands.length} 件`}</span>
+        <Hint items={[["Ctrl+n Ctrl+p", "選ぶ"], ["Enter", "入れる"], ["Ctrl+e", "閉じる"]]} />
+      </div>
+    </div>
+  );
+}
 /* プロジェクトの登録の欄のパスの候補。Mac Studio の上のディレクトリの見本 (名前, Git のリポジトリか) */
 const DIRS = {
   "~/": [["Documents", false], ["src", false], ["work", false], [".config", false]],
@@ -891,6 +936,7 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
   const host = useRef(null), view = useRef(null), latest = useRef({}), imgs = useRef(0);
   const [pathList, setPathList] = useState(() => (initialPathList ? pathQuery(initial) : null)), filling = useRef(false);
   const [text, setText] = useState(initial || ""), [images, setImages] = useState(initialImages || 0), [pmode, setPmode] = useState(imageSel != null ? "IMAGE" : "INSERT");
+  const [cur, setCur] = useState((initial || "").length), [csel, setCsel] = useState(0), [closedAt, setClosedAt] = useState(null), [left, setLeft] = useState(12);
   imgs.current = images;
   latest.current = { onSubmit, onClose, onMode, onFocus, act, onRecall };
   const submit = (now) => latest.current.onSubmit(view.current.state.doc.toString(), imgs.current, now);
@@ -899,7 +945,14 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
       EditorView.contentAttributes.of({ "aria-label": label }), THEME("prompt"), EditorView.theme({ "&": { maxHeight: "10rem" } }),
       EditorView.domEventHandlers({ focus: () => { latest.current.onFocus?.(); },
         paste: (e) => { if ([...(e.clipboardData?.items || [])].some((i) => i.type.startsWith("image/"))) { setImages((n) => n + 1); return true; } return false; } }),
-      EditorView.updateListener.of((u) => { if (u.docChanged) { setText(u.state.doc.toString()); if (!filling.current) setPathList(null); } })] }) });
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) { setText(u.state.doc.toString()); setCsel(0); if (!filling.current) setPathList(null); }
+        if (u.docChanged || u.selectionSet) {
+          const head = u.state.selection.main.head, tok = completionToken(u.state.doc.toString(), head);
+          setCur(head);
+          if (tok) { const at = u.view.coordsAtPos(tok.start), box = host.current?.parentElement?.parentElement?.getBoundingClientRect(); if (at && box) setLeft(Math.max(8, at.left - box.left - 12)); }
+        }
+      })] }) });
     const cm = getCM(view.current);
     cm.on("vim-mode-change", (e) => { const m = modeName(e); setPmode(m); latest.current.onMode?.(m); });
     HANDLERS.set(view.current, (name) => { if (name === "enter") submit(false); else latest.current.act?.(name); });
@@ -907,12 +960,27 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
     if (imageSel != null) latest.current.onMode?.("IMAGE"); else { view.current.focus(); Vim.handleKey(cm, "i"); latest.current.onMode?.("INSERT"); }
     return () => { onView?.(null); view.current.destroy(); view.current = null; };
   }, []);
-  const cands = /^\/\S*$/.test(text) ? SKILLS.filter((s) => s.startsWith(text)) : [];
+  /* 補完のウィンドウ: Insert で、カーソルが / か @ の語の中にあり、候補が 1 件以上あるときだけ出す */
+  const tok = !plain && pmode === "INSERT" ? completionToken(text, cur) : null;
+  const shown = tok && closedAt !== tok.start ? completionCands(tok) : [];
+  if (closedAt != null && (!tok || tok.start !== closedAt)) queueMicrotask(() => setClosedAt(null));
+  const pick = (n) => {
+    const c = shown[n], doc = view.current.state.doc.toString(), spaced = doc[tok.end] === " ";
+    const ins = c.text + (spaced ? "" : " ");
+    view.current.dispatch({ changes: { from: tok.start, to: tok.end, insert: ins }, selection: { anchor: tok.start + c.text.length + 1 } });
+    view.current.focus();
+  };
   const onKey = (e) => {
     if (e.nativeEvent.isComposing || !view.current) return;
     const vs = getCM(view.current).state.vim, eat = () => { e.preventDefault(); e.stopPropagation(); };
+    /* 補完のウィンドウに候補が並んでいるあいだは、選ぶキー・入れるキー・閉じるキーを先に受ける */
+    const ctrl = e.ctrlKey && !e.metaKey && !e.altKey;
+    if (shown.length && ((ctrl && e.key === "n") || e.key === "ArrowDown")) { eat(); setCsel((n) => (n + 1) % Math.min(shown.length, 100)); }
+    else if (shown.length && ((ctrl && e.key === "p") || e.key === "ArrowUp")) { eat(); setCsel((n) => (n + Math.min(shown.length, 100) - 1) % Math.min(shown.length, 100)); }
+    else if (shown.length && (e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey))) { eat(); pick(Math.min(csel, shown.length - 1)); }
+    else if (shown.length && ctrl && e.key === "e") { eat(); setClosedAt(tok.start); }
     /* Ctrl+Enter と Alt+Enter は Insert でも送る。AI が作業中の会話への指示と、届く前の指示を直しているときは、止めてすぐ届ける */
-    if (e.key === "Enter" && (e.ctrlKey || e.altKey) && !vs.visualMode) { eat(); submit(Boolean(nowVerb) || (working && !stocking)); }
+    else if (e.key === "Enter" && (e.ctrlKey || e.altKey) && !vs.visualMode) { eat(); submit(Boolean(nowVerb) || (working && !stocking)); }
     /* 先頭の行の ↑ と末尾の行の ↓ は、届く前の指示を選ぶ。ほかの行ではカーソルを動かす */
     else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && latest.current.onRecall) { const st = view.current.state, ln = st.doc.lineAt(st.selection.main.head).number; if ((e.key === "ArrowUp" ? ln === 1 : ln === st.doc.lines) && latest.current.onRecall(e.key === "ArrowUp" ? -1 : 1, st.doc.toString())) eat(); }
     else if (isEsc(e) && !vs.insertMode && !vs.visualMode) { eat(); latest.current.onClose(view.current.state.doc.toString()); }
@@ -924,19 +992,18 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
       if (r.cands.length === 1) { fill(r.cands[0].text); setPathList(null); }
       else { const head = r.cands.length ? commonHead(r.cands.map((c) => c.text)) : doc; if (head.length > doc.length) fill(head); setPathList(r); }
     }
-    else if (e.key === "Tab" && cands.length) { eat(); view.current.dispatch({ changes: { from: 0, to: view.current.state.doc.length, insert: cands[0] + " " }, selection: { anchor: cands[0].length + 1 } }); }
   };
   const verb = verbOverride || (stocking ? "ストックする" : plain ? plainVerb || "決定する" : working ? "預ける (今の作業が終わると届く)" : "送る");
   const now = nowVerb || (working && !stocking ? "AI を止めてすぐ送る" : verb.split(" ")[0]), up = recall ? [["↑", recall]] : [];
   return (
     <div onKeyDownCapture={onKey}>
       {pathList && <div data-sketch-change="157:パスの候補" className="text-[13px] mb-1 flex flex-wrap gap-x-4">{pathList.cands.length ? <>{pathList.cands.map((c) => <span key={c.text} className={`font-mono ${c.repo ? "text-ink" : "text-muted"}`}>{c.name}/</span>)}<span className="text-muted">濃い字は Git のリポジトリ</span></> : <span className="text-muted">{pathList.note}</span>}</div>}
-      {cands.length > 0 && <div className="text-[13px] font-mono mb-1">{cands.map((c, n) => <span key={c} className={`mr-4 ${n === 0 ? "text-accent" : "text-muted"}`}>{c}</span>)}<span className="text-muted">Tab で選ぶ</span></div>}
+      {shown.length > 0 && <CompletionWindow cands={shown} sel={Math.min(csel, shown.length - 1)} left={left} onPick={pick} />}
       <div ref={host} className="rounded-md bg-surface px-1" />
       {images > 0 && <div aria-label="貼った画像" data-sketch-change="154:縮小と番号" className="mt-1 flex flex-wrap gap-2">{Array.from({ length: images }, (_, n) => <div key={n} {...(n === imageSel ? { "data-sketch-change": "154:選んだ画像" } : {})} className={`relative h-[80px] w-[142px] overflow-hidden rounded bg-surface ${n === imageSel ? "border-2 border-accent" : "border border-line"}`}><img src={SHOTS[n % SHOTS.length]} alt={`貼った画像 ${n + 1}`} className="h-full w-full object-cover" /><span className="absolute left-0 top-0 rounded-br bg-raised px-1 font-mono text-[11px]">{n + 1}</span></div>)}</div>}
       <div data-sketch-change={plain && !verbOverride ? undefined : "148:すぐ送る・↑ の案内"} className="text-[12px] text-muted mt-1 flex flex-wrap gap-x-4 items-center">
         <span className="inline-flex min-w-0">{pmode === "IMAGE" ? <Hint items={[["h l", "選ぶ"], ["d", "外す"], ["Enter", "開く"], ["Ctrl+w k", "本文へ"]]} /> : pmode === "INSERT" ? <Hint items={[["Esc", "Normal へ"], ["Ctrl+Enter", now], ...(!plain ? [["Cmd+V", "貼り付け"]] : []), ...up]} /> : <Hint items={[["Enter", verb], ...((working && !stocking) || nowVerb ? [["Ctrl+Enter", now]] : []), ["Esc", verbOverride ? "閉じる (直した内容は残る)" : "閉じる (書きかけは残る)"], ...up]} />}</span>
-        {!plain && pmode !== "IMAGE" && <Hint items={[["/", "スキル"]]} />}
+        {!plain && pmode === "INSERT" && <span data-sketch-change="completion:@ の案内" className="inline-flex"><Hint items={[["/", "スキル"], ["@", "ファイル"]]} /></span>}
         {pathComplete && <span data-sketch-change="157:Tab の案内" className="inline-flex"><Hint items={[["Tab", "パスを補う"]]} /></span>}
         {images > 0 && <span className="text-accent">画像 {images} 件 (送信時に一緒に送る)</span>}
         {images > 0 && pmode === "NORMAL" && <span>Ctrl+w j 画像を選ぶ</span>}
@@ -1585,7 +1652,7 @@ function PC() {
         )}
       </div>
       {input && (
-        <div className={`mx-2 mb-2 rounded-lg border bg-raised px-3 py-2 shadow-float ${focus === "prompt" ? "border-accent" : "border-line"}`}>
+        <div className={`relative mx-2 mb-2 rounded-lg border bg-raised px-3 py-2 shadow-float ${focus === "prompt" ? "border-accent" : "border-line"}`}>
           <div className="text-[12px] mb-1"><span className="text-ink font-bold">{input.kind === "項目" ? `${input.field}を書く` : input.id && (input.kind === "質問" || input.kind === "指示") ? `${input.kind}を直す` : input.kind === "預けた指示の編集" ? <span data-sketch-change="148:直している指示">{`預けた指示を直す (${queue.findIndex((x) => x.id === input.id) + 1} / ${queue.length} 件目)`}</span> : KIND[input.kind]}</span>
             <span className="text-muted ml-3">{input.kind === "プロンプト" || input.kind === "預けた指示の編集" ? `送り先: ${dest}${working ? " (AI が作業中)" : ""}` : input.kind === "質問" ? `送り先: ${dest}。送るとスレッドが始まる。送るまではストックに置く` : input.kind === "指示" ? `送り先: ${dest}。ほかの指示とまとめて送る。送るまではストックに置く` : input.kind === "確定事項" ? "AI の案です。直してから指示としてストックに入れる" : input.kind === "パス" ? "Git リポジトリ" : ""}</span>
             {input.quote && <div className="mt-1 font-mono text-muted border-l-2 border-line pl-2">{input.quote.slice(0, 5).map((q, n) => <div key={n} className="truncate"><span className="inline-block w-6 text-right mr-2">{input.line + 1 + n}</span>{q}</div>)}{input.quote.length > 5 && <div>…ほか {input.quote.length - 5} 行</div>}</div>}</div>
@@ -1961,7 +2028,7 @@ const INTERACTIONS = [
   ["Esc / Ctrl+[", "入力欄: Insert から Normal へ。Normal で押すと閉じる", "書きかけは会話ごとに残り、i で続きを書ける"],
   ["Ctrl+Enter (Insert でも)", "すぐ送る。AI が作業中なら止めて送る", "届く前の指示は、新しい指示の前に付けて一緒に届く"],
   ["↑ (入力欄の先頭の行)", "届く前の指示を新しい順に呼び出して直す", "↓ で書きかけに戻る。直したあと Ctrl+Enter で、届く前の指示をすぐ届ける"],
-  ["/ (入力欄の先頭)", "スキルの候補を出す", "Tab で選ぶ"],
+  ["/ (入力欄の先頭) / @", "スキル / ファイルの候補のウィンドウを出す", "続けて打って絞り、Ctrl+n / Ctrl+p で選び、Enter で入れる。Ctrl+e で閉じる"],
   ["Tab (プロジェクトの登録の入力欄)", "書きかけに続くディレクトリの名前を補う", "候補が複数なら共通する先頭まで伸ばし、入力欄の上に並べる"],
   ["Space i / m / d", "直近 / 目次 / 決まったこと を右に開く", "Enter で本文のその場所へ移動し、Ctrl+o で元の位置へ戻る"],
   ["v / V / Ctrl+v → Space q / c", "選んだ箇所に質問 / 指示を書く (引用 1 つごとに 1 件)", "ストックに入り、行の左に ? / ! が付く。印の行でもう一度押すと、その件を直す"],
@@ -2040,6 +2107,8 @@ const SKETCH_VIEWS = {
   "pc-conv--stock": pc(CONV_V, "stock", { keep: { "pc.stock": STOCK_DEMO } }),
   "pc-conv--thread": pc(CONV_V, "thread", { keep: { "pc.threads": [{ ...STOCK_DEMO[1], done: false }] } }),
   "pc-conv--input": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "" } } }),
+  "pc-conv--input-skills": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "/dev" } } }),
+  "pc-conv--input-files": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "注文の確定で在庫が引けない。@order" } } }),
   "pc-conv--images": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3 } } }),
   "pc-conv--images-select": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 } } }),
   "pc-conv--worktree": pc(CONV_V, "worktree"),

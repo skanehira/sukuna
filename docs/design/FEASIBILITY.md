@@ -601,6 +601,35 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 成功 → PID の記録で止める
 - 失敗 → プロセスの一覧から、会話の識別子を引数に持つものを探して止める
 
+### PoC: 指示を送る前のスキルの一覧
+<!-- POC_STATUS: id=agent-sdk-commands, blocker=false, status=verified, confidence=0.85 -->
+
+**id**: agent-sdk-commands
+**目的**: 指示を 1 度も送っていない会話の作業ディレクトリで、Agent SDK からスキルとコマンドの一覧を取れることを確かめる
+**risk**: low
+**blocker**: false
+
+**スコープ**:
+- 含む: 値を出さない入力の流れで開いた `query` の `supportedCommands()`、プロジェクトのスキルが一覧に入るか、`close()` のあとの子プロセス
+- 含まない: 一覧の更新の知らせ (`commands_changed`)
+
+**実装内容**:
+1. 一時ディレクトリに `.claude/skills/<名前>/SKILL.md` を置き、そこを `cwd` にして `query` を開く
+2. 指示を送らずに `supportedCommands()` を待ち、一覧の件数と、プロジェクト・ユーザー・プラグインのスキルが入るかを見る
+3. `close()` のあとに子プロセスが残るかと、会話の記録のファイルが作られるかを見る
+
+**必要なリソース**:
+- 技術: Claude Agent SDK (TypeScript)
+- 環境: Claude Code にログイン済みの Mac
+
+**成功基準**:
+- 指示を送らずに、プロジェクトとユーザーのスキルを含む一覧が取れる
+- `close()` で子プロセスが終わり、会話の記録が作られない
+
+**判断**:
+- 成功 → 指示を送る前の会話では、一覧だけを取る呼び出しで一覧を取る
+- 失敗 → 最初の指示を送るまで候補を出さない
+
 ## 技術スタック（案）
 
 `fullstack-worker-template` の構成を出発点にし、Cloudflare に依存する部分を Node.js の部品に置き換える。
@@ -697,6 +726,12 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 結論: 成功基準をすべて満たした
 - 推奨アプローチ: Vite+ の 1 プロジェクトで、開発中は 1 プロセスにする。vite.config.ts に @hono/vite-dev-server を entry: 'src/server/dev.ts'、exclude: [/^(?!\/api(\/|$)).*/]、injectClientScript: false で置き、/api だけを Hono に渡す。WebSocket は Hono の upgradeWebSocket を使わず、ws の WebSocketServer({ noServer: true }) を包んだ upgrade ハンドラを 1 つ作る。開発中は自作の Vite プラグインが httpServer の 'upgrade' でそのハンドラを呼び、本番は @hono/node-server の serve() の戻り値に同じハンドラを付ける。DB 接続・イベントの配信・upgrade ハンドラはプロセスに 1 つの module (src/server/runtime.ts) に置き、API のファイルを編集しても保たれるようにする。ビルドは vite.config.ts の environments (client → dist/client、server → dist/server、consumer: 'server'、input: src/server/main.ts) と builder.buildApp で、vp build 1 回にまとめる。本番は node dist/server/main.js で、serveStatic で dist/client を配り、/api と /ws も同じポートで受ける。better-sqlite3 と node-pty は成果物に同梱せず、node_modules から読み込む (FEASIBILITY の代替案 3 と同じ形)。なので配置先には node_modules が要る。テストは test.projects で 1 つの設定にまとめる (front: jsdom + setupFiles + globals、server: node + 本物の SQLite :memory:)。SQLite のドライバは better-sqlite3 を推奨する
 
+
+### agent-sdk-commands — verified (confidence 0.85)
+- 検証日: 2026-12-01
+- 観測した事実: SDK のこのリポジトリの版を Mac で動かした。値を出さない入力の流れで `query` を開き、指示を送らずに `supportedCommands()` を呼ぶと、224〜225 件の一覧が 1.8〜7.5 秒で返った。一覧には次の 4 種類が入っていた。`cwd` の `.claude/skills` に置いたスキルは、説明の末尾が「(project)」だった。`~/.claude/skills` のスキルは「(user)」だった。プラグインのスキルは名前が `codex:review` の形で、組み込みのコマンドは `builtin` が真だった。名前は先頭の `/` を含まなかった。`close()` の 3 秒後には子プロセスが残らず、`~/.claude/projects` に会話の記録は作られなかった
+- 結論: 指示を送る前の会話でも、一覧だけを取る呼び出しで、スキルとコマンドの一覧を取れる
+- 推奨アプローチ: `features/runtime.md`「Agent SDK を包む Port」の「一覧だけを取る呼び出し」の行のとおりにする。起動に数秒かかるので、画面のサーバーとランナーのあいだの応答待ち (10 秒) の中で待たず、ランナーの裏で取る
 
 ### runner-child-cleanup — verified (confidence 0.9)
 - 検証日: 2026-11-27

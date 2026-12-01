@@ -169,7 +169,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/conversations/:id/answers` | 未回答の確認を伴わない回答を送る | `request_id`、`question_seq?`、`answers` (`pending_answers.answers` と同じ形) | `result` (`answered` / `delivered` / `queued`)、`seq?` |
 | POST | `/conversations/:id/answers/checked` | 未回答の確認を受けた回答を照合して送る | `request_id`、`question_seq`、`answers` | `/conversations/:id/answers` と同じ |
 | POST | `/conversations/:id/permissions/:requestId` | 許可の確認に答える | `behavior` (`allow` / `deny`)、`message?` | `seq` |
-| GET | `/conversations/:id/commands` | スキルとスラッシュコマンドの候補 | なし | `commands` (`name`、`description`) |
+| GET | `/conversations/:id/commands` | スキルとスラッシュコマンドの候補。一覧が無いときは待たずに返し、裏で取る (「Agent SDK を包む Port」の「候補の一覧」) | なし | `commands` (`name` は先頭の `/` を含まない名前、`description`)、`loading` |
 | POST | `/conversations/:id/workspace` | 開発者が始めた会話の作業ディレクトリを切り替える。開いている実行を閉じる (`features/worktree-terminal.md`「作業場所の切り替え」) | `cwd`、`worktree_id?`、`attempt?` (要求 ID と有効期限) | `cwd` |
 | POST | `/conversations/:id/release` | 実行を手放し、利用枠の戻りを待つタイマーを外す | なし | `run_state` |
 | POST | `/conversations/:id/release/reserve` | 実行を手放し、会話を閉じる・削除する・スレッドを終える操作の保存まで予約する (`features/stock-thread.md`「終了の予約に使う内部の口」) | `only_idle?`、`idle_only?` (スレッドを確定事項つきで終了する場合) | `token` |
@@ -350,7 +350,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 
 | SDK のメッセージ | `AgentOutput` | 記録 |
 | --- | --- | --- |
-| `system` の `init` | `init` (スキルとコマンドの一覧、`session_id`) | 書かない。一覧はランナーが会話ごとに覚える |
+| `system` の `init` | `init` (`session_id`) | 書かない。`init` のスキルとコマンドは名前だけで説明が無いので、候補の一覧には使わない |
 | `stream_event` の `content_block_delta` の `text_delta` | `text_delta` | 書かない。サブエージェントでなければ知らせの `delta` にする。文字数を出力トークンの数の見積もりに足す |
 | `stream_event` の `message_start` | `message_start` | 書かない。出力トークンの数を数える区切りに使う |
 | `stream_event` の `content_block_delta` の `thinking_delta`・`input_json_delta` | `output_chars` (`thinking` か `partial_json` の文字数) | 書かない。出力トークンの数の見積もりに足す |
@@ -596,6 +596,7 @@ interface AgentPort {
   open(params: OpenParams): AgentSession; // 新しい会話も再開も open で行う
   fork(sessionId: string, opts: { dir: string }): Promise<Result<{ sessionId: string }, AgentError>>;
   complete(params: CompleteParams): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, AgentError>>; // ツールを持たない 1 回きりの呼び出し
+  commands(params: { cwd: string }): Promise<Result<Command[], AgentError>>; // 指示を送らずに、スキルとコマンドの一覧だけを取る
 }
 type CompleteParams = { model: "haiku"; system: string; prompt: string; title: string; purpose: string; signal?: AbortSignal };
 type OpenParams = {
@@ -616,11 +617,12 @@ interface AgentSession {
   send(msg: { text: string; images: { data: Buffer; mediaType: string }[] }): void;
   interrupt(): Promise<void>; // 前景のツールを止め、番を終わらせる。バックグラウンドのタスクも止める
   stopBackgroundTasks(): Promise<void>; // 番を止めずに、動いているバックグラウンドのタスクだけを止める
-  commands(): Promise<{ name: string; description: string }[]>;
+  commands(): Promise<Command[]>; // 開いている実行の supportedCommands()
   close(): void;
 }
+type Command = { name: string; description: string }; // name は先頭の / を含まない (例: "dev-spec"、"codex:review")
 type AgentOutput =
-  | { kind: "init"; sessionId: string; commands: { name: string; description: string }[] }
+  | { kind: "init"; sessionId: string }
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
   | { kind: "message_start"; parentToolUseId: string | null }
   | { kind: "output_chars"; characters: number; parentToolUseId: string | null }
@@ -651,7 +653,8 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | 分岐 | `forkSession(元の session_id, { dir: 元の cwd })`。元の会話の履歴が成立していなければ 409 にする。返った ID は成立済みとしてスレッドの会話の行に保存し、最初の指示から `resume` で送る |
 | 質問への回答 | `canUseTool` の `AskUserQuestion` を `onQuestion` が返すまで保留し、`{ behavior: "allow", updatedInput: { questions, answers } }` を返す |
 | 許可の確認 | `AskUserQuestion` 以外の `canUseTool` は、許可の扱いに関係なく `onPermission` に回し、開発者に確かめる。`allowedTools` に入れたツールは、SDK が `canUseTool` を呼ばずに許可する |
-| 候補の一覧 | 実行中なら `supportedCommands()`。実行が無ければ、同じプロジェクトで最後に受けた `init` の一覧を返す |
+| 候補の一覧 | 「候補の一覧の取り方」の表に従う |
+| 一覧だけを取る呼び出し | `query` を、値を出さない入力の流れと、`cwd`、`permissionMode: "bypassPermissions"`、`allowDangerouslySkipPermissions: true` で開く。`supportedCommands()` を待ち、結果が返っても失敗しても `close()` する。指示を送らないので、AI の利用枠を使わず、会話の記録も作らない。30 秒で返らなければ `close()` して失敗にする。子プロセスは会話の実行と同じく `spawnClaudeCodeProcess` で起動し、PID を記録する (「ランナーの再起動」の後始末に入れるため)。PoC `agent-sdk-commands` |
 | 1 回きりの呼び出し | `query` を `tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。目次などの更新 (`features/recap.md`) が使う |
 | 1 回きりの呼び出しの中断 | `CompleteParams.signal` があれば SDK の `options.abortController` と結び付ける。要約の期限は `features/recap.md`「番ごとの更新」に従う |
 
@@ -662,6 +665,25 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 - 配達: 配達直前に、共有排他の中で作業場所を確かめ、検証で得た worktree の識別子を実行に使う。古い実行を閉じて出力の消費を待つ間は、共有排他を外す。待機後は作業場所と届く前の指示・画像を読み直し、終了中なら配達しない
 - 出力の記録: worktree の片付けが共有排他を持っていて取れなければ、100 ms ごとに記録し直す。待つあいだは、その会話の出力を先へ読まない。完了を報告した AI は、片付けの最中も同じ番で出力を続けるためである (`features/implementation-flow.md`「完了」)
 - 出力の読み取りの失敗: `stopped` (`error`) を記録して実行を閉じる。この記録にも失敗したときは、ログに残して実行を閉じ、ランナーは動かし続ける。1 つの会話の記録の失敗で、ほかの会話の AI まで止めないためである。その会話は `working` のまま残り、ランナーの次の起動で `stopped` (`restarted`) になる (「ランナーの再起動」)
+
+#### 候補の一覧の取り方
+
+ランナーは、`GET /conversations/:id/commands` に、待たずに応答する。一覧を取るのに時間がかかるときは裏で取り、応答の `loading` を真にする。画面のサーバーとランナーのあいだの応答待ちは 10 秒で、指示を送る前の会話では Claude Code を起動して一覧を取るので、それより長くかかることがあるためである。
+
+上の行から順に見て、最初に当てはまる行を使う。
+
+| 状況 | 応答 | ランナーが裏で行うこと |
+| --- | --- | --- |
+| その会話の実行が開いていて、`init` を受けている | 実行の `commands()` の一覧。`loading` は偽。`commands()` が失敗したら、この行を飛ばして次の行へ進む | 一覧を、その会話とプロジェクトの一覧として覚える |
+| その会話か同じプロジェクトの覚えた一覧がある | 覚えた一覧 (会話の一覧を先に使う)。`loading` は偽 | なし |
+| 実行も覚えた一覧も無く、同じプロジェクトの前の一覧だけを取る呼び出しが失敗していた | 500 `commands_failed` (`message` は「スキルの一覧を読み込めませんでした: <理由>」) | 失敗を忘れる。次の問い合わせで取り直す |
+| 実行も覚えた一覧も無い | 空の一覧。`loading` は真 | 会話の `cwd` で、一覧だけを取る呼び出しを始める。同じプロジェクトの呼び出しが動いていれば、新しく始めない。取れたら、その会話とプロジェクトの一覧として覚える |
+
+- `init` を受ける前の実行では `commands()` を呼ばない。SDK の `supportedCommands()` は起動を待つので、応答待ちの 10 秒を超えることがあるためである
+- 実行が `init` を受けたら、ランナーはその実行の `commands()` を呼び、結果をその会話とプロジェクトの一覧として覚える。このとき、同じプロジェクトのほかの会話の一覧は消す。表の 1 行目で覚えるときも同じにする
+- 覚えた一覧はランナーのメモリに置き、ランナーの再起動で消える。実行の無い会話には覚えた一覧を返し、取り直さない。プロジェクトに足したスキルは、そのプロジェクトのどれかの会話で指示を送って実行が `init` を受けると、同じプロジェクトのどの会話の一覧にも入る
+- 一覧には、Agent SDK が返すもの (プロジェクトとユーザーのスキル、プラグインのスキル、Claude Code の組み込みのコマンド) をすべて入れ、並べ替えない。絞り方と並びは画面が決める (`features/conversation.md`「スキルとファイルの候補」)
+- 名前は Agent SDK のまま、先頭の `/` を含めない。画面のサーバーも足さずに渡す
 
 #### アプリのツールの受け渡し
 
@@ -707,7 +729,8 @@ type AppTool = {
     }
   ],
   "fallback": [{ "text": "了解しました。" }, { "end": "success" }],
-  "completions": [{ "purpose": "recap", "match": "", "text": "{\"toc\":[],\"decisions\":[],\"questions\":[]}" }]
+  "completions": [{ "purpose": "recap", "match": "", "text": "{\"toc\":[],\"decisions\":[],\"questions\":[]}" }],
+  "commands": [{ "name": "dev-spec", "description": "設計ループ。..." }]
 }
 ```
 
@@ -729,6 +752,7 @@ type AppTool = {
 - 偽物の `stopBackgroundTasks` と停止は、集合にタスクがあれば、すべて外して `background_task` (`running: false`) と空の `background_tasks` を流す。`after_background` は流さない。止めたタスクの ID を覚え、テストから読める
 - `after_background` には、`text`・`tool`・`shell` のどれかの段を入れる。ランナーは、指示を送っていない会話の番の始まりを `message_start`・`assistant_text`・`tool_use` で知る (本書「バックグラウンドのタスクの数」)。`end` だけの段では番の始まりが届かず、終わったタスクが 60 秒まで数に残る
 - 1 回きりの呼び出しには、`purpose` が同じで、`prompt` が `match` に合う最初の `completions` の `text` を返す。合うものが無ければ空の文字を返す。`text` の中身の形は、呼び出す機能が決める
+- `commands` は、一覧だけを取る呼び出しと、開いた実行の `commands()` の両方が返す一覧である。無ければ空の一覧を返す。名前は実物と同じく先頭の `/` を含めない
 - 時間を待つ段は持たない。作業中の状態は `hold` で作り、実時間を待たずにテストを進める
 - `shell` は、偽物の AI に git の操作 (コミット、push、merge) をさせるためにある。自動フローのテスト (`features/implementation-flow.md`、`features/design-review.md`) は、この段を使うか、テストのコードが先に git を操作する
 - `fork` は新しい UUID を返し、元の会話の規則をそのまま使う。再開は同じ台本の続きを使う
@@ -872,6 +896,8 @@ interface GhRunner {
 | 記録の保存 → `conversation_events`、`conversations` | インフラ (Repository) | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
 | SDK の実物と、SDK のメッセージからの写し | インフラ | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts` | 足す |
 | 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
+| 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
+| 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
 | アプリのツールの登録 | ユースケース | `src/runner/modules/conversation/usecase/app-tool-registry.ts` | 足す |
 | 子プロセスの記録と停止 | インフラ | `src/runner/modules/conversation/adapter/child-processes.ts` | 足す |
 | 時計とタイマー | ドメインの Port と実物 | `src/runner/modules/conversation/domain/clock.ts`、`src/runner/modules/conversation/adapter/system-clock.ts` | 足す |
@@ -885,9 +911,9 @@ interface GhRunner {
 ## エッジケースの決定
 
 1. **空・最小データ**: 最初の指示なしで会話を始めると、行だけを作り、記録は 0 件で `run_state` は `idle` にする。記録の無い会話の購読は、再送を 0 件にする。偽物の台本に合う規則も `fallback` も無いときは、`turn_end` (`success`) だけを流す
-2. **上限・境界値**: ツールの結果は 64 KiB、差分は 5,000 行、ツールの入力は値ごとに 16 KiB までを保存する。ツールの結果の画像は 1 枚 5 MB、1 件の結果に 20 枚までをファイルに書く。再送は 1 回の購読で 1,000 件まで、送り待ちは接続ごとに 8 MiB までとする。ソケットのパスは 103 バイトまでとする。バックグラウンドのタスクは、番が動かないまま、終わったタスクだけなら 60 秒、動いているタスクが残れば 30 分たつと数から外す
+2. **上限・境界値**: ツールの結果は 64 KiB、差分は 5,000 行、ツールの入力は値ごとに 16 KiB までを保存する。ツールの結果の画像は 1 枚 5 MB、1 件の結果に 20 枚までをファイルに書く。再送は 1 回の購読で 1,000 件まで、送り待ちは接続ごとに 8 MiB までとする。ソケットのパスは 103 バイトまでとする。一覧だけを取る呼び出しは 30 秒で打ち切る。バックグラウンドのタスクは、番が動かないまま、終わったタスクだけなら 60 秒、動いているタスクが残れば 30 分たつと数から外す
 3. **エラー時に利用者へ見えるもの**: ランナーにつながらないときは、操作の応答規則に従って画面にお知らせを出す。状態の合わない操作は 409 になる。AI の開始に失敗したとき (ログインの切れなど) は、`stopped` (`error`) にエラーの文を入れ、会話の末尾に止まった理由として出る
-4. **並行操作・二重実行**: ランナーは会話ごとに操作を 1 列に並べて処理する。同じ会話で 10 分以内に届いた同じ `client_id` の送信は、1 回だけ届けるか預ける。2 つ目のランナーは起動を失敗させる。マイグレーションは `db.lock` の排他のロックの中で当て、2 つ目のプロセスは当て済みの記録を見て何もしない
+4. **並行操作・二重実行**: ランナーは会話ごとに操作を 1 列に並べて処理する。同じ会話で 10 分以内に届いた同じ `client_id` の送信は、1 回だけ届けるか預ける。2 つ目のランナーは起動を失敗させる。一覧だけを取る呼び出しは、同じプロジェクトで同時に 1 本だけ動かし、そのあいだの問い合わせには読み込み中を返す。マイグレーションは `db.lock` の排他のロックの中で当て、2 つ目のプロセスは当て済みの記録を見て何もしない
 5. **再表示時の整合**: 画面はつなぎ直すと、`after` で続きの記録を受け取り、記録以外は API で読み直す。画面のサーバーが再起動したときも同じで、ランナーの AI は動き続ける。ランナーとのつながりが戻ったら、購読中の対象を SQLite から読み直して配信する
 6. **表示の寿命**: AI の書きかけの発言は、会話の末尾に逐次出し、同じ発言の保存か番の終わりで消える。保存しないので、画面を開き直すと書きかけは出ず、保存した発言から表示する
 7. **送る前のデータ**: 届く前の指示はランナーが SQLite に置き、ランナーの再起動でも消えない。番が正常に終わるまで届けない。待ちの消えた質問への回答は、送る前の回答のまま残り、開発者が送ると指示の文として届く。回答以外の指示を届けて AI が次の応答を始めると、その質問は回答済みになり、送る前の回答は消える
@@ -936,6 +962,9 @@ interface GhRunner {
 | 2 つのプロセスが同時に起動しても、マイグレーションは 1 回だけ当たる | 結合 |
 | マイグレーションを当て終えたランナーが動いているあいだも、画面のサーバーはロックを待たずに起動できる | 結合 |
 | 偽物は、台本の規則に合う指示に台本の出力を流し、止めるまで作業中のままでいられ、1 回きりの呼び出しには台本の文字を返す | 単体 |
+| 実行も覚えた一覧も無い会話で候補の一覧を問い合わせると、空の一覧と読み込み中が返る。続けて同じプロジェクトの別の会話で問い合わせても、一覧だけを取る呼び出しは 1 回だけ始まる。取れた後の問い合わせには、台本の一覧が先頭の `/` の無い名前のまま返る | 結合 |
+| 一覧だけを取る呼び出しが失敗すると、次の問い合わせに 500 `commands_failed` が 1 回だけ返り、その次の問い合わせで取り直しが始まる | 結合 |
+| SDK の実物の一覧だけを取る呼び出しは、`query` の `cwd` に渡された作業ディレクトリを入れ、`supportedCommands()` の結果を名前と説明の一覧で返し、結果が返ったときも 30 秒で返らないときも `close()` を呼ぶ (SDK の `query` を偽物に差し替える) | 単体 |
 | 偽物の台本で名前が mcp__sukuna__ で始まるツールを呼ぶと、登録した処理が呼ばれ、その戻り値がツールの結果になる | 結合 |
 | 偽物の台本の shell の段は、会話の作業ディレクトリでコマンドを実際に実行し、出力と終了コードをツールの結果に写す | 結合 |
 | gh の偽物は、引数が台本に合う最初の応答を返し、合わなければ fallback を返し、受けた引数を覚える | 単体 |

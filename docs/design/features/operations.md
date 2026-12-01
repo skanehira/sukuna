@@ -280,7 +280,7 @@ node dist/server/install.js update
 | `:tunmap <キー>` | ターミナルの入力中のキーの割り当てを外す |
 | 設定の画面のメニューの行「キーの割り当てを既定に戻す」 | y / n の確認のあと、`entries` を空にする |
 
-- 保存する行の `context` は 4 つ (`normal`・`visual`・`prompt`・`terminal`) である。コマンドで作るのは、`:map` と `:unmap` の `normal` の行と、`:tmap` と `:tunmap` の `terminal` の行である
+- 保存する行の `context` は `features/buffer-ui.md`「キーの割り当て > 仕組み」の `KeymapEntry` の値である。コマンドで作るのは、`:map` と `:unmap` の `normal` の行と、`:tmap` と `:tunmap` の `terminal` の行である
 - ターミナルの入力から Normal へ戻るキー (既定 `Ctrl+]`、動作 `terminal.normal`) も割り当ての項目で、`context` が `terminal` の行で保存する (BR-061)
 - コマンドの書き方と読み取り (場所の指定、キーの書き方、動作の名前の確かめ) は `features/buffer-ui.md` が行う。読めないときのお知らせも同書に従う
 - 画面は最新の `entries` の末尾に変更を足し、`PUT /api/settings/keymap` で丸ごと送る。画面は 200 の応答で割り当てとヘルプを更新する
