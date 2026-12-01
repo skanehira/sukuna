@@ -87,7 +87,7 @@ tailwind.config = { theme: { extend: {
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { EditorState, RangeSetBuilder, Prec } from "@codemirror/state";
-import { EditorView, Decoration, drawSelection, highlightActiveLine, gutter, GutterMarker } from "@codemirror/view";
+import { EditorView, Decoration, WidgetType, drawSelection, highlightActiveLine, gutter, GutterMarker } from "@codemirror/view";
 import { vim, Vim, getCM } from "@replit/codemirror-vim";
 
 /* ------------------------------------------------------------------ *
@@ -159,9 +159,11 @@ const CONV = mk([
   ["tool", "", { groupKey: "convtools", count: "2 件", id: "lastread", details: mk([
     ["tool", "● Read(src/booking/cancel.ts)  84 行", { go: { s: "file", file: "src/booking/cancel.ts" } }],
     ["tool", "● take_screenshot()"],
-    ["tool", "", { resultKey: "screenshot", count: "1 行・画像 1 件", change: "171:画像付きの結果", details: mk([
+    ["tool", "", { resultKey: "screenshot", count: "1 行・画像 3 件", change: "171:画像付きの結果", details: mk([
       ["tool", "  ⎿  Took a screenshot of the current page's viewport."],
-      ["shot", "    画像 1 / 1 (Enter で開く)"],
+      ["shot", "     画像 1 / 3"],
+      ["shot", "     画像 2 / 3", { sel: true }],
+      ["shot", "     画像 3 / 3"],
     ]) }],
   ]) }],
   ["you", "あなた", { id: "c3" }],
@@ -529,7 +531,7 @@ const LINE = {
   head: "text-[13px] font-bold text-ink app-head", you: "!leading-5", ai: "!leading-5", text: "", ask: "font-bold", tool: "font-mono text-[12px] text-muted", note: "text-[13px] text-muted",
   choice: "", action: "", item: "", wait: "text-wait", add: "font-mono text-[12px] bg-add", del: "font-mono text-[12px] bg-del", code: "font-mono text-[13px] whitespace-pre", tree: "font-mono text-[13px] whitespace-pre",
   dir: "font-mono text-[12px] text-muted whitespace-pre", file: "font-mono text-[13px] whitespace-pre", task: "whitespace-pre", bar: "", sep: "text-accent text-[12px] font-medium", gone: "!leading-[0px]", sect: "whitespace-pre app-head", row: "whitespace-pre", irow: "whitespace-pre",
-  act: "app-act", kv: "", rkv: "app-hang", key: "", agent: "whitespace-pre", ahead: "whitespace-pre app-colhead", step: "whitespace-pre", flow: "whitespace-pre text-[13px] text-muted", wt: "whitespace-pre", queued: "text-doing", skeleton: "app-skel", shot: "font-mono text-[12px] text-muted app-shot",
+  act: "app-act", kv: "", rkv: "app-hang", key: "", agent: "whitespace-pre", ahead: "whitespace-pre app-colhead", step: "whitespace-pre", flow: "whitespace-pre text-[13px] text-muted", wt: "whitespace-pre", queued: "text-doing", skeleton: "app-skel", shot: "font-mono text-[12px] text-muted",
 };
 const PAD = { head: 14, you: 4, ai: 4, sect: 8 };
 /* メニューの行の並びの前後の空きは、並び (app-btnrow) の余白で持つ */
@@ -642,6 +644,22 @@ const colClass = (l, m) => {
   const extra = l.k === "act" ? (m === 0 && l.nonum ? " invisible" : m === 0 && l.main ? " app-cap-main" : m === 1 ? (l.main ? " font-bold" : l.danger ? " text-wait" : "") + (l.done ? " text-accent" : "") : "") : (l.k === "row" || l.k === "irow") && m === 0 ? (l.unread ? " font-bold" : "") : (l.k === "row" || l.k === "irow") && m === 1 ? (l.sect === "判断待ち" ? " text-wait" : " text-muted") : (l.k === "task" || l.k === "agent") && m === 1 ? " " + ST[l.st][1] : "";
   return (colW(l.of || l.k, m) ? "inline-block align-bottom whitespace-pre overflow-hidden text-ellipsis " : "") + (COLC[l.k]?.[m] || "") + extra;
 };
+/* 画像の並びの 1 枚。左上に並びの中の番号を重ね、選んでいる画像に accent の 2px の枠を付ける */
+class ShotWidget extends WidgetType {
+  constructor(k, sel) { super(); this.k = k; this.sel = sel; }
+  eq(o) { return o.k === this.k && o.sel === this.sel; }
+  toDOM() {
+    const box = document.createElement("span");
+    box.className = "app-shot-item" + (this.sel ? " app-shot-sel" : "");
+    if (this.sel) box.setAttribute("data-sketch-change", "153:選んだ画像");
+    const img = document.createElement("img");
+    img.src = SHOTS[(this.k - 1) % SHOTS.length].replace("width%3D'320'%20height%3D'180'", "width%3D'1280'%20height%3D'720'"); img.alt = `画像 ${this.k}`;
+    const num = document.createElement("span");
+    num.className = "app-shot-num"; num.textContent = String(this.k);
+    box.append(img, num);
+    return box;
+  }
+}
 function decorate(lines, doc, demo) {
   const b = new RangeSetBuilder();
   let mine = false;
@@ -654,6 +672,15 @@ function decorate(lines, doc, demo) {
     const attrs = { ...(padTop(lines, n) || padBottom(lines, n) ? { style: `padding-top:${PAD[l.k] || 0}px` + gapStyle(lines, n) } : {}),
       ...(l.change || (l.k === "shot") ? { "data-sketch-change": l.change || "153:ツールの結果の画像" } : {}),
       ...(demo === "visual" && l.id === "d1" ? { "data-sketch-change": "165:文字単位の選択" } : {}) };
+    /* 画像の行は、続く画像の行のあいだの改行と行の文字を隠して 1 つの表示行にし、行ごとの画像を横に並べる。並びに入りきらない分は横にスクロールする */
+    if (l.k === "shot") {
+      const next = lines[n + 1]?.k === "shot", end = next ? doc.line(n + 2).from : line.to, k = Number((l.t.match(/画像 (\d+) \//) || [])[1] || 1);
+      let last = n; while (lines[last + 1]?.k === "shot") last += 1;
+      const rowOwn = mine ? ` app-${mine}` + (!body(lines[n - 1]) ? " app-turn-a" : "") + (!body(lines[last + 1]) ? " app-turn-z" : "") : "";
+      if (lines[n - 1]?.k !== "shot") b.add(line.from, line.from, Decoration.line({ class: "app-shotrow-cm" + rowOwn, attributes: { "data-sketch-change": l.change || "153:画像の並び" } }));
+      b.add(line.from, end, Decoration.replace({ widget: new ShotWidget(k, !!l.sel) }));
+      return;
+    }
     /* メニューの行は、続く行のあいだの改行を隠して 1 つの表示行にし、番号と名前をボタンで包む。説明の桁は隠す */
     if (l.k === "act") {
       const c = colsOf(l), nameEnd = line.from + c[0].length + 2 + c[1].length, end = sameRow(l, lines[n + 1]) ? doc.line(n + 2).from : line.to;
@@ -690,7 +717,8 @@ const THEME = (side) => EditorView.theme({
   "&": { flex: "1", minHeight: "0", color: "var(--ink)", backgroundColor: "transparent", fontSize: SIZE[side][0] + "px" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { fontFamily: SANS, lineHeight: SIZE[side][1] + "px", padding: side === "prompt" ? "4px 0" : "4px 0 24px" },
-  ".cm-content": { maxWidth: side === "list" || side === "table" ? "64rem" : "none", padding: "0", caretColor: side === "prompt" ? "var(--accent)" : "transparent" },
+  /* 本文の幅は、折り返さない画像の並びに引っ張られて広がらないよう、最小の幅を 0 にする */
+  ".cm-content": { maxWidth: side === "list" || side === "table" ? "64rem" : "none", minWidth: "0", padding: "0", caretColor: side === "prompt" ? "var(--accent)" : "transparent" },
   ".cm-line": { padding: side === "tree" ? "0 8px 0 4px" : side === "right" ? "0 12px 0 4px" : "0 16px 0 8px", borderRadius: "6px" },
   ".cm-line.bg-add, .cm-line.bg-del": { borderRadius: "0" },
   /* 見出しは、濃い太字と下の線で中身と分ける。列の見出しは、薄い地の帯にする。ツリーのプロジェクト名は線を引かない */
@@ -706,7 +734,13 @@ const THEME = (side) => EditorView.theme({
   ".cm-line.app-you": { backgroundColor: "var(--raised)", boxShadow: "inset 3px 0 0 var(--accent)", marginRight: "16px" },
   ".cm-line.app-ai": { boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--ink) 28%, transparent)" },
   ".cm-line.app-you.app-turn-a": { borderTopRightRadius: "8px" }, ".cm-line.app-you.app-turn-z": { borderBottomRightRadius: "8px" },
-  ".cm-line.app-shot": { paddingBottom: "calc(16rem + 8px)", backgroundImage: `url("${SHOTS[0]}")`, backgroundSize: "auto 16rem", backgroundRepeat: "no-repeat", backgroundPosition: "16px calc(100% - 4px)" },
+  /* 画像の並び。画像は高さ 16rem まで縮めて上端を揃え、間を 8px 空ける。入りきらない分は横にスクロールし、そのあいだスクロールバーを常に出す */
+  ".cm-line.app-shotrow-cm": { whiteSpace: "nowrap", overflowX: "auto", lineHeight: "0", padding: "4px 16px 8px 16px" },
+  ".cm-line.app-shotrow-cm::-webkit-scrollbar": { height: "8px" }, ".cm-line.app-shotrow-cm::-webkit-scrollbar-thumb": { backgroundColor: "var(--line)", borderRadius: "4px" },
+  ".app-shot-item": { position: "relative", display: "inline-block", verticalAlign: "top", marginRight: "8px", border: "1px solid var(--line)", borderRadius: "6px", overflow: "hidden" },
+  ".app-shot-item img": { display: "block", maxHeight: "16rem", maxWidth: "none" },
+  ".app-shot-item.app-shot-sel": { boxShadow: "0 0 0 2px var(--accent)" },
+  ".app-shot-num": { position: "absolute", left: "0", top: "0", backgroundColor: "var(--raised)", fontFamily: MONO, fontSize: "11px", lineHeight: "16px", padding: "0 4px", borderBottomRightRadius: "4px" },
   ".cm-line.app-skel": { backgroundImage: "linear-gradient(var(--raised), var(--raised))", backgroundSize: "60% 12px", backgroundRepeat: "no-repeat", backgroundPosition: "8px center", animation: "pulse 2s cubic-bezier(0.4,0,0.6,1) infinite" },
   ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--muted)", fontFamily: MONO, fontSize: "12px" },
   ".app-num .cm-gutterElement": { width: "2.5rem", textAlign: "right", paddingRight: "8px" }, ".app-num .cur": { color: "var(--ink)" },
@@ -1279,7 +1313,7 @@ function PC() {
     [{ ...l, t: `  ${resultOpen(l) ? "▾ 結果を隠す" : "▸ 結果を表示"} (${l.count})` }, ...(resultOpen(l) ? l.details : [])] : [l]);
   if (chat && !working && fresh !== goKey(v) && seen.has(goKey(v))) mainLines = mainLines.map((l) => (l.id === "unread" ? { k: "gone", t: "", id: l.id } : l));
   const mine = sent.filter((x) => x.key === key);
-  if (mine.length) mainLines = [...mainLines, ...mine.flatMap((x) => [{ k: "you", t: "あなた" }, ...x.text.split("\n").map((t) => ({ k: "text", t })), ...Array.from({ length: x.images }, (_, n) => ({ k: "shot", t: `画像 ${n + 1} / ${x.images} (Enter で開く)` }))]), { k: "sep", t: "──── AI が応答を作成中 ────" }];
+  if (mine.length) mainLines = [...mainLines, ...mine.flatMap((x) => [{ k: "you", t: "あなた" }, ...x.text.split("\n").map((t) => ({ k: "text", t })), ...Array.from({ length: x.images }, (_, n) => ({ k: "shot", t: `画像 ${n + 1} / ${x.images}` }))]), { k: "sep", t: "──── AI が応答を作成中 ────" }];
   const marks = {};
   stockHere.filter((s) => s.key === key).forEach((s) => { for (let n = s.line; n <= s.line2; n++) marks[n] = s.kind === "質問" ? "?" : "!"; });
   threadsHere.filter((t) => t.key === key).forEach((t) => { marks[t.line] = t.done ? "✓" : "?"; });

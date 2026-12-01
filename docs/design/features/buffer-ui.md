@@ -125,7 +125,8 @@ type FieldDef = {
 | `speaker` | 発言者の札 (あなた、AI) | 「発言の帯と札」 | 置けない |
 | `text` | 発言と文書の本文 | 既定の文字 | 置ける |
 | `ask` | AI が判断を求める質問の文 | 太字 | 置ける |
-| `tool` | ツールの実行と結果、発言と結果の画像の行 | 等幅 12px の muted。折り返した行は 5 文字分下げる。結果の行の「⎿」は 1 文字分の幅に収め、続きの行と字の頭を揃える | 置ける |
+| `tool` | ツールの実行と結果 | 等幅 12px の muted。折り返した行は 5 文字分下げる。結果の行の「⎿」は 1 文字分の幅に収め、続きの行と字の頭を揃える | 置ける |
+| `image` | 発言とツールの結果の画像。続く `image` の行のうち `seq` が同じものを、1 つの画像の並びにする | 行の文字を隠し、画像を横に並べる (`features/conversation.md`「画像の並び」) | 置ける |
 | `add` / `del` | 差分の追加と削除の行 | 等幅 12px、地の色 add / del、角なし | 置ける |
 | `code` | コードとファイルの中身 | 等幅 13px、空白をそのまま出す | 置ける |
 | `note` | 補足と、中身が空のときの案内 | 13px の muted | 置ける |
@@ -139,7 +140,7 @@ type FieldDef = {
 | `field` | 値の欄 (設定の値、issue の項目) | 「値の欄」 | 置ける |
 
 - 種類を足すときは本書に足す。各機能は、この表の種類だけを使う
-- `speaker`・`ask`・`tool`・`queued` は、バッファのウィンドウでだけ使う。`field` は部品のウィンドウでだけ使う。ほかの種類は、どちらの作りでも同じ見た目で出す
+- `speaker`・`ask`・`tool`・`image`・`queued` は、バッファのウィンドウでだけ使う。`field` は部品のウィンドウでだけ使う。ほかの種類は、どちらの作りでも同じ見た目で出す
 - 部品のウィンドウの行は、文字の空白をそのまま出し (先頭の空白の字下げを含む)、ウィンドウの幅を超えると折り返す。桁を持つ行は、桁ごとに「…」で切る。メニューの行は桁で描かず、ボタンで描く (「メニューの行」)
 - 桁を持つ行の幅と色は、桁の定義 (`ColumnDef`) で渡す。ウィンドウの見出しに置く列の見出しも、同じ定義から作る
 
@@ -267,6 +268,7 @@ type BufferProps = {
 - 発言の帯や追加・削除の行では、選ばれた文字の地を選択色で描く。選択の外には、発言や差分の元の色を出す
 - カーソルが空白にあるか、表示する文字が無い位置にあるときは、空白の 1 マスにブロックを出す
 - メニューの行には、ブロックカーソルを出さず、ボタンの地と輪郭で示す (「メニューの行」)
+- 画像の行にも、ブロックカーソルを出さず、選んだ画像の枠で示す (`features/conversation.md`「画像の並び」)
 - 選択の計算には CodeMirror Vim の範囲を使う。表示とコピーで同じ文字を扱う
 
 ### カーソルを置けない行
@@ -395,7 +397,7 @@ type BufferProps = {
 
 - `Ctrl+w h` / `Ctrl+w l` で、ツリー・主のウィンドウ・右のウィンドウの並びを左右に移る。端では動かない
 - `Ctrl+w j` で入力欄へ、`Ctrl+w k` で主のウィンドウへ移る。入力欄は開いたままにする
-- マウスでウィンドウを選ぶと、そのウィンドウへ移る。行のダブルクリックは Enter と同じにする。メニューの行のボタンは 1 回のクリックで実行し、ダブルクリックでは実行しない
+- マウスでウィンドウを選ぶと、そのウィンドウへ移る。行のダブルクリックは Enter と同じにする。メニューの行のボタンは 1 回のクリックで実行し、ダブルクリックでは実行しない。画像の行の画像は、1 回のクリックで選び、ダブルクリックで Enter と同じに開く (`features/conversation.md`「画像の並び」)
 - 確認・コマンド行・Space の候補を閉じたら、操作していたウィンドウに戻る
 
 右のウィンドウの決まりは次のとおりにする。
@@ -476,7 +478,7 @@ type KeymapEntry = {
 - `to` が `keys` の行は、Vim の `noremap` と同じく、別のキー列として扱う。移動のキーもこれで変えられる。部品のウィンドウでは、キー列を部品のウィンドウの操作として読む
 - アプリの動作を組み込みのキー (例: `j`) に割り当てると、そのキーでは組み込みの動きの代わりにアプリの動作が呼ばれる
 - `views` を持つ動作は、操作中のウィンドウの表示が `views` にあるときだけ呼ばれる。ほかの表示では、そのキーを組み込みの動きに渡す。目次と決まったことの `/` がこの形である
-- `lines` を持つ動作は、カーソルの行の種類が `lines` にあるときだけ呼ばれ、同じキーのほかの動作より先に呼ばれる。ほかの行では、そのキーを `lines` を持たない動作か組み込みの動きに渡す。メニューの行の `h` / `l` がこの形で、ファイルツリーのフォルダの行の `l` / `h` と会話の本文の `h` / `l` はそのまま動く
+- `lines` を持つ動作は、カーソルの行の種類が `lines` にあるときだけ呼ばれ、同じキーのほかの動作より先に呼ばれる。ほかの行では、そのキーを `lines` を持たない動作か組み込みの動きに渡す。メニューの行と画像の行の `h` / `l` がこの形で、ファイルツリーのフォルダの行の `l` / `h` と会話の本文の `h` / `l` はそのまま動く
 - `views` が重ならない動作どうしは、同じキーに割り当ててよい。キーを押すと、操作中のウィンドウの表示を `views` に持つ動作を呼ぶ。`zo` と `zc` がこの形で、差分の表示では差分を、ファイルツリーではフォルダを開け閉めする
 - 今の割り当ては、読み取り専用のバッファでは `Vim.mapCommand` と `Vim.defineAction` で当てる。部品のウィンドウ、入力欄、ターミナル、画像のモーダルでは本書のキーの受け口で当てる
 - 設定が変わったら (配信の `app` の `settings_changed`。`features/runtime.md`)、設定を API で読み直し、アプリの割り当てを全部外してから当て直す。開いている画面はそのまま使える
@@ -507,6 +509,7 @@ type KeymapEntry = {
 | Enter | `open` | 行の先を開く。メニューの行では実行する。値の欄では値を書く (「値の欄」) | Normal、部品のウィンドウの行単位の選択 | `buffer-ui` |
 | 番号 + Enter | `open` | その番号のメニューの行を実行する | Normal | `buffer-ui` |
 | `h` / `l` | `menu.prev` / `menu.next` | 並びの左 / 右のボタンへ移る (「メニューの行」) | Normal (メニューの行) | `buffer-ui` |
+| `h` / `l` | `image.row.prev` / `image.row.next` | 画像の並びの左 / 右の画像を選ぶ (`features/conversation.md`「画像の並び」) | Normal (画像の行) | `conversation` |
 | `-` | `back` | 1 つ前の画面へ戻る。右のウィンドウでは 1 つ前の表示へ | Normal | `buffer-ui` |
 | `:` | `cmdline` | コマンド行を開く | Normal、Visual | `buffer-ui` |
 | `q` | `right.close` | 右のウィンドウを閉じる | Normal | `buffer-ui` |
@@ -640,12 +643,12 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 | --- | --- |
 | 開く・戻る | `open`、`back`、`view.prev`、`view.next`、`jump.back`、`home`、`tree.focus`、`conversation.switch`、`conversation.list`、`conversation.close`、`files.open-path` |
 | ウィンドウ | `win.left`、`win.right`、`win.down`、`win.up`、`right.close` |
-| 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
+| 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.row.prev`、`image.row.next`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
 | 質問と指示 | `stock.question`、`stock.instruct`、`stock.list`、`item.edit`、`item.delete`、`item.undo`、`mark.next`、`mark.prev`、`stock.send.all`、`stock.send.questions`、`stock.send.instructions`、`stock.publish`、`thread.list`、`subagent.list` |
 | 状況を思い出す | `recap.recent`、`recap.toc`、`recap.decisions`、`recap.search` |
 | そのほか | `menu.prev`、`menu.next`、`cmdline`、`issue.new`、`timeline.open`、`timeline.next`、`timeline.prev`、`files.tree`、`files.folder-open`、`files.folder-close`、`files.grep`、`files.markdown-toggle`、`search.open`、`worktree.list`、`terminal.open`、`terminal.normal`、`field.increment`、`field.decrement` |
 | コマンド | 登録したコマンド (「コマンド (`:` で始まる)」の表) |
-| 移動と選択 (Vim と同じ) | 組み込みのキー (「既定の割り当て」の表の下の一覧)。部品のウィンドウで何もしないキーには「バッファだけ」と書く (メニューの行の `h` / `l` とファイルツリーの `l` / `h` はアプリの動作の節に出る) |
+| 移動と選択 (Vim と同じ) | 組み込みのキー (「既定の割り当て」の表の下の一覧)。部品のウィンドウで何もしないキーには「バッファだけ」と書く (メニューの行と画像の行の `h` / `l` と、ファイルツリーの `l` / `h` はアプリの動作の節に出る) |
 
 - 先頭に、Ctrl を使うキーは macOS のブラウザを前提にしていることを `note` の行で書く
 - ほかの機能が動作を足すときは、その機能設計書で節を決め、本書の表に足す
@@ -1115,7 +1118,7 @@ CodeMirror が更新中の間は、Vim のモード変更を画面の購読処�
 8. **状態の移り変わり**: モードは、Normal から `v` / `V` / `Ctrl+v` でビジュアル、`:` でコマンド、`i` で入力欄の Insert へ移る。入力欄は Insert と Normal を行き来し、Normal の Esc で閉じて Normal に戻る。Ctrl+Enter で送って閉じたときは、Insert からでも Normal に戻る。ターミナルの入力中は、割り当てのキーで Normal に戻り、`i` で戻る。確認は、どのモードの上にも出て、答えると元のモードに戻る。画像のモーダルも、どのモードの上にも開き、閉じると元のウィンドウとモードに戻る。部品のウィンドウは、Normal から `V` (`v`、`Ctrl+v`) で行単位の選択へ移り、文字と数の欄の Enter か `i` で INSERT へ移る。INSERT からは Enter で保存するか Esc でやめて Normal に戻る
 9. **自動で進むこと**: 末尾について行く指定のあるバッファだけ、追記と末尾の区画の書き換えでカーソルが動く。設定の変化を受けると、キーの割り当てを自動で当て直す。開発者が書いた文を、操作なしで送ることはしない
 10. **端末と画面をまたぐこと**: キーの割り当ては、サーバーに置いてどの端末でも同じにする (BR-071)。カーソル、開いている画面、右のウィンドウとその幅、操作中のウィンドウ、コマンドの履歴、ジャンプの履歴は、タブごとに持つ
-11. **並びと数え方**: メニューの番号は、ウィンドウの中で上から、ボタンの並びの中では左から 1 から振る。値の欄の選択肢の番号は、開いた選択肢の中で 1 から振る。部品のウィンドウの `<数>G` と `:<数>` は、置けない行も含めて 1 から数える。Space の候補は既定の割り当ての順に、設定で足したものを後ろに並べる。行番号は絶対行番号で、畳んで出さない行は無い。ボタンの並びは 1 つの表示行なので、並びの最初の行の行番号だけを出す。`<数>G` と `:<数>` はバッファの行で数え、並びの中の行も 1 行ずつ数える。ヘルプの節の並びは「ヘルプの中身」の表の順にする。補完のウィンドウの候補の並びは開いた機能が決め、選ぶ行は先頭の行から始める
+11. **並びと数え方**: メニューの番号は、ウィンドウの中で上から、ボタンの並びの中では左から 1 から振る。値の欄の選択肢の番号は、開いた選択肢の中で 1 から振る。部品のウィンドウの `<数>G` と `:<数>` は、置けない行も含めて 1 から数える。Space の候補は既定の割り当ての順に、設定で足したものを後ろに並べる。行番号は絶対行番号で、畳んで出さない行は無い。ボタンの並びと画像の並びは 1 つの表示行なので、並びの最初の行の行番号だけを出す。`<数>G` と `:<数>` はバッファの行で数え、並びの中の行も 1 行ずつ数える。ヘルプの節の並びは「ヘルプの中身」の表の順にする。補完のウィンドウの候補の並びは開いた機能が決め、選ぶ行は先頭の行から始める
 
 ## テスト方針
 
