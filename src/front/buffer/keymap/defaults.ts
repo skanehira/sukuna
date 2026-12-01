@@ -107,4 +107,8 @@ export const defaultKeymap: KeymapEntry[] = [
   { keys: "<Down>", context: "prompt", to: { action: "prompt.next" } },
   { keys: "<Tab>", context: "prompt", to: { action: "prompt.complete" } },
   { keys: "<C-]>", context: "terminal", to: { action: "terminal.normal" } },
+  { keys: "<C-n>", context: "image-modal", to: { action: "image.next" } },
+  { keys: "<C-p>", context: "image-modal", to: { action: "image.prev" } },
+  { keys: "<Esc>", context: "image-modal", to: { action: "image.close" } },
+  { keys: "q", context: "image-modal", to: { action: "image.close" } },
 ];

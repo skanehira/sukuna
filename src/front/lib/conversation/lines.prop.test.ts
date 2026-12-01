@@ -163,7 +163,7 @@ test.prop([
       ...eventLines(resultEvent(text.join("\n")), "c1", "/project", null, true).slice(1),
       ...images.map((id, index) => ({
         kind: "tool",
-        text: `     画像 ${index + 1} / ${images.length} (Enter で元の大きさで開く)`,
+        text: `     画像 ${index + 1} / ${images.length} (Enter で開く)`,
         seq: 9,
         image: {
           url: `/api/conversations/c1/images/${id}`,

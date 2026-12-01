@@ -201,10 +201,11 @@ async function fixture(
       })
     : undefined;
   if (conversations) disposals.push(conversations.start());
+  const openExternal = vi.fn<(url: string) => void>();
   const services = {
     api,
     stock,
-    openExternal: () => {},
+    openExternal,
     trackDraft: conversations?.trackReviewDraft ?? (() => {}),
     watchDraft: conversations?.watchReviewDraft ?? (() => () => {}),
     schedule,
@@ -302,6 +303,7 @@ async function fixture(
     saveDraft,
     sent,
     controller,
+    openExternal,
     notify,
     mounted,
     press,
@@ -507,6 +509,68 @@ it("画像が読み込めないときは URL の行を残す", async () => {
   fireEvent.error(image);
   expect(screen.queryByRole("img", { name: "予約一覧" })).not.toBeInTheDocument();
   expect(screen.getByText(url, { exact: true })).toBeVisible();
+});
+
+it("（US-033）証跡の画像 2 件の 2 件目の行で Enter を押すと、証跡の画像の並びの 2 件目からモーダルに出す", async () => {
+  const urls = ["list", "detail"].map((name) => `https://evidence.example.test/${name}.png`);
+  const f = await fixture({
+    ...response,
+    evidence: {
+      markdown: `![一覧](${urls[0]})\n![詳細](${urls[1]})`,
+      images: [
+        { alt: "一覧", url: urls[0] },
+        { alt: "詳細", url: urls[1] },
+      ],
+    },
+  });
+  await f.enter(urls[1]);
+  expect({
+    modal: f.controller.snapshot().imageModal,
+    opened: f.openExternal.mock.calls,
+  }).toEqual({ modal: { urls, index: 1 }, opened: [] });
+});
+
+it("（US-033）証跡の 1 件目の画像を読み込めないときは、1 件目の行の Enter で新しいタブに開き、2 件目の行の Enter で 2 件目だけの並びをモーダルに出す", async () => {
+  const urls = ["list", "detail"].map((name) => `https://evidence.example.test/${name}.png`);
+  const f = await fixture({
+    ...response,
+    evidence: {
+      markdown: `![一覧](${urls[0]})\n![詳細](${urls[1]})`,
+      images: [
+        { alt: "一覧", url: urls[0] },
+        { alt: "詳細", url: urls[1] },
+      ],
+    },
+  });
+  fireEvent.error(await screen.findByRole("img", { name: "一覧" }));
+  await f.enter(urls[0]);
+  const afterFirst = {
+    modal: f.controller.snapshot().imageModal,
+    opened: [...f.openExternal.mock.calls],
+  };
+  await f.enter(urls[1]);
+  expect({
+    afterFirst,
+    afterSecond: f.controller.snapshot().imageModal,
+  }).toEqual({
+    afterFirst: { modal: null, opened: [[urls[0]]] },
+    afterSecond: { urls: [urls[1]], index: 0 },
+  });
+});
+
+it("（US-033）読み込めなかった証跡の画像を、読み直した後に読み込めたときは、その行の Enter でモーダルの並びに入れる", async () => {
+  const url = "https://evidence.example.test/list.png";
+  const evidence = (alt: string) => ({ markdown: `![${alt}](${url})`, images: [{ alt, url }] });
+  const f = await fixture({ ...response, evidence: evidence("一覧") });
+  fireEvent.error(await screen.findByRole("img", { name: "一覧" }));
+  f.set({ ...response, evidence: evidence("一覧 (読み直し)") });
+  await f.enter("GitHub から読み直す");
+  fireEvent.load(await screen.findByRole("img", { name: "一覧 (読み直し)" }));
+  await f.enter(url);
+  expect({
+    modal: f.controller.snapshot().imageModal,
+    opened: f.openExternal.mock.calls,
+  }).toEqual({ modal: { urls: [url], index: 0 }, opened: [] });
 });
 
 it.each([

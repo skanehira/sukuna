@@ -49,7 +49,6 @@ export type PromptSpec = {
   images?: number;
   pastedImages?: PastedImage[];
   removeImage?(id: string): void;
-  openImage?(image: PastedImage): void;
   clearImages?(): void | Promise<void>;
   submit(text: string): void | boolean | Promise<void | boolean>;
   close(this: void, text: string): void;
@@ -127,7 +126,10 @@ export type BufferSnapshot = {
   confirmation: { text: string; context: ActionContext; choicesInText?: boolean } | null;
   notice: { message: string; kind: "error" | "info" } | null;
   field?: "text" | "choice" | null;
+  imageModal: ImageModal | null;
 };
+export type ImageModal = { urls: readonly string[]; index: number };
+type ImageReturn = { side: string; position?: SavedPosition; line?: LineInfo };
 export type ControllerOptions = {
   positions?: PositionStore;
   keymap?: KeymapPort;
@@ -190,6 +192,7 @@ export class BufferController {
   private opening = 0;
   private interaction = 0;
   private restoration: PendingJump | null = null;
+  private imageReturn: ImageReturn | null = null;
   constructor(options: ControllerOptions = {}) {
     this.options = { ...options };
     this.positions = options.positions ?? new PositionStore();
@@ -208,6 +211,7 @@ export class BufferController {
       promptImage: null,
       confirmation: null,
       notice: null,
+      imageModal: null,
     };
     const builtins: [string, string, string, () => void][] = [
       ["open", "開く・実行する", "開く・戻る", () => this.open()],
@@ -338,12 +342,15 @@ export class BufferController {
       ],
       [
         "prompt.image.open",
-        "選んだ画像を元の大きさで開く",
+        "選んだ画像をモーダルに出す",
         () => {
-          const image = this.state.prompt?.pastedImages?.find(
-            ({ id }) => id === this.state.promptImage,
-          );
-          if (image) this.state.prompt?.openImage?.(image);
+          const images = this.state.prompt?.pastedImages ?? [];
+          const index = images.findIndex(({ id }) => id === this.state.promptImage);
+          if (index >= 0)
+            this.openImageModal(
+              images.map(({ url }) => url),
+              index,
+            );
         },
       ],
       ["prompt.image.leave", "本文の Normal へ戻る", () => this.focus("prompt")],
@@ -358,6 +365,22 @@ export class BufferController {
         fromPrompt: true,
         run: () => {
           if (this.state.promptImage !== null) run();
+        },
+      });
+    const modalActions: [string, string, () => void][] = [
+      ["image.next", "次の画像を出す", () => this.stepImage(1)],
+      ["image.prev", "前の画像を出す", () => this.stepImage(-1)],
+      ["image.close", "画像のモーダルを閉じる", () => this.closeImageModal()],
+    ];
+    for (const [name, label, run] of modalActions)
+      this.actions.register({
+        name,
+        label,
+        group: "会話",
+        where: "画像のモーダル",
+        fromPrompt: true,
+        run: () => {
+          if (this.state.imageModal) run();
         },
       });
     this.actions.subscribe(() => {
@@ -533,6 +556,14 @@ export class BufferController {
   }
   receivePromptImageKey = (event: KeyboardEvent): void => {
     if (this.state.promptImage === null || this.state.confirmation || event.metaKey) return;
+    this.receiveContextKey("prompt-images", event);
+  };
+  receiveImageModalKey = (event: KeyboardEvent): boolean => {
+    if (!this.state.imageModal || event.metaKey) return false;
+    this.receiveContextKey("image-modal", event);
+    return true;
+  };
+  private receiveContextKey(context: KeymapEntry["context"], event: KeyboardEvent): void {
     event.preventDefault();
     if (event.isComposing) return;
     const token = eventKey(event);
@@ -540,7 +571,7 @@ export class BufferController {
     const keys = `${this.state.prefix}${token}`;
     const entries = this.bindings.filter(
       (entry) =>
-        entry.context === "prompt-images" &&
+        entry.context === context &&
         entry.to !== null &&
         "action" in entry.to &&
         this.canRun(entry.to.action, "", true),
@@ -551,7 +582,7 @@ export class BufferController {
       void this.run(exact.to.action);
     } else
       this.update({ prefix: entries.some((entry) => entry.keys.startsWith(keys)) ? keys : "" });
-  };
+  }
   move(direction: number): void {
     const order = ["tree", "main", "right"].filter((side) => this.windows.has(side));
     const index = Math.max(0, order.indexOf(this.state.active));
@@ -885,12 +916,13 @@ export class BufferController {
     this.hints.set(view, hints);
     this.update({});
   }
-  currentHints(): Hint[] {
+  currentHints({ belowModal = false } = {}): Hint[] {
     if (this.state.confirmation)
       return [
         ["y", "実行する"],
         ["n", "やめる"],
       ];
+    if (this.state.imageModal && !belowModal) return this.imageModalHints(this.state.imageModal);
     if (this.state.mode === "TERMINAL") return [["terminal.normal", "Normal へ"]];
     if (this.state.prompt && this.state.active === "prompt" && this.state.promptImage !== null)
       return promptImageHints;
@@ -970,6 +1002,66 @@ export class BufferController {
       (entry) =>
         entry.context === "normal" && entry.to && "action" in entry.to && entry.to.action === name,
     )?.keys;
+  }
+  private imageModalHints(modal: ImageModal): Hint[] {
+    const close = this.bindings.some(
+      (entry) =>
+        entry.context === "image-modal" &&
+        entry.keys === "<Esc>" &&
+        entry.to !== null &&
+        "action" in entry.to &&
+        entry.to.action === "image.close",
+    )
+      ? "Esc"
+      : "image.close";
+    const step: Hint[] = [
+      ["image.next", "次の画像"],
+      ["image.prev", "前の画像"],
+    ];
+    return [...(modal.urls.length > 1 ? step : []), [close, "閉じる"]];
+  }
+  openImageModal(urls: readonly string[], index: number): void {
+    if (this.state.confirmation) return;
+    const side = this.state.active;
+    const handle = side === "prompt" ? undefined : this.window(side);
+    const position = handle?.position();
+    this.imageReturn = {
+      side,
+      ...(position ? { position, line: handle!.lines()[position.line] } : {}),
+    };
+    this.update({ imageModal: { urls: [...urls], index } });
+  }
+  private stepImage(step: number): void {
+    const modal = this.state.imageModal;
+    if (!modal) return;
+    const index = Math.max(0, Math.min(modal.index + step, modal.urls.length - 1));
+    if (index !== modal.index) this.update({ imageModal: { ...modal, index } });
+  }
+  closeImageModal(): void {
+    if (!this.state.imageModal) return;
+    const back = this.imageReturn;
+    this.imageReturn = null;
+    this.update({ imageModal: null });
+    if (back?.side === "prompt") {
+      if (!this.state.prompt) this.focusMain();
+      else if (this.state.promptImage !== null) this.promptImagesFocus?.();
+      return;
+    }
+    const handle = back && this.window(back.side);
+    if (!back?.position || !handle) return;
+    this.focus(back.side);
+    const { line, column, topLine } = back.position;
+    const same = (info: LineInfo | undefined) =>
+      info !== undefined &&
+      info.id === back.line?.id &&
+      info.seq === back.line?.seq &&
+      info.seqLine === back.line?.seqLine &&
+      info.text === back.line?.text;
+    const lines = handle.lines();
+    const found = same(lines[line]) ? line : lines.findIndex(same);
+    handle.place(
+      found < 0 ? back.position : { line: found, column, topLine: topLine + found - line },
+    );
   }
   private fieldHints(line: LineInfo): Hint[] {
     const field = line.field;
@@ -1315,6 +1407,10 @@ export class BufferController {
       this.commandRetry = null;
       this.closePrompt();
       this.dismissConfirmation();
+      if (this.state.imageModal) {
+        this.imageReturn = null;
+        this.update({ imageModal: null });
+      }
     }
     this.opening += 1;
     this.options.url = url;

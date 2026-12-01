@@ -20,8 +20,9 @@ export function StatusLine({
   state: BufferSnapshot;
   disconnected?: boolean;
 }) {
-  const context =
-    state.mode === "TERMINAL"
+  const context = state.imageModal
+    ? "image-modal"
+    : state.mode === "TERMINAL"
       ? "terminal"
       : state.mode === "IMAGE"
         ? "prompt-images"

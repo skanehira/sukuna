@@ -116,7 +116,7 @@ describe("会話の行", () => {
       { kind: "text", text: "次の行", seq: 1, seqLine: 1 },
       {
         kind: "tool",
-        text: "画像 1 / 2 (Enter で元の大きさで開く)",
+        text: "画像 1 / 2 (Enter で開く)",
         seq: 1,
         image: {
           url: "/api/conversations/c1/images/01J0000000000000000000000A",
@@ -125,7 +125,7 @@ describe("会話の行", () => {
       },
       {
         kind: "tool",
-        text: "画像 2 / 2 (Enter で元の大きさで開く)",
+        text: "画像 2 / 2 (Enter で開く)",
         seq: 1,
         image: {
           url: "/api/conversations/c1/images/01J0000000000000000000000B",
@@ -152,7 +152,7 @@ describe("会話の行", () => {
       { kind: "speaker", text: "あなた", seq: 1 },
       {
         kind: "tool",
-        text: "画像 1 / 1 (Enter で元の大きさで開く)",
+        text: "画像 1 / 1 (Enter で開く)",
         seq: 1,
         image: {
           url: "/api/conversations/c1/images/01J0000000000000000000000A",
@@ -397,7 +397,7 @@ describe("会話の行", () => {
         { kind: "tool", text: "  ⎿  Took a screenshot.", seq: 5, seqLine: 0 },
         {
           kind: "tool",
-          text: "     画像 1 / 2 (Enter で元の大きさで開く)",
+          text: "     画像 1 / 2 (Enter で開く)",
           seq: 5,
           image: {
             url: "/api/conversations/c1/images/01J0000000000000000000000A",
@@ -406,7 +406,7 @@ describe("会話の行", () => {
         },
         {
           kind: "tool",
-          text: "     画像 2 / 2 (Enter で元の大きさで開く)",
+          text: "     画像 2 / 2 (Enter で開く)",
           seq: 5,
           image: {
             url: "/api/conversations/c1/images/01J0000000000000000000000B",
@@ -425,7 +425,7 @@ describe("会話の行", () => {
         { kind: "tool", text: "  ▾ 結果を隠す (画像 1 件)", seq: 5, id: "result:5" },
         {
           kind: "tool",
-          text: "  ⎿  画像 1 / 1 (Enter で元の大きさで開く)",
+          text: "  ⎿  画像 1 / 1 (Enter で開く)",
           seq: 5,
           image: {
             url: "/api/conversations/c1/images/01J0000000000000000000000A",

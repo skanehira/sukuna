@@ -35,7 +35,7 @@ import type {
   PromptSpec,
   RecordTarget,
 } from "../../buffer/controller";
-import type { LineInfo } from "../../buffer/line";
+import { withImageModal, type LineInfo } from "../../buffer/line";
 import { canPlaceCursor } from "../../buffer/no-cursor";
 import type { WorkMonitor } from "./work-monitor";
 import type { RecapSession } from "../recap/session";
@@ -75,7 +75,6 @@ export type ConversationEnvironment = {
   id(): string;
   now(): number;
   schedule(callback: () => void, ms: number): () => void;
-  openExternal?(url: string): void;
 };
 type QuestionEvent = Extract<Event, { type: "question" }>;
 type WorkingSignals = { online: boolean; outputTokens: number | null };
@@ -732,12 +731,7 @@ export class ConversationSession {
     this.emit();
   }
   private withImageOpeners(lines: ConversationLine[]): LineInfo[] {
-    const env = this.env;
-    if (!env.openExternal) return lines;
-    return lines.map((line) => {
-      const image = line.image;
-      return image ? { ...line, open: () => env.openExternal?.(image.url) } : line;
-    });
+    return withImageModal(lines, (urls, index) => this.controller.openImageModal(urls, index));
   }
   private archiveQuestion(answers?: Answers, chronological = false): void {
     const question = this.question;
@@ -1085,7 +1079,6 @@ export class ConversationSession {
       scope: this.id,
       initialText: content.text,
       removeImage: (id) => this.removeImage(id),
-      openImage: (image) => this.env.openExternal?.(image.url),
       clearImages: () => this.clearImages(),
       commands: this.state.data!.commands,
       allowEmpty: true,

@@ -62,6 +62,9 @@ const actionOrder = new Map(
     "prompt.image.open",
     "prompt.image.leave",
     "prompt.image.insert",
+    "image.next",
+    "image.prev",
+    "image.close",
     "agent.stop",
     "diff.expand",
     "diff.collapse",
@@ -173,6 +176,7 @@ export function helpLines(
     visual: "Visual",
     prompt: "入力欄",
     "prompt-images": "入力欄の画像の段",
+    "image-modal": "画像のモーダル",
     terminal: "ターミナル",
   };
   for (const entry of entries) {

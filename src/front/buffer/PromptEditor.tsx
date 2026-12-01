@@ -397,7 +397,7 @@ export function PromptEditor({
       ) : null}
       <div className="px-3 pb-2 text-xs text-muted">
         {selectedImage !== null
-          ? hintText(controller, controller.currentHints(), "prompt-images")
+          ? hintText(controller, controller.currentHints({ belowModal: true }), "prompt-images")
           : mode === "INSERT" || mode === "REPLACE"
             ? `Esc Normal へ　Ctrl+Enter ${spec.interruptVerb ?? spec.verb}`
             : `Enter ${spec.verb}　${spec.interrupt ? `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}　` : ""}Esc ${promptCloseHint(spec)}`}
