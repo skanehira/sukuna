@@ -3,7 +3,7 @@ import type { Thread } from "../../../shared/stock";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import type { StockSession } from "../../lib/stock/session";
-import { FileBuffer } from "../files/FileBuffer";
+import { ItemWindow } from "../../items/ItemWindow";
 import { quotePreview } from "./StockWindow";
 
 export const threadListView = "stock-thread-list";
@@ -44,11 +44,12 @@ export function ThreadList({
   }, [state, open]);
   return (
     <Frame title={`スレッド: ${title}`} side="right">
-      <FileBuffer
+      <ItemWindow
         side="right"
         viewName={threadListView}
         lines={lines}
         ready={state.loaded.threads || state.errors.threads !== undefined}
+        onReady={() => {}}
       />
     </Frame>
   );

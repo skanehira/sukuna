@@ -5,7 +5,7 @@ import type { LineInfo } from "../../buffer/line";
 import type { FileViewContext } from "../../lib/files/context";
 import { singleLine } from "../../lib/files/display";
 import { Skeleton } from "../../shell/loading";
-import { FileBuffer } from "./FileBuffer";
+import { ItemWindow } from "../../items/ItemWindow";
 
 export function SearchResults({
   files,
@@ -77,11 +77,12 @@ export function SearchResults({
   return (
     <Frame title={title} side="main" active>
       {data || error ? (
-        <FileBuffer
+        <ItemWindow
           lines={lines}
           viewName="file-search"
           side="table"
           posKey={`${entry}:main:file-search`}
+          onReady={() => {}}
         />
       ) : (
         <Skeleton side="table" />

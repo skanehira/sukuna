@@ -8,10 +8,7 @@ export type ColHeadProps = {
 };
 
 function leftInset(side: BufferSide): number {
-  const metrics = sideMetrics(side);
-  return (
-    metrics.markWidth + (metrics.numbers ? 40 : 0) + (side === "tree" || side === "right" ? 4 : 8)
-  );
+  return sideMetrics(side).markWidth + (side === "tree" || side === "right" ? 4 : 8);
 }
 
 export function ColHead({ columns, side }: ColHeadProps) {

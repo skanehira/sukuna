@@ -3,6 +3,27 @@ import { displayKeys } from "./keymap/notation";
 import { vimKeys } from "./keymap/vim-builtins";
 import type { LineInfo } from "./line";
 import type { CommandInfo, CommandRegistry } from "./commands";
+const bufferOnlyKeys = new Set([
+  "h",
+  "l",
+  "w",
+  "b",
+  "e",
+  "0",
+  "^",
+  "$",
+  "f",
+  "t",
+  ";",
+  ",",
+  "*",
+  "iw",
+  "aw",
+  'i"',
+  'a"',
+  "i(",
+  "a(",
+]);
 export const helpGroups: HelpGroup[] = [
   "開く・戻る",
   "ウィンドウ",
@@ -173,6 +194,13 @@ export function helpLines(
   const available = vimKeys.filter(
     (keys) => !globalMappings.some((entry) => keys.startsWith(entry.keys)),
   );
-  lines.push({ kind: "text", text: available.map(displayKeys).join("、") });
+  lines.push({
+    kind: "text",
+    text: available
+      .map((keys) =>
+        bufferOnlyKeys.has(keys) ? `${displayKeys(keys)} (バッファだけ)` : displayKeys(keys),
+      )
+      .join("、"),
+  });
   return lines;
 }

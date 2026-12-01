@@ -75,14 +75,14 @@ test("完了の issue の行の dd から残した worktree を消すと、行�
 }) => {
   await page.goto(`/projects/${keptProject}`);
   const project = page.getByRole("region", { name: "kept-worktree", exact: true });
-  const buffer = project.getByRole("textbox", { name: "バッファ", exact: true });
-  const row = project.locator(".cm-line").filter({ hasText: `#8 ${title}` });
+  const buffer = project.getByRole("listbox");
+  const row = project.locator('[role="option"]').filter({ hasText: `#8 ${title}` });
   await expect(buffer).toBeFocused();
   await expect(row.getByText("worktree を残しました", { exact: false })).toBeVisible();
   await capture(page, "worktree を残した完了の行があるプロジェクトの画面");
 
   await page.keyboard.press("/");
-  await expect(project.locator(".cm-vim-panel input")).toBeFocused();
+  await expect(project.page().getByRole("textbox", { name: "検索" })).toBeFocused();
   await page.keyboard.insertText(title);
   await page.keyboard.press("Enter");
   await expect(buffer).toBeFocused();

@@ -1,5 +1,5 @@
 import { Component, type ReactNode } from "react";
-import { Buffer } from "../buffer/Buffer";
+import { ItemWindow } from "../items/ItemWindow";
 
 export function WindowError({
   message,
@@ -16,7 +16,7 @@ export function WindowError({
     <div className="flex min-h-0 flex-1 flex-col items-start gap-5 overflow-auto px-4 py-8 text-[13px]">
       {keyboardBuffer ? (
         <div className="flex min-h-14 w-full flex-col" role="alert">
-          <Buffer
+          <ItemWindow
             key={message}
             side="main"
             temporary

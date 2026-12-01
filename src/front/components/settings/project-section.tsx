@@ -6,18 +6,17 @@ import type { ProjectSettings } from "../../../shared/api/project";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferController, BufferSnapshot } from "../../buffer/controller";
 import type { ActionContext } from "../../buffer/keymap/registry";
-import type { LineInfo } from "../../buffer/line";
+import type { FieldValue, LineInfo } from "../../buffer/line";
 import type { InboxStore } from "../../lib/inbox-store";
 import {
   ProjectSettingsRequestError,
   type ProjectSettingsApi,
 } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
-import { parseProjectSetting, projectFields } from "./project-setting-values";
+import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const flowAction = "settings.flow.toggle";
 const projectFlowAction = "settings.project-flow.toggle";
-const editAction = "settings.project.edit";
 const registerAction = "settings.project.register";
 const removeAction = "settings.project.remove";
 const importAction = "settings.project.github-import";
@@ -41,6 +40,7 @@ export type ProjectSection = {
   startAtProject: boolean;
   waitingForProject: boolean;
   missingProject?: { onHome: () => void; onReload: () => void };
+  saveField?: (name: string, value: FieldValue) => Promise<void>;
 };
 
 export const projectSettingsUrl = (id: string) => `/settings?project=${encodeURIComponent(id)}`;
@@ -63,29 +63,37 @@ function menu(action: string, label: string, detail = "", danger = false): LineI
 
 const forProject = (action: string, id: string) => `${action}:${id}`;
 
-function pair(id: string, label: string, value: string, action?: string): LineInfo {
-  return {
-    kind: "pair",
-    id,
-    colDef: "settings",
-    text: `${label}  ${value}`,
-    cols: [label, value],
-    ...(action ? { action, editLabel: label } : {}),
-  };
+function pair(id: string, label: string, value: string): LineInfo {
+  return { kind: "pair", id, colDef: "settings", text: `${label}  ${value}`, cols: [label, value] };
+}
+
+function fieldLines(project: ProjectSettings): LineInfo[] {
+  return projectSettings.flatMap((setting) => {
+    const field = projectField(setting, project);
+    const line: LineInfo = {
+      kind: "field",
+      id: `settings.project.${setting.key}`,
+      colDef: "settings",
+      text: field.label,
+      field,
+    };
+    return setting.key === "name"
+      ? [
+          pair(
+            "settings.project.flow",
+            "このプロジェクトの自動フロー",
+            project.flowPaused ? "停止中" : "動作中",
+          ),
+          line,
+        ]
+      : [line];
+  });
 }
 
 function projectLines(project: ProjectSettings): LineInfo[] {
   return [
     { kind: "heading", id: "settings.project", text: `プロジェクト ${project.name}` },
-    ...projectFields.map((field) =>
-      pair(
-        `settings.project.${field.key ?? field.label}`,
-        field.label,
-        field.value(project),
-        field.key === undefined ? undefined : forProject(editAction, project.id),
-      ),
-    ),
-    { kind: "note", text: "値の行で i を押すと、その値を書けます。" },
+    ...fieldLines(project),
     menu(
       forProject(projectFlowAction, project.id),
       `このプロジェクトの${flowLabel(project.flowPaused)}`,
@@ -243,7 +251,6 @@ export function useProjectSection(
   const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
   const id = selectedProjectId(index, selectedId);
   const { mutate: updateCache } = useSWRConfig();
-  const editPrompt = useRef<{ projectId: string; promptId: number } | null>(null);
   const { data, error, mutate } = useSWR(
     id ? projectKey(id) : null,
     ([, projectId]) => api.get(projectId),
@@ -265,18 +272,6 @@ export function useProjectSection(
     selectedId,
     detailMissing || missing,
   );
-  useEffect(() => {
-    const edit = editPrompt.current;
-    if (
-      missing &&
-      edit?.projectId === selectedId &&
-      controller.snapshot().promptId === edit.promptId
-    ) {
-      editPrompt.current = null;
-      controller.closePrompt();
-    }
-  }, [controller, missing, selectedId]);
-
   useEffect(() => {
     if (!id) return;
     return subscribeInbox((message) => {
@@ -352,35 +347,8 @@ export function useProjectSection(
       ),
     ];
     if (project) {
-      const { id, name } = project;
+      const { id } = project;
       remove.push(
-        act(forProject(editAction, id), "プロジェクトの設定を書く", ({ window }) => {
-          const line = controller.currentLine(window);
-          const field = projectFields.find(
-            ({ key }) => key && line?.id === `settings.project.${key}`,
-          );
-          const key = field?.key;
-          if (!field || !key) return;
-          controller.openPrompt({
-            label: field.label,
-            target: name,
-            verb: "保存する",
-            initialText: field.value(project),
-            allowEmpty: true,
-            async submit(text) {
-              const patch = parseProjectSetting(key, text);
-              if (!patch) throw new Error(`${field.label}に書ける値: ${field.allowed}`);
-              if (selectedId !== null && selectedProjectId(projects.snapshot(), selectedId) !== id)
-                throw new Error("プロジェクトが見つかりません");
-              await updateCache(projectKey(id), () => api.update(id, patch));
-              controller.notify(`${field.label}を書き換えました`);
-            },
-            close() {
-              editPrompt.current = null;
-            },
-          });
-          editPrompt.current = { projectId: id, promptId: controller.snapshot().promptId };
-        }),
         act(
           forProject(projectFlowAction, id),
           `このプロジェクトの${flowLabel(project.flowPaused)}`,
@@ -413,6 +381,18 @@ export function useProjectSection(
     updateCache,
   ]);
 
+  const saveField = useCallback(
+    async (name: string, value: FieldValue) => {
+      const target = projectPatch(name, value);
+      if (!target) return;
+      const { id, patch } = target;
+      if (selectedId !== null && selectedProjectId(projects.snapshot(), selectedId) !== id)
+        throw new Error("プロジェクトが見つかりません");
+      await updateCache(projectKey(id), () => api.update(id, patch));
+    },
+    [api, projects, selectedId, updateCache],
+  );
+
   const listingError = index.error?.message;
   const detailError = error instanceof Error ? error.message : undefined;
   const problem = detailError ?? (!index.data ? listingError : undefined);
@@ -438,6 +418,7 @@ export function useProjectSection(
             menu(registerAction, registerTitle),
           ],
     startAtProject: selectedId !== null && project !== undefined,
+    saveField,
     waitingForProject: selectedId !== null && waiting,
     ...(missing
       ? {

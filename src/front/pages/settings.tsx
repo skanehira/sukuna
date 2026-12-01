@@ -100,6 +100,7 @@ export function SettingsPage({
           columns={displayColumns}
           lines={lines}
           startLine={startLine}
+          onFieldSave={projectSection?.saveField}
         />
       )}
     </Frame>

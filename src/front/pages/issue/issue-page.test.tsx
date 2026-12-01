@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { expect, it, vi } from "vite-plus/test";
@@ -12,6 +11,7 @@ import type { ConversationSession } from "../../lib/conversation/session";
 import type { IssueDesign } from "./design-view";
 import { IssuePage } from "./issue-page";
 import { issueApi, issueView } from "./issue.test-support";
+import { lineView } from "../../items/item-window.test-support";
 
 const noFeed = () => () => {};
 
@@ -59,8 +59,7 @@ function mount(
       />
     </SWRConfig>,
   );
-  const editor = () =>
-    EditorView.findFromDOM(view.container.querySelector<HTMLElement>(".cm-editor")!)!;
+  const editor = () => lineView(view.container);
   return { controller, navigate, notify, editor, replaceViewUrl };
 }
 

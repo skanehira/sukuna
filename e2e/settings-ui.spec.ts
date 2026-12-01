@@ -31,7 +31,7 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   await expect(another.getByRole("region", { name: "一覧" })).toBeVisible();
   await command(another, "help");
   const help = another.getByRole("region", { name: "ヘルプ" });
-  await expect(help.getByRole("textbox", { name: "バッファ" })).toBeVisible();
+  await expect(help.getByRole("listbox")).toBeVisible();
   await expect.poll(() => received.some((frame) => frame.includes('"type":"runner"'))).toBe(true);
   await capture(another, "別タブでヘルプを開いた状態");
 
@@ -55,7 +55,7 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   await expect(conversationBuffer).toBeFocused();
   await command(page, "h");
   const sameTabHelp = page.getByRole("region", { name: "ヘルプ" });
-  await expect(sameTabHelp.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(sameTabHelp.getByRole("listbox")).toBeFocused();
   await command(another, "map <Space>M recap.toc");
   for (const tabHelp of [sameTabHelp, help]) {
     await expect(tabHelp.getByText("Space m、Space M", { exact: true })).toBeVisible();
@@ -91,7 +91,7 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   const settings = page.getByRole("region", { name: "設定" });
   await expect(settings.getByText("キーの割り当てを既定に戻す", { exact: true })).toBeVisible();
   await capture(page, "変更した割り当てがある設定画面");
-  const settingsRows = await settings.locator(".cm-line").allTextContents();
+  const settingsRows = await settings.locator('[role="option"]').allTextContents();
   const resetRow = settingsRows.findIndex((line) => line.includes("キーの割り当てを既定に戻す"));
   await command(page, String(resetRow + 1));
   await page.keyboard.press("Enter");

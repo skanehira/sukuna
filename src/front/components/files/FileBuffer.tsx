@@ -15,38 +15,30 @@ export function FileBuffer({
   startLine,
   display,
   marks,
-  placement,
   ready = true,
 }: {
   lines: LineInfo[];
   columns?: ColumnDef[];
   viewName: string;
-  side?: "main" | "right" | "table";
+  side?: "main" | "right";
   posKey?: string;
   startLine?: number;
   display?: Extension;
   marks?: BufferMarks;
-  placement?: { id: string };
   ready?: boolean;
 }) {
   const buffer = useRef<BufferHandle | null>(null);
   const previous = useRef(lines);
   const previousReady = useRef(ready);
   const previousDisplay = useRef(display);
-  const placed = useRef<typeof placement>(undefined);
   useEffect(() => {
     const handle = buffer.current;
     if (!handle) return;
-    const target =
-      placement && placed.current !== placement
-        ? lines.findIndex((line) => line.id === placement.id)
-        : -1;
-    if (previous.current === lines && previousReady.current === ready && target === -1) return;
-    if (target !== -1) placed.current = placement;
+    if (previous.current === lines && previousReady.current === ready) return;
     previous.current = lines;
     previousReady.current = ready;
-    handle.replaceAll(lines, { ready, ...(target === -1 ? {} : { position: { line: target } }) });
-  }, [lines, placement, ready]);
+    handle.replaceAll(lines, { ready });
+  }, [lines, ready]);
   useEffect(() => {
     if (display === previousDisplay.current) return;
     previousDisplay.current = display;
@@ -68,7 +60,6 @@ export function FileBuffer({
         previous.current = lines;
         previousReady.current = ready;
         previousDisplay.current = display;
-        placed.current = undefined;
       }}
     />
   );

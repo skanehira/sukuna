@@ -2,7 +2,7 @@ import { useMemo } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: 表示中の締めくくりの行に対応するキー操作を登録する
 import { useEffect } from "react";
 import type { ServerMessage } from "../../../shared/ws";
-import { Buffer } from "../../buffer/Buffer";
+import { ItemWindow } from "../../items/ItemWindow";
 import { copyText } from "../../buffer/clipboard";
 import type { BufferController } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
@@ -11,7 +11,7 @@ import { ConversationApiError } from "../../lib/conversation/api";
 import type { ClosingSummary, LifecycleApi } from "../../lib/lifecycle/api";
 import { issueUrl, singleLine } from "../../lib/lifecycle/rows";
 import { parseRoute } from "../../lib/routes";
-import { useBufferLines, useLifecycleData, type LifecycleFeed } from "./use-lifecycle";
+import { useLifecycleData, type LifecycleFeed } from "./use-lifecycle";
 
 const title = "会話を締めくくる";
 export const closingView = "closing";
@@ -210,7 +210,6 @@ export function ClosingWindow({
     () => createClosingContent(data, id, error, fromRow),
     [data, id, error, fromRow],
   );
-  const ready = useBufferLines(lines, safeRow);
   useEffect(() => {
     const register = (name: string, label: string, run: () => void | Promise<void>) =>
       controller.actions.register({
@@ -275,7 +274,14 @@ export function ClosingWindow({
   ]);
   return (
     <Frame title={origin ? title + ": " + conversationTitle : title} side="right">
-      <Buffer side="right" viewName={closingView} lines={lines} columns={columns} onReady={ready} />
+      <ItemWindow
+        side="right"
+        viewName={closingView}
+        lines={lines}
+        columns={columns}
+        missingCursorTarget={safeRow}
+        onReady={() => {}}
+      />
     </Frame>
   );
 }

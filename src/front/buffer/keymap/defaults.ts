@@ -48,6 +48,10 @@ const normal: [string, string][] = [
   ["zc", "diff.collapse"],
   ["zo", "files.folder-open"],
   ["zc", "files.folder-close"],
+  ["l", "files.folder-open"],
+  ["h", "files.folder-close"],
+  ["<C-a>", "field.increment"],
+  ["<C-x>", "field.decrement"],
   ["/", "recap.search"],
 ];
 const windows: [string, string][] = [

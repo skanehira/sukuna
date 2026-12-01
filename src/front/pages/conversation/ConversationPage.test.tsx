@@ -20,6 +20,7 @@ import { ConversationApiError, createConversationApi } from "../../lib/conversat
 import type { ConversationApi, Event, Snapshot } from "../../lib/conversation/types";
 import { ConversationPage } from "./ConversationPage";
 import { createConversationWorkspace } from "../../lib/conversation/workspace";
+import { lineView } from "../../items/item-window.test-support";
 
 const snapshot: Snapshot = {
   conversation: {
@@ -311,9 +312,7 @@ it.each([
           expect(screen.getByRole("status", { name: "読み込み中" })).toBeVisible();
           expect(statesRead).toHaveLength(readCount);
           expect(screen.queryByRole("region", { name: "会話: 予約 API" })).not.toBeInTheDocument();
-          const tree = EditorView.findFromDOM(
-            screen.getByRole("region", { name: "sukuna" }).querySelector(".cm-editor")!,
-          )!;
+          const tree = lineView(screen.getByRole("region", { name: "sukuna" }));
           if (action === "ツリーを選択") act(() => tree.focus());
           if (action === "離脱して再訪") {
             await home();
@@ -415,9 +414,7 @@ it.each([
   navigationTestTimeout,
 );
 function main(): EditorView {
-  return EditorView.findFromDOM(
-    screen.getByRole("region", { name: "会話: 予約 API" }).querySelector(".cm-editor")!,
-  )!;
+  return lineView(screen.getByRole("region", { name: "会話: 予約 API" }));
 }
 const navigationRecords: Event[] = [
   {
@@ -516,9 +513,7 @@ it.each(["idle", "working"] as const)(
     await openToolGroups();
     await openLine("● issue_create()");
     expect(controller.options.url).toBe("/issues/42");
-    const tree = EditorView.findFromDOM(
-      screen.getByRole("region", { name: "sukuna" }).querySelector(".cm-editor")!,
-    )!;
+    const tree = lineView(screen.getByRole("region", { name: "sukuna" }));
     act(() => tree.focus());
     await act(async () => key(tree, "o", { ctrlKey: true }));
     expect(await screen.findByRole("status", { name: "読み込み中" })).toBeVisible();
@@ -620,8 +615,7 @@ it.each([
         </SWRConfig>
       </StrictMode>,
     );
-    const editor = (name: string) =>
-      EditorView.findFromDOM(screen.getByRole("region", { name }).querySelector(".cm-editor")!)!;
+    const editor = (name: string) => lineView(screen.getByRole("region", { name }));
     const enterInboxRow = async () => {
       const row = await screen.findByText(inboxTitle, { exact: true });
       const view = editor("一覧");

@@ -56,6 +56,10 @@ function renderOnce(render: MermaidRender, code: string): Promise<string> {
   return svg;
 }
 
+export function renderMermaid(code: string): Promise<string> {
+  return renderOnce(renderWithMermaid, code);
+}
+
 export function findMermaid(doc: Text, first: number, last: number): MermaidBlock[] {
   const from = doc.line(first).from;
   const source = doc.sliceString(from, doc.line(last).to);

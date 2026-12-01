@@ -1,8 +1,8 @@
-import { useRef } from "react";
+import { useMemo } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: メニューのキー操作を登録し、表示を閉じたら解除する
 import { useEffect } from "react";
 import useSWR from "swr";
-import { Buffer, type BufferHandle } from "../../buffer/Buffer";
+import { ItemWindow } from "../../items/ItemWindow";
 import type { BufferController } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
 import { switchLines } from "../../lib/conversation/lines";
@@ -30,17 +30,19 @@ export function ConversationSwitch({
   const { data, error } = useSWR(["conversation-projects", api], () => api.projects(), {
     shouldRetryOnError: false,
   });
-  const handle = useRef<BufferHandle | null>(null);
+  const lines = useMemo(
+    () =>
+      data
+        ? switchLines(data, currentProject)
+        : [
+            {
+              kind: "note" as const,
+              text: error ? "会話の一覧を取得できませんでした" : "読み込み中",
+            },
+          ],
+    [data, error, currentProject],
+  );
   useEffect(() => {
-    const lines = data
-      ? switchLines(data, currentProject)
-      : [
-          {
-            kind: "note" as const,
-            text: error ? "会話の一覧を取得できませんでした" : "読み込み中",
-          },
-        ];
-    handle.current?.replaceAll(lines, { ready: data !== undefined });
     const removers =
       data?.flatMap((project) =>
         [false, ...(project.id === currentProject ? [true] : [])].map((worktree) =>
@@ -64,17 +66,15 @@ export function ConversationSwitch({
         ),
       ) ?? [];
     return () => removers.forEach((remove) => remove());
-  }, [data, error, currentProject, api, controller]);
+  }, [data, currentProject, api, controller]);
   return (
     <Frame title="会話を始める・切り替える" side="right">
-      <Buffer
-        ready={false}
+      <ItemWindow
+        ready={data !== undefined}
         side="right"
         viewName="conversation-switch"
-        lines={[]}
-        onReady={(value) => {
-          handle.current = value;
-        }}
+        lines={lines}
+        onReady={() => {}}
       />
     </Frame>
   );

@@ -16,9 +16,27 @@ export type LineKind =
   | "pair"
   | "queued"
   | "tree"
-  | "skeleton";
+  | "skeleton"
+  | "field";
 
 export type OpenTarget = { url: string };
+
+export type FieldValue = string | number | boolean | string[];
+
+export type FieldDef = {
+  name: string;
+  label: string;
+  type: "text" | "number" | "choice" | "multi" | "toggle";
+  value: FieldValue;
+  options?: { value: string; label: string }[];
+  min?: number;
+  max?: number;
+  unit?: string;
+  editable: boolean;
+  allowEmpty?: boolean;
+  emptyLabel?: string;
+  note?: string;
+};
 
 export type LineInfo = {
   kind: LineKind;
@@ -46,6 +64,7 @@ export type LineInfo = {
   designDiff?: { path: string; newNo?: number; row?: { side: "old" | "new"; line: number } };
   noQuote?: true;
   markdown?: true;
+  field?: FieldDef;
 };
 
 export type ColumnDef = {

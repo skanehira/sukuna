@@ -110,10 +110,8 @@ test("一覧を開いたまま精査と設計が終わると設計の承認が�
 }) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
-  const row = inbox.locator(".cm-kind-row").filter({ hasText: title });
-  const section = row.locator(
-    "xpath=preceding-sibling::*[contains(concat(' ',normalize-space(@class),' '),' cm-kind-section ')][1]",
-  );
+  const row = inbox.locator('[data-kind="row"]').filter({ hasText: title });
+  const section = row.locator("xpath=preceding-sibling::*[@data-kind='section'][1]");
 
   await expect(row).toBeVisible();
   await expect(section).toHaveText(/^作業中/);

@@ -20,6 +20,7 @@ import { inboxFixture } from "../lib/inbox.test-support";
 import { parseRoute } from "../lib/routes";
 import { createNavigation } from "../shell/navigation";
 import type { ProjectsResponse } from "../../shared/inbox/schema";
+import { lineView } from "../items/item-window.test-support";
 
 const projects: ProjectsResponse = {
   projects: [
@@ -36,8 +37,7 @@ const projects: ProjectsResponse = {
     { id: "q", name: "docs-site", flowPaused: false, conversations: [], issues: [] },
   ],
 };
-const editor = (region: HTMLElement) =>
-  EditorView.findFromDOM(region.querySelector(".cm-editor")!)!;
+const editor = (region: HTMLElement) => lineView(region);
 const text = (view: EditorView) => view.state.doc.lineAt(view.state.selection.main.head).text;
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 async function press(view: EditorView, key: string, ctrlKey = false) {

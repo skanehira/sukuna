@@ -138,6 +138,9 @@ it("一覧に使用中と変更の件数を出し、確認後に消せなけれ�
     "try-2",
     "会話 1 件 未コミット 3 未 push 2",
   ]);
+  expect(
+    screen.getByRole("region", { name: "worktree" }).querySelectorAll(".cm-editor"),
+  ).toHaveLength(0);
   await act(() => controller.run("item.delete"));
   expect(controller.snapshot().confirmation?.text).toContain("この worktree を消しますか?");
   expect(api.remove).not.toHaveBeenCalled();

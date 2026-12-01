@@ -1,10 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EditorView } from "@codemirror/view";
 import { BufferController, BufferControllerContext } from "../buffer/controller";
-import { bufferField } from "../buffer/state";
 import { InboxPage } from "./inbox";
 import { inboxFixture, response, row } from "../lib/inbox.test-support";
+import { lineView } from "../items/item-window.test-support";
 
 function mount(fixture = inboxFixture()) {
   const navigate = vi.fn();
@@ -14,13 +13,12 @@ function mount(fixture = inboxFixture()) {
       <InboxPage store={fixture.store} controller={controller} />
     </BufferControllerContext>,
   );
-  const view = () =>
-    EditorView.findFromDOM(result.container.querySelector<HTMLElement>(".cm-editor")!)!;
+  const view = () => lineView(result.container);
   return { ...fixture, ...result, controller, navigate, view };
 }
 
 describe("一覧", () => {
-  it("jで空のセクションの見出しと案内を飛ばして次の会話へ移る", async () => {
+  it("jで空のセクションの見出しを飛ばして案内の行へ移り、もう一度 j で次の会話へ移る", async () => {
     const { controller, view } = mount(
       inboxFixture(
         response(
@@ -43,7 +41,10 @@ describe("一覧", () => {
     });
     expect(controller.currentLine()?.id).toBe("conversation:c");
     fireEvent.keyDown(view().contentDOM, { key: "j" });
+    expect(controller.currentLine()?.text).toBe("指示待ちはありません");
+    fireEvent.keyDown(view().contentDOM, { key: "j" });
     expect(controller.currentLine()?.id).toBe("conversation:work");
+    expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
   });
   it("列の幅を超える状況は折り返さず末尾を…にし、元の文は検索できる", async () => {
     const status = "長い状況の文".repeat(30);
@@ -75,13 +76,9 @@ describe("一覧", () => {
       },
       issue: { number: 42, state: "implementing", stopReason: null },
     });
-    const { view, controller } = mount(inboxFixture(response(row(), working)));
+    const { controller } = mount(inboxFixture(response(row(), working)));
     await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
-    expect(
-      view()
-        .state.field(bufferField)
-        .lines.map(({ text }) => text),
-    ).toEqual([
+    expect(controller.windowLines("main").map(({ text }) => text)).toEqual([
       "判断待ち  1",
       "会話: 予約 API の壁打ち  質問 1 件: 期限は?  shop-api  1分前",
       "指示待ち  0",
@@ -91,9 +88,9 @@ describe("一覧", () => {
     ]);
     expect(controller.statusItems()).toEqual(["判断待ち 1", "指示待ち 0", "作業中 1"]);
     expect(
-      view()
-        .state.field(bufferField)
-        .lines.filter((line) => line.mark === "●")
+      controller
+        .windowLines("main")
+        .filter((line) => line.mark === "●")
         .map((line) => line.id),
     ).toEqual(["conversation:c"]);
   });
@@ -114,9 +111,7 @@ describe("一覧", () => {
       view().dispatch({
         selection: {
           anchor: view().state.doc.line(
-            view()
-              .state.field(bufferField)
-              .lines.findIndex((line) => line.id === value.key) + 1,
+            controller.windowLines("main").findIndex((line) => line.id === value.key) + 1,
           ).from,
         },
       });
@@ -144,7 +139,7 @@ describe("一覧", () => {
       expect(controller.currentLine()?.id).toBe("conversation:c");
       expect(view().state.doc.lineAt(view().state.selection.main.head).number).toBe(6);
     });
-    expect(view()).toBe(editor);
+    expect(view().contentDOM).toBe(editor.contentDOM);
     expect(view().state.doc.lineAt(view().state.selection.main.head).number).toBe(6);
     api.inbox.mockResolvedValue(
       response(

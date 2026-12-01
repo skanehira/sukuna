@@ -64,9 +64,7 @@ test("別の画面で待っている会話のお知らせを受け、お知ら�
   });
   await author.goto("/");
   await expect(
-    author
-      .getByRole("region", { name: "一覧", exact: true })
-      .getByRole("textbox", { name: "バッファ" }),
+    author.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
   ).toBeFocused();
   await author.keyboard.press("Space");
   await author.keyboard.press("n");

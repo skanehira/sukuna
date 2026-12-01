@@ -7,7 +7,7 @@ import type { Quote, StockItem } from "../../../shared/stock";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import type { StockSession } from "../../lib/stock/session";
-import { FileBuffer } from "../files/FileBuffer";
+import { ItemWindow } from "../../items/ItemWindow";
 
 export const stockView = "stock-list";
 export type PublishStock = (ids: string[]) => Promise<PublishResponse | undefined>;
@@ -62,6 +62,7 @@ export function StockWindow({
       group: "質問と指示",
       where: "ストックの一覧",
       views: [stockView],
+      range: true,
       run(context) {
         if (pending || controller.right.current?.target !== stock.id) return;
         const rows = controller.windowLines(context.window);
@@ -168,12 +169,13 @@ export function StockWindow({
   }, [state, stock, title, jump, showSentInstructions]);
   return (
     <Frame title={`ストック: ${title}`} side="right">
-      <FileBuffer
+      <ItemWindow
         side="right"
         viewName={stockView}
         lines={lines}
         placement={state.placement}
         ready={state.loaded.stock || state.errors.stock !== undefined}
+        onReady={() => {}}
       />
     </Frame>
   );

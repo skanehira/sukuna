@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ScreenContent } from "../App";
 import type { BufferController } from "../buffer/controller";
 import { Frame } from "../buffer/Frame";
-import { Buffer } from "../buffer/Buffer";
+import { ItemWindow } from "../items/ItemWindow";
 import type { RightView } from "../buffer/right-window";
 import { WorktreeWindow, worktreeView } from "../components/worktree-window";
 import { Skeleton } from "../shell/loading";
@@ -123,7 +123,7 @@ export function createWorktreeWorkspace({
     if (error || data === null)
       return (
         <Frame title="worktree" side="right">
-          <Buffer
+          <ItemWindow
             side="right"
             lines={[{ kind: "note", text: error?.message ?? "プロジェクトを開いてから使えます" }]}
             onReady={() => {}}

@@ -50,14 +50,14 @@ test.use({ viewport: { width: 1440, height: 900 } });
 test("一覧の会話の行の dd から締めくくって閉じると、一覧のまま行が外れる", async ({ page }) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
-  const buffer = inbox.getByRole("textbox", { name: "バッファ", exact: true });
+  const buffer = inbox.getByRole("listbox");
   const row = inbox.getByText("会話: " + title, { exact: true });
   await expect(row).toBeVisible();
   await expect(buffer).toBeFocused();
   await capture(page, "閉じる前の一覧");
 
   await page.keyboard.press("/");
-  await expect(inbox.locator(".cm-vim-panel input")).toBeFocused();
+  await expect(inbox.page().getByRole("textbox", { name: "検索" })).toBeFocused();
   await page.keyboard.insertText(title);
   await page.keyboard.press("Enter");
   await expect(buffer).toBeFocused();
@@ -65,7 +65,7 @@ test("一覧の会話の行の dd から締めくくって閉じると、一覧�
   await page.keyboard.press("d");
   const closing = page.getByRole("region", { name: "会話を締めくくる: " + title, exact: true });
   await expect(closing.getByText("この会話を閉じる", { exact: true })).toBeVisible();
-  await expect(closing.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(closing.getByRole("listbox")).toBeFocused();
   await expect(page).toHaveURL("/");
   await capture(page, "一覧の行から開いた締めくくりの確認");
 

@@ -1,4 +1,5 @@
-import { Buffer } from "../../buffer/Buffer";
+import { useState } from "react";
+import { ItemWindow } from "../../items/ItemWindow";
 import { Frame } from "../../buffer/Frame";
 import type { RecapSession, RecapView } from "../../lib/recap/session";
 const titles: Record<RecapView, string> = {
@@ -7,16 +8,20 @@ const titles: Record<RecapView, string> = {
   decisions: "決まったこと",
   "recap-search": "検索結果",
 };
-export function RecapPanel({ recap, view }: { recap: RecapSession; view: string }) {
-  if (!(view in titles)) return null;
+function RecapWindow({ recap, view }: { recap: RecapSession; view: RecapView }) {
+  const [opened] = useState(() => recap.lines(view));
   return (
-    <Frame title={titles[view as RecapView]} side="right">
-      <Buffer
+    <Frame title={titles[view]} side="right">
+      <ItemWindow
         side="right"
         viewName={view}
-        lines={recap.lines(view as RecapView)}
-        onReady={(handle) => recap.bindRight(view as RecapView, handle)}
+        lines={opened}
+        onReady={(handle) => recap.bindRight(view, handle)}
       />
     </Frame>
   );
+}
+export function RecapPanel({ recap, view }: { recap: RecapSession; view: string }) {
+  if (!(view in titles)) return null;
+  return <RecapWindow recap={recap} view={view as RecapView} />;
 }

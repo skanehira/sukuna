@@ -143,6 +143,7 @@ export function ThreadPreview({
   return (
     <Frame title={thread ? "スレッド: " + thread.title : "スレッド"} side="right">
       <LifecycleBuffer
+        buffer
         side="right"
         viewName={threadView}
         lines={lines}

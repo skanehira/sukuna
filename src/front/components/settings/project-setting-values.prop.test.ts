@@ -1,7 +1,8 @@
 import { expect } from "vite-plus/test";
 import { fc, test } from "@fast-check/vitest";
 import type { ProjectSettings } from "../../../shared/api/project";
-import { parseProjectSetting, projectFields } from "./project-setting-values";
+import { readNumber } from "../../items/field-value";
+import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const nameArbitrary = fc
   .array(fc.constantFrom("a", "7", "-", "_", "東", "京"), { minLength: 1, maxLength: 40 })
@@ -19,7 +20,7 @@ const editable = fc.record({
   defaultBranch: nameArbitrary.map((value) => `feature/${value}`),
 });
 
-test.prop([editable])("設定の表示を変更せずに保存すると、元と同じ値を送る", (input) => {
+test.prop([editable])("設定の欄の値を変えずに保存すると、元と同じ値を送る", (input) => {
   const project: ProjectSettings = {
     ...input,
     id: "fixture",
@@ -28,17 +29,24 @@ test.prop([editable])("設定の表示を変更せずに保存すると、元と
     globalFlowPaused: false,
     stopTargetCount: 0,
   };
-  for (const field of projectFields) {
-    if (!field.key) continue;
-    expect(parseProjectSetting(field.key, field.value(project))).toEqual({
-      [field.key]: input[field.key],
+  for (const setting of projectSettings) {
+    if (setting.key === "path") continue;
+    const field = projectField(setting, project);
+    expect(projectPatch(field.name, field.value)).toEqual({
+      id: "fixture",
+      patch: { [setting.key]: input[setting.key] },
     });
   }
 });
 
 test.prop([fc.integer({ min: 21, max: Number.MAX_SAFE_INTEGER })])(
-  "同時実行の上限を超える数は、表示用の単位がついていても受け付けない",
+  "同時実行の上限を超える数は、欄に書いても受け付けない",
   (count) => {
-    expect(parseProjectSetting("implConcurrency", `${count} 件まで`)).toBeNull();
+    const setting = projectSettings.find((entry) => entry.key === "implConcurrency")!;
+    const project = { implConcurrency: 5 } as ProjectSettings;
+    expect(readNumber(projectField(setting, project), String(count))).toEqual({
+      ok: false,
+      message: "実装の同時実行に書ける値: 1〜20 の整数",
+    });
   },
 );

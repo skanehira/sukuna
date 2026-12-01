@@ -20,6 +20,7 @@ import { issueView } from "./issue.test-support";
 import type { PrApi } from "./pr-api";
 import { PrView } from "./pr-view";
 import { base, check, file, sha } from "./pr.test-support";
+import { lineView } from "../../items/item-window.test-support";
 
 const disposals: (() => void)[] = [];
 afterEach(() => {
@@ -635,7 +636,7 @@ it.each([
   await f.press(" ", "l");
   f.cursor("指示 a", "right");
   await f.press("V");
-  const editor = EditorView.findFromDOM(document.activeElement!.closest(".cm-editor")!)!;
+  const editor = lineView(document.activeElement!);
   const rows = f.controller.windowLines("right");
   const start = rows.findIndex(({ id }) => id === "a");
   const end = rows.findIndex(({ id }) => id === "b") + 1;

@@ -1,14 +1,15 @@
-import { useContext, useRef, useSyncExternalStore } from "react";
+import { useContext, useRef, useState, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: 画面のキー操作と配信を登録し、離れると解除する
 import { useEffect } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import type { IssueView } from "../../../shared/issue/schema";
+import type { IssueInput, IssueView } from "../../../shared/issue/schema";
 import {
   ScreenOpeningContext,
   type BufferController,
   type PromptSpec,
 } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
+import type { FieldValue } from "../../buffer/line";
 import { ListingBuffer } from "../../components/listing-buffer";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { IssueApiError, type IssueApi } from "./issue-api";
@@ -70,7 +71,8 @@ export function IssueForm({
   draft?: IssueDraft;
   nextVersion: () => string;
 }) {
-  const opening = useContext(ScreenOpeningContext) ?? controller.screenOpening();
+  const [openedAt] = useState(() => controller.screenOpening());
+  const opening = useContext(ScreenOpeningContext) ?? openedAt;
   const pending = useRef(false);
   const creation = useSyncExternalStore(
     draft?.subscribe ?? emptySubscribe,
@@ -110,6 +112,23 @@ export function IssueForm({
     }
   }, [controller, draft, id, opening]);
 
+  const saveInput = async (input: IssueInput, afterLeaving = false) => {
+    const waiting = draft?.pending();
+    const existing = targetId() ?? (waiting ? (await waiting).id : undefined);
+    if (!current() && !(afterLeaving && existing)) return undefined;
+    const saved = existing ? await api.update(existing, input) : await draft?.begin(input);
+    if (!saved) return undefined;
+    if (existing) await updateCache(issueDataKey(api, existing)).catch(() => undefined);
+    refreshListings(project.id);
+    return saved;
+  };
+
+  const saveField = async (name: string, value: FieldValue) => {
+    const saved = await saveInput(issueFieldInput(name as IssueField, String(value)), true);
+    if (saved) return;
+    throw new Error(current() ? "保存できませんでした" : "この画面はもう開いていません");
+  };
+
   const exclusive = async <T,>(perform: () => Promise<T>): Promise<T | undefined> => {
     if (pending.current || !current()) return undefined;
     pending.current = true;
@@ -147,17 +166,12 @@ export function IssueForm({
           const promptId = controller.snapshot().promptId;
           const submittedVersion = version;
           const storedVersion = readIssueEdit(storage, key(field))?.version;
-          const waiting = draft?.pending();
-          const existing = targetId() ?? (waiting ? (await waiting).id : undefined);
-          if (!current()) return false;
-          const saved = existing ? await api.update(existing, input) : await draft?.begin(input);
+          const saved = await saveInput(input);
           if (!saved) return false;
-          if (existing) await updateCache(issueDataKey(api, existing)).catch(() => undefined);
           const fieldKey = key(field);
           const cached = readIssueEdit(storage, fieldKey);
           if (cached && (cached.version === storedVersion || cached.version === submittedVersion))
             clearIssueEdit(storage, fieldKey);
-          refreshListings(project.id);
           if (!current()) return false;
           controller.notify(`${label}を書き換えました`);
           if (draft) {
@@ -187,8 +201,7 @@ export function IssueForm({
     const prompt = () => {
       if (controller.snapshot().active !== "main" || controller.context().view !== "issue-form")
         return previous?.();
-      const field = fieldAt(controller.currentLine()?.id);
-      return field ? fieldPrompt(field) : undefined;
+      return fieldAt(controller.currentLine()?.id) === "body" ? fieldPrompt("body") : undefined;
     };
     controller.options.prompt = prompt;
     const actions = [
@@ -233,10 +246,7 @@ export function IssueForm({
         },
       }),
     ];
-    controller.setHints("issue-form", [
-      ["prompt.open", "項目を書く"],
-      ["back", "戻る"],
-    ]);
+    controller.setHints("issue-form", [["back", "戻る"]]);
     return () => {
       if (controller.options.prompt === prompt) controller.options.prompt = previous;
       actions.forEach((remove) => remove());
@@ -244,17 +254,9 @@ export function IssueForm({
     };
   });
 
-  const lines = issueFormLines(project.name, issue, confirmDefault).map((line) => {
-    const field = fieldAt(line.id);
-    return field && mayEditIssueField(issue, field)
-      ? {
-          ...line,
-          open: () => {
-            const spec = fieldPrompt(field);
-            if (spec) controller.openPrompt(spec);
-          },
-        }
-      : line;
+  const lines = issueFormLines(project.name, issue, confirmDefault, () => {
+    const spec = fieldPrompt("body");
+    if (spec) controller.openPrompt(spec);
   });
   return (
     <Frame title={issueFormTitle} side="main">
@@ -264,6 +266,7 @@ export function IssueForm({
         side="main"
         posKey={positionKey}
         viewName="issue-form"
+        onFieldSave={saveField}
       />
     </Frame>
   );

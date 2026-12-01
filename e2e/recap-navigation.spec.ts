@@ -109,14 +109,16 @@ test("一覧から会話を開き、未読の先頭から質問・章・決定�
   const cursor = conversation.locator(".cm-line.cm-activeLine");
 
   await page.goto("/");
-  await expect(inbox.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(inbox.getByRole("listbox")).toBeFocused();
   await expect(inbox.getByText(`会話: ${title}`, { exact: true })).toBeVisible();
   await keys.press("/");
-  await expect(inbox.locator(".cm-vim-panel input")).toBeFocused();
+  await expect(inbox.page().getByRole("textbox", { name: "検索" })).toBeFocused();
   await keys.insertText(title);
   await keys.press("Enter");
   await expect(
-    inbox.locator(".cm-line.cm-activeLine").getByText(`会話: ${title}`, { exact: true }),
+    inbox
+      .locator('[role="option"][aria-selected="true"]')
+      .getByText(`会話: ${title}`, { exact: true }),
   ).toBeVisible();
   await capture(page, "一覧で未読の会話を選択");
   await keys.press("Enter");
@@ -130,7 +132,7 @@ test("一覧から会話を開き、未読の先頭から質問・章・決定�
   await capture(page, "未読の先頭と右ウィンドウの質問");
   await keys.press("Control+w");
   await keys.press("l");
-  await expect(recent.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(recent.getByRole("listbox")).toBeFocused();
   await keys.press("Enter");
   await expect(body).toBeFocused();
   await expect(cursor).toHaveText(question);
@@ -140,7 +142,7 @@ test("一覧から会話を開き、未読の先頭から質問・章・決定�
   const toc = page.getByRole("region", { name: "目次", exact: true });
   await keys.press("Space");
   await keys.press("m");
-  await expect(toc.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(toc.getByRole("listbox")).toBeFocused();
   await keys.press("j");
   await keys.press("Enter");
   await expect(body).toBeFocused();
@@ -151,7 +153,7 @@ test("一覧から会話を開き、未読の先頭から質問・章・決定�
   const decisions = page.getByRole("region", { name: "決まったこと", exact: true });
   await keys.press("Space");
   await keys.press("d");
-  await expect(decisions.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await expect(decisions.getByRole("listbox")).toBeFocused();
   await expect(decisions.getByText(`決定: ${decision}`, { exact: true })).toBeVisible();
   await keys.press("Enter");
   await expect(body).toBeFocused();
