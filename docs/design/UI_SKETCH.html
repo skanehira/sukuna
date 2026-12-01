@@ -49,15 +49,28 @@ input, textarea, select { color:var(--ink); }
 .iw-tree .iw-line { padding:0 8px 0 4px; } .iw-right .iw-line { padding:0 12px 0 4px; }
 .iw-line.app-head { border-bottom:1px solid var(--line); border-radius:0; padding-bottom:2px; }
 .iw-tree .iw-line.app-head { color:var(--muted); font-size:12px; border-bottom:0; padding-bottom:0; }
-.iw-line.app-act { margin-left:8px; margin-right:16px; padding:0 8px; border:1px solid var(--line); border-bottom:0; border-radius:0; background:var(--surface); overflow:hidden; text-overflow:clip; }
-.iw-line.app-act-a { border-top-left-radius:6px; border-top-right-radius:6px; } .iw-line.app-act-z { border-bottom:1px solid var(--line); border-bottom-left-radius:6px; border-bottom-right-radius:6px; }
+/* メニューの行は、続く行を 1 つの並びにし、1 行を 1 つのボタンにして横に並べる。説明はカーソルのあるボタンの分だけ、並びの下に出す */
+.app-btnrow { display:flex; flex-wrap:wrap; gap:8px; padding:8px 16px 4px 8px; }
+.app-btn { display:inline-flex; align-items:center; gap:8px; padding:4px 12px 4px 8px; border:1px solid var(--line); border-radius:6px; background:var(--surface); font-size:13px; font-weight:500; white-space:pre-wrap; color:var(--ink); cursor:pointer; }
+.app-btn .app-cap { display:inline-block; width:1.4rem; text-align:center; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:11px; color:var(--muted); }
+.app-btn-main { background:var(--accent); border-color:var(--accent); color:var(--surface); font-weight:700; }
+.app-btn-main .app-cap, .iw .app-btn-main .app-cap { background:transparent; border-color:var(--surface); color:var(--surface); }
+.app-btn-danger { color:var(--wait); } .app-btn-main.app-btn-danger { background:var(--wait); border-color:var(--wait); color:var(--surface); }
+.app-btn-done { border-color:var(--accent); color:var(--accent); } .app-btn-done .app-btn-name::before { content:"✓ "; }
+.iw:focus-within .app-btn.iw-btn-cur, .cm-focused .app-btn.iw-btn-cur { outline:2px solid var(--accent); outline-offset:2px; border-color:var(--accent); }
+.iw:focus-within .app-btn.iw-btn-cur:not(.app-btn-main), .cm-focused .app-btn.iw-btn-cur:not(.app-btn-main) { background:var(--sel); }
+.iw .app-btn.iw-vis { background:var(--sel); }
+.app-btndesc { display:none; padding:0 16px 4px 8px; font-size:12px; line-height:20px; color:var(--muted); } .iw:focus-within .app-btndesc, .cm-focused .app-btndesc { display:block; }
+.app-btndesc b { color:inherit; font-weight:inherit; }
+/* 値の欄の開いた選択肢は、ボタンにせず縦に並べる。カーソルの選択肢は地を sel にする */
+.iw-line.app-opt { margin-left:8px; margin-right:16px; } .iw:focus-within .iw-cur.app-opt { background-color:var(--sel); }
 .iw .app-cap { border:1px solid var(--line); border-radius:4px; line-height:16px; background:var(--surface); } .iw .app-cap-main { border-color:var(--accent); color:var(--accent); }
 .iw-line.app-colhead { border-bottom:1px solid var(--line); border-radius:0; }
 .iw-line.app-hang { padding-left:calc(4rem + 12px); text-indent:calc(-4rem - 8px); } .iw-line.app-hang > span { text-indent:0; }
 .iw-line.bg-add, .iw-line.bg-del { border-radius:0; }
 .iw-line.app-skel { background-image:linear-gradient(var(--raised), var(--raised)); background-size:60% 12px; background-repeat:no-repeat; background-position:8px center; animation:pulse 2s cubic-bezier(0.4,0,0.6,1) infinite; }
-/* カーソルの行は行全体の地を raised にする (メニューの行は sel)。操作中でないウィンドウでは地を付けない */
-.iw:focus-within .iw-cur { background-color:var(--raised); } .iw:focus-within .iw-cur.app-act { background-color:var(--sel); }
+/* カーソルの行は行全体の地を raised にする。メニューの行は行に地を付けず、ボタンで示す。操作中でないウィンドウでは地を付けない */
+.iw:focus-within .iw-cur { background-color:var(--raised); }
 .iw .iw-vis, .iw:focus-within .iw-vis { background-color:var(--sel); }
 </style>
 <script>
@@ -484,11 +497,11 @@ const LINE = {
   head: "text-[13px] font-bold text-ink app-head", you: "!leading-5", ai: "!leading-5", text: "", ask: "font-bold", tool: "font-mono text-[12px] text-muted", note: "text-[13px] text-muted",
   choice: "", action: "", item: "", wait: "text-wait", add: "font-mono text-[12px] bg-add", del: "font-mono text-[12px] bg-del", code: "font-mono text-[13px] whitespace-pre", tree: "font-mono text-[13px] whitespace-pre",
   dir: "font-mono text-[12px] text-muted whitespace-pre", file: "font-mono text-[13px] whitespace-pre", task: "whitespace-pre", bar: "", sep: "text-accent text-[12px] font-medium", gone: "!leading-[0px]", sect: "whitespace-pre app-head", row: "whitespace-pre", irow: "whitespace-pre",
-  act: "app-act whitespace-pre", kv: "", rkv: "app-hang", key: "", agent: "whitespace-pre", ahead: "whitespace-pre app-colhead", step: "whitespace-pre", flow: "whitespace-pre text-[13px] text-muted", wt: "whitespace-pre", queued: "text-doing", skeleton: "app-skel", shot: "font-mono text-[12px] text-muted app-shot",
+  act: "app-act", kv: "", rkv: "app-hang", key: "", agent: "whitespace-pre", ahead: "whitespace-pre app-colhead", step: "whitespace-pre", flow: "whitespace-pre text-[13px] text-muted", wt: "whitespace-pre", queued: "text-doing", skeleton: "app-skel", shot: "font-mono text-[12px] text-muted app-shot",
 };
 const PAD = { head: 14, you: 4, ai: 4, sect: 8 };
-/* メニューの行のかたまりの前後に、少しだけ隙間を空ける。枠の外に空けるので、前後の行の余白として持たせる */
-const GAP = 6;
+/* メニューの行の並びの前後の空きは、並び (app-btnrow) の余白で持つ */
+const GAP = 0;
 const isAct = (l) => !!l && l.k === "act";
 const padTop = (lines, i) => (PAD[lines[i]?.k] || 0) + (!isAct(lines[i]) && isAct(lines[i - 1]) ? GAP : 0);
 /* 隙間は透明な枠線で空ける。発言の左の帯とカーソル行の地の色は枠線の内側にしか出ないので、隙間で途切れる (帯が枠につながると、隙間が空いて見えない) */
@@ -562,14 +575,14 @@ const numGutter = (lines) => gutter({ class: "app-num", lineMarkerChange: (u) =>
 const signGutter = (lines, marks) => gutter({ class: "app-sign", renderEmptyElements: true, lineMarker: (v, b) => { const n = v.state.doc.lineAt(b.from).number - 1, m = marks?.[n]; return m ? new Sign(m, padTop(lines, n)) : null; } });
 const BAR = ["text-done", "text-doing", "text-wait", "text-line"];
 const END = new Set(["sep", "gone", "head", "queued", "sect", "row", "note"]);
-const MAIN_ACT = new Set(["sendanswers", "senda", "approve", "submit", "merge"]);
+const MAIN_ACT = new Set(["closeconv", "sendanswers", "senda", "approve", "submit", "merge"]);
 const colsOf = (l) => l.cols.map((c) => c || "—");
 const textOf = (l) => l.cols ? colsOf(l).join("  ") : l.k === "flow" ? l.parts.map(([st, t]) => `${ST[st][0]} ${t}`).join("  ›  ") : l.k === "bar" ? "━".repeat(l.parts.reduce((a, b) => a + b)) : (l.t || "");
 /* 桁の幅。ウィンドウが狭いときは、同じ比率のまま縮める (列の見出しも同じ式を使う) */
 const colW = (kind, m) => { const ws = W[kind] || [], w = ws[m]; if (!w) return null; return `min(${w}rem, ${((w / ws.reduce((a, b) => a + b, 0)) * (kind === "act" ? 76 : ws.includes(0) ? 55 : 86)).toFixed(1)}cqw)`; };
 /* 操作と選択肢の行を、番号・名前・結果の説明の 3 桁を持つメニューの行に変える */
 const ACT_DESC = { approve: "設計書を反映して、実装を始める", reject: "指摘を書く入力欄が開く", merge: "CI が通ると merge する", senda: "質問はスレッドに、指示は 1 通で届く", sendq: "質問ごとにスレッドが始まる", sendc: "1 通にまとめて届く",
-  finish: "指示としてストックに入る", close: "後で印から開ける", halt: "このスレッドだけ", reopen: "続きを書ける", closeconv: "一覧から外れる。後で開き直せる", backconv: "閉じずに続ける", resume: "止まった段階から続ける",
+  finish: "指示としてストックに入る", close: "後で印から開ける", halt: "このスレッドだけ", reopen: "続きを書ける", closeconv: "", backconv: "", resume: "止まった段階から続ける",
   submit: "AI が精査を始める", draft: "AI は動かない", pause: "全プロジェクトに効く", restore: "確認のうえ復元する", import: "下書きとして入る", unregister: "確認のうえ解除する", newconv: "プロジェクトのディレクトリで始める", newconvwt: "新しい worktree で始める",
   newworktree: "名前を付けて作る", continue: "残りのタスクを進める", answer: "入力欄が開く", reload: "もう一度読み込む" };
 const DANGER = new Set(["halt", "unregister"]);
@@ -586,6 +599,12 @@ function menuize(lines, sent, open) {
       cols: [nonum ? " " : String(n), label, l.d || (l.k === "choice" ? (done ? (sent ? "✓ 送った回答" : "✓ 選んだ (まだ送っていない)") : "この選択肢を選ぶ") : ACT_DESC[name] || (l.go ? "開く" : ""))] };
   });
 }
+/* メニューの行のボタン。番号と名前を置き、説明はカーソルのあるボタンの分だけ並びの下に出す。続く行のうち group が同じものを 1 つの並びにする (値の欄の選択肢 opt は並びにしない) */
+const isBtn = (l) => !!l && l.k === "act" && !l.opt;
+const sameRow = (a, b) => isBtn(a) && isBtn(b) && (a.group || "") === (b.group || "");
+const btnClass = (l) => "app-btn" + (l.main ? " app-btn-main" : "") + (l.danger ? " app-btn-danger" : "") + (l.done ? " app-btn-done" : "");
+const btnBody = (l) => <><span className={"app-cap" + (l.nonum ? " invisible" : "")}>{l.cols[0]}</span><span className="app-btn-name">{l.cols[1]}</span></>;
+const btnDesc = (l) => <><b>{l.cols[1]}</b>{l.cols[2] ? `: ${l.cols[2]}` : ""}</>;
 /* 桁ごとの文字の大きさと色。バッファの装飾と部品のウィンドウの行の両方が使う */
 const colClass = (l, m) => {
   const extra = l.k === "act" ? (m === 0 && l.nonum ? " invisible" : m === 0 && l.main ? " app-cap-main" : m === 1 ? (l.main ? " font-bold" : l.danger ? " text-wait" : "") + (l.done ? " text-accent" : "") : "") : (l.k === "row" || l.k === "irow") && m === 0 ? (l.unread ? " font-bold" : "") : (l.k === "row" || l.k === "irow") && m === 1 ? (l.sect === "判断待ち" ? " text-wait" : " text-muted") : (l.k === "task" || l.k === "agent") && m === 1 ? " " + ST[l.st][1] : "";
@@ -603,7 +622,17 @@ function decorate(lines, doc, demo) {
     const attrs = { ...(padTop(lines, n) || padBottom(lines, n) ? { style: `padding-top:${PAD[l.k] || 0}px` + gapStyle(lines, n) } : {}),
       ...(l.change || (l.k === "shot") ? { "data-sketch-change": l.change || "153:ツールの結果の画像" } : {}),
       ...(demo === "visual" && l.id === "d1" ? { "data-sketch-change": "165:文字単位の選択" } : {}) };
-    b.add(line.from, line.from, Decoration.line({ class: (LINE[l.k] || "") + (l.k === "act" ? (l.first ? " app-act-a" : "") + (l.last ? " app-act-z" : "") : "") + own, ...(Object.keys(attrs).length ? { attributes: attrs } : {}) }));
+    /* メニューの行は、続く行のあいだの改行を隠して 1 つの表示行にし、番号と名前をボタンで包む。説明の桁は隠す */
+    if (l.k === "act") {
+      const c = colsOf(l), nameEnd = line.from + c[0].length + 2 + c[1].length, end = sameRow(l, lines[n + 1]) ? doc.line(n + 2).from : line.to;
+      if (!sameRow(lines[n - 1], l)) b.add(line.from, line.from, Decoration.line({ class: "app-btnrow-cm", attributes: { "data-sketch-change": "btn:ボタンの並び" } }));
+      b.add(line.from, nameEnd, Decoration.mark({ class: btnClass(l) }));
+      b.add(line.from, line.from + c[0].length, Decoration.mark({ class: "app-cap" + (l.nonum ? " invisible" : "") }));
+      b.add(nameEnd - c[1].length, nameEnd, Decoration.mark({ class: "app-btn-name" }));
+      if (end > nameEnd) b.add(nameEnd, end, Decoration.replace({}));
+      return;
+    }
+    b.add(line.from, line.from, Decoration.line({ class: (LINE[l.k] || "") + own, ...(Object.keys(attrs).length ? { attributes: attrs } : {}) }));
     if (demo === "normal" && l.id === "d1") b.add(line.from + 4, line.from + 5, Decoration.mark({ attributes: { "data-sketch-change": "165:カーソル" } }));
     if ((l.k === "you" || l.k === "ai") && line.length) b.add(line.from, line.to, Decoration.mark({ class: "inline-block rounded px-1.5 leading-4 text-[12px] font-bold " + (l.k === "you" ? "bg-accent text-surface" : "bg-raised text-ink") }));
     if (l.k === "bar") { let p = line.from; l.parts.forEach((w, m) => { if (w) b.add(p, p + w, Decoration.mark({ class: BAR[m] })); p += w; }); }
@@ -634,10 +663,9 @@ const THEME = (side) => EditorView.theme({
   ".cm-line.bg-add, .cm-line.bg-del": { borderRadius: "0" },
   /* 見出しは、濃い太字と下の線で中身と分ける。列の見出しは、薄い地の帯にする。ツリーのプロジェクト名は線を引かない */
   ...(side === "tree" ? { ".cm-line.app-head": { color: "var(--muted)", fontSize: "12px" } } : { ".cm-line.app-head": { borderBottom: "1px solid var(--line)", borderRadius: "0", paddingBottom: "2px" } }),
-  /* 操作の一覧。枠で囲んだメニューの行として描く。番号 + Enter か、行で Enter で実行する */
-  ".cm-line.app-act": { marginLeft: "8px", marginRight: "16px", padding: "0 8px", borderLeft: "1px solid var(--line)", borderRight: "1px solid var(--line)", borderTop: "1px solid var(--line)", borderRadius: "0", backgroundColor: "var(--surface)", overflow: "hidden", textOverflow: "ellipsis" },
-  ".cm-line.app-act-a": { borderTopLeftRadius: "6px", borderTopRightRadius: "6px" }, ".cm-line.app-act-z": { borderBottom: "1px solid var(--line)", borderBottomLeftRadius: "6px", borderBottomRightRadius: "6px" },
-  ":not(.app-buffer-character-visual) > &.cm-focused .cm-activeLine.app-act": { backgroundColor: "var(--sel)" },
+  /* 操作の一覧。続くメニューの行を 1 つの表示行にし、ボタンを横に並べる。行には地を付けず、カーソルはボタンで示す */
+  ".cm-line.app-btnrow-cm": { padding: "8px 16px 4px 8px", lineHeight: "36px", backgroundColor: "transparent !important" },
+  ".cm-line.app-btnrow-cm .app-btn": { marginRight: "8px", lineHeight: "24px" },
   ".app-cap": { border: "1px solid var(--line)", borderRadius: "4px", lineHeight: "16px", backgroundColor: "var(--surface)" }, ".app-cap-main": { borderColor: "var(--accent)", color: "var(--accent)" },
   ".cm-line.app-colhead": { borderBottom: "1px solid var(--line)", borderRadius: "0" },
   /* 項目と値の行が折り返したら、2 行目も値の位置から始める */
@@ -854,8 +882,24 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
       style={{ fontSize: SIZE[side][0], lineHeight: SIZE[side][1] + "px" }} onKeyDown={onKeyDown} onFocus={() => latest.current.onFocus?.()}>
       <div style={side === "list" || side === "table" ? { maxWidth: `calc(64rem + ${SIGN_W[side]}px)` } : undefined}>
         {lines.map((l, i) => {
+          if (isBtn(l) && sameRow(lines[i - 1], l)) return null;
+          if (isBtn(l)) {
+            let j = i; while (j + 1 < lines.length && sameRow(lines[j], lines[j + 1])) j += 1;
+            const run = lines.slice(i, j + 1), at = cur >= i && cur <= j && vis === null ? cur - i : -1;
+            return (
+              <div key={i} className="iw-row" data-sketch-change="btn:ボタンの並び">
+                <span className="iw-sign" style={{ width: SIGN_W[side] }} />
+                <div className="min-w-0 flex-1">
+                  <div className="app-btnrow">{run.map((b, m) => (
+                    <span key={m} ref={(el) => { rows.current[i + m] = el; }} className={btnClass(b) + (m === at ? " iw-btn-cur" : "") + (i + m >= lo && i + m <= hi ? " iw-vis" : "")}
+                      onMouseDown={() => setCur(i + m)} onClick={() => latest.current.act?.("enter")}>{btnBody(b)}</span>))}</div>
+                  {at >= 0 && run[at].cols[2] && <div className="app-btndesc">{btnDesc(run[at])}</div>}
+                </div>
+              </div>
+            );
+          }
           const top = padTop(lines, i), gapT = top - (PAD[l.k] || 0), gapB = padBottom(lines, i);
-          const cls = (LINE[l.k] || "") + (l.k === "act" ? (l.first ? " app-act-a" : "") + (l.last ? " app-act-z" : "") : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
+          const cls = (LINE[l.k] || "") + (l.opt ? " app-opt" : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
           return (
             <div key={i} ref={(el) => { rows.current[i] = el; }} className="iw-row" onMouseDown={() => { if (!NOCUR(l) && (!range || (i >= range[0] && i <= range[1]))) setCur(i); }} onDoubleClick={() => latest.current.act?.("enter")}>
               <span className="iw-sign" style={{ width: SIGN_W[side], fontSize: side === "list" ? 8 : 12, paddingTop: top || undefined }}>{marks?.[i] || ""}</span>
@@ -1096,6 +1140,8 @@ function PC() {
   const [openResults, setOpenResults] = useState(() => once("pc.openResults") ?? {});
   const resultOpen = (l) => Boolean(openResults[l.resultKey]);
   const [bufferDemo] = useState(() => once("pc.bufferDemo"));
+  /* 右のウィンドウを開いたときに、カーソルを置くボタンの番号 (メニューの行の見本を撮るため) */
+  const [rightAct] = useState(() => once("pc.rightAct"));
   const [chatWorking] = useState(() => once("pc.chatWorking") ?? false);
   const [seen, setSeen] = useState(() => new Set(load("pc.seen", [])));
   /* 「ここから未読」の区切りは、未読のある会話を開いているあいだだけ出す。別の画面へ移ると消え、開き直しても出ない */
@@ -1191,7 +1237,7 @@ function PC() {
     : rich ? [...CONV.flatMap((l) => (l.id === "q2" ? [l, ...(answers.q2 ? [{ k: "text", t: `→ あなたの回答${ansSent ? "" : " (まだ送っていない)"}: ${answers.q2}` }] : [])]
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
-      ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
+      ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", group: "send", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
     : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen } });
   mainLines = mainLines.flatMap((l) => l.groupKey ?
     [{ ...l, t: `${openResults[l.groupKey] ? "▾ ツールの実行を隠す" : "▸ ツールの実行を表示"} (${l.count})` }, ...(openResults[l.groupKey] ? l.details : [])] : [l]);
@@ -1595,7 +1641,7 @@ function PC() {
     : here?.groupKey ? [["Enter", openResults[here.groupKey] ? "ツールの実行を隠す" : "ツールの実行を表示"]]
     : here?.resultKey ? [["Enter", resultOpen(here) ? "結果を隠す" : "結果を表示"]]
     : here?.choice ? [["Enter", "この選択肢を選ぶ (もう一度で外す)"], ["番号 Enter", "番号で選ぶ"], ["i", "入力"]]
-    : here?.num ? [["Enter", "実行する"], ["番号 Enter", "番号の操作を実行する"], ["j k", "選ぶ"]]
+    : here?.num ? [["Enter", "実行する"], ["h l", "ボタンを選ぶ"]]
     : here?.queued ? [["cc", "直す"], ["dd", "取り消す (届く前だけ)"]]
     : here?.field && here.editable ? (here.type === "number" ? [["Enter", "書く", "15:数の欄のヒント"], ["Ctrl+a / Ctrl+x", "増やす / 減らす"]]
       : here.type === "choice" || here.type === "multi" ? [["Enter", "選ぶ", "15:選択肢の欄のヒント"]] : here.type === "toggle" ? [["Enter", "切り替える", "15:切り替えの欄のヒント"]] : [["Enter", "書く", "15:文字の欄のヒント"]])
@@ -1647,7 +1693,7 @@ function PC() {
           <Frame edge title={right === "stock" || right === "thread" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
             <Boundary scope="ウィンドウ">{right === "thread"
               ? <Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} />
-              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" {...bufProps("right")} />}</Boundary>
+              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : undefined} {...bufProps("right")} />}</Boundary>
           </Frame>
         )}
       </div>
@@ -2055,7 +2101,7 @@ const POLICY = [
   ["状態の色", "強調と選択は accent (青紫)、完了は done (緑)、作業中は doing (黄)、判断待ちと失敗は wait (赤)。差分は add と del。それ以外は ink と muted だけ"],
   ["寸法の段", "詰めた配置にする。文字は 12 / 13 / 14 / 15px、余白は 4 / 8 / 12 / 16px だけを使う。会話の本文は 15px・行の高さ 24px で、幅は主のウィンドウいっぱいまで使う (右のウィンドウを開くと、その分だけ狭くなる)。一覧と表の形の画面は 14px・26px、右のウィンドウは 13px・22px、ツリーは 13px・26px"],
   ["影", "2 段だけ。入力欄とトーストは float、スマホの外枠は overlay"],
-  ["操作の一覧", "操作と選択肢は、枠で囲んだメニューの行に並べる。1 行に、番号・操作の名前・実行すると起きることを書く。主の操作は名前を太字にし、番号の枠を強調色にする。行で Enter を押すか、番号を押してから Enter で実行する"],
+  ["操作の一覧", "操作と選択肢は、番号付きのボタンとして横に並べる。主の操作は強調色で塗り、カーソルのあるボタンには選択の地と輪郭を付けて、並びの下に実行すると起きることを出す。h / l でボタンを選び、Enter か番号を押してから Enter で実行する"],
   ["形", "外枠は角丸 12px、入力欄は 8px、行とボタンは 6px。影は浮いている部品 (入力欄・トースト) にだけ付ける"],
   ["バッファと部品", "文字の位置で選んで引用するウィンドウ (会話・スレッド・ファイル・設計・差分・ターミナルの出力) と入力欄だけを Vim のバッファにする。ほかのウィンドウは React の部品で同じ見た目の行を並べ、行番号と文字の上のカーソルを出さず、カーソルの行の地で位置を示す。設定の値と issue の項目は、その行の値の欄で書く"],
   ["一覧の行", "題名・状況・プロジェクト・経過の 4 桁を 1 行 (26px) に収め、ウィンドウの見出しに列の見出しを置く。未読は左端の点と題名の太字で示す"],
@@ -2113,6 +2159,7 @@ const SKETCH_VIEWS = {
   "pc-conv--images-select": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 } } }),
   "pc-conv--worktree": pc(CONV_V, "worktree"),
   "pc-conv--close": pc(CONV_V, "close"),
+  "pc-conv--close-button": pc(CONV_V, "close", { once: { "pc.focus": "right", "pc.rightAct": 2 } }),
   "pc-convs": pc({ s: "convs", tab: 0 }),
   "pc-conv-other": pc({ s: "conv", project: "shop-api", conv: 1, tab: 0 }),
   "pc-issue-working": pc(issueV("shop-api", 43, 0)),
