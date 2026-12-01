@@ -176,7 +176,7 @@ UI_SKETCH.html の `pc-conv--cursor` (会話) と `pc-home` (一覧) のステ�
 | --- | --- | --- | --- |
 | ステータスラインの文字列を組み立てる純粋な関数 (要素の書式、区切り、出さない要素、戻る時刻を過ぎた窓) | UI (ドメイン) | `src/front/lib/status-line/format.ts` | 作る |
 | 書式の関数の property テスト | テスト | `src/front/lib/status-line/format.prop.test.ts` | 作る |
-| 主のウィンドウの画面から出す値を選び、会話の値と利用枠を購読する | UI | `src/front/lib/status-line/use-status-line.ts` | 作る |
+| 主のウィンドウの画面から出す値を選び、会話の値と利用枠を購読する。利用枠の戻る時刻を過ぎたら描画し直す | UI | `src/front/lib/status-line/use-status-line.ts` | 作る |
 | ステータス行を、モードの札・つながらないことの表示・ステータスラインの 3 つにする。ヒント、ウィンドウの名前、行の状況、各機能の状況、「:h ヘルプ」を消す | UI (土台) | `src/front/buffer/StatusLine.tsx` | 足す |
 | ステータス行のヒントと状況の登録の仕組みを消す (`setHints`、`currentHints`、`registerStatusItem`、`statusItems`、行の `status`)。入力欄の画像の段の下の段の案内は、入力欄が自分で組み立てる (`features/buffer-ui.md`「入力欄」)。`hints.ts` は入力欄の下の段とコマンド行の案内に残す | UI (土台) | `src/front/buffer/controller.ts`、`src/front/buffer/line.ts`、`src/front/buffer/PromptEditor.tsx`、`src/front/buffer/hints.ts` | 足す |
 | 各画面の `setHints` と `registerStatusItem` の呼び出しを消す | UI | `src/front/pages/inbox.tsx`、`src/front/pages/project.tsx`、`src/front/pages/issue/issue-page.tsx`、`src/front/pages/issue/issue-form.tsx`、`src/front/pages/terminal/terminal-page.tsx`、`src/front/components/tree.tsx`、`src/front/components/worktree-window.tsx`、`src/front/components/listing-buffer.tsx`、`src/front/components/settings/project-section.tsx`、`src/front/lib/conversation/session.ts`、`src/front/lib/conversation/work-monitor.tsx`、`src/front/lib/lifecycle/workspace.tsx`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/subagent/workspace.tsx` | 足す |
