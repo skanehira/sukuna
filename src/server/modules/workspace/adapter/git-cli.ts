@@ -264,6 +264,10 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
       }
       return ok({ release, files: handles.map(({ path, key }) => ({ path, key })) });
     },
+    commonDir: async (cwd) =>
+      (await run(cwd, ["rev-parse", "--git-common-dir"])).map((output) =>
+        resolve(cwd, output.trim()),
+      ),
     async mergedPrHeads(cwd, urls) {
       const heads: string[] = [];
       for (const url of urls) {

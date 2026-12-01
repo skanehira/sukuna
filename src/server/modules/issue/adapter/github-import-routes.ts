@@ -15,12 +15,14 @@ import {
 import { createIssueDataRepository, type IssueQueryDatabase } from "./issue-repository";
 import { createGithubIssuePort } from "./gh-cli";
 import { createGitCli, createProjectGit } from "../../workspace/adapter/git-cli";
+import type { ProjectGit } from "../../workspace/domain/project-settings";
 
 type Options = {
   changed: GithubImportDependencies["changed"];
   log: Logger;
   now?: () => number;
   id?: () => string;
+  git?: ProjectGit;
 };
 type RoutesDependencies = GithubImportDependencies & { log: Logger };
 
@@ -67,7 +69,7 @@ export function createGithubImportDependencies(
         },
         { behavior: "immediate" },
       ),
-    github: createGithubIssuePort(gh, createProjectGit(createGitCli())),
+    github: createGithubIssuePort(gh, options.git ?? createProjectGit(createGitCli())),
     clock: { now: options.now ?? Date.now, id: options.id ?? ulid },
     changed: options.changed,
     log: options.log,

@@ -1,6 +1,5 @@
 import Database from "better-sqlite3";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { holdSqliteLock } from "../../../../test/sqlite-lock";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ok } from "neverthrow";
@@ -33,33 +32,13 @@ function deferred() {
 }
 
 async function holdWriteLock(path: string, milliseconds: number) {
-  const writer = spawn(
-    process.execPath,
-    [
-      "-e",
-      `const Database = require("better-sqlite3");
-      const db = new Database(process.argv[1]);
-      db.exec("BEGIN IMMEDIATE");
-      process.stdout.write("locked");
-      setTimeout(() => { db.exec("ROLLBACK"); db.close(); }, Number(process.argv[2]));`,
-      path,
-      String(milliseconds),
-    ],
-    { stdio: ["ignore", "pipe", "inherit"] },
-  );
-  const exited = once(writer, "exit");
+  const writer = holdSqliteLock(path, milliseconds);
+  const exited = writer.released.then((code) => [code, null] as const);
   const stop = async () => {
-    if (writer.exitCode === null && writer.signalCode === null) writer.kill();
-    await exited;
+    await writer.release();
   };
   try {
-    const [locked] = await Promise.race([
-      once(writer.stdout, "data"),
-      exited.then(() => {
-        throw new Error("書き込みロックを取得できませんでした。");
-      }),
-    ]);
-    expect(locked.toString()).toBe("locked");
+    await writer.locked;
     return { exited, stop };
   } catch (error) {
     await stop();
@@ -68,7 +47,7 @@ async function holdWriteLock(path: string, milliseconds: number) {
 }
 
 describe("差し戻しの番と受理した指摘", () => {
-  const f = designFixture();
+  const f = designFixture({ fakeGit: true });
   const history = () => f.runner.runtime.store.events("design");
   const runState = () => f.runner.runtime.store.get("design")?.runState;
   const reject = () =>

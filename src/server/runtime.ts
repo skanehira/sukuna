@@ -202,6 +202,12 @@ export async function initializeRuntime(
           message: "一覧のお知らせの記録を更新できませんでした。",
         }),
       timeline: createTimelineWatch({
+        clock: {
+          setTimeout: (callback, ms) => {
+            const timer = setTimeout(callback, ms).unref();
+            return () => clearTimeout(timer);
+          },
+        },
         database: database.sqlite,
         configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
         changed: (id, seq) =>

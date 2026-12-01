@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { issueViewSchema } from "../../../../shared/issue/schema";
 import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
-import { issueFixture, expectedIssue, git, ScriptedAgent } from "../issue-ops-test-support";
+import { issueFixture, expectedIssue, ScriptedAgent } from "../issue-ops-test-support";
 
 describe("ランナー側の issue 操作の再検査", () => {
   const f = issueFixture();
@@ -241,15 +241,14 @@ describe("確定した issue の変更を自動フローに反映する", () => 
   let canCloseTerminal = true;
   const f = issueFixture(undefined, {
     autoFlow: true,
+    fakeGit: true,
     terminalCleanup: () => (canCloseTerminal ? async () => {} : undefined),
   });
 
   function repository() {
     canCloseTerminal = true;
     const root = join(realpathSync(f.home), "repo");
-    mkdirSync(root);
-    git(root, "init", "-q", "-b", "main");
-    git(root, "commit", "--allow-empty", "-qm", "base");
+    f.git.init(root, { message: "base" });
     f.opened.sqlite
       .prepare("UPDATE projects SET path = ?, impl_concurrency = 1 WHERE id = 'p'")
       .run(root);
@@ -281,7 +280,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
 
   it("依存先の実装が完了するまでは会話を作らず、完了の報告で始める", async () => {
     const root = repository();
-    const sha = git(root, "rev-parse", "HEAD");
+    const sha = f.git.head(root);
     f.runner.runtime.options.agent = new ScriptedAgent({
       rules: [{ match: "^完了を報告", steps: [complete(41, sha), { end: "success" }] }],
       fallback: [{ hold: true }],
@@ -334,7 +333,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
 
   it("実装枠が一つなら更新した優先度の高・中・低の順に始める", async () => {
     const root = repository();
-    const sha = git(root, "rev-parse", "HEAD");
+    const sha = f.git.head(root);
     const order: string[] = [];
     const agent = new ScriptedAgent({
       rules: [41, 42, 43].map((number) => ({
@@ -484,7 +483,9 @@ describe("確定した issue の変更を自動フローに反映する", () => 
       .toBe(2);
     expect([existsSync(design.path), existsSync(implementation.cwd)]).toEqual([false, false]);
     expect(
-      git(root, "branch", "--list", "sukuna/design-42", "sukuna/issue-42").trim().split(/\s+/),
+      f.git
+        .branches(root)
+        .filter((branch) => ["sukuna/design-42", "sukuna/issue-42"].includes(branch)),
     ).toEqual(["sukuna/design-42", "sukuna/issue-42"]);
     expect(f.runner.runtime.store.get(implementation.id)).toMatchObject({
       cwd: root,
@@ -495,7 +496,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
   it("取り下げても設計の作業場所の未コミットのファイルは残す", async () => {
     const { design, implementation } = await prepareBothWorktrees();
     const dirty = join(design.path, "local-notes.md");
-    writeFileSync(dirty, "設計の書きかけ\n");
+    f.git.edit(design.path, "local-notes.md", "設計の書きかけ\n");
     expect((await f.request("/api/issues/i/withdraw", "POST")).status).toBe(200);
     await expect
       .poll(() => f.events("i").map(({ type }) => type), { timeout: 4000 })
@@ -526,11 +527,11 @@ describe("確定した issue の変更を自動フローに反映する", () => 
   it("同じパスを外部から作り直した設計の作業場所を削除しない", async () => {
     const { root, design } = await prepareBothWorktrees();
     const old = join(f.home, "moved-design");
-    git(root, "worktree", "move", design.path, old);
-    git(old, "switch", "--detach");
-    git(root, "worktree", "add", design.path, design.branch);
+    f.git.moveWorktree(design.path, old);
+    f.git.checkout(old, { detach: f.git.head(old) });
+    f.git.addWorktree(root, design.path, { branch: design.branch });
     const note = join(design.path, "developer.md");
-    writeFileSync(note, "開発者の作業\n");
+    f.git.edit(design.path, "developer.md", "開発者の作業\n");
     await api("/api/issues/i/withdraw", "POST");
     await expect
       .poll(() => f.events("i").find(({ type }) => type === "worktree_kept")?.payload, {
@@ -543,7 +544,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
 
   it("外で登録とフォルダが消えた設計の worktree を片付け済みにする", async () => {
     const { root, design } = await prepareBothWorktrees();
-    git(root, "worktree", "remove", design.path);
+    f.git.removeWorktree(design.path);
     await api("/api/issues/i/withdraw", "POST");
     await expect
       .poll(() =>
@@ -557,7 +558,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
           { worktreeId: design.id, path: design.path, retainedBranch: design.branch },
         ]),
       );
-    expect(git(root, "branch", "--list", design.branch).trim()).toBe(design.branch);
+    expect(f.git.branchHead(root, design.branch)).not.toBeNull();
   });
 
   it("依存の解除を保存した時に作業場所が排他中でも、解放後に段階へ戻る", async () => {
@@ -661,8 +662,8 @@ describe("確定した issue の変更を自動フローに反映する", () => 
   it("取り下げ時に設計の作業場所が一時的に排他中でも、解放後の評価で片付ける", async () => {
     const { design, implementation } = await prepareBothWorktrees();
     let release: (() => void) | undefined;
-    f.interceptGitBefore((args) => {
-      if (args[0] !== "status" || release) return;
+    f.git.before("status", () => {
+      if (release) return;
       const lease = createWorktreeActivity(f.opened.directories.state)
         .acquire([design.id])
         ._unsafeUnwrap();
@@ -675,7 +676,6 @@ describe("確定した issue の変更を自動フローに反映する", () => 
       expect(release).toBeDefined();
       expect(existsSync(design.path)).toBe(true);
     } finally {
-      f.interceptGitBefore(undefined);
       release?.();
     }
     await f.advanceTo(1_001_000);

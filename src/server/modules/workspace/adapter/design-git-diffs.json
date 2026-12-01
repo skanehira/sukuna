@@ -1,0 +1,6 @@
+{
+  "renameAndBinary": ":000000 100644 0000000 8352675 A\u0000binary.bin\u0000:100644 100644 dad2832 dad2832 R100\u0000design.md\u0000設計\nの改名.md\u0000\u0000diff --git a/binary.bin b/binary.bin\nnew file mode 100644\nindex 0000000..8352675\nBinary files /dev/null and b/binary.bin differ\ndiff --git a/design.md \"b/設計\\nの改名.md\"\nsimilarity index 100%\nrename from design.md\nrename to \"設計\\nの改名.md\"\n",
+  "blankContext": ":100644 100644 4a12db3 b7e80f9 M\u0000design.md\u0000\u0000diff --git a/design.md b/design.md\nindex 4a12db3..b7e80f9 100644\n--- a/design.md\n+++ b/design.md\n@@ -1,5 +1,5 @@\n first\n \n-old\n+new\n \n last\n",
+  "unicodeSeparator": ":000000 100644 0000000 d64a3d9 A\u0000設計 資料.md\u0000\u0000diff --git a/設計 資料.md b/設計 資料.md\nnew file mode 100644\nindex 0000000..d64a3d9\n--- /dev/null\n+++ b/設計 資料.md\n@@ -0,0 +1 @@\n+sample\n",
+  "typeChange": ":100644 120000 dad2832 a61f413 T\u0000design.md\u0000\u0000diff --git a/design.md b/design.md\ndeleted file mode 100644\nindex dad2832..0000000\n--- a/design.md\n+++ /dev/null\n@@ -1,3 +0,0 @@\n-first\n-old\n-last\ndiff --git a/design.md b/design.md\nnew file mode 120000\nindex 0000000..a61f413\n--- /dev/null\n+++ b/design.md\n@@ -0,0 +1 @@\n+target.md\n\\ No newline at end of file\n"
+}

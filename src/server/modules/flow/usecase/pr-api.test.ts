@@ -11,8 +11,6 @@ import {
   reviewEndpoint,
 } from "../pr-test-support";
 import { prResponseSchema, publishResponseSchema } from "../../../../shared/api/pr";
-import { runCommand } from "../../../../shared/command";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 describe("PR の API と SQLite・ランナー", () => {
   it("PR の取得を保存し、2 回目の失敗には保存した内容とエラーを返す", async () => {
@@ -314,27 +312,13 @@ describe("PR の API と SQLite・ランナー", () => {
       );
     },
   );
-  it("GitHub が無いプロジェクトは本物のgitの差分と先頭を返し、その先頭で許可できる", async () => {
+  it("GitHub が無いプロジェクトは手元の git の差分と先頭を返し、その先頭で許可できる", async () => {
     const f = prFixture();
     f.local();
-    const git = async (args: string[]) => {
-      const r = await runCommand("git", args, { cwd: f.home });
-      expect(r.exitCode).toBe(0);
-      return r.stdout.trim();
-    };
-    await git(["init", "--initial-branch=main"]);
-    await git(["init", "--bare", "remote.git"]);
-    await git(["remote", "add", "origin", join(f.home, "remote.git")]);
-    await git(["config", "user.name", "Fixture"]);
-    await git(["config", "user.email", "fixture@example.invalid"]);
-    writeFileSync(join(f.home, "a.ts"), "old\n");
-    await git(["add", "a.ts"]);
-    await git(["commit", "-m", "base"]);
-    await git(["push", "origin", "main"]);
-    await git(["checkout", "-b", "impl"]);
-    writeFileSync(join(f.home, "a.ts"), "new\n");
-    await git(["commit", "-am", "change"]);
-    const sha = await git(["rev-parse", "HEAD"]);
+    f.git.init(f.home, { files: { "a.ts": "old\n" }, message: "base" });
+    f.git.addRemote(f.home, join(f.home, "remote.git"));
+    f.git.checkout(f.home, { branch: "impl" });
+    const sha = f.git.commit(f.home, "change", { "a.ts": "new\n" });
     f.addWorktree();
     const response = await f.request();
     const body = prResponseSchema.parse(await response.json());

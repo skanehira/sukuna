@@ -13,7 +13,8 @@ import { runnerUnavailable } from "../../../runner-link";
 import { createProjectGithub } from "../../issue/adapter/gh-cli";
 import type { DirectoryEntry, DirectoryListing } from "../domain/path-candidates";
 import type { ProjectDependencies } from "../domain/project-settings";
-import { createGitCli, createProjectGit, type GitRunner } from "./git-cli";
+import { createGitCli, createProjectGit } from "./git-cli";
+import type { ProjectGit } from "../domain/project-settings";
 import { createProjectRepository } from "./project-repository";
 
 type DirectoryReader = {
@@ -60,7 +61,7 @@ type Options = {
   runner(): { forward(method: string, path: string, input?: unknown): Promise<Response> };
   changed(projectId: string): void;
   notifications?: ProjectDependencies["notifications"];
-  git?: GitRunner;
+  git?: ProjectGit;
   gh?: GhRunner;
   home?: string;
   directories?: DirectoryReader;
@@ -111,7 +112,7 @@ export function createProjectDependencies(
         abort.abort();
       }
     },
-    git: createProjectGit(options.git ?? createGitCli()),
+    git: options.git ?? createProjectGit(createGitCli()),
     github: createProjectGithub(options.gh ?? createGhRunner(process.env.SUKUNA_GH ?? null)),
     id: options.id ?? ulid,
     now: options.now ?? (() => Date.now()),

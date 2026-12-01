@@ -5,8 +5,10 @@ import { timelineFilePath } from "./timeline-file";
 
 type Observation = { count: number; sessionId: string | null; seq: number; version: string | null };
 type Conversation = { session_id: string | null; last_seq: number };
+export type TimelineClock = { setTimeout(callback: () => void, ms: number): () => void };
 
 export function createTimelineWatch(options: {
+  clock: TimelineClock;
   database: Database.Database;
   configDir: string;
   changed(id: string, seq: number): void;
@@ -21,8 +23,8 @@ export function createTimelineWatch(options: {
     "SELECT type,payload FROM conversation_events WHERE conversation_id=? AND seq>? AND seq<=? AND (type='user_message' OR (type='tool_use' AND json_extract(payload, '$.name') IN ('timeline_tasks', 'mcp__timeline__timeline_tasks')))",
   );
   const active = new Map<string, Observation>();
-  const pending = new Map<string, ReturnType<typeof setTimeout>>();
-  let timer: ReturnType<typeof setInterval> | undefined;
+  const pending = new Map<string, () => void>();
+  let stopPolling: (() => void) | undefined;
   const read = (id: string) => conversations.get(id) as Conversation | undefined;
   const versionOf = (sessionId: string | null) => {
     const path = sessionId === null ? null : timelineFilePath(options.configDir, sessionId);
@@ -40,20 +42,30 @@ export function createTimelineWatch(options: {
     version: versionOf(conversation?.session_id ?? null),
   });
   function clear(id: string): void {
-    clearTimeout(pending.get(id));
+    pending.get(id)?.();
     pending.delete(id);
   }
   function changed(id: string): void {
     if (pending.has(id)) return;
     pending.set(
       id,
-      setTimeout(() => {
+      options.clock.setTimeout(() => {
         pending.delete(id);
         if (!active.has(id)) return;
         const conversation = read(id);
         if (conversation) options.changed(id, conversation.last_seq);
-      }, 300).unref(),
+      }, 300),
     );
+  }
+  function schedulePoll(): void {
+    stopPolling = options.clock.setTimeout(() => {
+      poll();
+      schedulePoll();
+    }, 100);
+  }
+  function stop(): void {
+    stopPolling?.();
+    stopPolling = undefined;
   }
   function poll(): void {
     for (const [id, previous] of active) {
@@ -81,21 +93,17 @@ export function createTimelineWatch(options: {
       const previous = active.get(id);
       if (previous) previous.count++;
       else active.set(id, { count: 1, ...observed(read(id)) });
-      timer ??= setInterval(poll, 100).unref();
+      if (!stopPolling) schedulePoll();
     },
     release(id: string): void {
       const previous = active.get(id);
       if (!previous || --previous.count > 0) return;
       active.delete(id);
       clear(id);
-      if (!active.size) {
-        clearInterval(timer);
-        timer = undefined;
-      }
+      if (!active.size) stop();
     },
     close(): void {
-      clearInterval(timer);
-      timer = undefined;
+      stop();
       for (const id of active.keys()) clear(id);
       active.clear();
     },

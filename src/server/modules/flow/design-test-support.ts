@@ -2,6 +2,7 @@ import type { GhRunner } from "../../../shared/gh/gh-runner";
 import { designSubmittedSchema } from "../../../shared/api/design";
 import { ScriptedGh } from "../../../shared/gh/scripted-gh";
 import { createGitCli } from "../../../runner/modules/workspace/adapter/git-cli";
+import { createRunnerGitPorts } from "../../../runner/modules/flow/adapter/runner-git";
 import { createIssueDependencies } from "../issue/adapter/dependencies";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -28,6 +29,7 @@ import type { GhScript } from "../../../shared/gh-script";
 import { RUNNER_IPC_TIMEOUT_MS, type RunnerNotice } from "../../../shared/ipc";
 import { systemClock } from "../../../runner/modules/conversation/adapter/system-clock";
 import { testEnvironment } from "../../../test/directories";
+import { FakeGit } from "../../../test/fake-git";
 
 export const git = (cwd: string, ...args: string[]) =>
   execFileSync(
@@ -84,7 +86,8 @@ export function supplyDesignPrFields(
   };
 }
 
-export function designFixture() {
+export function designFixture(setup: { fakeGit?: boolean } = {}) {
+  let fake: FakeGit;
   let home: string;
   let repository: string;
   let remote: string;
@@ -111,14 +114,20 @@ export function designFixture() {
     time = Date.now();
     linkTimeouts.clear();
     errorLogs.length = 0;
-    mkdirSync(repository);
-    git(repository, "init", "-q", "-b", "main");
-    writeFileSync(join(repository, "design.md"), "first\nold\nlast\n");
-    git(repository, "add", ".");
-    git(repository, "commit", "-qm", "base");
-    git(home, "init", "--bare", "-q", "-b", "main", remote);
-    git(repository, "remote", "add", "origin", remote);
-    git(repository, "push", "-q", "-u", "origin", "main");
+    fake = new FakeGit();
+    if (setup.fakeGit) {
+      fake.init(repository, { files: { "design.md": "first\nold\nlast\n" }, message: "base" });
+      fake.addRemote(repository, remote);
+    } else {
+      mkdirSync(repository);
+      git(repository, "init", "-q", "-b", "main");
+      writeFileSync(join(repository, "design.md"), "first\nold\nlast\n");
+      git(repository, "add", ".");
+      git(repository, "commit", "-qm", "base");
+      git(home, "init", "--bare", "-q", "-b", "main", remote);
+      git(repository, "remote", "add", "origin", remote);
+      git(repository, "push", "-q", "-u", "origin", "main");
+    }
     const ghScript: GhScript = {
       responses: [
         {
@@ -193,14 +202,17 @@ export function designFixture() {
     runner = await startRunnerApp({
       database: runnerDb,
       environment: testEnvironment(home, { SUKUNA_GH: scriptPath }),
-      designGit: {
-        run: async (args, options) => {
-          await beforeGit?.(args);
-          const result = await realGit.run(args, options);
-          await afterGit?.(args);
-          return result;
-        },
-      },
+      git: (gh) =>
+        setup.fakeGit
+          ? fake.runnerPorts()
+          : createRunnerGitPorts(gh, {
+              run: async (args, options) => {
+                await beforeGit?.(args);
+                const result = await realGit.run(args, options);
+                await afterGit?.(args);
+                return result;
+              },
+            }),
       clock: { ...systemClock, now: () => time },
       agent: new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] }),
       log: (entry) => {
@@ -268,6 +280,7 @@ export function designFixture() {
         () => serverDb.db,
         () => link,
         () => {},
+        ...(setup.fakeGit ? [fake.serverDesignPort()] : []),
       ),
     });
   });
@@ -383,8 +396,18 @@ export function designFixture() {
     },
     worktrees: () =>
       serverDb.db.select().from(worktrees).where(eq(worktrees.issueId, "issue")).all(),
+    get git() {
+      return fake;
+    },
     async prepare(change = true) {
       const tree = (await worktree())._unsafeUnwrap();
+      if (setup.fakeGit) {
+        const base = fake.head(tree.path);
+        if (change) fake.commit(tree.path, "design", { "design.md": "first\nnew\nlast\n" });
+        const head = fake.head(tree.path);
+        expect((await submit()).isOk()).toBe(true);
+        return { ...tree, base, head };
+      }
       const base = git(tree.path, "rev-parse", "HEAD");
       if (change) {
         writeFileSync(join(tree.path, "design.md"), "first\nnew\nlast\n");

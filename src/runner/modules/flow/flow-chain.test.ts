@@ -1,11 +1,13 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { expect, it } from "vite-plus/test";
-import { git } from "../../../server/modules/flow/design-test-support";
 import { issueFixture } from "../../../server/modules/issue/test-support";
 import { designSubmittedSchema } from "../../../shared/api/design";
 import { issues, projects } from "../../../shared/db/schema";
+
+const commitDesign =
+  "printf '予約を記録する\n' > design.md && git add design.md && git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false commit -qm design";
 
 const f = issueFixture(
   {
@@ -24,8 +26,7 @@ const f = issueFixture(
         match: "^#42「予約の設計」を設計してください。",
         steps: [
           {
-            shell:
-              "printf '予約を記録する\n' > design.md && git add design.md && git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false commit -qm design",
+            shell: commitDesign,
           },
           {
             tool: "mcp__sukuna__report_design",
@@ -64,14 +65,19 @@ const f = issueFixture(
       responses: [],
       fallback: { exit_code: 1, stdout: "", stderr: "このローカルリポジトリでは gh を使いません" },
     },
+    fakeGit: true,
+    commands: (git) => ({
+      [commitDesign]: ({ cwd }) => {
+        git.commit(cwd, "design", { "design.md": "予約を記録する\n" });
+        return { stdout: "", stderr: "", exitCode: 0 };
+      },
+    }),
   },
 );
 
 function prepareRepository() {
   const project = join(realpathSync(f.home), "repo");
-  mkdirSync(project);
-  git(project, "init", "-q", "-b", "main");
-  git(project, "commit", "--allow-empty", "-qm", "base");
+  f.git.init(project, { message: "base" });
   f.db
     .update(projects)
     .set({ path: project, usesGithub: false, designMergeMode: "direct" })
@@ -133,7 +139,7 @@ it("依存先が完了した issue を確定し、精査から設計の承認を
       .map(({ createdAt }) => createdAt),
     firstInstructions: f.agent.sent.map(({ text }) => text.split("\n", 1)[0]),
     state: state("issue"),
-    design: git(project, "show", "main:design.md"),
+    design: f.git.fileAt(project, "main", "design.md"),
   }).toEqual({
     startedAt: expectedTimes,
     waitingSince: expectedTimes,
@@ -143,7 +149,7 @@ it("依存先が完了した issue を確定し、精査から設計の承認を
       "#42「予約の設計」を実装してください。",
     ],
     state: "implementing",
-    design: "予約を記録する",
+    design: "予約を記録する\n",
   });
 
   const worktree = join(project, ".claude/worktrees/issue-42");
@@ -151,7 +157,7 @@ it("依存先が完了した issue を確定し、精査から設計の承認を
   const lastInstruction = f.agent.sent.at(-1);
   expect({
     cwd: impl?.cwd,
-    branch: git(worktree, "branch", "--show-current"),
+    branch: f.git.currentBranch(worktree),
     agentCwd: f.agent.opened.at(-1)?.cwd,
     agentSessionId: f.agent.opened.at(-1)?.sessionId,
     sentSessionId: lastInstruction?.sessionId,

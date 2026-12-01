@@ -13,7 +13,6 @@ import {
   worktreeGitDirectory,
   worktreeRegistration,
 } from "../../../../shared/workspace/git-registration";
-import type { GitRunner } from "./git-cli";
 import type {
   ImplementationGit,
   ImplementationIdentity,
@@ -60,21 +59,14 @@ function removeContainer(path: string) {
 }
 
 export function createOwnedImplementationCleanup(
-  git: GitRunner,
+  git: Pick<ImplementationGit, "gitlinks" | "ownedState" | "moveOwned">,
   owns: ImplementationGit["owns"],
 ): Pick<ImplementationGit, "removeOwned" | "recoverLocks" | "recoverOwned"> {
-  const run = (cwd: string, args: string[]) => git.run(args, { cwd });
   async function noSubmoduleData(cwd: string, admin: string, path: string, common?: string) {
-    const list = await git.run(
-      ["--git-dir", admin, "--work-tree", path, "ls-files", "--stage", "-z"],
-      { cwd, ...(common ? { env: { GIT_COMMON_DIR: common } } : {}) },
-    );
-    if (list.exitCode !== 0) return false;
-    for (const entry of list.stdout.split("\0")) {
-      if (!entry.startsWith("160000 ")) continue;
-      const separator = entry.indexOf("\t");
-      if (separator < 0) return false;
-      const submodule = resolve(path, entry.slice(separator + 1));
+    const links = await git.gitlinks(cwd, admin, path, common);
+    if (!links) return false;
+    for (const link of links) {
+      const submodule = resolve(path, link);
       if (!submodule.startsWith(path + sep)) return false;
       try {
         const directory = lstatSync(submodule, { throwIfNoEntry: false });
@@ -167,28 +159,15 @@ export function createOwnedImplementationCleanup(
 
         // Git の登録先を変えると、一時パスも通常の worktree move の対象になる。
         if (source !== stage) renameSync(source, stage);
-        const head = await run(cwd, ["--git-dir", admin.path, "rev-parse", "--verify", "HEAD"]);
-        const branch = await run(cwd, ["--git-dir", admin.path, "symbolic-ref", "--quiet", "HEAD"]);
-        const status = await run(cwd, [
-          "--git-dir",
-          admin.path,
-          "--work-tree",
-          stage,
-          "status",
-          "--porcelain=v1",
-          "-z",
-        ]);
+        const state = await git.ownedState(cwd, admin.path, stage);
         const canRemove = await noSubmoduleData(cwd, admin.path, stage);
         if (
           !canRemove ||
           !bound(stage, identity, admin.path) ||
           !sameRegistration() ||
-          head.exitCode !== 0 ||
-          head.stdout.trim() !== expected.head ||
-          branch.exitCode !== 0 ||
-          branch.stdout.trim() !== `refs/heads/${expected.branch}` ||
-          status.exitCode !== 0 ||
-          status.stdout !== ""
+          state.head !== expected.head ||
+          state.branch !== `refs/heads/${expected.branch}` ||
+          !state.clean
         ) {
           if (
             source !== stage &&
@@ -257,8 +236,8 @@ export function createOwnedImplementationCleanup(
 
         if (owns(path, identity)) return { state: "restored" };
         if (owns(stage, identity) && !present(path)) {
-          const restored = await run(project.path, ["worktree", "move", stage, path]);
-          if (restored.exitCode === 0 && owns(path, identity)) {
+          const restored = await git.moveOwned(project.path, stage, path);
+          if (restored && owns(path, identity)) {
             removeContainer(dirname(stage));
             return { state: "restored" };
           }

@@ -9,16 +9,21 @@ import {
 import type { ServerMessage } from "../../../../shared/ws";
 import { WsHub } from "../../../ws-hub";
 import { createTimelineWatch } from "./timeline-watch";
+import { ManualClock } from "../../../../test/manual-clock";
 
 let home: string;
 let database: ReturnType<typeof openMigratedDatabase>;
 let hub: WsHub;
+let clock: ManualClock;
+const settle = 400;
 const cleanups: (() => void)[] = [];
 
 beforeEach(() => {
   home = createTempHome();
   database = openMigratedDatabase(home);
+  clock = new ManualClock();
   const watcher = createTimelineWatch({
+    clock,
     database: database.sqlite,
     configDir: home,
     changed: (id, seq) =>
@@ -62,8 +67,6 @@ function connect() {
   return { client, changes, subscribe, unsubscribe };
 }
 
-const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 it("ファイルの新規作成・置換と MCP の記録をまとめ、最後の購読がなくなれば通知を止める", async () => {
   const first = connect();
   const second = connect();
@@ -89,17 +92,19 @@ it("ファイルの新規作成・置換と MCP の記録をまとめ、最後�
     seq: 1,
   });
   expect(first.changes).toEqual([]);
-  await expect.poll(() => first.changes.length).toBe(1);
+  await clock.advance(settle);
+  expect(first.changes).toHaveLength(1);
   expect(second.changes).toEqual([
     { type: "changed", topic: "conversation:chat", seq: 1, payload: { parts: ["timeline"] } },
   ]);
   first.unsubscribe();
   writeFileSync(file, '{"version":2}');
-  await expect.poll(() => second.changes.length).toBe(2);
+  await clock.advance(settle);
+  expect(second.changes).toHaveLength(2);
   expect(first.changes).toHaveLength(1);
   hub.remove(second.client);
   writeFileSync(file, '{"version":3}');
-  await delay(500);
+  await clock.advance(settle);
   expect(second.changes).toHaveLength(2);
 });
 
@@ -118,10 +123,11 @@ it("購読の途中で新しく指定されたセッションのファイルだ�
     seq: 0,
   });
   writeFileSync(oldFile, "{}");
-  await delay(500);
+  await clock.advance(settle);
   expect(observer.changes).toEqual([]);
   writeFileSync(join(directory, "next.json"), "{}");
-  await expect.poll(() => observer.changes.length).toBe(1);
+  await clock.advance(settle);
+  expect(observer.changes).toHaveLength(1);
 });
 
 it.each(["file", "tool"])(
@@ -142,9 +148,10 @@ it.each(["file", "tool"])(
       else event.run(seq, JSON.stringify({ name: "mcp__timeline__timeline_tasks" }));
       update.run(seq);
       if (seq === 7) expect(changes.some((change) => change.seq < seq)).toBe(true);
-      await delay(130);
+      await clock.advance(130);
     }
-    await expect.poll(() => changes.at(-1)?.seq).toBe(8);
+    await clock.advance(settle);
+    expect(changes.at(-1)?.seq).toBe(8);
   },
 );
 
@@ -162,7 +169,7 @@ it("配達した相談の記録だけを見つけ、明示的な非相談や内�
   append(1, { text, origin: "developer", timeline_comments: [] });
   append(2, { text, origin: "flow" });
   append(3, { text: "普通の指示", origin: "developer" });
-  await delay(500);
+  await clock.advance(settle);
   expect(changes).toEqual([]);
 
   append(4, { text, origin: "developer" });
@@ -171,7 +178,21 @@ it("配達した相談の記録だけを見つけ、明示的な非相談や内�
     origin: "queued",
     timeline_comments: [{ task_id: "task", text: "新しい相談" }],
   });
-  await expect.poll(() => changes.map(({ seq }) => seq)).toEqual([5]);
-  await delay(400);
+  await clock.advance(settle);
   expect(changes.map(({ seq }) => seq)).toEqual([5]);
+  await clock.advance(settle);
+  expect(changes.map(({ seq }) => seq)).toEqual([5]);
+});
+
+it("ファイルが変わってから見張りの間隔と知らせを遅らせる時間の合計だけ時計が進むと知らせ、その手前では知らせない", async () => {
+  const { changes } = connect();
+  const directory = join(home, "timeline", "sessions");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "session.json"), "{}");
+
+  await clock.advance(settle - 1);
+  const before = changes.length;
+  await clock.advance(1);
+
+  expect({ before, after: changes.map(({ seq }) => seq) }).toEqual({ before: 0, after: [0] });
 });

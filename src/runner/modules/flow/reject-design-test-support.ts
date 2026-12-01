@@ -1,15 +1,16 @@
 import { eq } from "drizzle-orm";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { stockItems } from "../../../shared/db/schema";
 import { designFixture } from "../../../server/modules/flow/design-test-support";
 import { ScriptedAgent } from "../conversation/adapter/scripted-agent";
+import { registeredCommands } from "../../../test/registered-commands";
 
 const quote = { kind: "terminal", mode: "line", text: "ログの内容" };
-const signal = "report-design-ready";
+const waitForReport = "wait-for-report";
 
 export function rejectionFixture() {
-  const fixture = designFixture();
+  const fixture = designFixture({ fakeGit: true });
+  let reported = () => {};
   return Object.assign(fixture, {
     stock(id: string, kind: "instruction" | "question") {
       fixture.db
@@ -33,23 +34,32 @@ export function rejectionFixture() {
         .filter((event) => event.type === "user_message");
     },
     reportAfterSignal() {
-      fixture.runner.runtime.options.agent = new ScriptedAgent({
-        rules: [],
-        fallback: [
-          {
-            shell: `for i in $(seq 1 200); do [ ! -f ${signal} ] || exit 0; sleep 0.02; done; exit 1`,
-          },
-          {
-            tool: "mcp__sukuna__report_design",
-            input: { number: 42, policy: "在庫を再確認する", checks: [] },
-          },
-          { end: "success" },
-        ],
+      const signal = new Promise<void>((resolve) => {
+        reported = resolve;
       });
+      fixture.runner.runtime.options.agent = new ScriptedAgent(
+        {
+          rules: [],
+          fallback: [
+            { shell: waitForReport },
+            {
+              tool: "mcp__sukuna__report_design",
+              input: { number: 42, policy: "在庫を再確認する", checks: [] },
+            },
+            { end: "success" },
+          ],
+        },
+        randomUUID,
+        registeredCommands({
+          [waitForReport]: async () => {
+            await signal;
+            return { stdout: "", stderr: "", exitCode: 0 };
+          },
+        }),
+      );
     },
     report() {
-      const path = fixture.runner.runtime.store.get("design")!.cwd;
-      writeFileSync(join(path, signal), "");
+      reported();
     },
   });
 }

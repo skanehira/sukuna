@@ -1,12 +1,11 @@
-import { existsSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { ok } from "neverthrow";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { eq } from "drizzle-orm";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import type { AgentScript } from "../../../../shared/agent-script";
 import { drafts, issueDependencies, issues } from "../../../../shared/db/schema";
-import { designFixture, git } from "../design-test-support";
+import { designFixture } from "../design-test-support";
 
 function deferred() {
   let resolve!: () => void;
@@ -17,7 +16,7 @@ function deferred() {
 }
 
 describe("設計の操作を受理するときの競合", () => {
-  const f = designFixture();
+  const f = designFixture({ fakeGit: true });
   const approve = (headCommit: string) =>
     f.request("/api/issues/issue/design/approve", "POST", { headCommit });
   const reject = (text: string) => f.request("/api/issues/issue/design/reject", "POST", { text });
@@ -38,11 +37,9 @@ describe("設計の操作を受理するときの競合", () => {
     const tree = await f.prepare();
     const before = f.events();
     let moved = false;
-    f.interceptGit(async ([op, option]) => {
-      if (op !== "diff" || option !== "--quiet" || moved) return;
-      writeFileSync(join(tree.path, "design.md"), "新しい版\n");
-      git(tree.path, "add", "--", "design.md");
-      git(tree.path, "commit", "-qm", "edit during approval");
+    f.git.before("design.hasChanges", () => {
+      if (moved) return;
+      f.git.commit(tree.path, "edit during approval", { "design.md": "新しい版\n" });
       moved = true;
     });
 
@@ -50,7 +47,7 @@ describe("設計の操作を受理するときの競合", () => {
     expect(moved).toBe(true);
     expect(f.events()).toEqual(before);
     expect(f.state()).toBe("design_review");
-    expect(git(f.repository, "rev-parse", "main")).toBe(tree.base);
+    expect(f.git.branchHead(f.repository, "main")).toBe(tree.base);
   });
 
   it.each(["期限", "切断"] as const)(
@@ -61,8 +58,8 @@ describe("設計の操作を受理するときの競合", () => {
       const entered = deferred();
       const proceed = deferred();
       let blocked = false;
-      f.interceptGit(async ([op, option]) => {
-        if (op !== "diff" || option !== "--quiet" || blocked) return;
+      f.git.before("design.hasChanges", async () => {
+        if (blocked) return;
         blocked = true;
         entered.resolve();
         await proceed.promise;
@@ -122,7 +119,7 @@ describe("設計の操作を受理するときの競合", () => {
       expect(agent.sent).toEqual([]);
       expect(f.runner.runtime.executions.has("design")).toBe(false);
       expect(readDraft()).toEqual(version);
-      expect(git(f.repository, "rev-parse", "main")).toBe(tree.base);
+      expect(f.git.branchHead(f.repository, "main")).toBe(tree.base);
       expect(existsSync(tree.path)).toBe(true);
     },
   );
@@ -554,11 +551,9 @@ describe("設計の操作を受理するときの競合", () => {
     const tree = await f.prepare(false);
     const entered = deferred();
     const proceed = deferred();
-    f.interceptGit(async ([op, subcommand]) => {
-      if (op === "worktree" && subcommand === "list") {
-        entered.resolve();
-        await proceed.promise;
-      }
+    f.git.before("list", async () => {
+      entered.resolve();
+      await proceed.promise;
     });
     const pending = withdraw();
     await entered.promise;
@@ -576,8 +571,8 @@ describe("設計の操作を受理するときの競合", () => {
 
   it("片付けのGit操作が失敗した場合も取り下げを保存し作業場所を残す", async () => {
     const tree = await f.prepare(false);
-    f.interceptGit(async ([op, subcommand]) => {
-      if (op === "worktree" && subcommand === "list") throw new Error("git unavailable");
+    f.git.before("list", () => {
+      throw new Error("git unavailable");
     });
 
     expect((await withdraw()).status).toBe(200);
@@ -595,11 +590,9 @@ describe("設計の操作を受理するときの競合", () => {
     const tree = await f.prepare(false);
     const entered = deferred();
     const proceed = deferred();
-    f.interceptGit(async ([op, subcommand]) => {
-      if (op === "worktree" && subcommand === "list") {
-        entered.resolve();
-        await proceed.promise;
-      }
+    f.git.before("list", async () => {
+      entered.resolve();
+      await proceed.promise;
     });
 
     try {

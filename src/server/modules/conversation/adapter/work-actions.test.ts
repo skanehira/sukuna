@@ -24,6 +24,7 @@ import type { ServerMessage } from "../../../../shared/ws";
 import { WsHub } from "../../../ws-hub";
 import { createProgressRepository } from "./progress-repository";
 import { createTimelineFilePort } from "./timeline-file";
+import { systemClock } from "../../../../runner/modules/conversation/adapter/system-clock";
 import { createTimelineWatch } from "./timeline-watch";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
 import { testEnvironment } from "../../../../test/directories";
@@ -542,6 +543,7 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
 
   const topic = `conversation:${id}` as const;
   const watcher = createTimelineWatch({
+    clock: systemClock,
     database: database.sqlite,
     configDir: home,
     changed: (_id, seq) =>

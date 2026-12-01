@@ -12,7 +12,7 @@ import type {
   ConversationEventsPage,
   ConversationQueueItem,
 } from "../../../../shared/conversation/api";
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, expect, it } from "vite-plus/test";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { err, ok } from "neverthrow";
@@ -3525,7 +3525,12 @@ it.each(["edit", "cancel-all-draft", "cancel-all-stock", "cancel-one"])(
   },
 );
 
-async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
+let queueServer: Promise<{ port: number; stop(): Promise<void> }> | undefined;
+afterAll(async () => {
+  await (await queueServer)?.stop();
+});
+
+function startQueueServer() {
   const code = `
     import {createServer} from 'vite';
     import {serve} from '@hono/node-server';
@@ -3535,35 +3540,47 @@ async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
     const loader = await createServer({configFile:false,root:process.cwd(),envDir:false,server:{middlewareMode:true,ws:false,watch:null},optimizeDeps:{entries:[]}});
     const {createConversationRoutes} = await loader.ssrLoadModule('/src/server/modules/conversation/adapter/http.ts');
     const {createConversationDependencies} = await loader.ssrLoadModule('/src/server/modules/conversation/adapter/dependencies.ts');
-    const sqlite = new Database(process.env.QUEUE_TEST_DATABASE);
-    const deps = createConversationDependencies({sqlite,home:process.env.QUEUE_TEST_HOME,runner:{call:async()=>err({code:'runner_unavailable',message:'unused'})},id:()=> 'unused',now:()=>1000,changed:()=>{},reopened:()=>{}});
-    const app = new Hono().route('/api',createConversationRoutes(deps));
-    const server = serve({fetch:app.fetch,port:0,hostname:'127.0.0.1'},info=>console.log(JSON.stringify({port:info.port})));
-    process.on('SIGTERM',()=>server.close(async()=>{sqlite.close();await loader.close();process.exit(0);}));
+    const server = serve({port:0,hostname:'127.0.0.1',fetch:async(request)=>{
+      const sqlite = new Database(request.headers.get('x-queue-database'));
+      try {
+        const deps = createConversationDependencies({sqlite,home:request.headers.get('x-queue-home'),runner:{call:async()=>err({code:'runner_unavailable',message:'unused'})},id:()=> 'unused',now:()=>1000,changed:()=>{},reopened:()=>{}});
+        return await new Hono().route('/api',createConversationRoutes(deps)).fetch(request);
+      } finally {
+        sqlite.close();
+      }
+    }},info=>console.log(JSON.stringify({port:info.port})));
+    process.on('SIGTERM',()=>server.close(async()=>{await loader.close();process.exit(0);}));
   `;
   const child = spawn(process.execPath, ["--input-type=module", "-e", code], {
     cwd: fileURLToPath(new URL("../../../../../", import.meta.url)),
-    env: { ...process.env, QUEUE_TEST_DATABASE: f.database.sqlite.name, QUEUE_TEST_HOME: f.home },
     stdio: ["ignore", "pipe", "pipe"],
-  });
-  cleanups.unshift(async () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    const exited = once(child, "exit");
-    child.kill("SIGTERM");
-    await exited;
   });
   let errors = "";
   child.stderr.on("data", (data: Buffer) => (errors += data.toString()));
   const lines = createInterface({ input: child.stdout });
-  const port = await new Promise<number>((resolve, reject) => {
+  return new Promise<{ port: number; stop(): Promise<void> }>((resolve, reject) => {
     lines.on("line", (line) => {
-      if (line.startsWith('{"port":')) resolve((JSON.parse(line) as { port: number }).port);
+      if (!line.startsWith('{"port":')) return;
+      resolve({
+        port: (JSON.parse(line) as { port: number }).port,
+        async stop() {
+          if (child.exitCode !== null || child.signalCode !== null) return;
+          const exited = once(child, "exit");
+          child.kill("SIGTERM");
+          await exited;
+        },
+      });
     });
     child.once("exit", () => {
       lines.close();
       reject(new Error(errors));
     });
   });
+}
+
+async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
+  queueServer ??= startQueueServer();
+  const { port } = await queueServer;
   return (
     id: string,
     item: ConversationQueueItem,
@@ -3580,6 +3597,10 @@ async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
       edit ? "PATCH" : "DELETE",
       "-w",
       "\n%{http_code}",
+      "-H",
+      `x-queue-database: ${f.database.sqlite.name}`,
+      "-H",
+      `x-queue-home: ${f.home}`,
       `http://127.0.0.1:${port}/api/conversations/${id}/queue/${item.id}`,
     ];
     if (edit)

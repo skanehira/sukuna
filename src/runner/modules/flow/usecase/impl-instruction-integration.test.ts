@@ -28,12 +28,13 @@ import {
   parent,
   parentEvents,
   sameIssueConversations,
-  git,
+  gitHead,
+  advanceRunnerClock,
 } from "../impl-instruction-test-support";
 
 it("merge 確認中の実装で質問を先に送っても停止を保ち、指示でだけ戻って再確認する", async () => {
   const path = prepareGit(true);
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   github(head, "sukuna/issue-42");
   useAgent({
     rules: [
@@ -70,7 +71,7 @@ it("merge 確認中の実装で質問を先に送っても停止を保ち、指�
 
 it("許可後の CI 失敗に指示を送ると、同じ PR の rebase 報告にも再確認する", async () => {
   const path = prepareGit(true);
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   github(head, "sukuna/issue-42");
   useAgent({
     rules: [
@@ -117,7 +118,7 @@ it("許可後の CI 失敗に指示を送ると、同じ PR の rebase 報告に
 
 it("CI 失敗の止まった会話へ指示を送ると実装中に戻り、作業中の次の指示は預ける", async () => {
   const path = prepareGit();
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   useAgent({
     rules: [
       {
@@ -160,7 +161,7 @@ it("CI 失敗の止まった会話へ指示を送ると実装中に戻り、作�
 
 it("確認の報告を終える前に届いた修正指示は預け、旧版への許可を受け付けない", async () => {
   const path = prepareGit(true);
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   github(head, "sukuna/issue-42");
   useAgent({ rules: [{ match: "^#42", steps: [ready(head), { hold: true }] }] });
   await startImplementation(true);
@@ -185,9 +186,12 @@ it.each([
   "修正を $source で預けた旧番の $report を拒み、配達した番の報告でだけ止まる",
   async ({ source, report, reason }) => {
     const path = prepareGit(true);
-    const head = git(path, "rev-parse", "HEAD");
+    const head = gitHead(path);
     github(head, "sukuna/issue-42");
-    const gate = join(path, "release-old-revision");
+    let releaseGate = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
     const update = (summary: string) =>
       report === "ready_for_merge"
         ? tool("report_ready_for_merge", {
@@ -202,24 +206,30 @@ it.each([
             timed_out: false,
             summary,
           });
-    useAgent({
-      rules: [
-        {
-          match: "^#42",
-          steps: [
-            { text: "修正を受け付ける見通しです" },
-            ready(head),
-            {
-              shell: `for attempt in $(seq 1 250); do test -f '${gate}' && exit 0; sleep 0.02; done; exit 1`,
-            },
-            update("旧番からの報告"),
-            { end: "success" },
-          ],
+    useAgent(
+      {
+        rules: [
+          {
+            match: "^#42",
+            steps: [
+              { text: "修正を受け付ける見通しです" },
+              ready(head),
+              { shell: "wait-for-old-revision" },
+              update("旧番からの報告"),
+              { end: "success" },
+            ],
+          },
+          { match: "祝日の色を直す", steps: [update("配達後の報告"), { end: "success" }] },
+        ],
+        fallback: [{ hold: true }],
+      },
+      {
+        "wait-for-old-revision": async () => {
+          await gate;
+          return { stdout: "", stderr: "", exitCode: 0 };
         },
-        { match: "祝日の色を直す", steps: [update("配達後の報告"), { end: "success" }] },
-      ],
-      fallback: [{ hold: true }],
-    });
+      },
+    );
     await startImplementation(true);
     await expect.poll(() => issue().stopReason).toBe("merge_confirm");
     const active = implementation();
@@ -237,7 +247,7 @@ it.each([
     }
     expect(issue().state).toBe("implementing");
     expect(messages()).toEqual(delivered);
-    writeFileSync(gate, "");
+    releaseGate();
     await waitIdle(reason);
     expect(messages()).toHaveLength(delivered.length + 1);
     expect(messages().at(-1)?.text).toContain("祝日の色を直す");
@@ -250,7 +260,7 @@ it.each([
 
 it("画面の merge 許可から実装会話が完了し、同じ会話へ指示すると別の PR になる", async () => {
   const path = prepareGit(true);
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   const setPr = github(head, "sukuna/issue-42", true);
   useAgent({
     rules: [
@@ -290,7 +300,7 @@ it("画面の merge 許可から実装会話が完了し、同じ会話へ指示
 
 it("完了した実装に存在しない添付を送っても書きかけと完了のまま残す", async () => {
   const path = prepareGit();
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   useAgent({ rules: [{ match: "^#42", steps: [merged(head), { end: "success" }] }] });
   await startImplementation();
   await waitIdle();
@@ -343,7 +353,7 @@ it.each(["message", "resume"] as const)(
   "完了後の作業場所が作れなければ書きかけを残し、%s で作り直す",
   async (mode) => {
     const path = prepareGit();
-    const head = git(path, "rev-parse", "HEAD");
+    const head = gitHead(path);
     useAgent({
       rules: [{ match: "^#42", steps: [merged(head), { end: "success" }] }],
       fallback: [{ hold: true }],
@@ -390,13 +400,19 @@ it.each(["message", "resume"] as const)(
 
 it("完了した子へ修正の指示を送れば完了した親が実装待ちに戻る", async () => {
   const path = prepareGit();
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   addParent();
   useAgent({
     rules: [{ match: "^#42", steps: [merged(head), { end: "success" }] }],
     fallback: [{ hold: true }],
   });
   await startImplementation(false, "parent");
+  await expect
+    .poll(async () => {
+      await advanceRunnerClock(100);
+      return implementation().runState;
+    })
+    .toBe("idle");
   await waitIdle();
   const parentState = () => parent().state;
   await expect.poll(parentState).toBe("done");
@@ -408,7 +424,7 @@ it("完了した子へ修正の指示を送れば完了した親が実装待ち�
 
 it("用意した worktree で AI を開けなければ、次の指示も同じ作業場所と前置きで届ける", async () => {
   const path = prepareGit();
-  const head = git(path, "rev-parse", "HEAD");
+  const head = gitHead(path);
   useAgent({
     rules: [{ match: "^#42", steps: [merged(head), { end: "success" }] }],
     fallback: [{ hold: true }],
@@ -432,7 +448,7 @@ it("用意した worktree で AI を開けなければ、次の指示も同じ�
 
 it("merge 前の PR の指摘から本文と選んだ指示を実装の会話へ一度で届ける", async () => {
   const cwd = prepareGit(true);
-  const head = git(cwd, "rev-parse", "HEAD");
+  const head = gitHead(cwd);
   github(head, "sukuna/issue-42");
   useAgent({
     rules: [

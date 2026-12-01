@@ -1,12 +1,10 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { designResponseSchema } from "../../../../shared/api/design";
 import { openMigratedDatabase } from "../../../../shared/db/test-helpers";
 import { createApp } from "../../../app";
 import { incomingWith } from "../../identity/test-support";
 import { createProjectDependencies } from "../../workspace/adapter/project-dependencies";
-import { designFixture, git } from "../design-test-support";
+import { designFixture } from "../design-test-support";
 
 function deferred() {
   let resolve!: () => void;
@@ -17,7 +15,7 @@ function deferred() {
 }
 
 describe("設計の反映とプロジェクトの解除", () => {
-  const f = designFixture();
+  const f = designFixture({ fakeGit: true });
   const approve = (headCommit: string) =>
     f.request("/api/issues/issue/design/approve", "POST", { headCommit });
 
@@ -28,6 +26,7 @@ describe("設計の反映とプロジェクトの解除", () => {
       projects: createProjectDependencies(() => database, {
         home: f.home,
         gh: f.runner.gh,
+        git: f.git.projectPort(),
         changed: () => {},
         runner: () => ({
           async forward(method, path, input) {
@@ -61,13 +60,16 @@ describe("設計の反映とプロジェクトの解除", () => {
         f.options({ usesGithub: true, designMergeMode: mode === "PR" ? "pr" : "direct" });
       const tree = await f.prepare(mode !== "変更なし");
       if (mode === "反映の失敗")
-        writeFileSync(join(f.repository, "design.md"), "first\nlocal uncommitted\nlast\n");
-      const mainPath = mode === "リモートへ直接" ? f.remote : f.repository;
-      const before = git(mainPath, "rev-parse", "main");
+        f.git.edit(f.repository, "design.md", "first\nlocal uncommitted\nlast\n");
+      const main = () =>
+        mode === "リモートへ直接"
+          ? f.git.remoteHeadOf(f.repository, "main")
+          : f.git.branchHead(f.repository, "main");
+      const before = main();
       const entered = deferred();
       const reflect = deferred();
       let paused = false;
-      f.interceptGit(async () => {
+      f.git.beforeAny(async () => {
         if (paused || !f.events().some(({ type }) => type === "design_approved")) return;
         paused = true;
         entered.resolve();
@@ -87,7 +89,7 @@ describe("設計の反映とプロジェクトの解除", () => {
         expect(during.status).toBe(409);
         expect(await during.json()).toMatchObject({ error: { code: "conflict" } });
         expect(f.state()).toBe("design_review");
-        expect(git(mainPath, "rev-parse", "main")).toBe(before);
+        expect(main()).toBe(before);
         expect(f.ghCalls()).toEqual(
           mode === "PR"
             ? [
@@ -129,7 +131,7 @@ describe("設計の反映とプロジェクトの解除", () => {
           outcome = "design_reflect_failed";
         }
         expect(f.events().filter(({ type }) => type === outcome)).toHaveLength(1);
-        expect(git(mainPath, "rev-parse", "main")).toBe(
+        expect(main()).toBe(
           mode === "手元へ直接" || mode === "リモートへ直接" ? tree.head : before,
         );
         expect((await project.remove()).status).toBe(200);
@@ -148,7 +150,7 @@ describe("設計の反映とプロジェクトの解除", () => {
 
   it("先に登録解除を始めた場合は、承認の履歴を残さず失敗する", async () => {
     const tree = await f.prepare();
-    const before = git(f.repository, "rev-parse", "main");
+    const before = f.git.branchHead(f.repository, "main");
     const events = f.events();
     const entered = deferred();
     const remove = deferred();
@@ -168,7 +170,7 @@ describe("設計の反映とプロジェクトの解除", () => {
       expect(denied.status).toBe(409);
       expect(await denied.json()).toMatchObject({ error: { code: "conflict" } });
       expect(f.events()).toEqual(events);
-      expect(git(f.repository, "rev-parse", "main")).toBe(before);
+      expect(f.git.branchHead(f.repository, "main")).toBe(before);
       expect(f.ghCalls()).toEqual([]);
       remove.resolve();
       expect((await removing).status).toBe(200);
@@ -186,7 +188,7 @@ describe("設計の反映とプロジェクトの解除", () => {
 
   it("承認を記録する前に期限が切れた場合も、登録解除できる", async () => {
     const tree = await f.prepare();
-    const before = git(f.repository, "rev-parse", "main");
+    const before = f.git.branchHead(f.repository, "main");
     const events = f.events();
     const project = projectRequests();
     try {
@@ -195,7 +197,7 @@ describe("設計の反映とプロジェクトの解除", () => {
       expect(expired.status).toBe(503);
       expect(await expired.json()).toMatchObject({ error: { code: "runner_unavailable" } });
       expect(f.events()).toEqual(events);
-      expect(git(f.repository, "rev-parse", "main")).toBe(before);
+      expect(f.git.branchHead(f.repository, "main")).toBe(before);
       expect((await project.remove()).status).toBe(200);
     } finally {
       await f.runner.design.drain();

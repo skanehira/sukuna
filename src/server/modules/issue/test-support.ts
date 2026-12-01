@@ -16,6 +16,7 @@ import type { RunnerNotice } from "../../../shared/ipc";
 import { WsHub } from "../../ws-hub";
 import type { IssueView } from "../../../shared/issue/schema";
 import { createGitCli } from "../../../runner/modules/workspace/adapter/git-cli";
+import { createRunnerGitPorts } from "../../../runner/modules/flow/adapter/runner-git";
 import { startRunnerApp } from "../../../runner/app";
 import { ScriptedAgent } from "../../../runner/modules/conversation/adapter/scripted-agent";
 import { RunnerLink } from "../../runner-link";
@@ -25,6 +26,9 @@ import { incomingWith } from "../identity/test-support";
 import { createIssueDependencies } from "./adapter/dependencies";
 import { createLogger } from "../../../shared/log";
 import { testEnvironment } from "../../../test/directories";
+import { FakeGit } from "../../../test/fake-git";
+import { registeredCommands, type RegisteredCommand } from "../../../test/registered-commands";
+import { randomUUID } from "node:crypto";
 
 export function issueFixture(
   script: AgentScript = { rules: [], fallback: [{ hold: true }] },
@@ -34,8 +38,11 @@ export function issueFixture(
     terminalCleanup?: (request: TerminalCleanupRequest) => (() => Promise<void>) | undefined;
     ghScript?: GhScript;
     ghRepository?: string;
+    fakeGit?: boolean;
+    commands?: (git: FakeGit) => Record<string, RegisteredCommand>;
   } = {},
 ) {
+  let fake = new FakeGit();
   let home: string;
   let opened: OpenedDatabase;
   let runnerDatabase: OpenedDatabase;
@@ -54,23 +61,30 @@ export function issueFixture(
   let afterGit: ((args: string[]) => void | Promise<void>) | undefined;
   const start = async () => {
     runnerDatabase = openMigratedDatabase(home);
-    agent = new ScriptedAgent(script);
+    agent = new ScriptedAgent(
+      script,
+      randomUUID,
+      options.commands ? registeredCommands(options.commands(fake)) : undefined,
+    );
     runner = await startRunnerApp({
-      ...options,
+      issueReports: options.issueReports,
       database: runnerDatabase,
       environment: testEnvironment(
         home,
         options.ghScript ? { SUKUNA_GH: join(home, "gh.json") } : {},
       ),
       agent,
-      designGit: {
-        run: async (args, options) => {
-          await beforeGit?.(args);
-          const result = await git.run(args, options);
-          await afterGit?.(args);
-          return result;
-        },
-      },
+      git: (gh) =>
+        options.fakeGit
+          ? fake.runnerPorts()
+          : createRunnerGitPorts(gh, {
+              run: async (args, options) => {
+                await beforeGit?.(args);
+                const result = await git.run(args, options);
+                await afterGit?.(args);
+                return result;
+              },
+            }),
       clock: {
         now: () => time,
         setTimeout: (callback, delay) => {
@@ -97,6 +111,7 @@ export function issueFixture(
   };
   beforeEach(async () => {
     home = createTempHome();
+    fake = new FakeGit();
     opened = openMigratedDatabase(home);
     if (options.ghScript) writeFileSync(join(home, "gh.json"), JSON.stringify(options.ghScript));
     time = 1000000;
@@ -158,6 +173,9 @@ export function issueFixture(
   return {
     notices,
     logs,
+    get git() {
+      return fake;
+    },
     get hub() {
       return hub;
     },

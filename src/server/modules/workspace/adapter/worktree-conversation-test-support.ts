@@ -1,5 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { registeredCommands, workingDirectory } from "../../../../test/registered-commands";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import {
@@ -59,7 +59,7 @@ export function createWorkspaceAgent(backend: "scripted" | "sdk") {
                 .flatMap((part) => (part.type === "text" && "text" in part ? [part.text] : []))
                 .join("")
             : content;
-          const result = spawnSync("/bin/pwd", [], { cwd, encoding: "utf8" });
+          const result = workingDirectory(cwd);
           const toolId = randomUUID();
           output.push({
             type: "assistant",
@@ -76,8 +76,8 @@ export function createWorkspaceAgent(backend: "scripted" | "sdk") {
                 {
                   type: "tool_result",
                   tool_use_id: toolId,
-                  is_error: result.status !== 0,
-                  content: result.stdout ?? result.error?.message ?? "",
+                  is_error: result.exitCode !== 0,
+                  content: result.stdout || result.stderr,
                 },
               ],
             },
@@ -91,7 +91,9 @@ export function createWorkspaceAgent(backend: "scripted" | "sdk") {
             end("error_during_execution");
           } else
             end(
-              text === "first-failed" || result.status !== 0 ? "error_during_execution" : "success",
+              text === "first-failed" || result.exitCode !== 0
+                ? "error_during_execution"
+                : "success",
             );
         }
       })();
@@ -116,24 +118,28 @@ export function createWorkspaceAgent(backend: "scripted" | "sdk") {
   const delegate: AgentPort =
     backend === "sdk"
       ? new ClaudeAgentSdk(sdk)
-      : new ScriptedAgent({
-          rules: [
-            { match: "^first-hold$", steps: [{ shell: "pwd" }, { hold: true }] },
-            {
-              match: "^first-failed$",
-              steps: [{ shell: "pwd" }, { end: "error_during_execution" }],
-            },
-            {
-              match: "^first-usage$",
-              steps: [
-                { shell: "pwd" },
-                { rate_limit: { status: "rejected", resetsAt: 10 } },
-                { end: "error_during_execution" },
-              ],
-            },
-          ],
-          fallback: [{ shell: "pwd" }, { end: "success" }],
-        });
+      : new ScriptedAgent(
+          {
+            rules: [
+              { match: "^first-hold$", steps: [{ shell: "pwd" }, { hold: true }] },
+              {
+                match: "^first-failed$",
+                steps: [{ shell: "pwd" }, { end: "error_during_execution" }],
+              },
+              {
+                match: "^first-usage$",
+                steps: [
+                  { shell: "pwd" },
+                  { rate_limit: { status: "rejected", resetsAt: 10 } },
+                  { end: "error_during_execution" },
+                ],
+              },
+            ],
+            fallback: [{ shell: "pwd" }, { end: "success" }],
+          },
+          undefined,
+          registeredCommands({ pwd: ({ cwd }) => workingDirectory(cwd) }),
+        );
   const opened: OpenParams[] = [];
   const delivered: { text: string; images: { data: Buffer; mediaType: string }[] }[] = [];
   const closed: number[] = [];

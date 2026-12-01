@@ -51,7 +51,15 @@ export type PtySessions = TerminalSessionsPort & {
   ): (() => Promise<void>) | undefined;
 };
 
-function openSession(pty: IPty, cols: number, rows: number, directoryFd: number) {
+export type StopTerminalJobs = typeof stopTerminalJobs;
+
+function openSession(
+  pty: IPty,
+  cols: number,
+  rows: number,
+  directoryFd: number,
+  stopJobs: StopTerminalJobs,
+) {
   const terminal = new Terminal({
     cols,
     rows,
@@ -134,7 +142,7 @@ function openSession(pty: IPty, cols: number, rows: number, directoryFd: number)
     },
     end() {
       ending ??= (async () => {
-        if (running) await stopTerminalJobs(pty, () => running);
+        if (running) await stopJobs(pty, () => running);
         const controller = new AbortController();
         try {
           await Promise.race([
@@ -199,6 +207,7 @@ export function createPtySessions(
   options: {
     env?: NodeJS.ProcessEnv;
     spawn?: typeof spawn;
+    stopJobs?: StopTerminalJobs;
     maxRunning?: number;
   } = {},
 ): PtySessions {
@@ -262,7 +271,13 @@ export function createPtySessions(
               name: TERM,
             },
           );
-          const opened = openSession(pty, size.cols, size.rows, directoryFd);
+          const opened = openSession(
+            pty,
+            size.cols,
+            size.rows,
+            directoryFd,
+            options.stopJobs ?? stopTerminalJobs,
+          );
           directoryFd = undefined;
           const next = Object.assign(opened, {
             id,
