@@ -143,7 +143,6 @@ function snapshot(id: string): Snapshot {
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
-    commands: [],
   };
 }
 function removeConversation(data: Data, id: string) {

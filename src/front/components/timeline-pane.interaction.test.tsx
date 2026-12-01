@@ -30,7 +30,6 @@ const state: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
-  commands: [],
 };
 const root = (id: string, title: string): Timeline["trees"][number] => ({
   id,

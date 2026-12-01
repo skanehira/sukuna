@@ -345,7 +345,11 @@ describe("入力欄の動作", () => {
       "Ctrl+Enter、Alt+Enter  すぐ送る  入力欄 (Insert、Normal)",
       "↑  前の項目を入力欄に出す  入力欄 (Insert、Normal。カーソルが先頭の行にあるとき)",
       "↓  次の項目を入力欄に出す  入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
-      "Tab  候補を入れる  入力欄 (開いた機能が候補の出し方を渡したとき)",
+      "Tab  候補を問い合わせて入れる  入力欄 (開いた機能が Tab で問い合わせる候補を渡したとき)",
+      "Ctrl+n、↓  次の候補を選ぶ  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "Ctrl+p、↑  前の候補を選ぶ  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "Enter、Tab  選んでいる候補を入れる  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "Ctrl+e  補完のウィンドウを閉じる  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
       "h  左の画像を選ぶ  入力欄の画像の段",
       "l  右の画像を選ぶ  入力欄の画像の段",
       "d  選んだ画像を外す  入力欄の画像の段",
@@ -374,6 +378,11 @@ describe("入力欄の動作", () => {
 
   it.each([
     { name: "入力欄の外では動かない prompt.complete", action: "prompt.complete", open: true },
+    {
+      name: "入力欄の外では動かない prompt.completion.accept",
+      action: "prompt.completion.accept",
+      open: true,
+    },
     { name: "入力欄が閉じているときの prompt.submit", action: "prompt.submit", open: false },
   ])("$name は、入力欄で使うキーだとお知らせに出す", async ({ action, open }) => {
     const { controller, calls } = openFromMain();

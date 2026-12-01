@@ -72,7 +72,10 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
       actions.push(id);
       return Promise.resolve();
     },
-    supportedCommands: () => Promise.resolve([{ name: "dev-spec", description: "設計" }]),
+    supportedCommands: () =>
+      Promise.resolve([
+        { name: "dev-spec", description: "設計", argumentHint: "<file>", aliases: ["spec"] },
+      ]),
     close: () => messages.close(),
   };
   const sdk = new ClaudeAgentSdk({
@@ -278,3 +281,69 @@ it("バックグラウンドのタスクだけを止める操作は、番を止�
   expect(actions).toEqual(["agent"]);
   session.close();
 });
+
+it.each(["listed", "failed", "timeout"] as const)(
+  "一覧だけを取る呼び出しは、cwd で開いた query の supportedCommands() を名前と説明で返し、%s でも close() する",
+  async (mode) => {
+    const captured: { prompt?: unknown; options?: Options } = {};
+    const timers: { ms: number; fire: () => void | Promise<void> }[] = [];
+    let closed = 0;
+    const sdk = new ClaudeAgentSdk(
+      {
+        query: (args) => {
+          captured.prompt = args.prompt;
+          captured.options = args.options;
+          return {
+            [Symbol.asyncIterator]: () => new AsyncQueue<unknown>()[Symbol.asyncIterator](),
+            interrupt: () => Promise.resolve(),
+            stopTask: () => Promise.resolve(),
+            supportedCommands: () =>
+              mode === "listed"
+                ? Promise.resolve([
+                    { name: "dev-spec", description: "設計ループ (user)", argumentHint: "" },
+                  ])
+                : mode === "failed"
+                  ? Promise.reject(new Error("起動に失敗しました"))
+                  : new Promise(() => {}),
+            close: () => {
+              closed++;
+            },
+          };
+        },
+        forkSession: () => Promise.resolve({ sessionId: "fork" }),
+      },
+      undefined,
+      {
+        now: () => 0,
+        setTimeout: (fire, ms) => {
+          timers.push({ ms, fire });
+          return () => {};
+        },
+      },
+    );
+    const pending = sdk.commands({ cwd: "/repo" });
+    await Promise.resolve();
+    if (mode === "timeout") await timers[0]?.fire();
+    const result = await pending;
+    expect({
+      result: result.isOk() ? result.value : result.error,
+      cwd: captured.options?.cwd,
+      permissionMode: captured.options?.permissionMode,
+      skip: captured.options?.allowDangerouslySkipPermissions,
+      streamed: typeof captured.prompt === "object",
+      timeout: timers.map(({ ms }) => ms),
+      closed,
+    }).toEqual({
+      result:
+        mode === "listed"
+          ? [{ name: "dev-spec", description: "設計ループ (user)" }]
+          : { message: mode === "failed" ? "起動に失敗しました" : "30 秒たっても届きませんでした" },
+      cwd: "/repo",
+      permissionMode: "bypassPermissions",
+      skip: true,
+      streamed: true,
+      timeout: [30_000],
+      closed: 1,
+    });
+  },
+);

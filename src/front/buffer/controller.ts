@@ -19,6 +19,7 @@ import { menuAt, menuRun, stepMenu } from "./menu";
 import { findSeqLine } from "./seq-index";
 import type { ClipboardPort } from "./clipboard";
 import type { CompletionResult } from "./completion";
+import type { CompletionSpec } from "./completion-window";
 import { displayKeys, eventKey, parseKeys } from "./keymap/notation";
 
 export function windowId(side: string): string {
@@ -34,13 +35,12 @@ export type PromptSpec = {
   allowEmpty?: boolean;
   scope?: string;
   draftBinding?: { kind: "message" } | { kind: "queue"; itemId: string };
-  candidates?: string[];
+  completion?: CompletionSpec;
   complete?: {
     verb: string;
     description: string;
     query(text: string): Promise<CompletionResult>;
   };
-  commands?: { name: string; description: string }[];
   unsent?: string;
   allowChange?(text: string, edits: ChangeDesc): boolean;
   change?(text: string, edits?: ChangeDesc): void;
@@ -313,10 +313,23 @@ export class BufferController {
       ],
       [
         "prompt.complete",
-        "候補を入れる",
-        "入力欄 (開いた機能が候補の出し方を渡したとき)",
+        "候補を問い合わせて入れる",
+        "入力欄 (開いた機能が Tab で問い合わせる候補を渡したとき)",
         undefined,
       ],
+      ...(
+        [
+          ["prompt.completion.next", "次の候補を選ぶ"],
+          ["prompt.completion.prev", "前の候補を選ぶ"],
+          ["prompt.completion.accept", "選んでいる候補を入れる"],
+          ["prompt.completion.close", "補完のウィンドウを閉じる"],
+        ] as const
+      ).map(([name, label]): [string, string, string, undefined] => [
+        name,
+        label,
+        "入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+        undefined,
+      ]),
     ];
     for (const [name, label, where, run] of promptActions)
       this.actions.register({
@@ -421,6 +434,12 @@ export class BufferController {
     return this.bindings;
   }
   bindingSnapshot = (): KeymapEntry[] => this.bindings;
+  completionAction(keys: string): string | undefined {
+    const entry = this.bindings.find(
+      (binding) => binding.context === "prompt-completion" && binding.keys === keys,
+    );
+    return entry?.to && "action" in entry.to ? entry.to.action : undefined;
+  }
   matchKeys(
     context: KeymapEntry["context"],
     view: string,

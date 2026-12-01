@@ -229,11 +229,11 @@ export function createIpcRoutes(
   route("/conversations/:id/release/complete", completeReleaseSchema, (id, p) =>
     Promise.resolve(runtime.releases.complete(id, p.token).map(() => ({}))),
   );
-  app.get("/conversations/:id/commands", async (c) =>
-    c.json({
-      commands: await runtime.commands(c.req.param("id")),
-    }),
-  );
+  app.get("/conversations/:id/commands", async (c) => {
+    const result = await runtime.commands(c.req.param("id"));
+    if (result.isOk()) return c.json(result.value);
+    return c.json({ error: result.error }, result.error.code === "not_found" ? 404 : 500);
+  });
   const workspace = extensions.workspace;
   if (workspace)
     route("/conversations/:id/workspace", workspaceSchema, (id, p, _params, callerCancelled) =>

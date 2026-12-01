@@ -45,6 +45,39 @@ test("キーだけで会話を始め、指示を送り、2 問に答えると AI
   await capture(page, "回答を送り、AI の続きが表示された状態");
 });
 
+test("（US-046）指示をまだ送っていない会話でも、入力欄の先頭で / を打つとスキルが候補のウィンドウに並び、Ctrl+n で選んで Enter を押すと /<スキルの名前> が入力欄に入る", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
+  ).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("n");
+  const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
+  await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
+  await page.keyboard.press("1");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+  const conversation = page.getByRole("region", { name: /^会話: / });
+  await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await capture(page, "指示を送っていない新しい会話");
+  await page.keyboard.press("i");
+  const prompt = page.getByRole("textbox", { name: "指示", exact: true });
+  await expect(prompt).toBeFocused();
+  await page.keyboard.type("/dev");
+  const candidates = page.getByLabel("補完の候補", { exact: true }).getByRole("option");
+  await expect(candidates.locator("span:first-child")).toHaveText(["/dev-impl", "/dev-spec"]);
+  await capture(page, "/dev を打ってスキルの候補のウィンドウが出た状態");
+  await page.keyboard.press("Control+n");
+  await expect(candidates.nth(1)).toHaveAttribute("aria-selected", "true");
+  await capture(page, "Ctrl+n で 2 件目の候補を選んだ状態");
+  await page.keyboard.press("Enter");
+  await expect(page.getByLabel("補完の候補", { exact: true })).toBeHidden();
+  await expect.poll(() => prompt.evaluate((element) => element.textContent)).toBe("/dev-spec ");
+  await capture(page, "選んだスキルが入力欄に入った状態");
+});
+
 test("（US-014）開発者の発言の直後に AI がツールを続けて実行すると、「AI」の札の下に「▸ ツールの実行を表示 (n 件)」の 1 行だけが並び、その行の Enter でツールの実行が並び、結果の行の Enter で開閉できる", async ({
   page,
 }) => {

@@ -36,7 +36,6 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
-    commands: [{ name: "/dev-spec", description: "設計を進める" }],
   };
   const events: Event[] = [];
   let socket: WebSocketRoute | undefined;
@@ -69,6 +68,10 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
         return route.fulfill({ json: { items: [] } });
       if (path === "/api/conversations/ui-conversation/threads")
         return route.fulfill({ json: { threads: [] } });
+      if (path === "/api/conversations/ui-conversation/commands")
+        return route.fulfill({
+          json: { commands: [{ name: "dev-spec", description: "設計を進める" }], loading: false },
+        });
       if (path === "/api/me" || path === "/api/health" || path === "/api/settings")
         return route.continue();
       if (path === "/api/inbox")
@@ -264,7 +267,6 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
-    commands: [],
   };
   const events: Event[] = [
     {
@@ -349,6 +351,8 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
         return route.fulfill({ json: { events, lastSeq: 2, hasMore: false } });
       if (path === "/api/conversations/c1/draft")
         return route.fulfill({ json: { draft: null, applied: true } });
+      if (path === "/api/conversations/c1/commands")
+        return route.fulfill({ json: { commands: [], loading: false } });
       if (path === "/api/conversations/c1") return route.fulfill({ json: snapshot });
       return route.fulfill({
         status: 404,

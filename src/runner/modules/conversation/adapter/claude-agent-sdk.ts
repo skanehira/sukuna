@@ -5,23 +5,35 @@ import {
   tool,
   type Options,
   type SDKUserMessage,
+  type SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { err, ok } from "neverthrow";
 import { AsyncQueue } from "../../../../shared/async-queue";
-import type { AgentPort, AgentSession, OpenParams, CompleteParams } from "../domain/agent-port";
+import type {
+  AgentPort,
+  AgentSession,
+  Command,
+  OpenParams,
+  CompleteParams,
+} from "../domain/agent-port";
+import type { Clock } from "../domain/clock";
+import { systemClock } from "./system-clock";
 import { mapSdkMessage } from "./sdk-message-mapping";
 export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>;
   stopTask(id: string): Promise<void>;
-  supportedCommands(): Promise<{ name: string; description: string }[]>;
+  supportedCommands(): Promise<SlashCommand[]>;
   close(): void;
 }
 export type SdkApi = {
   query(params: { prompt: string | AsyncIterable<SDKUserMessage>; options?: Options }): QueryLike;
   forkSession(id: string, options: { dir: string }): Promise<{ sessionId: string }>;
 };
+const commandsTimeoutMs = 30_000;
+const toCommands = (listed: SlashCommand[]): Command[] =>
+  listed.map(({ name, description }) => ({ name, description }));
 const questions = z.array(
   z.object({
     question: z.string(),
@@ -33,12 +45,15 @@ const questions = z.array(
 export class ClaudeAgentSdk implements AgentPort {
   private sdk: SdkApi;
   private spawnProcess: Options["spawnClaudeCodeProcess"];
+  private clock: Clock;
   constructor(
     sdk: SdkApi = { query, forkSession },
     spawnProcess?: Options["spawnClaudeCodeProcess"],
+    clock: Clock = systemClock,
   ) {
     this.sdk = sdk;
     this.spawnProcess = spawnProcess;
+    this.clock = clock;
   }
   open(params: OpenParams): AgentSession {
     const input = new AsyncQueue<SDKUserMessage>();
@@ -164,12 +179,44 @@ export class ClaudeAgentSdk implements AgentPort {
       stopBackgroundTasks: async () => {
         await Promise.all(activeTasks.map((id) => run.stopTask(id)));
       },
-      commands: () => run.supportedCommands(),
+      commands: async () => toCommands(await run.supportedCommands()),
       close: () => {
         input.close();
         run.close();
       },
     };
+  }
+  async commands(params: { cwd: string }) {
+    const input = new AsyncQueue<SDKUserMessage>();
+    let run: QueryLike | undefined;
+    let cancelTimer = () => {};
+    try {
+      run = this.sdk.query({
+        prompt: input,
+        options: {
+          cwd: params.cwd,
+          permissionMode: "bypassPermissions",
+          allowDangerouslySkipPermissions: true,
+          spawnClaudeCodeProcess: this.spawnProcess,
+        },
+      });
+      const timedOut = new Promise<never>((_resolve, reject) => {
+        cancelTimer = this.clock.setTimeout(
+          () => reject(new Error("30 秒たっても届きませんでした")),
+          commandsTimeoutMs,
+        );
+      });
+      const listed = await Promise.race([run.supportedCommands(), timedOut]);
+      return ok(toCommands(listed));
+    } catch (error) {
+      return err({
+        message: error instanceof Error ? error.message : "スキルの一覧を取れませんでした。",
+      });
+    } finally {
+      cancelTimer();
+      input.close();
+      run?.close();
+    }
   }
   async fork(sessionId: string, opts: { dir: string }) {
     try {

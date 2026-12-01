@@ -47,7 +47,6 @@ const conversation: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
-  commands: [],
 };
 const stops: (() => void)[] = [];
 afterEach(() => {

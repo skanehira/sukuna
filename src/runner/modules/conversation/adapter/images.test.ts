@@ -55,7 +55,7 @@ class RecordingAgent extends ScriptedAgent {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
     this.outputs.set(params.context.conversationId, output);
-    output.push({ kind: "init", sessionId: params.sessionId, commands: [] });
+    output.push({ kind: "init", sessionId: params.sessionId });
     return {
       output,
       send: (message) => {

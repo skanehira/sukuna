@@ -38,7 +38,6 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
-    commands: [],
   };
   const now = Date.now();
   const thread = {
@@ -167,6 +166,8 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
         });
       }
       if (path.endsWith("/draft")) return route.fulfill({ json: { draft: null, applied: true } });
+      if (path.endsWith("/commands"))
+        return route.fulfill({ json: { commands: [], loading: false } });
       if (path === "/api/search" && url.searchParams.get("q") === "在庫")
         return route.fulfill({
           json: {

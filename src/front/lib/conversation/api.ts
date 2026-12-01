@@ -1,4 +1,6 @@
 import type { ConversationApi } from "./types";
+import { conversationCommandsSchema } from "../../../shared/conversation/api";
+import { filesResponseSchema } from "../../../shared/files";
 
 export class ConversationApiError extends Error {
   status: number;
@@ -69,5 +71,13 @@ export function createConversationApi(fetcher: typeof fetch): ConversationApi {
     deleteQueue: (id, item) => request(`${path(id)}/queue/${encodeURIComponent(item)}`, "DELETE"),
     sendStock: (id, input) => request(`${path(id)}/stock/send`, "POST", input),
     upload: (id, file) => request(`${path(id)}/images`, "POST", file),
+    commands: async (id) =>
+      conversationCommandsSchema.parse(await request<unknown>(`${path(id)}/commands`)),
+    files: async (id) => {
+      const { files, truncated } = filesResponseSchema.parse(
+        await request<unknown>(`${path(id)}/files`),
+      );
+      return { files, truncated };
+    },
   };
 }

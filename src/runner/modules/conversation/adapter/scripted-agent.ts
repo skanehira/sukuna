@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
-import { ok } from "neverthrow";
+import { ok, type Result } from "neverthrow";
 import { agentScriptSchema, type AgentScript } from "../../../../shared/agent-script";
 
 type AgentScriptSteps = ReturnType<typeof agentScriptSchema.parse>["rules"][number]["steps"];
 import { AsyncQueue } from "../../../../shared/async-queue";
 import { runCommand } from "../../../../shared/command";
 import type {
+  AgentError,
   AgentPort,
   AgentSession,
+  Command,
   AgentOutput,
   OpenParams,
   CompleteParams,
@@ -59,10 +61,13 @@ export class ScriptedAgent implements AgentPort {
     );
     return Promise.resolve(ok({ text: completion?.text ?? "", inputTokens: 0, outputTokens: 0 }));
   }
+  commands(_params: { cwd: string }): Promise<Result<Command[], AgentError>> {
+    return Promise.resolve(ok(this.script.commands));
+  }
   open(params: OpenParams): AgentSession {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
-    output.push({ kind: "init", sessionId: params.sessionId, commands: [] });
+    output.push({ kind: "init", sessionId: params.sessionId });
     let cancelled = false;
     let release: (() => void) | null = null;
     let running = Promise.resolve();
@@ -256,7 +261,7 @@ export class ScriptedAgent implements AgentPort {
         stopTasks();
         return Promise.resolve();
       },
-      commands: () => Promise.resolve([]),
+      commands: () => Promise.resolve(this.script.commands),
       close: () => {
         this.finishers.delete(finisher);
         cancelled = true;

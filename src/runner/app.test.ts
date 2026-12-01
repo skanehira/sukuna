@@ -155,7 +155,7 @@ it.each(["working", "waiting_answer", "waiting_permission", "idle"] as const)(
     runnerApp.runtime.options.agent = {
       open: p => {
         params = p;
-        output.push({ kind: 'init', sessionId: p.sessionId, commands: [] });
+        output.push({ kind: 'init', sessionId: p.sessionId });
         return {
           output,
           send: () => { output.push({ kind: 'assistant_text', uuid: 'ready', text: '保存済み', parentToolUseId: null }); if (${JSON.stringify(state)} === 'idle') output.push(turnEnd('success')); },

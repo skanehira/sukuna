@@ -50,5 +50,6 @@ export const agentScriptSchema = z.object({
   completions: z
     .array(z.object({ purpose: z.string(), match: z.string(), text: z.string() }))
     .default([]),
+  commands: z.array(z.object({ name: z.string(), description: z.string() })).default([]),
 });
 export type AgentScript = z.input<typeof agentScriptSchema>;

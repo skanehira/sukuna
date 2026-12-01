@@ -385,7 +385,7 @@ describe("ストックとスレッド API", () => {
       agent.open = (params) => {
         if (params.context.conversationId === "c") return open(params);
         const output = new AsyncQueue<AgentOutput>();
-        output.push({ kind: "init", sessionId: params.sessionId, commands: [] });
+        output.push({ kind: "init", sessionId: params.sessionId });
         actualOutput = output;
         return {
           output,

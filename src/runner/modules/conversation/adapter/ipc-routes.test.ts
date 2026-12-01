@@ -9,7 +9,13 @@ import { ScriptedAgent, turnEnd } from "./scripted-agent";
 import { createIpcRoutes } from "./ipc-routes";
 import { createLogger, type LogEntry } from "../../../../shared/log";
 import { AsyncQueue } from "../../../../shared/async-queue";
-import type { AgentOutput, AgentSession, OpenParams } from "../domain/agent-port";
+import type {
+  AgentError,
+  AgentOutput,
+  AgentSession,
+  Command,
+  OpenParams,
+} from "../domain/agent-port";
 import type { ConversationRuntime } from "../usecase/runtime";
 
 class ControlledAgent extends ScriptedAgent {
@@ -18,11 +24,7 @@ class ControlledAgent extends ScriptedAgent {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
     this.sessions.set(params.context.conversationId, { output, params });
-    output.push({
-      kind: "init",
-      sessionId: params.sessionId,
-      commands: [{ name: params.cwd, description: "init" }],
-    });
+    output.push({ kind: "init", sessionId: params.sessionId });
     return {
       output,
       send: () => {},
@@ -55,8 +57,15 @@ class ControlledAgent extends ScriptedAgent {
     await received;
   }
 }
-it.each(["active", "released", "same-project", "other-project", "latest-init"] as const)(
-  "候補を実行か同じプロジェクトの最後のinitから取得する: %s",
+it.each([
+  "active",
+  "released",
+  "same-project",
+  "other-project",
+  "latest-init",
+  "released-then-latest",
+] as const)(
+  "候補を実行か、同じプロジェクトで最後に init を受けた実行の一覧から取得する: %s",
   async (scenario) => {
     const home = createTempHome();
     const database = openMigratedDatabase(home);
@@ -78,23 +87,19 @@ it.each(["active", "released", "same-project", "other-project", "latest-init"] a
       const another = await start("q", "unrelated", "start");
       await agent.text(app.runtime, another, "other initialized");
       let target = first;
-      let expected = [{ name: "first", description: "live" }];
-      if (scenario === "released") {
+      let expected = { commands: [{ name: "first", description: "live" }], loading: false };
+      if (scenario === "released" || scenario === "released-then-latest")
         await app.runtime.release(first);
-        expected = [{ name: "first", description: "init" }];
-      }
-      if (scenario === "same-project" || scenario === "latest-init") {
+      if (scenario === "same-project" || scenario === "latest-init")
         target = await start("p", "idle");
-        expected = [{ name: "first", description: "init" }];
-      }
-      if (scenario === "latest-init") {
+      if (scenario === "latest-init" || scenario === "released-then-latest") {
         const latest = await start("p", "latest", "start");
         await agent.text(app.runtime, latest, "latest initialized");
-        expected = [{ name: "latest", description: "init" }];
+        expected = { commands: [{ name: "latest", description: "live" }], loading: false };
       }
       if (scenario === "other-project") {
         target = await start("r", "empty");
-        expected = [];
+        expected = { commands: [], loading: true };
       }
       const opened = agent.opened.length;
       const response = await routes.request(`/conversations/${target}/commands`);
@@ -102,7 +107,7 @@ it.each(["active", "released", "same-project", "other-project", "latest-init"] a
         status: response.status,
         body: await response.json(),
         opened: agent.opened.length,
-      }).toEqual({ status: 200, body: { commands: expected }, opened });
+      }).toEqual({ status: 200, body: expected, opened });
     } finally {
       await app.shutdown();
       database.close();
@@ -110,6 +115,162 @@ it.each(["active", "released", "same-project", "other-project", "latest-init"] a
     }
   },
 );
+class ListingAgent extends ScriptedAgent {
+  listed: string[] = [];
+  results: { release: () => void; done: Promise<unknown> }[] = [];
+  failures: string[] = [];
+  override commands(params: { cwd: string }): Promise<Result<Command[], AgentError>> {
+    this.listed.push(params.cwd);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const failure = this.failures.shift();
+    const done = gate.then(() =>
+      failure === undefined ? super.commands(params) : err({ message: failure }),
+    );
+    this.results.push({ release, done });
+    return done;
+  }
+}
+async function listingFixture(agent: ListingAgent) {
+  const home = createTempHome();
+  const database = openMigratedDatabase(home);
+  const app = await startRunnerApp({
+    database,
+    agent,
+    environment: testEnvironment(home),
+    log: () => {},
+  });
+  const routes = createIpcRoutes(app.runtime, () => {});
+  const start = async (projectId: string, cwd: string, message?: string) =>
+    (
+      await app.runtime.start({ projectId, cwd, kind: "chat", title: "会話", message })
+    )._unsafeUnwrap().conversationId;
+  const commands = async (id: string) => {
+    const response = await routes.request(`/conversations/${id}/commands`);
+    return { status: response.status, body: await response.json() };
+  };
+  const settle = async () => {
+    for (const result of agent.results.splice(0)) {
+      result.release();
+      await result.done;
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return {
+    start,
+    commands,
+    settle,
+    dispose: async () => {
+      await app.shutdown();
+      database.close();
+      removeTempHome(home);
+    },
+  };
+}
+it("実行も覚えた一覧も無い会話には読み込み中を返し、同じプロジェクトの一覧だけを取る呼び出しを 1 回にまとめ、取れた台本の一覧を名前のまま返す", async () => {
+  const agent = new ListingAgent({
+    rules: [],
+    commands: [
+      { name: "dev-spec", description: "設計ループ" },
+      { name: "codex:review", description: "レビュー" },
+    ],
+  });
+  const f = await listingFixture(agent);
+  try {
+    const first = await f.start("p", "/repo/first");
+    const second = await f.start("p", "/repo/second");
+    const before = [await f.commands(first), await f.commands(second)];
+    const listed = [...agent.listed];
+    await f.settle();
+    expect({ before, listed, after: await f.commands(second) }).toEqual({
+      before: [
+        { status: 200, body: { commands: [], loading: true } },
+        { status: 200, body: { commands: [], loading: true } },
+      ],
+      listed: ["/repo/first"],
+      after: {
+        status: 200,
+        body: {
+          commands: [
+            { name: "dev-spec", description: "設計ループ" },
+            { name: "codex:review", description: "レビュー" },
+          ],
+          loading: false,
+        },
+      },
+    });
+  } finally {
+    await f.dispose();
+  }
+});
+it("一覧だけを取る呼び出しが失敗すると、次の問い合わせに 500 commands_failed を 1 回だけ返し、その次で取り直す", async () => {
+  const agent = new ListingAgent({ rules: [] });
+  agent.failures.push("ログインが切れています");
+  const f = await listingFixture(agent);
+  try {
+    const id = await f.start("p", "/repo");
+    await f.commands(id);
+    await f.settle();
+    const failed = await f.commands(id);
+    const retried = await f.commands(id);
+    expect({ failed, retried, listed: agent.listed }).toEqual({
+      failed: {
+        status: 500,
+        body: {
+          error: {
+            code: "commands_failed",
+            message: "スキルの一覧を読み込めませんでした: ログインが切れています",
+          },
+        },
+      },
+      retried: { status: 200, body: { commands: [], loading: true } },
+      listed: ["/repo", "/repo"],
+    });
+  } finally {
+    await f.dispose();
+  }
+});
+it("init を受ける前の実行には、実行の一覧を待たずに読み込み中を返す", async () => {
+  class SilentAgent extends ListingAgent {
+    sessionCommands = 0;
+    override open(params: OpenParams): AgentSession {
+      this.opened.push(params);
+      const output = new AsyncQueue<AgentOutput>();
+      return {
+        output,
+        send: () => {},
+        stopBackgroundTasks: () => Promise.resolve(),
+        interrupt: () => {
+          output.push(turnEnd("error_during_execution"));
+          return Promise.resolve();
+        },
+        commands: () => {
+          this.sessionCommands += 1;
+          return new Promise(() => {});
+        },
+        close: () => output.close(),
+      };
+    }
+  }
+  const agent = new SilentAgent({ rules: [] });
+  const f = await listingFixture(agent);
+  try {
+    const id = await f.start("p", "/repo", "start");
+    expect({
+      response: await f.commands(id),
+      sessionCommands: agent.sessionCommands,
+      listed: agent.listed,
+    }).toEqual({
+      response: { status: 200, body: { commands: [], loading: true } },
+      sessionCommands: 0,
+      listed: ["/repo"],
+    });
+  } finally {
+    await f.dispose();
+  }
+});
 it.each(["developer", "answer_text"] as const)(
   "遅れたAI応答で回答を消した後に知らせ、answer_textの保留回答は残す: %s",
   async (origin) => {
@@ -540,5 +701,5 @@ it("作業場所の振り分けは後続機能のPortへ渡し409を保つ", asy
     removeTempHome(home);
   }
 });
-import { err } from "neverthrow";
+import { err, type Result } from "neverthrow";
 import { testEnvironment } from "../../../../test/directories";

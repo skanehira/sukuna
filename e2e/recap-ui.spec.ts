@@ -140,6 +140,8 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
         return route.fulfill({ json: toc });
       }
       if (path.endsWith("/decisions")) return route.fulfill({ json: decisions });
+      if (path.endsWith("/commands"))
+        return route.fulfill({ json: { commands: [], loading: false } });
       return route.fulfill({
         json: {
           conversation: {
@@ -164,7 +166,6 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
           queue: [],
           pendingAnswers: null,
           pendingPermission: null,
-          commands: [],
         },
       });
     },
