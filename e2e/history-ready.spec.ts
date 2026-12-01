@@ -149,6 +149,7 @@ for (const { side, scenario } of cases) {
         queue: [],
         pendingAnswers: null,
         pendingPermission: null,
+        backgroundWait: null,
       };
       return route.fulfill({ json: snapshot });
     });

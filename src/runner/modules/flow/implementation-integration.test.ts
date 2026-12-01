@@ -1453,3 +1453,34 @@ it("バックグラウンドのタスクの終わりを待って番を終えた�
       `${restartInstruction}\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。`,
     ]);
 });
+
+it("出力が 15 分を超えて途絶えたサブエージェントだけが残った実装の AI には、反応の無い作業を書いた催促が届き、催促の後の番の終わりにも生きている作業が無ければ停止中になる", async () => {
+  prepareGit();
+  f.runner.runtime.options.agent = new ScriptedAgent({
+    rules: [
+      {
+        match: "^#42",
+        steps: [
+          { subagent: { task: "a1", description: "レビュー", background: true } },
+          { end: "success" },
+        ],
+      },
+      { match: "^この issue の結果を report_ready_for_merge", steps: [{ end: "success" }] },
+    ],
+    fallback: [{ hold: true }],
+  });
+  await ready();
+  await expect.poll(() => conversation()).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+
+  await f.advanceTo(1_000_000 + 15 * 60_000 + 1);
+
+  await expect.poll(() => state("ready")).toBe("stopped");
+  expect(
+    f.runner.runtime.store
+      .events(conversation()!.id)
+      .findLast(({ type }) => type === "user_message")?.payload,
+  ).toMatchObject({
+    text: "この issue の結果を report_ready_for_merge で報告してください。人の判断が要るときは report_needs_human で報告してください\n裏の作業 (サブエージェント 1 体) から反応がありません。終わりを待たずに進めるか、止めて起動し直してください",
+  });
+  expect(f.events("ready").at(-1)?.payload).toMatchObject({ stopReason: "failed" });
+});

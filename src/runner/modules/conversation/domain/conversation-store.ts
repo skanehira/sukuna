@@ -10,6 +10,7 @@ import type {
   StopReason,
   StoredEvent,
 } from "../../../../shared/events";
+import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
 export type ConversationKind = "chat" | "triage" | "design" | "impl" | "thread";
 export type Conversation = {
@@ -81,6 +82,8 @@ export interface ConversationStore {
   create(conversation: Conversation): void;
   session(id: string, sessionId: string): void;
   setBackgroundTasks(id: string, count: number): void;
+  backgroundWait(id: string): BackgroundWait | null;
+  setBackgroundWait(id: string, wait: BackgroundWait | null): void;
   events(id: string): StoredEvent[];
   recorded(id: string, sdkUuid: string): boolean;
   hasLaunchTool(id: string, toolUseId: string): boolean;

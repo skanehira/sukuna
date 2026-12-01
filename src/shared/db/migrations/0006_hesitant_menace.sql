@@ -1,0 +1,1 @@
+ALTER TABLE `conversations` ADD `background_wait` text;

@@ -17,6 +17,27 @@ const params: OpenParams = {
   onPermission: () => Promise.resolve({ behavior: "allow" }),
 };
 
+const edge = (taskId: string, running: boolean): AgentOutput => ({
+  kind: "background_task",
+  taskId,
+  running,
+  toolUseId: null,
+  parentTaskId: null,
+});
+const entry = (taskId: string, ambient = false) => ({
+  taskId,
+  taskType: "local_bash",
+  subagentType: null,
+  parentTaskId: null,
+  description: "",
+  ambient,
+});
+
+const counter = () => {
+  let n = 0;
+  return () => `u${++n}`;
+};
+
 async function turn(iterator: AsyncIterator<AgentOutput>): Promise<AgentOutput[]> {
   const outputs: AgentOutput[] = [];
   for (;;) {
@@ -161,15 +182,12 @@ it("background の段でタスクを始め、finishBackground で終えると指
     session.send({ text: "裏で待つ", images: [] });
     expect(await turn(output)).toEqual([
       { kind: "init", sessionId: "session" },
-      { kind: "background_task", taskId: "t1", running: true },
-      { kind: "background_tasks", tasks: [{ taskId: "t1", ambient: false }] },
-      { kind: "background_task", taskId: "t2", running: true },
+      edge("t1", true),
+      { kind: "background_tasks", tasks: [entry("t1")] },
+      edge("t2", true),
       {
         kind: "background_tasks",
-        tasks: [
-          { taskId: "t1", ambient: false },
-          { taskId: "t2", ambient: true },
-        ],
+        tasks: [entry("t1"), entry("t2", true)],
       },
       turnEnd("success"),
     ]);
@@ -177,8 +195,8 @@ it("background の段でタスクを始め、finishBackground で終えると指
     agent.finishBackground("t1");
 
     expect(await turn(output)).toEqual([
-      { kind: "background_task", taskId: "t1", running: false },
-      { kind: "background_tasks", tasks: [{ taskId: "t2", ambient: true }] },
+      edge("t1", false),
+      { kind: "background_tasks", tasks: [entry("t2", true)] },
       { kind: "message_start", parentToolUseId: null },
       { kind: "text_delta", text: "終わりました", parentToolUseId: null },
       { kind: "message_usage", outputTokens: 2, parentToolUseId: null },
@@ -191,6 +209,69 @@ it("background の段でタスクを始め、finishBackground で終えると指
       turnEnd("success"),
     ]);
     expect(agent.sent).toEqual([{ sessionId: "session", text: "裏で待つ" }]);
+  } finally {
+    session.close();
+  }
+});
+
+it("background の段は type を種類にし、裏のサブエージェントの中の段はそのサブエージェントを親にする。progressBackground はタスクの活動を流す", async () => {
+  const agent = new ScriptedAgent(
+    {
+      rules: [
+        {
+          match: "^裏",
+          steps: [
+            { background: "m1", type: "monitor" },
+            {
+              subagent: {
+                task: "a1",
+                description: "レビュー",
+                background: true,
+                steps: [{ background: "b1" }],
+              },
+            },
+            { end: "success" },
+          ],
+        },
+      ],
+    },
+    counter(),
+  );
+  const session = agent.open(params);
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    session.send({ text: "裏", images: [] });
+    const outputs = await turn(output);
+    agent.progressBackground("a1");
+
+    expect(
+      outputs.filter((o) => o.kind === "background_task" || o.kind === "background_tasks"),
+    ).toEqual([
+      edge("m1", true),
+      { kind: "background_tasks", tasks: [{ ...entry("m1"), taskType: "monitor" }] },
+      { ...edge("a1", true), toolUseId: "u1" },
+      {
+        kind: "background_tasks",
+        tasks: [
+          { ...entry("m1"), taskType: "monitor" },
+          { ...entry("a1"), taskType: "local_agent" },
+        ],
+      },
+      { ...edge("b1", true), parentTaskId: "a1" },
+      {
+        kind: "background_tasks",
+        tasks: [
+          { ...entry("m1"), taskType: "monitor" },
+          { ...entry("a1"), taskType: "local_agent" },
+          { ...entry("b1"), parentTaskId: "a1" },
+        ],
+      },
+    ]);
+    expect((await output.next()).value).toEqual({
+      kind: "task_activity",
+      taskId: "a1",
+      parentToolUseId: null,
+    });
   } finally {
     session.close();
   }
@@ -212,10 +293,7 @@ it("閉じた実行のタスクは finishBackground に応えず、いま開い�
   agent.finishBackground("t1");
   second.close();
 
-  expect(await drain(output)).toEqual([
-    { kind: "background_task", taskId: "t1", running: false },
-    { kind: "background_tasks", tasks: [] },
-  ]);
+  expect(await drain(output)).toEqual([edge("t1", false), { kind: "background_tasks", tasks: [] }]);
 });
 
 describe("番の途中で終わったタスクの after_background", () => {
@@ -246,8 +324,8 @@ describe("番の途中で終わったタスクの after_background", () => {
   };
   const started = [
     { kind: "init", sessionId: "session" },
-    { kind: "background_task", taskId: "t1", running: true },
-    { kind: "background_tasks", tasks: [{ taskId: "t1", ambient: false }] },
+    edge("t1", true),
+    { kind: "background_tasks", tasks: [entry("t1")] },
   ];
 
   it("いまの番の turn_end のあとに流す", async () => {
@@ -278,7 +356,7 @@ describe("番の途中で終わったタスクの after_background", () => {
 
     expect(first).toEqual([
       ...started,
-      { kind: "background_task", taskId: "t1", running: false },
+      edge("t1", false),
       { kind: "background_tasks", tasks: [] },
       turnEnd("success"),
     ]);
@@ -303,7 +381,7 @@ describe("番の途中で終わったタスクの after_background", () => {
     session.close();
 
     expect(await drain(output)).toEqual([
-      { kind: "background_task", taskId: "t1", running: false },
+      edge("t1", false),
       { kind: "background_tasks", tasks: [] },
       turnEnd("error_during_execution"),
     ]);
@@ -341,7 +419,7 @@ describe("番の途中で終わったタスクの after_background", () => {
 
     expect(reports).toEqual([]);
     expect(await drain(output)).toEqual([
-      { kind: "background_task", taskId: "t1", running: false },
+      edge("t1", false),
       { kind: "background_tasks", tasks: [] },
     ]);
   });
@@ -359,7 +437,7 @@ describe("番の途中で終わったタスクの after_background", () => {
 
     expect(reports).toEqual([]);
     expect(await drain(output)).toEqual([
-      { kind: "background_task", taskId: "t1", running: false },
+      edge("t1", false),
       { kind: "background_tasks", tasks: [] },
       turnEnd("error_during_execution"),
     ]);
@@ -367,10 +445,6 @@ describe("番の途中で終わったタスクの after_background", () => {
 });
 
 describe("subagent の段", () => {
-  const counter = () => {
-    let n = 0;
-    return () => `u${++n}`;
-  };
   it("起動の実行・始まり・サブエージェントの発言とツール・終わり・起動の結果を流し、続きの回は SendMessage から最初の起動に結びつける", async () => {
     const agent = new ScriptedAgent(
       {
@@ -581,7 +655,7 @@ describe("subagent の段", () => {
           diff: null,
           parentToolUseId: null,
         },
-        { kind: "background_task", taskId: "a1", running: false },
+        edge("a1", false),
         { kind: "background_tasks", tasks: [] },
       ]);
     } finally {

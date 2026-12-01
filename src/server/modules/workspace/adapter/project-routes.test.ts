@@ -458,7 +458,9 @@ it("バックグラウンドのタスクが残る作業の無い会話も、解�
     stopReason: "user",
     backgroundTasks: 0,
   });
-  expect(f.runner.runtime.store.events(waiting).at(-1)?.payload).toEqual({
+  expect(
+    f.runner.runtime.store.events(waiting).findLast((event) => event.type === "stopped")?.payload,
+  ).toEqual({
     reason: "user",
     background_tasks: 1,
     tasks_stopped: true,

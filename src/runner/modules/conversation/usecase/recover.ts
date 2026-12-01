@@ -17,7 +17,7 @@ export function recover(runtime: ConversationRuntime): void {
           },
         },
       ]);
-    if (c.backgroundTasks > 0) runtime.forgetBackgroundTasks(c.id);
+    runtime.forgetBackgroundTasks(c.id);
     if (c.runState === "usage_limited") {
       const parent = c.parentConversationId ? runtime.store.get(c.parentConversationId) : null;
       if (parent?.closedAt == null) runtime.scheduleUsageResume(c.id);

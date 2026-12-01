@@ -13,6 +13,7 @@ const idle: ConversationFacts = {
   pendingRecap: false,
   unansweredQuestions: 0,
   developerTurn: false,
+  backgroundWaiting: false,
 };
 const row = (section: string, reason: string) => ({ section, reason });
 describe("一覧のセクション", () => {
@@ -69,6 +70,9 @@ describe("一覧のセクション", () => {
       issueSection(state, null, { ...idle, developerTurn: true, pendingRecap: true }, false),
       issueSection(state, null, { ...idle, developerTurn: true, unansweredQuestions: 1 }, false),
       issueSection(state, null, idle, false),
+      issueSection(state, null, { ...idle, backgroundWaiting: true }, false),
+      issueSection(state, null, { ...idle, backgroundWaiting: true, pendingRecap: true }, false),
+      issueSection(state, null, { ...idle, backgroundWaiting: true, developerTurn: true }, false),
       issueSection(state, null, { ...idle, runState: "stopped", stopReason: "restarted" }, false),
       issueSection(state, null, null, false),
       issueSection(state, null, idle, true),
@@ -82,6 +86,9 @@ describe("一覧のセクション", () => {
       row("working", "summarizing"),
       row("instruction", "turn_ended"),
       row("working", "flow_waiting"),
+      row("working", "background_waiting"),
+      row("working", "summarizing"),
+      row("instruction", "turn_ended"),
       row("working", "flow_waiting"),
       row("working", "flow_waiting"),
       row("decision", "thread"),

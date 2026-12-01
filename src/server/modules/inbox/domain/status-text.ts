@@ -1,3 +1,7 @@
+import {
+  waitingStatusText,
+  type BackgroundWait,
+} from "../../../../shared/activity/background-wait";
 import type { InboxRow } from "../../../../shared/inbox/schema";
 export type StatusContext = {
   stopped?: boolean;
@@ -11,6 +15,7 @@ export type StatusContext = {
   stageExcluded?: boolean;
   thread?: { status: string; notice: string };
   threadAnswers?: number;
+  backgroundWait?: BackgroundWait | null;
 };
 export function firstLine(text: string): string {
   return text.split(/\r?\n/)[0] ?? "";
@@ -88,6 +93,9 @@ export function statusText(
         : input.stageExcluded
           ? "自動で処理しない段階です"
           : "開始を待っています";
+      break;
+    case "background_waiting":
+      status = waitingStatusText(input.backgroundWait?.tasks ?? []);
       break;
     case "working":
       break;

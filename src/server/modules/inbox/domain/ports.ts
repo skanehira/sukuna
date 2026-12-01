@@ -1,3 +1,4 @@
+import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { Result } from "neverthrow";
 import type { IssueState, IssueStopReason } from "../../../../shared/issue/state";
 import type { ProgressEvent } from "../../conversation/domain/progress-port";
@@ -18,6 +19,7 @@ export type InboxConversation = {
   recapFailedAt: number | null;
   lastActivityAt: number | null;
   closedAt: number | null;
+  backgroundWait: BackgroundWait | null;
   events: ProgressEvent[];
   questions: string[];
 };

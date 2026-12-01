@@ -83,6 +83,14 @@ export type DiffOutput = {
   }[];
   content?: string;
 };
+export type BackgroundTaskEntry = {
+  taskId: string;
+  taskType: string;
+  subagentType: string | null;
+  parentTaskId: string | null;
+  description: string;
+  ambient: boolean;
+};
 export type AgentOutput =
   | { kind: "init"; sessionId: string }
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
@@ -118,8 +126,15 @@ export type AgentOutput =
       errorCode: string | null;
       raw: unknown;
     }
-  | { kind: "background_task"; taskId: string; running: boolean }
-  | { kind: "background_tasks"; tasks: { taskId: string; ambient: boolean }[] }
+  | {
+      kind: "background_task";
+      taskId: string;
+      running: boolean;
+      toolUseId: string | null;
+      parentTaskId: string | null;
+    }
+  | { kind: "background_tasks"; tasks: BackgroundTaskEntry[] }
+  | { kind: "task_activity"; taskId: string | null; parentToolUseId: string | null }
   | {
       kind: "subagent_started";
       uuid: string;

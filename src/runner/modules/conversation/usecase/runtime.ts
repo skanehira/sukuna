@@ -51,13 +51,21 @@ import type {
 } from "../domain/conversation-store";
 import { classifyStop, type RateLimit, type StopIntent } from "../domain/stop-reason";
 import {
+  backgroundRecordChanged,
   backgroundTaskCount,
   backgroundTasksDeadline,
+  backgroundTasksRecord,
+  backgroundWait,
+  backgroundWaitChanged,
   emptyBackgroundTasks,
+  hasHeldTasks,
   nextBackgroundTasks,
+  stoppedTaskCount,
   type BackgroundTaskInput,
   type BackgroundTasks,
+  type BackgroundTasksRecord,
 } from "../domain/background-tasks";
+import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import { outputEvents, subagentEvent, toolResultEvents } from "../domain/event-mapping";
 import {
   startsAssistantResponse,
@@ -94,8 +102,9 @@ export type RuntimeSignal = { conversationId: string } & (
   | { type: "backgroundTasksChanged"; previous: number; current: number }
   | { type: "delta"; text: string }
   | { type: "outputTokens"; tokens: number }
-  | { type: "parts"; parts: ("queue" | "answers" | "stock" | "threads" | "draft")[] }
+  | { type: "parts"; parts: ConversationPart[] }
 );
+type ConversationPart = "queue" | "answers" | "stock" | "threads" | "draft" | "background_wait";
 export type RuntimeOptions = {
   store: ConversationStore;
   agent: AgentPort;
@@ -163,7 +172,25 @@ export class InputRefused extends Error {
   }
 }
 type Reopening = { closedAt: number; until: number };
-type BackgroundTasksChange = { previous: number; current: number } | null;
+type BackgroundEntry = {
+  state: BackgroundTasks;
+  cancelTimer: (() => void) | null;
+  wait: BackgroundWait | null;
+  record: BackgroundTasksRecord;
+};
+type BackgroundEffects = {
+  count: { previous: number; current: number } | null;
+  wait: boolean;
+  events: StoredEvent[];
+};
+type BackgroundPlan = {
+  entry: BackgroundEntry;
+  state: BackgroundTasks;
+  count: { previous: number; current: number } | null;
+  wait: { value: BackgroundWait | null } | null;
+  record: BackgroundTasksRecord | null;
+};
+
 const flowKinds: readonly string[] = ["triage", "design", "impl"];
 const reopenWaitMs = RUNNER_IPC_TIMEOUT_MS + 5_000;
 type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
@@ -217,10 +244,8 @@ export class ConversationRuntime {
   private acceptedDeliveries = new Map<string, { instructionId: string; job: Promise<void> }>();
   private listeners = new Set<(signal: RuntimeSignal) => void | Promise<void>>();
   private outputTokens = new Map<string, OutputTokens>();
-  private background = new Map<
-    string,
-    { state: BackgroundTasks; cancelTimer: (() => void) | null }
-  >();
+  private background = new Map<string, BackgroundEntry>();
+  private backgroundOutbox = new Map<string, BackgroundEffects[]>();
   closing = false;
   options: RuntimeOptions;
   constructor(options: RuntimeOptions) {
@@ -295,13 +320,13 @@ export class ConversationRuntime {
     beforeCommit?: (recorded: readonly StoredEvent[]) => void,
   ): StoredEvent[] {
     const previous = this.store.get(id)?.runState;
-    const background: { previous: number | null; session: AgentSession | null } = {
-      previous: null,
+    const background: { effects: BackgroundEffects[]; session: AgentSession | null } = {
+      effects: [],
       session: null,
     };
-    const recorded = this.store.transaction(() => {
+    this.backgroundOutbox.set(id, background.effects);
+    const recorded = this.recordWithin(id, () => {
       if (!unchanged()) return [];
-      background.previous = this.store.get(id)?.backgroundTasks ?? null;
       before();
       const stopping = this.stoppingBackgroundTasks(id, events);
       const records = (stopping?.events ?? events).flatMap((e) => {
@@ -315,9 +340,6 @@ export class ConversationRuntime {
       beforeCommit?.(records);
       return records;
     });
-    const tasksNow = this.store.get(id)?.backgroundTasks ?? null;
-    if (background.previous !== null && tasksNow !== null && background.previous !== tasksNow)
-      this.backgroundTasksChanged(id, { previous: background.previous, current: tasksNow });
     if (background.session && recorded.length)
       void background.session
         .stopBackgroundTasks()
@@ -360,7 +382,15 @@ export class ConversationRuntime {
     if (previous && current && previous !== current)
       this.signal({ type: "runStateChanged", conversationId: id, previous, current });
     if (recorded.some((event) => event.type === "answer")) this.partsChanged(id, ["answers"]);
+    for (const effects of background.effects) this.publishBackground(id, effects);
     return recorded;
+  }
+  private recordWithin(id: string, operation: () => StoredEvent[]): StoredEvent[] {
+    try {
+      return this.store.transaction(operation);
+    } finally {
+      this.backgroundOutbox.delete(id);
+    }
   }
   private stoppingBackgroundTasks(
     id: string,
@@ -374,7 +404,9 @@ export class ConversationRuntime {
     const execution = this.executions.get(id);
     const live = execution !== undefined && !execution.streamEnded;
     if (!flowKinds.includes(c.kind) && stopped.payload.reason !== "user" && live) return null;
-    const running = (this.background.get(id)?.state.running.length ?? 0) > 0;
+    const state = this.background.get(id)?.state;
+    const running = state ? hasHeldTasks(state) : false;
+    const tasks = state ? stoppedTaskCount(state) : 0;
     return {
       events: events.map((event) =>
         event === stopped
@@ -382,7 +414,7 @@ export class ConversationRuntime {
               ...stopped,
               payload: {
                 ...stopped.payload,
-                ...(c.backgroundTasks > 0 ? { background_tasks: c.backgroundTasks } : {}),
+                ...(tasks > 0 ? { background_tasks: tasks } : {}),
                 tasks_stopped: true as const,
               },
             }
@@ -391,22 +423,57 @@ export class ConversationRuntime {
       session: live && running && execution.intent === null ? execution.session : null,
     };
   }
-  private applyBackgroundTasks(id: string, input: BackgroundTaskInput): BackgroundTasksChange {
-    const now = this.options.clock.now();
-    const entry = this.background.get(id) ?? {
-      state: emptyBackgroundTasks(now),
+  private backgroundEntry(id: string): BackgroundEntry {
+    const existing = this.background.get(id);
+    if (existing) return existing;
+    const entry: BackgroundEntry = {
+      state: emptyBackgroundTasks(this.options.clock.now()),
       cancelTimer: null,
+      wait: this.store.backgroundWait(id),
+      record: { tasks: [] },
     };
-    entry.state = nextBackgroundTasks(entry.state, input, now);
     this.background.set(id, entry);
-    const previous = this.store.get(id)?.backgroundTasks;
-    const current = backgroundTaskCount(entry.state);
-    if (previous === undefined || previous === current) return null;
-    this.store.setBackgroundTasks(id, current);
-    return { previous, current };
+    return entry;
   }
-  private backgroundTasksChanged(id: string, change: BackgroundTasksChange): void {
-    if (change) this.signal({ type: "backgroundTasksChanged", conversationId: id, ...change });
+  private planBackground(id: string, input: BackgroundTaskInput): BackgroundPlan {
+    const entry = this.backgroundEntry(id);
+    const state = nextBackgroundTasks(entry.state, input, this.options.clock.now());
+    const previous = this.store.get(id)?.backgroundTasks;
+    const current = backgroundTaskCount(state);
+    const wait = backgroundWait(state);
+    const record = backgroundTasksRecord(state);
+    return {
+      entry,
+      state,
+      count: previous === undefined || previous === current ? null : { previous, current },
+      wait: backgroundWaitChanged(entry.wait, wait) ? { value: wait } : null,
+      record:
+        input.kind === "tasks" || backgroundRecordChanged(entry.record, record) ? record : null,
+    };
+  }
+  private commitBackground(id: string, plan: BackgroundPlan): BackgroundEffects {
+    if (plan.count) this.store.setBackgroundTasks(id, plan.count.current);
+    if (plan.wait) this.store.setBackgroundWait(id, plan.wait.value);
+    const stored = plan.record
+      ? this.store.append(
+          id,
+          { type: "background_tasks", payload: plan.record },
+          this.options.clock.now(),
+        )
+      : null;
+    plan.entry.state = plan.state;
+    if (plan.wait) plan.entry.wait = plan.wait.value;
+    if (plan.record) plan.entry.record = plan.record;
+    return { count: plan.count, wait: plan.wait !== null, events: stored ? [stored] : [] };
+  }
+  private applyBackgroundTasks(id: string, input: BackgroundTaskInput): void {
+    this.backgroundOutbox.get(id)?.push(this.commitBackground(id, this.planBackground(id, input)));
+  }
+  private publishBackground(id: string, effects: BackgroundEffects): void {
+    for (const event of effects.events) this.signal({ type: "event", conversationId: id, event });
+    if (effects.count)
+      this.signal({ type: "backgroundTasksChanged", conversationId: id, ...effects.count });
+    if (effects.wait) this.partsChanged(id, ["background_wait"]);
     this.scheduleBackgroundTimer(id);
   }
   private scheduleBackgroundTimer(id: string): void {
@@ -422,30 +489,33 @@ export class ConversationRuntime {
     );
   }
   private updateBackgroundTasks(id: string, input: BackgroundTaskInput): void {
-    const change = this.store.transaction(() => this.applyBackgroundTasks(id, input));
-    this.backgroundTasksChanged(id, change);
+    if (this.closing || !this.store.get(id)) return;
+    const plan = this.planBackground(id, input);
+    const effects =
+      plan.count || plan.wait || plan.record
+        ? this.store.transaction(() => this.commitBackground(id, this.planBackground(id, input)))
+        : this.commitBackground(id, plan);
+    this.publishBackground(id, effects);
   }
   private async expireBackgroundTasks(id: string): Promise<void> {
     try {
       await this.retryWhileWorktreeBusy(async () => {
         if (this.closing) return;
-        const change = await this.retryConversationWrite(() =>
-          this.store.transaction(() => this.applyBackgroundTasks(id, { kind: "elapsed" })),
+        await this.retryConversationWrite(() =>
+          this.updateBackgroundTasks(id, { kind: "elapsed" }),
         );
-        this.backgroundTasksChanged(id, change);
       });
     } catch (error) {
       this.log(id, "バックグラウンドのタスクの数を更新できませんでした。", error);
     }
   }
-  private startBackgroundTurn(id: string): void {
-    const now = this.options.clock.now();
-    const entry = this.background.get(id) ?? {
-      state: emptyBackgroundTasks(now),
-      cancelTimer: null,
-    };
-    entry.state = nextBackgroundTasks(entry.state, { kind: "turn_started" }, now);
-    this.background.set(id, entry);
+  private startBackgroundTurn(id: string, instructed: boolean): void {
+    const entry = this.backgroundEntry(id);
+    entry.state = nextBackgroundTasks(
+      entry.state,
+      { kind: "turn_started", instructed },
+      this.options.clock.now(),
+    );
     this.scheduleBackgroundTimer(id);
   }
   turnRunning(id: string): boolean {
@@ -455,20 +525,25 @@ export class ConversationRuntime {
     if (this.executions.has(id)) return;
     this.background.get(id)?.cancelTimer?.();
     this.background.delete(id);
-    if (this.closing || !this.store.get(id)?.backgroundTasks) return;
+    if (this.closing) return;
+    const c = this.store.get(id);
+    if (!c || (!c.backgroundTasks && this.store.backgroundWait(id) === null)) return;
     try {
-      const change = this.store.transaction((): BackgroundTasksChange => {
+      const effects = this.store.transaction((): BackgroundEffects => {
         const previous = this.store.get(id)?.backgroundTasks ?? 0;
-        if (previous === 0) return null;
-        this.store.setBackgroundTasks(id, 0);
-        return { previous, current: 0 };
+        const wait = this.store.backgroundWait(id) !== null;
+        if (previous) this.store.setBackgroundTasks(id, 0);
+        if (wait) this.store.setBackgroundWait(id, null);
+        return { count: previous ? { previous, current: 0 } : null, wait, events: [] };
       });
-      if (change) this.signal({ type: "backgroundTasksChanged", conversationId: id, ...change });
+      if (effects.count)
+        this.signal({ type: "backgroundTasksChanged", conversationId: id, ...effects.count });
+      if (effects.wait) this.partsChanged(id, ["background_wait"]);
     } catch (error) {
       this.log(id, "バックグラウンドのタスクの数を戻せませんでした。", error);
     }
   }
-  partsChanged(id: string, parts: ("queue" | "answers" | "stock" | "threads" | "draft")[]): void {
+  partsChanged(id: string, parts: ConversationPart[]): void {
     this.signal({ type: "parts", conversationId: id, parts });
   }
   deliverQueue = deliverQueue.bind(this);
@@ -621,7 +696,8 @@ export class ConversationRuntime {
       return err(error);
     };
     if (interruptBeforeAcceptance && active && !active.streamEnded) {
-      const tasksBefore = this.store.get(id)?.backgroundTasks ?? 0;
+      const held = this.background.get(id)?.state;
+      const tasksBefore = held ? stoppedTaskCount(held) : 0;
       try {
         await Promise.race([this.interrupt(id, "interrupt"), active.consuming]);
         stoppedTasks = tasksBefore;
@@ -830,7 +906,7 @@ export class ConversationRuntime {
           delete activeExecution.refusedInterrupt;
           activeExecution.startSeq = record.seq;
           activeExecution.turnActive = true;
-          this.startBackgroundTurn(id);
+          this.startBackgroundTurn(id, true);
           activeExecution.acceptedInputId = deferred?.id;
           activeExecution.inputOrigin = input.origin;
           activeExecution.responseStarted = false;
@@ -1207,6 +1283,30 @@ export class ConversationRuntime {
       this.updateBackgroundTasks(id, { kind: "tasks", tasks: output.tasks });
       return;
     }
+    if (output.kind === "task_activity") {
+      this.updateBackgroundTasks(id, {
+        kind: "activity",
+        taskId: output.taskId,
+        parentToolUseId: output.parentToolUseId,
+      });
+      return;
+    }
+    if (output.kind === "background_task") {
+      if (output.running && (output.toolUseId !== null || output.parentTaskId !== null))
+        this.updateBackgroundTasks(id, {
+          kind: "task_started",
+          taskId: output.taskId,
+          toolUseId: output.toolUseId,
+          parentTaskId: output.parentTaskId,
+        });
+      return;
+    }
+    if ("parentToolUseId" in output && output.parentToolUseId !== null)
+      this.updateBackgroundTasks(id, {
+        kind: "activity",
+        taskId: null,
+        parentToolUseId: output.parentToolUseId,
+      });
     if (
       (output.kind === "message_start" ||
         output.kind === "assistant_text" ||
@@ -1215,7 +1315,7 @@ export class ConversationRuntime {
       !this.closing &&
       !this.background.get(id)?.state.turnActive
     ) {
-      this.startBackgroundTurn(id);
+      this.startBackgroundTurn(id, false);
       execution.ended = new Promise((resolve) => {
         execution.end = resolve;
       });
@@ -1266,7 +1366,6 @@ export class ConversationRuntime {
           this.applyBackgroundTasks(id, { kind: "turn_ended" });
         },
       );
-      this.scheduleBackgroundTimer(id);
       const end = records.find((e) => e.type === "turn_end");
       if (end)
         this.signal({
@@ -1355,6 +1454,13 @@ export class ConversationRuntime {
         : (starts.find((start) => start.agentToolUseId !== null)?.agentToolUseId ?? null);
     if (agent === null)
       this.log(id, `サブエージェントを起動したツールの実行が分かりません: ${output.taskId}`);
+    else
+      this.updateBackgroundTasks(id, {
+        kind: "task_started",
+        taskId: output.taskId,
+        toolUseId: agent,
+        parentTaskId: null,
+      });
     this.record(id, [subagentEvent(output, agent)]);
   }
   private countOutputTokens(id: string, output: CountedOutput): void {

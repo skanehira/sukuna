@@ -97,6 +97,7 @@ const conversation = (id: string, title: string, parent: string | null): Snapsho
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
+  backgroundWait: null,
 });
 const snapshots: Record<string, Snapshot> = {
   c: conversation("c", "決済", null),

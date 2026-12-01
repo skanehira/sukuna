@@ -26,7 +26,7 @@ import type {
 import { implementationInstruction } from "../domain/impl-instructions";
 import { implementationQueue, type ImplementationCandidate } from "../domain/impl-queue";
 import { implementationWorktreeName, reusableImplementationTree } from "../domain/impl-worktree";
-import { restartInstruction } from "../domain/instructions";
+import { nudgeInstruction, restartInstruction } from "../domain/instructions";
 import { withBackgroundTasksNote } from "../../conversation/domain/background-tasks";
 import { firstLine } from "./on-report";
 import { moveStateWithin } from "./move-state";
@@ -461,7 +461,7 @@ export function createImplementationStart(deps: {
       await deliver(
         conversation,
         id,
-        "この issue の結果を report_ready_for_merge で報告してください。人の判断が要るときは report_needs_human で報告してください",
+        nudgeInstruction("implementing", runtime.store.backgroundWait(conversation.id)),
         "nudge",
         revision,
       );

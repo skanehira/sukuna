@@ -47,6 +47,7 @@ function conversation(id: string): Snapshot {
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
+    backgroundWait: null,
   };
 }
 

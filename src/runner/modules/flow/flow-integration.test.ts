@@ -5,11 +5,12 @@ import { incomingWith } from "../../../server/modules/identity/test-support";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import { git } from "../../../server/modules/flow/design-test-support";
 import { ScriptedGh } from "../../../shared/gh/scripted-gh";
 import { issueFixture } from "../../../server/modules/issue/test-support";
 import { ScriptedAgent } from "../conversation/adapter/scripted-agent";
+import type { AgentScript } from "../../../shared/agent-script";
 import { issueInstructions } from "../issue/domain/issue-instructions";
 import { missingReport, restartInstruction, resumeDependency } from "./domain/instructions";
 import { designSubmittedSchema } from "../../../shared/api/design";
@@ -1968,4 +1969,80 @@ it("動いているバックグラウンドのタスクを残した段階の AI 
     .poll(() => f.events("i").filter(({ type }) => type === "report_nudged"))
     .toHaveLength(1);
   expect(stageConversation("triage")?.backgroundTasks).toBe(0);
+});
+
+describe("裏で動くサブエージェントを待つ精査の AI", () => {
+  const minute = 60_000;
+  const reviewRule = {
+    match: "^#49「レビュー」",
+    steps: [
+      { subagent: { task: "a1", description: "レビュー", background: true } },
+      { end: "success" },
+    ],
+  };
+  const outputsHandled = () => new Promise((resolve) => setImmediate(resolve));
+  async function waitForReview(nudge: AgentScript["rules"][number]["steps"]) {
+    const agent = new ScriptedAgent({
+      rules: [reviewRule, { match: "^この issue の結果を report_triage", steps: nudge }],
+      fallback: [{ hold: true }],
+    });
+    f.runner.runtime.options.agent = agent;
+    await confirm(49, "レビュー");
+    await expect
+      .poll(() => stageConversation("triage"))
+      .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    return agent;
+  }
+  const nudges = () => f.events("i").filter(({ type }) => type === "report_nudged");
+
+  it("出力が 15 分を超えて途絶えない限り、30 分を超えて動き続けても催促も停止もされない", async () => {
+    const agent = await waitForReview([{ end: "success" }]);
+    for (const step of [1, 2, 3]) {
+      await f.advanceTo(1_000_000 + step * 14 * minute);
+      agent.progressBackground("a1");
+      await outputsHandled();
+    }
+
+    await f.advanceTo(1_000_000 + 56 * minute);
+
+    expect(nudges()).toHaveLength(0);
+    expect((await snapshot()).state).toBe("triage");
+    expect(stageConversation("triage")?.backgroundTasks).toBe(1);
+  });
+
+  it("出力が 15 分を超えて途絶えると、反応の無い作業を書いた催促が届き、催促の後の番の終わりにも生きている作業が無ければ停止中になる", async () => {
+    await waitForReview([{ end: "success" }]);
+
+    await f.advanceTo(1_000_000 + 15 * minute + 1);
+
+    await expect.poll(async () => (await snapshot()).state).toBe("stopped");
+    expect(messages(stageConversation("triage")!.id).at(-1)?.payload.text).toBe(
+      "この issue の結果を report_triage で報告してください。人の判断が要るときは report_needs_human で報告してください\n裏の作業 (サブエージェント 1 体) から反応がありません。終わりを待たずに進めるか、止めて起動し直してください",
+    );
+    expect(nudges()).toHaveLength(1);
+    expect((await snapshot()).stopReason).toBe("failed");
+  });
+
+  it("出力が途絶えたサブエージェントが催促の番のあいだに出力を取り戻すと、催促の後の番の終わりでも停止中にならない", async () => {
+    const agent = await waitForReview([
+      { subagent: { task: "check", description: "確かめる" } },
+      { end: "success" },
+    ]);
+    await f.advanceTo(1_000_000 + 15 * minute + 1);
+    const id = stageConversation("triage")!.id;
+    await expect
+      .poll(() => f.runner.runtime.store.events(id).some(({ type }) => type === "subagent_started"))
+      .toBe(true);
+    agent.progressBackground("a1");
+    await outputsHandled();
+
+    agent.finishSubagent("check", { status: "completed", summary: "確かめました" });
+
+    await expect
+      .poll(() => f.runner.runtime.store.events(id).filter(({ type }) => type === "turn_end"))
+      .toHaveLength(2);
+    expect(nudges()).toHaveLength(1);
+    expect((await snapshot()).state).toBe("triage");
+    expect(stageConversation("triage")?.backgroundTasks).toBe(1);
+  });
 });

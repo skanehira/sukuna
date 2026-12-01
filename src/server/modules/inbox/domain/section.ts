@@ -7,6 +7,7 @@ export type ConversationFacts = {
   pendingRecap: boolean;
   unansweredQuestions: number;
   developerTurn: boolean;
+  backgroundWaiting: boolean;
 };
 export function threadNeedsDecision(c: ConversationFacts): boolean {
   return (
@@ -65,7 +66,9 @@ export function issueSection(
         ? { section: "working", reason: "summarizing" }
         : c.developerTurn
           ? { section: "instruction", reason: "turn_ended" }
-          : { section: "working", reason: "flow_waiting" };
+          : c.backgroundWaiting
+            ? { section: "working", reason: "background_waiting" }
+            : { section: "working", reason: "flow_waiting" };
     else if (c?.runState === "working" || (c?.runState === "stopped" && c.stopReason === "user"))
       placement = own;
     else placement = { section: "working", reason: "flow_waiting" };

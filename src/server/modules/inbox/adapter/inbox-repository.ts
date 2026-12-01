@@ -1,3 +1,4 @@
+import { backgroundWaitSchema } from "../../../../shared/activity/background-wait";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { ok } from "neverthrow";
 import type { OpenedDatabase } from "../../../../shared/db/open";
@@ -105,6 +106,9 @@ export function createInboxRepository(database: () => OpenedDatabase["db"]): Inb
           ...project,
           conversations: (conversationRows.get(project.id) ?? []).map((conversation) => ({
             ...conversation,
+            backgroundWait: conversation.backgroundWait
+              ? backgroundWaitSchema.parse(JSON.parse(conversation.backgroundWait))
+              : null,
             events: events.get(conversation.id) ?? [],
             questions: (openQuestions.get(conversation.id) ?? []).map((q) => q.text),
           })),

@@ -509,13 +509,27 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
       tasks: [{ task_id: "one" }, { task_id: "two" }],
     }),
   ).toEqual([
-    { kind: "background_task", taskId: "one", running: true },
-    { kind: "background_task", taskId: "two", running: true },
+    { kind: "background_task", taskId: "one", running: true, toolUseId: null, parentTaskId: null },
+    { kind: "background_task", taskId: "two", running: true, toolUseId: null, parentTaskId: null },
     {
       kind: "background_tasks",
       tasks: [
-        { taskId: "one", ambient: false },
-        { taskId: "two", ambient: false },
+        {
+          taskId: "one",
+          taskType: "",
+          subagentType: null,
+          parentTaskId: null,
+          description: "",
+          ambient: false,
+        },
+        {
+          taskId: "two",
+          taskType: "",
+          subagentType: null,
+          parentTaskId: null,
+          description: "",
+          ambient: false,
+        },
       ],
     },
   ]);
@@ -630,34 +644,141 @@ it("保存上限の直前に元からある置換文字を消さない", () => {
   ]);
 });
 
-it("バックグラウンドのタスクの集合の見本は ambient ごと写し、task_started は集合を出さない", () => {
+it("バックグラウンドのタスクの集合の見本は種類・親・ambient ごと写し、task_started は集合を出さずにツールの実行の ID と親を持つ", () => {
   expect(
     mapSdkMessage(
       {
         type: "system",
         subtype: "background_tasks_changed",
         tasks: [
-          { task_id: "agent", task_type: "local_agent", description: "レビュー" },
-          { task_id: "watch", task_type: "local_bash", description: "監視", ambient: true },
+          {
+            task_id: "agent",
+            task_type: "local_agent",
+            subagent_type: "general-purpose",
+            description: "レビュー",
+          },
+          {
+            task_id: "watch",
+            task_type: "local_bash",
+            description: "監視",
+            parent_task_id: "agent",
+            ambient: true,
+          },
         ],
       },
       new Set(["done"]),
     ),
   ).toEqual([
-    { kind: "background_task", taskId: "done", running: false },
-    { kind: "background_task", taskId: "agent", running: true },
-    { kind: "background_task", taskId: "watch", running: true },
+    {
+      kind: "background_task",
+      taskId: "done",
+      running: false,
+      toolUseId: null,
+      parentTaskId: null,
+    },
+    {
+      kind: "background_task",
+      taskId: "agent",
+      running: true,
+      toolUseId: null,
+      parentTaskId: null,
+    },
+    {
+      kind: "background_task",
+      taskId: "watch",
+      running: true,
+      toolUseId: null,
+      parentTaskId: null,
+    },
     {
       kind: "background_tasks",
       tasks: [
-        { taskId: "agent", ambient: false },
-        { taskId: "watch", ambient: true },
+        {
+          taskId: "agent",
+          taskType: "local_agent",
+          subagentType: "general-purpose",
+          parentTaskId: null,
+          description: "レビュー",
+          ambient: false,
+        },
+        {
+          taskId: "watch",
+          taskType: "local_bash",
+          subagentType: null,
+          parentTaskId: "agent",
+          description: "監視",
+          ambient: true,
+        },
       ],
     },
   ]);
-  expect(mapSdkMessage({ type: "system", subtype: "task_started", task_id: "agent" })).toEqual([
-    { kind: "background_task", taskId: "agent", running: true },
+  expect(
+    mapSdkMessage({
+      type: "system",
+      subtype: "task_started",
+      task_id: "nested",
+      tool_use_id: "launch",
+      parent_task_id: "agent",
+    }),
+  ).toEqual([
+    {
+      kind: "background_task",
+      taskId: "nested",
+      running: true,
+      toolUseId: "launch",
+      parentTaskId: "agent",
+    },
   ]);
+});
+
+it.each([
+  {
+    name: "task_progress",
+    message: { type: "system", subtype: "task_progress", task_id: "agent", description: "進む" },
+    output: { kind: "task_activity", taskId: "agent", parentToolUseId: null },
+  },
+  {
+    name: "task_updated",
+    message: { type: "system", subtype: "task_updated", task_id: "agent", patch: {} },
+    output: { kind: "task_activity", taskId: "agent", parentToolUseId: null },
+  },
+  {
+    name: "サブエージェントの中の tool_progress",
+    message: {
+      type: "tool_progress",
+      tool_use_id: "bash",
+      tool_name: "Bash",
+      parent_tool_use_id: "launch",
+      elapsed_time_seconds: 3,
+    },
+    output: { kind: "task_activity", taskId: null, parentToolUseId: "launch" },
+  },
+  {
+    name: "タスクの ID を持つ tool_progress",
+    message: {
+      type: "tool_progress",
+      tool_use_id: "bash",
+      tool_name: "Bash",
+      parent_tool_use_id: null,
+      elapsed_time_seconds: 3,
+      task_id: "agent",
+    },
+    output: { kind: "task_activity", taskId: "agent", parentToolUseId: null },
+  },
+])("$name の見本は、タスクの活動になる", ({ message, output }) => {
+  expect(mapSdkMessage(message)).toEqual([output]);
+});
+
+it("タスクの ID も親のツールの実行の ID も無い tool_progress は、活動にならない", () => {
+  expect(
+    mapSdkMessage({
+      type: "tool_progress",
+      tool_use_id: "bash",
+      tool_name: "Bash",
+      parent_tool_use_id: null,
+      elapsed_time_seconds: 3,
+    }),
+  ).toEqual([]);
 });
 
 describe("サブエージェントの始まりと終わり", () => {
@@ -678,7 +799,13 @@ describe("サブエージェントの始まりと終わり", () => {
         spawn_depth: 1,
       }),
     ).toEqual([
-      { kind: "background_task", taskId: "a1", running: true },
+      {
+        kind: "background_task",
+        taskId: "a1",
+        running: true,
+        toolUseId: "agent-tool",
+        parentTaskId: null,
+      },
       {
         kind: "subagent_started",
         uuid: "u1",
@@ -703,7 +830,7 @@ describe("サブエージェントの始まりと終わり", () => {
         description: "前景",
       }),
     ).toEqual([
-      { kind: "background_task", taskId: "a2", running: true },
+      { kind: "background_task", taskId: "a2", running: true, toolUseId: null, parentTaskId: null },
       {
         kind: "subagent_started",
         uuid: "u2",
@@ -728,7 +855,9 @@ describe("サブエージェントの始まりと終わり", () => {
         is_backgrounded: true,
         description: "監視",
       }),
-    ).toEqual([{ kind: "background_task", taskId: "b1", running: true }]);
+    ).toEqual([
+      { kind: "background_task", taskId: "b1", running: true, toolUseId: null, parentTaskId: null },
+    ]);
   });
   it("task_notification は、タスクの終わりに加えてサブエージェントの終わりになる", () => {
     expect(
@@ -745,7 +874,13 @@ describe("サブエージェントの始まりと終わり", () => {
         usage: { total_tokens: 1200, tool_uses: 3, duration_ms: 4500 },
       }),
     ).toEqual([
-      { kind: "background_task", taskId: "a1", running: false },
+      {
+        kind: "background_task",
+        taskId: "a1",
+        running: false,
+        toolUseId: null,
+        parentTaskId: null,
+      },
       {
         kind: "subagent_ended",
         uuid: "u4",

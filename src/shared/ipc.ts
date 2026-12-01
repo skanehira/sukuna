@@ -121,7 +121,9 @@ export const runnerNoticeSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("conversation_parts"),
     conversation_id: z.string(),
-    parts: z.array(z.enum(["queue", "answers", "draft", "recap", "stock", "threads"])),
+    parts: z.array(
+      z.enum(["queue", "answers", "draft", "recap", "stock", "threads", "background_wait"]),
+    ),
   }),
   z.object({
     kind: z.literal("issue"),

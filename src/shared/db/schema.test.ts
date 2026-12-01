@@ -48,6 +48,7 @@ const expectedColumns: Record<string, string[]> = {
     "last_activity_at",
     "closed_at",
     "background_tasks",
+    "background_wait",
   ],
   conversation_events: ["conversation_id", "seq", "type", "payload", "sdk_uuid", "created_at"],
   drafts: ["conversation_id", "text", "images", "updated_at", "updated_by", "timeline_anchors"],

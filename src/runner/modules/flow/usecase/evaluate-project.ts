@@ -317,7 +317,7 @@ export function createEvaluateProject(deps: {
         move({ issueId: id, trigger: "no_report", detail: missingReport });
       else if (allowed)
         await deliver(id, stage, c, {
-          text: nudgeInstruction(stage),
+          text: nudgeInstruction(stage, runtime.store.backgroundWait(c.id)),
           type: "report_nudged",
           revision,
         });
