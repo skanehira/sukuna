@@ -63,13 +63,48 @@ const stepSchema = z.union([
       resetsAt: z.number().nullable().optional(),
       overageStatus: z.string().nullable().optional(),
       errorCode: z.string().nullable().optional(),
+      rateLimitType: z.string().nullable().optional(),
+      utilization: z.number().nullable().optional(),
     }),
   }),
-  z.object({ end: z.string(), terminal_reason: z.string().optional() }),
+  z.object({
+    end: z.string(),
+    terminal_reason: z.string().optional(),
+    values: z
+      .object({
+        apiDurationMs: z.number(),
+        costUsd: z.number(),
+        contextTokens: z.number(),
+        contextWindow: z.number(),
+        effort: z.string().nullable(),
+      })
+      .optional(),
+  }),
   backgroundStepSchema,
   subagentStepSchema,
 ]);
+const usageWindowSchema = z
+  .object({ percent: z.number().nullable(), resetsAt: z.number().nullable() })
+  .nullable();
 export const agentScriptSchema = z.object({
+  session: z
+    .object({
+      model: z.string(),
+      modelDisplayName: z.string().nullable(),
+      thinking: z.boolean().nullable(),
+      fast: z.boolean(),
+    })
+    .optional(),
+  usage_windows: z
+    .union([
+      z.literal("fail"),
+      z.object({
+        available: z.boolean(),
+        fiveHour: usageWindowSchema,
+        sevenDay: usageWindowSchema,
+      }),
+    ])
+    .optional(),
   rules: z.array(
     z.object({
       match: z.string(),

@@ -242,6 +242,9 @@ describe("SDK の出力の変換", () => {
         },
         costUsd: 0.12,
         durationMs: 123,
+        apiDurationMs: 0,
+        contextWindows: {},
+        fast: false,
         permissionDenials: 1,
         terminalReason: null,
       },
@@ -470,7 +473,16 @@ describe("停止理由", () => {
       expect(
         classifyStop(
           { subtype: "success", terminalReason: null },
-          { kind: "rate_limit", status, overageStatus, errorCode, resetsAt: 123, raw: {} },
+          {
+            kind: "rate_limit",
+            status,
+            overageStatus,
+            errorCode,
+            resetsAt: 123,
+            rateLimitType: null,
+            utilization: null,
+            raw: {},
+          },
           null,
           null,
         ),
@@ -491,10 +503,21 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
       type: "system",
       subtype: "init",
       session_id: "session",
+      model: "claude-opus-5-5",
+      fast_mode_state: "on",
       slash_commands: ["dev-spec"],
       skills: ["dev-spec", "test"],
     }),
-  ).toEqual([{ kind: "init", sessionId: "session" }]);
+  ).toEqual([
+    {
+      kind: "init",
+      sessionId: "session",
+      model: "claude-opus-5-5",
+      modelDisplayName: null,
+      thinking: null,
+      fast: true,
+    },
+  ]);
   expect(
     mapSdkMessage({
       type: "stream_event",
@@ -540,6 +563,8 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
       resetsAt: 123,
       overageStatus: "denied",
       errorCode: "credits_required",
+      rateLimitType: "seven_day",
+      utilization: 0.82,
     },
   };
   expect(mapSdkMessage(rate)).toEqual([
@@ -549,9 +574,89 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
       resetsAt: 123,
       overageStatus: "denied",
       errorCode: "credits_required",
+      rateLimitType: "seven_day",
+      utilization: 0.82,
       raw: rate,
     },
   ]);
+});
+
+describe("ステータスラインの値の見本", () => {
+  it("サブエージェントでない発言の使用トークンは、入力・キャッシュの作成・キャッシュの読み取りの和を、発言のモデルと一緒に写す", () => {
+    expect(
+      mapSdkMessage({
+        type: "assistant",
+        uuid: "a",
+        parent_tool_use_id: null,
+        message: {
+          model: "claude-opus-5-5",
+          content: [{ type: "text", text: "はい" }],
+          usage: {
+            input_tokens: 2,
+            output_tokens: 500,
+            cache_creation_input_tokens: 30_000,
+            cache_read_input_tokens: 121_998,
+          },
+        },
+      }),
+    ).toEqual([
+      { kind: "assistant_text", uuid: "a:text:0", text: "はい", parentToolUseId: null },
+      { kind: "context_usage", model: "claude-opus-5-5", tokens: 152_000 },
+    ]);
+  });
+
+  it("サブエージェントの発言の使用トークンは写さない", () => {
+    expect(
+      mapSdkMessage({
+        type: "assistant",
+        uuid: "a",
+        parent_tool_use_id: "parent",
+        message: {
+          model: "claude-opus-5-5",
+          content: [{ type: "text", text: "はい" }],
+          usage: { input_tokens: 2, output_tokens: 5 },
+        },
+      }),
+    ).toEqual([
+      { kind: "assistant_text", uuid: "a:text:0", text: "はい", parentToolUseId: "parent" },
+    ]);
+  });
+
+  it("番の終わりの API を待った時間、モデルごとのコンテキストの大きさ、fast mode を写す", () => {
+    expect(
+      mapSdkMessage({
+        type: "result",
+        subtype: "success",
+        usage,
+        total_cost_usd: 3.57,
+        duration_ms: 1000,
+        duration_api_ms: 397_000,
+        fast_mode_state: "on",
+        modelUsage: {
+          "claude-opus-5-5": { contextWindow: 1_000_000, costUSD: 3 },
+          "claude-haiku-5": { contextWindow: 200_000, costUSD: 0.57 },
+        },
+      }),
+    ).toEqual([
+      {
+        kind: "turn_end",
+        subtype: "success",
+        usage: {
+          inputTokens: 10,
+          outputTokens: 20,
+          cacheCreationInputTokens: 30,
+          cacheReadInputTokens: 40,
+        },
+        costUsd: 3.57,
+        durationMs: 1000,
+        apiDurationMs: 397_000,
+        contextWindows: { "claude-opus-5-5": 1_000_000, "claude-haiku-5": 200_000 },
+        fast: true,
+        permissionDenials: 0,
+        terminalReason: null,
+      },
+    ]);
+  });
 });
 
 it("出力トークンの数に使うストリームの見本を写す", () => {

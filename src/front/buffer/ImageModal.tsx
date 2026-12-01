@@ -1,7 +1,31 @@
 import { useState } from "react";
 import type { BufferController, ImageModal as ImageModalState } from "./controller";
+import { resolveHints, type Hint } from "./hints";
 
 const focusOnMount = (element: HTMLDivElement | null) => element?.focus();
+const stepHints: Hint[] = [
+  ["image.next", "次の画像"],
+  ["image.prev", "前の画像"],
+];
+
+function modalHints(controller: BufferController, count: number): string {
+  const entries = controller.entries();
+  const escCloses = entries.some(
+    (entry) =>
+      entry.context === "image-modal" &&
+      entry.keys === "<Esc>" &&
+      entry.to !== null &&
+      "action" in entry.to &&
+      entry.to.action === "image.close",
+  );
+  const hints: Hint[] = [
+    ...(count > 1 ? stepHints : []),
+    [escCloses ? "Esc" : "image.close", "閉じる"],
+  ];
+  return resolveHints(hints, entries, controller.actions, "image-modal")
+    .map(([key, label]) => `${key} ${label}`)
+    .join("　");
+}
 
 export function ImageModal({
   controller,
@@ -23,7 +47,10 @@ export function ImageModal({
         if (event.target === event.currentTarget) controller.closeImageModal();
       }}
     >
-      <p className="text-[13px] font-bold text-ground">{name}</p>
+      <div className="flex items-baseline gap-4">
+        <p className="text-[13px] font-bold text-ground">{name}</p>
+        <p className="text-xs text-ground">{modalHints(controller, modal.urls.length)}</p>
+      </div>
       <ModalImage key={url} url={url} alt={name} />
     </div>
   );

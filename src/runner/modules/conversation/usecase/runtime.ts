@@ -76,7 +76,10 @@ import {
 } from "../../../../shared/events";
 import { AppToolRegistry } from "./app-tool-registry";
 import { UsageLimitTimer } from "./usage-limit-timer";
-import { recordRateLimit } from "./record-rate-limit";
+import { recordRateLimit, recordRateLimitWindow } from "./record-rate-limit";
+import { recordInitStatusLine, recordTurnStatusLine, type ContextUsage } from "./status-line";
+import { UsageWindowsQuery, type UsageWindowsDeps } from "./usage-windows";
+import type { UsageWindows } from "../../../../shared/status-line";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
 import { unavailableRunnerError } from "../../../../shared/ipc";
 import { countsFromEvent } from "../../../../shared/activity/last-action";
@@ -104,7 +107,14 @@ export type RuntimeSignal = { conversationId: string } & (
   | { type: "outputTokens"; tokens: number }
   | { type: "parts"; parts: ConversationPart[] }
 );
-type ConversationPart = "queue" | "answers" | "stock" | "threads" | "draft" | "background_wait";
+type ConversationPart =
+  | "queue"
+  | "answers"
+  | "stock"
+  | "threads"
+  | "draft"
+  | "background_wait"
+  | "status_line";
 export type RuntimeOptions = {
   store: ConversationStore;
   agent: AgentPort;
@@ -119,6 +129,12 @@ export type RuntimeOptions = {
     error?: unknown,
   ) => void;
   notice: (conversationId: string, message: string, level: "info" | "error") => void;
+  warn?: (
+    context: { conversationId: string; issueId: string | null },
+    message: string,
+    error: unknown,
+  ) => void;
+  usageWindowsChanged?: (windows: UsageWindows) => void;
   tools?: AppToolRegistry;
   commands?: CommandCache;
   toolImages?: ImageWritePort;
@@ -218,6 +234,8 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
   streamEnded: boolean;
   turnActive: boolean;
   initialized: boolean;
+  contextUsage?: ContextUsage | null;
+  effort?: string | null;
 };
 export type CommandsResult = { commands: Command[]; loading: boolean };
 export type CommandsError = { code: "commands_failed" | "not_found"; message: string };
@@ -248,9 +266,17 @@ export class ConversationRuntime {
   private backgroundOutbox = new Map<string, BackgroundEffects[]>();
   closing = false;
   options: RuntimeOptions;
+  private usageWindows: UsageWindowsDeps;
+  private usageQuery: UsageWindowsQuery;
   constructor(options: RuntimeOptions) {
     this.options = options;
     this.store = options.store;
+    this.usageWindows = {
+      store: options.store,
+      clock: options.clock,
+      changed: (windows) => options.usageWindowsChanged?.(windows),
+    };
+    this.usageQuery = new UsageWindowsQuery(this.usageWindows);
     this.tools = options.tools ?? new AppToolRegistry();
     this.runOptions = new RunOptions(options.store, this.tools);
     this.timers = new UsageLimitTimer(options.clock);
@@ -1321,7 +1347,9 @@ export class ConversationRuntime {
       });
     }
     if (output.kind === "init") {
+      const sessionSaved = this.store.get(id)?.sessionId !== output.sessionId;
       this.store.transaction(() => this.store.session(id, output.sessionId));
+      recordInitStatusLine(this.statusLineDeps, id, output, sessionSaved);
       execution.initialized = true;
       void this.rememberLiveCommands(id, execution).catch((error: unknown) =>
         this.log(id, "スキルの一覧を取れませんでした。", error),
@@ -1344,9 +1372,18 @@ export class ConversationRuntime {
       execution.assistantError = output.error;
       return;
     }
+    if (output.kind === "context_usage") {
+      execution.contextUsage = { model: output.model, tokens: output.tokens };
+      return;
+    }
+    if (output.kind === "effort") {
+      execution.effort = output.level;
+      return;
+    }
     if (output.kind === "rate_limit") {
       execution.rate = output;
       recordRateLimit(this.store, output, this.options.clock.now());
+      recordRateLimitWindow(this.usageWindows, output);
       this.log(id, JSON.stringify(output.raw));
       return;
     }
@@ -1365,6 +1402,20 @@ export class ConversationRuntime {
         () => {
           this.applyBackgroundTasks(id, { kind: "turn_ended" });
         },
+      );
+      recordTurnStatusLine(this.statusLineDeps, id, {
+        end: output,
+        context: execution.contextUsage ?? null,
+        effort: execution.effort,
+      });
+      execution.contextUsage = null;
+      delete execution.effort;
+      void this.usageQuery.afterTurn(execution.session, (message, error) =>
+        this.options.warn?.(
+          { conversationId: id, issueId: this.store.get(id)?.issueId ?? null },
+          message,
+          error,
+        ),
       );
       const end = records.find((e) => e.type === "turn_end");
       if (end)
@@ -1437,6 +1488,9 @@ export class ConversationRuntime {
           )
         : outputEvents(output),
     );
+  }
+  private get statusLineDeps() {
+    return { store: this.store, changed: (id: string) => this.partsChanged(id, ["status_line"]) };
   }
   private recordSubagent(
     id: string,

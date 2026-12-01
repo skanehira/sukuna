@@ -207,7 +207,7 @@ describe("ヘルプとキーの設定", () => {
     act(() => f.unregister());
   });
 
-  it(":h を実行し、新しいキーとカーソルの動作の名前を表示する", async () => {
+  it(":h を実行し、新しいキーとカーソルの行の動作の名前を表示する", async () => {
     const f = mountHelp();
     const help = within(screen.getByRole("region", { name: "ヘルプ" }));
     await act(async () => f.controller.command(":h"));
@@ -218,10 +218,12 @@ describe("ヘルプとキーの設定", () => {
     ]);
     await waitFor(() => expect(help.getByText(/Space t、Space T/)).toBeTruthy());
     await act(async () => f.controller.command(String(focusAction("タイムライン"))));
-    expect(screen.getByRole("status").textContent).toContain("名前: timeline.open");
-    expect(screen.getByRole("status").textContent).toContain(
-      ":map <キー> timeline.open で割り当てる",
-    );
+    expect(f.controller.currentLine()?.cols).toEqual([
+      "Space t、Space T",
+      "タイムライン",
+      "timeline.open",
+      "会話",
+    ]);
     act(() => f.unregister());
   });
 
@@ -268,7 +270,44 @@ describe("ヘルプとキーの設定", () => {
       ]),
     );
     await waitFor(() => expect(screen.getByText("Space T")).toBeTruthy());
-    expect(screen.getByRole("status").textContent).toContain("名前: timeline.open");
+    expect(f.controller.currentLine()?.cols).toEqual([
+      "Space T",
+      "タイムライン",
+      "timeline.open",
+      "会話",
+    ]);
+    act(() => f.unregister());
+  });
+
+  it("割り当て直せる動作の行には :map で使う名前を、組み込みのキーとコマンドの行には「—」を名前の列に出し、先頭で名前の使い方を案内する", async () => {
+    const f = mountHelp();
+    await act(async () => f.controller.command(":map <Space>T j"));
+    const rows = () =>
+      helpLines(f.controller.entries(), f.controller.actions, f.controller.commands, "help");
+    await waitFor(() =>
+      expect(rows().find((line) => line.text.includes("Vim: j"))?.cols).toEqual([
+        "Space T",
+        "Vim: j",
+        "—",
+        "Normal",
+      ]),
+    );
+    expect({
+      notes: rows()
+        .filter((line) => line.kind === "note")
+        .map((line) => line.text),
+      action: rows().find((line) => line.id === "timeline.open")?.cols,
+      command: rows().find((line) => line.id === ":h")?.cols,
+      map: rows().find((line) => line.id === ":map <キー> <動作>")?.cols,
+    }).toEqual({
+      notes: [
+        "Ctrl を使うキーは macOS のブラウザを前提にしています。",
+        "名前の列の値を :map <キー> <動作> の <動作> に書くと、その動作にキーを割り当てられます。",
+      ],
+      action: ["Space t", "タイムライン", "timeline.open", "会話"],
+      command: [":h", "ヘルプ", "—", "共通"],
+      map: [":map <キー> <動作>", "Normal のキーを割り当てる", "—", "共通"],
+    });
     act(() => f.unregister());
   });
 });

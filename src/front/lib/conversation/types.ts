@@ -1,3 +1,4 @@
+import type { PublicStatusLine } from "../../../shared/status-line";
 import type { Answers, ConversationEvent, RunState, StopReason } from "../../../shared/events";
 import type {
   ConversationContent,
@@ -40,6 +41,7 @@ export type Snapshot = {
   pendingAnswers: { questionSeq: number; answers: Answers } | null;
   pendingPermission: { requestId: string; seq: number; toolName: string; summary: string } | null;
   backgroundWait: BackgroundWaitView | null;
+  statusLine?: PublicStatusLine;
 };
 export type Commands = { commands: { name: string; description: string }[]; loading: boolean };
 export type FileList = { files: string[]; truncated: boolean };

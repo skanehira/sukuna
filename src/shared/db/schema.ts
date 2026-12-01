@@ -89,6 +89,7 @@ export const conversations = sqliteTable(
     lastActivityAt: integer("last_activity_at"),
     backgroundTasks: integer("background_tasks").notNull().default(0),
     backgroundWait: text("background_wait"),
+    statusLine: text("status_line"),
     closedAt: integer("closed_at"),
   },
   (table) => [

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
-import { ok, type Result } from "neverthrow";
+import { err, ok, type Result } from "neverthrow";
 import {
   agentScriptSchema,
   type AgentScript,
@@ -21,6 +21,7 @@ import type {
   AgentOutput,
   OpenParams,
   CompleteParams,
+  UsageWindowsAnswer,
 } from "../domain/agent-port";
 
 export function turnEnd(subtype: string): Extract<AgentOutput, { kind: "turn_end" }> {
@@ -35,9 +36,18 @@ export function turnEnd(subtype: string): Extract<AgentOutput, { kind: "turn_end
     },
     costUsd: 0,
     durationMs: 0,
+    apiDurationMs: 0,
+    contextWindows: {},
+    fast: false,
     permissionDenials: 0,
     terminalReason: null,
   };
+}
+const fakeSession = { model: "fake", modelDisplayName: null, thinking: null, fast: false };
+export const noUsageWindows = (): Promise<Result<UsageWindowsAnswer, AgentError>> =>
+  Promise.resolve(ok({ available: false, fiveHour: null, sevenDay: null }));
+export function initOutput(sessionId: string): Extract<AgentOutput, { kind: "init" }> {
+  return { kind: "init", sessionId, ...fakeSession };
 }
 export class ScriptedAgent implements AgentPort {
   readonly opened: OpenParams[] = [];
@@ -82,13 +92,19 @@ export class ScriptedAgent implements AgentPort {
     );
     return Promise.resolve(ok({ text: completion?.text ?? "", inputTokens: 0, outputTokens: 0 }));
   }
+  private usageWindows(): Result<UsageWindowsAnswer, AgentError> {
+    const answer = this.script.usage_windows;
+    if (answer === "fail") return err({ message: "利用量の問い合わせに失敗しました。" });
+    return ok(answer ?? { available: false, fiveHour: null, sevenDay: null });
+  }
   commands(_params: { cwd: string }): Promise<Result<Command[], AgentError>> {
     return Promise.resolve(ok(this.script.commands));
   }
   open(params: OpenParams): AgentSession {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
-    output.push({ kind: "init", sessionId: params.sessionId });
+    const session = this.script.session ?? fakeSession;
+    output.push({ kind: "init", sessionId: params.sessionId, ...session });
     let cancelled = false;
     let release: (() => void) | null = null;
     let running = Promise.resolve();
@@ -388,6 +404,8 @@ export class ScriptedAgent implements AgentPort {
             resetsAt: step.rate_limit.resetsAt ?? null,
             overageStatus: step.rate_limit.overageStatus ?? null,
             errorCode: step.rate_limit.errorCode ?? null,
+            rateLimitType: step.rate_limit.rateLimitType ?? null,
+            utilization: step.rate_limit.utilization ?? null,
             raw: { rate_limit_info: step.rate_limit },
           });
         if ("subagent" in step) await playSubagent(step.subagent, null, null);
@@ -398,7 +416,26 @@ export class ScriptedAgent implements AgentPort {
             null,
           );
         if ("end" in step) {
-          output.push({ ...turnEnd(step.end), terminalReason: step.terminal_reason ?? null });
+          const values = step.values;
+          if (values) {
+            output.push({
+              kind: "context_usage",
+              model: session.model,
+              tokens: values.contextTokens,
+            });
+            output.push({ kind: "effort", level: values.effort });
+          }
+          output.push({
+            ...turnEnd(step.end),
+            ...(values
+              ? {
+                  apiDurationMs: values.apiDurationMs,
+                  costUsd: values.costUsd,
+                  contextWindows: { [session.model]: values.contextWindow },
+                }
+              : {}),
+            terminalReason: step.terminal_reason ?? null,
+          });
           ended = true;
           break;
         }
@@ -459,6 +496,7 @@ export class ScriptedAgent implements AgentPort {
         return Promise.resolve();
       },
       commands: () => Promise.resolve(this.script.commands),
+      usageWindows: () => Promise.resolve(this.usageWindows()),
       close: () => {
         this.finishers.delete(finisher);
         this.progressors.delete(progressor);

@@ -270,26 +270,6 @@ describe("入力欄のヒント", () => {
     if (normal) key(view, "Escape");
     expect(hint()).toBe(text);
   });
-  it.each([
-    { mode: "Insert", keys: [], hints: [":h ヘルプ"] },
-    { mode: "Replace", keys: ["Escape", "R"], hints: [":h ヘルプ"] },
-    {
-      mode: "Normal",
-      keys: ["Escape"],
-      hints: ["Ctrl+w k 主のウィンドウへ移る (入力欄は開いたまま)", ":h ヘルプ"],
-    },
-  ])(
-    "入力欄を $mode で操作しているあいだのステータス行は、そのモードで効くウィンドウの移り方だけを案内する",
-    ({ keys, hints }) => {
-      const { view } = mount("本文");
-      for (const name of keys) key(view, name);
-      expect(
-        [...screen.getByRole("status").querySelectorAll(".font-mono + .text-muted")].map(
-          (node) => `${node.previousElementSibling?.textContent} ${node.textContent}`,
-        ),
-      ).toEqual(hints);
-    },
-  );
 });
 
 describe("補完のウィンドウ", () => {

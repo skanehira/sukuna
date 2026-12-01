@@ -237,14 +237,8 @@ export function ProjectPage({
           ),
         ) ?? []),
     ];
-    controller.setHints("project", [
-      ["open", "開く"],
-      ["item.edit", "編集"],
-      ["item.delete", "締めくくる・取り下げる"],
-    ]);
     return () => {
       removers.forEach((remove) => remove());
-      controller.setHints("project", []);
     };
   }, [
     data,

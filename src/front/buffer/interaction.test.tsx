@@ -137,7 +137,7 @@ it("表示できなくなった右から開いたコマンド行は、文と入�
   act(() => controller.focusMainFromRight());
   expect(command).toHaveFocus();
   expect(command).toHaveValue("保つコマンド");
-  expect(screen.getByRole("status")).toHaveTextContent("会話");
+  expect(controller.snapshot().active).toBe("main");
   fireEvent.keyDown(command, { key: "Escape" });
 
   expect(views[1].contentDOM).toHaveFocus();
@@ -206,9 +206,6 @@ describe("メニューと確認", () => {
     await act(async () => {});
     expect(save).toHaveBeenCalledTimes(1);
     key(view, "2");
-    expect(screen.getByRole("status").textContent).toBe(
-      "NORMAL会話2 Enter 「削除」を実行するEsc やめる:h ヘルプ",
-    );
     key(view, "Enter");
     await act(async () => {});
     expect(remove).toHaveBeenCalledTimes(1);
@@ -287,27 +284,7 @@ describe("メニューと確認", () => {
       [2, 0],
     ]);
   });
-  it("カーソルがメニューの行にあるとき、ボタンが 2 つ以上の並びでは今のキーで「ボタンを選ぶ」を足し、1 つだけの並びでは足さない", () => {
-    const controller = new BufferController();
-    const { views, handles } = mount(controller, [
-      { kind: "text", text: "本文" },
-      { kind: "menu", text: "選ぶ  この選択肢を選ぶ", action: "conversation.choice.0.0" },
-      { kind: "menu", text: "Q1 に文章で答える", action: "conversation.answer.0" },
-      { kind: "menu", text: "送る  1 通にまとめて届く", action: "save", group: "send" },
-    ]);
-    const status = () => screen.getByRole("status").textContent;
-    act(() => handles[1].jumpTo(1));
-    const onChoice = status();
-    key(views[1], "l");
-    const onAnswer = status();
-    act(() => handles[1].jumpTo(3));
 
-    expect([onChoice, onAnswer, status()]).toEqual([
-      "NORMAL会話Enter この選択肢を選ぶ (もう一度で外す)h / l ボタンを選ぶ番号 Enter 番号で選ぶi 入力:h ヘルプ",
-      "NORMAL会話Enter 実行するh / l ボタンを選ぶ:h ヘルプ",
-      "NORMAL会話Enter 実行する:h ヘルプ",
-    ]);
-  });
   it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
     const controller = new BufferController();
     const save = register(controller, "save");

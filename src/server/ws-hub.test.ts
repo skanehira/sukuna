@@ -213,3 +213,27 @@ it("ランナーの出力トークンの数を、会話の購読者へ最後の�
   ]);
   expect(other.sent).toEqual([]);
 });
+it("ランナーの利用枠の知らせを、購読によらず全部の接続へ app の usage_windows で送り、会話の値の変化は会話の購読者へ changed で送る", () => {
+  conversation("c1", 2);
+  const hub = new WsHub(database.sqlite);
+  const watching = client();
+  const other = client();
+  hub.add(watching.socket);
+  hub.add(other.socket);
+  hub.receive(watching.socket, { op: "subscribe", topic: "conversation:c1", after: 2 });
+  const windows = {
+    fiveHour: null,
+    sevenDay: { percent: 78, resetsAt: 1_796_540_400_000 },
+    observedAt: 1,
+  };
+  hub.notice({ kind: "usage_windows", windows });
+  hub.notice({ kind: "conversation_parts", conversation_id: "c1", parts: ["status_line"] });
+  const usage = { topic: "app", seq: 1, type: "usage_windows", payload: windows };
+  expect({ watching: watching.sent, other: other.sent }).toEqual({
+    watching: [
+      usage,
+      { topic: "conversation:c1", seq: 2, type: "changed", payload: { parts: ["status_line"] } },
+    ],
+    other: [usage],
+  });
+});

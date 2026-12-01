@@ -17,6 +17,7 @@ import { ShellBoundary, WindowError } from "./shell/ShellBoundary";
 import { Skeleton } from "./shell/loading";
 import type { ServerRecovery } from "./shell/ServerConnectionGate";
 import type { RightView } from "./buffer/right-window";
+import { useStatusLine, type StatusLineSource } from "./lib/status-line/use-status-line";
 
 const empty: LineInfo[] = [];
 const initial: LineInfo[] = [{ kind: "note", text: "表示する項目はありません。" }];
@@ -62,6 +63,7 @@ type AppProps = {
   right?: ReactNode;
   renderRight?: (view: RightView) => ReactNode;
   renderTree?: (route: Route) => ReactNode;
+  statusLine?: StatusLineSource;
 };
 
 export function App({
@@ -75,6 +77,7 @@ export function App({
   right,
   renderRight,
   renderTree,
+  statusLine,
 }: AppProps = {}) {
   const [localNavigation] = useState(() => createNavigation({ kind: "home" }, () => undefined));
   const navigation = suppliedNavigation ?? localNavigation;
@@ -83,6 +86,7 @@ export function App({
   const route = useSyncExternalStore(navigation.subscribe, navigation.snapshot);
   const opening = controller.screenOpening();
   const connected = useSyncExternalStore(connection.subscribe, connection.snapshot);
+  const statusText = useStatusLine(statusLine);
   const cache = requestsConversationTail(route)
     ? openingCache
     : route.kind === "conversation" && route.view === "file"
@@ -111,6 +115,7 @@ export function App({
       <Layout
         controller={controller}
         disconnected={!connected}
+        statusText={statusText}
         notices={
           notices ? (
             <Notices notices={notices} open={(url) => void navigation.navigate(url)} />

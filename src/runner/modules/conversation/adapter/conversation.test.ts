@@ -11,7 +11,7 @@ import { SqliteConversationStore } from "../adapter/sqlite-conversation-store";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type { AgentOutput, AgentSession, OpenParams } from "../domain/agent-port";
 import { err, ok } from "neverthrow";
-import { turnEnd, ScriptedAgent } from "../adapter/scripted-agent";
+import { noUsageWindows, turnEnd, ScriptedAgent } from "../adapter/scripted-agent";
 import { ConversationRuntime, type RuntimeSignal } from "../usecase/runtime";
 import type { AgentScript } from "../../../../shared/agent-script";
 import type { Clock } from "../domain/clock";
@@ -446,6 +446,7 @@ class ControlledAgent extends ScriptedAgent {
       },
       close: () => output.close(),
       commands: () => Promise.resolve([]),
+      usageWindows: noUsageWindows,
     };
   }
 }
@@ -611,6 +612,7 @@ it.each([
       : []),
     { type: "runStateChanged", conversationId: id, previous: "idle", current: "working" },
     { type: "runStateChanged", conversationId: id, previous: "working", current: "idle" },
+    { type: "parts", conversationId: id, parts: ["status_line"] },
     { type: "turnEnded", conversationId: id, startSeq: 1, endSeq: 2, subtype: "success" },
   ]);
   expect(
@@ -732,6 +734,7 @@ it.each(["sync", "async"] as const)(
         interrupt: () => Promise.resolve(),
         close: () => {},
         commands: () => Promise.resolve([]),
+        usageWindows: noUsageWindows,
       };
     };
     await f.runtime.send(id, send("first"));

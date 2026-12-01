@@ -79,7 +79,7 @@ async function mount(images: string[], index: number, entries: KeymapEntry[] = [
 
 it("画像 3 枚の 2 枚目で開くと Ctrl+n / Ctrl+p で替わって端で止まり、j・Space・:・変換中のキーでは何も起きず、Command を伴うキーはブラウザに渡る", async () => {
   const { controller, press, shown } = await mount(urls, 1);
-  const opened = { ...shown(), status: screen.getByRole("status").textContent };
+  const opened = { ...shown(), hint: hint() };
   press("n", { ctrlKey: true });
   const next = shown();
   press("n", { ctrlKey: true });
@@ -110,7 +110,7 @@ it("画像 3 枚の 2 枚目で開くと Ctrl+n / Ctrl+p で替わって端で�
     opened: {
       name: "画像 2 / 3",
       src: urls[1],
-      status: "NORMAL関連情報Ctrl+n 次の画像Ctrl+p 前の画像Esc 閉じる:h ヘルプ",
+      hint: "Ctrl+n 次の画像　Ctrl+p 前の画像　Esc 閉じる",
     },
     next: { name: "画像 3 / 3", src: urls[2] },
     last: { name: "画像 3 / 3", src: urls[2] },
@@ -153,6 +153,7 @@ it.each([
   },
 );
 type Fixture = Awaited<ReturnType<typeof mount>>;
+const hint = () => within(screen.getByRole("dialog")).getByText(/閉じる$/).textContent;
 
 it("画像 1 枚で開くとヒントは Esc 閉じるだけで、読み込めない画像では見つからないと出す", async () => {
   const { shown } = await mount(["/images/missing.png"], 0);
@@ -162,12 +163,12 @@ it("画像 1 枚で開くとヒントは Esc 閉じるだけで、読み込め�
   expect({
     name: shown().name,
     loading,
-    status: screen.getByRole("status").textContent,
+    hint: hint(),
     missing: within(dialog).getByText("画像が見つかりません", { exact: true }).textContent,
   }).toEqual({
     name: "画像 1 / 1",
-    loading: "画像 1 / 1読み込み中",
-    status: "NORMAL関連情報Esc 閉じる:h ヘルプ",
+    loading: "画像 1 / 1Esc 閉じる読み込み中",
+    hint: "Esc 閉じる",
     missing: "画像が見つかりません",
   });
 });
@@ -189,7 +190,7 @@ it("Esc を割り当て直して q より後ろに並んでも、閉じるキー
     { keys: "<Esc>", context: "image-modal", to: null },
     { keys: "<Esc>", context: "image-modal", to: { action: "image.close" } },
   ]);
-  expect(screen.getByRole("status").textContent).toBe("NORMAL関連情報Esc 閉じる:h ヘルプ");
+  expect(hint()).toBe("Esc 閉じる");
 });
 
 it("入力欄の画像の段から開いたあいだに入力欄が閉じると、閉じたあとは主のウィンドウへ戻る", async () => {

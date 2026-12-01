@@ -77,9 +77,7 @@ test("一覧のVim移動・検索・選択で、本物のAPIの会話をキー�
   await page.keyboard.press("Shift+V");
   await page.keyboard.press("k");
   await expect(selected).toHaveCount(2);
-  await expect(page.getByRole("status").filter({ hasText: ":h ヘルプ" })).toContainText(
-    "VISUAL LINE",
-  );
+  await expect(page.getByRole("status").filter({ hasText: "VISUAL LINE" })).toBeVisible();
   await capture(page, "V で 2 行を選んだ状態");
   await page.keyboard.press("Escape");
   await expect(selected).toHaveCount(0);

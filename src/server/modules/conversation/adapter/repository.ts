@@ -17,6 +17,10 @@ import {
   type PendingAnswers,
 } from "../../../../shared/conversation/api";
 import type { ConversationRepository } from "../domain/ports";
+import {
+  conversationStatusLineSchema,
+  emptyConversationStatusLine,
+} from "../../../../shared/status-line";
 import type { QueueItem } from "../domain/message-port";
 import { commentsFromAnchors, timelineAnchorSchema } from "../../../../shared/progress/draft";
 import { timelineInputCommentSchema } from "../../../../shared/progress/schema";
@@ -153,6 +157,20 @@ export function createConversationRepository(sqlite: Database.Database): Convers
       return {
         questionSeq: row.questionSeq,
         answers: answersSchema.parse(JSON.parse(row.answers)),
+      };
+    },
+    statusLine: (id) => {
+      const row = sqlite
+        .prepare(
+          "SELECT status_line AS value, session_id AS sessionId FROM conversations WHERE id=?",
+        )
+        .get(id) as { value: string | null; sessionId: string | null } | undefined;
+      const parsed = row?.value
+        ? conversationStatusLineSchema.safeParse(JSON.parse(row.value))
+        : undefined;
+      return {
+        ...(parsed?.success ? parsed.data : emptyConversationStatusLine),
+        sessionId: row?.sessionId ?? null,
       };
     },
     saveAnswers: (id, pending: PendingAnswers, now) => {

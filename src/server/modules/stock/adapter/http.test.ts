@@ -2,7 +2,11 @@ import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type { AgentOutput } from "../../../../runner/modules/conversation/domain/agent-port";
-import { turnEnd } from "../../../../runner/modules/conversation/adapter/scripted-agent";
+import {
+  initOutput,
+  noUsageWindows,
+  turnEnd,
+} from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import { openDatabase } from "../../../../shared/db/open";
 import { createConversationDependencies } from "../../conversation/adapter/dependencies";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -385,12 +389,13 @@ describe("ストックとスレッド API", () => {
       agent.open = (params) => {
         if (params.context.conversationId === "c") return open(params);
         const output = new AsyncQueue<AgentOutput>();
-        output.push({ kind: "init", sessionId: params.sessionId });
+        output.push(initOutput(params.sessionId));
         actualOutput = output;
         return {
           output,
           send: () => {},
           commands: async () => [],
+          usageWindows: noUsageWindows,
           stopBackgroundTasks: () => Promise.resolve(),
           interrupt: async () => {
             output.push(turnEnd("error_during_execution"));

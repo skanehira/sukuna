@@ -13,14 +13,13 @@ import { CommandRegistry, CommandRetry, executeCommand } from "./commands";
 import { PositionStore, type Jump, type SavedPosition } from "./position-store";
 import { RightWindow, type RightView } from "./right-window";
 import { JumpHistory } from "./jump-history";
-import type { Hint } from "./hints";
 import type { LineInfo, LineKind, OpenTarget } from "./line";
-import { menuAt, menuRun, stepMenu } from "./menu";
+import { menuAt, stepMenu } from "./menu";
 import { findSeqLine } from "./seq-index";
 import type { ClipboardPort } from "./clipboard";
 import type { CompletionResult } from "./completion";
 import type { CompletionSpec } from "./completion-window";
-import { displayKeys, eventKey, parseKeys } from "./keymap/notation";
+import { eventKey, parseKeys } from "./keymap/notation";
 
 export function windowId(side: string): string {
   return side === "list" || side === "table" ? "main" : side;
@@ -100,7 +99,6 @@ export type ItemKeyTarget = {
   endSearch(): void;
 };
 export type ItemSearch = { query: string; direction: 1 | -1 };
-export type StatusTone = "wait" | "doing" | "done" | "muted";
 export type RecordTarget = { seq: number; seqLine?: number };
 export type RecordOpener = (seq: number, seqLine?: number) => RecordTarget | undefined;
 export type Mode =
@@ -175,9 +173,6 @@ export class BufferController {
   private recordOpeners = new Map<string, RecordOpener>();
   private unfoldedLineSources = new Map<string, () => readonly LineInfo[]>();
   private pending = new Set<string>();
-  private status = new Map<string, { text: string; tone?: StatusTone }>();
-  private hints = new Map<string, Hint[]>();
-  private visualHints = new Map<string, Hint[]>();
   private promptUpdate: ((text: string, cursorToEnd?: boolean) => void) | null = null;
   private promptFocus: ((insert: boolean) => void) | null = null;
   private promptImagesFocus: (() => void) | null = null;
@@ -609,11 +604,6 @@ export class BufferController {
     const index = Math.max(0, order.indexOf(this.state.active));
     this.focus(order[Math.max(0, Math.min(index + direction, order.length - 1))]);
   }
-  windowName(): string {
-    return this.state.active === "prompt"
-      ? (this.state.prompt?.label ?? "入力欄")
-      : (this.window(this.state.active)?.name ?? this.state.active);
-  }
   currentLine(side = this.state.active): LineInfo | undefined {
     const window = this.window(side);
     return window?.lines()[window.position().line];
@@ -921,136 +911,6 @@ export class BufferController {
   busy(side: string): boolean {
     return this.pending.has(side);
   }
-  numberHint(): Hint[] {
-    const chosen = menuAt(this.window(this.state.active)?.lines() ?? [], Number(this.state.number));
-    return [
-      [
-        `${this.state.number} Enter`,
-        chosen
-          ? `「${chosen.line.cols?.[1] ?? chosen.line.text.split(/ {2,}/)[0]}」を実行する`
-          : "操作を実行する",
-      ],
-      ["Esc", "やめる"],
-    ];
-  }
-  setHints(view: string, hints: Hint[]): void {
-    this.hints.set(view, hints);
-    this.update({});
-  }
-  setVisualHints(view: string, hints: Hint[]): () => void {
-    this.visualHints.set(view, hints);
-    this.update({});
-    return () => {
-      if (this.visualHints.get(view) === hints) this.visualHints.delete(view);
-      this.update({});
-    };
-  }
-  currentHints({ belowModal = false } = {}): Hint[] {
-    if (this.state.confirmation)
-      return [
-        ["y", "実行する"],
-        ["n", "やめる"],
-      ];
-    if (this.state.imageModal && !belowModal) return this.imageModalHints(this.state.imageModal);
-    if (this.state.mode === "TERMINAL") return [["terminal.normal", "Normal へ"]];
-    if (this.state.prompt && this.state.active === "prompt" && this.state.promptImage !== null)
-      return promptImageHints;
-    if (this.state.prompt && this.state.active === "prompt")
-      return this.state.mode === "INSERT" || this.state.mode === "REPLACE"
-        ? []
-        : [["win.up", "主のウィンドウへ移る (入力欄は開いたまま)"]];
-    if (this.state.field === "text")
-      return [
-        ["Enter", "保存"],
-        ["Esc", "やめる"],
-      ];
-    if (this.state.field === "choice")
-      return [
-        ["Enter", "選ぶ"],
-        ["番号 Enter", "選ぶ"],
-        ["Esc", "閉じる"],
-      ];
-    const active = this.window(this.state.active);
-    if (this.state.mode === "VISUAL LINE" && active?.items)
-      return [
-        ["y", "コピー"],
-        ["Esc", "やめる"],
-        ...this.bindings.flatMap((entry): Hint[] => {
-          const action =
-            entry.context === "visual" && entry.to && "action" in entry.to
-              ? this.actions.describe(entry.to.action)
-              : undefined;
-          return action?.range && this.canRun(action.name, active.view)
-            ? [[action.name, action.label]]
-            : [];
-        }),
-      ];
-    if (this.state.mode.startsWith("VISUAL"))
-      return (
-        this.visualHints.get(active?.view ?? "") ?? [
-          ["stock.question", "選んだ箇所に質問"],
-          ["stock.instruct", "選んだ箇所に指示"],
-          ["y", "コピー"],
-          ["Esc", "やめる"],
-        ]
-      );
-    if (this.state.number) return this.numberHint();
-    const handle = this.window(this.state.active);
-    const lines = handle?.lines() ?? [];
-    const line = lines[handle?.position().line ?? 0];
-    if (line?.kind === "menu") {
-      const run = menuRun(lines, handle?.position().line ?? 0)!;
-      const choose = run.end - run.start > 1 ? this.menuStepHint() : [];
-      return line.action?.startsWith("conversation.choice.")
-        ? [
-            ["open", "この選択肢を選ぶ (もう一度で外す)"],
-            ...choose,
-            ["番号 Enter", "番号で選ぶ"],
-            ["prompt.open", "入力"],
-          ]
-        : [["open", "実行する"], ...choose];
-    }
-    const menus = lines.some((line) => line.kind === "menu");
-    if (line?.kind === "field") {
-      const own = this.fieldHints(line);
-      return menus ? [...own, ["番号 Enter", "操作を実行"]] : own;
-    }
-    const hints: Hint[] = line?.editLabel
-      ? [
-          ["open", `${line.editLabel}を書く`],
-          ["back", "戻る"],
-        ]
-      : (this.hints.get(handle?.view ?? "") ?? []);
-    return menus ? [...hints, ["番号 Enter", "操作を実行"]] : hints;
-  }
-  private menuStepHint(): Hint[] {
-    const prev = this.firstKeys("menu.prev");
-    const next = this.firstKeys("menu.next");
-    return prev && next ? [[`${displayKeys(prev)} / ${displayKeys(next)}`, "ボタンを選ぶ"]] : [];
-  }
-  private firstKeys(name: string): string | undefined {
-    return this.bindings.find(
-      (entry) =>
-        entry.context === "normal" && entry.to && "action" in entry.to && entry.to.action === name,
-    )?.keys;
-  }
-  private imageModalHints(modal: ImageModal): Hint[] {
-    const close = this.bindings.some(
-      (entry) =>
-        entry.context === "image-modal" &&
-        entry.keys === "<Esc>" &&
-        entry.to !== null &&
-        "action" in entry.to &&
-        entry.to.action === "image.close",
-    )
-      ? "Esc"
-      : "image.close";
-    const step: Hint[] = [
-      ["image.next", "次の画像"],
-      ["image.prev", "前の画像"],
-    ];
-    return [...(modal.urls.length > 1 ? step : []), [close, "閉じる"]];
-  }
   openImageModal(urls: readonly string[], index: number): void {
     if (this.state.confirmation) return;
     const side = this.state.active;
@@ -1093,35 +953,6 @@ export class BufferController {
     handle.place(
       found < 0 ? back.position : { line: found, column, topLine: topLine + found - line },
     );
-  }
-  private fieldHints(line: LineInfo): Hint[] {
-    const field = line.field;
-    if (!field?.editable) return [];
-    if (field.type === "toggle") return [["open", "切り替える"]];
-    if (field.type === "choice" || field.type === "multi") return [["open", "選ぶ"]];
-    if (field.type === "text") return [["open", "書く"]];
-    const up = this.firstKeys("field.increment");
-    const down = this.firstKeys("field.decrement");
-    return up && down
-      ? [
-          ["open", "書く"],
-          [`${displayKeys(up)} / ${displayKeys(down)}`, "増やす / 減らす"],
-        ]
-      : [["open", "書く"]];
-  }
-  registerStatusItem(name: string, text: string, tone?: StatusTone): () => void {
-    this.status.set(name, { text, ...(tone ? { tone } : {}) });
-    this.update({});
-    return () => {
-      this.status.delete(name);
-      this.update({});
-    };
-  }
-  statusItems(): string[] {
-    return [...new Set([...this.status.values()].map((item) => item.text))];
-  }
-  statusTone(text: string): StatusTone | undefined {
-    return [...this.status.values()].find((item) => item.text === text)?.tone;
   }
   openSearch(submit: (query: string) => void | Promise<void>): void {
     this.openCommand();
@@ -1549,11 +1380,5 @@ export class BufferController {
     );
   }
 }
-const promptImageHints: Hint[] = [
-  ["h l", "選ぶ"],
-  ["prompt.image.delete", "外す"],
-  ["prompt.image.open", "開く"],
-  ["win.up", "本文へ"],
-];
 export const BufferControllerContext = createContext<BufferController | null>(null);
 export const ScreenOpeningContext = createContext<number | undefined>(undefined);

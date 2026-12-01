@@ -50,7 +50,13 @@ describe("今の割り当て", () => {
     ]);
     expect(
       helpLines(entries, registry, new CommandRegistry()).filter((line) => line.kind === "pair"),
-    ).toEqual([{ kind: "pair", text: "Q  質問  会話", cols: ["Q", "質問", "会話"] }]);
+    ).toEqual([
+      {
+        kind: "pair",
+        text: `Q  質問  ${action.name}  会話`,
+        cols: ["Q", "質問", action.name, "会話"],
+      },
+    ]);
   });
   it("同じキー・先頭の重なり・Vim の組み込みキーを返す", () => {
     const registry = new ActionRegistry();
@@ -340,25 +346,25 @@ describe("入力欄の動作", () => {
     const start = lines.findIndex((line) => line.kind === "heading" && line.text === "会話");
     const end = lines.findIndex((line, index) => index > start && line.kind === "heading");
     expect(lines.slice(start + 1, end).map((line) => line.text)).toEqual([
-      "i、a  入力欄を開く  共通",
-      "Enter  送る  入力欄 (Normal)",
-      "Ctrl+Enter、Alt+Enter  すぐ送る  入力欄 (Insert、Normal)",
-      "↑  前の項目を入力欄に出す  入力欄 (Insert、Normal。カーソルが先頭の行にあるとき)",
-      "↓  次の項目を入力欄に出す  入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
-      "Tab  候補を問い合わせて入れる  入力欄 (開いた機能が Tab で問い合わせる候補を渡したとき)",
-      "Ctrl+n、↓  次の候補を選ぶ  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
-      "Ctrl+p、↑  前の候補を選ぶ  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
-      "Enter、Tab  選んでいる候補を入れる  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
-      "Ctrl+e  補完のウィンドウを閉じる  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
-      "h  左の画像を選ぶ  入力欄の画像の段",
-      "l  右の画像を選ぶ  入力欄の画像の段",
-      "d  選んだ画像を外す  入力欄の画像の段",
-      "Enter  選んだ画像をモーダルに出す  入力欄の画像の段",
-      "Esc  本文の Normal へ戻る  入力欄の画像の段",
-      "i  本文の Insert へ戻る  入力欄の画像の段",
-      "Ctrl+n  次の画像を出す  画像のモーダル",
-      "Ctrl+p  前の画像を出す  画像のモーダル",
-      "Esc、q  画像のモーダルを閉じる  画像のモーダル",
+      "i、a  入力欄を開く  prompt.open  共通",
+      "Enter  送る  prompt.submit  入力欄 (Normal)",
+      "Ctrl+Enter、Alt+Enter  すぐ送る  prompt.interrupt  入力欄 (Insert、Normal)",
+      "↑  前の項目を入力欄に出す  prompt.prev  入力欄 (Insert、Normal。カーソルが先頭の行にあるとき)",
+      "↓  次の項目を入力欄に出す  prompt.next  入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
+      "Tab  候補を問い合わせて入れる  prompt.complete  入力欄 (開いた機能が Tab で問い合わせる候補を渡したとき)",
+      "Ctrl+n、↓  次の候補を選ぶ  prompt.completion.next  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "Ctrl+p、↑  前の候補を選ぶ  prompt.completion.prev  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "Enter、Tab  選んでいる候補を入れる  prompt.completion.accept  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "Ctrl+e  補完のウィンドウを閉じる  prompt.completion.close  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
+      "h  左の画像を選ぶ  prompt.image.prev  入力欄の画像の段",
+      "l  右の画像を選ぶ  prompt.image.next  入力欄の画像の段",
+      "d  選んだ画像を外す  prompt.image.delete  入力欄の画像の段",
+      "Enter  選んだ画像をモーダルに出す  prompt.image.open  入力欄の画像の段",
+      "Esc  本文の Normal へ戻る  prompt.image.leave  入力欄の画像の段",
+      "i  本文の Insert へ戻る  prompt.image.insert  入力欄の画像の段",
+      "Ctrl+n  次の画像を出す  image.next  画像のモーダル",
+      "Ctrl+p  前の画像を出す  image.prev  画像のモーダル",
+      "Esc、q  画像のモーダルを閉じる  image.close  画像のモーダル",
     ]);
   });
 

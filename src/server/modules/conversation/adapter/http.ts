@@ -128,6 +128,7 @@ export function createConversationRoutes(
           }
         : null,
       backgroundWait: wait ? { tasks: waitTaskViews(wait) } : null,
+      statusLine: deps.repository.statusLine(id),
     });
   });
   app.get("/conversations/:id/commands", async (c) =>

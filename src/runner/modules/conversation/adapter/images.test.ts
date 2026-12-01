@@ -14,7 +14,7 @@ import { createMessageRepository } from "../../../../server/modules/conversation
 import { incomingWith } from "../../../../server/modules/identity/test-support";
 import type { AgentOutput, AgentSession, OpenParams } from "../domain/agent-port";
 import type { Clock } from "../domain/clock";
-import { ScriptedAgent, turnEnd } from "./scripted-agent";
+import { initOutput, noUsageWindows, ScriptedAgent, turnEnd } from "./scripted-agent";
 import { separateDirectoriesIn, testEnvironment } from "../../../../test/directories";
 import { createImageFiles } from "./image-files";
 
@@ -55,7 +55,7 @@ class RecordingAgent extends ScriptedAgent {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
     this.outputs.set(params.context.conversationId, output);
-    output.push({ kind: "init", sessionId: params.sessionId });
+    output.push(initOutput(params.sessionId));
     return {
       output,
       send: (message) => {
@@ -66,6 +66,7 @@ class RecordingAgent extends ScriptedAgent {
         output.push(turnEnd("error_during_execution"));
       },
       commands: async () => [],
+      usageWindows: noUsageWindows,
       close: () => output.close(),
     };
   }
@@ -450,6 +451,8 @@ it("利用枠後の自動再開は通常のお知らせを実ランナーから�
     resetsAt: 2000,
     overageStatus: null,
     errorCode: null,
+    rateLimitType: null,
+    utilization: null,
     raw: { status: "rejected", resets_at: 2 },
   });
   f.agent.outputs.get(f.id)!.push(turnEnd("error_during_execution"));

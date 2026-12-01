@@ -49,7 +49,6 @@ export type LineInfo = {
   cursor?: true;
   action?: string;
   editLabel?: string;
-  status?: string;
   main?: boolean;
   danger?: boolean;
   done?: boolean;

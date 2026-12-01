@@ -148,32 +148,19 @@ export function createStockWorkspace({
     if (active?.id === value.id && active.issueId === issueId && active.review === review) return;
     leave();
     const store = session(value.id);
-    let previous: string | undefined;
-    let clear: (() => void) | undefined;
-    const status = () => {
-      const items = store.snapshot().items.filter((item) => item.state === "stocked");
-      const instructions = items.filter((item) => item.kind === "instruction").length;
-      const next = `ストック 指示 ${instructions} / 質問 ${items.length - instructions}`;
-      if (next === previous) return;
-      previous = next;
-      clear?.();
-      clear = controller.registerStatusItem("stock", next);
-    };
     const stopReceiving = subscribe(`conversation:${value.id}`, (message) =>
       matching(store, message),
     );
-    const stopStatus = store.subscribe(status);
     active = {
       id: value.id,
       issueId,
       review,
       leave: () => {
         stopReceiving();
-        stopStatus();
-        clear?.();
+        controller.update({});
       },
     };
-    status();
+    controller.update({});
     void store.load();
   }
 

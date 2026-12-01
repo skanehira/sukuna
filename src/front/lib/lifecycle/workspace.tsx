@@ -2,8 +2,8 @@ import type { ScreenContent } from "../../App";
 import type { BufferController } from "../../buffer/controller";
 import type { RightView } from "../../buffer/right-window";
 import { ClosingWindow, closingView } from "../../components/lifecycle/ClosingWindow";
-import { ConversationList, listTitle, listView } from "../../components/lifecycle/ConversationList";
-import { SearchResults, searchTitle, searchView } from "../../components/lifecycle/SearchResults";
+import { ConversationList, listTitle } from "../../components/lifecycle/ConversationList";
+import { SearchResults, searchTitle } from "../../components/lifecycle/SearchResults";
 import { ThreadPreview, threadView } from "../../components/lifecycle/ThreadPreview";
 import type { LifecycleClock, LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { Conversation, ConversationApi } from "../conversation/types";
@@ -64,17 +64,6 @@ export function createLifecycleWorkspace({
       controller.openRight({ view: closingView, target: id, origin, title });
     },
     start() {
-      controller.setHints(listView, [
-        ["open", "開く"],
-        ["item.delete", "削除"],
-        ["back", "戻る"],
-      ]);
-      controller.setHints(searchView, [
-        ["open", "開く"],
-        ["back", "戻る"],
-      ]);
-      for (const view of [closingView, threadView])
-        controller.setHints(view, [["right.close", "閉じる"]]);
       const unregister = [
         controller.actions.register({
           name: "conversation.close",

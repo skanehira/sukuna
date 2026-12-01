@@ -169,3 +169,35 @@ it("保存された超過利用と観測日時を返す", async () => {
     },
   });
 });
+
+function windowsRequest() {
+  return createApp({
+    build: "test",
+    usage: createUsageDependencies(
+      () => database.db,
+      () => now,
+    ),
+  }).request("/api/usage/windows", undefined, incomingWith("127.0.0.1", 5000));
+}
+
+it("ランナーが保存した利用枠の最後の値を返す", async () => {
+  const windows = {
+    fiveHour: null,
+    sevenDay: { percent: 78, resetsAt: 1_796_540_400_000 },
+    observedAt: now - 1,
+  };
+  database.db.insert(settings).values({ key: "usage.windows", value: windows }).run();
+  const response = await windowsRequest();
+  expect({ status: response.status, value: await response.json() }).toEqual({
+    status: 200,
+    value: { windows },
+  });
+});
+
+it("利用枠をまだ受け取っていなければ windows を null で返す", async () => {
+  const response = await windowsRequest();
+  expect({ status: response.status, value: await response.json() }).toEqual({
+    status: 200,
+    value: { windows: null },
+  });
+});

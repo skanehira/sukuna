@@ -323,6 +323,17 @@ describe("一覧のHTTP APIとSQLite", () => {
       }),
     ]);
   });
+  it("全体の自動フローを一時停止すると、ツリーのすべてのプロジェクトの flowPaused を真にする", async () => {
+    f.db.insert(settings).values({ key: "flow_paused", value: true }).run();
+    expect(
+      projectsResponseSchema
+        .parse(await (await f.request("/api/projects")).json())
+        .projects.map(({ id, flowPaused }) => ({ id, flowPaused })),
+    ).toEqual([
+      { id: "p", flowPaused: true },
+      { id: "q", flowPaused: true },
+    ]);
+  });
   it("ツリーは登録順・開始順・番号順で返し、解除したプロジェクトは全APIから除く", async () => {
     f.conversation("z");
     f.conversation("a");

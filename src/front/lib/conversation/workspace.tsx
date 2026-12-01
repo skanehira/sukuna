@@ -1,3 +1,4 @@
+import type { PublicStatusLine } from "../../../shared/status-line";
 import { queuedStockIds } from "../../../shared/conversation/api";
 import { conversationActionHelp, conversationCommands } from "./keymap";
 import type { ReadyScreen, ScreenLoader } from "../../App";
@@ -75,6 +76,9 @@ export function createConversationWorkspace(
   let visible = true;
   const threadReads = new Set<ShownRead>();
   let currentSession: ConversationSession | null = null;
+  let issueSession: ConversationSession | null = null;
+  const statusListeners = new Set<() => void>();
+  const statusChanged = () => statusListeners.forEach((listener) => listener());
   let currentIssueMonitor: WorkMonitor | undefined;
   const issueMonitors = new WeakMap<ConversationSession, WorkMonitor>();
   let resolvedFile: { opening: number; id: string; available: boolean } | undefined;
@@ -318,6 +322,7 @@ export function createConversationWorkspace(
   };
   const subscribeIssueConversation = (session: ConversationSession, monitor?: WorkMonitor) => {
     currentSession = session;
+    issueSession = session;
     currentIssueMonitor = monitor;
     const conversation = session.snapshot().data?.conversation;
     const leaveStock =
@@ -330,6 +335,10 @@ export function createConversationWorkspace(
     return () => {
       stop();
       leaveStock?.();
+      if (issueSession === session) {
+        issueSession = null;
+        statusChanged();
+      }
       if (monitor && currentIssueMonitor === monitor) {
         currentIssueMonitor = undefined;
         controller.update({});
@@ -378,6 +387,7 @@ export function createConversationWorkspace(
         schedule: (fn, ms) => env.schedule(fn, ms),
       });
     subagents.attach(session, id);
+    session.subscribe(statusChanged);
     sessions.set(id, session);
     return session;
   };
@@ -532,7 +542,28 @@ export function createConversationWorkspace(
       };
     }
   };
+  const statusLine = {
+    subscribe(this: void, listener: () => void) {
+      statusListeners.add(listener);
+      const stop = controller.subscribe(listener);
+      return () => {
+        statusListeners.delete(listener);
+        stop();
+      };
+    },
+    snapshot(this: void): PublicStatusLine | null {
+      const route = parseRoute(controller.options.url ?? "/");
+      const session =
+        route.kind === "issue"
+          ? issueSession
+          : route.kind === "conversation" && !route.view && currentSession?.id === route.id
+            ? currentSession
+            : null;
+      return session?.snapshot().data?.statusLine ?? null;
+    },
+  };
   return {
+    statusLine,
     loadScreen,
     loadConversation,
     enterIssueStock: stock?.enterIssue,

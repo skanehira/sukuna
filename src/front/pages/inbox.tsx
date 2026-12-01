@@ -98,14 +98,6 @@ export function InboxPage({
       ? inboxLines(state.data, state.now)
       : [];
   const failure = state.error ?? projects.error;
-  const status = state.data
-    ? sectionNames
-        .map(
-          (name) =>
-            `${sectionLabels[name]} ${state.data!.sections.find((section) => section.name === name)?.rows.length ?? 0}`,
-        )
-        .join("|")
-    : "";
   return (
     <Frame title="一覧" side="list" active columns={columns}>
       {state.loading && !state.data ? (
@@ -117,8 +109,6 @@ export function InboxPage({
           side="list"
           viewName="inbox"
           posKey="/:main:inbox"
-          controller={controller}
-          status={status}
         />
       )}
       {failure ? (
@@ -156,10 +146,6 @@ export function registerInboxActions(
   store: InboxStore,
   rows: RowActions,
 ) {
-  controller.setHints("inbox", [
-    ["open", "開く"],
-    ["item.delete", "締めくくる・取り下げる"],
-  ]);
   const remove = controller.registerActionInterceptor("item.delete", {
     views: ["inbox"],
     run(context) {
@@ -181,6 +167,5 @@ export function registerInboxActions(
   });
   return () => {
     remove();
-    controller.setHints("inbox", []);
   };
 }

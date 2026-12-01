@@ -2,8 +2,11 @@ import {
   query,
   forkSession,
   createSdkMcpServer,
+  resolveSettings,
   tool,
+  type ModelInfo,
   type Options,
+  type SDKControlGetUsageResponse,
   type SDKUserMessage,
   type SlashCommand,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -12,11 +15,13 @@ import { z } from "zod";
 import { err, ok } from "neverthrow";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type {
+  AgentOutput,
   AgentPort,
   AgentSession,
   Command,
   OpenParams,
   CompleteParams,
+  UsageWindowAnswer,
 } from "../domain/agent-port";
 import type { Clock } from "../domain/clock";
 import { systemClock } from "./system-clock";
@@ -25,13 +30,34 @@ export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>;
   stopTask(id: string): Promise<void>;
   supportedCommands(): Promise<SlashCommand[]>;
+  supportedModels?(): Promise<ModelInfo[]>;
+  usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(opts?: {
+    skipBehaviors?: boolean;
+  }): Promise<SDKControlGetUsageResponse>;
   close(): void;
 }
 export type SdkApi = {
   query(params: { prompt: string | AsyncIterable<SDKUserMessage>; options?: Options }): QueryLike;
   forkSession(id: string, options: { dir: string }): Promise<{ sessionId: string }>;
+  resolveSettings?(options: {
+    cwd: string;
+  }): Promise<{ effective: { alwaysThinkingEnabled?: boolean } }>;
 };
+export type AgentWarning = (
+  context: { conversationId: string; issueId: string | null },
+  message: string,
+  error: unknown,
+) => void;
+type RateLimitWindow = { utilization: number | null; resets_at: string | null } | null | undefined;
 const commandsTimeoutMs = 30_000;
+const usageTimeoutMs = 10_000;
+const usageWindow = (window: RateLimitWindow): UsageWindowAnswer => {
+  if (!window) return null;
+  const resetsAt = window.resets_at === null ? NaN : Date.parse(window.resets_at);
+  return { percent: window.utilization, resetsAt: Number.isNaN(resetsAt) ? null : resetsAt };
+};
+const errorMessage = (error: unknown, fallback: string) =>
+  error instanceof Error ? error.message : fallback;
 const toCommands = (listed: SlashCommand[]): Command[] =>
   listed.map(({ name, description }) => ({ name, description }));
 const questions = z.array(
@@ -46,19 +72,67 @@ export class ClaudeAgentSdk implements AgentPort {
   private sdk: SdkApi;
   private spawnProcess: Options["spawnClaudeCodeProcess"];
   private clock: Clock;
+  private warn: AgentWarning;
   constructor(
-    sdk: SdkApi = { query, forkSession },
+    sdk: SdkApi = { query, forkSession, resolveSettings },
     spawnProcess?: Options["spawnClaudeCodeProcess"],
     clock: Clock = systemClock,
+    warn: AgentWarning = () => {},
   ) {
     this.sdk = sdk;
     this.spawnProcess = spawnProcess;
     this.clock = clock;
+    this.warn = warn;
+  }
+  private async withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+    let cancel = () => {};
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      cancel = this.clock.setTimeout(() => reject(new Error(message)), ms);
+    });
+    try {
+      return await Promise.race([work, timedOut]);
+    } finally {
+      cancel();
+    }
+  }
+  private async displayName(
+    run: QueryLike,
+    model: string,
+    context: Parameters<AgentWarning>[0],
+  ): Promise<string | null> {
+    try {
+      if (!run.supportedModels) throw new Error("モデルの一覧を返す関数がありません。");
+      const row = (await run.supportedModels()).find(
+        (value) => value.value !== "default" && (value.resolvedModel ?? value.value) === model,
+      );
+      return row?.displayName ?? model;
+    } catch (error) {
+      this.warn(context, "モデルの一覧を読めませんでした。", error);
+      return null;
+    }
+  }
+  private async thinking(
+    cwd: string,
+    context: Parameters<AgentWarning>[0],
+  ): Promise<boolean | null> {
+    try {
+      if (!this.sdk.resolveSettings) throw new Error("設定を読む関数がありません。");
+      const { effective } = await this.sdk.resolveSettings({ cwd });
+      return effective.alwaysThinkingEnabled !== false;
+    } catch (error) {
+      this.warn(context, "Claude Code の設定を読めませんでした。", error);
+      return null;
+    }
   }
   open(params: OpenParams): AgentSession {
     const input = new AsyncQueue<SDKUserMessage>();
     const tasks = new Set<string>();
     let activeTasks: string[] = [];
+    const efforts: AgentOutput[] = [];
+    const context = {
+      conversationId: params.context.conversationId,
+      issueId: params.context.issueId,
+    };
     const server = createSdkMcpServer({
       name: "sukuna",
       tools: params.appTools.map((appTool) =>
@@ -93,6 +167,19 @@ export class ClaudeAgentSdk implements AgentPort {
         systemPrompt: { type: "preset", preset: "claude_code", append: params.appendSystemPrompt },
         settings: { cleanupPeriodDays: 36500 },
         mcpServers: { sukuna: server },
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                (hookInput) => {
+                  if (hookInput.agent_id === undefined)
+                    efforts.push({ kind: "effort", level: hookInput.effort?.level ?? null });
+                  return Promise.resolve({});
+                },
+              ],
+            },
+          ],
+        },
         allowedTools: params.appTools
           .filter((appTool) => appTool.autoAllow)
           .map((appTool) => `mcp__sukuna__${appTool.name}`),
@@ -130,11 +217,23 @@ export class ClaudeAgentSdk implements AgentPort {
         },
       },
     });
+    const displayName = (model: string) => this.displayName(run, model, context);
+    const thinking = () => this.thinking(params.cwd, context);
     return {
       output: {
         async *[Symbol.asyncIterator]() {
-          for await (const raw of run)
-            for (const output of mapSdkMessage(raw, tasks)) {
+          for await (const raw of run) {
+            yield* efforts.splice(0);
+            for (const mapped of mapSdkMessage(raw, tasks)) {
+              const output: AgentOutput =
+                mapped.kind === "init"
+                  ? {
+                      ...mapped,
+                      ...(await Promise.all([displayName(mapped.model), thinking()]).then(
+                        ([modelDisplayName, enabled]) => ({ modelDisplayName, thinking: enabled }),
+                      )),
+                    }
+                  : mapped;
               if (output.kind === "background_task") {
                 if (output.running) tasks.add(output.taskId);
                 else tasks.delete(output.taskId);
@@ -145,6 +244,7 @@ export class ClaudeAgentSdk implements AgentPort {
                   .map((task) => task.taskId);
               yield output;
             }
+          }
         },
       },
       send: (message) =>
@@ -181,6 +281,24 @@ export class ClaudeAgentSdk implements AgentPort {
         await Promise.all(activeTasks.map((id) => run.stopTask(id)));
       },
       commands: async () => toCommands(await run.supportedCommands()),
+      usageWindows: async () => {
+        try {
+          if (!run.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET)
+            throw new Error("利用量を問い合わせる関数がありません。");
+          const answer = await this.withTimeout(
+            run.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }),
+            usageTimeoutMs,
+            "10 秒たっても届きませんでした",
+          );
+          return ok({
+            available: answer.rate_limits_available,
+            fiveHour: usageWindow(answer.rate_limits?.five_hour),
+            sevenDay: usageWindow(answer.rate_limits?.seven_day),
+          });
+        } catch (error) {
+          return err({ message: errorMessage(error, "利用量を問い合わせられませんでした。") });
+        }
+      },
       close: () => {
         input.close();
         run.close();

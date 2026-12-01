@@ -189,6 +189,7 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
             truncated: false,
           },
         });
+      if (path === "/api/usage/windows") return route.fulfill({ json: { windows: null } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "not_found", message: "fixture 対象外" } },

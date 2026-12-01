@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ok } from "neverthrow";
 import {
+  noUsageWindows,
   ScriptedAgent,
   turnEnd,
 } from "../../../../runner/modules/conversation/adapter/scripted-agent";
@@ -141,6 +142,7 @@ describe("差し戻しの番と受理した指摘", () => {
           output.push(turnEnd("error_during_execution"));
         },
         commands: async () => [],
+        usageWindows: noUsageWindows,
         close: () => output.close(),
       };
     });
@@ -608,6 +610,7 @@ describe("差し戻しの番と受理した指摘", () => {
           stopBackgroundTasks: () => Promise.resolve(),
           interrupt: async () => output.push(turnEnd("error_during_execution")),
           commands: async () => [],
+          usageWindows: noUsageWindows,
           close: () => output.close(),
         };
       });

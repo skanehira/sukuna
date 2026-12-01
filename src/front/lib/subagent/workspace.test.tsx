@@ -160,11 +160,9 @@ async function mount(parent = "c", extra: Event[] = []) {
   return { controller, session };
 }
 const text = (view: EditorView) => view.state.doc.toString().split("\n");
-const status = () => screen.getByRole("status").textContent;
 
-it("（US-082）動いているあいだは一覧の状況が動作中でステータス行に数が出て、終わると完了に変わり、表示の末尾に報告と区切りの行が並ぶ", async () => {
+it("（US-082）動いているあいだは一覧の状況が動作中で、終わると完了に変わり、表示の末尾に報告と区切りの行が並ぶ", async () => {
   const { controller, session } = await mount();
-  expect(status()).toContain("サブエージェント 動作中 1");
   await act(() => controller.run("subagent.list"));
   const list = screen.getByRole("region", { name: "サブエージェント: 決済" });
   expect(text(lineView(list))).toEqual(["期限を調べる  動作中  ツール 1 回  14:02"]);
@@ -182,7 +180,6 @@ it("（US-082）動いているあいだは一覧の状況が動作中でステ�
       "完了しました",
     ]),
   );
-  expect(status()).toBe("NORMALサブエージェント: 期限を調べる:h ヘルプ");
   await act(() => controller.run("back"));
   expect(text(lineView(screen.getByRole("region", { name: "サブエージェント: 決済" })))).toEqual([
     "期限を調べる  完了  ツール 1 回  14:02",
@@ -201,23 +198,17 @@ it("（US-082）サブエージェントの差分へ移ると、右にそのサ�
   });
 });
 
-it("サブエージェントの表示で i を押すと入力欄を開かずにお知らせを出し、選ぶときのヒントはコピーとやめるだけ", async () => {
+it("サブエージェントの表示で i を押すと入力欄を開かずにお知らせを出す", async () => {
   const { controller, session } = await mount();
   act(() => session.openSubagent?.("agent"));
   const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
   fireEvent.keyDown(lineView(shown).contentDOM, { key: "i" });
-  act(() => controller.update({ mode: "VISUAL" }));
   expect({
     notice: controller.snapshot().notice?.message,
     prompt: controller.snapshot().prompt,
-    hints: controller.currentHints(),
   }).toEqual({
     notice: "サブエージェントの表示からは送れません。会話の AI に指示を送ってください",
     prompt: null,
-    hints: [
-      ["y", "コピー"],
-      ["Esc", "やめる"],
-    ],
   });
 });
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { runStateSchema, stopReasonSchema, eventSchema } from "./events";
+import { usageWindowsSchema } from "./status-line";
 
 export const topicSchema = z.string().regex(/^(?:inbox|app|(?:conversation|issue):[^:]+)$/);
 export const clientMessageSchema = z.discriminatedUnion("op", [
@@ -71,6 +72,7 @@ export const serverMessageSchema = z
                 "threads",
                 "timeline",
                 "background_wait",
+                "status_line",
               ]),
             )
             .optional(),
@@ -87,6 +89,7 @@ export const serverMessageSchema = z
       z.object({ type: z.literal("ping"), payload: z.object({}) }),
       z.object({ type: z.literal("runner"), payload: z.object({ connected: z.boolean() }) }),
       z.object({ type: z.literal("settings_changed"), payload: z.record(z.string(), z.unknown()) }),
+      z.object({ type: z.literal("usage_windows"), payload: usageWindowsSchema }),
     ]),
   );
 export type ServerMessage = z.infer<typeof serverMessageSchema>;

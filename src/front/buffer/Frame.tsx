@@ -11,10 +11,11 @@ export type FrameProps = {
   side: BufferSide;
   active?: boolean;
   columns?: ColumnDef[];
+  aside?: ReactNode;
   children: ReactNode;
 };
 
-export function Frame({ title, side, active = false, columns, children }: FrameProps) {
+export function Frame({ title, side, active = false, columns, aside, children }: FrameProps) {
   const controller = useContext(BufferControllerContext);
   const state = useSyncExternalStore(
     controller?.subscribe ?? (() => () => {}),
@@ -40,6 +41,9 @@ export function Frame({ title, side, active = false, columns, children }: FrameP
           />
         ) : null}
         <h2 className="min-w-0 truncate">{title}</h2>
+        {aside === undefined ? null : (
+          <span className="shrink-0 text-xs font-medium text-muted">{aside}</span>
+        )}
       </div>
       {columns === undefined ? null : <ColHead columns={columns} side={side} />}
       <FrameContext value={title}>{children}</FrameContext>

@@ -192,6 +192,7 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
         return route.fulfill({ json: { draft: snapshot.draft, applied: true } });
       }
       if (path === "/api/conversations/ui-conversation") return route.fulfill({ json: snapshot });
+      if (path === "/api/usage/windows") return route.fulfill({ json: { windows: null } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "not_found", message: "fixture対象外です" } },
@@ -357,6 +358,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
       if (path === "/api/conversations/c1/commands")
         return route.fulfill({ json: { commands: [], loading: false } });
       if (path === "/api/conversations/c1") return route.fulfill({ json: snapshot });
+      if (path === "/api/usage/windows") return route.fulfill({ json: { windows: null } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "not_found", message: "fixture対象外です" } },

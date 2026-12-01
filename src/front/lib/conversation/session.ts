@@ -417,10 +417,6 @@ export class ConversationSession {
           },
         }),
       );
-      this.controller.setHints("conversation", [
-        ["prompt.open", "入力"],
-        ["conversation.switch", "会話を切り替える"],
-      ]);
     }
     this.installQuestionActions();
     const disconnectRecap = this.recap?.connect();

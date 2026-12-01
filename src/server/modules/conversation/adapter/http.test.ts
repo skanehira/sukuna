@@ -254,6 +254,51 @@ async function settled(f: Awaited<ReturnType<typeof fixture>>, id: string, state
   await expect.poll(() => f.runner().runtime.store.get(id)?.runState).toBe(state);
 }
 
+it("会話の状態に、番の終わりまでに集めたステータスラインの値とセッションの識別子を返す", async () => {
+  const f = await fixture({
+    session: {
+      model: "claude-opus-5-5",
+      modelDisplayName: "Opus 5.5",
+      thinking: true,
+      fast: false,
+    },
+    rules: [],
+    fallback: [
+      { text: "受け取りました" },
+      {
+        end: "success",
+        values: {
+          apiDurationMs: 397_000,
+          costUsd: 3.57,
+          contextTokens: 152_000,
+          contextWindow: 1_000_000,
+          effort: "high",
+        },
+      },
+    ],
+  });
+  const id = await f.start();
+  expect(await f.send(id, "始めて")).toEqual(delivered);
+  await settled(f, id, "idle");
+  const sessionId = f.runner().runtime.store.get(id)?.sessionId;
+  expect({
+    sessionId: typeof sessionId,
+    statusLine: (await f.snapshot(id)).body.statusLine,
+  }).toEqual({
+    sessionId: "string",
+    statusLine: {
+      model: "Opus 5.5",
+      effort: "high",
+      thinking: true,
+      fast: false,
+      apiDurationMs: 397_000,
+      costUsd: 3.57,
+      contextPercent: 15.2,
+      sessionId,
+    },
+  });
+});
+
 const resumeText = "中断したところから続けてください。";
 const resumeAccepted = { status: 202, body: { runState: "working" } };
 const resumeConflict = {
@@ -1089,6 +1134,16 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       pendingAnswers: null,
       pendingPermission: null,
       backgroundWait: null,
+      statusLine: {
+        model: null,
+        effort: null,
+        thinking: null,
+        fast: null,
+        apiDurationMs: null,
+        costUsd: null,
+        contextPercent: null,
+        sessionId: null,
+      },
     },
   });
   expect(f.database.sqlite.prepare("SELECT * FROM worktrees").all()).toEqual([]);

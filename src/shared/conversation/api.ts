@@ -1,4 +1,5 @@
 import type { WaitTaskView } from "../activity/background-wait";
+import type { PublicStatusLine } from "../status-line";
 import { z } from "zod";
 import { answersSchema, type Answers, type RunState, type StopReason } from "../events";
 import { timelineInputCommentSchema } from "../progress/schema";
@@ -144,6 +145,7 @@ export type ConversationSnapshot = {
   pendingAnswers: PendingAnswers | null;
   pendingPermission: { requestId: string; seq: number; toolName: string; summary: string } | null;
   backgroundWait: BackgroundWaitView | null;
+  statusLine: PublicStatusLine;
 };
 export type BackgroundWaitView = { tasks: WaitTaskView[] };
 export const conversationCommandsSchema = z.object({
