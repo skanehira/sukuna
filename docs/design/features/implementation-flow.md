@@ -369,13 +369,13 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 | （US-013）未コミットの変更か未 push のコミットがある worktree は消されずに残り、残したことが知らされる | 結合 |
 | （US-060）GitHub を使わないプロジェクトでは、検証を通った変更が、PR を作らずに既定ブランチへ merge される | 結合 |
 
-- 結合: ランナーの `flow` を、本物の SQLite と、一時ディレクトリに作った本物の git のリポジトリ (既定ブランチと、リモートの代わりの bare のリポジトリ) で動かす。Agent SDK は台本どおりに動く偽物、`gh` は Port の偽物 (決めた PR の状態と merge の結果を返す) に差し替える。Agent SDK の偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。報告のツールを呼ぶ台本で、`flow` の処理まで通す
+- 結合: ランナーの `flow` を、本物の SQLite と、git の Port の偽物 (既定ブランチとリモートのブランチを状態に持つ。`features/runtime.md`「git の偽物」) で動かす。Agent SDK は台本どおりに動く偽物、`gh` は Port の偽物 (決めた PR の状態と merge の結果を返す) に差し替える。Agent SDK の偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。報告のツールを呼ぶ台本で、`flow` の処理まで通す
 - 「AI は実装し、テストを通し、レビューの指摘を直してから PR を作る」は AI のスキルの振る舞いで、アプリが渡すのは最初の指示だけである。単体テストで、最初の指示に `dev-impl` の手順、読み替えの表の全行、worktree のパス、merge の手順が入ることを完全一致で確かめる
 - 上限の行は、実装待ちの issue を 7 件 (優先度と依存を混ぜる) 用意し、上限 5 で実効の優先度の高い 5 件だけが始まり、1 件の完了で次の 1 件が始まることを確かめる
 - merge 前の確認の行は、許可の受け付け (`features/pr-review.md`) から入り、偽物の AI が merge の完了を報告すると完了になることまで確かめる
-- worktree の行は、本物の git で、未コミットのファイルがある場合、squash の merge の後に手元だけのコミットを足した場合、何も残っていない場合の 3 つを確かめる。残したときは、`worktree_kept` が記録され、`notifications` に行が増えないことも確かめる
-- GitHub を使わない行は、偽物の AI の台本の `shell` の段 (`features/runtime.md`) が本物の git で既定ブランチを fast-forward し、`flow` が完了にすることを確かめる
-- worktree の行の、手元だけのコミットと未コミットのファイルは、テストのコードが台本を流す前に git で作る
+- worktree の行は、git の偽物の状態で、未コミットのファイルがある場合、squash の merge の後に手元だけのコミットを足した場合、何も残っていない場合の 3 つを作って確かめる。git の出力から未コミットのファイルと手元だけのコミットを読む処理は、アダプタのテストで git の出力の見本から確かめる。残したときは、`worktree_kept` が記録され、`notifications` に行が増えないことも確かめる
+- GitHub を使わない行は、偽物の AI の台本の `shell` の段に登録した処理が git の偽物の既定ブランチを fast-forward し、`flow` が完了にすることを確かめる
+- worktree の行の、手元だけのコミットと未コミットのファイルは、テストのコードが台本を流す前に git の偽物の状態として作る
 - CI が通る行は、実装待ちの issue を前提データで用意し、偽物の AI と偽物の `gh` で PR・CI の成功・merge を流すと、issue が完了になり、`inbox` の `changed` が出ることを確かめる
 - GitHub で直接 merge された PR は、偽物の `gh` が `MERGED` を返すと、`/flow/notify` の後に issue が完了になることを結合で確かめる
 

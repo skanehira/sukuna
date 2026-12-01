@@ -554,7 +554,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | （US-039）出力が途絶えたサブエージェントが出力を取り戻すと、催促の後の番の終わりでも、issue は停止中にならない | 結合 |
 | （US-039）裏のコマンドと Monitor だけが残る場合は、番が動かないまま 30 分たつと催促が届く | 結合 |
 
-- 結合: ランナーの `flow` を、本物の SQLite で動かす。Agent SDK は台本どおりに動く偽物に差し替え、台本でアプリのツール (`report_triage`、`report_design`、`report_needs_human`、`issue_create`) を呼ばせる。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の worktree は一時ディレクトリの本物の git のリポジトリに作る。バックグラウンドのタスクは、台本の `background` の段で始め、テストが偽物の `finishBackground` で終わらせる。サブエージェントの活動は偽物の `progressBackground` で流し、15 分と 30 分の待ちは時計を偽物に差し替えて進める。US-039 のバックグラウンドのタスクの行は、精査か設計の段階と、実装の段階 (`report_ready_for_merge`) の両方で確かめる。判定の処理が段階で分かれているためである (`features/implementation-flow.md`「報告の催促」)
+- 結合: ランナーの `flow` を、本物の SQLite で動かす。Agent SDK は台本どおりに動く偽物に差し替え、台本でアプリのツール (`report_triage`、`report_design`、`report_needs_human`、`issue_create`) を呼ばせる。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の worktree は git の Port の偽物に作る (`features/runtime.md`「git の偽物」)。バックグラウンドのタスクは、台本の `background` の段で始め、テストが偽物の `finishBackground` で終わらせる。サブエージェントの活動は偽物の `progressBackground` で流し、15 分と 30 分の待ちは時計を偽物に差し替えて進める。US-039 のバックグラウンドのタスクの行は、精査か設計の段階と、実装の段階 (`report_ready_for_merge`) の両方で確かめる。判定の処理が段階で分かれているためである (`features/implementation-flow.md`「報告の催促」)
 - 移り変わりの表は、ドメインの `transition.ts` を表の行ごとの単体テストでも確かめる。表の行を足したら、テストの行も足す
 - `/dev-spec` の行は、`chat` の会話の台本が `issue_create` で親と子 (`designed: true`) を作ると、親が実装待ち (親)、子が精査のあと実装待ちになることを確かめる。設計書を作るのはスキルの振る舞いで、アプリは関わらないので確かめない
 - 失敗と利用枠切れの行は、台本で失敗と利用枠切れの番の終わりを流し、時計を偽物に差し替えて枠の戻りの再開を進める。実時間は待たない
