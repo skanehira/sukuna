@@ -10,7 +10,8 @@ import {
   type TransactionSpec,
 } from "@codemirror/state";
 import { Decoration, EditorView, type DecorationSet } from "@codemirror/view";
-import { buildDecorations } from "./decorate";
+import { buildDecorations, menuState } from "./decorate";
+import { menuRun } from "./menu";
 import { canPlaceCursor, placeCursor } from "./no-cursor";
 import { contentLines, createContent, type BufferContent, type LineRange } from "./tail";
 import type { ColumnDef, LineInfo } from "./line";
@@ -31,6 +32,57 @@ export const bufferColumns = Facet.define<ColumnDef[], ColumnDef[]>({
   combine: (values) => values.at(-1) ?? [],
 });
 
+function rebuildLines(
+  decorations: DecorationSet,
+  state: EditorState,
+  lines: LineInfo[],
+  range: LineRange,
+  columns: ColumnDef[],
+): DecorationSet {
+  const doc = state.doc;
+  const from = Math.max(0, Math.min(range.from, lines.length));
+  const to = Math.max(from, Math.min(range.to, lines.length));
+  const fromPos = from >= lines.length ? doc.length : doc.line(from + 1).from;
+  const toPos = to >= lines.length ? doc.length : doc.line(to + 1).from;
+  return decorations.update({
+    filterFrom: fromPos,
+    filterTo: toPos,
+    filter: (position) => position < fromPos || (to < lines.length && position >= toPos),
+    add: buildDecorations(state, lines, from, to, columns),
+  });
+}
+
+function menuLines(state: EditorState): number[] {
+  const menu = menuState(state);
+  if (menu.selected === null) return [menu.cursor];
+  const selected: number[] = [];
+  for (let index = menu.selected[0]; index <= menu.selected[1]; index += 1) selected.push(index);
+  return [menu.cursor, ...selected];
+}
+
+function refreshMenus(
+  decorations: DecorationSet,
+  state: EditorState,
+  lines: LineInfo[],
+  indices: number[],
+  columns: ColumnDef[],
+): DecorationSet {
+  const runs = new Map<number, number>();
+  for (const index of indices) {
+    const run = menuRun(lines, index);
+    if (run) runs.set(run.start, run.end);
+  }
+  let result = decorations;
+  for (const [from, to] of runs) result = rebuildLines(result, state, lines, { from, to }, columns);
+  return result;
+}
+
+function selectionMoved(tr: Transaction): boolean {
+  const before = tr.startState.selection.main;
+  const after = tr.state.selection.main;
+  return before.anchor !== after.anchor || before.head !== after.head;
+}
+
 function rebuildRange(
   view: BufferView,
   tr: Transaction,
@@ -38,21 +90,27 @@ function rebuildRange(
   value: BufferEffectValue,
 ): BufferView {
   const lines = contentLines(value.content);
-  const decorations = view.decorations.map(tr.changes);
-  const doc = tr.newDoc;
-  const from = Math.max(0, Math.min(value.rebuild.from, lines.length));
-  const to = Math.max(from, Math.min(value.rebuild.to, lines.length));
-  const fromPos = from >= lines.length ? doc.length : doc.line(from + 1).from;
-  const toPos = to >= lines.length ? doc.length : doc.line(to + 1).from;
+  const decorations = rebuildLines(
+    view.decorations.map(tr.changes),
+    tr.state,
+    lines,
+    value.rebuild,
+    columns,
+  );
+  const previous = menuLines(tr.startState).map((index) => {
+    const line = tr.startState.doc.line(Math.min(index + 1, tr.startState.doc.lines));
+    return tr.newDoc.lineAt(tr.changes.mapPos(line.from)).number - 1;
+  });
   return {
     content: value.content,
     lines,
-    decorations: decorations.update({
-      filterFrom: fromPos,
-      filterTo: toPos,
-      filter: (position) => position < fromPos || (to < lines.length && position >= toPos),
-      add: buildDecorations(tr.state, lines, from, to, columns),
-    }),
+    decorations: refreshMenus(
+      decorations,
+      tr.state,
+      lines,
+      [...previous, ...menuLines(tr.state)],
+      columns,
+    ),
   };
 }
 
@@ -61,10 +119,19 @@ export const bufferField = StateField.define<BufferView>({
   update(value, tr) {
     const effect = tr.effects.find((item) => item.is(bufferContentEffect));
     if (effect === undefined) {
+      const decorations = value.decorations.map(tr.changes);
       return {
         content: value.content,
         lines: value.lines,
-        decorations: value.decorations.map(tr.changes),
+        decorations: selectionMoved(tr)
+          ? refreshMenus(
+              decorations,
+              tr.state,
+              value.lines,
+              [...menuLines(tr.startState), ...menuLines(tr.state)],
+              tr.state.facet(bufferColumns),
+            )
+          : decorations,
       };
     }
     return rebuildRange(value, tr, tr.state.facet(bufferColumns), effect.value);

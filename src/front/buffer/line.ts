@@ -53,6 +53,7 @@ export type LineInfo = {
   main?: boolean;
   danger?: boolean;
   done?: boolean;
+  group?: string;
   mark?: string;
   progress?: number[];
   tone?: "wait" | "doing" | "done" | "muted";

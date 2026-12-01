@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useContext,
+  useId,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -30,6 +31,7 @@ import { FieldRow } from "./FieldRow";
 import { ItemModel } from "./item-model";
 import { MarkdownBlock } from "./MarkdownBlock";
 import { highlighted } from "./highlighted";
+import { menuRun } from "../buffer/menu";
 import { settleLine, unitEnd } from "./motions";
 
 export type ItemWindowProps = {
@@ -58,8 +60,6 @@ const METRICS: Record<BufferSide, { fontSize: number; lineHeight: number; markWi
   main: { fontSize: 14, lineHeight: 26, markWidth: 20 },
   right: { fontSize: 13, lineHeight: 22, markWidth: 16 },
 };
-const MENU_WIDTHS = [1.4, 17, 13];
-const MENU_SHARE = 76;
 const TONE = { wait: "text-wait", doing: "text-doing", done: "text-done", muted: "text-muted" };
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
@@ -68,33 +68,21 @@ function Columns({
   line,
   def,
   query,
-  hideNumber,
 }: {
   line: LineInfo;
   def: ColumnDef | undefined;
   query: string | null;
-  hideNumber: boolean;
 }) {
-  const menu = line.kind === "menu";
-  const widths = def?.widths ?? (menu ? MENU_WIDTHS : []);
+  const widths = def?.widths ?? [];
   const cols = line.cols ?? [];
   return cols.map((text, index) => {
-    const width = columnWidth(widths, index, menu ? MENU_SHARE : undefined);
+    const width = columnWidth(widths, index);
     const classes: string[] = [];
-    if (menu && index === 0)
-      classes.push(
-        `box-border rounded border text-center font-mono text-[11px] ${line.main ? "border-accent text-accent" : "border-line text-muted"}`,
-      );
-    if (menu && index === 1)
-      classes.push(
-        `text-[13px] ${line.main ? "font-bold" : "font-medium"} ${line.danger ? "text-wait" : line.done ? "text-accent" : ""}`,
-      );
-    if (menu && index === 2) classes.push("text-[12px] text-muted");
     if (line.kind === "pair" && index === 0) classes.push("text-muted");
     if (line.kind === "section" && index === 1)
       classes.push("font-mono text-[12px] font-normal text-muted");
     if (def?.classes?.[index]) classes.push(def.classes[index]);
-    const align = menu ? undefined : def?.align?.[index];
+    const align = def?.align?.[index];
     return (
       <span key={index}>
         {index > 0 ? "  " : null}
@@ -113,19 +101,14 @@ function Columns({
             ...(def?.wrap ? { verticalAlign: "top" } : {}),
           }}
         >
-          {menu && index === 0 && hideNumber ? "" : highlighted(text, query)}
+          {highlighted(text, query)}
         </span>
       </span>
     );
   });
 }
 
-function rowClass(
-  line: LineInfo,
-  previous: LineInfo | undefined,
-  next: LineInfo | undefined,
-  side: BufferSide,
-): string {
+function rowClass(line: LineInfo, side: BufferSide): string {
   const classes: string[] = [];
   switch (line.kind) {
     case "heading":
@@ -157,13 +140,6 @@ function rowClass(
     case "tree":
       classes.push("whitespace-pre font-mono text-[13px]");
       break;
-    case "menu":
-      classes.push(
-        "mr-4 ml-2 rounded-none border-x border-t border-line bg-surface whitespace-pre",
-        previous?.kind === "menu" ? "" : "mt-1.5 rounded-t-md",
-        next?.kind === "menu" ? "" : "mb-1.5 rounded-b-md border-b",
-      );
-      break;
     case "row":
       classes.push("whitespace-pre");
       break;
@@ -191,8 +167,6 @@ type RowProps = {
   line: LineInfo;
   index: number;
   end: number;
-  previous: LineInfo | undefined;
-  next: LineInfo | undefined;
   side: BufferSide;
   def: ColumnDef | undefined;
   cursor: boolean;
@@ -200,7 +174,6 @@ type RowProps = {
   selected: boolean;
   query: string | null;
   mark: string | undefined;
-  hideNumber: boolean;
   fieldState: string;
   source: string;
   onPick: (index: number) => void;
@@ -212,8 +185,6 @@ const Row = memo(function Row({
   line,
   index,
   end,
-  previous,
-  next,
   side,
   def,
   cursor,
@@ -221,20 +192,13 @@ const Row = memo(function Row({
   selected,
   query,
   mark,
-  hideNumber,
   source,
   onPick,
   onOpen,
 }: RowProps) {
   const metrics = METRICS[side];
   const pad = side === "tree" || side === "right" ? "4px" : "8px";
-  const background = selected
-    ? "bg-sel"
-    : cursor && active
-      ? line.kind === "menu"
-        ? "bg-sel"
-        : "bg-raised"
-      : "";
+  const background = selected ? "bg-sel" : cursor && active ? "bg-raised" : "";
   const hang = line.kind === "pair" && (def?.widths[0] ?? 0) > 0 ? def!.widths[0] : 0;
   let content: ReactNode;
   if (line.field)
@@ -271,7 +235,7 @@ const Row = memo(function Row({
         }
       >
         {line.cols ? (
-          <Columns line={line} def={def} query={query} hideNumber={hideNumber} />
+          <Columns line={line} def={def} query={query} />
         ) : (
           highlighted(line.text, query)
         )}
@@ -284,7 +248,7 @@ const Row = memo(function Row({
       data-line={index}
       data-visual={selected ? "" : undefined}
       data-kind={line.kind}
-      className={`flex items-start rounded-md ${rowClass(line, previous, next, side)} ${background}`}
+      className={`flex items-start rounded-md ${rowClass(line, side)} ${background}`}
       style={{
         minHeight: `${metrics.lineHeight}px`,
         paddingLeft: pad,
@@ -316,6 +280,128 @@ const Row = memo(function Row({
     </div>
   );
 });
+
+type ButtonRunProps = {
+  model: ItemModel;
+  lines: LineInfo[];
+  start: number;
+  side: BufferSide;
+  cursor: number;
+  active: boolean;
+  selection: [number, number] | undefined;
+  query: string | null;
+  mark: string | undefined;
+  hideNumber: boolean;
+  onPick: (index: number) => void;
+  onRun: () => void;
+};
+
+function buttonClass(line: LineInfo, cursor: boolean, selected: boolean): string {
+  const filled = line.main && !selected;
+  const classes = [
+    "inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md border py-1 pr-3 pl-2 text-[13px]",
+    filled
+      ? `${line.danger ? "border-wait bg-wait" : "border-accent bg-accent"} font-bold text-surface`
+      : `${line.done || line.main || cursor ? "border-accent" : "border-line"} ${selected || cursor ? "bg-sel" : "bg-surface"} ${line.main ? "font-bold" : "font-medium"}`,
+  ];
+  if (cursor) classes.push("outline-2 outline-offset-2 outline-accent");
+  return classes.join(" ");
+}
+
+function nameClass(line: LineInfo, filled: boolean): string {
+  const classes = ["min-w-0 [overflow-wrap:anywhere]"];
+  if (!filled && line.danger) classes.push("text-wait");
+  else if (!filled && line.done) classes.push("text-accent");
+  if (line.done) classes.push("before:content-['✓_']");
+  return classes.join(" ");
+}
+
+function ButtonRun({
+  model,
+  lines,
+  start,
+  side,
+  cursor,
+  active,
+  selection,
+  query,
+  mark,
+  hideNumber,
+  onPick,
+  onRun,
+}: ButtonRunProps) {
+  const metrics = METRICS[side];
+  const at = cursor - start;
+  const current = active && at >= 0 && at < lines.length ? lines[at] : undefined;
+  const description = current?.cols?.[2] ? `${current.cols[1]}: ${current.cols[2]}` : "";
+  const describedBy = `menu-description-${useId()}`;
+  return (
+    <div
+      role="group"
+      className="flex items-start"
+      style={{
+        paddingLeft: side === "tree" || side === "right" ? "4px" : "8px",
+        paddingRight: side === "tree" ? "8px" : side === "right" ? "12px" : "16px",
+      }}
+      ref={(element) => {
+        if (!element) return;
+        model.measure(start, element.offsetHeight);
+        for (let inner = start + 1; inner < start + lines.length; inner += 1) model.collapse(inner);
+      }}
+    >
+      <span
+        aria-hidden="true"
+        className={`item-mark shrink-0 text-center font-bold text-accent ${side === "list" ? "text-[8px]" : "text-[12px]"}`}
+        style={{ width: `${metrics.markWidth}px` }}
+      >
+        {mark ?? lines[0].mark ?? ""}
+      </span>
+      <div className="min-w-0 flex-1 pt-2 pb-1">
+        <div className="flex flex-wrap gap-2">
+          {lines.map((line, offset) => {
+            const index = start + offset;
+            const here = current !== undefined && offset === at;
+            const selected =
+              selection !== undefined && index >= selection[0] && index <= selection[1];
+            return (
+              <div
+                key={line.id ?? offset}
+                role="option"
+                aria-selected={cursor === index}
+                aria-describedby={here && description ? describedBy : undefined}
+                data-line={index}
+                data-visual={selected ? "" : undefined}
+                data-kind="menu"
+                className={buttonClass(line, here, selected)}
+                onMouseDown={() => onPick(index)}
+                onClick={(event) => {
+                  if (event.detail < 2) onRun();
+                }}
+              >
+                <span className="item-text inline-flex min-w-0 items-center gap-2">
+                  <span
+                    className={`box-border inline-block w-[1.4rem] shrink-0 rounded border text-center font-mono text-[11px] ${line.main && !selected ? "border-surface text-surface" : "border-line text-muted"} ${hideNumber ? "invisible" : ""}`}
+                  >
+                    {line.cols?.[0] ?? ""}
+                  </span>
+                  {"  "}
+                  <span className={nameClass(line, line.main === true && !selected)}>
+                    {highlighted(line.cols?.[1] ?? line.text, query)}
+                  </span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+        {description ? (
+          <div id={describedBy} className="truncate text-[12px] leading-5 text-muted">
+            {description}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function ItemWindow({
   side,
@@ -439,6 +525,7 @@ export function ItemWindow({
       position: () => model.position(),
       selectionLines: () => model.selection(),
       place: (position: SavedPosition) => model.place(position),
+      moveCursor: (line) => model.moveCursor(line),
       scrollCursor: () => model.scrollCursor(),
       holdScroll: () => {
         if (!scroller) return () => {};
@@ -507,6 +594,31 @@ export function ItemWindow({
   const keys = new Set<string>();
   for (let index = start; index < end;) {
     const line = model.lines[index];
+    const run = menuRun(model.lines, index);
+    if (run) {
+      const key =
+        line.id === undefined || keys.has(`id:${line.id}`) ? `at:${index}` : `id:${line.id}`;
+      keys.add(key);
+      rows.push(
+        <ButtonRun
+          key={key}
+          model={model}
+          lines={model.lines.slice(run.start, run.end)}
+          start={run.start}
+          side={side}
+          cursor={model.cursor}
+          active={active}
+          selection={selection}
+          query={model.highlight}
+          mark={markMap?.get(index)}
+          hideNumber={choices}
+          onPick={pointer.pick}
+          onRun={pointer.open}
+        />,
+      );
+      index = run.end;
+      continue;
+    }
     const last = line.markdown ? unitEnd(model.lines, index) : index + 1;
     const field = line.field;
     const key =
@@ -519,8 +631,6 @@ export function ItemWindow({
         line={line}
         index={index}
         end={last}
-        previous={model.lines[index - 1]}
-        next={model.lines[last]}
         side={side}
         def={columns?.find((column) => column.name === line.colDef)}
         cursor={model.cursor === index}
@@ -528,7 +638,6 @@ export function ItemWindow({
         selected={selection !== undefined && index >= selection[0] && index <= selection[1]}
         query={model.highlight}
         mark={markMap?.get(index)}
-        hideNumber={choices}
         fieldState={
           field
             ? `${model.display(field)}:${model.edit?.index === index ? JSON.stringify(model.edit) : ""}:${model.saving(field.name)}`

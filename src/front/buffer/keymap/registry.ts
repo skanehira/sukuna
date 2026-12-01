@@ -1,4 +1,4 @@
-import type { LineInfo } from "../line";
+import type { LineInfo, LineKind } from "../line";
 import type { BufferSelection } from "../selection";
 import type { KeymapConfig, KeymapEntry } from "../../../shared/settings/keymap-schema";
 export type { KeymapConfig, KeymapEntry } from "../../../shared/settings/keymap-schema";
@@ -25,6 +25,7 @@ export type ActionInfo = {
   where: string;
   fromPrompt?: boolean;
   views?: string[];
+  lines?: LineKind[];
   range?: boolean;
 };
 export type ActionDef = ActionInfo & {

@@ -120,7 +120,13 @@ export function applyVim(
     if (state?.insertMode || (state?.expectLiteralNext && !prefix)) return;
     const context = state?.visualMode ? "visual" : prompt ? "prompt" : "normal";
     const full = `${prefix}${token}`;
-    const { matches, exact } = controller.matchKeys(context, viewName, full, prompt);
+    const { matches, exact } = controller.matchKeys(
+      context,
+      viewName,
+      full,
+      prompt,
+      context === "normal" ? controller.currentLine(side)?.kind : undefined,
+    );
     const consume = () => {
       event.preventDefault();
       event.stopImmediatePropagation();

@@ -257,6 +257,99 @@ describe("メニューと確認", () => {
     await act(async () => {});
     expect(save).toHaveBeenCalledTimes(2);
   });
+  it("メニューの行の h / l で隣のメニューの行へ移り、端のボタンでは動かず、メニューの行の外の h / l は文字に沿って動く", () => {
+    const controller = new BufferController();
+    const { views, handles } = mount(controller);
+    const view = views[1];
+    const caret = () => {
+      const { head } = view.state.selection.main;
+      const line = view.state.doc.lineAt(head);
+      return [line.number, head - line.from];
+    };
+    const moves: number[][] = [caret()];
+    for (const value of ["l", "h"]) {
+      key(view, value);
+      moves.push(caret());
+    }
+    act(() => handles[1].jumpTo(1));
+    for (const value of ["h", "l", "l", "h"]) {
+      key(view, value);
+      moves.push(caret());
+    }
+
+    expect(moves).toEqual([
+      [1, 0],
+      [1, 1],
+      [1, 0],
+      [2, 0],
+      [3, 0],
+      [3, 0],
+      [2, 0],
+    ]);
+  });
+  it("カーソルがメニューの行にあるとき、ボタンが 2 つ以上の並びでは今のキーで「ボタンを選ぶ」を足し、1 つだけの並びでは足さない", () => {
+    const controller = new BufferController();
+    const { views, handles } = mount(controller, [
+      { kind: "text", text: "本文" },
+      { kind: "menu", text: "選ぶ  この選択肢を選ぶ", action: "conversation.choice.0.0" },
+      { kind: "menu", text: "Q1 に文章で答える", action: "conversation.answer.0" },
+      { kind: "menu", text: "送る  1 通にまとめて届く", action: "save", group: "send" },
+    ]);
+    const status = () => screen.getByRole("status").textContent;
+    act(() => handles[1].jumpTo(1));
+    const onChoice = status();
+    key(views[1], "l");
+    const onAnswer = status();
+    act(() => handles[1].jumpTo(3));
+
+    expect([onChoice, onAnswer, status()]).toEqual([
+      "NORMAL会話Enter この選択肢を選ぶ (もう一度で外す)h / l ボタンを選ぶ番号 Enter 番号で選ぶi 入力:h ヘルプ",
+      "NORMAL会話Enter 実行するh / l ボタンを選ぶ:h ヘルプ",
+      "NORMAL会話Enter 実行する:h ヘルプ",
+    ]);
+  });
+  it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
+    const controller = new BufferController();
+    const save = register(controller, "save");
+    const remove = register(controller, "delete");
+    const { views } = mount(controller);
+    const view = views[1];
+    const second = () => view.contentDOM.querySelectorAll(".cm-menu-button")[1];
+
+    fireEvent.click(second(), { detail: 1 });
+    await act(async () => {});
+    fireEvent.click(second(), { detail: 2 });
+    fireEvent.doubleClick(second());
+    await act(async () => {});
+
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([0, 1]);
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
+  });
+  it("lines を持つ動作のキーは、カーソルの行の種類が合うときだけ同じキーのほかの動作より先にその動作を呼び、合わない行では同じキーのほかの動作を呼ぶ", async () => {
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [
+            { keys: "x", context: "normal", to: { action: "any.line" } },
+            { keys: "x", context: "normal", to: { action: "menu.only" } },
+          ],
+        }),
+        subscribe: () => () => {},
+        save: vi.fn(),
+      },
+    });
+    const onMenu = register(controller, "menu.only", vi.fn(), { lines: ["menu"] });
+    const anywhere = register(controller, "any.line");
+    const { views, handles } = mount(controller);
+    await act(async () => {});
+    key(views[1], "x");
+    act(() => handles[1].jumpTo(1));
+    key(views[1], "x");
+    await act(async () => {});
+
+    expect([anywhere.mock.calls.length, onMenu.mock.calls.length]).toEqual([1, 1]);
+  });
 });
 
 describe("キーとコマンド", () => {

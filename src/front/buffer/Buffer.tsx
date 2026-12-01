@@ -63,6 +63,8 @@ import { messageMarkdown } from "./markdown";
 import { refreshMarks, type BufferMarks } from "./marks";
 import {
   bufferTheme,
+  MENU_BUTTON,
+  MENU_ON_CURSOR,
   STEADY_CURSOR,
   VISUAL_CHAR,
   VISUAL_LINE_END_CURSOR,
@@ -371,7 +373,10 @@ export function Buffer({
           update.startState.selection.main.head !== update.state.selection.main.head
         )
           cursorRevision++;
-        if (update.selectionSet || update.docChanged) rememberSelection();
+        if (update.selectionSet || update.docChanged) {
+          updateMenuCursor();
+          rememberSelection();
+        }
       }),
       vim(),
       characterSelection,
@@ -408,8 +413,17 @@ export function Buffer({
       view.scrollDOM.classList.toggle(VISUAL_CHAR, mode === "VISUAL");
       view.scrollDOM.classList.toggle(STEADY_CURSOR, mode === "NORMAL" || mode === "VISUAL");
     };
+    const updateMenuCursor = () => {
+      const { state } = view;
+      const line = state.doc.lineAt(state.selection.main.head).number - 1;
+      view.scrollDOM.classList.toggle(
+        MENU_ON_CURSOR,
+        state.field(bufferField).lines[line]?.kind === "menu",
+      );
+    };
     cm?.on("vim-mode-change", updateCursorMode);
     updateCursorMode();
+    updateMenuCursor();
     viewRef.current = view;
     if (config.startLine !== undefined)
       view.dispatch({
@@ -573,6 +587,11 @@ export function Buffer({
           ),
         });
       },
+      moveCursor: (line) =>
+        view.dispatch({
+          selection: EditorSelection.single(view.state.doc.line(line + 1).from),
+          scrollIntoView: true,
+        }),
       scrollCursor: () =>
         view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) }),
       holdScroll: () => {
@@ -588,7 +607,17 @@ export function Buffer({
       controller?.positions.setActive(logicalSide);
       controller?.update({ active: logicalSide, mode: vimMode(view), number: vimCount(view) });
     };
-    const doubleClick = () => {
+    const onButton = (event: Event) =>
+      event.target instanceof Element ? event.target.closest(`.${MENU_BUTTON}`) : null;
+    const doubleClick = (event: MouseEvent) => {
+      if (!onButton(event)) controller?.open();
+    };
+    const click = (event: MouseEvent) => {
+      const button = onButton(event);
+      if (!button || event.detail >= 2) return;
+      const line = view.state.doc.lineAt(view.posAtDOM(button));
+      view.dispatch({ selection: EditorSelection.single(line.from) });
+      controller?.focus(logicalSide);
       controller?.open();
     };
     const handle: BufferHandle = {
@@ -662,6 +691,7 @@ export function Buffer({
     };
     view.dom.addEventListener("focusin", focus);
     view.dom.addEventListener("dblclick", doubleClick);
+    view.dom.addEventListener("click", click);
     view.dom.addEventListener("keyup", remember);
     view.scrollDOM.addEventListener("scroll", remember);
 
@@ -672,6 +702,7 @@ export function Buffer({
       cm?.off("vim-mode-change", updateCursorMode);
       view.dom.removeEventListener("focusin", focus);
       view.dom.removeEventListener("dblclick", doubleClick);
+      view.dom.removeEventListener("click", click);
       view.dom.removeEventListener("keyup", remember);
       view.scrollDOM.removeEventListener("scroll", remember);
       if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);

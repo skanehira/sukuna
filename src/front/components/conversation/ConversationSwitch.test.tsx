@@ -62,7 +62,7 @@ it.each([false, true])(
     const region = screen.getByRole("region", { name: "会話を始める・切り替える" });
     await waitFor(() =>
       expect(region.querySelector('[role="listbox"]')?.textContent).toBe(
-        "one会話: 相談#4 ready1  one で会話を始める  2  worktree を作って会話を始める  two3  two で会話を始める  ",
+        "one会話: 相談#4 ready1  one で会話を始める2  worktree を作って会話を始めるtwo3  two で会話を始める",
       ),
     );
     expect(region.querySelectorAll(".cm-editor")).toHaveLength(0);

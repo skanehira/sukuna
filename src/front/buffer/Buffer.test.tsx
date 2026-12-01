@@ -538,11 +538,9 @@ describe("桁の装飾", () => {
       lines: [{ kind: "menu", text: "1  続ける  実行する", cols: ["1", "続ける", "実行する"] }],
     });
 
-    expect([...view.dom.querySelectorAll(".cm-column")].map((el) => el.textContent)).toEqual([
-      "1",
-      "続ける",
-      "実行する",
-    ]);
+    expect(
+      [...view.dom.querySelectorAll(".cm-menu-number, .cm-menu-name")].map((el) => el.textContent),
+    ).toEqual(["1", "続ける"]);
     expect(view.state.doc.toString()).toBe("1  続ける  実行する");
   });
 
@@ -555,6 +553,84 @@ describe("桁の装飾", () => {
 
     expect(lineClasses(view.state, 3)).toEqual(["cm-kind-tool"]);
     expect(view.state.doc.line(4).text).toBe("残すコマンド");
+  });
+});
+
+describe("バッファのウィンドウのメニューの行", () => {
+  it("続く 3 つのメニューの行が 1 つの並びのボタンとして描かれ、カーソルのあるボタンにだけ選んだ印が付き、並びの下にそのボタンの名前と説明が出る。並びの外へ出ると説明の行が消える", () => {
+    const { view } = mount({
+      lines: [
+        text("上の行"),
+        { kind: "menu", text: "送る  1 通にまとめて届く", main: true },
+        { kind: "menu", text: "下書き  AI は動かない" },
+        { kind: "menu", text: "止める  このスレッドだけ", danger: true },
+        text("下の行"),
+      ],
+    });
+    const read = () => ({
+      rows: [...view.contentDOM.querySelectorAll(".cm-line")].map((line) =>
+        [...line.querySelectorAll(".cm-menu-button")].map((button) => button.textContent),
+      ),
+      cursor: [...view.contentDOM.querySelectorAll(".cm-menu-cursor")].map(
+        (button) => button.textContent,
+      ),
+      description: view.contentDOM.querySelector(".cm-menu-description")?.textContent ?? null,
+      number: view.dom.querySelector(".cm-cursor-number")?.textContent,
+      selected: [...view.contentDOM.querySelectorAll(".cm-menu-selected")].map(
+        (button) => button.textContent,
+      ),
+      blockCursorHidden: view.scrollDOM.classList.contains("cm-menu-on-cursor"),
+    });
+
+    view.dispatch({ selection: { anchor: view.state.doc.line(3).from + 4 } });
+    const onSecond = read();
+    view.dispatch({
+      selection: { anchor: view.state.doc.line(1).from, head: view.state.doc.line(2).to },
+    });
+    const selecting = read().selected;
+    view.dispatch({
+      selection: { anchor: view.state.doc.line(1).from, head: view.state.doc.line(2).from },
+    });
+    const beforeButtons = read().selected;
+    view.dispatch({ selection: { anchor: view.state.doc.line(5).from } });
+
+    expect(onSecond).toEqual({
+      rows: [[], ["1  送る", "2  下書き", "3  止める"], []],
+      cursor: ["2  下書き"],
+      description: "下書き: AI は動かない",
+      number: "2",
+      selected: [],
+      blockCursorHidden: true,
+    });
+    expect([selecting, beforeButtons]).toEqual([["1  送る"], []]);
+    expect(read()).toEqual({
+      rows: [[], ["1  送る", "2  下書き", "3  止める"], []],
+      cursor: [],
+      description: null,
+      number: "5",
+      selected: [],
+      blockCursorHidden: false,
+    });
+  });
+
+  it("選んだ選択肢のボタンにだけ、選んだ印の枠と名前が付く", () => {
+    const { view } = mount({
+      lines: [
+        text("Q1. どれにしますか"),
+        { kind: "menu", text: "A  この選択肢を選ぶ" },
+        { kind: "menu", text: "B  ✓ 選んだ (まだ送っていない)", done: true },
+      ],
+    });
+
+    expect(
+      [...view.contentDOM.querySelectorAll(".cm-menu-button")].map((button) => ({
+        button: button.className,
+        name: button.querySelector(".cm-menu-name")?.className,
+      })),
+    ).toEqual([
+      { button: "cm-menu-button", name: "cm-menu-name" },
+      { button: "cm-menu-button cm-menu-button-done", name: "cm-menu-name cm-menu-done" },
+    ]);
   });
 });
 

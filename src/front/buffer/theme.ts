@@ -31,14 +31,20 @@ export const SPEAKER_TAG = "cm-speaker-tag";
 export const SPEAKER_YOU = "cm-speaker-you";
 export const SPEAKER_AI = "cm-speaker-ai";
 export const MENU = "cm-menu";
-export const MENU_START = "cm-menu-start";
-export const MENU_END = "cm-menu-end";
+export const MENU_BUTTON = "cm-menu-button";
+export const MENU_BUTTON_MAIN = "cm-menu-button-main";
+export const MENU_BUTTON_DANGER = "cm-menu-button-danger";
+export const MENU_BUTTON_DONE = "cm-menu-button-done";
+export const MENU_CURSOR = "cm-menu-cursor";
+export const MENU_SELECTED = "cm-menu-selected";
+export const MENU_ON_CURSOR = "cm-menu-on-cursor";
 export const MENU_NUMBER = "cm-menu-number";
+export const MENU_GAP = "cm-menu-gap";
 export const MENU_NAME = "cm-menu-name";
-export const MENU_EFFECT = "cm-menu-effect";
 export const MENU_MAIN = "cm-menu-main";
 export const MENU_DANGER = "cm-menu-danger";
 export const MENU_DONE = "cm-menu-done";
+export const MENU_DESCRIPTION = "cm-menu-description";
 export const COLUMN = "cm-column";
 export const COLUMN_HANG = "cm-hang";
 export const TOOL_ELBOW = "cm-tool-elbow";
@@ -98,24 +104,92 @@ function createBufferTheme(side: BufferSide): Extension {
           },
         }),
     [`.cm-line.${MENU}`]: {
-      whiteSpace: "pre",
-      marginLeft: "8px",
-      marginRight: "16px",
-      padding: "0 8px",
-      borderLeft: "1px solid var(--color-line)",
-      borderRight: "1px solid var(--color-line)",
-      borderTop: "1px solid var(--color-line)",
+      paddingTop: "4px",
+      backgroundColor: "transparent",
       borderRadius: "0",
+    },
+    [`.${MENU_BUTTON}`]: {
+      display: "inline-block",
+      maxWidth: "100%",
+      boxSizing: "border-box",
+      verticalAlign: "top",
+      margin: "4px 8px 4px 0",
+      padding: "4px 12px 4px 8px",
+      border: "1px solid var(--color-line)",
+      borderRadius: "6px",
       backgroundColor: "var(--color-surface)",
+      color: "var(--color-ink)",
+      fontSize: "13px",
+      fontWeight: "500",
+      cursor: "pointer",
+    },
+    [`.${MENU_NUMBER}`]: {
+      display: "inline-block",
+      width: "1.4rem",
+      boxSizing: "border-box",
+      border: "1px solid var(--color-line)",
+      borderRadius: "4px",
+      textAlign: "center",
+      fontFamily: "var(--font-mono)",
+      fontSize: "11px",
+      lineHeight: "16px",
+      verticalAlign: "1px",
+      color: "var(--color-muted)",
+    },
+    [`.${MENU_GAP}`]: { fontSize: "0", marginLeft: "8px" },
+    [`.${MENU_NAME}.${MENU_DANGER}`]: { color: "var(--color-wait)" },
+    [`.${MENU_BUTTON_DONE}`]: { borderColor: "var(--color-accent)" },
+    [`.${MENU_NAME}.${MENU_DONE}`]: { color: "var(--color-accent)" },
+    [`.${MENU_NAME}.${MENU_DONE}::before`]: { content: '"✓ "' },
+    [`.${MENU_BUTTON}.${MENU_SELECTED}`]: { backgroundColor: "var(--color-sel)" },
+    [`&.cm-focused .${MENU_CURSOR}`]: {
+      borderColor: "var(--color-accent)",
+      outline: "2px solid var(--color-accent)",
+      outlineOffset: "2px",
+    },
+    [`&.cm-focused .${MENU_CURSOR}:not(.${MENU_BUTTON_MAIN})`]: {
+      backgroundColor: "var(--color-sel)",
+    },
+    [`.${MENU_BUTTON}.${MENU_BUTTON_MAIN}`]: {
+      backgroundColor: "var(--color-accent)",
+      borderColor: "var(--color-accent)",
+      color: "var(--color-surface)",
+      fontWeight: "700",
+    },
+    [`.${MENU_BUTTON}.${MENU_BUTTON_MAIN}.${MENU_BUTTON_DANGER}`]: {
+      backgroundColor: "var(--color-wait)",
+      borderColor: "var(--color-wait)",
+    },
+    [`.${MENU_BUTTON_MAIN} .${MENU_NAME}`]: { color: "var(--color-surface)" },
+    [`.${MENU_BUTTON_MAIN} .${MENU_NUMBER}`]: {
+      borderColor: "var(--color-surface)",
+      color: "var(--color-surface)",
+    },
+    [`.${MENU_BUTTON}.${MENU_BUTTON_MAIN}.${MENU_SELECTED}`]: {
+      backgroundColor: "var(--color-sel)",
+      borderColor: "var(--color-accent)",
+      color: "var(--color-ink)",
+    },
+    [`.${MENU_BUTTON_MAIN}.${MENU_SELECTED} .${MENU_NAME}`]: { color: "inherit" },
+    [`.${MENU_BUTTON_MAIN}.${MENU_SELECTED} .${MENU_NAME}.${MENU_DANGER}`]: {
+      color: "var(--color-wait)",
+    },
+    [`.${MENU_BUTTON_MAIN}.${MENU_SELECTED} .${MENU_NUMBER}`]: {
+      borderColor: "var(--color-line)",
+      color: "var(--color-muted)",
+    },
+    [`.${MENU_DESCRIPTION}`]: {
+      display: "none",
+      padding: `0 ${side === "tree" ? "8px" : side === "right" ? "12px" : "16px"} 4px ${linePad}`,
+      fontSize: "12px",
+      lineHeight: "20px",
+      color: "var(--color-muted)",
+      whiteSpace: "nowrap",
       overflow: "hidden",
       textOverflow: "ellipsis",
     },
-    [`.cm-line.${MENU_START}`]: { borderTopLeftRadius: "6px", borderTopRightRadius: "6px" },
-    [`.cm-line.${MENU_END}`]: {
-      borderBottom: "1px solid var(--color-line)",
-      borderBottomLeftRadius: "6px",
-      borderBottomRightRadius: "6px",
-    },
+    [`&.cm-focused .${MENU_DESCRIPTION}`]: { display: "block" },
+    [`&.cm-focused > .cm-scroller.${MENU_ON_CURSOR} > .cm-vimCursorLayer`]: { display: "none" },
     [`.cm-line.${KIND_CLASS}colhead`]: {
       borderBottom: "1px solid var(--color-line)",
       borderRadius: "0",
@@ -208,25 +282,6 @@ function createBufferTheme(side: BufferSide): Extension {
       overflow: "hidden",
       textOverflow: "ellipsis",
     },
-    [`.${COLUMN}.${MENU_NUMBER}`]: {
-      width: "1.4rem",
-      boxSizing: "border-box",
-      border: "1px solid var(--color-line)",
-      borderRadius: "4px",
-      textAlign: "center",
-      fontFamily: "var(--font-mono)",
-      fontSize: "11px",
-      color: "var(--color-muted)",
-    },
-    [`.${COLUMN}.${MENU_NUMBER}.${MENU_MAIN}`]: {
-      borderColor: "var(--color-accent)",
-      color: "var(--color-accent)",
-    },
-    [`.${COLUMN}.${MENU_NAME}`]: { fontSize: "13px", fontWeight: "500" },
-    [`.${COLUMN}.${MENU_NAME}.${MENU_MAIN}`]: { fontWeight: "700" },
-    [`.${COLUMN}.${MENU_NAME}.${MENU_DANGER}`]: { color: "var(--color-wait)" },
-    [`.${COLUMN}.${MENU_NAME}.${MENU_DONE}`]: { color: "var(--color-accent)" },
-    [`.${COLUMN}.${MENU_EFFECT}`]: { fontSize: "12px", color: "var(--color-muted)" },
     [`.${COLUMN}.${SPEAKER_TAG}`]: {
       display: "inline-block",
       borderRadius: "4px",
@@ -266,7 +321,7 @@ function createBufferTheme(side: BufferSide): Extension {
     ".cm-activeLine": { backgroundColor: "transparent" },
     [activeLine]: { backgroundColor: "var(--color-raised)" },
     "&:not(.cm-focused) .cm-cursorLayer": { display: "none" },
-    [`${activeLine}.${MENU}`]: { backgroundColor: "var(--color-sel)" },
+    [`${activeLine}.${MENU}`]: { backgroundColor: "transparent" },
     [`${activeLine}.${BAND_YOU}`]: { backgroundColor: "var(--color-line)" },
     [`&.cm-focused > .cm-scroller.${STEADY_CURSOR} > .cm-vimCursorLayer`]: {
       animationName: "none !important",

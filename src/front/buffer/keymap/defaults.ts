@@ -1,6 +1,8 @@
 import type { KeymapEntry } from "./registry";
 const normal: [string, string][] = [
   ["<CR>", "open"],
+  ["h", "menu.prev"],
+  ["l", "menu.next"],
   ["-", "back"],
   [":", "cmdline"],
   ["q", "right.close"],

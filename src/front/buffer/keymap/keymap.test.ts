@@ -87,6 +87,22 @@ describe("今の割り当て", () => {
       ),
     ).toEqual([]);
   });
+  it("lines を持つ動作は、組み込みのキーと lines を持たない動作の同じキーとは重ならず、行の種類が重なる lines を持つ動作と先頭の重なるキーとは重なる", () => {
+    const registry = new ActionRegistry();
+    registry.register({ ...action, name: "menu.right", lines: ["menu"] });
+    registry.register({ ...action, name: "menu.other", lines: ["menu", "row"] });
+    registry.register({ ...action, name: "anywhere" });
+    const plain: KeymapEntry = { keys: "l", context: "normal", to: { action: "anywhere" } };
+    const sameKind: KeymapEntry = { keys: "l", context: "normal", to: { action: "menu.other" } };
+    const longer: KeymapEntry = { keys: "lx", context: "normal", to: { action: "anywhere" } };
+    const next: KeymapEntry = { keys: "l", context: "normal", to: { action: "menu.right" } };
+
+    expect([
+      findConflicts([plain], next, registry),
+      findConflicts([sameKind, longer], next, registry),
+      findConflicts([next], plain, registry),
+    ]).toEqual([[], [sameKind, longer], [{ keys: "l", context: "normal", to: { keys: "l" } }]]);
+  });
   it("組み込みキーが有効な表示だけを重なりに数える", () => {
     const registry = new ActionRegistry();
     registry.register({ ...action, name: "diff.open", views: ["diff"] });

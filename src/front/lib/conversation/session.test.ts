@@ -4,6 +4,7 @@ import type { ConversationMessage } from "../../../shared/conversation/api";
 import type { BufferHandle } from "../../buffer/Buffer";
 import { BufferController, type PromptSpec } from "../../buffer/controller";
 import type { LineInfo } from "../../buffer/line";
+import { menuRun } from "../../buffer/menu";
 import { Realtime, type RealtimeSocket } from "../realtime";
 import { unlocatedConsultationNotice } from "../../../shared/progress/draft";
 import { ConversationApiError } from "./api";
@@ -1388,6 +1389,26 @@ it("履歴では未送信のまま片づけた選択肢を表示だけにし、�
       { kind: "menu", text: "方式A  この選択肢を選ぶ", action: "conversation.answered" },
       { kind: "menu", text: "方式B  ✓ 送った回答", action: "conversation.answered" },
       { kind: "text", text: "→ あなたの回答: 続けてください", action: undefined },
+    ]);
+  } finally {
+    disconnect();
+  }
+});
+
+it("選択式の質問のメニューの行は、問いごとのボタンの並びと、回答をまとめて送るボタンの並びに分かれる", async () => {
+  const { f, disconnect } = await answeringFixture([firstQuestion, anotherQuestion]);
+  try {
+    const lines = f.lines();
+    const runs: string[][] = [];
+    for (let index = 0; index < lines.length; index += 1) {
+      const run = menuRun(lines, index);
+      if (run?.start === index) runs.push(lines.slice(run.start, run.end).map(({ text }) => text));
+    }
+
+    expect(runs).toEqual([
+      ["方式A  この選択肢を選ぶ", "方式B  この選択肢を選ぶ", "Q1 に文章で答える"],
+      ["方式A  この選択肢を選ぶ", "方式B  この選択肢を選ぶ", "Q2 に文章で答える"],
+      ["回答をまとめて送る (0 / 2 件)  答えていない質問が 2 件ある"],
     ]);
   } finally {
     disconnect();
