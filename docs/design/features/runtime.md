@@ -1176,8 +1176,8 @@ interface GhRunner {
 | 偽物の台本の `subagent` の段と `finishSubagent` | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 偽物の `shell` の段のコマンドの実行の口 (既定は `/bin/sh -c`) | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
-| git の Port の偽物 (画面のサーバーとランナーの Port が共有する状態、台本、呼び出しの記録) | テストの補助 | `src/test/fake-git/` | 作る |
-| git の Port を外から受け取る口 | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、各機能の `*-dependencies.ts` | 足す |
+| git の Port の偽物 (画面のサーバーとランナーの Port が共有する状態、台本、呼び出しの記録) | テストの補助 | `src/test/fake-git.ts` | 作る |
+| git の Port を外から受け取る口 | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/server/modules/flow/adapter/design-dependencies.ts`、`src/server/modules/flow/adapter/pr-dependencies.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts`、`src/runner/modules/flow/adapter/design-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts` | 足す |
 | ファイルの検索の `ls-files` と `check-ignore` を `GitRunner` で起動する | インフラ | `src/server/modules/workspace/adapter/rg.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
 | 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
