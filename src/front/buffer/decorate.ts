@@ -199,7 +199,7 @@ function menuDecorations(
   const button = [MENU_BUTTON];
   if (line.main === true) button.push(MENU_BUTTON_MAIN);
   if (line.danger === true) button.push(MENU_BUTTON_DANGER);
-  if (line.done === true) button.push(MENU_BUTTON_DONE);
+  if (line.done === true && line.danger !== true) button.push(MENU_BUTTON_DONE);
   if (cursor === index) button.push(MENU_CURSOR);
   if (selected) button.push(MENU_SELECTED);
   const nameClasses = [MENU_NAME];

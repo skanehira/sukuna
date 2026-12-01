@@ -137,9 +137,9 @@ function createBufferTheme(side: BufferSide): Extension {
       color: "var(--color-muted)",
     },
     [`.${MENU_GAP}`]: { fontSize: "0", marginLeft: "8px" },
-    [`.${MENU_NAME}.${MENU_DANGER}`]: { color: "var(--color-wait)" },
     [`.${MENU_BUTTON_DONE}`]: { borderColor: "var(--color-accent)" },
     [`.${MENU_NAME}.${MENU_DONE}`]: { color: "var(--color-accent)" },
+    [`.${MENU_NAME}.${MENU_DANGER}`]: { color: "var(--color-wait)" },
     [`.${MENU_NAME}.${MENU_DONE}::before`]: { content: '"✓ "' },
     [`.${MENU_BUTTON}.${MENU_SELECTED}`]: { backgroundColor: "var(--color-sel)" },
     [`&.cm-focused .${MENU_CURSOR}`]: {

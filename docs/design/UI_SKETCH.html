@@ -56,7 +56,7 @@ input, textarea, select { color:var(--ink); }
 .app-btn-main { background:var(--accent); border-color:var(--accent); color:var(--surface); font-weight:700; }
 .app-btn-main .app-cap, .iw .app-btn-main .app-cap { background:transparent; border-color:var(--surface); color:var(--surface); }
 .app-btn-danger { color:var(--wait); } .app-btn-main.app-btn-danger { background:var(--wait); border-color:var(--wait); color:var(--surface); }
-.app-btn-done { border-color:var(--accent); color:var(--accent); } .app-btn-done .app-btn-name::before { content:"✓ "; }
+.app-btn-done:not(.app-btn-danger) { border-color:var(--accent); color:var(--accent); } .app-btn-done .app-btn-name::before { content:"✓ "; }
 .iw:focus-within .app-btn.iw-btn-cur, .cm-focused .app-btn.iw-btn-cur { outline:2px solid var(--accent); outline-offset:2px; border-color:var(--accent); }
 .iw:focus-within .app-btn.iw-btn-cur:not(.app-btn-main), .cm-focused .app-btn.iw-btn-cur:not(.app-btn-main) { background:var(--sel); }
 .iw .app-btn.iw-vis { background:var(--sel); }

@@ -235,6 +235,22 @@ describe("部品のウィンドウのメニューの行", () => {
     }).toEqual({ main: true, done: true, danger: true, outlined: [], described: null });
   });
 
+  it("選んだ印が止める操作と重なると、カーソルの無いボタンの枠は選んだ色にならず、名前は止める操作の色で「✓」が付く", () => {
+    const { window } = setup([
+      text("上の行"),
+      { kind: "menu", text: "止める", action: "t.halt", danger: true, done: true },
+    ]);
+    const [, button] = itemRows(window);
+    const name = button.querySelector(".item-text")!.lastElementChild!;
+
+    expect({
+      line: button.classList.contains("border-line"),
+      accent: button.classList.contains("border-accent"),
+      wait: name.classList.contains("text-wait"),
+      check: name.classList.contains("before:content-['✓_']"),
+    }).toEqual({ line: true, accent: false, wait: true, check: true });
+  });
+
   const tall = (): LineInfo[] => [
     ...Array.from({ length: 10 }, (_, index) => text(`上${index}`)),
     { kind: "menu", text: "一", action: "t.a" },
