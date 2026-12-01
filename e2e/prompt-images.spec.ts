@@ -3,7 +3,7 @@ import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像の縮小が番号付きで並び、送ると発言に画像が付く", async ({
+test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像の縮小が番号付きで並び、送ると発言の下に画像が出る", async ({
   page,
   context,
   baseURL,
@@ -59,6 +59,15 @@ test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
   await expect(conversation.locator(".cm-kind-speaker")).toHaveCount(1);
-  await expect(conversation.locator(".cm-kind-note")).toHaveCount(1);
-  await capture(page, "送った発言に画像 1 件が付いた状態");
+  await expect(
+    conversation.locator(".cm-line", { hasText: "画像 1 / 1 (Enter で元の大きさで開く)" }),
+  ).toBeVisible();
+  const sent = conversation.getByRole("img", { name: "画像 1 / 1" });
+  await expect(sent).toBeVisible();
+  await expect
+    .poll(() => sent.evaluate((image: HTMLImageElement) => image.naturalWidth), {
+      timeout: 10_000,
+    })
+    .toBeGreaterThan(0);
+  await capture(page, "送った発言の下に画像の行と画像が出た状態");
 });

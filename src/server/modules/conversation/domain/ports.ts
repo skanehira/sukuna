@@ -67,7 +67,6 @@ export type ImageStorage = {
     conversationId: string,
     imageId: string,
   ): Result<{ mediaType: string; data: Uint8Array<ArrayBuffer> }, ConversationError>;
-  exists(path: string): boolean;
 };
 export type ConversationDependencies = {
   repository: ConversationRepository;

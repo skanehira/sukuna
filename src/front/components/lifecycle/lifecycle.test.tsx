@@ -601,6 +601,42 @@ it("（US-014）右のスレッドの記録でもツールの結果の画像を�
   }
 });
 
+it("（US-047）右のスレッドの記録でも発言の画像を行の下に出し、画像の行で Enter を押すと元の大きさの画像を開く", async () => {
+  const url = "/api/conversations/t1/images/01J0000000000000000000000A";
+  const app = mount("/conversations/c1?thread=t1", (request) =>
+    request.path.startsWith("/api/conversations/t1/events?")
+      ? Response.json({
+          events: [
+            {
+              seq: 1,
+              createdAt: 1,
+              type: "user_message",
+              payload: {
+                text: "この画面を見て",
+                images: [
+                  { path: "images/t1/01J0000000000000000000000A.png", media_type: "image/png" },
+                ],
+                origin: "developer",
+              },
+            },
+          ],
+          lastSeq: 1,
+          hasMore: false,
+        })
+      : undefined,
+  );
+  try {
+    const threadTitle = "スレッド: 在庫の質問";
+    await find(threadTitle, "画像 1 / 1 (Enter で元の大きさで開く)");
+    const preview = screen.getByRole("region", { name: threadTitle });
+    expect(within(preview).getByRole("img", { name: "画像 1 / 1" })).toHaveAttribute("src", url);
+    key(choose(threadTitle, "画像 1 / 1 (Enter で元の大きさで開く)"), "Enter");
+    await waitFor(() => expect(app.openExternal.mock.calls).toEqual([[url]]));
+  } finally {
+    app.close();
+  }
+});
+
 it("（US-014）右に開いたスレッドの記録でも結果を畳んで出し、要約の行の Enter で開閉でき、イベントが届いても開いた結果は開いたまま残る", async () => {
   const records: unknown[] = [
     {

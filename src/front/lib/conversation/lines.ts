@@ -82,6 +82,9 @@ export function stoppedText(
 export function conversationImageUrl(conversationId: string, imageId: string): string {
   return `/api/conversations/${encodeURIComponent(conversationId)}/images/${encodeURIComponent(imageId)}`;
 }
+function imageIdOf(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "");
+}
 function toolLabel(name: string, input: unknown, cwd: string): string {
   const tool = name.startsWith("mcp__") ? name.split("__").at(-1)! : name;
   return `${tool}(${toolSubject(name, input, cwd)})`;
@@ -202,15 +205,14 @@ export function eventLines(
       if (origin === "finish_proposal") return [line("separator", "確定事項の案を求めました")];
       return [
         line("speaker", "あなた"),
-        ...body(text),
-        ...(images.length
-          ? [
-              line(
-                "note",
-                `画像 ${images.length} 件${event.missingImages ? ` (見つかりません ${event.missingImages} 件)` : ""}`,
-              ),
-            ]
-          : []),
+        ...(text === "" ? [] : body(text)),
+        ...images.map((image, index): ConversationLine => {
+          const alt = `画像 ${index + 1} / ${images.length}`;
+          return {
+            ...line("tool", `${alt} (Enter で元の大きさで開く)`),
+            image: { url: conversationImageUrl(id, imageIdOf(image.path)), alt },
+          };
+        }),
       ];
     }
     case "assistant_text":

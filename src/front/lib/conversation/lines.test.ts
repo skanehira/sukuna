@@ -93,14 +93,17 @@ describe("会話の行", () => {
       );
     },
   );
-  it("発言は札と本文、画像の件数を順に並べる", () => {
+  it("（US-047）画像 2 件の発言は、札と本文の行の後に、送った画像の行を貼った順に並べ、画像の API で開く", () => {
     expect(
       eventLines(
         event(1, {
           type: "user_message",
           payload: {
             text: "指示\n次の行",
-            images: [{ path: "image-1", media_type: "image/png" }],
+            images: [
+              { path: "images/c1/01J0000000000000000000000A.png", media_type: "image/png" },
+              { path: "images/c1/01J0000000000000000000000B.gif", media_type: "image/gif" },
+            ],
             origin: "developer",
           },
         }),
@@ -111,7 +114,51 @@ describe("会話の行", () => {
       { kind: "speaker", text: "あなた", seq: 1 },
       { kind: "text", text: "指示", seq: 1, seqLine: 0 },
       { kind: "text", text: "次の行", seq: 1, seqLine: 1 },
-      { kind: "note", text: "画像 1 件", seq: 1 },
+      {
+        kind: "tool",
+        text: "画像 1 / 2 (Enter で元の大きさで開く)",
+        seq: 1,
+        image: {
+          url: "/api/conversations/c1/images/01J0000000000000000000000A",
+          alt: "画像 1 / 2",
+        },
+      },
+      {
+        kind: "tool",
+        text: "画像 2 / 2 (Enter で元の大きさで開く)",
+        seq: 1,
+        image: {
+          url: "/api/conversations/c1/images/01J0000000000000000000000B",
+          alt: "画像 2 / 2",
+        },
+      },
+    ]);
+  });
+  it("（US-047）本文が空の発言は、札の次を画像の行にする", () => {
+    expect(
+      eventLines(
+        event(1, {
+          type: "user_message",
+          payload: {
+            text: "",
+            images: [{ path: "images/c1/01J0000000000000000000000A.png", media_type: "image/png" }],
+            origin: "developer",
+          },
+        }),
+        "c1",
+        "/project",
+      ),
+    ).toEqual([
+      { kind: "speaker", text: "あなた", seq: 1 },
+      {
+        kind: "tool",
+        text: "画像 1 / 1 (Enter で元の大きさで開く)",
+        seq: 1,
+        image: {
+          url: "/api/conversations/c1/images/01J0000000000000000000000A",
+          alt: "画像 1 / 1",
+        },
+      },
     ]);
   });
   it.each([
