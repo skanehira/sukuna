@@ -96,6 +96,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | テーブル・列 | 書くプロセス | 理由 |
 | --- | --- | --- |
 | `conversations` の行の作成、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_activity_at`、`title`、`background_tasks` | ランナー | 会話を始められないときに行を残さない。状態は AI の出力から決まる。`cwd` と `worktree_id` は、worktree の削除のときだけ画面のサーバーも書く (表の下の、2 つのプロセスが書く列) |
+| `conversations` の `status_line` | ランナー | 会話の実行の知らせから決まる (`features/status-line.md`「値の持ち方」) |
 | `conversations` の `recap_seq`、`recap_failed_at` | ランナー | 目次などの更新はランナーで動く (`features/recap.md`) |
 | `toc_entries` の行の追加 (番ごとの更新) | ランナー | 目次などの更新が章を足す (`features/recap.md`) |
 | `toc_entries` の `title`・`start_seq` の修正 | 画面のサーバー | 開発者が目次を直す (`features/recap.md`) |
@@ -115,6 +116,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | `issues` と `issue_dependencies` の、下書きの行 | 画面のサーバー | 下書きは開発者だけが書く (`features/issue.md`) |
 | `issues` と `issue_dependencies` の、下書きでない行。下書きから精査待ちへ移す書き込み。`issue_events` | ランナー (自動フロー) | DESIGN.md「横断規約 > 自動フローと既存のスキル」 |
 | `settings` のキー `usage.rate_limit` | ランナー | AI の実行の知らせから決まる (`features/project-settings.md`) |
+| `settings` のキー `usage.windows` | ランナー | 利用量の問い合わせと利用枠のイベントから決まる (`features/status-line.md`「利用枠の取り方」) |
 | `settings` のキー `runner-release:<会話の id>` | ランナー | 終了保存までの実行の予約 (`features/stock-thread.md`「終了の予約に使う内部の口」) |
 | `settings` のキー `runner-workspace-switch:<要求の UUID>` | ランナー、画面のサーバー | ランナーが切り替え結果を、画面のサーバーが取消しを書く (`features/worktree-terminal.md` の作業場所の切り替え API) |
 | `settings` の `runner-stock-send:` で始まるキー | ランナー、画面のサーバー | ストック送信の受付結果と取消し (`features/stock-thread.md`「POST /api/conversations/:id/stock/send」) |
@@ -240,7 +242,8 @@ type RunnerNotice =
   | { kind: "conversation"; conversation_id: string; seq: number; run_state: RunState; project_id: string; issue_id: string | null }
   | { kind: "delta"; conversation_id: string; text: string }
   | { kind: "output_tokens"; conversation_id: string; tokens: number }
-  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "recap" | "stock" | "threads")[] }
+  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "recap" | "stock" | "threads" | "status_line")[] }
+  | { kind: "usage_windows"; windows: UsageWindows } // features/status-line.md「値の持ち方」
   | { kind: "issue"; issue_id: string; project_id: string; seq: number }
   | { kind: "project"; project_id: string }
   | { kind: "notice"; level: "info" | "error"; message: string; conversation_id?: string; issue_id?: string }
@@ -251,7 +254,8 @@ type RunnerNotice =
 - `delta` は、AI の発言の書きかけの文字である。保存しない。会話ごとに 100 ミリ秒の間の分をまとめて 1 件にする
 - `delta` を出すのは、サブエージェントでない AI の発言 (`parent_tool_use_id` が無いもの) だけにする。1 つの会話で同時に書きかけになる発言は 1 つである
 - `output_tokens` は、作業中の表示に出す、AI が出力したトークンの数である。数え方は「番の途中の出力トークンの数」に従う。保存しない。会話ごとに 500 ミリ秒の間に変わった分を、最後の値の 1 件にまとめる
-- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、目次など、ストック、スレッド)
+- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、目次など、ストック、スレッド、ステータスラインの値)
+- `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
 - 目次などの更新が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
 - `issue` は、`issue_events` に記録を足したときに出す (状態の移り変わり、`worktree_kept` など)。`seq` は `issue_events.seq` である
 - `notice` は、画面へ出すお知らせである。例: 利用枠切れで止まった、自動で再開した
@@ -375,19 +379,21 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 
 | SDK のメッセージ | `AgentOutput` | 記録 |
 | --- | --- | --- |
-| `system` の `init` | `init` (`session_id`) | 書かない。`init` のスキルとコマンドは名前だけで説明が無いので、候補の一覧には使わない |
+| `system` の `init` | `init` (`session_id`、`model`、`fast_mode_state`) | 書かない。`init` のスキルとコマンドは名前だけで説明が無いので、候補の一覧には使わない。モデルと fast mode は `conversations.status_line` に写す (`features/status-line.md`「値の集め方」) |
 | `stream_event` の `content_block_delta` の `text_delta` | `text_delta` | 書かない。サブエージェントでなければ知らせの `delta` にする。文字数を出力トークンの数の見積もりに足す |
 | `stream_event` の `message_start` | `message_start` | 書かない。出力トークンの数を数える区切りに使う |
 | `stream_event` の `content_block_delta` の `thinking_delta`・`input_json_delta` | `output_chars` (`thinking` か `partial_json` の文字数) | 書かない。出力トークンの数の見積もりに足す |
 | `stream_event` の `message_delta` の `usage.output_tokens` | `message_usage` (`outputTokens`) | 書かない。そのメッセージの出力トークンの数として、見積もりと置き換える |
 | `assistant` の `content` の `text` | `assistant_text` | `assistant_text` |
+| `assistant` の `message.usage` (サブエージェントでないもの) | `context_usage` (`model`、入力・キャッシュの作成・キャッシュの読み取りのトークンの和) | 書かない。番の中で最後の値を、番の終わりのコンテキストの使用率に使う |
 | `assistant` の `content` の `tool_use` | `tool_use` | `tool_use` |
 | `user` の `content` の `tool_result` | `tool_result` | `tool_result` |
 | `user` の `tool_use_result` の `structuredPatch` (Edit、Write の `update`) | `tool_result` の `diff` | `diff` (`hunks`) |
 | `user` の `tool_use_result` の `type: "create"` (Write) | `tool_result` の `diff` | `diff` (`content`) |
-| `result` | `turn_end` (`usage` と `total_cost_usd` を写す) | `turn_end` (`usage`、`cost_usd`)。止まった理由があれば続けて `stopped` |
+| `result` | `turn_end` (`usage`、`total_cost_usd`、`duration_api_ms`、`modelUsage` の各モデルの `contextWindow`、`fast_mode_state` を写す) | `turn_end` (`usage`、`cost_usd`)。止まった理由があれば続けて `stopped`。ステータスラインの値は `conversations.status_line` に写す |
 | `assistant` の `error` | `assistant_error` | 書かない。番の終わりの理由の判定に使う |
-| `rate_limit_event` | `rate_limit` | 書かない。会話ごとに最後の 1 件を覚え、受け取ったままの形をログに出す。`settings` の `usage.rate_limit` に保存する (形は `features/project-settings.md`「利用量」) |
+| `rate_limit_event` | `rate_limit` | 書かない。会話ごとに最後の 1 件を覚え、受け取ったままの形をログに出す。`settings` の `usage.rate_limit` に保存する (形は `features/project-settings.md`「利用量」)。`rateLimitType` と `utilization` があれば `usage.windows` も替える (`features/status-line.md`「利用枠の取り方」) |
+| Stop のフックの入力 (`agent_id` が無いもの) | `effort` (`effort.level`。無ければ null) | 書かない。番の終わりに `conversations.status_line` の effort に写す |
 | `system` の `task_started`、`task_notification`、`background_tasks_changed` | `background_task` | 書かない。止めるときに使う |
 | `system` の `task_started` で、`task_type` が `local_agent` | 上の `background_task` に加えて `subagent_started` (`uuid`、`taskId`、`runId`、`toolUseId`、`background`、`description`、`subagentType`、`prompt`) | `subagent_started` (本書「サブエージェントの記録」) |
 | `system` の `task_notification` | 上の `background_task` に加えて `subagent_ended` (`uuid`、`taskId`、`runId`、`status`、`summary`、`usage`) | その `task_id` の `subagent_started` をこの会話に書いてあるときだけ `subagent_ended`。ほかは書かない |
@@ -586,7 +592,7 @@ type ClientMessage =
 | `inbox` | `changed` (`conversation_ids`、`issue_ids`、`project_ids`) | 画面のサーバーの中の通し番号 | 画面が API で読み直す |
 | `conversation:<id>` | `event` (記録の 1 行)、`delta`、`output_tokens` (`tokens`)、`state` (`run_state`、`stop_reason`、`resets_at`)、`changed` (`parts`)、`resync` (`last_seq`) | `event` は記録の `seq`。ほかはその時点の `last_seq` | `after` より後の `event` を順に再送する。`state` と `changed` の分は画面が API で読み直す |
 | `issue:<id>` | `event` (`issue_events` の 1 行)、`changed` | `event` は `issue_events.seq` | `after` より後の `event` を再送する。ほかは画面が API で読み直す |
-| `app` | `notice` (お知らせ)、`runner` (`connected`)、`settings_changed`、`ping` (死活確認) | 画面のサーバーの中の通し番号 | 画面が API で読み直す |
+| `app` | `notice` (お知らせ)、`runner` (`connected`)、`settings_changed`、`usage_windows` (`UsageWindows`。`features/status-line.md`)、`ping` (死活確認) | 画面のサーバーの中の通し番号 | 画面が API で読み直す |
 
 `conversation:<id>` の `changed` の `parts` は、次の値の配列である。
 
@@ -598,6 +604,7 @@ type ClientMessage =
 | `recap` | 直近・目次・決まったこと・質問の一覧 (`features/recap.md`) | ランナー、画面のサーバー (手で直したとき、質問を判断済みにしたとき) |
 | `stock` / `threads` | ストック、スレッド (`features/stock-thread.md`) | ランナー、画面のサーバー |
 | `timeline` | タイムラインのファイル (`features/work-monitor.md`) | 画面のサーバー |
+| `status_line` | ステータスラインの値 (`features/status-line.md`) | ランナー |
 
 `app` の `notice` の `payload` は次の形である。
 
@@ -671,25 +678,29 @@ interface AgentSession {
   interrupt(): Promise<void>; // 前景のツールを止め、番を終わらせる。バックグラウンドのタスクも止める
   stopBackgroundTasks(): Promise<void>; // 番を止めずに、動いているバックグラウンドのタスクだけを止める
   commands(): Promise<Command[]>; // 開いている実行の supportedCommands()
+  usageWindows(): Promise<Result<UsageWindowsAnswer, AgentError>>; // 利用量の問い合わせ (features/status-line.md「利用枠の取り方」)
   close(): void;
 }
+type UsageWindowsAnswer = { available: boolean; fiveHour: { percent: number; resetsAt: number | null } | null; sevenDay: { percent: number; resetsAt: number | null } | null }; // percent は 0〜100、resetsAt は Unix ミリ秒
 type Command = { name: string; description: string }; // name は先頭の / を含まない (例: "dev-spec"、"codex:review")
 type AgentOutput =
-  | { kind: "init"; sessionId: string }
+  | { kind: "init"; sessionId: string; model: string; modelDisplayName: string | null; thinking: boolean | null; fast: boolean }
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
   | { kind: "message_start"; parentToolUseId: string | null }
   | { kind: "output_chars"; characters: number; parentToolUseId: string | null }
   | { kind: "message_usage"; outputTokens: number; parentToolUseId: string | null } // 1 つのメッセージの中の累計
   | { kind: "assistant_text"; uuid: string; text: string; parentToolUseId: string | null }
+  | { kind: "context_usage"; model: string; tokens: number } // サブエージェントでない発言の入力・キャッシュの作成・キャッシュの読み取りの和
+  | { kind: "effort"; level: string | null } // Stop のフックの入力
   | { kind: "tool_use"; uuid: string; toolUseId: string; name: string; input: unknown; parentToolUseId: string | null }
   | { kind: "tool_result"; uuid: string; toolUseId: string; isError: boolean; content: string; images: { mediaType: string; data: Buffer }[]; omittedImages: number; diff: DiffOutput | null; parentToolUseId: string | null }
   | { kind: "assistant_error"; error: string }
-  | { kind: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; resetsAt: number | null; overageStatus: string | null; errorCode: string | null; raw: unknown }
+  | { kind: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; resetsAt: number | null; overageStatus: string | null; errorCode: string | null; rateLimitType: string | null; utilization: number | null; raw: unknown } // utilization は 0〜1
   | { kind: "background_task"; taskId: string; running: boolean }
   | { kind: "background_tasks"; tasks: { taskId: string; ambient: boolean }[] } // background_tasks_changed の集合。ambient が無ければ false
   | { kind: "subagent_started"; uuid: string; taskId: string; runId: string | null; toolUseId: string | null; background: boolean; description: string; subagentType: string | null; prompt: string | null } // task_type が local_agent の task_started
   | { kind: "subagent_ended"; uuid: string; taskId: string; runId: string | null; status: "completed" | "failed" | "stopped"; summary: string; usage: { totalTokens: number; toolUses: number; durationMs: number } | null } // task_notification
-  | { kind: "turn_end"; subtype: string; usage: TokenUsage; costUsd: number; durationMs: number; permissionDenials: number; terminalReason: string | null }; // costUsd は total_cost_usd
+  | { kind: "turn_end"; subtype: string; usage: TokenUsage; costUsd: number; durationMs: number; apiDurationMs: number; contextWindows: Record<string, number>; fast: boolean; permissionDenials: number; terminalReason: string | null }; // costUsd は total_cost_usd、apiDurationMs は duration_api_ms (どちらも再開をまたいだ累計)
 type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number };
 ```
 
@@ -708,6 +719,9 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | 分岐 | `forkSession(元の session_id, { dir: 元の cwd })`。元の会話の履歴が成立していなければ 409 にする。返った ID は成立済みとしてスレッドの会話の行に保存し、最初の指示から `resume` で送る |
 | 質問への回答 | `canUseTool` の `AskUserQuestion` を `onQuestion` が返すまで保留し、`{ behavior: "allow", updatedInput: { questions, answers } }` を返す |
 | 許可の確認 | `AskUserQuestion` 以外の `canUseTool` は、許可の扱いに関係なく `onPermission` に回し、開発者に確かめる。`allowedTools` に入れたツールは、SDK が `canUseTool` を呼ばずに許可する |
+| モデルの表示名と思考 | `init` を受けたら、開いている実行の `supportedModels()` で `init` のモデルの ID を表示名に直す (決まりは `features/status-line.md`「値の集め方」)。思考は、同じときに `resolveSettings({ cwd })` の有効な設定の `alwaysThinkingEnabled` から決める。どちらも失敗したら null にし、実行は止めない |
+| effort | `options.hooks.Stop` にフックを 1 つ渡し、入力の `agent_id` が無ければ `effort.level` を `effort` の出力にする。フックは何も返さず、番の終わり方を変えない |
+| 利用量の問い合わせ | `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })` を呼ぶ。関数が無いとき、例外のとき、10 秒で返らないときは失敗にする。`rate_limits_available` を `available` に、`rate_limits.five_hour` / `seven_day` の `utilization` と `resets_at` (ISO 8601 を Unix ミリ秒に直す) を写す |
 | 候補の一覧 | 「候補の一覧の取り方」の表に従う |
 | 一覧だけを取る呼び出し | `query` を、値を出さない入力の流れと、`cwd`、`permissionMode: "bypassPermissions"`、`allowDangerouslySkipPermissions: true` で開く。`supportedCommands()` を待ち、結果が返っても失敗しても `close()` する。指示を送らないので、AI の利用枠を使わず、会話の記録も作らない。30 秒で返らなければ `close()` して失敗にする。子プロセスは会話の実行と同じく `spawnClaudeCodeProcess` で起動し、PID を記録する (「ランナーの再起動」の後始末に入れるため)。PoC `agent-sdk-commands` |
 | 1 回きりの呼び出し | `query` を `tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。目次などの更新 (`features/recap.md`) が使う |
@@ -801,6 +815,15 @@ type AppTool = {
 | `end` | `turn_end` を流す。値は `subtype` に入る。API の失敗を表すときは `terminal_reason: "api_error"` を添える |
 | `background` | 偽物の持つ集合にタスクを足し、`background_task` (`running: true`) と、集合の全体の `background_tasks` を流す。値はタスクの ID で、`{ "background": "t1", "ambient": true }` のように `ambient` を添えられる (無ければ偽) |
 | `subagent` | サブエージェントの 1 回を流す。形は下の箇条書きにある |
+
+ステータスラインの値 (`features/status-line.md`) を確かめるために、台本は次の項目も持てる。どれも省ける。
+
+| 台本の項目 | 動き |
+| --- | --- |
+| 最上位の `session` (`{ "model": "claude-opus-5-5", "modelDisplayName": "Opus 5.5", "thinking": true, "fast": false }`) | `init` にこの値を載せる。無ければ `model` は `"fake"`、ほかは null と偽にする |
+| `end` の段に添える `values` (例: `{ "end": "success", "values": { "apiDurationMs": 397000, "costUsd": 3.57, "contextTokens": 152000, "contextWindow": 1000000, "effort": "high" } }`) | `turn_end` の前に `context_usage` と `effort` を流し、`turn_end` の `apiDurationMs`・`costUsd`・`contextWindows` にこの値を入れる。無ければ `context_usage` と `effort` を流さず、`turn_end` の値は 0 と空にする |
+| `rate_limit` の段の `rateLimitType` と `utilization` | `rate_limit` の同じ項目に入れる |
+| 最上位の `usage_windows` (`{ "available": true, "fiveHour": null, "sevenDay": { "percent": 78, "resetsAt": 1796540400000 } }` か `"fail"`) | `usageWindows()` の答えにする。`"fail"` なら失敗を返す。無ければ `available: false` を返す |
 
 `subagent` の段は `{ "subagent": { "task": "a1", "description": "説明", "prompt": "依頼の文", "via": "Agent", "steps": [...], "end": { "status": "completed", "summary": "報告の文" } } }` の形にする。
 
@@ -926,6 +949,7 @@ interface GhRunner {
 | ランナーへの操作の受け付けと結果 (本文は出さない) | `info` | `runner.ipc` |
 | 番の終わり (`subtype`、費用、時間) | `info` | `runner.agent` |
 | 利用枠の知らせ (受け取ったままの形) | `info` | `runner.agent` |
+| 利用量の問い合わせ、モデルの一覧、設定の読み取りの失敗 (`features/status-line.md`) | `warn` | `runner.agent` |
 | 止まった理由 | `warn` | `runner.agent` |
 | 再起動のときに止めた子プロセスと、直した会話 | `info` | `runner.recovery` |
 | ランナーとのつながりの切断と回復 | `warn` | `server.runner-link` |

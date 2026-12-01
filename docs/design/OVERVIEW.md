@@ -94,6 +94,7 @@ stateDiagram-v2
 | 状況をつかむ | [一覧と通知](features/inbox.md) | 会話と issue を、次に対応する順に並べ、変化を知らせる |
 | 状況をつかむ | [作業の見守り](features/work-monitor.md) | 動いている AI の工程と進み具合を見せ、止める・続きを頼む |
 | 状況をつかむ | [サブエージェントの表示](features/subagent.md) | 会話の AI が任せたサブエージェントを 1 体ずつ分け、依頼・作業・報告と状況を見せる |
+| 状況をつかむ | [ステータス行](features/status-line.md) | 画面の下に、会話の AI の経過時間・料金・コンテキスト・利用枠・モデルを Claude Code と同じ形で出す |
 | 会話する | [会話](features/conversation.md) | AI に指示を送り、出力を読み、質問に答える |
 | 会話する | [会話の振り返り](features/recap.md) | 未読の先頭、答える質問、目次、決まったことを見せる |
 | 会話する | [ストックとスレッド](features/stock-thread.md) | 箇所を選んだ質問と指示を書きためて送る |

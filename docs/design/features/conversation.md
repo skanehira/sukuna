@@ -101,7 +101,6 @@
 - ツールの行の issue のツールは、名前が `mcp__sukuna__issue_` で始まるものとする。開く issue は、`issue_create` なら結果の番号、`issue_get`・`issue_update`・`issue_comment` なら引数の `number` で決める。`issue_list` の行は何も開かない
 - ツールの行に印があるときは、Enter で印の動きを先にする (`features/stock-thread.md`「印」)
 - 会話の画面のキーは、`features/buffer-ui.md` のキーの割り当ての仕組みで変えられる
-- 選択肢のボタンにカーソルがあるとき、ステータス行のキーの案内は「Enter この選択肢を選ぶ (もう一度で外す) / h / l ボタンを選ぶ / 番号 Enter 番号で選ぶ / i 入力」とする。h / l は `menu.prev` / `menu.next` の今のキーで出す
 - 「回答をまとめて送る」の行の説明は、全部に答えていれば「1 通にまとめて AI に届く」、答えていない質問があれば「答えていない質問が n 件ある」とする
 - 会話の題名は、最初に送った指示の 1 行目の先頭 40 文字とする。指示を送るまでの題名は「新しい会話」とする
 
@@ -584,12 +583,14 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
   "draft": { "text": "在庫の", "images": [], "updatedAt": 1764137000000, "updatedBy": "01J...タブ" },
   "queue": [{ "id": "01J...", "text": "BOM 付きのときも確かめて", "images": [], "position": 1, "stockItemId": null, "clientId": "01J...", "createdAt": 1764136000000 }],
   "pendingAnswers": { "questionSeq": 121, "answers": { "0": { "choices": ["A (推奨): 1 分ごとの定期処理で戻す"], "text": null } } },
-  "pendingPermission": null
+  "pendingPermission": null,
+  "statusLine": { "model": "Opus 5.5", "effort": "high", "thinking": true, "fast": false, "apiDurationMs": 397000, "costUsd": 3.57, "contextPercent": 15.2, "sessionId": "a02857f8-1c2d-4e5f-8a9b-0c1d2e3f4a5b" }
 }
 ```
 
 - `worktree` は `{ "id", "name", "branch" }` か null
 - `pendingPermission` は `{ "requestId", "seq", "toolName", "summary" }` か null
+- `statusLine` は、ステータス行に出す会話の値である。形と値の意味は `features/status-line.md`「値の持ち方」「画面への届け方」に従う。まだ値が無い項目は null にする
 - `queue` の `stockItemId` は、ストックから 1 件ずつ預けた指示の ID である。ほかは null とする
 - 複数のストックをまとめて預けた指示は `deliveryContext.stockIds` に元の ID を持つ。`deliveryContext.original` は、開発者の本文・画像・相談の範囲を持つ。取り消しと再送は「指示を届ける規則」に従う
 - `queue` の `clientId` は、入力欄から預けた指示の `clientMessageId` である。ストックから預けた指示では null

@@ -361,9 +361,19 @@ const TASK_DETAIL = [
   rkv("13:42", "0.00% → 50.00%  正常系が完了"),
   rkv("13:39", "着手"),
 ];
-const hk = (a, b, c) => ({ k: "key", cols: [a, b, c || "どこでも"] });
+/* ヘルプの名前の桁 (buffer-ui.md「ヘルプの中身」)。:map <キー> <名前> で使う動作の名前。組み込みのキーとコマンドは — */
+const HELP_NAME_BY_DESC = { "開く・選ぶ": "open", "その番号の操作を実行する (例: 2 Enter)": "open", "送る": "prompt.submit", "その選択肢で答える": "open" };
+const HELP_NAME_BY_KEY = { "-": "back", "Ctrl+l / Ctrl+h": "view.next / view.prev", "Ctrl+o": "jump.back", "Ctrl+h": "view.prev", "Space h": "home", "Space p": "tree.focus", "Space n": "conversation.switch", "Space b": "conversation.list", "Space z": "conversation.close",
+  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Tab": "prompt.complete", "Space x": "agent.stop",
+  "Space q": "stock.question", "Space c": "stock.instruct", "Space l": "stock.list", "cc / dd": "item.edit / item.delete", "u": "item.undo", "]c / [c": "mark.next / mark.prev", "Space s a": "stock.send.all", "Space s q / Space s c": "stock.send.questions / stock.send.instructions",
+  "Space r": "thread.list", "Space a": "subagent.list", "Space i": "recap.recent", "Space m": "recap.toc", "Space d": "recap.decisions", "Space o": "issue.new", "Space t": "timeline.open", "Space e": "files.tree", "Space /": "files.grep", "Space f": "search.open",
+  "Space k": "worktree.list", "Space g": "terminal.open", "Ctrl+]": "terminal.normal" };
+/* ステータスライン (features/status-line.md)。会話を出している画面は全要素、ほかの画面は利用枠だけ */
+const STATUSLINE_DEMO = { conv: "6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8", usage: "7d:78% →12/6 16:00" };
+const hk = (a, b, c) => ({ k: "key", cols: [a, b, HELP_NAME_BY_DESC[b] || HELP_NAME_BY_KEY[a] || "—", c || "どこでも"] });
 const HELP = [
   { k: "note", t: "Ctrl を使うキーは macOS のブラウザを前提にしています。Windows と Linux では、ブラウザのショートカットと重なるものがあります。" },
+  { k: "note", t: "名前の列の値を :map <キー> <動作> の <動作> に書くと、キーを割り当てられます。" },
   { k: "head", t: "開く・戻る" },
   hk("Enter", "開く・選ぶ"), hk("番号 + Enter", "その番号の操作を実行する (例: 2 Enter)", "操作の一覧がある画面"), hk("-", "1 つ前の画面へ戻る"), hk("Ctrl+l / Ctrl+h", "issue の中の次 / 前の表示へ", "issue (主のウィンドウ)"),
   hk("Ctrl+o", "飛ぶ前の位置へ戻る", "会話"), hk("Space h", "一覧を開く"), hk("Space p", "ツリーへ移る"), hk("Space n", "会話を始める・切り替える"), hk("Space b", "会話とスレッドの一覧 (閉じたものを含む)"), hk("Space z", "会話を締めくくる", "会話"),
@@ -530,18 +540,18 @@ const padTop = (lines, i) => (PAD[lines[i]?.k] || 0) + (!isAct(lines[i]) && isAc
 const gapStyle = (lines, i) => { const t = padTop(lines, i) - (PAD[lines[i]?.k] || 0), z = padBottom(lines, i); return t || z ? `;border-top:${t}px solid transparent;border-bottom:${z}px solid transparent;background-clip:padding-box` : ""; };
 const padBottom = (lines, i) => (lines[i] && !isAct(lines[i]) && isAct(lines[i + 1]) ? GAP : 0);
 /* 桁の幅 (rem)。バッファの行と、ウィンドウの見出しに置く列の見出しの両方が、この値を使う */
-const W = { act: [0, 17, 13], row: [26, 16, 8, 4.5], irow: [26, 16, 4.5], kv: [9, 0], field: [12, 0], rkv: [4, 0], key: [11, 24, 0], task: [12.5, 3.5, 3.5], agent: [17, 4, 3.5, 0], ahead: [17, 4, 3.5, 0], step: [4.5, 3.5, 16, 0], wt: [8, 7, 0] };
+const W = { act: [0, 17, 13], row: [26, 16, 8, 4.5], irow: [26, 16, 4.5], kv: [9, 0], field: [12, 0], rkv: [4, 0], key: [10, 28, 15, 0], task: [12.5, 3.5, 3.5], agent: [17, 4, 3.5, 0], ahead: [17, 4, 3.5, 0], step: [4.5, 3.5, 16, 0], wt: [8, 7, 0] };
 const COLC = {
   act: ["app-cap inline-block w-[1.4rem] text-center font-mono text-[11px] text-muted", "text-[13px] font-medium", "text-[12px] text-muted"],
   sect: ["text-[13px] font-bold", "text-[12px] font-mono text-muted"],
   row: ["", "text-[13px]", "font-mono text-[12px] text-muted", "text-right text-[12px] text-muted"],
   irow: ["", "text-[13px]", "text-right text-[12px] text-muted"],
-  kv: ["text-[13px] text-muted", ""], field: ["text-[13px] text-muted", ""], rkv: ["text-[12px] text-muted", ""], key: ["font-mono text-[13px]", "", "text-[12px] text-muted"],
+  kv: ["text-[13px] text-muted", ""], field: ["text-[13px] text-muted", ""], rkv: ["text-[12px] text-muted", ""], key: ["font-mono text-[13px]", "", "font-mono text-[12px] text-muted", "text-[12px] text-muted"],
   task: ["", "text-[12px]", "text-right font-mono text-[12px] text-muted"],
   agent: ["", "text-[12px] font-bold", "text-right font-mono text-[12px] text-muted", "text-[13px] text-muted"], ahead: ["text-[12px] text-muted", "text-[12px] text-muted", "text-right text-[12px] text-muted", "text-[12px] text-muted"],
   step: ["font-mono text-[12px] text-muted", "font-mono text-[13px] font-semibold", "font-mono text-[13px]", "text-[12px] text-muted"], wt: ["font-mono", "font-mono text-[12px] text-muted", "text-[12px] text-muted"],
 };
-const HEADS = { row: ["題名", "状況", "プロジェクト", "経過"], irow: ["題名", "状況", "経過"], wt: ["名前", "ブランチ", "使っているもの"], key: ["キー", "動作", "使える場所"], kv: ["項目", "値"], field: ["項目", "値"] };
+const HEADS = { row: ["題名", "状況", "プロジェクト", "経過"], irow: ["題名", "状況", "経過"], wt: ["名前", "ブランチ", "使っているもの"], key: ["キー", "動作", "名前", "使える場所"], kv: ["項目", "値"], field: ["項目", "値"] };
 /* 端末と同じく Ctrl+[ を Esc として扱う。JIS 配列でも効くよう、物理キーではなく文字で判定する */
 const isEsc = (e) => e.key === "Escape" || (e.ctrlKey && !e.metaKey && !e.altKey && e.key === "[");
 const BTN = "rounded-md border border-line px-3 py-1 text-[13px] font-medium hover:bg-raised";
@@ -1708,7 +1718,7 @@ function PC() {
         <Frame title="プロジェクト" focused={focus === "tree"}>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" {...bufProps("tree")} />
         </Frame>
-        <Frame edge title={mainTitle} focused={focus === "main"} sub={sub} right={dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
+        <Frame edge title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal" && mode === "TERMINAL"
               ? <pre className="flex-1 overflow-auto px-3 py-1 text-[13px] leading-5 font-mono">{term.join("\n")}█</pre>
@@ -1752,7 +1762,7 @@ function PC() {
       )}
       {viewer && (
         <div role="dialog" aria-label={`画像 ${viewer.k} / ${viewer.n}`} data-sketch-change="image-modal:画像のモーダル" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewer(null); }} className="absolute inset-x-0 top-0 bottom-7 z-20 flex flex-col items-center justify-center gap-2 p-8" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
-          <p className="text-[13px] font-bold text-ground">画像 {viewer.k} / {viewer.n}</p>
+          <p className="text-[13px] font-bold text-ground flex items-baseline gap-4">画像 {viewer.k} / {viewer.n}<span data-sketch-change="statusline:キーの案内" className="text-[12px] font-normal">{(viewer.n > 1 ? [["Ctrl+n", "次の画像"], ["Ctrl+p", "前の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]]).map(([k, d]) => <span key={k} className="mr-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
           <img src={SHOTS[(viewer.k - 1) % SHOTS.length].replace("width%3D'320'%20height%3D'180'", "width%3D'1280'%20height%3D'720'")} alt={`画像 ${viewer.k} / ${viewer.n}`} className="min-h-0 max-w-full rounded border border-line" style={{ maxHeight: "calc(100% - 2rem)" }} />
         </div>
       )}
@@ -1760,9 +1770,7 @@ function PC() {
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
         <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(mode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[mode] || "bg-muted"}`}>{mode}</span>
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
-        <span className="text-ink font-medium truncate max-w-[20rem]">{WIN[focus]}</span><Hint items={pick && focus !== "prompt" && (linesFor[focus] || []).some((l) => l.num === pick) ? [[`${pick} Enter`, `「${linesFor[focus].find((l) => l.num === pick).cols[1]}」を実行する`], ["Esc", "やめる"]] : !here?.num && !confirm && !fieldEdit && !fieldOpen && focus !== "prompt" && (linesFor[focus] || []).some((l) => l.num) ? [...hints, ["番号 Enter", "操作を実行"]] : hints} />
-        <span className="ml-auto text-wait shrink-0">判断待ち {count("判断待ち")}</span><span className="text-muted shrink-0">指示待ち {count("指示待ち")}</span><span className="text-muted shrink-0">作業中 {count("作業中")}</span>
-        {dest && v.s === "conv" && <span className="shrink-0 text-doing">サブエージェント 動作中 1</span>}{dest && <span className={`shrink-0 ${stockHere.length ? "text-accent font-bold" : "text-muted"}`}>ストック 指示 {nc} / 質問 {nq}</span>}{paused && <span className="text-wait shrink-0">自動フロー停止中</span>}<span className="shrink-0"><Hint items={[[":h", "ヘルプ"]]} /></span>
+        <span data-sketch-change="statusline:Claude Code の値" className="font-mono text-ink truncate min-w-0">{v.s === "conv" || (v.s === "issue" && v.tab === 0) ? STATUSLINE_DEMO.conv : STATUSLINE_DEMO.usage}</span>
       </div>
       {msg && (
         <div role="status" aria-live="polite" onMouseDown={(e) => e.preventDefault()} onClick={() => setMsg(null)} className={`absolute right-2 z-10 max-w-[40rem] cursor-pointer rounded-lg border border-line bg-raised px-3 py-1.5 text-[13px] flex gap-2 items-center shadow-float ${input ? "top-10" : "bottom-9"}`}>

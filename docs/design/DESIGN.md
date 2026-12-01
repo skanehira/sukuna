@@ -153,7 +153,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | テーブル | 主な列 | 役割 |
 | --- | --- | --- |
 | `projects` | `id`、`name`、`path`、`uses_github`、`default_branch`、`permission_mode`、`model`、`design_merge_mode`、`auto_stages`、`impl_concurrency`、`confirm_before_merge_default`、`flow_paused`、`removed_at` | 登録したプロジェクトと、自動フローの設定。`auto_stages` は自動で処理する段階 (`triage` / `design` / `impl`) の配列。`confirm_before_merge_default` は新しい issue の merge 前の確認の初めの値 |
-| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`last_activity_at`、`background_tasks`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread` |
+| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`last_activity_at`、`background_tasks`、`status_line`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread` |
 | `conversation_events` | `conversation_id`、`seq`、`type`、`payload`、`sdk_uuid`、`created_at` | 会話のイベントの記録。画面はこの記録を表示する |
 | `drafts` | `conversation_id`、`text`、`images`、`updated_at`、`updated_by`、`timeline_anchors` | 書きかけの入力。会話ごとに 1 つ |
 | `queued_instructions` | `id`、`conversation_id`、`text`、`images`、`position`、`stock_item_id`、`client_id`、`created_at`、`timeline_comments`、`timeline_anchors`、`delivery_context` | 届く前の指示。`client_id` は二重の送信を見分ける値。ストックから送った指示は、元のストックを指す。相談の配列の扱いは `features/work-monitor.md`「相談コメントの保存と抽出」に従う |
@@ -168,7 +168,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | `pr_snapshots` | `issue_id`、`pr_url`、`payload`、`fetched_at` | 最後に GitHub から取得した PR。取得できないときの表示に使う |
 | `notifications` | `id`、`target_kind`、`target_id`、`reason`、`title`、`body`、`created_at`、`dismissed_at` | 出した通知 |
 | `push_subscriptions` | `id`、`endpoint`、`keys`、`user_agent`、`created_at` | Web Push の購読 |
-| `settings` | `key`、`value` | アプリ全体の設定。キーの割り当て、全体の一時停止、最後に受け取った利用枠の状態など |
+| `settings` | `key`、`value` | アプリ全体の設定。キーの割り当て、全体の一時停止、最後に受け取った利用枠の状態と使用率など |
 
 - 会話の記録は、Agent SDK が持つ記録とは別に、`conversation_events` に保存する。画面の表示、未読の位置、引用の位置は `seq` で指す。Agent SDK の記録は、AI の文脈を続けるためだけに使う
 - `conversations.stop_reason` は `user` / `restarted` / `api_error` / `error` / `credits_required` / `usage_limit` とする。`run_state` との対応は `features/conversation.md` が正本である
@@ -279,6 +279,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | DELETE | `/api/projects/:id` | プロジェクトを解除する | `features/project-settings.md` |
 | POST | `/api/projects/:id/github-import` | GitHub の issue を取り込む | `features/project-settings.md` |
 | GET | `/api/usage` | 利用量 | `features/project-settings.md` |
+| GET | `/api/usage/windows` | ステータス行に出す利用枠の最後の値 | `features/status-line.md` |
 | GET | `/api/settings` | アプリの設定 (キーの割り当てを含む) | `features/operations.md` |
 | PUT | `/api/settings/keymap` | キーの割り当てを変える | `features/operations.md` |
 | POST | `/api/backup/restore` | バックアップから復元する | `features/operations.md` |
@@ -366,7 +367,7 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 
 | 項目 | 決定 |
 | --- | --- |
-| グローバルレイアウト | ヘッダーは置かない。左にツリー、中央に主のウィンドウ、右のウィンドウは必要なときだけ出す。下にステータス行を置く。入力欄は `i` を押したときだけ出す。主のウィンドウの本文は、ウィンドウの幅いっぱいまで使う |
+| グローバルレイアウト | ヘッダーは置かない。左にツリー、中央に主のウィンドウ、右のウィンドウは必要なときだけ出す。下にステータス行を置く。ステータス行には、モードの札と Claude Code のステータスラインの値を出す (`features/status-line.md`)。入力欄は `i` を押したときだけ出す。主のウィンドウの本文は、ウィンドウの幅いっぱいまで使う |
 | 初回接続 | `/api/me` でサーバーの状態とデータベースの復元世代を確認してから開く |
 | 404 / 権限なし / ネットワークエラー | 主のウィンドウの中に出し、「一覧へ戻る」と「再読み込み」を置く。ツリーは使えるまま残す。サーバーにつながらないあいだは、最後に取得した内容と、つながらないことを表示する |
 | グローバルトースト (お知らせ) | ステータス行のすぐ上の右端に出す。エラーは最新の 1 件だけを出し、画面を移っても消さない。エラーは、出てから 10 秒たつか、Esc を押すと消す。開き先の無いエラーは、押しても消す。10 秒は、ほかのお知らせより長い文を読み切れる長さである。ブラウザのタブが隠れているあいだは数えず、見えるようになってから改めて 10 秒を数える。新しいエラーに替わったときも数え直す。別のタブにいるあいだに出た issue のエラーを、見る前に消さないためである。更新の案内と復元が済んだ結果の文は、時間では消さず、押すか Esc を押すまで残す。ほかのお知らせは最新の 1 件だけを、エラーの下に出し、4 秒たつか押すと消す。開き先のあるお知らせは、押すとその画面を開き、お知らせは消さない。開き先は通知の `url` で、無ければお知らせに付いた会話である。開き先の無いお知らせは、押し下げてもフォーカスを移さない。入力欄や値の欄で書いている途中にエラーを押しても、書いた値と入力欄を残すためである |
@@ -457,6 +458,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - 作業中の会話から分岐すると、実行途中のツールの呼び出しが「中断され結果不明」として分岐した側に写る (PoC `agent-sdk-thread`)
 - 利用枠切れは、利用枠の状態を知らせるイベントの「上限に達した」で判定する。発言に付くエラーの種類だけでは判定しない (クレジット不足にも同じ種類が付く)。超過分の利用が許可されているときは利用枠切れと扱わない。クレジットの購入が要る場合は、時刻を待っても戻らないので自動では再開しない。戻る時刻は秒単位で、省略されることがある。無いときは 15 分ごとに再開を試みる (PoC `usage-limit-detect`)
 - 上限に達したときのイベントの実物は、まだ観測していない。実装の初期にログへ残し、上の判定を実物で確かめる
+- 利用枠の状態を知らせるイベントは、使用率が閾値を超えたときにしか届かない。ステータス行に使用率を常に出すため、Agent SDK の実験的な利用量の問い合わせを使う。予告なく変わる関数なので、失敗しても値の更新が止まるだけで済むように作る (`features/status-line.md`「利用枠の取り方」、PoC `status-line-sources`)
 - React の StrictMode は、開発時に Effect の生成と破棄を追加で繰り返す。入力欄を閉じて本文を返す処理は、終了操作・画面移動・欄の差し替えで行う。エディターの破棄は、入力欄の終了として扱わない ([React 公式ドキュメント](https://react.dev/reference/react/StrictMode#fixing-bugs-found-by-re-running-effects-in-development))
 - SWR は同じキーへの再訪で、前に取得した画面を先に出してから読み直す。既定では、2 秒以内の再訪で読み直しも省く。開いた時点の状態で会話の位置を決める画面は、開くたびに再取得し、その初回取得の成功後に一度だけ位置を決める。開き直しで初めの形に戻す表示の状態 (ツールの結果の開閉など) は、画面を読み込む関数でも、その状態を表示する部品の描画の中でも戻さない。画面を離れるとき (右のウィンドウでは、表示がほかに替わったとき) に戻す ([SWR 公式ドキュメント](https://swr.vercel.app/docs/api#options))
 - CodeMirror のエディターの状態は、開くときに 1 度だけ作る。追記と行の書き換えは transaction の dispatch で行い、状態を作り直さない。読み取り専用は、追記用の印が付いた transaction だけを通す形で作る (PoC `codemirror-vim-buffer`)
