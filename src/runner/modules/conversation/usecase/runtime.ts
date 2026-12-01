@@ -194,6 +194,9 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
 };
 export type CommandsResult = { commands: Command[]; loading: boolean };
 export type CommandsError = { code: "commands_failed" | "not_found"; message: string };
+function tasksBeforeStop(count: number | null): { background_tasks?: number } {
+  return count ? { background_tasks: count } : {};
+}
 function turnHasEnded(execution: Execution): boolean {
   return !execution.turnActive || execution.streamEnded;
 }
@@ -810,6 +813,7 @@ export class ConversationRuntime {
                     openingError.cause instanceof Error
                       ? openingError.cause.message
                       : "AI の実行に失敗しました。",
+                  ...tasksBeforeStop(stoppedTasks),
                 },
               },
             ]);
@@ -921,7 +925,7 @@ export class ConversationRuntime {
       stoppedTasks === null
         ? {}
         : {
-            ...(stoppedTasks > 0 ? { background_tasks: stoppedTasks } : {}),
+            ...tasksBeforeStop(stoppedTasks),
             tasks_stopped: true as const,
           };
     try {
@@ -961,8 +965,10 @@ export class ConversationRuntime {
     const { id: instructionId } = instruction;
     let active = execution;
     this.trackAcceptedDelivery(id, instructionId, async () => {
+      let stoppedTasks = 0;
       try {
         if (interrupt) {
+          stoppedTasks = this.store.get(id)?.backgroundTasks ?? 0;
           await Promise.race([this.interrupt(id, "interrupt"), execution.consuming]);
           if (execution.turnActive) throw new Error("元の番の終了を確認できませんでした。");
           execution.session.close();
@@ -1000,6 +1006,7 @@ export class ConversationRuntime {
           instructionId,
           "差し戻しの指摘を AI に届けられませんでした。会話を開いて、もう一度指示してください。",
           error,
+          stoppedTasks,
         );
       }
     });
@@ -1031,6 +1038,7 @@ export class ConversationRuntime {
     instructionId: string,
     message: string,
     error: unknown,
+    stoppedTasks = 0,
   ) {
     if (this.executions.get(id) === execution) {
       execution.turnActive = false;
@@ -1044,7 +1052,11 @@ export class ConversationRuntime {
     }
     const stopped = {
       type: "stopped" as const,
-      payload: { reason: "error" as const, detail: message },
+      payload: {
+        reason: "error" as const,
+        detail: message,
+        ...tasksBeforeStop(stoppedTasks),
+      },
     };
     const restored = await this.retryConversationWrite(() => {
       const current = this.store.get(id);

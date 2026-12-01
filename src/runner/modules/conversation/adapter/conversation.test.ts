@@ -1663,58 +1663,118 @@ describe("バックグラウンドのタスクの数", () => {
   });
 
   const refused = "AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。";
+  const unopenable = "ログインの有効期限が切れました。";
+  const interruptSecondTurn = async (
+    f: ReturnType<typeof fixture>,
+    { tasks, failure, opening }: { tasks: number; failure: string | null; opening: string | null },
+  ) => {
+    let id = "";
+    let interrupting = false;
+    let interrupted = false;
+    let opened = 0;
+    const open = f.agent.open.bind(f.agent);
+    f.agent.open = (params) => {
+      opened += 1;
+      if (opening && opened === 2) throw new Error(opening);
+      const session = open(params);
+      return {
+        ...session,
+        ...(opening
+          ? {
+              output: (async function* () {
+                for await (const output of session.output) {
+                  yield output;
+                  if (interrupting && output.kind === "turn_end") return;
+                }
+              })(),
+            }
+          : {}),
+        interrupt: async () => {
+          interrupting = true;
+          await session.interrupt();
+          await f.until(id, () => f.store.events(id).at(-1)?.type === "turn_end");
+          interrupted = true;
+          if (failure) throw new Error(failure);
+        },
+      };
+    };
+    if (tasks) {
+      id = await f.start("chat", "終わりを待たない");
+      await idleWithTask(f, id);
+      await f.runtime.send(id, send("止めるまで待つ 1"));
+    } else id = await f.start("chat", "止めるまで待つ 1");
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    await f.runtime
+      .send(
+        id,
+        send("止めるまで待つ 2", "second", true),
+        undefined,
+        undefined,
+        opening ? undefined : () => interrupted,
+      )
+      .catch(() => {});
+    return id;
+  };
   it.each([
     {
       interruption: "成功し、そのあと指示が受理されない",
       tasks: 1,
       failure: null,
+      opening: null,
       payload: { reason: "error", detail: refused, background_tasks: 1, tasks_stopped: true },
     },
     {
       interruption: "成功し、そのあと指示が受理されない",
       tasks: 0,
       failure: null,
+      opening: null,
       payload: { reason: "error", detail: refused, tasks_stopped: true },
     },
     {
       interruption: "例外で失敗する",
       tasks: 1,
       failure: "AI を止められませんでした。",
+      opening: null,
       payload: { reason: "error", detail: "AI を止められませんでした。" },
+    },
+    {
+      interruption: "成功し、そのあと新しい実行を開けない",
+      tasks: 1,
+      failure: null,
+      opening: unopenable,
+      payload: { reason: "error", detail: unopenable, background_tasks: 1, tasks_stopped: true },
+    },
+    {
+      interruption: "成功し、そのあと新しい実行を開けない",
+      tasks: 0,
+      failure: null,
+      opening: unopenable,
+      payload: { reason: "error", detail: unopenable, tasks_stopped: true },
     },
   ])(
     "開発者が始めた会話で、タスクが $tasks 個のときに割り込みが「$interruption」と、stopped は $payload になる",
-    async ({ tasks, failure, payload }) => {
+    async ({ tasks, failure, opening, payload }) => {
       const f = fixture(backgroundScript);
-      let id = "";
-      let interrupted = false;
-      const open = f.agent.open.bind(f.agent);
-      f.agent.open = (params) => {
-        const session = open(params);
-        return {
-          ...session,
-          interrupt: async () => {
-            await session.interrupt();
-            await f.until(id, () => f.store.events(id).at(-1)?.type === "turn_end");
-            interrupted = true;
-            if (failure) throw new Error(failure);
-          },
-        };
-      };
-      if (tasks) {
-        id = await f.start("chat", "終わりを待たない");
-        await idleWithTask(f, id);
-        await f.runtime.send(id, send("止めるまで待つ 1"));
-      } else id = await f.start("chat", "止めるまで待つ 1");
-      await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
 
-      await f.runtime
-        .send(id, send("止めるまで待つ 2", "second", true), undefined, undefined, () => interrupted)
-        .catch(() => {});
+      const id = await interruptSecondTurn(f, { tasks, failure, opening });
 
       expect(stoppedPayload(f, id)).toEqual(payload);
     },
   );
+
+  it("割り込みのあと新しい実行を開けずに止まった会話を再開すると、タスクが止まったことが届く", async () => {
+    const f = fixture(backgroundScript);
+    const original = f.agent.open.bind(f.agent);
+    const id = await interruptSecondTurn(f, { tasks: 1, failure: null, opening: unopenable });
+    f.agent.open = original;
+
+    (await f.runtime.resume(id))._unsafeUnwrap();
+
+    expect(f.agent.sent.at(-1)?.text).toBe(
+      "中断したところから続けてください。\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。",
+    );
+  });
 
   it("開発者が始めた会話でも、出力を読めずに実行を閉じたときは、止める前の数が stopped に残る", async () => {
     const f = fixture(backgroundScript);
