@@ -467,6 +467,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Chromium の標準の選択表示は、複数行を選ぶと改行の右にも色が付く。読み取り専用バッファの文字単位の選択では、CodeMirror の装飾で選んだ文字の背景を塗る
 - jsdom では、本文を置き換える dispatch をまだ受けていない CodeMirror のエディターの外に要素を足すと、`selectionchange` を受けたエディターのカーソルが先頭に移る。Chromium では移らない。カーソルの位置を確かめる単体テストは、本文を dispatch で置き換えた後の位置を見る
 - jsdom には `ResizeObserver` が無く、ルートの要素の `getComputedStyle` の `fontSize` は `medium` を返す。単体テストでは `src/test/setup.ts` が何もしない `ResizeObserver` を置く。px から rem に直すときは、数として読めない文字の大きさを 16px とする
+- CodeMirror は、選択の移動などで装飾を作り直すと、その範囲の要素を新しい要素に替える。単体テストでメニューの行のボタンのような装飾の要素へ続けてイベントを送るときは、送るたびに要素を取り直す。古い要素はエディターから外れているので、イベントが受け口に届かず、届かないまま通るテストになる
 - CodeMirror Vim は、途中まで合う追加キーより、最後まで合う組み込みキーを先に使う。`Space` と `Ctrl+w` は先頭で受け止め、キー列が完成してから Vim に渡す。`f` / `t` などが次の文字を待つ間は、その文字を Vim に直接渡す
 - 同じ worktree で `vp build` と `vp dev` を並行すると、最適化した依存の URL が古くなり、画面の読み込みが 504 になることがある。順に実行し、発生時は `vp dev --force` で再起動する
 - `vp dev` では、Hono の WebSocket の部品が使えない。WebSocket は `ws` の受け口を 1 つ作り、開発と本番の両方から同じものを呼ぶ (PoC `vite-plus-node-stack`)
