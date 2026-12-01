@@ -61,7 +61,18 @@ export const serverMessageSchema = z
         type: z.literal("changed"),
         payload: z.object({
           parts: z
-            .array(z.enum(["queue", "answers", "draft", "recap", "stock", "threads", "timeline"]))
+            .array(
+              z.enum([
+                "queue",
+                "answers",
+                "draft",
+                "recap",
+                "stock",
+                "threads",
+                "timeline",
+                "background_wait",
+              ]),
+            )
             .optional(),
           conversation_ids: z.array(z.string()).optional(),
           issue_ids: z.array(z.string()).optional(),

@@ -60,6 +60,14 @@ export const diffSchema = z.object({
   truncated: z.boolean(),
   parent_tool_use_id: z.string().optional(),
 });
+export const backgroundTaskCountedValues = [
+  "alive",
+  "unresponsive",
+  "child",
+  "ambient",
+  "stopped",
+] as const;
+export type BackgroundTaskCounted = (typeof backgroundTaskCountedValues)[number];
 const event = <T extends string, S extends z.ZodType>(type: T, payload: S) =>
   z.object({ type: z.literal(type), payload, sdkUuid: z.string().nullable().optional() });
 export const eventSchema = z.discriminatedUnion("type", [
@@ -200,6 +208,23 @@ export const eventSchema = z.discriminatedUnion("type", [
     }),
   ),
   event("resumed", z.object({ by: z.enum(["developer", "usage_limit", "flow"]) })),
+  event(
+    "background_tasks",
+    z.object({
+      tasks: z.array(
+        z.object({
+          task_id: z.string(),
+          task_type: z.string(),
+          subagent_type: z.string().nullable(),
+          parent_task_id: z.string().nullable(),
+          description: z.string(),
+          counted: z.enum(backgroundTaskCountedValues),
+          started_at: z.number().nullable(),
+          last_activity_at: z.number().nullable(),
+        }),
+      ),
+    }),
+  ),
 ]);
 export type ConversationEvent = z.infer<typeof eventSchema>;
 export const assistantResponseEventTypes: readonly ConversationEvent["type"][] = [

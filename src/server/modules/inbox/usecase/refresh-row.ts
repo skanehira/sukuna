@@ -127,6 +127,7 @@ function conversationStatus(c: InboxConversation, deps: InboxDependencies): Stat
     tool,
     target,
     detail: stringOf(stopped.detail) || stringOf(stopped.message),
+    backgroundWait: c.backgroundWait,
     resetTime: c.resetsAt === null ? undefined : deps.resetTime(c.resetsAt),
     lastText: stringOf(
       objectOf(

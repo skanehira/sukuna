@@ -1088,6 +1088,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       queue: [],
       pendingAnswers: null,
       pendingPermission: null,
+      backgroundWait: null,
     },
   });
   expect(f.database.sqlite.prepare("SELECT * FROM worktrees").all()).toEqual([]);
@@ -4013,4 +4014,27 @@ it("ランナーが一覧だけを取る呼び出しに失敗すると、スキ�
       },
     },
   ]);
+});
+
+it("会話の状態の応答は、待っている内訳を項目名を camelCase にして返す", async () => {
+  const f = await fixture();
+  const id = await f.start();
+  f.database.sqlite.prepare("UPDATE conversations SET background_wait = ? WHERE id = ?").run(
+    JSON.stringify({
+      tasks: [
+        { kind: "subagent", alive: true, started_at: 1_000, last_activity_at: 2_000 },
+        { kind: "command", alive: false, started_at: 1_500, last_activity_at: null },
+      ],
+    }),
+    id,
+  );
+
+  const { body } = await f.snapshot(id);
+
+  expect(body.backgroundWait).toEqual({
+    tasks: [
+      { kind: "subagent", alive: true, startedAt: 1_000, lastActivityAt: 2_000 },
+      { kind: "command", alive: false, startedAt: 1_500, lastActivityAt: null },
+    ],
+  });
 });

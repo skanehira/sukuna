@@ -1472,7 +1472,19 @@ describe("バックグラウンドのタスクの数", () => {
     f.runtime.options.agent = agent;
     const id = await f.start();
     await f.runtime.send(id, send("run"));
-    agent.outputs[0].push({ kind: "background_tasks", tasks: [{ taskId: "t1", ambient: false }] });
+    agent.outputs[0].push({
+      kind: "background_tasks",
+      tasks: [
+        {
+          taskId: "t1",
+          taskType: "local_bash",
+          subagentType: null,
+          parentTaskId: null,
+          description: "",
+          ambient: false,
+        },
+      ],
+    });
     agent.outputs[0].push(turnEnd("success"));
     await idleWithTask(f, id);
     agent.outputs[0].push({ kind: "message_start", parentToolUseId: "task" });
@@ -1852,6 +1864,375 @@ describe("バックグラウンドのタスクの数", () => {
     expect(f.agent.sent.at(-1)?.text).toBe(
       "中断したところから続けてください。\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。",
     );
+  });
+});
+
+describe("裏の作業の生きているかと待っている内訳", () => {
+  const minute = 60_000;
+  const waitingScript: AgentScript = {
+    rules: [
+      {
+        match: "^監視を残す",
+        steps: [{ background: "m1", type: "monitor" }, { end: "success" }],
+      },
+      {
+        match: "^レビューを裏で",
+        steps: [
+          { subagent: { task: "a1", description: "レビュー", background: true } },
+          { end: "success" },
+        ],
+      },
+      {
+        match: "^中で裏へ移す",
+        steps: [
+          {
+            subagent: {
+              task: "a1",
+              description: "レビュー",
+              background: true,
+              steps: [{ background: "b1" }],
+            },
+          },
+          { end: "success" },
+        ],
+      },
+      {
+        match: "^レビューと監視",
+        steps: [
+          { background: "m1", type: "monitor" },
+          { subagent: { task: "a1", description: "レビュー", background: true } },
+          { end: "success" },
+        ],
+      },
+      {
+        match: "^監視しながら作業する",
+        steps: [
+          { background: "m1", type: "monitor" },
+          { background: "t2" },
+          { text: "作業中" },
+          { hold: true },
+        ],
+      },
+      { match: "^失敗する", steps: [{ end: "error_during_execution" }] },
+    ],
+    fallback: [{ text: "了解しました" }, { end: "success" }],
+  };
+  const outputsHandled = () => new Promise((resolve) => setImmediate(resolve));
+  const idleWith = (f: ReturnType<typeof fixture>, id: string, count: number) =>
+    f.until(
+      id,
+      () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === count,
+    );
+  const records = (f: ReturnType<typeof fixture>, id: string) =>
+    f.store
+      .events(id)
+      .flatMap((event) =>
+        event.type === "background_tasks"
+          ? [event.payload.tasks.map((task) => [task.task_id, task.counted])]
+          : [],
+      );
+  const waitParts = (f: ReturnType<typeof fixture>) =>
+    f.signals.filter(
+      (signal) => signal.type === "parts" && signal.parts.includes("background_wait"),
+    ).length;
+
+  it("裏の Monitor だけが残り、番が動かないまま 30 分たつと数が 0 になって内訳で反応なしになり、そのあと番が動いて終わっても 0 のまま", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "監視を残す");
+    await idleWith(f, id, 1);
+    const startedAt = f.clock.now();
+
+    await f.clock.advance(30 * minute - 1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    expect(f.store.backgroundWait(id)).toEqual({
+      tasks: [{ kind: "monitor", alive: false, started_at: startedAt, last_activity_at: null }],
+    });
+    await f.runtime.send(id, send("続けて"));
+    await f.until(
+      id,
+      () => f.store.events(id).filter((event) => event.type === "turn_end").length === 2,
+    );
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    expect(f.store.backgroundWait(id)?.tasks.map((task) => task.alive)).toEqual([false]);
+  });
+
+  it("番が動いているあいだは、裏の Monitor が 30 分を超えても反応なしにしない", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "監視しながら作業する");
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    await f.clock.advance(31 * minute);
+    f.agent.progressBackground("t2");
+    await outputsHandled();
+
+    expect(f.store.get(id)).toMatchObject({ runState: "working", backgroundTasks: 2 });
+  });
+
+  it("裏のサブエージェントは、15 分以内に活動が届き続ければ 30 分を超えても数に残り、15 分を超えて途絶えると反応なしになり、活動が戻ると数に戻る", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "レビューを裏で");
+    await idleWith(f, id, 1);
+    for (const _ of [1, 2, 3]) {
+      await f.clock.advance(14 * minute);
+      f.agent.progressBackground("a1");
+      await outputsHandled();
+    }
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+
+    await f.clock.advance(15 * minute);
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    await f.clock.advance(1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    expect(f.store.backgroundWait(id)?.tasks.map((task) => task.alive)).toEqual([false]);
+    f.agent.progressBackground("a1");
+    await outputsHandled();
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    expect(f.store.backgroundWait(id)?.tasks.map((task) => task.alive)).toEqual([true]);
+  });
+
+  it.each([
+    { link: "タスクの始まりの知らせが持つツールの実行", started: true },
+    { link: "サブエージェントの記録の起動のツールの実行", started: false },
+  ])(
+    "続きを頼んだサブエージェントの出力は、$link から最初の起動を引いて活動になる",
+    async ({ started }) => {
+      const f = fixture(holdScript);
+      const agent = new ControlledAgent({ rules: [] });
+      f.runtime.options.agent = agent;
+      const id = await f.start();
+      await f.runtime.send(id, send("run"));
+      const subagent = {
+        taskId: "a1",
+        taskType: "local_agent",
+        subagentType: "general-purpose",
+        parentTaskId: null,
+        description: "レビュー",
+        ambient: false,
+      };
+      const launch = (toolUseId: string, name: string): AgentOutput[] => [
+        { kind: "tool_use", uuid: toolUseId, toolUseId, name, input: {}, parentToolUseId: null },
+        {
+          kind: "background_task",
+          taskId: "a1",
+          running: true,
+          toolUseId: started ? toolUseId : null,
+          parentTaskId: null,
+        },
+        { kind: "background_tasks", tasks: [subagent] },
+        ...(started
+          ? []
+          : [
+              {
+                kind: "subagent_started" as const,
+                uuid: `${toolUseId}-started`,
+                taskId: "a1",
+                runId: null,
+                toolUseId,
+                background: true,
+                description: "レビュー",
+                subagentType: null,
+                prompt: null,
+              },
+            ]),
+      ];
+      const outputs: AgentOutput[] = [
+        ...launch("first", "Agent"),
+        { kind: "background_tasks", tasks: [] },
+        ...launch("again", "SendMessage"),
+        turnEnd("success"),
+      ];
+      for (const output of outputs) agent.outputs[0].push(output);
+      await idleWith(f, id, 1);
+      await f.clock.advance(14 * minute);
+
+      agent.outputs[0].push({
+        kind: "tool_use",
+        uuid: "sub-tool",
+        toolUseId: "sub-tool",
+        name: "Bash",
+        input: {},
+        parentToolUseId: "first",
+      });
+      await f.until(id, () => f.store.events(id).at(-1)?.type === "tool_use");
+      await f.clock.advance(14 * minute);
+
+      expect(f.store.backgroundWait(id)?.tasks.map((task) => task.alive)).toEqual([true]);
+    },
+  );
+
+  it("サブエージェントの中で裏へ移したコマンドは数にも内訳にも入らず、その活動は親のサブエージェントの活動になる", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "中で裏へ移す");
+    await idleWith(f, id, 1);
+    for (const _ of [1, 2]) {
+      await f.clock.advance(14 * minute);
+      f.agent.progressBackground("b1");
+      await outputsHandled();
+    }
+
+    await f.clock.advance(14 * minute);
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    expect(f.store.backgroundWait(id)?.tasks.map(({ kind, alive }) => ({ kind, alive }))).toEqual([
+      { kind: "subagent", alive: true },
+    ]);
+    expect(records(f, id).at(-1)).toEqual([
+      ["a1", "alive"],
+      ["b1", "child"],
+    ]);
+  });
+
+  it("待っている内訳は親の無いタスクを起動の順に持ち、最後の活動の時刻は前に書いた値から 60 秒以上進んだときだけ書き直して知らせる", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "レビューと監視");
+    await idleWith(f, id, 2);
+    const startedAt = f.clock.now();
+    const written = {
+      tasks: [
+        { kind: "monitor", alive: true, started_at: startedAt, last_activity_at: null },
+        { kind: "subagent", alive: true, started_at: startedAt, last_activity_at: startedAt },
+      ],
+    };
+    expect(f.store.backgroundWait(id)).toEqual(written);
+    const parts = waitParts(f);
+
+    await f.clock.advance(59_999);
+    f.agent.progressBackground("a1");
+    await outputsHandled();
+    expect(f.store.backgroundWait(id)).toEqual(written);
+    expect(waitParts(f)).toBe(parts);
+    await f.clock.advance(1);
+    f.agent.progressBackground("a1");
+    await outputsHandled();
+
+    expect(f.store.backgroundWait(id)).toEqual({
+      tasks: [written.tasks[0], { ...written.tasks[1], last_activity_at: startedAt + 60_000 }],
+    });
+    expect(waitParts(f)).toBe(parts + 1);
+  });
+
+  it("集合を受けるたびと、タスクが反応なしになるか戻るたびに、集合と判定の結果を記録し、会話の最後の活動の時刻は変えない", async () => {
+    const f = fixture(holdScript);
+    const agent = new ControlledAgent({ rules: [] });
+    f.runtime.options.agent = agent;
+    const id = await f.start();
+    await f.runtime.send(id, send("run"));
+    const set: AgentOutput = {
+      kind: "background_tasks",
+      tasks: [
+        {
+          taskId: "m1",
+          taskType: "monitor",
+          subagentType: null,
+          parentTaskId: null,
+          description: "ログの監視",
+          ambient: false,
+        },
+      ],
+    };
+    agent.outputs[0].push(set);
+    agent.outputs[0].push(turnEnd("success"));
+    await idleWith(f, id, 1);
+    const lastActivityAt = f.store.get(id)?.lastActivityAt;
+    agent.outputs[0].push(set);
+    await outputsHandled();
+
+    await f.clock.advance(30 * minute);
+    agent.outputs[0].push({ kind: "task_activity", taskId: "m1", parentToolUseId: null });
+    await outputsHandled();
+
+    expect(records(f, id)).toEqual([
+      [["m1", "alive"]],
+      [["m1", "alive"]],
+      [["m1", "unresponsive"]],
+      [["m1", "alive"]],
+    ]);
+    expect(
+      f.store.events(id).findLast((event) => event.type === "background_tasks")?.payload,
+    ).toEqual({
+      tasks: [
+        {
+          task_id: "m1",
+          task_type: "monitor",
+          subagent_type: null,
+          parent_task_id: null,
+          description: "ログの監視",
+          counted: "alive",
+          started_at: 100_000,
+          last_activity_at: 100_000 + 30 * minute,
+        },
+      ],
+    });
+    expect(f.store.get(id)?.lastActivityAt).toBe(lastActivityAt);
+  });
+
+  it("反応しないタスクだけが残る会話は、ランナーの再起動で止まった扱いにならず、待っている内訳が空になる", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "監視を残す");
+    await idleWith(f, id, 1);
+    await f.clock.advance(30 * minute);
+
+    await f.restart();
+
+    expect(f.store.get(id)).toMatchObject({ runState: "idle", backgroundTasks: 0 });
+    expect(f.store.backgroundWait(id)).toBeNull();
+  });
+
+  it("反応しないタスクだけを持つ自動フローの会話が失敗で止まると、そのタスクも止めて止める前の数を残し、次の指示のあとで同じ ID のタスクを数える", async () => {
+    const f = fixture(holdScript);
+    const agent = new ControlledAgent({ rules: [] });
+    let stopped = 0;
+    const open = agent.open.bind(agent);
+    agent.open = (params) => ({
+      ...open(params),
+      stopBackgroundTasks: () => {
+        stopped++;
+        return Promise.resolve();
+      },
+    });
+    f.runtime.options.agent = agent;
+    const id = await f.start("triage");
+    await f.runtime.send(id, send("run"));
+    const set: AgentOutput = {
+      kind: "background_tasks",
+      tasks: [
+        {
+          taskId: "a1",
+          taskType: "local_agent",
+          subagentType: null,
+          parentTaskId: null,
+          description: "",
+          ambient: false,
+        },
+      ],
+    };
+    agent.outputs[0].push(set);
+    agent.outputs[0].push(turnEnd("success"));
+    await idleWith(f, id, 1);
+    await f.clock.advance(15 * minute + 1);
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+    await f.runtime.send(id, send("失敗する"));
+    agent.outputs[0].push(turnEnd("error_during_execution"));
+    await f.until(id, () => f.store.get(id)?.runState === "failed");
+    agent.outputs[0].push(set);
+    await outputsHandled();
+    expect(stopped).toBe(1);
+    expect(f.store.events(id).findLast((event) => event.type === "stopped")?.payload).toEqual({
+      reason: "error",
+      background_tasks: 1,
+      tasks_stopped: true,
+    });
+    expect(f.store.get(id)?.backgroundTasks).toBe(0);
+
+    await f.runtime.send(id, send("続きを頼む"));
+    agent.outputs[0].push(set);
+    await outputsHandled();
+
+    expect(f.store.get(id)?.backgroundTasks).toBe(1);
   });
 });
 

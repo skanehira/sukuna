@@ -36,6 +36,7 @@ test("API fixtureを使うUIブラウザ確認: キーだけで会話を始め�
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
+    backgroundWait: null,
   };
   const events: Event[] = [];
   let socket: WebSocketRoute | undefined;
@@ -267,6 +268,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
+    backgroundWait: null,
   };
   const events: Event[] = [
     {
@@ -340,6 +342,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
           json: {
             questions: [],
             pendingPermission: null,
+            backgroundWait: null,
             draft: { exists: false },
             counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
             lastReadSeq: 2,

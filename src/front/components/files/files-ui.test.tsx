@@ -36,6 +36,7 @@ const data: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
+  backgroundWait: null,
 };
 const reply: Event = {
   type: "assistant_text",

@@ -1051,3 +1051,40 @@ function record(
   const parsed = eventSchema.parse(event);
   f.event(id, seq, parsed.type, parsed.payload, at);
 }
+
+describe("裏の作業を待つ issue の行", () => {
+  const f = inboxFixture();
+  it("（US-078）担当の会話に待っている内訳が保存されている issue は、作業中に内訳を添えて返す", async () => {
+    f.issue("i", 43, { state: "implementing" });
+    f.conversation("impl", {
+      kind: "impl",
+      issueId: "i",
+      runState: "idle",
+      lastSeq: 2,
+      recapSeq: 2,
+      backgroundWait: JSON.stringify({
+        tasks: [{ kind: "command", alive: true, started_at: 10, last_activity_at: null }],
+      }),
+    });
+    f.event("impl", 1, "user_message", { origin: "flow", text: "実装して" });
+    f.event("impl", 2, "turn_end");
+
+    const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+
+    expect(body.sections[2]).toEqual({
+      name: "working",
+      rows: [
+        expectedRow({
+          key: "issue:i",
+          kind: "issue",
+          id: "i",
+          title: "#43 i",
+          section: "working",
+          reason: "background_waiting",
+          status: "裏の作業を待っています: コマンド 1 件",
+          issue: { number: 43, state: "implementing", stopReason: null },
+        }),
+      ],
+    });
+  });
+});

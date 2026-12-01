@@ -122,7 +122,19 @@ const messageSchema = z.looseObject({
   prompt: z.string().optional(),
   status: z.enum(["completed", "failed", "stopped"]).optional(),
   summary: z.string().optional(),
-  tasks: z.array(z.object({ task_id: z.string(), ambient: z.boolean().optional() })).optional(),
+  parent_task_id: z.string().optional(),
+  tasks: z
+    .array(
+      z.object({
+        task_id: z.string(),
+        task_type: z.string().optional(),
+        subagent_type: z.string().optional(),
+        parent_task_id: z.string().optional(),
+        description: z.string().optional(),
+        ambient: z.boolean().optional(),
+      }),
+    )
+    .optional(),
 });
 
 function streamOutputs(
@@ -145,6 +157,13 @@ function streamOutputs(
   return written === undefined
     ? []
     : [{ kind: "output_chars", characters: Array.from(written).length, parentToolUseId }];
+}
+
+function taskEdge(
+  taskId: string,
+  running: boolean,
+): Extract<AgentOutput, { kind: "background_task" }> {
+  return { kind: "background_task", taskId, running, toolUseId: null, parentTaskId: null };
 }
 
 export function mapSdkMessage(
@@ -250,19 +269,38 @@ export function mapSdkMessage(
     const tasks = m.tasks ?? [];
     const ids = new Set(tasks.map((t) => t.task_id));
     return [
-      ...[...previousTasks]
-        .filter((id) => !ids.has(id))
-        .map((taskId) => ({ kind: "background_task" as const, taskId, running: false })),
-      ...[...ids].map((taskId) => ({ kind: "background_task" as const, taskId, running: true })),
+      ...[...previousTasks].filter((id) => !ids.has(id)).map((taskId) => taskEdge(taskId, false)),
+      ...[...ids].map((taskId) => taskEdge(taskId, true)),
       {
         kind: "background_tasks",
-        tasks: tasks.map((t) => ({ taskId: t.task_id, ambient: t.ambient ?? false })),
+        tasks: tasks.map((t) => ({
+          taskId: t.task_id,
+          taskType: t.task_type ?? "",
+          subagentType: t.subagent_type ?? null,
+          parentTaskId: t.parent_task_id ?? null,
+          description: t.description ?? "",
+          ambient: t.ambient ?? false,
+        })),
       },
     ];
   }
+  if (
+    m.type === "system" &&
+    m.task_id &&
+    (m.subtype === "task_progress" || m.subtype === "task_updated")
+  )
+    return [{ kind: "task_activity", taskId: m.task_id, parentToolUseId: null }];
+  if (m.type === "tool_progress")
+    return m.task_id || parentToolUseId
+      ? [{ kind: "task_activity", taskId: m.task_id ?? null, parentToolUseId }]
+      : [];
   if (m.type === "system" && m.task_id && m.subtype === "task_started")
     return [
-      { kind: "background_task", taskId: m.task_id, running: true },
+      {
+        ...taskEdge(m.task_id, true),
+        toolUseId: m.tool_use_id ?? null,
+        parentTaskId: m.parent_task_id ?? null,
+      },
       ...(m.task_type === "local_agent"
         ? [
             {
@@ -282,7 +320,7 @@ export function mapSdkMessage(
   if (m.type === "system" && m.task_id && m.subtype === "task_notification") {
     const taskUsage = m.usage && "total_tokens" in m.usage ? m.usage : undefined;
     return [
-      { kind: "background_task", taskId: m.task_id, running: false },
+      taskEdge(m.task_id, false),
       {
         kind: "subagent_ended",
         uuid: m.uuid ?? "",

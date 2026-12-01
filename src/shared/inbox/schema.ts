@@ -16,6 +16,7 @@ export const reasonSchema = z.enum([
   "thread",
   "design_review",
   "flow_waiting",
+  "background_waiting",
   "usage_limit",
   "ci_failed",
   "merge_confirm",

@@ -1,3 +1,4 @@
+import { waitTaskViews } from "../../../../shared/activity/background-wait";
 import { Hono } from "hono";
 import type { Result } from "neverthrow";
 import { z } from "zod";
@@ -106,6 +107,7 @@ export function createConversationRoutes(
         : undefined;
     const request = permission?.type === "permission_request" ? permission : undefined;
     const input = request?.payload.input as Record<string, unknown> | undefined;
+    const wait = deps.repository.backgroundWait(id);
     return c.json({
       conversation,
       draft: emptyDraft(deps.repository.draft(id)),
@@ -125,6 +127,7 @@ export function createConversationRoutes(
                   : ""),
           }
         : null,
+      backgroundWait: wait ? { tasks: waitTaskViews(wait) } : null,
     });
   });
   app.get("/conversations/:id/commands", async (c) =>

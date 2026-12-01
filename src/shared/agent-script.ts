@@ -23,6 +23,11 @@ export const subagentEndSchema = z.object({
   summary: z.string().default(""),
   notify: z.boolean().default(true),
 });
+const backgroundStepSchema = z.object({
+  background: z.string(),
+  ambient: z.boolean().default(false),
+  type: z.string().default("local_bash"),
+});
 const subagentStepSchema = z.object({
   subagent: z.object({
     task: z.string(),
@@ -31,7 +36,9 @@ const subagentStepSchema = z.object({
     via: z.enum(["Agent", "SendMessage"]).default("Agent"),
     background: z.boolean().default(false),
     get steps() {
-      return z.array(z.union([textStepSchema, toolStepSchema, subagentStepSchema])).default([]);
+      return z
+        .array(z.union([textStepSchema, toolStepSchema, backgroundStepSchema, subagentStepSchema]))
+        .default([]);
     },
     end: subagentEndSchema.optional(),
   }),
@@ -59,7 +66,7 @@ const stepSchema = z.union([
     }),
   }),
   z.object({ end: z.string(), terminal_reason: z.string().optional() }),
-  z.object({ background: z.string(), ambient: z.boolean().default(false) }),
+  backgroundStepSchema,
   subagentStepSchema,
 ]);
 export const agentScriptSchema = z.object({

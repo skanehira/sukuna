@@ -34,6 +34,7 @@ function workingConversation(): Snapshot {
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
+    backgroundWait: null,
   };
 }
 

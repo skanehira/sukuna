@@ -9,6 +9,7 @@ import {
   timelineLines,
 } from "../../components/timeline-pane";
 import { WorkingLine, fullMotion, type MotionPreference } from "../../components/working-line";
+import { WaitingLine } from "../../components/waiting-line";
 import { turnProgress } from "../../../shared/activity/last-action";
 import { progressResponseSchema, type ProgressResponse } from "../../../shared/progress/schema";
 import type { ServerMessage } from "../../../shared/ws";
@@ -362,23 +363,38 @@ export function WorkingActivity({
   const signals = useSyncExternalStore(session.subscribeWorking, session.workingSnapshot);
   const { motion } = monitor;
   const reducedMotion = useSyncExternalStore(motion.subscribe, motion.snapshot);
+  const wait = data?.backgroundWait;
+  if (data?.conversation.runState === "idle" && wait)
+    return (
+      <div
+        className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-muted"
+        aria-label="裏の作業を待っている状況"
+      >
+        <WaitingLine tasks={wait.tasks} now={monitor.now} schedule={monitor.schedule} />
+      </div>
+    );
   if (data?.conversation.runState !== "working") return null;
   const turn = turnProgress(session.eventRecords());
   const activity = progress?.activity;
   return (
-    <WorkingLine
-      status={{
-        action: turn.action,
-        turnStartedAt: turn.startedAt,
-        outputTokens: signals.outputTokens,
-        stage:
-          activity && activity.stage !== "reply"
-            ? { label: activity.stageLabel, startedAt: activity.stageStartedAt }
-            : null,
-      }}
-      still={reducedMotion || !signals.online}
-      now={monitor.now}
-      schedule={monitor.schedule}
-    />
+    <div
+      className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-doing"
+      aria-label="作業中の状況"
+    >
+      <WorkingLine
+        status={{
+          action: turn.action,
+          turnStartedAt: turn.startedAt,
+          outputTokens: signals.outputTokens,
+          stage:
+            activity && activity.stage !== "reply"
+              ? { label: activity.stageLabel, startedAt: activity.stageStartedAt }
+              : null,
+        }}
+        still={reducedMotion || !signals.online}
+        now={monitor.now}
+        schedule={monitor.schedule}
+      />
+    </div>
   );
 }

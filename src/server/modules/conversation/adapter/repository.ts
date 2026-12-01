@@ -1,3 +1,4 @@
+import { backgroundWaitSchema } from "../../../../shared/activity/background-wait";
 import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
 import type Database from "better-sqlite3";
 import { readPublicConversation } from "../../../../shared/conversation/sqlite-public-conversation";
@@ -136,6 +137,12 @@ export function createConversationRepository(sqlite: Database.Database): Convers
       return event?.type === "question" ? event : null;
     },
     hasQuestionBefore: (id, beforeSeq) => hasQuestionBefore(sqlite, id, beforeSeq),
+    backgroundWait: (id) => {
+      const row = sqlite
+        .prepare("SELECT background_wait AS wait FROM conversations WHERE id=?")
+        .get(id) as { wait: string | null } | undefined;
+      return row?.wait ? backgroundWaitSchema.parse(JSON.parse(row.wait)) : null;
+    },
     pendingAnswers: (id) => {
       const row = sqlite
         .prepare(

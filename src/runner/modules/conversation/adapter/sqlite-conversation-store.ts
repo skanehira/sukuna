@@ -1,3 +1,7 @@
+import {
+  backgroundWaitSchema,
+  type BackgroundWait,
+} from "../../../../shared/activity/background-wait";
 import { queuedStockIds, queueDeliveryContextSchema } from "../../../../shared/conversation/api";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
 import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
@@ -311,6 +315,17 @@ export class SqliteConversationStore implements ConversationStore {
   session(id: string, sessionId: string): void {
     this.sqlite.prepare("UPDATE conversations SET session_id = ? WHERE id = ?").run(sessionId, id);
   }
+  backgroundWait(id: string): BackgroundWait | null {
+    const row = this.sqlite
+      .prepare("SELECT background_wait AS wait FROM conversations WHERE id = ?")
+      .get(id) as { wait: string | null } | undefined;
+    return row?.wait ? backgroundWaitSchema.parse(JSON.parse(row.wait)) : null;
+  }
+  setBackgroundWait(id: string, wait: BackgroundWait | null): void {
+    this.sqlite
+      .prepare("UPDATE conversations SET background_wait = ? WHERE id = ?")
+      .run(wait === null ? null : JSON.stringify(wait), id);
+  }
   setBackgroundTasks(id: string, count: number): void {
     this.sqlite
       .prepare("UPDATE conversations SET background_tasks = ? WHERE id = ?")
@@ -394,7 +409,14 @@ export class SqliteConversationStore implements ConversationStore {
         .prepare(
           "UPDATE conversations SET last_seq = ?, run_state = ?, stop_reason = ?, resets_at = ?, last_activity_at = ? WHERE id = ?",
         )
-        .run(seq, nextRunState(c.runState, event), stopReason, resetsAt, now, id);
+        .run(
+          seq,
+          nextRunState(c.runState, event),
+          stopReason,
+          resetsAt,
+          event.type === "background_tasks" ? c.lastActivityAt : now,
+          id,
+        );
       if (event.type === "user_message" && event.payload.origin !== "flow")
         this.sqlite
           .prepare(

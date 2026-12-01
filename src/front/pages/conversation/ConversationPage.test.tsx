@@ -45,6 +45,7 @@ const snapshot: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
+  backgroundWait: null,
 };
 const skillList = [
   { name: "dev-spec", description: "設計を進める\n詳細" },

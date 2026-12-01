@@ -52,8 +52,12 @@ it("精査をやり直す最初の指示の前置きが設計書に一致する"
 
 it("続きの指示と催促が設計書に一致する", () => {
   const nudge = doc.match(/文は「(この issue の結果を .*?)」とする/)?.[1];
-  expect(nudgeInstruction("triage")).toBe(nudge?.replace("<報告のツール名>", "report_triage"));
-  expect(nudgeInstruction("design")).toBe(nudge?.replace("<報告のツール名>", "report_design"));
+  expect(nudgeInstruction("triage", null)).toBe(
+    nudge?.replace("<報告のツール名>", "report_triage"),
+  );
+  expect(nudgeInstruction("design", null)).toBe(
+    nudge?.replace("<報告のツール名>", "report_design"),
+  );
   expect(restartInstruction).toBe(readBlock(doc.split("続きの指示の文は次のとおりとする。")[1]!));
   expect(resumeDependency).toBe(
     doc.match(/文は「(依存先の取り下げが解消しました.*?)」とする/)?.[1],

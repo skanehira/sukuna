@@ -49,6 +49,7 @@ export class ScriptedAgent implements AgentPort {
   readonly sent: { sessionId: string; text: string }[] = [];
   readonly stoppedTasks: string[] = [];
   private finishers = new Set<(taskId: string) => boolean>();
+  private progressors = new Set<(taskId: string) => boolean>();
   private subagentFinishers = new Set<
     (task: string, end: z.output<typeof subagentEndSchema>) => boolean
   >();
@@ -61,6 +62,10 @@ export class ScriptedAgent implements AgentPort {
   }
   fork(_sessionId: string, _opts: { dir: string }) {
     return Promise.resolve(ok({ sessionId: this.uuid() }));
+  }
+  progressBackground(taskId: string): void {
+    for (const progress of this.progressors) if (progress(taskId)) return;
+    throw new Error(`バックグラウンドのタスク ${taskId} がありません。`);
   }
   finishBackground(taskId: string): void {
     for (const finish of this.finishers) if (finish(taskId)) return;
@@ -91,16 +96,44 @@ export class ScriptedAgent implements AgentPort {
     const afterTurn: AgentScriptSteps[] = [];
     let turnAbort = new AbortController();
     type Steps = AgentScriptSteps;
-    const tasks = new Map<string, { ambient: boolean; after: Steps | undefined }>();
+    type Task = {
+      ambient: boolean;
+      after: Steps | undefined;
+      taskType: string;
+      parentTaskId: string | null;
+    };
+    const tasks = new Map<string, Task>();
+    const edge = (
+      taskId: string,
+      running: boolean,
+    ): Extract<AgentOutput, { kind: "background_task" }> => ({
+      kind: "background_task",
+      taskId,
+      running,
+      toolUseId: null,
+      parentTaskId: null,
+    });
     const emitTasks = () =>
       output.push({
         kind: "background_tasks",
-        tasks: [...tasks].map(([taskId, { ambient }]) => ({ taskId, ambient })),
+        tasks: [...tasks].map(([taskId, task]) => ({
+          taskId,
+          taskType: task.taskType,
+          subagentType: null,
+          parentTaskId: task.parentTaskId,
+          description: "",
+          ambient: task.ambient,
+        })),
       });
+    const addTask = (taskId: string, task: Task, toolUseId: string | null) => {
+      tasks.set(taskId, task);
+      output.push({ ...edge(taskId, true), toolUseId, parentTaskId: task.parentTaskId });
+      emitTasks();
+    };
     const stopTasks = () => {
       if (!tasks.size) return;
       for (const taskId of tasks.keys()) {
-        output.push({ kind: "background_task", taskId, running: false });
+        output.push(edge(taskId, false));
         this.stoppedTasks.push(taskId);
       }
       tasks.clear();
@@ -131,7 +164,11 @@ export class ScriptedAgent implements AgentPort {
         diff: null,
         parentToolUseId: parent,
       });
-    const playSubagent = async (spec: SubagentSpec, parent: string | null): Promise<void> => {
+    const playSubagent = async (
+      spec: SubagentSpec,
+      parent: string | null,
+      parentTask: string | null,
+    ): Promise<void> => {
       const id = this.uuid();
       const known = this.subagents.get(spec.task);
       const launchId = spec.via === "SendMessage" && known ? known.launchId : id;
@@ -148,11 +185,12 @@ export class ScriptedAgent implements AgentPort {
             : { to: spec.task, message: spec.prompt ?? "" },
         parentToolUseId: parent,
       });
-      if (spec.background) {
-        tasks.set(spec.task, { ambient: false, after: undefined });
-        output.push({ kind: "background_task", taskId: spec.task, running: true });
-        emitTasks();
-      }
+      if (spec.background)
+        addTask(
+          spec.task,
+          { ambient: false, after: undefined, taskType: "local_agent", parentTaskId: parentTask },
+          id,
+        );
       const runId = `${spec.task}-${run}`;
       output.push({
         kind: "subagent_started",
@@ -167,7 +205,18 @@ export class ScriptedAgent implements AgentPort {
       });
       for (const step of spec.steps) {
         if (cancelled) break;
-        if ("subagent" in step) await playSubagent(step.subagent, launchId);
+        if ("subagent" in step) await playSubagent(step.subagent, launchId, spec.task);
+        else if ("background" in step)
+          addTask(
+            step.background,
+            {
+              ambient: step.ambient,
+              after: undefined,
+              taskType: step.type,
+              parentTaskId: spec.task,
+            },
+            null,
+          );
         else if ("text" in step)
           output.push({
             kind: "assistant_text",
@@ -211,7 +260,7 @@ export class ScriptedAgent implements AgentPort {
           });
         launchResult(id, end.status !== "completed", end.summary, parent);
         if (spec.background && tasks.delete(spec.task)) {
-          output.push({ kind: "background_task", taskId: spec.task, running: false });
+          output.push(edge(spec.task, false));
           emitTasks();
         }
       };
@@ -341,12 +390,13 @@ export class ScriptedAgent implements AgentPort {
             errorCode: step.rate_limit.errorCode ?? null,
             raw: { rate_limit_info: step.rate_limit },
           });
-        if ("subagent" in step) await playSubagent(step.subagent, null);
-        if ("background" in step) {
-          tasks.set(step.background, { ambient: step.ambient, after });
-          output.push({ kind: "background_task", taskId: step.background, running: true });
-          emitTasks();
-        }
+        if ("subagent" in step) await playSubagent(step.subagent, null, null);
+        if ("background" in step)
+          addTask(
+            step.background,
+            { ambient: step.ambient, after, taskType: step.type, parentTaskId: null },
+            null,
+          );
         if ("end" in step) {
           output.push({ ...turnEnd(step.end), terminalReason: step.terminal_reason ?? null });
           ended = true;
@@ -374,13 +424,19 @@ export class ScriptedAgent implements AgentPort {
       const task = tasks.get(taskId);
       if (!task) return false;
       tasks.delete(taskId);
-      output.push({ kind: "background_task", taskId, running: false });
+      output.push(edge(taskId, false));
       emitTasks();
       if (task.after && playing) afterTurn.push(task.after);
       else if (task.after) startTurn(task.after, undefined);
       return true;
     };
     this.finishers.add(finisher);
+    const progressor = (taskId: string) => {
+      if (!tasks.has(taskId)) return false;
+      output.push({ kind: "task_activity", taskId, parentToolUseId: null });
+      return true;
+    };
+    this.progressors.add(progressor);
     return {
       output,
       send: ({ text }) => {
@@ -405,6 +461,7 @@ export class ScriptedAgent implements AgentPort {
       commands: () => Promise.resolve(this.script.commands),
       close: () => {
         this.finishers.delete(finisher);
+        this.progressors.delete(progressor);
         this.subagentFinishers.delete(subagentFinisher);
         cancelled = true;
         turnAbort.abort();

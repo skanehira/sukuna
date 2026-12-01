@@ -15,7 +15,7 @@ export type MotionPreference = {
   subscribe: (listener: () => void) => () => void;
   snapshot: () => boolean;
 };
-type Schedule = (fn: () => void, ms: number) => () => void;
+export type Schedule = (fn: () => void, ms: number) => () => void;
 
 const marks = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 const stillMark = "✻";
@@ -38,7 +38,7 @@ class Ticks {
   snapshot = () => this.count;
 }
 
-function useTicks(schedule: Schedule, ms: number, running: boolean): number {
+export function useTicks(schedule: Schedule, ms: number, running: boolean): number {
   const [ticks] = useState(() => new Ticks());
   const subscribe = useCallback(
     (listener: () => void) => {

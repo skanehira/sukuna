@@ -1,4 +1,9 @@
 import { designPathList } from "../../../../shared/api/design";
+import {
+  unresponsiveTasks,
+  waitBreakdown,
+  type BackgroundWait,
+} from "../../../../shared/activity/background-wait";
 import type { Stage } from "./evaluate";
 
 const triage = [
@@ -95,8 +100,13 @@ export function conflictInstruction(
   ].join("\n");
 }
 
-export function nudgeInstruction(stage: Stage) {
-  return `この issue の結果を report_${stage} で報告してください。人の判断が要るときは report_needs_human で報告してください`;
+export function nudgeInstruction(stage: Stage | "implementing", wait: BackgroundWait | null) {
+  const reportTool = stage === "implementing" ? "report_ready_for_merge" : `report_${stage}`;
+  const nudge = `この issue の結果を ${reportTool} で報告してください。人の判断が要るときは report_needs_human で報告してください`;
+  const unresponsive = unresponsiveTasks(wait);
+  return unresponsive.length
+    ? `${nudge}\n裏の作業 (${waitBreakdown(unresponsive)}) から反応がありません。終わりを待たずに進めるか、止めて起動し直してください`
+    : nudge;
 }
 
 export function firstInstruction(

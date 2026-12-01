@@ -4,6 +4,7 @@ import type {
   ConversationDraft,
   ConversationDraftRequest,
   ConversationMessage,
+  BackgroundWaitView,
   ConversationQueueItem,
   SendConversationAnswers,
 } from "../../../shared/conversation/api";
@@ -38,6 +39,7 @@ export type Snapshot = {
   queue: QueueItem[];
   pendingAnswers: { questionSeq: number; answers: Answers } | null;
   pendingPermission: { requestId: string; seq: number; toolName: string; summary: string } | null;
+  backgroundWait: BackgroundWaitView | null;
 };
 export type Commands = { commands: { name: string; description: string }[]; loading: boolean };
 export type FileList = { files: string[]; truncated: boolean };

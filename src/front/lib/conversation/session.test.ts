@@ -41,6 +41,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
+    backgroundWait: null,
   };
   const events = [event(1)];
   const afters: number[] = [];

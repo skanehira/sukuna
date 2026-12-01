@@ -1,3 +1,4 @@
+import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { Result } from "neverthrow";
 import type { WorkspaceSwitchAttempt, WorkspaceSwitchReceipt } from "../../../../shared/ipc";
 import type {
@@ -53,6 +54,7 @@ export interface ConversationRepository {
   unansweredQuestion(id: string): Extract<StoredEvent, { type: "question" }> | null;
   hasQuestionBefore(id: string, beforeSeq: number): boolean;
   pendingAnswers(id: string): PendingAnswers | null;
+  backgroundWait(id: string): BackgroundWait | null;
   saveAnswers(id: string, pending: PendingAnswers, now: number): void;
   reopen(id: string): string[];
 }

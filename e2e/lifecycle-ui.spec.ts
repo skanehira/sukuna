@@ -38,6 +38,7 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
     queue: [],
     pendingAnswers: null,
     pendingPermission: null,
+    backgroundWait: null,
   };
   const now = Date.now();
   const thread = {
@@ -125,6 +126,7 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
           json: {
             questions: [],
             pendingPermission: null,
+            backgroundWait: null,
             draft: { exists: false },
             counts: { stock: 1, threads: 1, activeThreads: 0, queue: 0 },
             lastReadSeq: 0,

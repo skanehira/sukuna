@@ -105,14 +105,7 @@ export function ConversationPage({
           if (record !== null) handle.jumpTo(record, { remember: false, column: recordColumn });
         }}
       />
-      {data?.conversation.runState === "working" && activity ? (
-        <div
-          className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-doing"
-          aria-label="作業中の状況"
-        >
-          {activity}
-        </div>
-      ) : null}
+      {activity}
     </Frame>
   );
 }

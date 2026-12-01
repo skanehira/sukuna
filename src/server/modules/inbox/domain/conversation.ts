@@ -12,11 +12,12 @@ export function conversationFacts(c: InboxConversation): ConversationFacts {
     unansweredQuestions: c.questions.length,
     pendingRecap:
       lastEnd !== undefined &&
-      c.recapSeq < c.lastSeq &&
+      c.recapSeq < lastEnd.seq &&
       (c.recapFailedAt === null || c.recapFailedAt < lastEnd.createdAt),
     developerTurn:
       typeof origin === "string" &&
       ["developer", "stock", "queued", "interrupt", "answer_text"].includes(origin),
+    backgroundWaiting: c.backgroundWait !== null,
   };
 }
 export function issueActiveState(issue: InboxIssue): string {
@@ -54,6 +55,7 @@ function isSubagentEvent(e: InboxConversation["events"][number]): boolean {
   return (
     e.type === "subagent_started" ||
     e.type === "subagent_ended" ||
+    e.type === "background_tasks" ||
     (subagentOutputTypes.includes(e.type) && objectOf(e.payload).parent_tool_use_id != null)
   );
 }
