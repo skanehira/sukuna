@@ -274,14 +274,16 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 | `user_message` | ランナーが AI に指示を送る直前 | `text`、`images`、`origin`、`client_ids?`、`queued_ids?`、`client_receipts?` |
 | `assistant_text` | AI の発言が 1 つ終わったとき | `text`、`parent_tool_use_id` |
 | `tool_use` | AI がツールを呼んだとき | `tool_use_id`、`name`、`input`、`parent_tool_use_id` |
-| `tool_result` | ツールの結果が届いたとき | `tool_use_id`、`is_error`、`content`、`truncated`、`bytes`、`images?`、`omitted_images?` |
-| `diff` | ファイルの編集の結果が届いたとき (`tool_result` の直後) | `tool_use_id`、`path`、`change` (`edit` / `create` / `update`)、`hunks`、`content?`、`truncated` |
+| `tool_result` | ツールの結果が届いたとき | `tool_use_id`、`is_error`、`content`、`truncated`、`bytes`、`images?`、`omitted_images?`、`parent_tool_use_id?` |
+| `diff` | ファイルの編集の結果が届いたとき (`tool_result` の直後) | `tool_use_id`、`path`、`change` (`edit` / `create` / `update`)、`hunks`、`content?`、`truncated`、`parent_tool_use_id?` |
+| `subagent_started` | サブエージェントの 1 回が始まったとき (本書「サブエージェントの記録」) | `task_id`、`run_id`、`agent_tool_use_id`、`tool_use_id`、`background`、`description`、`subagent_type`、`prompt`、`prompt_truncated` |
+| `subagent_ended` | サブエージェントの 1 回が終わったとき | `task_id`、`run_id`、`agent_tool_use_id`、`status` (`completed` / `failed` / `stopped`)、`summary`、`truncated`、`usage` |
 | `question` | AI が選択式の質問を出したとき | `request_id`、`questions` |
 | `answer` | 開発者の回答を AI に渡したとき | `request_id`、`answers`、`as_message` |
 | `permission_request` | AI がツールの実行の許可を求めたとき | `request_id`、`tool_name`、`input`、`title?`、`reason?`、`blocked_path?` |
 | `permission_decision` | 開発者が許可か拒否をしたとき | `request_id`、`behavior`、`message?` |
 | `turn_end` | AI の番が終わったとき | `subtype`、`usage`、`cost_usd`、`duration_ms`、`permission_denials`、`terminal_reason?` |
-| `stopped` | 作業が止まったとき | `reason`、`detail?`、`resets_at?`、`flow_trigger?`、`previous_run_state?`、`background_tasks?` |
+| `stopped` | 作業が止まったとき | `reason`、`detail?`、`resets_at?`、`flow_trigger?`、`previous_run_state?`、`background_tasks?`、`tasks_stopped?` |
 | `resumed` | 止まった作業を再開したとき | `by` (`developer` / `usage_limit` / `flow`) |
 
 ```ts
@@ -301,6 +303,7 @@ type ToolResult = {
   bytes: number;
   images?: { id: string; media_type: string }[]; // 保存したツールの結果の画像。結果の中の順
   omitted_images?: number; // 保存できなかった画像の数。0 なら省く
+  parent_tool_use_id?: string; // サブエージェントのツールの結果のとき、そのサブエージェントを起動した tool_use_id。会話の AI のツールでは省く
 };
 type Diff = {
   tool_use_id: string;
@@ -309,6 +312,7 @@ type Diff = {
   hunks: { old_start: number; old_lines: number; new_start: number; new_lines: number; lines: string[] }[]; // lines は "+" / "-" / " " で始まる
   content?: string; // change が create のときのファイルの全体
   truncated: boolean;
+  parent_tool_use_id?: string; // tool_result と同じ
 };
 type TurnEnd = {
   subtype: string;
@@ -328,6 +332,27 @@ type Stopped = {
   resets_at?: number; // Unix ミリ秒。usage_limit のときだけ
   previous_run_state?: RunState; // restarted のときだけ。再起動の前の run_state
   background_tasks?: number; // 止める前の conversations.background_tasks。タスクも止まる stopped だけに入れ、0 なら省く (「バックグラウンドのタスクの数」)
+  tasks_stopped?: true; // タスクも止まる stopped に入れる。数が 0 でも入れる。画面がサブエージェントを止まった扱いにするために使う (features/subagent.md「回と状況」)
+};
+type SubagentStarted = {
+  task_id: string; // SDK の task_id。続きの依頼で再開しても変わらない
+  run_id: string | null; // SDK の run_id。回ごとに変わる。無ければ null
+  agent_tool_use_id: string | null; // サブエージェントを起動したツールの実行の tool_use_id。分からなければ null
+  tool_use_id: string | null; // この回を始めた実行 (1 回目は起動の Agent、続きは SendMessage) の tool_use_id。task_started の tool_use_id
+  background: boolean; // task_started の is_backgrounded。無ければ false
+  description: string;
+  subagent_type: string | null;
+  prompt: string | null; // この回の依頼の文。16 KiB まで
+  prompt_truncated: boolean;
+};
+type SubagentEnded = {
+  task_id: string;
+  run_id: string | null;
+  agent_tool_use_id: string | null;
+  status: "completed" | "failed" | "stopped";
+  summary: string; // サブエージェントの報告の文。64 KiB まで
+  truncated: boolean;
+  usage: { total_tokens: number; tool_uses: number; duration_ms: number } | null;
 };
 ```
 
@@ -364,6 +389,8 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 | `assistant` の `error` | `assistant_error` | 書かない。番の終わりの理由の判定に使う |
 | `rate_limit_event` | `rate_limit` | 書かない。会話ごとに最後の 1 件を覚え、受け取ったままの形をログに出す。`settings` の `usage.rate_limit` に保存する (形は `features/project-settings.md`「利用量」) |
 | `system` の `task_started`、`task_notification`、`background_tasks_changed` | `background_task` | 書かない。止めるときに使う |
+| `system` の `task_started` で、`task_type` が `local_agent` | 上の `background_task` に加えて `subagent_started` (`uuid`、`taskId`、`runId`、`toolUseId`、`background`、`description`、`subagentType`、`prompt`) | `subagent_started` (本書「サブエージェントの記録」) |
+| `system` の `task_notification` | 上の `background_task` に加えて `subagent_ended` (`uuid`、`taskId`、`runId`、`status`、`summary`、`usage`) | その `task_id` の `subagent_started` をこの会話に書いてあるときだけ `subagent_ended`。ほかは書かない |
 | `system` の `background_tasks_changed` | `background_tasks` (集合の全体。タスクごとの `task_id` と `ambient`) | 書かない。本書「バックグラウンドのタスクの数」に使う |
 | `canUseTool` の `AskUserQuestion` | Port の `onQuestion` | `question` |
 | `canUseTool` のほかのツール | Port の `onPermission` | `permission_request` |
@@ -371,7 +398,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 
 - SDK のメッセージの流れには、開発者の指示は出てこない。ランナーは指示を送る直前に `user_message` を自分で書く
 - `sdk_uuid` は SDK の `uuid` に、ブロックの種類と 0 始まりの番号を付けて作る (例: `<uuid>:text:0`)。1 件の SDK メッセージに複数のブロックが入るためである。同じ識別子の 2 件目は書かない。差分は、ツールの結果の識別子に `:diff` を付ける
-- `parent_tool_use_id` がある発言とツールは、サブエージェントのものである。同じ種類で保存し、`parent_tool_use_id` で親のツールの実行に結びつける
+- `parent_tool_use_id` がある発言・ツール・結果・差分は、サブエージェントのものである。同じ種類で保存し、`parent_tool_use_id` で親のツールの実行に結びつける。結果と差分では、`parent_tool_use_id` が無いとき (会話の AI のツール) は項目ごと省く
 - `tool_result` の `content` は、文字に直して 64 KiB までを保存する。超えた分は切り、`truncated: true` と元の `bytes` を入れる
 - `tool_result` の `content` が配列で、`type` が `image` のブロックを含むときは、画像を記録の文字に入れない。文字のブロック (`type` が `text`) の `text` だけを改行でつないで `content` にする。画像のブロックを含まない配列は、配列を JSON の文字にしたまま `content` にする
 - 画像のブロックのうち、`source.type` が `base64` で、`media_type` が `image/png` / `image/jpeg` / `image/gif` / `image/webp` のものを `AgentOutput` の `images` に入れる。ほかの画像のブロック (`source.type` が `url` など) は `omittedImages` に数える
@@ -407,6 +434,31 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 次の指示を受理したときは、届く前の指示と新しい指示をまとめた `user_message` を書く。割り込んだ番の停止の合図は出さない。受理できなかったときは表に従い、会話に残った作業中の状態を確定して配信する。
 
 `assistant` の `error` が `rate_limit` であることだけでは、利用枠切れと判定しない (DESIGN.md「既知の制約」)。
+
+### サブエージェントの記録
+
+ランナーは、サブエージェントの 1 回の始まりと終わりを `subagent_started` と `subagent_ended` に書く。画面がサブエージェントの状況と依頼の文と報告を出すためである (`features/subagent.md`)。発言とツールの実行は、ほかの記録と同じ種類で `parent_tool_use_id` 付きで書く (「Agent SDK のメッセージからの写し方」)。
+
+`agent_tool_use_id` は、そのサブエージェントを起動したツールの実行の `tool_use_id` で、次の順に決める。
+
+1. `task_started` の `tool_use_id` が、この会話の `tool_use` のうち名前が `Agent` か `Task` のものを指すなら、その値。1 回目の始まりである。サブエージェントの中で起動したサブエージェント (`parent_tool_use_id` のある `tool_use`) も同じに扱う
+2. 1 に当たらず、この会話に同じ `task_id` の `subagent_started` で `agent_tool_use_id` が空でないものがあれば、その値。`SendMessage` で頼んだ続きの回で、`tool_use_id` は `SendMessage` の実行を指す
+3. どちらでもなければ `null` とし、ログに残す
+
+- 1 と 2 は、この会話の記録から引く。ランナーの再起動のあとも同じに決まるよう、手元の対応表に頼らない
+- `subagent_ended` の `agent_tool_use_id` は、同じ `task_id` の最後の `subagent_started` から写す
+- `run_id` は SDK の `run_id` を写し、無ければ `null` にする。画面が回の始まりと終わりを対にするために使う (`features/subagent.md`「回と状況」)
+- `subagent_type` は `task_started` の `subagent_type` を写し、無ければ `null` にする
+- `prompt` は `task_started` の `prompt` を写し、無ければ `null` にする。16 KiB を超えた分は切り、`prompt_truncated` を真にする
+- `summary` は `task_notification` の `summary` を写す。64 KiB を超えた分は切り、`truncated` を真にする。`usage` は無ければ `null` にする
+- `sdk_uuid` は、SDK の `uuid` に `:subagent_started` か `:subagent_ended` を付けて作る
+- `task_type` が `local_agent` でないタスク (`local_bash`・`local_workflow` など) は、この 2 つの記録を書かない
+- 記録から会話の AI の発言を読む処理は、`parent_tool_use_id` が空の `assistant_text` だけを読む。例: 設計書の PR が merge されなかったときに issue に残す「AI の最後の発言」(`features/design-review.md`)。サブエージェントの発言を会話の AI の発言と取り違えないためである
+- サブエージェントの発言 (最後の報告の文を含む) は、`forwardSubagentText: true` を渡した実行でだけ `assistant` のメッセージとして流れる。書きかけの文 (`stream_event`) は、この設定でも流れない (DESIGN.md「既知の制約」)
+
+決定: 続きの回のサブエージェントを、記録の `subagent_started` から引いて最初の起動に結びつける
+理由: 続きの回の `task_started` の `tool_use_id` は `SendMessage` の実行を指し、起動の行を指さない。`task_id` は続きの回でも変わらないので、同じ `task_id` の最初の回の記録から起動の行が分かる
+採らなかった案: ランナーが会話ごとに対応表をメモリに持つ (ランナーの再起動で消え、再起動の後の続きの回を結びつけられない)
 
 ### 会話の状態の移り変わり
 
@@ -492,6 +544,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 | ランナーの再起動 | 0 にする (本書「ランナーの再起動」) |
 
 - `stopped` を書くときに、バックグラウンドのタスクも止まるなら、止める前の数を `stopped` の `background_tasks` に入れる。0 なら省く。続きの指示と再開の文に足す文を決めるためである (本書「ランナーの再起動」)
+- タスクも止まる `stopped` には、数によらず `tasks_stopped: true` を入れる。前景のサブエージェントは数に入らないので、数だけでは止まったかを画面が決められないためである
 - タスクも止まるのは、自動フローの会話の `stopped`、`reason` が `user` の `stopped`、実行を閉じたあとに書く `stopped` である。開発者が始めた会話の失敗と利用枠切れでは、タスクが動き続けるので入れない。動いているタスクを、止まったと AI に伝えないためである
 - 数が変わったら、合図 `backgroundTasksChanged` を出す (本書「ランナーの中の合図」)
 - 60 秒と 30 分の待ちはメモリーにだけ持つ。再起動では数を 0 にするので、待ちを引き継がない
@@ -564,7 +617,7 @@ type AppNotice = {
 - 再送は 1 回の購読で 1,000 件までとする。超えるときは再送せずに `resync` (`last_seq`) を送り、画面は API で記録を読み直す
 - 画面は `event` の `seq` が飛んだら (受け取った最大の `seq` + 1 でない)、間の分を API で読み直す
 - 画面は `delta` の文字を、会話の末尾の書きかけの発言として逐次出す (`features/buffer-ui.md`「末尾の区画」)
-- `delta` は再送しない。画面は、その会話の次の `assistant_text` か `turn_end` の `event` が届いたら、書きかけの表示を消す
+- `delta` は再送しない。画面は、その会話の次の `assistant_text` (`parent_tool_use_id` が空のもの) か `turn_end` の `event` が届いたら、書きかけの表示を消す。サブエージェントの発言では消さない。会話の AI が書いている途中に、裏のサブエージェントの発言が届くためである。ランナーが持つ書きかけの文も同じ規則で捨てる
 - `output_tokens` も再送しない。画面は、会話を開いたときとつなぎ直したときは、次の `output_tokens` が届くまでトークンの数を出さない (`features/work-monitor.md`「作業中の会話の表示」)
 - 接続範囲を通った端末に、購読した対象の変更を配信する。対象が存在しない購読には何も配信しない
 - 画面のサーバーは 20 秒ごとに `{ topic: "app", seq: <通し番号>, type: "ping", payload: {} }` を全接続へ送る。購読が無い接続にも送る。`seq` はほかの `app` の配信と同じ通し番号を使う。画面は受信時刻だけを更新し、通知の表示・API の読み直し・保存は行わない。最後の受信から 45 秒何も届かなければ接続を閉じてつなぎ直す
@@ -634,6 +687,8 @@ type AgentOutput =
   | { kind: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; resetsAt: number | null; overageStatus: string | null; errorCode: string | null; raw: unknown }
   | { kind: "background_task"; taskId: string; running: boolean }
   | { kind: "background_tasks"; tasks: { taskId: string; ambient: boolean }[] } // background_tasks_changed の集合。ambient が無ければ false
+  | { kind: "subagent_started"; uuid: string; taskId: string; runId: string | null; toolUseId: string | null; background: boolean; description: string; subagentType: string | null; prompt: string | null } // task_type が local_agent の task_started
+  | { kind: "subagent_ended"; uuid: string; taskId: string; runId: string | null; status: "completed" | "failed" | "stopped"; summary: string; usage: { totalTokens: number; toolUses: number; durationMs: number } | null } // task_notification
   | { kind: "turn_end"; subtype: string; usage: TokenUsage; costUsd: number; durationMs: number; permissionDenials: number; terminalReason: string | null }; // costUsd は total_cost_usd
 type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInputTokens: number; cacheReadInputTokens: number };
 ```
@@ -644,7 +699,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | --- | --- |
 | 会話の開始 | `query({ prompt: <非同期の入力の流れ>, options })` で開く。`options.sessionId` に UUID を渡す。`conversations.session_id` は `init` を受けるまで空にし、受け取った識別子を保存する。`init` より前に失敗した実行は、新しい会話として開き直す |
 | 再開 | `options.resume` に保存した `session_id`、`cwd` に `conversations.cwd` を渡す。許可の設定・アプリのツールは毎回同じものを渡す |
-| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `features/recap.md`「会話の AI が一覧を読む」の `mcp__sukuna__recap_read` だけ)。`settingSources` は渡さない (端末と同じ設定を読む) |
+| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `features/recap.md`「会話の AI が一覧を読む」の `mcp__sukuna__recap_read` だけ)。`settingSources` は渡さない (端末と同じ設定を読む) |
 | 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い (`features/recap.md`「会話の AI が一覧を読む」)。Port と登録の口は、ほかの機能が使えるように残す |
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
@@ -745,6 +800,18 @@ type AppTool = {
 | `rate_limit` | `rate_limit` を流す。続けて `end` を書くと、その番が終わる |
 | `end` | `turn_end` を流す。値は `subtype` に入る。API の失敗を表すときは `terminal_reason: "api_error"` を添える |
 | `background` | 偽物の持つ集合にタスクを足し、`background_task` (`running: true`) と、集合の全体の `background_tasks` を流す。値はタスクの ID で、`{ "background": "t1", "ambient": true }` のように `ambient` を添えられる (無ければ偽) |
+| `subagent` | サブエージェントの 1 回を流す。形は下の箇条書きにある |
+
+`subagent` の段は `{ "subagent": { "task": "a1", "description": "説明", "prompt": "依頼の文", "via": "Agent", "steps": [...], "end": { "status": "completed", "summary": "報告の文" } } }` の形にする。
+
+- `via` が `Agent` なら、親の `tool_use` (名前 `Agent`、`input` に `description` と `prompt`) を流す。`SendMessage` なら、親の `tool_use` (名前 `SendMessage`、`input` に `to` と `message`) を流す。親の `tool_use` の `parentToolUseId` は、この段を流している文脈のもの (会話の AI なら `null`) にする
+- 続けて `subagent_started` を流す。`toolUseId` は親の `tool_use` の ID、`taskId` は `task` の値にする
+- `steps` の `text`・`tool`・`subagent` の段を、`parentToolUseId` をこのサブエージェントの起動の `tool_use` の ID にして流す。`via` が `SendMessage` の回では、同じ `task` の最初の回の `Agent` の `tool_use` の ID を使う。`steps` の中の `subagent` の段は、サブエージェントの中の起動になる
+- `end` があれば、`subagent_ended` と、親の `tool_use` の `tool_result` (本文は `summary`) を流す。`end` が無ければ、そのサブエージェントは動作中のまま残り、テストは偽物の `finishSubagent(task, end)` で終わらせる
+- `"background": true` を添えた段は、`background` の段と同じに、`task` の値を ID にして集合へ足し、終わりで外す。裏で動くサブエージェントで、タスクの数と会話の状態を本物と同じに動かすためである。`subagent_started` の `background` には、この値 (無ければ偽) を流す
+- `end` に `"notify": false` を添えると、`subagent_ended` を流さず、起動の `tool_result` だけを流す。前景で終わりの知らせが来ない回を作るためである
+- `end` の無い前景の段を流しているあいだに停止の操作が来たら、起動の `tool_result` を `is_error: true` で流してから番を終える
+- `runId` は、段ごとに `<task>-<回の番号>` を流す
 
 - 指示を受けるたびに、本文が `match` の正規表現に合う最初の規則の `steps` を流す。合う規則が無ければ `fallback` を流す
 - テストは偽物の `finishBackground(taskId)` を呼んで、バックグラウンドのタスクを終わらせる。偽物は、いま開いている実行の集合からタスクを外して `background_task` (`running: false`) と `background_tasks` を流す。続けて、そのタスクの `background` の段を流した規則の `after_background` の段を、指示を受けずに流す。SDK がタスクの終わりで始める番の代わりである。`after_background` が無い規則では、終わりの出力だけを流す
@@ -895,6 +962,9 @@ interface GhRunner {
 | 利用枠の状態の保存 → `settings` (`usage.rate_limit`) | ユースケース | `src/runner/modules/conversation/usecase/record-rate-limit.ts` | 足す |
 | 記録の保存 → `conversation_events`、`conversations` | インフラ (Repository) | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
 | SDK の実物と、SDK のメッセージからの写し | インフラ | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts` | 足す |
+| サブエージェントの記録の写しと、`agent_tool_use_id` を記録から引く処理 (「サブエージェントの記録」) → `conversation_events` (`subagent_started`、`subagent_ended`) | ドメインとユースケースと Repository | `src/runner/modules/conversation/domain/event-mapping.ts`、`src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
+| 書きかけを消す合図と、会話の AI の発言を読む処理を、`parent_tool_use_id` が空の発言に限る | ランナーの入口とユースケースと UI | `src/runner/app.ts`、`src/runner/modules/flow/usecase/evaluate-project.ts`、`src/front/lib/conversation/session.ts` | 足す |
+| 偽物の台本の `subagent` の段と `finishSubagent` | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
 | 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
@@ -951,6 +1021,12 @@ interface GhRunner {
 | 自動フローの会話が失敗か利用枠切れで番を止めると、動いているバックグラウンドのタスクが止められ、数が 0 になり、止める前の数が `stopped` に残る。開発者が始めた会話ではタスクを止めない | 結合 |
 | バックグラウンドのタスクが残る `idle` の会話は、ランナーが再起動すると、残っていた数を記録に残して止まった扱いになる。再開すると、タスクが止まったことを伝える文が足されて届く | 結合 |
 | 偽物の台本の `background` の段でタスクが始まり、`finishBackground` でタスクが終わって、指示を受けずに `after_background` の段が流れる | 単体 |
+| SDK の `task_started` (`local_agent`) と `task_notification` の見本を写すと、サブエージェントの始まり (`is_backgrounded` と `tool_use_id` を含む) と終わりの出力になる。`local_bash` の `task_started` は始まりの出力にならない | 単体 |
+| サブエージェントのツールの結果と差分を記録すると `parent_tool_use_id` が入り、会話の AI のツールの結果と差分には入らない | 単体 |
+| サブエージェントを起動して終わり、`SendMessage` で続きを頼むと、続きの回の始まりと終わりの記録も、最初の起動の `tool_use_id` に結びつく。ランナーを作り直したあとの続きの回でも同じになる | 結合 |
+| サブエージェントの始まりを書いていないタスクの `task_notification` を受けても、終わりの記録は書かれない | 結合 |
+| 会話の AI が書いている途中にサブエージェントの発言が届いても、書きかけの表示は消えない | 単体 |
+| タスクも止まる `stopped` には、バックグラウンドのタスクが 0 でも `tasks_stopped` が入り、開発者が始めた会話の失敗と利用枠切れの `stopped` には入らない | 結合 |
 | 作業中の会話があるランナーに終了の合図を送ると、届いた出力を保存して 20 秒以内に終わり、次の起動でその会話が止まった扱いになる | 結合 |
 | 停止か再起動で待ちの消えた質問に回答を送ると、回答が指示の文として届く | 結合 |
 | 利用枠切れで止まった会話は、時計を戻る時刻の 1 分後まで進めると再開し、時刻が無いときは 15 分ごとに再開を試みる | 結合 |

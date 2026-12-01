@@ -180,7 +180,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 - 決まったことの一覧は、データベースではなく、データのディレクトリ (`features/operations.md`「データの置き場所」) の会話ごとのファイルで持つ (BR-015。形と置き場所は `features/recap.md`)
 - タイムラインは、タイムラインのプラグインが `~/.claude/timeline/sessions/<session_id>.json` に保存するファイルを読む。アプリのデータベースには写さない
 - インデックス: `conversation_events (conversation_id, seq)` を主キーにする。`conversation_events (conversation_id, type, seq)`、`conversations (project_id, closed_at)`、`conversations (issue_id)`、`conversations (parent_conversation_id)`、`issues (project_id, state)`、`stock_items (conversation_id, state)` に付ける。どれも一覧と会話を開くときの絞り込みに使う
-- 一覧は、会話のイベントのうち、種類ごとの最新の 1 件、`stopped` の全件、サブエージェントでない AI の発言 (`parent_tool_use_id` が無い `assistant_text`) の最新の 1 件だけを読む。一覧の決まり (`features/inbox.md`) が使うのはこれらだけだからである。全件を読むと、イベントの行数に比例して一覧の取得が遅くなる。`conversation_events (conversation_id, type, seq)` は、種類ごとの最新の 1 件と `stopped` を、会話ごとに索引で引くために使う
+- 一覧は、会話のイベントのうち、種類ごとの最新の 1 件、`stopped` の全件、サブエージェントでない AI の発言 (`parent_tool_use_id` が無い `assistant_text`) の最新の 1 件だけを読む。種類ごとの最新の 1 件は、サブエージェントの記録 (`parent_tool_use_id` がある記録と、`subagent_started`・`subagent_ended`) を除いて選ぶ。会話の本文に出ない記録で、未読と最後にしたことが変わらないようにするためである (`features/subagent.md`「会話の本文での扱い」)。索引で新しい順に読み、サブエージェントの記録を飛ばした最初の 1 件を選ぶ。飛ばす行は、最後の会話の AI の記録より後のサブエージェントの記録だけである。一覧の決まり (`features/inbox.md`) が使うのはこれらだけだからである。全件を読むと、イベントの行数に比例して一覧の取得が遅くなる。`conversation_events (conversation_id, type, seq)` は、種類ごとの最新の 1 件と `stopped` を、会話ごとに索引で引くために使う
 - 一意の制約: `projects (path)`、`issues (project_id, number)`、`issues (project_id, github_number)` (値があるときだけ)、`worktrees (project_id, path)` (`removed_at` が空のときだけ)、`conversation_events (conversation_id, sdk_uuid)` (値があるときだけ。Agent SDK の同じメッセージを二重に保存しない)
 - 外部キー: 親を消すと子も消す関係にだけ張り、`ON DELETE CASCADE` とする。会話とそのイベント・書きかけ・届く前の指示・送る前の回答・ストック・目次・質問、issue とその依存・記録が当たる。残す参照 (`issues.created_conversation_id`、`stock_items.thread_conversation_id`、`conversations.worktree_id`、`conversations.issue_id`、`issues.parent_id`) には張らない。指す先が無いときの表示は、各機能設計書が決める
 - マイグレーション: Drizzle Kit で SQL を生成してリポジトリに置き、両方のプロセスが起動時に未適用の分を当てる。当てるあいだだけ排他のロックを取り、動いているあいだはロックを持たない。画面のサーバーの入れ替えを、動いているランナーが待たせないためである (BR-069)
@@ -447,6 +447,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Chromium は、クリップボードへの書き込みと読み取りが重なると、読み取りを拒む。E2E でクリップボードに入れ直すときは、前の貼り付けの結果が画面に出るのを待ってから書き込む
 - 通知の取り下げは Web Push の仕組みに無い。取り下げ用の push を送り、Service Worker が同じ `tag` の通知を探して閉じる。push を受けて通知を 1 件も出さないと、Chrome が代わりの通知を出すことがある
 - Agent SDK の停止は、入力を流れとして渡した実行でだけ使える。バックグラウンドへ移ったコマンドは停止では止まらず、終わると AI の番が自動で始まる。停止の操作では、動いているバックグラウンドのタスクも止める (PoC `agent-sdk-interrupt`)
+- Agent SDK は、既定ではサブエージェントのツールの実行と結果だけを流し、発言 (最後の報告の文を含む) を流さない。実行に `forwardSubagentText: true` を渡すと発言も流れる。書きかけの文 (`stream_event`) は、この設定でも流れない。アプリから会話の AI を通さずにサブエージェントへ文を送る口は無い (PoC `agent-sdk-subagent`)
 - 作業中に優先度を付けずに送った指示は、実行中のツールが終わった時点で同じ番に入る。届く前の指示は、ランナーが保持し、番の終わりを受けてから 1 通につないで送る
 - 会話を再開しても、許可の設定・使えるツール・アプリのツールは戻らない。実行を開くたび (会話の開始と、止まった会話の再開) に、プロジェクトのその時点の設定から組み立てて渡す。動いている実行には、開いたときの設定が効き続ける
 - 再開のあとの作業ディレクトリは、渡したディレクトリになる。Agent SDK が返す会話の情報の作業ディレクトリは最初のままなので、いまの作業ディレクトリは `conversations.cwd` で持つ

@@ -170,7 +170,7 @@ issue の行のセクション:
 ### 未読の印
 
 - 行は、次のどれかのとき未読とする。判断待ちか指示待ちの行に限り、作業中の行は未読にしない
-  - 会話 (issue の行では担当の会話) に、`conversations.last_read_seq` より後の、開発者の発言 (`user_message`) 以外のイベントがある。決め方は `features/recap.md` の「未読の回答」と同じである
+  - 会話 (issue の行では担当の会話) に、`conversations.last_read_seq` より後の、開発者の発言 (`user_message`) とサブエージェントの記録以外のイベントがある。決め方は `features/recap.md` の「未読の回答」と同じである
   - スレッドの回答の件数が 1 以上ある
 - 担当の会話がまだ無い issue (例: 実装の前に依存先が取り下げられた issue) は未読にしない
 - 未読の行は、行の左の印の桁に `●` を付け、題名を太字にする (UI_SKETCH.html の `listMarks`)

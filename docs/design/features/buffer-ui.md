@@ -50,6 +50,7 @@
 | --- | --- | --- |
 | 会話 (issue の「会話」の表示を含む) | バッファ | 回答を文字単位で選んで引用する (`features/stock-thread.md`「引用の持ち方」の `conversation`) |
 | スレッド (右のウィンドウ) | バッファ | 会話の 1 種で、会話と同じ行を同じ作りで出す |
+| サブエージェントの表示 (右のウィンドウ) | バッファ | 会話と同じ行を同じ作りで出す (`features/subagent.md`) |
 | ファイル (Markdown の整えた表示を含む) | バッファ | 箇所を選んで引用する (`file`) |
 | 設計の表示 (issue の「設計」の表示) | バッファ | 修正方針と設計書の差分を選んで引用する (`design_diff`) |
 | 差分の表示 (issue の「差分」の表示) | バッファ | PR の差分を選んで引用する (`pr_diff`) |
@@ -57,12 +58,13 @@
 | 入力欄 | 編集できるバッファ | 指示・質問・issue の本文を Vim と同じモードで書く (BR-010) |
 | ツリー、一覧、プロジェクトの画面、issue の作成・編集の画面、設定、ヘルプ、利用量、GitHub の issue の取り込み、会話とスレッドの一覧、issue と会話の検索の結果、ファイルの中身と名前の検索の結果、AI が変えた箇所の一覧 | 部品 | 行を選んで開くか操作するだけで、文字の位置で選ばない |
 | 読み込み中の表示 (Skeleton)、描画に失敗したウィンドウの表示、案内の 1 行だけを出すウィンドウ (例: 「プロジェクトを開いてから使えます」)、開く前のツリーと主のウィンドウの仮の表示 | 部品 | 中身を選んで引用しない。どの画面の中でも同じ作りで出す |
-| 右のウィンドウの直近、目次、決まったこと、目次と決まったことの検索の結果、ストック、スレッドの一覧、タイムライン、タスクの詳細、ファイルツリー、会話を始める・切り替える、worktree、締めくくりの確認、復元するバックアップの一覧 | 部品 | 同上 |
+| 右のウィンドウの直近、目次、決まったこと、目次と決まったことの検索の結果、ストック、スレッドの一覧、サブエージェントの一覧、タイムライン、タスクの詳細、ファイルツリー、会話を始める・切り替える、worktree、締めくくりの確認、復元するバックアップの一覧 | 部品 | 同上 |
 
 決定: 文字の位置で選んで引用するウィンドウだけをバッファで作り、ほかは部品で作る。
 理由: 大事なのは Vim の操作感で、Vim のバッファであることではない。一覧と設定をバッファで作ると、値を書くたびに入力欄を開き、数の値もかな漢字変換を通して書くことになる。行を選んで操作するだけのウィンドウは、部品の上に同じキーの操作を作れば、操作感を保ったまま欄・選択肢を素直に作れる。
 採らなかった案: 全ウィンドウをバッファのまま残し、値の行だけを部品にする (同じウィンドウに 2 つの作りが混ざり、カーソルの決まりが行ごとに変わる)。会話も部品にし、発言をバッファで開いてから引用する (引用のたびに 1 手増え、いちばん多い操作が遅くなる)。
 
+- サブエージェントの表示は、引用を受けないがバッファで作る。会話と同じ行の組み立て (発言の帯、ツールの実行のまとまり、結果の開閉) をそのまま使うためである。この表示のビジュアルモードのヒントは「y コピー」「Esc やめる」だけにする (`features/subagent.md`)
 - バッファのウィンドウの中にも、見出し・項目と値・メニューの行は置ける (例: issue の「会話」の表示の上の状態の行、会話の選択式の質問)。それらの行は、そのウィンドウの作りの決まりに従う
 - 同じ画面の中で、ウィンドウごとに作りが違ってよい (例: 会話の主のウィンドウはバッファ、右のストックは部品)。フォーカスの移動、ステータス行、位置の記憶は、どちらの作りでも同じに動く
 
@@ -378,8 +380,8 @@ type BufferProps = {
 | 主のウィンドウ (一覧) | 中央、残りの幅。中身は 64rem まで | 一覧 | 部品 | 14px / 26px |
 | 主のウィンドウ (表の形の画面) | 中央、残りの幅。中身は 64rem まで | プロジェクトの画面、issue の作成・編集の画面、ヘルプ、設定、利用量、GitHub の issue の取り込み、会話とスレッドの一覧、issue と会話の検索の結果、ファイルの中身と名前の検索の結果、AI が変えた箇所の一覧 | 部品 | 14px / 26px |
 | 主のウィンドウ (会話と文書) | 中央、残りの幅いっぱい | 会話、ファイル、設計、差分 | バッファ | 15px / 24px |
-| 右のウィンドウ | 右、既定は 23rem で、境目のドラッグで変えられる (「右のウィンドウの幅」)。必要なときだけ出す | 直近、目次、決まったこと、目次と決まったことの検索の結果、ストック、スレッドの一覧、タイムライン、タスクの詳細、ファイルツリー、会話を始める・切り替える、worktree、締めくくりの確認、復元するバックアップの一覧 | 部品 | 13px / 22px |
-| 右のウィンドウ (スレッド) | 右のウィンドウと同じ | スレッドの本文 | バッファ | 13px / 22px |
+| 右のウィンドウ | 右、既定は 23rem で、境目のドラッグで変えられる (「右のウィンドウの幅」)。必要なときだけ出す | 直近、目次、決まったこと、目次と決まったことの検索の結果、ストック、スレッドの一覧、サブエージェントの一覧、タイムライン、タスクの詳細、ファイルツリー、会話を始める・切り替える、worktree、締めくくりの確認、復元するバックアップの一覧 | 部品 | 13px / 22px |
+| 右のウィンドウ (スレッドとサブエージェント) | 右のウィンドウと同じ | スレッドの本文、サブエージェントの表示 | バッファ | 13px / 22px |
 | 入力欄 | ウィンドウの下。開いたときだけ出す (`i`、入力欄を開くメニューの行) | 指示、質問、issue の本文、差し戻しの理由 | 編集できるバッファ | 15px / 24px |
 
 - 部品のウィンドウの行の高さは、1 行に収まる行の高さである。折り返した行は、その分だけ高くなる
@@ -404,6 +406,7 @@ type BufferProps = {
 - 移った先が会話・issue・ファイルの画面なら、右のウィンドウを保ち、移った先の中身に切り替える。それ以外の画面へ移ると閉じる
 - 締めくくりの確認を開いているときに別の画面へ移るか、再読み込みすると、確認を閉じる。URL がスレッドを指定しているときは、そのスレッドを右に開く
 - 直近は例外で、別の会話へ移ると閉じる。移った先で開き直すかは `features/recap.md` が決める
+- サブエージェントの一覧と表示も例外で、別の会話へ移ると閉じ、積んだ順からも外す。中身がその会話の記録だけから作られるためである (`features/subagent.md`)
 - 「会話を始める・切り替える」(`Space n`) は、どの画面でも右のウィンドウに開ける。行の中身と並びは `features/conversation.md` が決める
 - 「会話を始める・切り替える」で会話か issue の行を選ぶと、主のウィンドウにそれを開き、右のウィンドウは開いたまま残す。会話を始める行を選ぶと閉じる
 - 主のウィンドウで押した `q` でも、右のウィンドウを閉じる
@@ -532,6 +535,7 @@ type KeymapEntry = {
 | `Space s a` / `Space s q` / `Space s c` | `stock.send.all` / `stock.send.questions` / `stock.send.instructions` | ストックを全部 / 質問だけ / 指示だけ送る | Normal | `stock-thread` |
 | `Space s g` | `stock.publish` | ストックの指示を PR のレビューコメントとして GitHub に投稿する | Normal (カーソルの指示)、行単位の選択 (選んだ範囲の指示)。どちらもストックの一覧 | `pr-review` |
 | `Space r` | `thread.list` | スレッド | Normal | `stock-thread` |
+| `Space a` | `subagent.list` | サブエージェントの一覧 | Normal (会話) | `subagent` |
 | `Space i` / `Space m` / `Space d` | `recap.recent` / `recap.toc` / `recap.decisions` | 直近 / 目次 / 決まったこと | Normal (会話) | `recap` |
 | `Space t` | `timeline.open` | タイムライン | Normal | `work-monitor` |
 | `Space e` | `files.tree` | ファイルツリー | Normal | `files` |
@@ -569,7 +573,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 
 | Space のあと | 候補 |
 | --- | --- |
-| (Space だけ) | q 質問、c 指示、l ストック、s +送る、r スレッド、i 直近、m 目次、d 決まったこと、t タイムライン、e ファイル、/ 中身を検索、v Markdown の表示を切り替える、f issue と会話を検索、n 会話を始める・切り替える、b 会話とスレッドの一覧、z 会話を締めくくる、o issue を作る、k worktree、g ターミナル、h 一覧、p ツリー、x AI を止める、w +ウィンドウ |
+| (Space だけ) | q 質問、c 指示、l ストック、s +送る、r スレッド、a サブエージェント、i 直近、m 目次、d 決まったこと、t タイムライン、e ファイル、/ 中身を検索、v Markdown の表示を切り替える、f issue と会話を検索、n 会話を始める・切り替える、b 会話とスレッドの一覧、z 会話を締めくくる、o issue を作る、k worktree、g ターミナル、h 一覧、p ツリー、x AI を止める、w +ウィンドウ |
 | `s` | a 全部送る、q 質問だけ送る、c 指示だけ送る、g GitHub に投稿する |
 | `w` | h 左へ、l 右へ、j 入力欄へ、k 会話へ |
 
@@ -632,7 +636,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 | 開く・戻る | `open`、`back`、`view.prev`、`view.next`、`jump.back`、`home`、`tree.focus`、`conversation.switch`、`conversation.list`、`conversation.close`、`files.open-path` |
 | ウィンドウ | `win.left`、`win.right`、`win.down`、`win.up`、`right.close` |
 | 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`agent.stop`、`diff.expand`、`diff.collapse` |
-| 質問と指示 | `stock.question`、`stock.instruct`、`stock.list`、`item.edit`、`item.delete`、`item.undo`、`mark.next`、`mark.prev`、`stock.send.all`、`stock.send.questions`、`stock.send.instructions`、`stock.publish`、`thread.list` |
+| 質問と指示 | `stock.question`、`stock.instruct`、`stock.list`、`item.edit`、`item.delete`、`item.undo`、`mark.next`、`mark.prev`、`stock.send.all`、`stock.send.questions`、`stock.send.instructions`、`stock.publish`、`thread.list`、`subagent.list` |
 | 状況を思い出す | `recap.recent`、`recap.toc`、`recap.decisions`、`recap.search` |
 | そのほか | `menu.prev`、`menu.next`、`cmdline`、`issue.new`、`timeline.open`、`timeline.next`、`timeline.prev`、`files.tree`、`files.folder-open`、`files.folder-close`、`files.grep`、`files.markdown-toggle`、`search.open`、`worktree.list`、`terminal.open`、`terminal.normal`、`field.increment`、`field.decrement` |
 | コマンド | 登録したコマンド (「コマンド (`:` で始まる)」の表) |
