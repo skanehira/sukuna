@@ -76,7 +76,7 @@
 
 タスクも止まる点は、次の 2 つである。どの止め方でタスクも止まるかは `features/runtime.md`「バックグラウンドのタスクの数」が決める。
 
-- `tasks_stopped` が真の `stopped` と、`reason` が `user` か `restarted` の `stopped`。開発者の停止、アプリの再起動、自動フローの会話の失敗と利用枠切れ、実行を閉じたあとがこれに当たる
+- `tasks_stopped` が真の `stopped` と、`reason` が `user` か `restarted` の `stopped`。開発者の停止、アプリの再起動、自動フローの会話の失敗と利用枠切れ、実行を閉じたあと、割り込みのあとに次の指示を受理できなかったときがこれに当たる
 - `origin` が `interrupt` の `user_message`。割り込みは `stopped` を書かずに番を止めるが、タスクも止める (`features/runtime.md`「会話の記録の種類」の `origin`)
 
 開発者が始めた会話の失敗と利用枠切れでは、裏で動くタスクは止まらないので、動作中のままにする。
@@ -173,16 +173,17 @@
 | 処理 | 層 | 実装先ファイル | 作る / 足す |
 | --- | --- | --- | --- |
 | 記録からサブエージェントを束ね、回・状況・親・ツールの回数を求める純粋な関数 (「サブエージェントの束ね方」「回と状況」) | 共有 | `src/shared/conversation/subagents.ts` | 作る |
-| 会話の本文から、サブエージェントに属する記録を外す。ツールの実行のまとまりの件数を、外した記録を飛ばして数える | UI | `src/front/lib/conversation/lines.ts` | 足す |
-| 最後にしたことを、サブエージェントでないツールの実行で決める (`features/work-monitor.md`「作業の状況の求め方」) | 共有とユースケース | `src/shared/activity/last-action.ts`、`src/server/modules/conversation/usecase/conversation-progress.ts` | 足す |
-| 未読を、会話の本文に並べる記録だけで決める。一覧が読む種類ごとの最新の 1 件から、サブエージェントの記録を除く (DESIGN.md「データスキーマ」) | インフラ (Repository) とドメインと UI | `src/server/modules/inbox/adapter/inbox-repository.ts`、`src/server/modules/inbox/domain/conversation.ts`、`src/front/lib/recap/open-position.ts` | 足す |
-| 外した記録を指す位置の読み替え (「会話の本文での扱い」の表)。起動の行の Enter で右にサブエージェントの表示を開く | UI | `src/front/lib/conversation/session.ts`、`src/front/lib/conversation/workspace.tsx`、`src/front/pages/conversation/ConversationPage.tsx`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/recap/session.ts`、`src/front/lib/recap/open-position.ts` | 足す |
+| 会話の本文から、サブエージェントに属する記録を外す。ツールの実行のまとまりの件数を、外した記録を飛ばして数える | UI | `src/front/lib/conversation/session.ts` | 足す |
+| 最後にしたことを、サブエージェントでないツールの実行で決める (`features/work-monitor.md`「作業の状況の求め方」) | 共有 | `src/shared/activity/last-action.ts` | 足す |
+| 未読を、会話の本文に並べる記録だけで決める。一覧が読む種類ごとの最新の 1 件から、サブエージェントの記録を除く (DESIGN.md「データスキーマ」) | インフラ (Repository) とドメインと UI | `src/server/modules/inbox/adapter/inbox-repository.ts`、`src/server/modules/inbox/domain/conversation.ts`、`src/front/lib/recap/session.ts` | 足す |
+| 外した記録を指す位置の読み替え (「会話の本文での扱い」の表)。起動の行の Enter で右にサブエージェントの表示を開く | UI | `src/front/lib/conversation/session.ts`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/recap/session.ts` | 足す |
 | サブエージェントの一覧 (部品のウィンドウ `ItemWindow`) | UI | `src/front/components/subagent/SubagentList.tsx` | 作る |
-| サブエージェントの表示 (バッファのウィンドウ。行の組み立ては会話の `lines.ts` を使う) | UI | `src/front/components/subagent/SubagentWindow.tsx` | 作る |
+| サブエージェントの表示 (バッファのウィンドウ) | UI | `src/front/components/subagent/SubagentWindow.tsx` | 作る |
+| 一覧の行と表示の行の組み立て (表示の行は会話の `lines.ts` の組み立てを使う)、表示ごとのまとまりと結果の開閉と移る先の記録 | UI | `src/front/lib/subagent/lines.ts`、`src/front/lib/subagent/view-state.ts` | 作る |
 | 一覧と表示を右のウィンドウに出し、記録が届くたびに更新する | UI | `src/front/lib/subagent/workspace.tsx` | 作る |
 | 右のウィンドウの表示の種類 (`subagents`・`subagent`) と、別の会話へ移ったときに外す決まり | UI (土台) | `src/front/buffer/right-window.ts` | 足す |
-| 割り当て `subagent.list` (Space a)、Space の候補、ヘルプの節 | UI (土台) | `src/front/buffer/keymap/registry.ts`、`src/front/buffer/keymap/defaults.ts`、`src/front/buffer/help-lines.ts` | 足す |
-| 会話の画面とスレッドの表示に一覧と表示を組み込む | UI | `src/front/lib/conversation/workspace.tsx`、`src/front/components/stock/ThreadWindow.tsx` | 足す |
+| 割り当て `subagent.list` (Space a)、Space の候補、ヘルプの節 | UI (土台) | `src/front/buffer/keymap/defaults.ts`、`src/front/buffer/help-lines.ts` | 足す |
+| 会話の画面とスレッドの表示に一覧と表示を組み込む | UI | `src/front/lib/conversation/workspace.tsx`、`src/front/lib/stock/workspace.tsx` | 足す |
 
 記録を書く側 (ランナー) の配置は `features/runtime.md`「実装の配置」にある。
 
