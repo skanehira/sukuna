@@ -63,14 +63,14 @@ issue の「担当の会話」は、issue のいまの段階を進める会話�
 | `failed` | — | 判断待ち | `failed` |
 | `usage_limited` | — | 判断待ち | `usage_limited` |
 | `idle` | 番の終わりの待ちのあいだ (下の「番の終わりの待ち」) | 作業中 | `summarizing` |
-| `idle` | 回答していない質問 (`questions.answered` が偽) が 1 件以上ある | 判断待ち | `question` |
-| `idle` | 回答していない質問が無い | 指示待ち | `turn_ended` |
+| `idle` | 判断待ちの質問 (`features/recap.md`「判断待ちの質問」) が 1 件以上ある | 判断待ち | `question` |
+| `idle` | 判断待ちの質問が無い | 指示待ち | `turn_ended` |
 | `stopped` | `stop_reason` が `user` (開発者が止めた) | 指示待ち | `stopped_by_user` |
 | `stopped` | `stop_reason` が `restarted` (ランナーの再起動で止まった) | 判断待ち | `restarted` |
 
 - `stop_reason` の値は DESIGN.md「データスキーマ」のとおりで、`run_state` との対応は `features/conversation.md` の表に従う
 - 再起動で止まった会話は判断待ちに置く。開発者が「再開する」か指示を送るまで動かないためである
-- 待ちの消えた選択式の質問 (停止か再起動で AI が待たなくなった質問) は、回答以外の指示を届けて AI が次の応答を始めた時点で回答済みになる (`features/conversation.md`「選択式の質問と許可の確認」)。それまでは回答していない質問として数える
+- 待ちの消えた選択式の質問 (停止か再起動で AI が待たなくなった質問) は、回答以外の指示を届けて AI が次の応答を始めた時点で回答済みになる (`features/conversation.md`「選択式の質問と許可の確認」)。それまでは判断待ちの質問として数える
 
 番の終わりの待ち: 番が終わって `idle` に移った会話は、その番が質問の一覧に反映されるか、反映に失敗するまで作業中に置く (BR-073)。
 

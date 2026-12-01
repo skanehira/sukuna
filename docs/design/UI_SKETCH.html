@@ -332,7 +332,7 @@ const HELP = [
   hk("Space l", "ストックの一覧"), hk("cc / dd", "ストックを直す / 取り消す", "印の行、ストックの一覧"), hk("u", "取り消しを戻す"),
   hk("]c / [c", "次 / 前の印へ"), hk("Space s a", "ストックを全部送る"), hk("Space s q / Space s c", "質問だけ / 指示だけ送る"), hk("Space r", "スレッド"),
   { k: "head", t: "状況を思い出す" },
-  hk("Space i", "直近 (自分の最後の発言、判断すること)", "会話"), hk("Space m", "目次", "会話"), hk("Space d", "決まったこと", "会話"),
+  hk("Space i", "直近 (判断すること、書きかけ)", "会話"), hk("Space m", "目次", "会話"), hk("Space d", "決まったこと", "会話"),
   { k: "head", t: "そのほか" },
   hk("Space o", "issue を作る"), hk("Space t", "タイムライン"), hk("Space e", "ファイルツリー"), hk("Space /", "ファイルの中身を検索"), hk("Space f", "issue と会話を検索"),
   hk("Space k", "worktree"), hk("Space g", "ターミナル"), hk("Ctrl+]", "Normal へ戻る", "ターミナル"),
@@ -1131,10 +1131,9 @@ function PC() {
   const live = threadsHere.filter((t) => !t.done);
   const span = (s) => `${s.line + 1}${s.line2 > s.line ? "-" + (s.line2 + 1) : ""}`;
   const rightLines = right === "recent"
-    ? [{ k: "head", t: "判断すること  2" }, { k: "wait", t: CONV[at("q1")].t, jump: at("q1") }, { k: "wait", t: CONV[at("q2")].t, jump: at("q2") },
-       { k: "head", t: "自分の最後の発言" }, { k: "item", t: CONV[at("mine")].t, jump: at("mine") },
+    ? [{ k: "head", t: "判断すること  2" }, { k: "wait", t: CONV[at("q1")].t, jump: at("q1"), change: "17:Markdown で描く" }, { k: "wait", t: CONV[at("q2")].t, jump: at("q2"), change: "17:Markdown で描く・dd で外す" },
        ...(stockHere.length || live.length || DRAFT[key] ? [{ k: "head", t: "書きかけ" }] : []), ...(stockHere.length ? [{ k: "item", t: `ストック ${stockHere.length} 件`, act: "stock" }] : []), ...(live.length ? [{ k: "item", t: `進行中のスレッド ${live.length} 件`, act: "thread" }] : []), ...(DRAFT[key] ? [{ k: "item", t: "入力の書きかけ (i で続きを書く)" }] : []),
-       { k: "head", t: "遡る" }, { k: "item", t: "未読の先頭へ", jump: at("unread") }, { k: "item", t: "目次", act: "toc" }, { k: "item", t: "決まったこと", act: "decisions" }]
+       ]
     : right === "toc"
     ? [...CHAPTERS.flatMap((c, n) => [{ k: "item", t: `${n + 1} ${c.t}${c.now ? "   いまここ" : ""}`, jump: at(c.id) }, ...c.dec.map((d) => ({ k: "tool", t: `    決定: ${d}`, jump: at(c.id) }))]),
        { k: "text", t: "" }, { k: "note", t: "章の名前は AI が付けます。/ で検索できます。" }]

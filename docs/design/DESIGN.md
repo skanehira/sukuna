@@ -225,7 +225,8 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | POST | `/api/conversations/:id/answers/send` | 回答をまとめて送る | `features/conversation.md` |
 | POST | `/api/conversations/:id/permissions/:requestId` | 許可の確認に答える | `features/conversation.md` |
 | POST | `/api/conversations/:id/read` | 既読の位置と読んでいた位置を保存する | `features/recap.md` |
-| GET | `/api/conversations/:id/recap` | 直近 (最後の発言、質問の一覧、件数) | `features/recap.md` |
+| GET | `/api/conversations/:id/recap` | 直近 (判断待ちの質問の一覧、件数) | `features/recap.md` |
+| POST | `/api/conversations/:id/questions/:questionId/dismiss` | 文章の質問を判断済みにする | `features/recap.md` |
 | GET | `/api/conversations/:id/toc` | 目次 | `features/recap.md` |
 | PATCH | `/api/conversations/:id/toc/:position` | 目次の章を直す | `features/recap.md` |
 | POST | `/api/conversations/:id/recap/rebuild` | 目次などを作り直す | `features/recap.md` |
