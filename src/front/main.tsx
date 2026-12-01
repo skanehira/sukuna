@@ -43,6 +43,7 @@ import { createIssueWorkspace } from "./pages/issue/issue-workspace";
 import { createPrApi } from "./pages/issue/pr-api";
 import { createWorktreeApi } from "./lib/worktree-api";
 import { createWorktreeWorkspace } from "./lib/worktree-workspace";
+import { watchVisibility } from "./lib/visibility";
 
 const reload = () => window.location.reload();
 const restoreConnection = createRestoreConnection({
@@ -252,9 +253,7 @@ const pagehide = () => {
   if (!restoreConnection.reloading()) conversations.pagehide();
 };
 window.addEventListener("pagehide", pagehide);
-const visibility = () => conversations.visibility(document.visibilityState === "visible");
-document.addEventListener("visibilitychange", visibility);
-visibility();
+const stopVisibility = watchVisibility(document, { conversations, notices });
 const dismissNotice = (event: KeyboardEvent) => {
   if (event.key === "Escape") notices.dismissError();
 };
@@ -274,7 +273,7 @@ import.meta.hot?.dispose(() => {
   stopInboxActions();
   stopTreeActions();
   inbox.dispose();
-  document.removeEventListener("visibilitychange", visibility);
+  stopVisibility();
   dispose();
 });
 const connection = {
