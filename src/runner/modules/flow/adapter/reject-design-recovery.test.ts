@@ -506,3 +506,29 @@ it("同じ引用が複数あっても順序で区別できれば、編集した�
   expect(f.runner.runtime.store.draft("design")?.text).toBe(amended.join("\n\n"));
   expect(state("repeated-stock")).toEqual({ state: "stocked", seq: null });
 });
+
+it("タスクが動いている設計の会話を差し戻し、割り込みのあと実行を開けないと、止める前のタスクの数が stopped に残る", async () => {
+  const agent = new ScriptedAgent({
+    rules: [{ match: "^設計を書く", steps: [{ background: "t1" }, { hold: true }] }],
+    fallback: [{ hold: true }],
+  });
+  await start(agent);
+  await expect.poll(() => f.runner.runtime.store.get("design")?.backgroundTasks).toBe(1);
+  expect((await f.submit()).isOk()).toBe(true);
+  agent.open = () => {
+    throw new Error("ログインの有効期限が切れました。");
+  };
+
+  const response = await f.request("/api/issues/issue/design/reject", "POST", { text: "追記" });
+  await f.runner.design.drain();
+
+  expect(response.status).toBe(202);
+  expect(
+    f.runner.runtime.store.events("design").findLast(({ type }) => type === "stopped")?.payload,
+  ).toEqual({
+    reason: "error",
+    detail: "差し戻しの指摘を AI に届けられませんでした。会話を開いて、もう一度指示してください。",
+    background_tasks: 1,
+    tasks_stopped: true,
+  });
+});
