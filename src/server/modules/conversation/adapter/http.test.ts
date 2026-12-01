@@ -1138,7 +1138,6 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
             ],
           },
           createdAt: 1000,
-          missingImages: 0,
         },
       ],
       lastSeq: 2,
@@ -1246,7 +1245,7 @@ it("（US-047）書きかけから外した画像は、指示を送っても AI 
   ]);
 });
 
-it("画像を保存して順番どおり実データを届け、欠落した画像数をイベントへ返す", async () => {
+it("画像を保存して順番どおり実データを届け、イベントに画像のパスを残し、ファイルが無い画像を付けた送信を断る", async () => {
   const f = await fixture();
   const id = await f.start();
   const first = await f.upload(id);
@@ -1283,7 +1282,6 @@ it("画像を保存して順番どおり実データを届け、欠落した画�
       client_receipts: [{ client_id: "images", result: "delivered", received_at: 1000 }],
     },
     createdAt: 1000,
-    missingImages: 1,
   });
   expect(await f.send(id, "欠落", "missing", "send", [images[0]])).toEqual({
     status: 400,

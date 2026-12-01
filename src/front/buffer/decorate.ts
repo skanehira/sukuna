@@ -33,7 +33,7 @@ const MENU_WIDTHS = [1.4, 17, 13];
 const MENU_SHARE = 76;
 const MENU_GAP = 6;
 
-function isBody(line: LineInfo | undefined): boolean {
+export function isBody(line: LineInfo | undefined): boolean {
   return line !== undefined && !BOUNDARY.has(line.kind) && line.kind !== "menu";
 }
 

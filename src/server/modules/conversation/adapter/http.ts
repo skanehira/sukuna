@@ -151,12 +151,6 @@ export function createConversationRoutes(
         type,
         payload,
         createdAt,
-        ...(type === "user_message"
-          ? {
-              missingImages: payload.images.filter((image) => !deps.images.exists(image.path))
-                .length,
-            }
-          : {}),
       })),
       lastSeq: deps.repository.conversation(id)!.lastSeq,
       hasMore: events.length > limit,

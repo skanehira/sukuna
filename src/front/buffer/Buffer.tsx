@@ -6,6 +6,7 @@ import {
   Compartment,
   EditorSelection,
   EditorState,
+  Facet,
   findClusterBreak,
   type Extension,
   type Text,
@@ -165,6 +166,29 @@ function unionRange(left: LineRange, right: LineRange, added: number): LineRange
     from: Math.min(left.from, right.from),
     to: Math.max(left.to + Math.max(0, added), right.to),
   };
+}
+
+const tailFollowing = Facet.define<boolean, boolean>({
+  combine: (values) => values.some(Boolean),
+});
+
+export function revealTailAfterResize(view: EditorView): void {
+  const { state } = view;
+  if (
+    !state.facet(tailFollowing) ||
+    isBusy(view) ||
+    state.doc.lineAt(state.selection.main.head).number !== state.doc.lines
+  )
+    return;
+  view.requestMeasure({
+    key: revealTailAfterResize,
+    read: (view) =>
+      (view.contentDOM.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
+      view.scrollDOM.getBoundingClientRect().bottom,
+    write: (overflow, view) => {
+      if (overflow > 0) view.scrollDOM.scrollTop += overflow;
+    },
+  });
 }
 
 function isBusy(view: EditorView): boolean {
@@ -367,6 +391,7 @@ export function Buffer({
       bufferTheme(config.side),
       messageMarkdown,
       display.of(config.display ?? []),
+      tailFollowing.of(config.followTail),
       EditorView.contentAttributes.of({ tabindex: "0", "aria-label": "バッファ" }),
     ];
     const state = EditorState.create({

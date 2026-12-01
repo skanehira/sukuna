@@ -1605,9 +1605,9 @@ it.each([
 
 it.each([
   { name: "章 1 の下の行", row: 2, expected: "スクリーンショット" },
-  { name: "本文 1 の下の行", row: 5, expected: "画像 1 件" },
+  { name: "本文 1 の下の行", row: 5, expected: "画像 1 / 1 (Enter で元の大きさで開く)" },
 ])(
-  "（US-074）章の名前と発言の「画像 1 件」が同じ文字のとき、目次の検索で「$name」を選ぶと「$expected」の行へ移る",
+  "（US-074）章の名前と発言の画像の行が同じ文字のとき、目次の検索で「$name」を選ぶと「$expected」の行へ移る",
   async ({ row, expected }) => {
     const { controller } = await mount({
       events: [
@@ -1618,20 +1618,28 @@ it.each([
           type: "user_message",
           payload: {
             text: "スクリーンショット",
-            images: [{ path: "shot.png", media_type: "image/png" }],
+            images: [{ path: "images/c/01J0000000000000000000000A.png", media_type: "image/png" }],
             origin: "developer",
           },
         },
       ],
       api: {
         toc: async () => ({
-          chapters: [{ position: 1, title: "画像 1 件", startSeq: 6, endSeq: null, decisions: [] }],
+          chapters: [
+            {
+              position: 1,
+              title: "画像 1 / 1 (Enter で元の大きさで開く)",
+              startSeq: 6,
+              endSeq: null,
+              decisions: [],
+            },
+          ],
           state,
         }),
       },
     });
     expect(await searchBody(controller, "画像")).toBe(
-      "章 1\n画像 1 件\n決まったこと 0\n本文 1\n画像 1 件",
+      "章 1\n画像 1 / 1 (Enter で元の大きさで開く)\n決まったこと 0\n本文 1\n画像 1 / 1 (Enter で元の大きさで開く)",
     );
     selectLine(editor("検索結果"), row);
     key(editor("検索結果"), "Enter");

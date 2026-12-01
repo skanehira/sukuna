@@ -9,7 +9,7 @@ import type {
 } from "../../../shared/conversation/api";
 import type { StockSendInput } from "../../../shared/stock";
 
-export type Event = ConversationEvent & { seq: number; createdAt: number; missingImages?: number };
+export type Event = ConversationEvent & { seq: number; createdAt: number };
 export type DraftContent = ConversationContent;
 export type Draft = ConversationDraft;
 export type DraftRequest = ConversationDraftRequest;

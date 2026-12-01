@@ -1351,6 +1351,101 @@ describe("会話の画面", () => {
     });
     expect(screen.getByText("画像が見つかりません", { exact: true })).toBeVisible();
   });
+  it("（US-047）発言の画像を行の下に畳まずに出し、画像の行で Enter を押すと元の大きさの画像を開く", async () => {
+    const openExternal = vi.fn<(url: string) => void>();
+    const url = "/api/conversations/c1/images/01J0000000000000000000000A";
+    await mount(
+      fakeApi({
+        events: async () => ({
+          events: [
+            {
+              seq: 1,
+              createdAt: 0,
+              type: "user_message",
+              payload: {
+                text: "ここを直して",
+                images: [
+                  { path: "images/c1/01J0000000000000000000000A.png", media_type: "image/png" },
+                ],
+                origin: "developer",
+              },
+            },
+          ],
+          lastSeq: 1,
+          hasMore: false,
+        }),
+      }),
+      [],
+      openExternal,
+    );
+    await flush();
+    expect(screen.getByRole("img", { name: "画像 1 / 1" })).toHaveAttribute("src", url);
+    await openLine("画像 1 / 1 (Enter で元の大きさで開く)");
+    expect(openExternal.mock.calls).toEqual([[url]]);
+  });
+  it("（US-047）発言の画像の下にもあなたの帯を付けて最後の画像の下で角を丸め、ツールの結果の画像には付けない", async () => {
+    await mount(
+      fakeApi({
+        events: async () => ({
+          events: [
+            {
+              seq: 1,
+              createdAt: 0,
+              type: "user_message",
+              payload: {
+                text: "ここを直して",
+                images: [
+                  { path: "images/c1/01J0000000000000000000000A.png", media_type: "image/png" },
+                  { path: "images/c1/01J0000000000000000000000B.png", media_type: "image/png" },
+                ],
+                origin: "developer",
+              },
+            },
+            {
+              seq: 2,
+              createdAt: 0,
+              type: "tool_use",
+              payload: {
+                tool_use_id: "t",
+                name: "take_screenshot",
+                input: {},
+                parent_tool_use_id: null,
+              },
+            },
+            {
+              seq: 3,
+              createdAt: 0,
+              type: "tool_result",
+              payload: {
+                tool_use_id: "t",
+                is_error: false,
+                content: "",
+                truncated: false,
+                bytes: 0,
+                images: [{ id: "01J0000000000000000000000C", media_type: "image/png" }],
+              },
+            },
+          ],
+          lastSeq: 3,
+          hasMore: false,
+        }),
+      }),
+      [],
+      vi.fn(),
+    );
+    await openLine("  ▸ 結果を表示 (画像 1 件)");
+    expect(
+      ["画像 1 / 2", "画像 2 / 2", "画像 1 / 1"].map(
+        (name) => screen.getByRole("img", { name }).parentElement!.className,
+      ),
+    ).toEqual(["cm-sent-image", "cm-sent-image cm-sent-image-last", ""]);
+    expect(
+      Array.from(
+        main().contentDOM.querySelectorAll(".cm-sent-image-line"),
+        (line) => line.textContent,
+      ),
+    ).toEqual(["画像 1 / 2 (Enter で元の大きさで開く)", "画像 2 / 2 (Enter で元の大きさで開く)"]);
+  });
   it("（US-016）選択は保存だけを行い、もう一度 Enter で外れ、未回答を残して送ると y の確認を出す", async () => {
     const { api, controller } = await mount(fakeApi(), [question]);
     await openLine("A");

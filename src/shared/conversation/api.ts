@@ -148,7 +148,6 @@ export type ConversationEventsPage = {
   events: (import("../events").ConversationEvent & {
     seq: number;
     createdAt: number;
-    missingImages?: number;
   })[];
   lastSeq: number;
   hasMore: boolean;

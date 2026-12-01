@@ -1,6 +1,5 @@
 import {
   constants,
-  existsSync,
   fstatSync,
   mkdirSync,
   openSync,
@@ -10,7 +9,7 @@ import {
   writeFileSync,
   realpathSync,
 } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { WORKSPACE_SWITCH_RECEIPT_TTL_MS } from "../../../../shared/ipc";
 import { err, ok } from "neverthrow";
@@ -115,10 +114,6 @@ export function createConversationDependencies(options: {
             message: "画像を読み取れませんでした。もう一度操作してください。",
           });
         }
-      },
-      exists: (path) => {
-        const target = resolve(home, path);
-        return target.startsWith(`${home}${sep}`) && existsSync(target);
       },
     },
   };
