@@ -418,7 +418,7 @@ describe("subagent の段", () => {
     try {
       session.send({ text: "任せる", images: [] });
       expect(await turn(output)).toEqual([
-        { kind: "init", sessionId: "session", commands: [] },
+        { kind: "init", sessionId: "session" },
         {
           kind: "tool_use",
           uuid: "u2",

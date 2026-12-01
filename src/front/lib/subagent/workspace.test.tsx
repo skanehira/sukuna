@@ -113,7 +113,6 @@ const snapshot: Snapshot = {
   queue: [],
   pendingAnswers: null,
   pendingPermission: null,
-  commands: [],
 };
 
 async function mount(parent = "c", extra: Event[] = []) {
