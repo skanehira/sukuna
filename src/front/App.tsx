@@ -105,7 +105,7 @@ export function App({
     <div
       className="relative h-full"
       onKeyDownCapture={(event) => {
-        if (event.key === "Escape") notices?.dismissError();
+        if (event.key === "Escape" && !controller.snapshot().imageModal) notices?.dismissError();
       }}
     >
       <Layout

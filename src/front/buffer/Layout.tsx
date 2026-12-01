@@ -16,6 +16,7 @@ import { ConfirmBar } from "./ConfirmBar";
 import { CommandLine } from "./CommandLine";
 import { StatusLine } from "./StatusLine";
 import { PromptEditor } from "./PromptEditor";
+import { ImageModal } from "./ImageModal";
 import { RIGHT_WIDTH, shownRightWidth } from "./right-width";
 const TREE_WIDTH = 15;
 const rootFontSize = (): number =>
@@ -122,7 +123,7 @@ export function Layout({
   return (
     <BufferControllerContext value={controller}>
       <div
-        className={`flex h-full min-h-0 w-full flex-col overflow-hidden bg-surface ${dragging ? "cursor-col-resize select-none" : ""}`}
+        className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-surface ${dragging ? "cursor-col-resize select-none" : ""}`}
         onPointerDownCapture={(event) => {
           if (!(event.target instanceof Node && edge.current?.contains(event.target)))
             controller.recordInteraction();
@@ -132,7 +133,7 @@ export function Layout({
           if (controller.answer(event.nativeEvent)) {
             event.preventDefault();
             event.stopPropagation();
-          }
+          } else if (controller.receiveImageModalKey(event.nativeEvent)) event.stopPropagation();
         }}
       >
         <div ref={observeRow} className="flex min-h-0 flex-1 overflow-hidden">
@@ -199,6 +200,7 @@ export function Layout({
             {state.notice.message}
           </div>
         ) : null}
+        {state.imageModal ? <ImageModal controller={controller} modal={state.imageModal} /> : null}
         {notices}
         <StatusLine controller={controller} state={state} disconnected={disconnected} />
       </div>

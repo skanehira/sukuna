@@ -1,5 +1,5 @@
 import type { PrCheck, PrFile, PrResponse } from "../../../shared/api/pr";
-import type { LineInfo } from "../../buffer/line";
+import type { LineInfo, OpenImages } from "../../buffer/line";
 import type { PrPosition, QuoteSource } from "../../lib/stock/quote";
 import { issuePair } from "./issue-form-lines";
 
@@ -19,6 +19,7 @@ type PrLineOptions = {
   reload?: () => void | Promise<void>;
   expand?: (path: string) => void;
   openExternal?: (url: string) => void;
+  evidenceImages?: { open: OpenImages; failed: (url: string) => boolean };
 };
 
 export const prView = "issue-diff";
@@ -101,9 +102,31 @@ function checkRows(checks: PrCheck[], fetchedAt: number): LineInfo[] {
   ];
 }
 
+function withEvidenceModal(
+  rows: PrLine[],
+  { open, failed }: NonNullable<PrLineOptions["evidenceImages"]>,
+): PrLine[] {
+  const images = rows.flatMap((row) => (row.image ? [{ row, url: row.image.url }] : []));
+  return rows.map((row) => {
+    const { image, open: openTab } = row;
+    if (!image) return row;
+    return {
+      ...row,
+      open: () => {
+        if (failed(image.url)) return openTab?.();
+        const shown = images.filter(({ url }) => !failed(url));
+        open(
+          shown.map(({ url }) => url),
+          shown.findIndex((shownImage) => shownImage.row === row),
+        );
+      },
+    };
+  });
+}
+
 function evidenceRows(
   evidence: PrResponse["evidence"],
-  openExternal?: PrLineOptions["openExternal"],
+  { openExternal, evidenceImages }: Pick<PrLineOptions, "openExternal" | "evidenceImages">,
 ): PrLine[] {
   if (!evidence.markdown.trim()) return [note("動作確認の証跡はありません")];
 
@@ -125,7 +148,7 @@ function evidenceRows(
     const rest = line.slice(end);
     if (end === 0 || rest.trim()) rows.push(note(rest));
   }
-  return rows;
+  return evidenceImages ? withEvidenceModal(rows, evidenceImages) : rows;
 }
 
 function diffRows(file: PrFile, commit: string, options: PrLineOptions): PrLine[] {
@@ -227,7 +250,7 @@ export function prLines(data: PrResponse, options: PrLineOptions): PrLine[] {
       },
       ...checkRows(data.checks, data.fetchedAt),
       section("動作確認"),
-      ...evidenceRows(data.evidence, options.openExternal),
+      ...evidenceRows(data.evidence, options),
     );
   } else if (local) {
     rows.push(heading(`実装のブランチ ${oneLine(local.branch)} と既定ブランチの差分`));

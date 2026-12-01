@@ -94,6 +94,21 @@ export function columnSpans(line: LineInfo): ColumnSpan[] {
   return spans;
 }
 
+export type OpenImages = (urls: readonly string[], index: number) => void;
+
+export function withImageModal<T extends LineInfo & { image?: { url: string } }>(
+  lines: readonly T[],
+  open: OpenImages,
+): T[] {
+  const urls = lines.flatMap(({ image }) => (image ? [image.url] : []));
+  let index = 0;
+  return lines.map((line) => {
+    if (!line.image) return line;
+    const at = index++;
+    return { ...line, open: () => open(urls, at) };
+  });
+}
+
 export function isWhitespaceOnly(line: LineInfo): boolean {
   return line.kind !== "skeleton" && line.text.trim() === "";
 }

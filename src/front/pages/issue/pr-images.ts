@@ -3,12 +3,16 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { PrLine } from "./pr-lines";
 import { bufferField } from "../../buffer/state";
 
+type ImageLoads = { loaded: (url: string) => void; failed: (url: string) => void };
+
 class EvidenceImage extends WidgetType {
   private readonly image: NonNullable<PrLine["image"]>;
+  private readonly loads: ImageLoads;
 
-  constructor(image: NonNullable<PrLine["image"]>) {
+  constructor(image: NonNullable<PrLine["image"]>, loads: ImageLoads) {
     super();
     this.image = image;
+    this.loads = loads;
   }
 
   eq(other: EvidenceImage): boolean {
@@ -21,10 +25,18 @@ class EvidenceImage extends WidgetType {
     image.className = "cm-pr-evidence-image";
     image.alt = this.image.alt;
     image.referrerPolicy = "no-referrer";
-    image.addEventListener("load", () => view.requestMeasure(), { once: true });
+    image.addEventListener(
+      "load",
+      () => {
+        this.loads.loaded(this.image.url);
+        view.requestMeasure();
+      },
+      { once: true },
+    );
     image.addEventListener(
       "error",
       () => {
+        this.loads.failed(this.image.url);
         image.remove();
         view.requestMeasure();
       },
@@ -36,33 +48,31 @@ class EvidenceImage extends WidgetType {
   }
 }
 
-function images(state: EditorState) {
+function images(state: EditorState, loads: ImageLoads) {
   return Decoration.set(
-    state
-      .field(bufferField)
-      .lines.flatMap(({ image }: PrLine, index) =>
-        image
-          ? [
-              Decoration.widget({ widget: new EvidenceImage(image), block: true, side: 1 }).range(
-                state.doc.line(index + 1).to,
-              ),
-            ]
-          : [],
-      ),
+    state.field(bufferField).lines.flatMap(({ image }: PrLine, index) =>
+      image
+        ? [
+            Decoration.widget({
+              widget: new EvidenceImage(image, loads),
+              block: true,
+              side: 1,
+            }).range(state.doc.line(index + 1).to),
+          ]
+        : [],
+    ),
   );
 }
 
-const evidenceImages = StateField.define({
-  create: images,
-  update: (current, { state, startState }) =>
-    state.field(bufferField).lines === startState.field(bufferField).lines
-      ? current
-      : images(state),
-  provide: (field) => EditorView.decorations.from(field),
-});
-
-export const prImageDisplay = [
-  evidenceImages,
+export const prImageDisplay = (loads: ImageLoads) => [
+  StateField.define({
+    create: (state) => images(state, loads),
+    update: (current, { state, startState }) =>
+      state.field(bufferField).lines === startState.field(bufferField).lines
+        ? current
+        : images(state, loads),
+    provide: (field) => EditorView.decorations.from(field),
+  }),
   EditorView.theme({
     ".cm-pr-evidence-image": {
       display: "block",

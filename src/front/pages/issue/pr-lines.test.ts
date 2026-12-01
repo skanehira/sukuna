@@ -213,6 +213,32 @@ describe("差分の行", () => {
     expect(rows(data).flatMap(({ image }) => (image ? [image] : []))).toEqual(records);
   });
 
+  it("同じ URL の証跡の画像が 2 件あるとき、2 件目の行で開くとモーダルは 2 件目の位置で開く", async () => {
+    const url = "https://example.test/both.png";
+    const records = [
+      { alt: "修正前", url },
+      { alt: "修正後", url },
+    ];
+    const opened: [readonly string[], number][] = [];
+    const lines = prLines(
+      {
+        ...base,
+        evidence: {
+          markdown: records.map(({ alt }) => `![${alt}](${url})`).join("\n"),
+          images: records,
+        },
+      },
+      {
+        github: true,
+        merged: false,
+        expanded: new Set(),
+        evidenceImages: { open: (urls, index) => opened.push([urls, index]), failed: () => false },
+      },
+    );
+    await lines.find(({ image }) => image?.alt === "修正後")?.open?.();
+    expect(opened).toEqual([[[url, url], 1]]);
+  });
+
   it("取得失敗を先頭に出し、空の節と大きすぎる差分、以前の PR を表示する", () => {
     const lines = rows({
       ...base,

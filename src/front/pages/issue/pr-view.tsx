@@ -138,6 +138,13 @@ function PrReviewBody({
   const dismiss = useRef<() => void>(undefined);
   const stopDraftTracking = useRef<() => void>(undefined);
   const placed = useRef(false);
+  const failedImages = useRef(new Set<string>());
+  const [display] = useState(() =>
+    prImageDisplay({
+      loaded: (url) => failedImages.current.delete(url),
+      failed: (url) => failedImages.current.add(url),
+    }),
+  );
   const current = () => alive.current && opening === controller.screenOpening();
   const conversationId = snapshot?.implConversationId;
   const stock = conversationId ? services.stock?.session(conversationId) : undefined;
@@ -315,6 +322,10 @@ function PrReviewBody({
           instruct,
           reload,
           openExternal: services.openExternal,
+          evidenceImages: {
+            open: (urls, index) => controller.openImageModal(urls, index),
+            failed: (url) => failedImages.current.has(url),
+          },
         },
       )
     : failure
@@ -341,7 +352,7 @@ function PrReviewBody({
         key={stock?.id ?? "no-stock"}
         lines={lines}
         columns={columns}
-        display={prImageDisplay}
+        display={display}
         marks={marks}
         posKey={positionKey}
         startLine={startLine >= 0 ? startLine : undefined}

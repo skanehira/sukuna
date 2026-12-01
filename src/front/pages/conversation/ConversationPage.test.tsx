@@ -1,7 +1,7 @@
 import { sameDraftReceipt } from "../../../shared/conversation/api";
 import { joinDraftContent } from "../../../shared/progress/draft";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
 import { StrictMode } from "react";
@@ -146,7 +146,6 @@ function persistentQueueApi(queued: Snapshot["queue"][number], initial: Snapshot
 async function mount(
   api = fakeApi(),
   events: Event[] = [],
-  openExternal?: (url: string) => void,
   schedule: ConversationEnvironment["schedule"] = (fn, ms) => {
     const timer = setTimeout(fn, ms);
     return () => clearTimeout(timer);
@@ -158,7 +157,6 @@ async function mount(
     id: () => "message-id",
     now: () => 1000,
     schedule,
-    openExternal,
   });
   await session.load();
   events.forEach((event) => session.receiveEvent(event));
@@ -1345,10 +1343,13 @@ describe("会話の画面", () => {
     await flush();
     expect(main().state.doc.toString()).toBe("AI\n調べました");
   });
-  it("（US-014）ツールの結果の画像を行の下に出し、行で Enter を押すと元の大きさの画像を開き、読み込めない画像は見つからないと出す", async () => {
-    const openExternal = vi.fn<(url: string) => void>();
-    const url = "/api/conversations/c1/images/01J0000000000000000000000A";
-    await mount(
+  it("（US-014）ツールの結果の画像を行の下に出し、読み込めない画像は見つからないと出し、2 件目の行で Enter を押すと結果の画像の並びの 2 件目からモーダルに出す", async () => {
+    const urls = ["A", "B"].map(
+      (id) => `/api/conversations/c1/images/01J000000000000000000000${id}0`,
+    );
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    onTestFinished(() => opened.mockRestore());
+    const { controller } = await mount(
       fakeApi({
         events: async () => ({
           events: [
@@ -1373,7 +1374,10 @@ describe("会話の画面", () => {
                 content: "Took a screenshot.",
                 truncated: false,
                 bytes: 18,
-                images: [{ id: "01J0000000000000000000000A", media_type: "image/png" }],
+                images: ["A", "B"].map((id) => ({
+                  id: `01J000000000000000000000${id}0`,
+                  media_type: "image/png",
+                })),
               },
             },
           ],
@@ -1381,25 +1385,29 @@ describe("会話の画面", () => {
           hasMore: false,
         }),
       }),
-      [],
-      openExternal,
     );
-    expect(screen.queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "画像 1 / 2" })).toBeNull();
     await openToolGroups();
-    await openLine("  ▸ 結果を表示 (1 行・画像 1 件)");
-    const image = screen.getByRole("img", { name: "画像 1 / 1" });
-    expect(image).toHaveAttribute("src", url);
-    await openLine("     画像 1 / 1 (Enter で元の大きさで開く)");
-    expect(openExternal.mock.calls).toEqual([[url]]);
+    await openLine("  ▸ 結果を表示 (1 行・画像 2 件)");
+    const image = screen.getByRole("img", { name: "画像 1 / 2" });
+    expect(image).toHaveAttribute("src", urls[0]);
     act(() => {
       fireEvent.error(image);
     });
     expect(screen.getByText("画像が見つかりません", { exact: true })).toBeVisible();
+    await openLine("     画像 2 / 2 (Enter で開く)");
+    expect({ modal: controller.snapshot().imageModal, opened: opened.mock.calls }).toEqual({
+      modal: { urls, index: 1 },
+      opened: [],
+    });
   });
-  it("（US-047）発言の画像を行の下に畳まずに出し、画像の行で Enter を押すと元の大きさの画像を開く", async () => {
-    const openExternal = vi.fn<(url: string) => void>();
-    const url = "/api/conversations/c1/images/01J0000000000000000000000A";
-    await mount(
+  it("（US-047）発言の画像を行の下に畳まずに出し、画像 2 件の 2 件目の行で Enter を押すと発言の画像の並びの 2 件目からモーダルに出す", async () => {
+    const urls = ["A", "B"].map(
+      (id) => `/api/conversations/c1/images/01J000000000000000000000${id}0`,
+    );
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    onTestFinished(() => opened.mockRestore());
+    const { controller } = await mount(
       fakeApi({
         events: async () => ({
           events: [
@@ -1409,9 +1417,10 @@ describe("会話の画面", () => {
               type: "user_message",
               payload: {
                 text: "ここを直して",
-                images: [
-                  { path: "images/c1/01J0000000000000000000000A.png", media_type: "image/png" },
-                ],
+                images: ["A", "B"].map((id) => ({
+                  path: `images/c1/01J000000000000000000000${id}0.png`,
+                  media_type: "image/png",
+                })),
                 origin: "developer",
               },
             },
@@ -1420,13 +1429,14 @@ describe("会話の画面", () => {
           hasMore: false,
         }),
       }),
-      [],
-      openExternal,
     );
     await flush();
-    expect(screen.getByRole("img", { name: "画像 1 / 1" })).toHaveAttribute("src", url);
-    await openLine("画像 1 / 1 (Enter で元の大きさで開く)");
-    expect(openExternal.mock.calls).toEqual([[url]]);
+    expect(screen.getByRole("img", { name: "画像 2 / 2" })).toHaveAttribute("src", urls[1]);
+    await openLine("画像 2 / 2 (Enter で開く)");
+    expect({ modal: controller.snapshot().imageModal, opened: opened.mock.calls }).toEqual({
+      modal: { urls, index: 1 },
+      opened: [],
+    });
   });
   it("（US-047）発言の画像の下にもあなたの帯を付けて最後の画像の下で角を丸め、ツールの結果の画像には付けない", async () => {
     await mount(
@@ -1475,8 +1485,6 @@ describe("会話の画面", () => {
           hasMore: false,
         }),
       }),
-      [],
-      vi.fn(),
     );
     await openToolGroups();
     await openLine("  ▸ 結果を表示 (画像 1 件)");
@@ -1490,7 +1498,7 @@ describe("会話の画面", () => {
         main().contentDOM.querySelectorAll(".cm-sent-image-line"),
         (line) => line.textContent,
       ),
-    ).toEqual(["画像 1 / 2 (Enter で元の大きさで開く)", "画像 2 / 2 (Enter で元の大きさで開く)"]);
+    ).toEqual(["画像 1 / 2 (Enter で開く)", "画像 2 / 2 (Enter で開く)"]);
   });
   it("（US-016）選択は保存だけを行い、もう一度 Enter で外れ、未回答を残して送ると y の確認を出す", async () => {
     const { api, controller } = await mount(fakeApi(), [question]);
@@ -1959,7 +1967,7 @@ describe("入力欄の画像の段", () => {
   }
   async function openImages(images: string[], overrides: Partial<ConversationApi> = {}) {
     const { data, api } = withDraft(images, overrides);
-    const mounted = await mount(api, [], overrides.upload ? undefined : vi.fn());
+    const mounted = await mount(api, []);
     key(main(), "i");
     key(prompt(), "Escape");
     press("w", { ctrlKey: true });
@@ -2053,16 +2061,39 @@ describe("入力欄の画像の段", () => {
       insert: getCM(prompt())?.state.vim?.insertMode,
     }).toEqual({ images: null, saved: [[]], mode: "NORMAL", focused: true, insert: false });
   });
-  it("Enter で選んだ画像を元の大きさで開き、Esc か Ctrl+w k で本文の Normal、i で本文の Insert へ戻る", async () => {
-    const openExternal = vi.fn<(url: string) => void>();
-    const { api } = withDraft(["img-a", "img-b"]);
-    const { controller } = await mount(api, [], openExternal);
-    key(main(), "i");
-    key(prompt(), "Escape");
-    press("w", { ctrlKey: true });
-    press("j");
+  it("（US-047）2 枚目を選んで Enter を押すとモーダルに 2 枚目が出て Ctrl+n で 3 枚目に替わり、Esc で閉じると画像の段に戻って 2 枚目が選ばれている", async () => {
+    const { controller } = await openImages(["img-a", "img-b", "img-c"]);
+    press("h");
     press("Enter");
-    expect(openExternal.mock.calls).toEqual([[imageUrl("img-b")]]);
+    const modal = () => {
+      const dialog = screen.getByRole("dialog");
+      return {
+        name: dialog.getAttribute("aria-label"),
+        src: within(dialog).getByRole("img").getAttribute("src"),
+      };
+    };
+    const opened = modal();
+    press("n", { ctrlKey: true });
+    const next = modal();
+    press("Escape");
+    expect({
+      opened,
+      next,
+      dialog: screen.queryByRole("dialog"),
+      mode: controller.snapshot().mode,
+      selected: selected(),
+      focused: document.activeElement === screen.getByRole("listbox", { name: "貼った画像" }),
+    }).toEqual({
+      opened: { name: "画像 2 / 3", src: imageUrl("img-b") },
+      next: { name: "画像 3 / 3", src: imageUrl("img-c") },
+      dialog: null,
+      mode: "IMAGE",
+      selected: 2,
+      focused: true,
+    });
+  });
+  it("画像の段の Esc か Ctrl+w k で本文の Normal、i で本文の Insert へ戻る", async () => {
+    const { controller } = await openImages(["img-a", "img-b"]);
     const body = () => ({
       mode: controller.snapshot().mode,
       selected: selected(),
@@ -2205,7 +2236,7 @@ describe("入力欄の画像の段", () => {
       const editQueue = vi.fn<ConversationApi["editQueue"]>(async () => ({}));
       const api = fakeApi({ get: async () => structuredClone(data), editQueue });
       const scheduled = new Set<() => void>();
-      const { controller } = await mount(api, [], undefined, (fn) => {
+      const { controller } = await mount(api, [], (fn) => {
         scheduled.add(fn);
         return () => scheduled.delete(fn);
       });

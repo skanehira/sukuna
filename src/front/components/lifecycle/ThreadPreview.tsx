@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: スレッドを表示している間だけ配信先へ閲覧中と伝える
 import { useEffect } from "react";
 import type { ServerMessage } from "../../../shared/ws";
+import { BufferControllerContext } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
-import type { LineInfo } from "../../buffer/line";
+import { withImageModal, type LineInfo, type OpenImages } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
 import { bandAfter, type Band } from "../../buffer/band";
 import {
@@ -53,7 +54,7 @@ function recordLines(
   cwd: string,
   opened: { results: ReadonlySet<number>; groups: ReadonlySet<number> },
   toggle: (kind: "results" | "groups", seq: number) => void,
-  openExternal: (url: string) => void,
+  openImages: OpenImages,
 ): LineInfo[] {
   const blocks: { event: Event; lines: LineInfo[] }[] = [];
   for (const event of events) {
@@ -65,13 +66,11 @@ function recordLines(
         follows,
       });
     } else lines = eventLines(event, id, cwd);
-    const opening = lines.map((line): LineInfo => {
-      const image = line.image;
-      if (image) return { ...line, open: () => openExternal(image.url) };
-      return line.id === resultSummaryId(event.seq)
+    const opening = withImageModal(lines, openImages).map((line): LineInfo =>
+      line.id === resultSummaryId(event.seq)
         ? { ...line, open: () => toggle("results", event.seq) }
-        : line;
-    });
+        : line,
+    );
     blocks.push({ event, lines: opening });
   }
   let band: Band | null = null;
@@ -93,15 +92,14 @@ export function ThreadPreview({
   parentId,
   subscribe,
   showConversation,
-  openExternal,
 }: {
   api: ConversationApi;
   id: string;
   parentId: string;
   subscribe: LifecycleFeed;
   showConversation: (id: string) => () => void;
-  openExternal: (url: string) => void;
 }) {
+  const controller = useContext(BufferControllerContext);
   const { data, error } = useLifecycleData(
     ["thread-preview", api, id, parentId],
     () => loadThread(api, id, parentId),
@@ -134,12 +132,14 @@ export function ThreadPreview({
         if (!next.delete(seq)) next.add(seq);
         return { ...current, [kind]: next };
       });
-    const records = recordLines(thread.events, id, thread.cwd, opened, toggle, openExternal);
+    const records = recordLines(thread.events, id, thread.cwd, opened, toggle, (urls, index) =>
+      controller?.openImageModal(urls, index),
+    );
     const content: LineInfo[] = records.length
       ? records
       : [{ kind: "note", text: "このスレッドにまだ記録はありません" }];
     return failure ? [...content, failure] : content;
-  }, [thread, error, id, opened, openExternal]);
+  }, [thread, error, id, opened, controller]);
   return (
     <Frame title={thread ? "スレッド: " + thread.title : "スレッド"} side="right">
       <LifecycleBuffer

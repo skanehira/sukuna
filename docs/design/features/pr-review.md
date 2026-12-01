@@ -258,7 +258,7 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | API ハンドラ (`/api/issues/:id/pr` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/pr-routes.ts` | 足す |
 | 指示を届けるときの移り変わり (`deliverImplInstruction`)、merge の後に直させる、merge の許可 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/impl-instruction.ts`、`src/runner/modules/flow/usecase/allow-merge.ts` | 足す |
 | 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` | 足す |
-| 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、読み込めなかった画像の行を新しいタブで開くこと、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` | 足す |
+| 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、読み込めなかった画像の行を新しいタブで開くこと、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts`、`src/front/pages/issue/pr-images.ts` | 足す |
 
 - `pr_snapshots` の `payload` は、GET の応答の中身の JSON である。issue ごとに 1 行を上書きする
 - テーブルの定義は DESIGN.md「データスキーマ」参照

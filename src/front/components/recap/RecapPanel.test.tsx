@@ -1746,7 +1746,7 @@ it.each([
     query: "保存されていません",
     line: "     出力の一部は保存されていません",
   },
-  { name: "画像の行", query: "元の大きさ", line: "     画像 1 / 1 (Enter で元の大きさで開く)" },
+  { name: "画像の行", query: "Enter で開く", line: "     画像 1 / 1 (Enter で開く)" },
   {
     name: "保存できなかった画像の案内",
     query: "保存できなかった",
@@ -1806,12 +1806,14 @@ it("（US-014）目次の検索で、開いた結果の画像の行は、まと�
   select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
   key(view, "Enter");
   await flush();
-  const image = "     画像 1 / 1 (Enter で元の大きさで開く)";
-  expect(await searchBody(controller, "元の大きさ")).toBe(`章 0\n決まったこと 0\n本文 1\n${image}`);
+  const image = "     画像 1 / 1 (Enter で開く)";
+  expect(await searchBody(controller, "Enter で開く")).toBe(
+    `章 0\n決まったこと 0\n本文 1\n${image}`,
+  );
   select(view, "▾ ツールの実行を隠す (1 件)");
   key(view, "Enter");
   await flush();
-  expect(await searchBody(controller, "元の大きさ")).toBe("章 0\n決まったこと 0\n本文 0");
+  expect(await searchBody(controller, "Enter で開く")).toBe("章 0\n決まったこと 0\n本文 0");
   expect(await searchBody(controller, "a.ts")).toBe("章 0\n決まったこと 0\n本文 1\n  ⎿  a.ts");
 });
 
@@ -1855,7 +1857,7 @@ it.each([
     query: "保存されていません",
     line: "     出力の一部は保存されていません",
   },
-  { name: "画像の行", query: "元の大きさ", line: "     画像 1 / 1 (Enter で元の大きさで開く)" },
+  { name: "画像の行", query: "Enter で開く", line: "     画像 1 / 1 (Enter で開く)" },
   {
     name: "保存できなかった画像の案内",
     query: "保存できなかった",
@@ -1890,7 +1892,7 @@ it.each([
 
 it.each([
   { name: "章 1 の下の行", row: 2, expected: "スクリーンショット" },
-  { name: "本文 1 の下の行", row: 5, expected: "画像 1 / 1 (Enter で元の大きさで開く)" },
+  { name: "本文 1 の下の行", row: 5, expected: "画像 1 / 1 (Enter で開く)" },
 ])(
   "（US-074）章の名前と発言の画像の行が同じ文字のとき、目次の検索で「$name」を選ぶと「$expected」の行へ移る",
   async ({ row, expected }) => {
@@ -1913,7 +1915,7 @@ it.each([
           chapters: [
             {
               position: 1,
-              title: "画像 1 / 1 (Enter で元の大きさで開く)",
+              title: "画像 1 / 1 (Enter で開く)",
               startSeq: 6,
               endSeq: null,
               decisions: [],
@@ -1924,7 +1926,7 @@ it.each([
       },
     });
     expect(await searchBody(controller, "画像")).toBe(
-      "章 1\n画像 1 / 1 (Enter で元の大きさで開く)\n決まったこと 0\n本文 1\n画像 1 / 1 (Enter で元の大きさで開く)",
+      "章 1\n画像 1 / 1 (Enter で開く)\n決まったこと 0\n本文 1\n画像 1 / 1 (Enter で開く)",
     );
     selectLine(editor("検索結果"), row);
     key(editor("検索結果"), "Enter");
@@ -2012,8 +2014,10 @@ it("（US-074）目次の検索のあとに結果を畳んでから画像の行�
   select(view, "  ▸ 結果を表示 (1 行・画像 1 件)");
   key(view, "Enter");
   await flush();
-  const image = "     画像 1 / 1 (Enter で元の大きさで開く)";
-  expect(await searchBody(controller, "元の大きさ")).toBe(`章 0\n決まったこと 0\n本文 1\n${image}`);
+  const image = "     画像 1 / 1 (Enter で開く)";
+  expect(await searchBody(controller, "Enter で開く")).toBe(
+    `章 0\n決まったこと 0\n本文 1\n${image}`,
+  );
   select(view, "  ▾ 結果を隠す (1 行・画像 1 件)");
   key(view, "Enter");
   await flush();

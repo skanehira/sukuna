@@ -60,7 +60,7 @@ test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像
   await page.keyboard.press("Enter");
   await expect(conversation.locator(".cm-kind-speaker")).toHaveCount(1);
   await expect(
-    conversation.locator(".cm-line", { hasText: "画像 1 / 1 (Enter で元の大きさで開く)" }),
+    conversation.locator(".cm-line", { hasText: "画像 1 / 1 (Enter で開く)" }),
   ).toBeVisible();
   const sent = conversation.getByRole("img", { name: "画像 1 / 1" });
   await expect(sent).toBeVisible();

@@ -246,7 +246,7 @@ function resultLines(
     ...images.map((image, index) => {
       const alt = `画像 ${index + 1} / ${images.length}`;
       return {
-        text: `${alt} (Enter で元の大きさで開く)`,
+        text: `${alt} (Enter で開く)`,
         image: { url: conversationImageUrl(id, image.id), alt },
       };
     }),
@@ -291,7 +291,7 @@ export function eventLines(
         ...images.map((image, index): ConversationLine => {
           const alt = `画像 ${index + 1} / ${images.length}`;
           return {
-            ...line("tool", `${alt} (Enter で元の大きさで開く)`),
+            ...line("tool", `${alt} (Enter で開く)`),
             image: { url: conversationImageUrl(id, imageIdOf(image.path)), alt },
           };
         }),
