@@ -120,6 +120,7 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
         });
       if (path === "/api/conversations/c1/closing-summary") return route.fulfill({ json: summary });
       if (path === "/api/conversations/c1/read") return route.fulfill({ status: 204 });
+      if (path === "/api/conversations/t1/read") return route.fulfill({ status: 204 });
       if (path === "/api/conversations/c1/recap") {
         recapRequests++;
         return route.fulfill({
