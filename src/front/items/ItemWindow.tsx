@@ -302,7 +302,7 @@ function buttonClass(line: LineInfo, cursor: boolean, selected: boolean): string
     "inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md border py-1 pr-3 pl-2 text-[13px]",
     filled
       ? `${line.danger ? "border-wait bg-wait" : "border-accent bg-accent"} font-bold text-surface`
-      : `${line.done || line.main || cursor ? "border-accent" : "border-line"} ${selected || cursor ? "bg-sel" : "bg-surface"} ${line.main ? "font-bold" : "font-medium"}`,
+      : `${(line.done && !line.danger) || line.main || cursor ? "border-accent" : "border-line"} ${selected || cursor ? "bg-sel" : "bg-surface"} ${line.main ? "font-bold" : "font-medium"}`,
   ];
   if (cursor) classes.push("outline-2 outline-offset-2 outline-accent");
   return classes.join(" ");

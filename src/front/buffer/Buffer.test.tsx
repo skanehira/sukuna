@@ -632,6 +632,35 @@ describe("バッファのウィンドウのメニューの行", () => {
       { button: "cm-menu-button cm-menu-button-done", name: "cm-menu-name cm-menu-done" },
     ]);
   });
+
+  it("選んだ印が止める操作と重なると、名前は止める操作の色で枠は選んだ色にならず、主の操作と重なると主の操作の見た目のまま、どれも「✓」の印が付く", () => {
+    // cross-product: src/front/buffer/theme.ts:142 (止める操作の名前) と :163 (主の操作の名前) の 2 つの規則の順で、主の操作と止める操作が重なった名前の色が決まる
+    const { view } = mount({
+      lines: [
+        text("上の行"),
+        { kind: "menu", text: "選んだ", done: true },
+        { kind: "menu", text: "止める", danger: true, done: true },
+        { kind: "menu", text: "送る", main: true, done: true },
+        { kind: "menu", text: "止めて送る", main: true, danger: true, done: true },
+      ],
+    });
+
+    expect(
+      [...view.contentDOM.querySelectorAll(".cm-menu-button")].map((button) => {
+        const name = button.querySelector(".cm-menu-name")!;
+        return {
+          color: getComputedStyle(name).color,
+          buttonDone: button.classList.contains("cm-menu-button-done"),
+          nameDone: name.classList.contains("cm-menu-done"),
+        };
+      }),
+    ).toEqual([
+      { color: "var(--color-accent)", buttonDone: true, nameDone: true },
+      { color: "var(--color-wait)", buttonDone: false, nameDone: true },
+      { color: "var(--color-surface)", buttonDone: true, nameDone: true },
+      { color: "var(--color-surface)", buttonDone: false, nameDone: true },
+    ]);
+  });
 });
 
 describe("AI の発言の Markdown の表示", () => {
