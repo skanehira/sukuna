@@ -25,7 +25,17 @@ import {
 } from "../../../shared/progress/draft";
 import { consultationContent, mapTimelineAnchors, replaceRange } from "./timeline-draft";
 import { consultationPrefix, continueWork } from "../work-actions";
-import { eventSchema, startsAssistantResponse, type Answers } from "../../../shared/events";
+import {
+  endsPartialReply,
+  eventSchema,
+  startsAssistantResponse,
+  type Answers,
+} from "../../../shared/events";
+import {
+  isLaunchTool,
+  isSubagentRecord,
+  SubagentOwners,
+} from "../../../shared/conversation/subagents";
 import { countsFromEvent } from "../../../shared/activity/last-action";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferHandle } from "../../buffer/Buffer";
@@ -199,6 +209,10 @@ export class ConversationSession {
   private openResults = new Set<number>();
   private openGroups = new Set<number>();
   private events: Event[] = [];
+  private owners = new SubagentOwners();
+  private subagentSeqs = new Set<number>();
+  private recordOwners = new Map<number, string>();
+  openSubagent?: (agentId: string, record?: RecordTarget) => void;
   private contiguousSeq = 0;
   private pendingEvents = new Map<number, Event>();
   private question: QuestionEvent | null = null;
@@ -494,6 +508,15 @@ export class ConversationSession {
   eventRecords(): Event[] {
     return this.events;
   }
+  shownInBody(seq: number): boolean {
+    return !this.subagentSeqs.has(seq);
+  }
+  bodySeqFrom(seq: number): number | null {
+    if (this.shownInBody(seq)) return seq;
+    return (
+      this.blocks.find((block) => block.event.seq > seq && block.lines.length)?.event.seq ?? null
+    );
+  }
   private withUnread(lines: LineInfo[]): LineInfo[] {
     const index = lines.findIndex((line) => line.seq === this.unreadSeq && canPlaceCursor(line));
     return index < 0
@@ -683,6 +706,13 @@ export class ConversationSession {
   }
   private applyEvent(event: Event): void {
     this.events.push(event);
+    const owner = this.owners.owner(event);
+    if (owner !== null) this.recordOwners.set(event.seq, owner);
+    if (isSubagentRecord(event, owner)) {
+      this.subagentSeqs.add(event.seq);
+      this.emit();
+      return;
+    }
     if (event.type === "user_message")
       this.responseInputSeq = event.payload.origin === "answer_text" ? null : event.seq;
     else if (event.type === "turn_end" || event.type === "stopped") this.responseInputSeq = null;
@@ -704,7 +734,7 @@ export class ConversationSession {
     }
     if (event.type === "answer" && event.payload.request_id === this.question?.payload.request_id)
       this.archiveQuestion(event.payload.answers);
-    if (event.type === "assistant_text" || event.type === "turn_end") this.reply = "";
+    if (endsPartialReply(event)) this.reply = "";
     const data = this.state.data;
     if (!data) return;
     let source: ResultSource | undefined;
@@ -713,7 +743,7 @@ export class ConversationSession {
       if (use?.event.type === "tool_use") {
         this.replaceBlock(
           use,
-          eventLines(use.event, this.id, data.conversation.cwd, event.payload.content),
+          this.toolUseLines(use.event, data.conversation.cwd, event.payload.content),
         );
         source = { use: use.event, follows };
       } else source = { follows };
@@ -735,12 +765,51 @@ export class ConversationSession {
           ? this.diffLines(event, data.conversation.cwd, false)
           : event.type === "tool_result"
             ? this.resultLines(event, source!)
-            : this.withImageOpeners(eventLines(event, this.id, data.conversation.cwd)),
-      event.type === "assistant_text" || event.type === "turn_end",
+            : event.type === "tool_use"
+              ? this.toolUseLines(event, data.conversation.cwd, null)
+              : this.withImageOpeners(eventLines(event, this.id, data.conversation.cwd)),
+      endsPartialReply(event),
       source,
     );
     this.refreshTail();
     this.emit();
+  }
+  private toolUseLines(
+    event: Extract<Event, { type: "tool_use" }>,
+    cwd: string,
+    result: string | null,
+  ): LineInfo[] {
+    const lines = eventLines(event, this.id, cwd, result);
+    if (!isLaunchTool(event.payload.name)) return lines;
+    const id = event.payload.tool_use_id;
+    return lines.map((line) => ({ ...line, open: () => this.openLaunch(id) }));
+  }
+  subagentStarted(id: string): boolean {
+    return [...this.recordOwners.values()].includes(id);
+  }
+  private openLaunch(id: string): void {
+    if (!this.subagentStarted(id))
+      this.controller.notify("このツールの実行では、サブエージェントが始まっていません");
+    else this.openSubagent?.(id);
+  }
+  private subagentOf(seq: number): string | undefined {
+    return this.subagentSeqs.has(seq) ? this.recordOwners.get(seq) : undefined;
+  }
+  private launchInBody(agent: string): Block | undefined {
+    let current: string | undefined = agent;
+    const seen = new Set<string>();
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current);
+      const id: string = current;
+      const launch = this.events.find(
+        (event) => event.type === "tool_use" && event.payload.tool_use_id === id,
+      );
+      if (!launch) return undefined;
+      const block = this.blocks.find((block) => block.event === launch);
+      if (block) return block;
+      current = this.recordOwners.get(launch.seq);
+    }
+    return undefined;
   }
   private withImageOpeners(lines: ConversationLine[]): LineInfo[] {
     return withImageModal(lines, (urls, index) => this.controller.openImageModal(urls, index));
@@ -2218,7 +2287,19 @@ export class ConversationSession {
   private toggleResult(seq: number): void {
     this.showResult(seq, !this.openResults.has(seq));
   }
+  launchSeqInBody(seq: number): number | null {
+    const agent = this.subagentOf(seq);
+    return agent === undefined ? null : (this.launchInBody(agent)?.event.seq ?? null);
+  }
   openRecord(seq: number, seqLine?: number): RecordTarget | undefined {
+    const agent = this.subagentOf(seq);
+    if (agent !== undefined) {
+      const launch = this.launchInBody(agent);
+      if (!launch) return undefined;
+      this.openGroupOf(launch);
+      this.openSubagent?.(agent, seqLine === undefined ? { seq } : { seq, seqLine });
+      return { seq: launch.event.seq };
+    }
     const block = this.blocks.find((block) => block.event.seq === seq);
     if (!block) return undefined;
     const opened = this.openGroupOf(block);

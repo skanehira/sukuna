@@ -1,5 +1,5 @@
 import { ok } from "neverthrow";
-import { designPrInput, designPrStarted } from "../domain/design-pr-activity";
+import { designPrAnswer, designPrInput, designPrStarted } from "../domain/design-pr-activity";
 import { designEvents, designPrCreatedSchema } from "../../../../shared/api/design";
 import type { StoredEvent } from "../../../../shared/events";
 import type { Conversation } from "../../conversation/domain/conversation-store";
@@ -204,11 +204,7 @@ export function createEvaluateProject(deps: {
           repo.read(id)?.events.at(-1)?.seq !== revision
         )
           return;
-        const answer = messages.findLast(
-          (event) =>
-            event.type === "assistant_text" && event.seq > mergeTurn.seq && event.seq < ended.seq,
-        );
-        await design.completePr(id, answer?.type === "assistant_text" ? answer.payload.text : "");
+        await design.completePr(id, designPrAnswer(messages, mergeTurn.seq, ended.seq));
         return;
       }
     }

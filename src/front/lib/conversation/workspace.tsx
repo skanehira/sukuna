@@ -32,6 +32,7 @@ import { createStockWorkspace } from "../stock/workspace";
 import type { InboxStore } from "../inbox-store";
 import { MonitorPane, WorkingActivity, WorkMonitor, type WorkMonitorOptions } from "./work-monitor";
 import { timelineActions } from "../work-actions";
+import { createSubagentWorkspace } from "../subagent/workspace";
 
 export function createConversationWorkspace(
   api: ConversationApi,
@@ -176,7 +177,23 @@ export function createConversationWorkspace(
           .get(id)
           ?.snapshot()
           .data?.queue.find((queued) => queuedStockIds(queued).includes(item))?.id,
+      prepareThread: (thread, parent) => subagents.attach(thread, parent),
+      launchSeq: (id, seq) => sessions.get(id)?.launchSeqInBody(seq) ?? null,
     });
+  const subagents = createSubagentWorkspace({
+    controller,
+    now: () => env.now(),
+    session: (id) => sessions.get(id) ?? stock?.threadSession(id),
+    mainSession: () => {
+      const route = parseRoute(controller.options.url ?? "/");
+      if (!currentSession || !active.has(currentSession) || !route.id) return undefined;
+      const shown =
+        route.kind === "issue" ||
+        (route.kind === "conversation" && !route.view && currentSession.id === route.id);
+      return shown ? { session: currentSession, parent: route.id } : undefined;
+    },
+    follow: (session) => (active.has(session) ? () => {} : subscribe(session)),
+  });
   const lifecycle =
     lifecycleOptions &&
     createLifecycleWorkspace({
@@ -349,6 +366,7 @@ export function createConversationWorkspace(
         now: () => env.now(),
         schedule: (fn, ms) => env.schedule(fn, ms),
       });
+    subagents.attach(session, id);
     sessions.set(id, session);
     return session;
   };
@@ -382,7 +400,11 @@ export function createConversationWorkspace(
           recordLine={nonnegative("quoteLine")}
           recordColumn={nonnegative("quoteColumn")}
           queuedStockId={params.get("stock") || undefined}
-          marks={stock?.session(session.id).bufferMarks(conversationSource)}
+          marks={stock
+            ?.session(session.id)
+            .bufferMarks((lines) =>
+              conversationSource(lines, (seq) => session.launchSeqInBody(seq)),
+            )}
           positionKey={`${screenKey(route)}:main`}
           activity={
             session.monitor ? (
@@ -561,6 +583,8 @@ export function createConversationWorkspace(
     renderRight: (view: RightView) => {
       const stockPanel = stock?.right(view);
       if (stockPanel) return stockPanel;
+      const subagentPanel = subagents.right(view);
+      if (subagentPanel) return subagentPanel;
       if (view.view === "file-tree") return files?.tree(view.target) ?? null;
       if (isTimelineView(view.view)) {
         const route = parseRoute(controller.options.url ?? "/");
@@ -659,6 +683,7 @@ export function createConversationWorkspace(
       const unsubscribeInbox = inbox ? realtime.subscribe("inbox") : undefined;
       const stopFiles = files?.start();
       const stopStock = stock?.start();
+      const stopSubagents = subagents.start();
       realtime.start();
       return () => {
         unregister();
@@ -671,6 +696,7 @@ export function createConversationWorkspace(
         unsubscribeInbox?.();
         stopFiles?.();
         stopStock?.();
+        stopSubagents();
         stopReviewDraftFeed?.();
         realtime.stop();
       };

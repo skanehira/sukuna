@@ -109,3 +109,25 @@ it("差分の位置と側が一致しても引用の先頭で始まらない行�
     ),
   ]).toEqual([[2, { symbol: "!", item: pr }]]);
 });
+
+it("会話の AI の行からサブエージェントの記録までの引用は、起動の行からその行までに印を付ける", () => {
+  const straddling = item("a", {
+    quote: {
+      kind: "conversation",
+      mode: "line",
+      text: "結果\n● Read(a.ts)",
+      start: { seq: 3, line: 0, col: 0 },
+      end: { seq: 5, line: 0, col: 12 },
+    },
+  });
+  const conversation = {
+    kind: "conversation" as const,
+    launchSeq: (seq: number) => (seq === 5 ? 2 : null),
+    positions: [1, 2, 3, 4].map((seq) => ({ seq, line: 0 })),
+  };
+
+  expect([...stockMarks(conversation, ["依頼", "● Agent", "結果", "続き"], [straddling])]).toEqual([
+    [1, { symbol: "!", item: straddling }],
+    [2, { symbol: "!", item: straddling }],
+  ]);
+});

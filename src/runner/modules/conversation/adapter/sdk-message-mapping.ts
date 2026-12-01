@@ -90,12 +90,15 @@ const messageSchema = z.looseObject({
     .optional(),
   tool_use_result: z.unknown().optional(),
   usage: z
-    .object({
-      input_tokens: z.number(),
-      output_tokens: z.number(),
-      cache_creation_input_tokens: z.number().optional(),
-      cache_read_input_tokens: z.number().optional(),
-    })
+    .union([
+      z.object({
+        input_tokens: z.number(),
+        output_tokens: z.number(),
+        cache_creation_input_tokens: z.number().optional(),
+        cache_read_input_tokens: z.number().optional(),
+      }),
+      z.object({ total_tokens: z.number(), tool_uses: z.number(), duration_ms: z.number() }),
+    ])
     .optional(),
   total_cost_usd: z.number().optional(),
   duration_ms: z.number().optional(),
@@ -110,6 +113,15 @@ const messageSchema = z.looseObject({
     })
     .optional(),
   task_id: z.string().optional(),
+  run_id: z.string().optional(),
+  tool_use_id: z.string().optional(),
+  task_type: z.string().optional(),
+  is_backgrounded: z.boolean().optional(),
+  description: z.string().optional(),
+  subagent_type: z.string().optional(),
+  prompt: z.string().optional(),
+  status: z.enum(["completed", "failed", "stopped"]).optional(),
+  summary: z.string().optional(),
   tasks: z.array(z.object({ task_id: z.string(), ambient: z.boolean().optional() })).optional(),
 });
 
@@ -204,16 +216,17 @@ export function mapSdkMessage(
         },
       ];
     });
-  if (m.type === "result")
+  if (m.type === "result") {
+    const turnUsage = m.usage && "input_tokens" in m.usage ? m.usage : undefined;
     return [
       {
         kind: "turn_end",
         subtype: m.subtype ?? "error_during_execution",
         usage: {
-          inputTokens: m.usage?.input_tokens ?? 0,
-          outputTokens: m.usage?.output_tokens ?? 0,
-          cacheCreationInputTokens: m.usage?.cache_creation_input_tokens ?? 0,
-          cacheReadInputTokens: m.usage?.cache_read_input_tokens ?? 0,
+          inputTokens: turnUsage?.input_tokens ?? 0,
+          outputTokens: turnUsage?.output_tokens ?? 0,
+          cacheCreationInputTokens: turnUsage?.cache_creation_input_tokens ?? 0,
+          cacheReadInputTokens: turnUsage?.cache_read_input_tokens ?? 0,
         },
         costUsd: m.total_cost_usd ?? 0,
         durationMs: m.duration_ms ?? 0,
@@ -221,6 +234,7 @@ export function mapSdkMessage(
         terminalReason: m.terminal_reason ?? null,
       },
     ];
+  }
   if (m.type === "rate_limit_event" && m.rate_limit_info)
     return [
       {
@@ -246,11 +260,45 @@ export function mapSdkMessage(
       },
     ];
   }
-  if (
-    m.type === "system" &&
-    m.task_id &&
-    (m.subtype === "task_started" || m.subtype === "task_notification")
-  )
-    return [{ kind: "background_task", taskId: m.task_id, running: m.subtype === "task_started" }];
+  if (m.type === "system" && m.task_id && m.subtype === "task_started")
+    return [
+      { kind: "background_task", taskId: m.task_id, running: true },
+      ...(m.task_type === "local_agent"
+        ? [
+            {
+              kind: "subagent_started" as const,
+              uuid: m.uuid ?? "",
+              taskId: m.task_id,
+              runId: m.run_id ?? null,
+              toolUseId: m.tool_use_id ?? null,
+              background: m.is_backgrounded ?? false,
+              description: m.description ?? "",
+              subagentType: m.subagent_type ?? null,
+              prompt: m.prompt ?? null,
+            },
+          ]
+        : []),
+    ];
+  if (m.type === "system" && m.task_id && m.subtype === "task_notification") {
+    const taskUsage = m.usage && "total_tokens" in m.usage ? m.usage : undefined;
+    return [
+      { kind: "background_task", taskId: m.task_id, running: false },
+      {
+        kind: "subagent_ended",
+        uuid: m.uuid ?? "",
+        taskId: m.task_id,
+        runId: m.run_id ?? null,
+        status: m.status ?? "completed",
+        summary: m.summary ?? "",
+        usage: taskUsage
+          ? {
+              totalTokens: taskUsage.total_tokens,
+              toolUses: taskUsage.tool_uses,
+              durationMs: taskUsage.duration_ms,
+            }
+          : null,
+      },
+    ];
+  }
   return [];
 }

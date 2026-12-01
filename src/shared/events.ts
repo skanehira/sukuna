@@ -58,6 +58,7 @@ export const diffSchema = z.object({
   hunks: z.array(hunkSchema),
   content: z.string().optional(),
   truncated: z.boolean(),
+  parent_tool_use_id: z.string().optional(),
 });
 const event = <T extends string, S extends z.ZodType>(type: T, payload: S) =>
   z.object({ type: z.literal(type), payload, sdkUuid: z.string().nullable().optional() });
@@ -114,9 +115,38 @@ export const eventSchema = z.discriminatedUnion("type", [
       bytes: z.number(),
       images: z.array(z.object({ id: z.string(), media_type: z.string() })).optional(),
       omitted_images: z.number().int().positive().optional(),
+      parent_tool_use_id: z.string().optional(),
     }),
   ),
   event("diff", diffSchema),
+  event(
+    "subagent_started",
+    z.object({
+      task_id: z.string(),
+      run_id: z.string().nullable(),
+      agent_tool_use_id: z.string().nullable(),
+      tool_use_id: z.string().nullable(),
+      background: z.boolean(),
+      description: z.string(),
+      subagent_type: z.string().nullable(),
+      prompt: z.string().nullable(),
+      prompt_truncated: z.boolean(),
+    }),
+  ),
+  event(
+    "subagent_ended",
+    z.object({
+      task_id: z.string(),
+      run_id: z.string().nullable(),
+      agent_tool_use_id: z.string().nullable(),
+      status: z.enum(["completed", "failed", "stopped"]),
+      summary: z.string(),
+      truncated: z.boolean(),
+      usage: z
+        .object({ total_tokens: z.number(), tool_uses: z.number(), duration_ms: z.number() })
+        .nullable(),
+    }),
+  ),
   event("question", z.object({ request_id: z.string(), questions: questionsSchema })),
   event(
     "answer",
@@ -166,6 +196,7 @@ export const eventSchema = z.discriminatedUnion("type", [
       resets_at: z.number().optional(),
       previous_run_state: runStateSchema.optional(),
       background_tasks: z.number().int().positive().optional(),
+      tasks_stopped: z.literal(true).optional(),
     }),
   ),
   event("resumed", z.object({ by: z.enum(["developer", "usage_limit", "flow"]) })),
@@ -179,6 +210,12 @@ export const assistantResponseEventTypes: readonly ConversationEvent["type"][] =
 ];
 export function startsAssistantResponse(type: ConversationEvent["type"]): boolean {
   return assistantResponseEventTypes.includes(type);
+}
+export function endsPartialReply(event: ConversationEvent): boolean {
+  return (
+    event.type === "turn_end" ||
+    (event.type === "assistant_text" && event.payload.parent_tool_use_id === null)
+  );
 }
 export type StoredEvent = ConversationEvent & {
   conversationId: string;

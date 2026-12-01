@@ -85,6 +85,7 @@ const actionOrder = new Map(
     "stock.send.instructions",
     "stock.publish",
     "thread.list",
+    "subagent.list",
     "recap.recent",
     "recap.toc",
     "recap.decisions",

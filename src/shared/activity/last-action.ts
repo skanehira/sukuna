@@ -43,7 +43,10 @@ export function lastActionInTurn(
     (event) => event.type === "user_message" || event.type === "resumed",
   );
   const tool = events.findLast(
-    (event) => event.seq > (start?.seq ?? 0) && event.type === "tool_use",
+    (event) =>
+      event.seq > (start?.seq ?? 0) &&
+      event.type === "tool_use" &&
+      objectOf(event.payload).parent_tool_use_id == null,
   );
   const payload = objectOf(tool?.payload);
   return {

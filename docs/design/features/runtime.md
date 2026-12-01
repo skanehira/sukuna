@@ -551,7 +551,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 
 - `stopped` を書くときに、バックグラウンドのタスクも止まるなら、止める前の数を `stopped` の `background_tasks` に入れる。0 なら省く。続きの指示と再開の文に足す文を決めるためである (本書「ランナーの再起動」)
 - タスクも止まる `stopped` には、数によらず `tasks_stopped: true` を入れる。前景のサブエージェントは数に入らないので、数だけでは止まったかを画面が決められないためである
-- タスクも止まるのは、自動フローの会話の `stopped`、`reason` が `user` の `stopped`、実行を閉じたあとに書く `stopped` である。開発者が始めた会話の失敗と利用枠切れでは、タスクが動き続けるので入れない。動いているタスクを、止まったと AI に伝えないためである
+- タスクも止まるのは、自動フローの会話の `stopped`、`reason` が `user` の `stopped`、実行を閉じたあとに書く `stopped`、割り込みでタスクを止めたあとに書く `stopped` である。最後のものは、割り込みが成功してから次の指示を受理できなかったときに書く。割り込み自体が失敗したときはタスクが動き続けるので、入れない。開発者が始めた会話の失敗と利用枠切れでは、タスクが動き続けるので入れない。動いているタスクを、止まったと AI に伝えないためである
 - 数が変わったら、合図 `backgroundTasksChanged` を出す (本書「ランナーの中の合図」)
 - 60 秒と 30 分の待ちはメモリーにだけ持つ。再起動では数を 0 にするので、待ちを引き継がない
 
@@ -987,7 +987,8 @@ interface GhRunner {
 | 記録の保存 → `conversation_events`、`conversations` | インフラ (Repository) | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
 | SDK の実物と、SDK のメッセージからの写し | インフラ | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts` | 足す |
 | サブエージェントの記録の写しと、`agent_tool_use_id` を記録から引く処理 (「サブエージェントの記録」) → `conversation_events` (`subagent_started`、`subagent_ended`) | ドメインとユースケースと Repository | `src/runner/modules/conversation/domain/event-mapping.ts`、`src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
-| 書きかけを消す合図と、会話の AI の発言を読む処理を、`parent_tool_use_id` が空の発言に限る | ランナーの入口とユースケースと UI | `src/runner/app.ts`、`src/runner/modules/flow/usecase/evaluate-project.ts`、`src/front/lib/conversation/session.ts` | 足す |
+| 書きかけを消す記録の判定 (`parent_tool_use_id` が空の発言と番の終わり)。ランナーと画面が同じ判定を使う | 共有 | `src/shared/events.ts` | 足す |
+| 書きかけを消す合図と、会話の AI の発言を読む処理を、`parent_tool_use_id` が空の発言に限る | ランナーの入口とドメインと UI | `src/runner/app.ts`、`src/runner/modules/flow/domain/design-pr-activity.ts`、`src/front/lib/conversation/session.ts` | 足す |
 | 偽物の台本の `subagent` の段と `finishSubagent` | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 偽物 | インフラ | `src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
@@ -1050,7 +1051,7 @@ interface GhRunner {
 | サブエージェントを起動して終わり、`SendMessage` で続きを頼むと、続きの回の始まりと終わりの記録も、最初の起動の `tool_use_id` に結びつく。ランナーを作り直したあとの続きの回でも同じになる | 結合 |
 | サブエージェントの始まりを書いていないタスクの `task_notification` を受けても、終わりの記録は書かれない | 結合 |
 | 会話の AI が書いている途中にサブエージェントの発言が届いても、書きかけの表示は消えない | 単体 |
-| タスクも止まる `stopped` には、バックグラウンドのタスクが 0 でも `tasks_stopped` が入り、開発者が始めた会話の失敗と利用枠切れの `stopped` には入らない | 結合 |
+| タスクも止まる `stopped` には、バックグラウンドのタスクが 0 でも `tasks_stopped` が入り、開発者が始めた会話の失敗と利用枠切れの `stopped` には入らない。割り込みのあとに次の指示を受理できなかった `stopped` には入り、割り込み自体が失敗した `stopped` には入らない | 結合 |
 | 作業中の会話があるランナーに終了の合図を送ると、届いた出力を保存して 20 秒以内に終わり、次の起動でその会話が止まった扱いになる | 結合 |
 | 停止か再起動で待ちの消えた質問に回答を送ると、回答が指示の文として届く | 結合 |
 | 利用枠切れで止まった会話は、時計を戻る時刻の 1 分後まで進めると再開し、時刻が無いときは 15 分ごとに再開を試みる | 結合 |

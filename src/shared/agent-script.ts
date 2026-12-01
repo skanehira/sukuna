@@ -1,7 +1,43 @@
 import { z } from "zod";
 import { hunkSchema, questionsSchema } from "./events";
+const textStepSchema = z.object({
+  text: z.string(),
+  usage: z.number().int().nonnegative().optional(),
+});
+const toolStepSchema = z.object({
+  tool: z.string(),
+  input: z.unknown(),
+  result: z.string().default(""),
+  diff: z
+    .object({
+      path: z.string(),
+      change: z.enum(["edit", "create", "update"]),
+      hunks: z.array(hunkSchema),
+      content: z.string().optional(),
+    })
+    .optional(),
+  images: z.array(z.object({ media_type: z.string(), data: z.string() })).default([]),
+});
+export const subagentEndSchema = z.object({
+  status: z.enum(["completed", "failed", "stopped"]),
+  summary: z.string().default(""),
+  notify: z.boolean().default(true),
+});
+const subagentStepSchema = z.object({
+  subagent: z.object({
+    task: z.string(),
+    description: z.string().default(""),
+    prompt: z.string().nullable().default(null),
+    via: z.enum(["Agent", "SendMessage"]).default("Agent"),
+    background: z.boolean().default(false),
+    get steps() {
+      return z.array(z.union([textStepSchema, toolStepSchema, subagentStepSchema])).default([]);
+    },
+    end: subagentEndSchema.optional(),
+  }),
+});
 const stepSchema = z.union([
-  z.object({ text: z.string(), usage: z.number().int().nonnegative().optional() }),
+  textStepSchema,
   z.object({
     stream: z.object({
       prefix: z.string(),
@@ -9,20 +45,7 @@ const stepSchema = z.union([
       interval_ms: z.number().int().positive(),
     }),
   }),
-  z.object({
-    tool: z.string(),
-    input: z.unknown(),
-    result: z.string().default(""),
-    diff: z
-      .object({
-        path: z.string(),
-        change: z.enum(["edit", "create", "update"]),
-        hunks: z.array(hunkSchema),
-        content: z.string().optional(),
-      })
-      .optional(),
-    images: z.array(z.object({ media_type: z.string(), data: z.string() })).default([]),
-  }),
+  toolStepSchema,
   z.object({ shell: z.string() }),
   z.object({ ask: questionsSchema }),
   z.object({ permission: z.object({ tool_name: z.string(), input: z.unknown() }) }),
@@ -37,6 +60,7 @@ const stepSchema = z.union([
   }),
   z.object({ end: z.string(), terminal_reason: z.string().optional() }),
   z.object({ background: z.string(), ambient: z.boolean().default(false) }),
+  subagentStepSchema,
 ]);
 export const agentScriptSchema = z.object({
   rules: z.array(

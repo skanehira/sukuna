@@ -1,3 +1,4 @@
+import { endsPartialReply } from "../shared/events";
 import { createStockSender } from "./modules/stock/adapter/dependencies";
 import type { GitRunner } from "./modules/workspace/adapter/git-cli";
 import { createDesignFlow } from "./modules/flow/adapter/design-dependencies";
@@ -172,8 +173,7 @@ export async function startRunnerApp(options: {
       if (signal.type === "outputTokens")
         changes.outputTokens(signal.conversationId, signal.tokens);
       if (signal.type === "event" && conversation) {
-        if (signal.event.type === "assistant_text" || signal.event.type === "turn_end")
-          changes.discardDelta(conversation.id);
+        if (endsPartialReply(signal.event)) changes.discardDelta(conversation.id);
         changes.publish({
           kind: "conversation",
           conversation_id: conversation.id,

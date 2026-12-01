@@ -1,0 +1,382 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { EditorView } from "@codemirror/view";
+import { afterEach, expect, it } from "vite-plus/test";
+import { BufferController } from "../../buffer/controller";
+import { Layout } from "../../buffer/Layout";
+import { lineView } from "../../items/item-window.test-support";
+import { ConversationPage } from "../../pages/conversation/ConversationPage";
+import { createConversationApi } from "../conversation/api";
+import { ConversationSession } from "../conversation/session";
+import type { Event, Snapshot } from "../conversation/types";
+import { createSubagentWorkspace } from "./workspace";
+
+const stops: (() => void)[] = [];
+afterEach(() => {
+  cleanup();
+  stops.splice(0).forEach((stop) => stop());
+});
+
+const at = new Date(2026, 11, 1, 14, 2).getTime();
+const events: Event[] = [
+  {
+    seq: 1,
+    createdAt: at,
+    type: "user_message",
+    payload: { text: "調べて", images: [], origin: "developer" },
+  },
+  {
+    seq: 2,
+    createdAt: at,
+    type: "tool_use",
+    payload: {
+      tool_use_id: "agent",
+      name: "Agent",
+      input: { description: "期限を調べる", prompt: "決済の期限を調べて" },
+      parent_tool_use_id: null,
+    },
+  },
+  {
+    seq: 3,
+    createdAt: at,
+    type: "subagent_started",
+    payload: {
+      task_id: "a1",
+      run_id: null,
+      agent_tool_use_id: "agent",
+      tool_use_id: "agent",
+      background: true,
+      description: "期限を調べる",
+      subagent_type: null,
+      prompt: "決済の期限を調べて",
+      prompt_truncated: false,
+    },
+  },
+  {
+    seq: 4,
+    createdAt: at,
+    type: "tool_use",
+    payload: {
+      tool_use_id: "edit",
+      name: "Edit",
+      input: { file_path: "/p/a.ts" },
+      parent_tool_use_id: "agent",
+    },
+  },
+  {
+    seq: 5,
+    createdAt: at,
+    type: "diff",
+    payload: {
+      tool_use_id: "edit",
+      path: "a.ts",
+      change: "edit",
+      hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: ["-a", "+b"] }],
+      truncated: false,
+      parent_tool_use_id: "agent",
+    },
+  },
+];
+const ended: Event = {
+  seq: 6,
+  createdAt: at,
+  type: "subagent_ended",
+  payload: {
+    task_id: "a1",
+    run_id: null,
+    agent_tool_use_id: "agent",
+    status: "completed",
+    summary: "30 日です",
+    truncated: false,
+    usage: null,
+  },
+};
+const snapshot: Snapshot = {
+  conversation: {
+    id: "c",
+    projectId: "p",
+    projectName: "p",
+    title: "決済",
+    kind: "chat",
+    issueId: null,
+    parentConversationId: null,
+    cwd: "/p",
+    worktree: null,
+    runState: "idle",
+    stopReason: null,
+    resetsAt: null,
+    lastSeq: 5,
+    lastReadSeq: 5,
+    lastPosition: null,
+    closedAt: null,
+  },
+  draft: null,
+  queue: [],
+  pendingAnswers: null,
+  pendingPermission: null,
+};
+
+async function mount(parent = "c", extra: Event[] = []) {
+  const recorded = [...events, ...extra];
+  const lastSeq = recorded.at(-1)!.seq;
+  const controller = new BufferController({ url: "/conversations/c" });
+  const session = new ConversationSession(
+    "c",
+    createConversationApi(async (url) =>
+      Response.json(
+        (typeof url === "string" ? url : url instanceof URL ? url.href : url.url).includes(
+          "/events",
+        )
+          ? { events: recorded, hasMore: false, lastSeq }
+          : {
+              ...structuredClone(snapshot),
+              conversation: { ...snapshot.conversation, lastSeq, lastReadSeq: lastSeq },
+            },
+      ),
+    ),
+    controller,
+    { clientId: "tab", id: () => "id", now: () => at, schedule: () => () => {} },
+  );
+  await session.load();
+  const workspace = createSubagentWorkspace({
+    controller,
+    now: () => at,
+    session: (id) => (id === "c" ? session : undefined),
+    mainSession: () => ({ session, parent }),
+    follow: () => () => {},
+  });
+  workspace.attach(session, "c");
+  stops.push(workspace.start());
+  render(
+    <Layout
+      controller={controller}
+      main={<ConversationPage session={session} />}
+      renderRight={(view) => workspace.right(view)}
+    />,
+  );
+  await act(async () => {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+  return { controller, session };
+}
+const text = (view: EditorView) => view.state.doc.toString().split("\n");
+const status = () => screen.getByRole("status").textContent;
+
+it("（US-082）動いているあいだは一覧の状況が動作中でステータス行に数が出て、終わると完了に変わり、表示の末尾に報告と区切りの行が並ぶ", async () => {
+  const { controller, session } = await mount();
+  expect(status()).toContain("サブエージェント 動作中 1");
+  await act(() => controller.run("subagent.list"));
+  const list = screen.getByRole("region", { name: "サブエージェント: 決済" });
+  expect(text(lineView(list))).toEqual(["期限を調べる  動作中  ツール 1 回  14:02"]);
+  fireEvent.keyDown(lineView(list).contentDOM, { key: "Enter" });
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  expect(text(lineView(shown)).slice(-3)).toEqual(["AI", "▸ ツールの実行を表示 (1 件)", "動作中…"]);
+
+  act(() => session.receiveEvent(ended));
+
+  await waitFor(() =>
+    expect(text(lineView(shown)).slice(-4)).toEqual([
+      "▸ ツールの実行を表示 (1 件)",
+      "報告",
+      "30 日です",
+      "完了しました",
+    ]),
+  );
+  expect(status()).toBe("NORMALサブエージェント: 期限を調べる:h ヘルプ");
+  await act(() => controller.run("back"));
+  expect(text(lineView(screen.getByRole("region", { name: "サブエージェント: 決済" })))).toEqual([
+    "期限を調べる  完了  ツール 1 回  14:02",
+  ]);
+});
+
+it("（US-082）サブエージェントの差分へ移ると、右にそのサブエージェントの表示を開いて差分の行に置く", async () => {
+  const { session } = await mount();
+  act(() => {
+    session.openRecord(5, 1);
+  });
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  await waitFor(() => {
+    const view = lineView(shown);
+    expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe("1 +b");
+  });
+});
+
+it("サブエージェントの表示で i を押すと入力欄を開かずにお知らせを出し、選ぶときのヒントはコピーとやめるだけ", async () => {
+  const { controller, session } = await mount();
+  act(() => session.openSubagent?.("agent"));
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  fireEvent.keyDown(lineView(shown).contentDOM, { key: "i" });
+  act(() => controller.update({ mode: "VISUAL" }));
+  expect({
+    notice: controller.snapshot().notice?.message,
+    prompt: controller.snapshot().prompt,
+    hints: controller.currentHints(),
+  }).toEqual({
+    notice: "サブエージェントの表示からは送れません。会話の AI に指示を送ってください",
+    prompt: null,
+    hints: [
+      ["y", "コピー"],
+      ["Esc", "やめる"],
+    ],
+  });
+});
+
+it("右のスレッドで Space a を押すと、スレッドの会話のサブエージェントの一覧を開く", async () => {
+  const { controller } = await mount();
+  act(() => controller.openRight({ view: "stock-thread", target: "t1", parent: "c" }));
+  await act(() => controller.run("subagent.list"));
+  expect(controller.right.current).toEqual({ view: "subagents", target: "t1", parent: "c" });
+});
+
+it("表示のカーソルが末尾の行にあると、記録が届いたとき新しい末尾の行へ動く", async () => {
+  const { session } = await mount();
+  act(() => session.openSubagent?.("agent"));
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  const view = lineView(shown);
+  const last = view.state.doc.line(view.state.doc.lines);
+  act(() => {
+    view.focus();
+    view.dispatch({ selection: { anchor: last.from } });
+  });
+
+  act(() =>
+    session.receiveEvent({
+      seq: 6,
+      createdAt: at,
+      type: "assistant_text",
+      payload: { text: "続けます", parent_tool_use_id: "agent" },
+    }),
+  );
+
+  await waitFor(() => expect(text(view).slice(-2)).toEqual(["続けます", "動作中…"]));
+  expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe("動作中…");
+});
+
+it("issue の会話の表示から開いたサブエージェントの表示は、issue に結びつけて右に開く", async () => {
+  const { controller, session } = await mount("i1");
+  act(() => session.openSubagent?.("agent"));
+  expect(controller.right.current).toEqual({ view: "subagent", target: "c/agent", parent: "i1" });
+});
+
+it("表示のカーソルが末尾以外の行にあると、記録が届いてもカーソルは同じ行に残る", async () => {
+  const { session } = await mount();
+  act(() => session.openSubagent?.("agent"));
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  const view = lineView(shown);
+  act(() => {
+    view.focus();
+    view.dispatch({
+      selection: { anchor: view.state.doc.line(text(view).indexOf("決済の期限を調べて") + 1).from },
+    });
+  });
+
+  act(() =>
+    session.receiveEvent({
+      seq: 6,
+      createdAt: at,
+      type: "assistant_text",
+      payload: { text: "続けます", parent_tool_use_id: "agent" },
+    }),
+  );
+
+  await waitFor(() => expect(text(view).slice(-2)).toEqual(["続けます", "動作中…"]));
+  expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe("決済の期限を調べて");
+});
+
+it("サブエージェントの表示で、ツールの実行のまとまり・ツールの結果・差分の残りの行で Enter を押すと、それぞれを開く", async () => {
+  const written = Array.from({ length: 26 }, (_, index) => `+行 ${index + 1}`);
+  const { session } = await mount("c", [
+    {
+      seq: 6,
+      createdAt: at,
+      type: "tool_result",
+      payload: {
+        tool_use_id: "edit",
+        is_error: false,
+        content: "書き換えました\n2 行目",
+        truncated: false,
+        bytes: 0,
+        parent_tool_use_id: "agent",
+      },
+    },
+    {
+      seq: 7,
+      createdAt: at,
+      type: "tool_use",
+      payload: {
+        tool_use_id: "write",
+        name: "Write",
+        input: { file_path: "/p/b.ts" },
+        parent_tool_use_id: "agent",
+      },
+    },
+    {
+      seq: 8,
+      createdAt: at,
+      type: "diff",
+      payload: {
+        tool_use_id: "write",
+        path: "b.ts",
+        change: "edit",
+        hunks: [{ old_start: 1, old_lines: 0, new_start: 1, new_lines: 26, lines: written }],
+        truncated: false,
+        parent_tool_use_id: "agent",
+      },
+    },
+  ]);
+  act(() => session.openSubagent?.("agent"));
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  const view = lineView(shown);
+  const enterOn = (line: string) => {
+    act(() => {
+      view.focus();
+      view.dispatch({
+        selection: { anchor: view.state.doc.line(text(view).indexOf(line) + 1).from },
+      });
+    });
+    fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+  };
+  const body = () => text(view).slice(text(view).indexOf("AI"));
+
+  const diffLines = written.map((line, index) => `${index + 1} ${line}`);
+  const edited = ["● Edit(a.ts)", "1 -a", "1 +b"];
+  const resultShown = ["  ▾ 結果を隠す (2 行・Edit(a.ts))", "  ⎿  書き換えました", "     2 行目"];
+
+  enterOn("▸ ツールの実行を表示 (2 件)");
+  await waitFor(() =>
+    expect(body()).toEqual([
+      "AI",
+      "▾ ツールの実行を隠す (2 件)",
+      ...edited,
+      "  ▸ 結果を表示 (2 行・Edit(a.ts))",
+      "● Write(b.ts)",
+      ...diffLines.slice(0, 10),
+      "1  残り 16 行 (Enter か zo で開く)  ",
+      "動作中…",
+    ]),
+  );
+  enterOn("  ▸ 結果を表示 (2 行・Edit(a.ts))");
+  await waitFor(() =>
+    expect(body()).toEqual([
+      "AI",
+      "▾ ツールの実行を隠す (2 件)",
+      ...edited,
+      ...resultShown,
+      "● Write(b.ts)",
+      ...diffLines.slice(0, 10),
+      "1  残り 16 行 (Enter か zo で開く)  ",
+      "動作中…",
+    ]),
+  );
+  enterOn("1  残り 16 行 (Enter か zo で開く)  ");
+  await waitFor(() =>
+    expect(body()).toEqual([
+      "AI",
+      "▾ ツールの実行を隠す (2 件)",
+      ...edited,
+      ...resultShown,
+      "● Write(b.ts)",
+      ...diffLines,
+      "動作中…",
+    ]),
+  );
+});

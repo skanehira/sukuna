@@ -1,9 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { ok, type Result } from "neverthrow";
-import { agentScriptSchema, type AgentScript } from "../../../../shared/agent-script";
+import {
+  agentScriptSchema,
+  type AgentScript,
+  type subagentEndSchema,
+} from "../../../../shared/agent-script";
+import type { z } from "zod";
 
 type AgentScriptSteps = ReturnType<typeof agentScriptSchema.parse>["rules"][number]["steps"];
+type SubagentSpec = Extract<AgentScriptSteps[number], { subagent: unknown }>["subagent"];
+export type SubagentEnd = z.input<typeof subagentEndSchema>;
 import { AsyncQueue } from "../../../../shared/async-queue";
 import { runCommand } from "../../../../shared/command";
 import type {
@@ -42,6 +49,10 @@ export class ScriptedAgent implements AgentPort {
   readonly sent: { sessionId: string; text: string }[] = [];
   readonly stoppedTasks: string[] = [];
   private finishers = new Set<(taskId: string) => boolean>();
+  private subagentFinishers = new Set<
+    (task: string, end: z.output<typeof subagentEndSchema>) => boolean
+  >();
+  private subagents = new Map<string, { launchId: string; runs: number }>();
   private script: ReturnType<typeof agentScriptSchema.parse>;
   private uuid: () => string;
   constructor(script: AgentScript, uuid: () => string = randomUUID) {
@@ -54,6 +65,11 @@ export class ScriptedAgent implements AgentPort {
   finishBackground(taskId: string): void {
     for (const finish of this.finishers) if (finish(taskId)) return;
     throw new Error(`バックグラウンドのタスク ${taskId} がありません。`);
+  }
+  finishSubagent(task: string, end: SubagentEnd): void {
+    const parsed = { summary: "", notify: true, ...end };
+    for (const finish of this.subagentFinishers) if (finish(task, parsed)) return;
+    throw new Error(`動作中のサブエージェント ${task} がありません。`);
   }
   complete(params: CompleteParams) {
     const completion = this.script.completions.find(
@@ -93,6 +109,130 @@ export class ScriptedAgent implements AgentPort {
     const emitText = (text: string) => {
       output.push({ kind: "text_delta", text, parentToolUseId: null });
       output.push({ kind: "assistant_text", uuid: this.uuid(), text, parentToolUseId: null });
+    };
+    const pendingSubagents = new Map<string, (end: z.output<typeof subagentEndSchema>) => void>();
+    const subagentFinisher = (task: string, end: z.output<typeof subagentEndSchema>) => {
+      const finish = pendingSubagents.get(task);
+      if (!finish) return false;
+      pendingSubagents.delete(task);
+      finish(end);
+      return true;
+    };
+    this.subagentFinishers.add(subagentFinisher);
+    const launchResult = (id: string, isError: boolean, content: string, parent: string | null) =>
+      output.push({
+        kind: "tool_result",
+        uuid: this.uuid(),
+        toolUseId: id,
+        isError,
+        content,
+        images: [],
+        omittedImages: 0,
+        diff: null,
+        parentToolUseId: parent,
+      });
+    const playSubagent = async (spec: SubagentSpec, parent: string | null): Promise<void> => {
+      const id = this.uuid();
+      const known = this.subagents.get(spec.task);
+      const launchId = spec.via === "SendMessage" && known ? known.launchId : id;
+      const run = (known?.runs ?? 0) + 1;
+      this.subagents.set(spec.task, { launchId, runs: run });
+      output.push({
+        kind: "tool_use",
+        uuid: this.uuid(),
+        toolUseId: id,
+        name: spec.via,
+        input:
+          spec.via === "Agent"
+            ? { description: spec.description, prompt: spec.prompt ?? "" }
+            : { to: spec.task, message: spec.prompt ?? "" },
+        parentToolUseId: parent,
+      });
+      if (spec.background) {
+        tasks.set(spec.task, { ambient: false, after: undefined });
+        output.push({ kind: "background_task", taskId: spec.task, running: true });
+        emitTasks();
+      }
+      const runId = `${spec.task}-${run}`;
+      output.push({
+        kind: "subagent_started",
+        uuid: this.uuid(),
+        taskId: spec.task,
+        runId,
+        toolUseId: id,
+        background: spec.background,
+        description: spec.description,
+        subagentType: null,
+        prompt: spec.prompt,
+      });
+      for (const step of spec.steps) {
+        if (cancelled) break;
+        if ("subagent" in step) await playSubagent(step.subagent, launchId);
+        else if ("text" in step)
+          output.push({
+            kind: "assistant_text",
+            uuid: this.uuid(),
+            text: step.text,
+            parentToolUseId: launchId,
+          });
+        else {
+          const toolId = this.uuid();
+          output.push({
+            kind: "tool_use",
+            uuid: this.uuid(),
+            toolUseId: toolId,
+            name: step.tool,
+            input: step.input,
+            parentToolUseId: launchId,
+          });
+          output.push({
+            kind: "tool_result",
+            uuid: this.uuid(),
+            toolUseId: toolId,
+            isError: false,
+            content: step.result,
+            images: [],
+            omittedImages: 0,
+            diff: step.diff ?? null,
+            parentToolUseId: launchId,
+          });
+        }
+      }
+      const finish = (end: z.output<typeof subagentEndSchema>) => {
+        if (end.notify)
+          output.push({
+            kind: "subagent_ended",
+            uuid: this.uuid(),
+            taskId: spec.task,
+            runId,
+            status: end.status,
+            summary: end.summary,
+            usage: null,
+          });
+        launchResult(id, end.status !== "completed", end.summary, parent);
+        if (spec.background && tasks.delete(spec.task)) {
+          output.push({ kind: "background_task", taskId: spec.task, running: false });
+          emitTasks();
+        }
+      };
+      if (spec.end) finish(spec.end);
+      else if (spec.background) pendingSubagents.set(spec.task, finish);
+      else if (!cancelled) {
+        const signal = turnAbort.signal;
+        await new Promise<void>((resolve) => {
+          const stop = () => {
+            pendingSubagents.delete(spec.task);
+            launchResult(id, true, "サブエージェントを止めました", parent);
+            resolve();
+          };
+          signal.addEventListener("abort", stop, { once: true });
+          pendingSubagents.set(spec.task, (end) => {
+            signal.removeEventListener("abort", stop);
+            finish(end);
+            resolve();
+          });
+        });
+      }
     };
     const play = async (steps: Steps, after: Steps | undefined) => {
       let ended = false;
@@ -201,6 +341,7 @@ export class ScriptedAgent implements AgentPort {
             errorCode: step.rate_limit.errorCode ?? null,
             raw: { rate_limit_info: step.rate_limit },
           });
+        if ("subagent" in step) await playSubagent(step.subagent, null);
         if ("background" in step) {
           tasks.set(step.background, { ambient: step.ambient, after });
           output.push({ kind: "background_task", taskId: step.background, running: true });
@@ -264,6 +405,7 @@ export class ScriptedAgent implements AgentPort {
       commands: () => Promise.resolve(this.script.commands),
       close: () => {
         this.finishers.delete(finisher);
+        this.subagentFinishers.delete(subagentFinisher);
         cancelled = true;
         turnAbort.abort();
         release?.();

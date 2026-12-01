@@ -1155,7 +1155,10 @@ it("AI の実行を開けないときは理由つきで失敗を記録し、次�
   };
   expect((await f.runtime.send(id, send("first"))).isErr()).toBe(true);
   expect({ state: f.store.get(id)?.runState, payload: f.store.events(id).at(-1)?.payload }).toEqual(
-    { state: "failed", payload: { reason: "error", detail: "ログインの有効期限が切れました。" } },
+    {
+      state: "failed",
+      payload: { reason: "error", detail: "ログインの有効期限が切れました。", tasks_stopped: true },
+    },
   );
   f.agent.open = original;
   await f.runtime.send(id, send("retry"));
@@ -1567,7 +1570,7 @@ describe("バックグラウンドのタスクの数", () => {
       runState: "failed",
       stoppedTasks: ["t1"],
       backgroundTasks: 0,
-      payload: { reason: "error", background_tasks: 1 },
+      payload: { reason: "error", background_tasks: 1, tasks_stopped: true },
     },
     {
       kind: "design",
@@ -1575,7 +1578,7 @@ describe("バックグラウンドのタスクの数", () => {
       runState: "failed",
       stoppedTasks: ["t1"],
       backgroundTasks: 0,
-      payload: { reason: "error", background_tasks: 1 },
+      payload: { reason: "error", background_tasks: 1, tasks_stopped: true },
     },
     {
       kind: "impl",
@@ -1583,7 +1586,7 @@ describe("バックグラウンドのタスクの数", () => {
       runState: "failed",
       stoppedTasks: ["t1"],
       backgroundTasks: 0,
-      payload: { reason: "error", background_tasks: 1 },
+      payload: { reason: "error", background_tasks: 1, tasks_stopped: true },
     },
     {
       kind: "triage",
@@ -1591,7 +1594,12 @@ describe("バックグラウンドのタスクの数", () => {
       runState: "usage_limited",
       stoppedTasks: ["t1"],
       backgroundTasks: 0,
-      payload: { reason: "usage_limit", resets_at: 123_000, background_tasks: 1 },
+      payload: {
+        reason: "usage_limit",
+        resets_at: 123_000,
+        background_tasks: 1,
+        tasks_stopped: true,
+      },
     },
     {
       kind: "chat",
@@ -1600,6 +1608,14 @@ describe("バックグラウンドのタスクの数", () => {
       stoppedTasks: [],
       backgroundTasks: 1,
       payload: { reason: "error" },
+    },
+    {
+      kind: "chat",
+      message: "利用枠を使い切る",
+      runState: "usage_limited",
+      stoppedTasks: [],
+      backgroundTasks: 1,
+      payload: { reason: "usage_limit", resets_at: 123_000 },
     },
   ] as const)(
     "$kind の会話が「$message」で $runState になると、止めたタスク $stoppedTasks と数 $backgroundTasks が残る",
@@ -1629,8 +1645,76 @@ describe("バックグラウンドのタスクの数", () => {
 
     expect(f.agent.stoppedTasks).toEqual(["t1"]);
     expect(f.store.get(id)).toMatchObject({ runState: "stopped", backgroundTasks: 0 });
-    expect(stoppedPayload(f, id)).toEqual({ reason: "user", background_tasks: 1 });
+    expect(stoppedPayload(f, id)).toEqual({
+      reason: "user",
+      background_tasks: 1,
+      tasks_stopped: true,
+    });
   });
+
+  it("バックグラウンドのタスクが 0 でも、開発者が止めた stopped にはタスクも止まった印が入る", async () => {
+    const f = fixture(backgroundScript);
+    const id = await f.start("chat", "止めるまで待つ");
+    await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+    (await f.runtime.stop(id))._unsafeUnwrap();
+
+    expect(stoppedPayload(f, id)).toEqual({ reason: "user", tasks_stopped: true });
+  });
+
+  const refused = "AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。";
+  it.each([
+    {
+      interruption: "成功し、そのあと指示が受理されない",
+      tasks: 1,
+      failure: null,
+      payload: { reason: "error", detail: refused, background_tasks: 1, tasks_stopped: true },
+    },
+    {
+      interruption: "成功し、そのあと指示が受理されない",
+      tasks: 0,
+      failure: null,
+      payload: { reason: "error", detail: refused, tasks_stopped: true },
+    },
+    {
+      interruption: "例外で失敗する",
+      tasks: 1,
+      failure: "AI を止められませんでした。",
+      payload: { reason: "error", detail: "AI を止められませんでした。" },
+    },
+  ])(
+    "開発者が始めた会話で、タスクが $tasks 個のときに割り込みが「$interruption」と、stopped は $payload になる",
+    async ({ tasks, failure, payload }) => {
+      const f = fixture(backgroundScript);
+      let id = "";
+      let interrupted = false;
+      const open = f.agent.open.bind(f.agent);
+      f.agent.open = (params) => {
+        const session = open(params);
+        return {
+          ...session,
+          interrupt: async () => {
+            await session.interrupt();
+            await f.until(id, () => f.store.events(id).at(-1)?.type === "turn_end");
+            interrupted = true;
+            if (failure) throw new Error(failure);
+          },
+        };
+      };
+      if (tasks) {
+        id = await f.start("chat", "終わりを待たない");
+        await idleWithTask(f, id);
+        await f.runtime.send(id, send("止めるまで待つ 1"));
+      } else id = await f.start("chat", "止めるまで待つ 1");
+      await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+
+      await f.runtime
+        .send(id, send("止めるまで待つ 2", "second", true), undefined, undefined, () => interrupted)
+        .catch(() => {});
+
+      expect(stoppedPayload(f, id)).toEqual(payload);
+    },
+  );
 
   it("開発者が始めた会話でも、出力を読めずに実行を閉じたときは、止める前の数が stopped に残る", async () => {
     const f = fixture(backgroundScript);
@@ -1656,6 +1740,7 @@ describe("バックグラウンドのタスクの数", () => {
       reason: "error",
       detail: "出力を読めませんでした。",
       background_tasks: 1,
+      tasks_stopped: true,
     });
   });
 
@@ -1707,5 +1792,123 @@ describe("バックグラウンドのタスクの数", () => {
     expect(f.agent.sent.at(-1)?.text).toBe(
       "中断したところから続けてください。\n裏で動かしていた作業 (サブエージェント、Monitor、バックグラウンドのコマンド) も止まり、その結果は届きません。必要なら起動し直してください。",
     );
+  });
+});
+
+describe("サブエージェントの記録", () => {
+  const subagentScript: AgentScript = {
+    rules: [
+      {
+        match: "^任せる",
+        steps: [
+          {
+            subagent: {
+              task: "a1",
+              description: "期限を調べる",
+              prompt: "決済の期限を調べて",
+              via: "Agent",
+              steps: [{ text: "読みます" }],
+              end: { status: "completed", summary: "30 日です" },
+            },
+          },
+          { end: "success" },
+        ],
+      },
+      {
+        match: "^続き",
+        steps: [
+          {
+            subagent: {
+              task: "a1",
+              prompt: "60 日の場合も",
+              via: "SendMessage",
+              steps: [],
+              end: { status: "completed", summary: "同じです" },
+            },
+          },
+          { end: "success" },
+        ],
+      },
+    ],
+  };
+  const subagentRecords = (f: ReturnType<typeof fixture>, id: string) =>
+    f.store
+      .events(id)
+      .flatMap((event) =>
+        event.type === "subagent_started" || event.type === "subagent_ended"
+          ? [{ type: event.type, agent: event.payload.agent_tool_use_id }]
+          : [],
+      );
+
+  it("SendMessage で頼んだ続きの回も、ランナーを作り直したあとの続きの回も、最初の起動の tool_use_id に結びつく", async () => {
+    const f = fixture(subagentScript);
+    const id = await f.start("chat", "任せる");
+    await expect.poll(() => f.store.get(id)?.runState).toBe("idle");
+    await f.runtime.send(id, send("続き 1"));
+    await expect.poll(() => subagentRecords(f, id).length).toBe(4);
+    await expect.poll(() => f.store.get(id)?.runState).toBe("idle");
+
+    const restarted = await f.restart();
+    await restarted.send(id, send("続き 2"));
+    await expect.poll(() => subagentRecords(f, id).length).toBe(6);
+
+    const launch = f.store
+      .events(id)
+      .find((event) => event.type === "tool_use" && event.payload.name === "Agent");
+    const agent = launch?.type === "tool_use" ? launch.payload.tool_use_id : "起動の行が無い";
+    expect(subagentRecords(f, id)).toEqual([
+      { type: "subagent_started", agent },
+      { type: "subagent_ended", agent },
+      { type: "subagent_started", agent },
+      { type: "subagent_ended", agent },
+      { type: "subagent_started", agent },
+      { type: "subagent_ended", agent },
+    ]);
+  });
+
+  it("始まりを書いていないタスクの終わりの知らせは、終わりの記録にしない", async () => {
+    const f = fixture(holdScript);
+    const agent = new ControlledAgent({ rules: [] });
+    f.runtime.options.agent = agent;
+    const id = await f.start();
+    await f.runtime.send(id, send("run"));
+    const ended = (taskId: string) =>
+      ({
+        kind: "subagent_ended",
+        uuid: `${taskId}-end`,
+        taskId,
+        runId: null,
+        status: "completed",
+        summary: "",
+        usage: null,
+      }) as const;
+    agent.outputs[0].push({
+      kind: "subagent_started",
+      uuid: "a1-start",
+      taskId: "a1",
+      runId: null,
+      toolUseId: null,
+      background: true,
+      description: "",
+      subagentType: null,
+      prompt: null,
+    });
+    agent.outputs[0].push(ended("shell"));
+    agent.outputs[0].push(ended("a1"));
+    agent.outputs[0].push(turnEnd("success"));
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+
+    expect(
+      f.store
+        .events(id)
+        .flatMap((event) =>
+          event.type === "subagent_started" || event.type === "subagent_ended"
+            ? [{ type: event.type, task: event.payload.task_id }]
+            : [],
+        ),
+    ).toEqual([
+      { type: "subagent_started", task: "a1" },
+      { type: "subagent_ended", task: "a1" },
+    ]);
   });
 });

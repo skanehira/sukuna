@@ -257,6 +257,69 @@ it.each([
     expect(selected(view)).toBe("前の回答");
   },
 );
+it("（US-082）裏で動くサブエージェントの記録だけが既読の位置より後に届いても、「ここから未読」を出さず、開いた位置も変わらない", async () => {
+  const subagentEvents: Event[] = [
+    ...events,
+    {
+      seq: 6,
+      createdAt: 6,
+      type: "subagent_started",
+      payload: {
+        task_id: "t1",
+        run_id: null,
+        agent_tool_use_id: "agent",
+        tool_use_id: "agent",
+        background: true,
+        description: "調べる",
+        subagent_type: null,
+        prompt: null,
+        prompt_truncated: false,
+      },
+    },
+    {
+      seq: 7,
+      createdAt: 7,
+      type: "tool_use",
+      payload: { tool_use_id: "r", name: "Read", input: {}, parent_tool_use_id: "agent" },
+    },
+    {
+      seq: 8,
+      createdAt: 8,
+      type: "assistant_text",
+      payload: { text: "子の応答", parent_tool_use_id: "agent" },
+    },
+  ];
+  await mount({ lastReadSeq: 5, events: subagentEvents });
+  const view = editor("会話: 再開");
+  expect({
+    cursor: selected(view),
+    markers: view.state.doc
+      .toString()
+      .split("\n")
+      .filter((line) => line === "ここから未読"),
+  }).toEqual({ cursor: "最後の指示", markers: [] });
+});
+it("前回読んでいた位置がサブエージェントの記録を指すと、その後で会話の本文に並ぶ最初の記録の行へ戻る", async () => {
+  const subagentEvents: Event[] = [
+    ...events,
+    {
+      seq: 6,
+      createdAt: 6,
+      type: "assistant_text",
+      payload: { text: "子の応答", parent_tool_use_id: "agent" },
+    },
+    {
+      seq: 7,
+      createdAt: 7,
+      type: "assistant_text",
+      payload: { text: "親の続き", parent_tool_use_id: null },
+    },
+  ];
+  const { controller } = await mount({ lastReadSeq: 7, lastPosition: 6, events: subagentEvents });
+  const view = editor("会話: 再開");
+  await act(() => controller.jumpBack());
+  expect(selected(view)).toBe("親の続き");
+});
 it("質問を原文で並べ、質問・章・決定から本文へ移り、表示とジャンプの履歴で戻れる", async () => {
   const { controller } = await mount();
   expect(editor("直近").state.doc.toString()).toBe(

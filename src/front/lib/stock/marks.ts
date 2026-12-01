@@ -20,14 +20,18 @@ function markedPositions(
   quote: Quote,
   firstOnly: boolean,
 ): number[] {
-  if (source.kind === "conversation" && quote.kind === "conversation")
+  if (source.kind === "conversation" && quote.kind === "conversation") {
+    const inBody = (position: { seq: number; line: number }) => {
+      const launch = source.launchSeq?.(position.seq) ?? null;
+      return launch === null ? position : { seq: launch, line: 0 };
+    };
+    const [start, end] = [inBody(quote.start), inBody(quote.end)].sort(compare);
     return source.positions.flatMap((position, index) => {
       if (!position) return [];
-      const from = compare(position, quote.start);
-      return (firstOnly ? from === 0 : from >= 0 && compare(position, quote.end) <= 0)
-        ? [index]
-        : [];
+      const from = compare(position, start);
+      return (firstOnly ? from === 0 : from >= 0 && compare(position, end) <= 0) ? [index] : [];
     });
+  }
 
   if (source.kind === "file" && quote.kind === "file" && source.path === quote.path)
     return source.positions.flatMap((position, index) => {

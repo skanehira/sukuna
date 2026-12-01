@@ -86,9 +86,10 @@ export class RecapSession {
     }
     const visibleEvents = events.filter(
       (event) =>
-        event.type === "question" ||
-        (event.type === "permission_request" && event.seq === data.pendingPermission?.seq) ||
-        eventLines(event, this.conversation.id, data.conversation.cwd).some(canPlaceCursor),
+        this.conversation.shownInBody(event.seq) &&
+        (event.type === "question" ||
+          (event.type === "permission_request" && event.seq === data.pendingPermission?.seq) ||
+          eventLines(event, this.conversation.id, data.conversation.cwd).some(canPlaceCursor)),
     );
     this.position = openPosition(
       visibleEvents,
@@ -148,7 +149,8 @@ export class RecapSession {
     )
       void this.open("recent", false);
   }
-  private findLine(seq: number | null, lines = this.conversation.bodyLines()): number | null {
+  private findLine(position: number | null, lines = this.conversation.bodyLines()): number | null {
+    const seq = position === null ? null : this.conversation.bodySeqFrom(position);
     if (seq === null) return null;
     const found = lines.findIndex(
       (line) => line.seq === seq && line.seqs === undefined && canPlaceCursor(line),

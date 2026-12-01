@@ -25,6 +25,30 @@ describe("右のウィンドウ", () => {
     right.navigate("conversation", "c2");
     expect(right.current).toBeNull();
   });
+  it("サブエージェントの一覧と表示は、同じ会話のファイルへ移っても保ち、別の会話へ移ると閉じて積んだ順からも外す", () => {
+    const list = { view: "subagents", target: "c1", parent: "c1" };
+    const shown = { view: "subagent", target: "c1/a", parent: "c1" };
+    const right = new RightWindow();
+    right.open({ view: "toc", target: "c1" });
+    right.open(list);
+    right.open(shown);
+    right.navigate("file", "c1");
+    expect(right.state()).toEqual({
+      current: shown,
+      stack: [{ view: "toc", target: "c1" }, list],
+    });
+    right.navigate("conversation", "c2");
+    expect(right.state()).toEqual({ current: null, stack: [] });
+  });
+  it("issue の会話のサブエージェントの表示は、同じ issue の再読み込みでは保ち、別の issue へ移ると閉じる", () => {
+    const shown = { view: "subagent", target: "c1/a", parent: "i1" };
+    const right = new RightWindow();
+    right.open(shown);
+    right.navigate("issue", "i1");
+    expect(right.current).toEqual(shown);
+    right.navigate("issue", "i2");
+    expect(right.current).toBeNull();
+  });
 });
 
 describe("タブごとの位置", () => {

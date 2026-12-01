@@ -127,6 +127,47 @@ describe("一覧のHTTP APIとSQLite", () => {
       },
     ]);
   });
+  it("（US-082）裏で動くサブエージェントの記録だけが既読の位置より後に届いても未読にせず、最後にしたことは会話の AI のツールの実行にする", async () => {
+    const subagentRecords = (id: string, from: number) => {
+      f.event(id, from, "subagent_started", { agent_tool_use_id: "agent", task_id: "a1" });
+      f.event(id, from + 1, "tool_use", { name: "Read", parent_tool_use_id: "agent" }, 50);
+      f.event(id, from + 2, "tool_result", { content: "x", parent_tool_use_id: "agent" });
+      f.event(id, from + 3, "assistant_text", { text: "子の応答", parent_tool_use_id: "agent" });
+      f.event(id, from + 4, "subagent_ended", { agent_tool_use_id: "agent", status: "completed" });
+    };
+    f.conversation("c", { lastSeq: 8, recapSeq: 8, lastReadSeq: 3 });
+    f.event("c", 1, "user_message", { origin: "developer", text: "開始" }, 10);
+    f.event("c", 2, "assistant_text", { text: "応答" }, 20);
+    f.event("c", 3, "turn_end", {}, 30);
+    subagentRecords("c", 4);
+    f.conversation("work", { runState: "working" });
+    f.event("work", 1, "user_message", { origin: "developer", text: "開始" }, 20);
+    f.event("work", 2, "tool_use", { name: "Agent", input: { description: "調査" } }, 30);
+    subagentRecords("work", 3);
+    const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+    expect(body.sections.slice(1)).toEqual([
+      { name: "instruction", rows: [expectedRow({ status: "応答", notice: "応答" })] },
+      {
+        name: "working",
+        rows: [
+          expectedRow({
+            key: "conversation:work",
+            id: "work",
+            title: "会話: work",
+            section: "working",
+            reason: "working",
+            activity: {
+              stage: "reply",
+              stageLabel: "応答",
+              stageStartedAt: 20,
+              lastAction: "Agent(調査)",
+              lastActionAt: 30,
+            },
+          }),
+        ],
+      },
+    ]);
+  });
   it("番末の反映・失敗を待ち、文章の質問と開発者発言以外の未読だけを数える", async () => {
     f.conversation("c", { lastSeq: 3, recapSeq: 0, recapFailedAt: 99 });
     f.event("c", 1, "user_message", { text: "依頼", origin: "developer" }, 10);

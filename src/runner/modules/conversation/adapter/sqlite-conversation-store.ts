@@ -350,6 +350,22 @@ export class SqliteConversationStore implements ConversationStore {
         .get(id, sdkUuid),
     );
   }
+  hasLaunchTool(id: string, toolUseId: string): boolean {
+    return Boolean(
+      this.sqlite
+        .prepare(
+          "SELECT 1 FROM conversation_events WHERE conversation_id = ? AND type = 'tool_use' AND json_extract(payload, '$.tool_use_id') = ? AND json_extract(payload, '$.name') IN ('Agent', 'Task')",
+        )
+        .get(id, toolUseId),
+    );
+  }
+  subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[] {
+    return this.sqlite
+      .prepare(
+        "SELECT json_extract(payload, '$.agent_tool_use_id') AS agentToolUseId FROM conversation_events WHERE conversation_id = ? AND type = 'subagent_started' AND json_extract(payload, '$.task_id') = ? ORDER BY seq",
+      )
+      .all(id, taskId) as { agentToolUseId: string | null }[];
+  }
   append(id: string, input: ConversationEvent, now: number): StoredEvent | null {
     return this.withWorkspace(id, () => {
       const event = eventSchema.parse(input);

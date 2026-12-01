@@ -89,6 +89,7 @@ export class ClaudeAgentSdk implements AgentPort {
         permissionMode: params.permissionMode,
         allowDangerouslySkipPermissions: params.permissionMode === "bypassPermissions",
         includePartialMessages: true,
+        forwardSubagentText: true,
         systemPrompt: { type: "preset", preset: "claude_code", append: params.appendSystemPrompt },
         settings: { cleanupPeriodDays: 36500 },
         mcpServers: { sukuna: server },
