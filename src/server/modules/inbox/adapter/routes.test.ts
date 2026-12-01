@@ -171,6 +171,29 @@ describe("一覧のHTTP APIとSQLite", () => {
       inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[1]?.rows,
     ).toEqual([expectedRow({ status: "方針は?", notice: "方針は?" })]);
   });
+  it("US-073: 文章の質問の後に開発者が発言した会話は、判断待ちでなく指示待ちに置く", async () => {
+    f.conversation("c", { lastSeq: 6, recapSeq: 6, lastReadSeq: 6 });
+    f.event("c", 1, "user_message", { text: "依頼", origin: "developer" });
+    f.event("c", 2, "assistant_text", { text: "方針は?" });
+    f.event("c", 3, "turn_end");
+    f.event("c", 4, "user_message", { text: "別の作業をして", origin: "developer" });
+    f.event("c", 5, "assistant_text", { text: "済みました" });
+    f.event("c", 6, "turn_end");
+    f.db
+      .insert(questions)
+      .values({ id: "question", conversationId: "c", seq: 2, kind: "text", text: "方針は?" })
+      .run();
+    expect(
+      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections,
+    ).toEqual([
+      { name: "decision", rows: [] },
+      {
+        name: "instruction",
+        rows: [expectedRow({ status: "済みました", notice: "済みました" })],
+      },
+      { name: "working", rows: [] },
+    ]);
+  });
   it("スレッドの判断待ちを畳み、未読のidleスレッドを数え、最新活動を全会話から取る", async () => {
     f.issue("i", 1, { state: "ready" });
     f.conversation("impl", { kind: "impl", issueId: "i" });

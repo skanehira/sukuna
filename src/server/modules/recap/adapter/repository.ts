@@ -12,6 +12,7 @@ import {
   tocEntries,
 } from "../../../../shared/db/schema";
 import { eventSchema } from "../../../../shared/events";
+import { awaitingDecision } from "../../../../shared/conversation/sqlite-question";
 import type { RecapError, RecapRepository } from "../domain/ports";
 import type { RecapResponse } from "../../../../shared/recap/api";
 
@@ -45,18 +46,6 @@ export function createRecapRepository(database: () => Database): RecapRepository
               .orderBy(asc(conversationEvents.seq))
               .all();
             const lastTurn = records.findLast((record) => record.type === "turn_end");
-            const lastUser = records
-              .filter((record) => record.type === "user_message")
-              .map((record) => ({
-                ...record,
-                event: eventSchema.parse({ type: record.type, payload: record.payload }),
-              }))
-              .findLast(
-                (record) =>
-                  record.event.type === "user_message" &&
-                  record.event.payload.origin !== "flow" &&
-                  record.event.payload.origin !== "resume",
-              );
             const draft = db.select().from(drafts).where(eq(drafts.conversationId, id)).get();
             const stocks = db
               .select({ state: stockItems.state })
@@ -106,10 +95,6 @@ export function createRecapRepository(database: () => Database): RecapRepository
               title: conversation.title ?? "",
               lastTurnSeq: lastTurn?.seq ?? 0,
               recap: {
-                lastUserMessage:
-                  lastUser?.event.type === "user_message"
-                    ? { seq: lastUser.seq, text: lastUser.event.payload.text }
-                    : null,
                 questions: db
                   .select({
                     id: questions.id,
@@ -118,7 +103,7 @@ export function createRecapRepository(database: () => Database): RecapRepository
                     text: questions.text,
                   })
                   .from(questions)
-                  .where(and(eq(questions.conversationId, id), eq(questions.answered, false)))
+                  .where(and(eq(questions.conversationId, id), awaitingDecision()))
                   .orderBy(asc(questions.seq), sql`${questions}.rowid`)
                   .all(),
                 pendingPermission,
@@ -187,6 +172,31 @@ export function createRecapRepository(database: () => Database): RecapRepository
             .where(eq(tocEntries.conversationId, id))
             .orderBy(asc(tocEntries.position))
             .all(),
+        internal,
+      )(),
+    dismissQuestion: (id, questionId) =>
+      Result.fromThrowable(
+        () =>
+          database().transaction(
+            (db) => {
+              const target = and(eq(questions.conversationId, id), eq(questions.id, questionId));
+              const question = db
+                .select({ kind: questions.kind })
+                .from(questions)
+                .where(target)
+                .get();
+              if (!question) return "missing" as const;
+              if (question.kind === "choice") return "choice" as const;
+              return db
+                .update(questions)
+                .set({ answered: true })
+                .where(and(target, eq(questions.answered, false)))
+                .run().changes > 0
+                ? ("dismissed" as const)
+                : ("unchanged" as const);
+            },
+            { behavior: "immediate" },
+          ),
         internal,
       )(),
     transaction: (operation) => {

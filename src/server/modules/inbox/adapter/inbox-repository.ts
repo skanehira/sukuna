@@ -13,6 +13,7 @@ import {
   worktrees,
 } from "../../../../shared/db/schema";
 import type { InboxRepositoryPort } from "../domain/ports";
+import { awaitingDecision } from "../../../../shared/conversation/sqlite-question";
 
 export function createInboxRepository(database: () => OpenedDatabase["db"]): InboxRepositoryPort {
   return {
@@ -47,9 +48,7 @@ export function createInboxRepository(database: () => OpenedDatabase["db"]): Inb
         db
           .select()
           .from(questions)
-          .where(
-            and(inArray(questions.conversationId, conversationIds), eq(questions.answered, false)),
-          )
+          .where(and(inArray(questions.conversationId, conversationIds), awaitingDecision()))
           .orderBy(asc(questions.seq), asc(questions.id))
           .all(),
         (question) => question.conversationId,

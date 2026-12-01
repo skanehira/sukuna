@@ -51,7 +51,6 @@ export const putDecisionsSchema = z
       context.addIssue({ code: "custom", message: "項目の番号または変わった先が不正です。" });
   });
 export const recapResponseSchema = z.strictObject({
-  lastUserMessage: z.strictObject({ seq, text: z.string() }).nullable(),
   questions: z.array(
     z.strictObject({ id: z.string(), seq, kind: z.enum(["choice", "text"]), text: z.string() }),
   ),

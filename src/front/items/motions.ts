@@ -2,7 +2,12 @@ import type { LineInfo } from "../buffer/line";
 import { canPlaceCursor } from "../buffer/no-cursor";
 
 function sameBlock(left: LineInfo | undefined, right: LineInfo | undefined): boolean {
-  return left?.markdown === true && right?.markdown === true && left.seq === right.seq;
+  return (
+    left?.markdown === true &&
+    right?.markdown === true &&
+    left.seq === right.seq &&
+    left.id === right.id
+  );
 }
 
 export function unitStart(lines: readonly LineInfo[], index: number): number {
