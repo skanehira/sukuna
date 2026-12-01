@@ -8,6 +8,7 @@ import { ConversationApiError } from "../../lib/conversation/api";
 import { bandAfter, type Band } from "../../buffer/band";
 import {
   eventLines,
+  groupedLines,
   resultSource,
   resultSummaryId,
   withAiSpeaker,
@@ -50,17 +51,16 @@ function recordLines(
   events: Event[],
   id: string,
   cwd: string,
-  opened: ReadonlySet<number>,
-  toggle: (seq: number) => void,
+  opened: { results: ReadonlySet<number>; groups: ReadonlySet<number> },
+  toggle: (kind: "results" | "groups", seq: number) => void,
   openExternal: (url: string) => void,
 ): LineInfo[] {
   const blocks: { event: Event; lines: LineInfo[] }[] = [];
-  let band: Band | null = null;
-  return events.flatMap((event) => {
+  for (const event of events) {
     let lines;
     if (event.type === "tool_result") {
       const { use, follows } = resultSource(blocks, event);
-      lines = eventLines(event, id, cwd, null, opened.has(event.seq), {
+      lines = eventLines(event, id, cwd, null, opened.results.has(event.seq), {
         ...(use?.event.type === "tool_use" ? { use: use.event } : {}),
         follows,
       });
@@ -69,11 +69,19 @@ function recordLines(
       const image = line.image;
       if (image) return { ...line, open: () => openExternal(image.url) };
       return line.id === resultSummaryId(event.seq)
-        ? { ...line, open: () => toggle(event.seq) }
+        ? { ...line, open: () => toggle("results", event.seq) }
         : line;
     });
     blocks.push({ event, lines: opening });
-    const shown = withAiSpeaker(event, band, opening);
+  }
+  let band: Band | null = null;
+  return groupedLines(
+    blocks,
+    null,
+    (seq) => opened.groups.has(seq),
+    (seq) => toggle("groups", seq),
+  ).flatMap(({ lines }, index) => {
+    const shown = withAiSpeaker(blocks[index].event, band, lines);
     band = bandAfter(shown, band);
     return shown;
   });
@@ -102,7 +110,10 @@ export function ThreadPreview({
     threadChanged,
     (thread) => thread.lastSeq,
   );
-  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  const [opened, setOpened] = useState<{
+    results: ReadonlySet<number>;
+    groups: ReadonlySet<number>;
+  }>(() => ({ results: new Set(), groups: new Set() }));
   const missing = error instanceof ConversationApiError && error.status === 404;
   const thread = missing ? undefined : data;
   const displayed = thread !== undefined;
@@ -117,11 +128,11 @@ export function ThreadPreview({
         }
       : undefined;
     if (!thread) return [failure ?? { kind: "skeleton", text: "読み込み中" }];
-    const toggle = (seq: number) =>
+    const toggle = (kind: "results" | "groups", seq: number) =>
       setOpened((current) => {
-        const next = new Set(current);
+        const next = new Set(current[kind]);
         if (!next.delete(seq)) next.add(seq);
-        return next;
+        return { ...current, [kind]: next };
       });
     const records = recordLines(thread.events, id, thread.cwd, opened, toggle, openExternal);
     const content: LineInfo[] = records.length

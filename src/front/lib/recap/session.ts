@@ -9,6 +9,7 @@ import type { ConversationSession } from "../conversation/session";
 import type { Event, Snapshot } from "../conversation/types";
 import { ConversationApiError } from "../conversation/api";
 import { eventLines } from "../conversation/lines";
+import { findGroupLine } from "../../buffer/seq-index";
 import { parseRoute } from "../routes";
 import type { RecapApi } from "./api";
 import { recapAction, recapActions, recapCommands, recapItemActions } from "./keymap";
@@ -107,7 +108,12 @@ export class RecapSession {
     const previous = this.findLine(this.opening.lastPosition, lines);
     const restoring = this.conversation.controller.options.restoringPosition;
     if (!restoring && previous !== null && !this.rememberedPrevious) {
-      handle.pushJump(previous);
+      handle.pushJump(
+        previous,
+        lines[previous].seqs && this.opening.lastPosition !== null
+          ? { seq: this.opening.lastPosition }
+          : undefined,
+      );
       this.rememberedPrevious = true;
     }
     const moved = this.selectedWhileLoading;
@@ -144,8 +150,10 @@ export class RecapSession {
   }
   private findLine(seq: number | null, lines = this.conversation.bodyLines()): number | null {
     if (seq === null) return null;
-    const found = lines.findIndex((line) => line.seq === seq && canPlaceCursor(line));
-    return found >= 0 ? found : null;
+    const found = lines.findIndex(
+      (line) => line.seq === seq && line.seqs === undefined && canPlaceCursor(line),
+    );
+    return found >= 0 ? found : findGroupLine(lines, seq);
   }
   private bodyHitLine(hit: LineInfo): number | null {
     if (!hit.id?.startsWith("body:")) return null;
@@ -512,7 +520,9 @@ export class RecapSession {
     const events = this.conversation.eventRecords();
     const event = events.find((event) => event.seq === line.seq);
     if (event?.type === "diff") this.conversation.expandDiff(event.seq, true);
-    const result = this.conversation.openRecord(line.seq, line.seqLine);
+    const visible = line.seqLine === undefined ? this.bodyHitLine(line) : null;
+    const result =
+      visible === null ? this.conversation.openRecord(line.seq, line.seqLine) : undefined;
     let seqLine = result ? result.seqLine : line.seqLine;
     if (line.id?.startsWith("question:")) {
       if (event?.type === "assistant_text") {
@@ -532,7 +542,7 @@ export class RecapSession {
     }
     const index =
       seqLine === undefined
-        ? (this.bodyHitLine(line) ?? this.findLine(line.seq))
+        ? (visible ?? this.bodyHitLine(line) ?? this.findLine(line.seq))
         : this.main?.findSeq(line.seq, seqLine);
     this.conversation.controller.focus("main");
     if (index !== null && index !== undefined) this.main?.jumpTo(index);

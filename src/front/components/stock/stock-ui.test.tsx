@@ -520,6 +520,8 @@ it("（US-014）右に開いたスレッドでもツールの結果の画像を�
     },
   ]);
   try {
+    await within(thread).findByText("▸ ツールの実行を表示 (1 件)", { exact: false });
+    await pressOn(f, thread, "▸ ツールの実行を表示 (1 件)", "Enter");
     await within(thread).findByText("▸ 結果を表示 (1 行・画像 1 件)", { exact: false });
     expect(within(thread).queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
     await pressOn(f, thread, "  ▸ 結果を表示 (1 行・画像 1 件)", "Enter");
@@ -553,10 +555,12 @@ function toolLines(region: HTMLElement) {
   const lines = EditorView.findFromDOM(region.querySelector(".cm-editor")!)!
     .state.doc.toString()
     .split("\n");
-  const from = lines.indexOf("● Bash(ls)") - 1;
+  const from = lines.findIndex((line) => /^[▸▾] ツールの実行/.test(line)) - 1;
   return lines.slice(
     from,
-    lines.findIndex((line, index) => index > from + 1 && !line.startsWith(" ")),
+    lines.findIndex(
+      (line, index) => index > from + 1 && !line.startsWith(" ") && !line.startsWith("●"),
+    ),
   );
 }
 
@@ -586,47 +590,55 @@ it("（US-014）右に開いたストックのスレッドで、要約の行の 
       },
     },
   ]);
+  const opened = [
+    "AI",
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▾ 結果を隠す (2 行)",
+    "  ⎿  a.ts",
+    "     b.ts",
+  ];
   try {
-    await within(thread).findByText("● Bash(ls)", { exact: false });
-    expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (2 行)"]);
-    await pressOn(f, thread, "  ▸ 結果を表示 (2 行)", "Enter");
+    await within(thread).findByText("▸ ツールの実行を表示 (1 件)", { exact: false });
+    expect(toolLines(thread)).toEqual(["AI", "▸ ツールの実行を表示 (1 件)"]);
+    await pressOn(f, thread, "▸ ツールの実行を表示 (1 件)", "Enter");
     await waitFor(() =>
       expect(toolLines(thread)).toEqual([
         "AI",
+        "▾ ツールの実行を隠す (1 件)",
         "● Bash(ls)",
-        "  ▾ 結果を隠す (2 行)",
-        "  ⎿  a.ts",
-        "     b.ts",
+        "  ▸ 結果を表示 (2 行)",
       ]),
     );
+    await pressOn(f, thread, "  ▸ 結果を表示 (2 行)", "Enter");
+    await waitFor(() => expect(toolLines(thread)).toEqual(opened));
     await f.reconnect();
     await act(async () => {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
-    expect(toolLines(thread)).toEqual([
-      "AI",
-      "● Bash(ls)",
-      "  ▾ 結果を隠す (2 行)",
-      "  ⎿  a.ts",
-      "     b.ts",
-    ]);
+    expect(toolLines(thread)).toEqual(opened);
+    await pressOn(f, thread, "▾ ツールの実行を隠す (1 件)", "Enter");
+    await waitFor(() => expect(toolLines(thread)).toEqual(["AI", "▸ ツールの実行を表示 (1 件)"]));
+    await pressOn(f, thread, "▸ ツールの実行を表示 (1 件)", "Enter");
+    await waitFor(() => expect(toolLines(thread)).toEqual(opened));
     await f.press("q");
     await waitFor(() => expect(screen.queryByRole("region", { name: /^スレッド:/ })).toBeNull());
     f.focus(0, 0);
     await f.press("Enter");
     const reopened = await screen.findByRole("region", { name: /^スレッド:/ });
-    await within(reopened).findByText("● Bash(ls)", { exact: false });
-    expect(toolLines(reopened)).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (2 行)"]);
-    await pressOn(f, reopened, "  ▸ 結果を表示 (2 行)", "Enter");
+    await within(reopened).findByText("▸ ツールの実行を表示 (1 件)", { exact: false });
+    expect(toolLines(reopened)).toEqual(["AI", "▸ ツールの実行を表示 (1 件)"]);
+    await pressOn(f, reopened, "▸ ツールの実行を表示 (1 件)", "Enter");
     await waitFor(() =>
       expect(toolLines(reopened)).toEqual([
         "AI",
+        "▾ ツールの実行を隠す (1 件)",
         "● Bash(ls)",
-        "  ▾ 結果を隠す (2 行)",
-        "  ⎿  a.ts",
-        "     b.ts",
+        "  ▸ 結果を表示 (2 行)",
       ]),
     );
+    await pressOn(f, reopened, "  ▸ 結果を表示 (2 行)", "Enter");
+    await waitFor(() => expect(toolLines(reopened)).toEqual(opened));
   } finally {
     f.close();
   }
@@ -685,11 +697,7 @@ it("右に開いたストックのスレッドで結果を開いたまま確定�
     { closedAt: null },
   );
   try {
-    await within(thread).findByText("● Bash(ls)", { exact: false });
-    await pressOn(f, thread, "  ▸ 結果を表示 (1 行)", "Enter");
-    await waitFor(() =>
-      expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]),
-    );
+    await openBashResult(f, thread);
     await pressOn(f, thread, "確定事項をまとめて終える", "Enter");
     expect(
       await screen.findByText("記録 3 の確定事項の案「期限は 30 分」を開きますか?", {
@@ -699,7 +707,7 @@ it("右に開いたストックのスレッドで結果を開いたまま確定�
     await act(async () => {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
-    expect(toolLines(thread)).toEqual(["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"]);
+    expect(toolLines(thread)).toEqual(openedBash);
   } finally {
     f.close();
   }
@@ -719,16 +727,32 @@ const bashEvents: Event[] = [
     payload: { tool_use_id: "t", is_error: false, content: "a.ts", truncated: false, bytes: 0 },
   },
 ];
-const collapsedBash = ["AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"];
-const openedBash = ["AI", "● Bash(ls)", "  ▾ 結果を隠す (1 行)", "  ⎿  a.ts"];
+const foldedBash = ["AI", "▸ ツールの実行を表示 (1 件)"];
+const collapsedBash = ["AI", "▾ ツールの実行を隠す (1 件)", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"];
+const openedBash = [
+  "AI",
+  "▾ ツールの実行を隠す (1 件)",
+  "● Bash(ls)",
+  "  ▾ 結果を隠す (1 行)",
+  "  ⎿  a.ts",
+];
 const firstThread = { name: "スレッド: 期限についての質問" };
 async function openBashResult(f: Awaited<ReturnType<typeof fixture>>, region: HTMLElement) {
+  await within(region).findByText("▸ ツールの実行を表示 (1 件)", { exact: false });
+  await pressOn(f, region, "▸ ツールの実行を表示 (1 件)", "Enter");
   await within(region).findByText("● Bash(ls)", { exact: false });
   await pressOn(f, region, "  ▸ 結果を表示 (1 行)", "Enter");
   await waitFor(() => expect(toolLines(region)).toEqual(openedBash));
 }
 async function shownBash(name: string) {
   const region = await screen.findByRole("region", { name });
+  await within(region).findByText("ツールの実行を", { exact: false });
+  return toolLines(region);
+}
+async function reopenedBash(f: Awaited<ReturnType<typeof fixture>>, name: string) {
+  expect(await shownBash(name)).toEqual(foldedBash);
+  const region = await screen.findByRole("region", { name });
+  await pressOn(f, region, "▸ ツールの実行を表示 (1 件)", "Enter");
   await within(region).findByText("● Bash(ls)", { exact: false });
   return toolLines(region);
 }
@@ -752,7 +776,7 @@ it("右に開いたストックのスレッドで結果を開き、スレッド�
     const again = await screen.findByRole("region", { name: "スレッド: 予約の会話" });
     await within(again).findByText("✓ 期限についての質問", { exact: false });
     await pressOn(f, again, "✓ 期限についての質問  終了", "Enter");
-    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+    expect(await reopenedBash(f, firstThread.name)).toEqual(collapsedBash);
   } finally {
     f.close();
   }
@@ -769,7 +793,7 @@ it("右に開いたストックのスレッドで結果を開き、URL の指定
     await act(async () =>
       f.controller.openRight({ view: "thread", target: "thread", parent: "c" }),
     );
-    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+    expect(await reopenedBash(f, firstThread.name)).toEqual(collapsedBash);
   } finally {
     f.close();
   }
@@ -782,7 +806,7 @@ it("右に開いたストックのスレッドで結果を開き、ストック�
     await f.press(" ", "l");
     await waitFor(() => expect(screen.queryByRole("region", firstThread)).toBeNull());
     await f.press({ key: "h", ctrlKey: true });
-    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+    expect(await reopenedBash(f, firstThread.name)).toEqual(collapsedBash);
   } finally {
     f.close();
   }
@@ -804,7 +828,7 @@ it("右に開いたストックのスレッドで結果を開き、主のウィ�
     });
     f.focus(0, 0);
     await f.press("Enter");
-    expect(await shownBash(firstThread.name)).toEqual(collapsedBash);
+    expect(await reopenedBash(f, firstThread.name)).toEqual(collapsedBash);
   } finally {
     f.close();
   }
@@ -861,6 +885,46 @@ it("右のウィンドウのスレッドの入力欄では、d がそのスレ�
         .map((image) => image.getAttribute("src")),
     ).toEqual(["/api/conversations/thread/images/img-a"]);
   } finally {
+    f.close();
+  }
+});
+
+it.each([
+  {
+    where: "畳んだツールの実行の中にだけある",
+    stock: [stockSeed("a", "abcd", 0)],
+    notice: "この画面の印は、畳んだツールの実行の中にあります",
+  },
+  {
+    where: "畳んだツールの実行の中にも外にも無い",
+    stock: [],
+    notice: "この画面に質問・指示の印はありません",
+  },
+])("印が$whereとき、]c は止まらずに「$notice」と知らせる", async ({ stock, notice }) => {
+  const summary: LineInfo = {
+    kind: "tool",
+    text: "▸ ツールの実行を表示 (1 件)",
+    seq: 1,
+    id: "tools:1",
+    seqs: [1],
+  };
+  const f = await fixture(
+    [{ kind: "text", text: "前の発言", seq: 0, seqLine: 0 }, summary],
+    "conversation",
+    stock,
+  );
+  const unregister = f.controller.registerUnfoldedLines("conversation", () => [
+    { kind: "text", text: "前の発言", seq: 0, seqLine: 0 },
+    summary,
+    { kind: "tool", text: "abcd", seq: 1, seqLine: 0 },
+  ]);
+  try {
+    f.focus(0, 0);
+    await f.press("]", "c");
+    expect(f.controller.currentLine("main")?.text).toBe("前の発言");
+    expect(f.controller.snapshot().notice?.message).toBe(notice);
+  } finally {
+    unregister();
     f.close();
   }
 });

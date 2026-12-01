@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { LineInfo } from "./line";
-import { findSeqLine } from "./seq-index";
+import { findGroupLine, findSeqLine } from "./seq-index";
 
 function line(text: string, extra: Partial<LineInfo> = {}): LineInfo {
   return { kind: "text", text, ...extra };
@@ -46,5 +46,27 @@ describe("findSeqLine", () => {
     ];
 
     expect(findSeqLine(quoted, 7, seqLine)).toBe(expected);
+  });
+
+  it("まとまりの要約の行は記録の最初の行に数えず、記録の行が無ければ見つからないことを返す", () => {
+    const grouped: LineInfo[] = [
+      { kind: "tool", text: "▾ ツールの実行を隠す (1 件)", seq: 4, seqs: [4, 5] },
+      { kind: "tool", text: "● Bash(ls)", seq: 4, seqLine: 0 },
+    ];
+
+    expect(findSeqLine(grouped, 4)).toBe(1);
+    expect(findSeqLine(grouped.slice(0, 1), 4)).toBeNull();
+  });
+});
+
+describe("findGroupLine", () => {
+  it("記録の seq を一覧に持つ要約の行を返し、どの一覧にも無ければ見つからないことを返す", () => {
+    const grouped: LineInfo[] = [
+      line("発言", { seq: 3, seqLine: 0 }),
+      { kind: "tool", text: "▸ ツールの実行を表示 (1 件)", seq: 4, seqs: [4, 5] },
+    ];
+
+    expect(findGroupLine(grouped, 5)).toBe(1);
+    expect(findGroupLine(grouped, 3)).toBeNull();
   });
 });

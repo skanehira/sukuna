@@ -33,7 +33,7 @@ import { menuAt, numberMenus, numberMenuOperation } from "./menu";
 import { FrameContext } from "./Frame";
 import { applyVim, vimCount, vimMode } from "./keymap/apply-vim";
 import { canPlaceCursor, initialLine, placeCursor } from "./no-cursor";
-import { findSeqLine } from "./seq-index";
+import { findGroupLine, findSeqLine } from "./seq-index";
 import {
   bufferChangeFilter,
   bufferColumns,
@@ -117,7 +117,7 @@ export type BufferHandle = {
   setDisplay?(extension: Extension): void;
   jumpTo(line: number, options?: LinePositionOptions): void;
   cursorRevision?(): number;
-  pushJump(line: number): void;
+  pushJump(line: number, record?: { seq: number }): void;
   findSeq(seq: number, seqLine?: number): number | null;
 };
 
@@ -554,7 +554,8 @@ export function Buffer({
         const byId = position.id ? lines.findIndex((line) => line.id === position.id) : -1;
         const bySeq =
           byId < 0 && position.seq !== undefined
-            ? findSeqLine(lines, position.seq, position.seqLine)
+            ? (findSeqLine(lines, position.seq, position.seqLine) ??
+              findGroupLine(lines, position.seq))
             : null;
         const requested = byId >= 0 ? byId : (bySeq ?? position.line);
         const target = Math.max(0, Math.min(requested, view.state.doc.lines - 1));
@@ -636,9 +637,9 @@ export function Buffer({
         });
       },
       cursorRevision: () => cursorRevision,
-      pushJump(line) {
+      pushJump(line, record) {
         flushNow();
-        controller?.pushJump(logicalSide, line);
+        controller?.pushJump(logicalSide, line, record);
       },
       findSeq(seq, seqLine) {
         flushNow();

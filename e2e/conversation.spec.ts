@@ -45,7 +45,7 @@ test("キーだけで会話を始め、指示を送り、2 問に答えると AI
   await capture(page, "回答を送り、AI の続きが表示された状態");
 });
 
-test("（US-014）開発者の発言の直後に AI がツールを実行すると、「AI」の札の下にツールが並び、結果の行の Enter で開閉できる", async ({
+test("（US-014）開発者の発言の直後に AI がツールを続けて実行すると、「AI」の札の下に「▸ ツールの実行を表示 (n 件)」の 1 行だけが並び、その行の Enter でツールの実行が並び、結果の行の Enter で開閉できる", async ({
   page,
 }) => {
   const home = process.env.SUKUNA_E2E_HOME;
@@ -83,17 +83,37 @@ test("（US-014）開発者の発言の直後に AI がツールを実行する�
     await page.keyboard.press("Enter");
 
     const lines = conversation.locator(".cm-line");
+    const group = lines.filter({ hasText: "ツールの実行を表示 (2 件)" });
     const bash = lines.filter({ hasText: "● Bash(vp test --run)" });
     const bashSummary = bash.locator("xpath=following-sibling::div[1]");
     const issue = lines.filter({ hasText: "● issue_get()" });
     const issueSummary = issue.locator("xpath=following-sibling::div[1]");
-    const tag = bash.locator("xpath=preceding-sibling::div[1]");
-    await expect(issueSummary).toContainText("▸ 結果を表示");
+    await expect(group).toBeVisible();
+    await expect(
+      group.locator("xpath=preceding-sibling::div[1]").locator(".cm-speaker-ai"),
+    ).toHaveCount(1);
+    await expect(
+      group.locator("xpath=following-sibling::div[1]").locator(".cm-speaker-ai"),
+    ).toHaveCount(1);
+    await expect(bash).toHaveCount(0);
+    await expect(issue).toHaveCount(0);
+    await expect(lines.filter({ hasText: "会話を開く" })).toHaveCount(0);
+    await capture(page, "ツールの実行が 1 行に畳まれた会話");
+
+    await page.keyboard.press("/");
+    await page.keyboard.type("ツールの実行を表示");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    const openedGroup = lines.filter({ hasText: "ツールの実行を隠す (2 件)" });
+    await expect(openedGroup).toBeVisible();
+    await expect(openedGroup.locator("xpath=following-sibling::div[1]")).toHaveText(
+      /● Bash\(vp test --run\)/,
+    );
     await expect(bashSummary).toContainText("▸ 結果を表示");
-    await expect(tag.locator(".cm-speaker-ai")).toHaveCount(1);
+    await expect(issueSummary).toContainText("▸ 結果を表示");
     await expect(bash.locator("xpath=following-sibling::div[2]")).toHaveText(/● issue_get\(\)/);
     await expect(lines.filter({ hasText: "会話を開く" })).toHaveCount(0);
-    await capture(page, "ツールの結果が畳まれた会話");
+    await capture(page, "ツールの実行のまとまりを開いた会話");
 
     await page.keyboard.press("/");
     await page.keyboard.type("結果を表示");
@@ -111,6 +131,14 @@ test("（US-014）開発者の発言の直後に AI がツールを実行する�
     await expect(bashSummary).toContainText("▸ 結果を表示");
     await expect(lines.filter({ hasText: "会話を開く" })).toHaveCount(0);
     await capture(page, "Bash の結果を畳み直した会話");
+
+    await page.keyboard.press("/");
+    await page.keyboard.type("ツールの実行を隠す");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(group).toBeVisible();
+    await expect(bash).toHaveCount(0);
+    await capture(page, "ツールの実行のまとまりを畳み直した会話");
   } finally {
     const cleanup = new Database(databasePath(home), { fileMustExist: true });
     try {

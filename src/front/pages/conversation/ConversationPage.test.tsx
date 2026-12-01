@@ -513,6 +513,7 @@ it.each(["idle", "working"] as const)(
     );
     await act(() => controller.navigate(url));
     await screen.findByText("最後の行", { exact: true });
+    await openToolGroups();
     await openLine("● issue_create()");
     expect(controller.options.url).toBe("/issues/42");
     const tree = EditorView.findFromDOM(
@@ -634,6 +635,7 @@ it.each([
     try {
       await enterInboxRow();
       await screen.findByText("最後の行", { exact: true });
+      await openToolGroups();
       await openLine("● issue_create()");
       expect(path()).toBe("/issues/42");
       await screen.findByRole("alert");
@@ -715,6 +717,21 @@ async function flush() {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
 }
+async function openToolGroups() {
+  await flush();
+  let text = main()
+    .state.doc.toString()
+    .split("\n")
+    .find((line) => line.startsWith("▸ ツールの実行を表示"));
+  while (text !== undefined) {
+    await openLine(text);
+    text = main()
+      .state.doc.toString()
+      .split("\n")
+      .find((line) => line.startsWith("▸ ツールの実行を表示"));
+  }
+}
+
 async function openLine(text: string) {
   await flush();
   const view = main();
@@ -1053,11 +1070,14 @@ describe("会話の画面", () => {
         },
       };
       await mount(fakeApi(), [diff]);
+      await openToolGroups();
       await openLine("残り 16 行 (Enter か zo で開く)");
       expect(main().state.doc.toString()).toBe(
-        ["AI", ...Array.from({ length: 26 }, (_, index) => `${index + 1} +line ${index + 1}`)].join(
-          "\n",
-        ),
+        [
+          "AI",
+          "▾ ツールの実行を隠す (続き)",
+          ...Array.from({ length: 26 }, (_, index) => `${index + 1} +line ${index + 1}`),
+        ].join("\n"),
       );
       key(main(), "z");
       key(main(), "c");
@@ -1065,12 +1085,41 @@ describe("会話の画面", () => {
       expect(main().state.doc.toString()).toBe(
         [
           "AI",
+          "▾ ツールの実行を隠す (続き)",
           ...Array.from({ length: 10 }, (_, index) => `${index + 1} +line ${index + 1}`),
           "1  残り 16 行 (Enter か zo で開く)  ",
         ].join("\n"),
       );
     },
   );
+  it("まとまりの要約の行で zo を押しても、中の差分を開かない", async () => {
+    await mount(fakeApi(), [
+      {
+        seq: 1,
+        createdAt: 0,
+        type: "diff",
+        payload: {
+          tool_use_id: "tool",
+          path: "a.ts",
+          change: "create",
+          content: Array.from({ length: 26 }, (_, index) => `line ${index + 1}`).join("\n"),
+          hunks: [],
+          truncated: false,
+        },
+      },
+    ]);
+    await flush();
+    const view = main();
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(2).from } }));
+    key(view, "z");
+    key(view, "o");
+    await flush();
+    expect(main().state.doc.toString()).toBe(["AI", "▸ ツールの実行を表示 (続き)"].join("\n"));
+    await openToolGroups();
+    expect(main().state.doc.toString().split("\n").at(-1)).toBe(
+      "1  残り 16 行 (Enter か zo で開く)  ",
+    );
+  });
   it.each(["", "\nさらに指示"])(
     "届く前の指示の取消は書きかけへ追加し、u は戻した分だけを除く (追加編集: %s)",
     async (extra) => {
@@ -1162,14 +1211,15 @@ describe("会話の画面", () => {
         },
       },
     ]);
+    await openToolGroups();
     await openLine("  ▸ 結果を表示 (1 行)");
     await openLine("  ▾ 結果を隠す (1 行)");
     expect(main().state.doc.toString()).toBe(
-      ["AI", "● Read(src/a.ts)", "  ▸ 結果を表示 (1 行)"].join("\n"),
+      ["AI", "▾ ツールの実行を隠す (1 件)", "● Read(src/a.ts)", "  ▸ 結果を表示 (1 行)"].join("\n"),
     );
     const navigate = vi.fn();
     controller.options.navigate = navigate;
-    await openLine(main().state.doc.line(2).text);
+    await openLine(main().state.doc.line(3).text);
     expect(navigate).toHaveBeenCalledWith("/conversations/c1/file?path=src%2Fa.ts&line=1");
   });
   it("（US-025）i で入力を開き、Normal の Esc で閉じても書きかけが残り、Normal の Enter で送れる", async () => {
@@ -1341,6 +1391,7 @@ describe("会話の画面", () => {
       openExternal,
     );
     expect(screen.queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
+    await openToolGroups();
     await openLine("  ▸ 結果を表示 (1 行・画像 1 件)");
     const image = screen.getByRole("img", { name: "画像 1 / 1" });
     expect(image).toHaveAttribute("src", url);
@@ -1609,10 +1660,19 @@ describe("（US-014）ツールの結果の開閉と結果の本文への移動"
             payload: { text: "別の会話の行", parent_tool_use_id: null },
           },
         ];
+  const folded = [
+    "あなた",
+    "テストを実行して",
+    "AI",
+    "▸ ツールの実行を表示 (1 件)",
+    "AI",
+    "最後の行",
+  ].join("\n");
   const collapsed = [
     "あなた",
     "テストを実行して",
     "AI",
+    "▾ ツールの実行を隠す (1 件)",
     "● Bash(vp test --run)",
     "  ▸ 結果を表示 (3 行)",
     "AI",
@@ -1622,6 +1682,7 @@ describe("（US-014）ツールの結果の開閉と結果の本文への移動"
     "あなた",
     "テストを実行して",
     "AI",
+    "▾ ツールの実行を隠す (1 件)",
     "● Bash(vp test --run)",
     "  ▾ 結果を隠す (3 行)",
     "  ⎿  RUN",
@@ -1680,7 +1741,10 @@ describe("（US-014）ツールの結果の開閉と結果の本文への移動"
       const app = conversationApp();
       try {
         await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(folded);
+        await openToolGroups();
         expect(main().state.doc.toString()).toBe(collapsed);
+        expect(app.controller.currentLine()?.text).toBe("▾ ツールの実行を隠す (1 件)");
         await openLine("  ▸ 結果を表示 (3 行)");
         expect(main().state.doc.toString()).toBe(opened);
         expect(app.controller.currentLine()?.text).toBe("  ▾ 結果を隠す (3 行)");
@@ -1691,6 +1755,8 @@ describe("（US-014）ツールの結果の開閉と結果の本文への移動"
         await openLine("  ▸ 結果を表示 (3 行)");
         await app.open("/conversations/c2", "別の会話の行");
         await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(folded);
+        await openToolGroups();
         expect(main().state.doc.toString()).toBe(collapsed);
         await openLine("  ▸ 結果を表示 (3 行)");
         expect(main().state.doc.toString()).toBe(opened);
@@ -1736,7 +1802,7 @@ describe("（US-014）ツールの結果の開閉と結果の本文への移動"
         expect(app.controller.currentColumn()).toBe(6);
         await app.open("/conversations/c2", "別の会話の行");
         await app.open("/conversations/c1", "最後の行");
-        expect(main().state.doc.toString()).toBe(collapsed);
+        expect(main().state.doc.toString()).toBe(folded);
         placed = false;
         act(() => {
           placed = app.controller.placeRecord("main", 3, 1, 0);
@@ -1745,6 +1811,54 @@ describe("（US-014）ツールの結果の開閉と結果の本文への移動"
         await flush();
         expect(main().state.doc.toString()).toBe(opened);
         expect(app.controller.currentLine()?.text).toBe("  ▾ 結果を隠す (3 行)");
+      } finally {
+        app.unmount();
+      }
+    },
+    navigationTestTimeout,
+  );
+  const selectLine = (text: string) => {
+    const view = main();
+    const line = Array.from({ length: view.state.doc.lines }, (_, i) =>
+      view.state.doc.line(i + 1),
+    ).find((line) => line.text === text)!;
+    act(() => view.dispatch({ selection: { anchor: line.from } }));
+    return line.number - 1;
+  };
+  it(
+    "結果の要約の行へ Ctrl+o で戻ると、畳んだまとまりだけが開いてその行に置かれる",
+    async () => {
+      const app = conversationApp();
+      try {
+        await app.open("/conversations/c1", "最後の行");
+        await openToolGroups();
+        const summary = selectLine("  ▸ 結果を表示 (3 行)");
+        act(() => app.controller.pushJump("main", summary));
+        selectLine("最後の行");
+        await app.open("/conversations/c2", "別の会話の行");
+        await act(() => app.controller.jumpBack());
+        await screen.findByText("最後の行", { exact: true });
+        await flush();
+        expect(main().state.doc.toString()).toBe(collapsed);
+        expect(app.controller.currentLine()?.text).toBe("  ▸ 結果を表示 (3 行)");
+      } finally {
+        app.unmount();
+      }
+    },
+    navigationTestTimeout,
+  );
+  it(
+    "覚えた位置の行が畳んだまとまりの中にあると、開き直したときにまとまりを開かずに要約の行に置かれる",
+    async () => {
+      const app = conversationApp();
+      try {
+        await app.open("/conversations/c1", "最後の行");
+        await openToolGroups();
+        selectLine("  ▸ 結果を表示 (3 行)");
+        await app.open("/conversations/c2", "別の会話の行");
+        await app.open("/conversations/c1", "最後の行");
+        expect(main().state.doc.toString()).toBe(folded);
+        expect(app.controller.currentLine()?.text).toBe("▸ ツールの実行を表示 (1 件)");
       } finally {
         app.unmount();
       }

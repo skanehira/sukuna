@@ -124,6 +124,11 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     shown: () => [...committed, ...Object.values(tail).flat()].map((line) => line.text),
   };
 }
+const openGroups = async (f: { lines(): LineInfo[] }) => {
+  for (const line of f.lines().filter((line) => line.id?.startsWith("tools:")))
+    if (line.text.startsWith("▸")) await line.open!();
+};
+
 class Socket implements RealtimeSocket {
   onopen: (() => void) | null = null;
   onclose: (() => void) | null = null;
@@ -784,11 +789,13 @@ it("欠番回復後もツールの行先、質問の回答と展開済みの差�
   f.events.push(answer, event(6));
   f.session.receiveEvent(event(6));
   await f.session.load();
+  await openGroups(f);
   expect(f.lines().filter((line) => line.target)).toEqual([
     { kind: "tool", text: "● issue_create()", seq: 1, seqLine: 0, target: { url: "/issues/42" } },
   ]);
   expect(f.shown()).toEqual([
     "AI",
+    "▾ ツールの実行を隠す (1 件)",
     "● issue_create()",
     "  ▸ 結果を表示 (1 行)",
     ...Array.from({ length: 26 }, (_, index) => `${index + 1} +line${index + 1}`),
@@ -879,6 +886,7 @@ it("別の指示を受け付けても回答を残し、ツール実行が届い�
       "回答をまとめて送る (1 / 1 件)  1 通にまとめて AI に届く",
     ]);
     f.session.receiveEvent(tool);
+    await openGroups(f);
     expect(f.shown()).toEqual([
       "AI",
       "発言1",
@@ -886,6 +894,7 @@ it("別の指示を受け付けても回答を残し、ツール実行が届い�
       "あなた",
       "別の指示",
       "AI",
+      "▾ ツールの実行を隠す (1 件)",
       "● Read(notes.txt)",
     ]);
   } finally {
@@ -1585,6 +1594,168 @@ async function resultFixture(events: Event[]) {
   return { ...f, toggle };
 }
 
+it("（US-014）ツールの実行の間に AI の発言か区切りが入ると別の要約に分かれ、要約には実行の件数と失敗の件数が出て、許可の答えでは分かれない", async () => {
+  const f = await resultFixture([
+    instruction(1, "消して"),
+    toolUse(2, "rm", "Bash", { command: "rm a.txt" }),
+    {
+      seq: 3,
+      createdAt: 3,
+      type: "permission_decision",
+      payload: { request_id: "r", behavior: "allow" },
+    },
+    {
+      ...toolResult(4, "rm", "denied"),
+      payload: { ...toolResult(4, "rm", "denied").payload, is_error: true },
+    } as Event,
+    toolUse(5, "read", "Read", { file_path: "/project/src/a.ts" }),
+    toolResult(6, "read", "a"),
+    event(7),
+    toolUse(8, "ls", "Bash", { command: "ls" }),
+    { seq: 9, createdAt: 9, type: "resumed", payload: {} } as Event,
+    toolResult(10, "ls", "b"),
+    {
+      seq: 11,
+      createdAt: 11,
+      type: "diff",
+      payload: {
+        tool_use_id: "edit",
+        path: "a.ts",
+        change: "edit",
+        hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: ["-a", "+b"] }],
+        truncated: false,
+      },
+    },
+  ]);
+  expect(f.shown()).toEqual([
+    "あなた",
+    "消して",
+    "AI",
+    "▸ ツールの実行を表示 (2 件・失敗 1 件)",
+    "AI",
+    "発言7",
+    "▸ ツールの実行を表示 (1 件)",
+    "再開しました",
+    "AI",
+    "▸ ツールの実行を表示 (1 件)",
+  ]);
+  await f.lines().find((line) => line.id?.startsWith("tools:"))!.open!();
+  expect(f.shown().slice(2, 11)).toEqual([
+    "AI",
+    "▾ ツールの実行を隠す (2 件・失敗 1 件)",
+    "● Bash(rm a.txt)",
+    "許可しました",
+    "AI",
+    "  ▸ 結果を表示 (1 行・失敗・Bash(rm a.txt))",
+    "● Read(src/a.ts)",
+    "  ▸ 結果を表示 (1 行)",
+    "AI",
+  ]);
+  expect(f.session.bodyLines().map((line) => line.text)).toEqual(f.shown());
+});
+
+it("未読の区切りが結果と差分の間に入ると、差分だけのまとまりは件数の代わりに「続き」と出し、区切りのあとに「AI」の札を置く", async () => {
+  const f = fixture();
+  const events = [
+    instruction(1, "直して"),
+    toolUse(2, "edit", "Edit", { file_path: "/project/a.ts" }),
+    toolResult(3, "edit", "ok"),
+    {
+      seq: 4,
+      createdAt: 4,
+      type: "diff",
+      payload: {
+        tool_use_id: "edit",
+        path: "a.ts",
+        change: "edit",
+        hunks: [{ old_start: 1, old_lines: 1, new_start: 1, new_lines: 1, lines: ["-a", "+b"] }],
+        truncated: false,
+      },
+    } as Event,
+  ];
+  f.events.splice(0, f.events.length, ...events);
+  f.data.conversation.lastSeq = 4;
+  f.session.unreadSeq = 4;
+  await f.session.load();
+  expect(f.shown()).toEqual([
+    "あなた",
+    "直して",
+    "AI",
+    "▸ ツールの実行を表示 (1 件)",
+    "ここから未読",
+    "AI",
+    "▸ ツールの実行を表示 (続き)",
+  ]);
+});
+
+it("許可の答えから始まるまとまりでも、区切りのあとの要約の行の前に「AI」の札を置く", async () => {
+  const f = fixture();
+  f.events.splice(
+    0,
+    f.events.length,
+    instruction(1, "消して"),
+    toolUse(2, "rm", "Bash", { command: "rm a.txt" }),
+    {
+      seq: 3,
+      createdAt: 3,
+      type: "permission_decision",
+      payload: { request_id: "r", behavior: "allow" },
+    },
+  );
+  f.data.conversation.lastSeq = 3;
+  f.session.unreadSeq = 3;
+  await f.session.load();
+  expect(f.shown()).toEqual([
+    "あなた",
+    "消して",
+    "AI",
+    "▸ ツールの実行を表示 (1 件)",
+    "ここから未読",
+    "AI",
+    "▸ ツールの実行を表示 (続き)",
+  ]);
+});
+
+it("畳んだまとまりと結果の中の行を、印を探す行として画面の外へ渡す", async () => {
+  const f = await resultFixture([
+    instruction(1, "調べて"),
+    toolUse(2, "ls", "Bash", { command: "ls" }),
+    toolResult(3, "ls", "a.ts"),
+  ]);
+  expect(f.shown()).toEqual(["あなた", "調べて", "AI", "▸ ツールの実行を表示 (1 件)"]);
+  expect(f.session.controller.unfoldedLines("conversation").map((line) => line.text)).toEqual([
+    "あなた",
+    "調べて",
+    "▸ ツールの実行を表示 (1 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+    "  ⎿  a.ts",
+  ]);
+});
+
+it("（US-014）作業中にツールが届くと、末尾のまとまりの件数が増え、開閉の状態は変わらない", async () => {
+  const f = await resultFixture([
+    instruction(1, "調べて"),
+    toolUse(2, "ls", "Bash", { command: "ls" }),
+    toolResult(3, "ls", "a"),
+  ]);
+  f.session.receiveEvent(toolUse(4, "pwd", "Bash", { command: "pwd" }));
+  expect(f.shown().slice(2)).toEqual(["AI", "▸ ツールの実行を表示 (2 件)"]);
+  await openGroups(f);
+  f.session.receiveEvent(toolResult(5, "pwd", "/project"));
+  f.session.receiveEvent(toolUse(6, "date", "Bash", { command: "date" }));
+  expect(f.shown().slice(2)).toEqual([
+    "AI",
+    "▾ ツールの実行を隠す (3 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+    "● Bash(pwd)",
+    "  ▸ 結果を表示 (1 行)",
+    "● Bash(date)",
+  ]);
+  expect(f.session.bodyLines().map((line) => line.text)).toEqual(f.shown());
+});
+
 it("（US-014）開発者の発言の直後に AI がツールを実行すると、「AI」の札の下にツールが並び、結果の要約の行で開閉するたびに、その結果だけが開閉する", async () => {
   const f = await resultFixture([
     instruction(1, "テストを実行して"),
@@ -1593,10 +1764,12 @@ it("（US-014）開発者の発言の直後に AI がツールを実行すると
     toolUse(4, "issue", "mcp__sukuna__issue_get", { number: 42 }),
     toolResult(5, "issue", '{"number":42}'),
   ]);
+  await openGroups(f);
   const collapsed = [
     "あなた",
     "テストを実行して",
     "AI",
+    "▾ ツールの実行を隠す (2 件)",
     "● Bash(vp test --run)",
     "  ▸ 結果を表示 (3 行)",
     "● issue_get()",
@@ -1605,12 +1778,12 @@ it("（US-014）開発者の発言の直後に AI がツールを実行すると
   expect(f.shown()).toEqual(collapsed);
   await f.toggle(0);
   expect(f.shown()).toEqual([
-    ...collapsed.slice(0, 4),
+    ...collapsed.slice(0, 5),
     "  ▾ 結果を隠す (3 行)",
     "  ⎿  RUN 会話のテスト",
     "       ✓ 会話を開く",
     "     1 passed",
-    ...collapsed.slice(5),
+    ...collapsed.slice(6),
   ]);
   expect(f.session.bodyLines().map((line) => line.text)).toEqual(f.shown());
   await f.toggle(0);
@@ -1629,8 +1802,10 @@ it("2 つのツールが同時に動き、結果が対応する実行の行に�
     toolResult(5, "bash", "b"),
     toolResult(6, "missing", "c"),
   ]);
+  await openGroups(f);
   expect(f.shown().slice(2)).toEqual([
     "AI",
+    "▾ ツールの実行を隠す (3 件)",
     "● Read(src/a.ts)",
     "● Bash(ls)",
     "  ▸ 結果を表示 (1 行・Read(src/a.ts))",
@@ -1640,6 +1815,7 @@ it("2 つのツールが同時に動き、結果が対応する実行の行に�
   await f.toggle(0);
   expect(f.shown().slice(2)).toEqual([
     "AI",
+    "▾ ツールの実行を隠す (3 件)",
     "● Read(src/a.ts)",
     "● Bash(ls)",
     "  ▾ 結果を隠す (1 行・Read(src/a.ts))",
@@ -1664,8 +1840,10 @@ it("（US-014）複数のツールが同時に動くと、実行の行に続か�
       payload: { tool_use_id: "mkdir", is_error: true, content: "", truncated: false, bytes: 0 },
     },
   ]);
+  await openGroups(f);
   expect(f.shown().slice(2)).toEqual([
     "AI",
+    "▾ ツールの実行を隠す (3 件・失敗 1 件)",
     "● Bash(git status --short)",
     "● Bash(rm -f tmp/cache.json)",
     "● Bash(mkdir -p tmp/out)",
@@ -1687,8 +1865,10 @@ it("許可の答えの行が実行と結果の間に入ると、結果の要約�
     },
     toolResult(4, "bash", "removed"),
   ]);
+  await openGroups(f);
   expect(f.shown().slice(2)).toEqual([
     "AI",
+    "▾ ツールの実行を隠す (1 件)",
     "● Bash(rm a.txt)",
     "許可しました",
     "AI",
@@ -1720,7 +1900,13 @@ it("ツールの実行と結果のあいだに行を出さない記録が挟ま�
     },
     toolResult(4, "bash", "a"),
   ]);
-  expect(f.shown().slice(2)).toEqual(["AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"]);
+  await openGroups(f);
+  expect(f.shown().slice(2)).toEqual([
+    "AI",
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+  ]);
 });
 
 it("結果を開いたあと、配信のつなぎ直しで読み直しても開いたまま残り、同じ行で畳める", async () => {
@@ -1729,6 +1915,7 @@ it("結果を開いたあと、配信のつなぎ直しで読み直しても開�
     toolUse(2, "bash", "Bash", { command: "ls" }),
     toolResult(3, "bash", "a"),
   ]);
+  await openGroups(f);
   await f.toggle();
   f.session.connection(false);
   f.session.connection(true);
@@ -1737,6 +1924,7 @@ it("結果を開いたあと、配信のつなぎ直しで読み直しても開�
   await f.session.load();
   expect(f.shown().slice(2)).toEqual([
     "AI",
+    "▾ ツールの実行を隠す (1 件)",
     "● Bash(ls)",
     "  ▾ 結果を隠す (1 行)",
     "  ⎿  a",
@@ -1744,8 +1932,67 @@ it("結果を開いたあと、配信のつなぎ直しで読み直しても開�
     "発言4",
   ]);
   await f.toggle();
-  expect(f.shown().slice(4)).toEqual(["  ▸ 結果を表示 (1 行)", "AI", "発言4"]);
+  expect(f.shown().slice(5)).toEqual(["  ▸ 結果を表示 (1 行)", "AI", "発言4"]);
 });
+
+it.each([
+  {
+    state: "開いた",
+    open: true,
+    tools: [
+      "▾ ツールの実行を隠す (1 件)",
+      "● Bash(ls)",
+      "Q1. どちらですか",
+      "▾ ツールの実行を隠す (1 件)",
+      "  ▸ 結果を表示 (1 行)",
+    ],
+  },
+  {
+    state: "畳んだ",
+    open: false,
+    tools: ["▸ ツールの実行を表示 (1 件)", "Q1. どちらですか", "▸ ツールの実行を表示 (1 件)"],
+  },
+])(
+  "答えていない質問を$stateまとまりの途中へ移すと、質問の後ろに分かれたツールの実行も元のまとまりの開閉のまま並ぶ",
+  async ({ open, tools }) => {
+    const f = await resultFixture([
+      instruction(1, "調べて"),
+      toolUse(2, "ls", "Bash", { command: "ls" }),
+      {
+        seq: 3,
+        createdAt: 3,
+        type: "question",
+        payload: {
+          request_id: "q",
+          questions: [
+            { question: "どちらですか", header: "確認", options: [], multi_select: false },
+          ],
+        },
+      },
+      {
+        seq: 4,
+        createdAt: 4,
+        type: "permission_request",
+        payload: { request_id: "p", tool_name: "Bash", input: { command: "rm a.txt" } },
+      },
+      toolResult(5, "ls", "a"),
+    ]);
+    if (open) await openGroups(f);
+    f.session.receiveEvent(instruction(6, "別の指示"));
+    f.session.receiveEvent(event(7));
+    expect(f.shown()).toEqual([
+      "あなた",
+      "調べて",
+      "AI",
+      ...tools,
+      "あなた",
+      "別の指示",
+      "AI",
+      "発言7",
+    ]);
+    expect(f.session.bodyLines().map((line) => line.text)).toEqual(f.shown());
+  },
+);
 
 it("会話を表示しているあいだに畳み直しを求められても、出ている行と開閉の状態を変えず、要約の行で畳める", async () => {
   const f = await resultFixture([
@@ -1753,13 +2000,21 @@ it("会話を表示しているあいだに畳み直しを求められても、�
     toolUse(2, "bash", "Bash", { command: "ls" }),
     toolResult(3, "bash", "a"),
   ]);
+  await openGroups(f);
   await f.toggle();
   const opened = f.shown();
   f.session.collapseResults();
   expect(f.shown()).toEqual(opened);
   expect(f.session.bodyLines().map((line) => line.text)).toEqual(opened);
   await f.toggle();
-  expect(f.shown()).toEqual(["あなた", "調べて", "AI", "● Bash(ls)", "  ▸ 結果を表示 (1 行)"]);
+  expect(f.shown()).toEqual([
+    "あなた",
+    "調べて",
+    "AI",
+    "▾ ツールの実行を隠す (1 件)",
+    "● Bash(ls)",
+    "  ▸ 結果を表示 (1 行)",
+  ]);
 });
 
 describe("届く前の指示を入力欄で直す", () => {

@@ -588,6 +588,8 @@ it("（US-014）右のスレッドの記録でもツールの結果の画像を�
   );
   try {
     const threadTitle = "スレッド: 在庫の質問";
+    await find(threadTitle, "▸ ツールの実行を表示 (1 件)");
+    key(choose(threadTitle, "▸ ツールの実行を表示 (1 件)"), "Enter");
     await find(threadTitle, "▸ 結果を表示 (1 行・画像 1 件)");
     const preview = screen.getByRole("region", { name: threadTitle });
     expect(within(preview).queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
@@ -637,7 +639,7 @@ it("（US-047）右のスレッドの記録でも発言の画像を行の下に�
   }
 });
 
-it("（US-014）右に開いたスレッドの記録でも結果を畳んで出し、要約の行の Enter で開閉でき、イベントが届いても開いた結果は開いたまま残る", async () => {
+it("（US-014）右に開いたスレッドの記録でもまとまりと結果を畳んで出し、要約の行の Enter で開閉でき、イベントが届いても開いたまとまりと結果は開いたまま残る", async () => {
   const records: unknown[] = [
     {
       seq: 1,
@@ -673,25 +675,31 @@ it("（US-014）右に開いたスレッドの記録でも結果を畳んで出�
   try {
     act(() => app.socket.onopen?.());
     const threadTitle = "スレッド: 在庫の質問";
-    await find(threadTitle, "● Bash(ls)");
+    await find(threadTitle, "▸ ツールの実行を表示 (3 件)");
+    const folded = ["あなた", "調べて", "AI", "▸ ツールの実行を表示 (3 件)"];
+    expect(editor(threadTitle).state.doc.toString()).toBe(folded.join("\n"));
+    key(choose(threadTitle, "▸ ツールの実行を表示 (3 件)"), "Enter");
     const collapsed = [
       "あなた",
       "調べて",
       "AI",
+      "▾ ツールの実行を隠す (3 件)",
       "● Read(/tmp/shop/src/a.ts)",
       "● Bash(ls)",
       "  ▸ 結果を表示 (2 行・Read(/tmp/shop/src/a.ts))",
       "  ▸ 結果を表示 (1 行・Bash(ls))",
       "  ▸ 結果を表示 (1 行)",
     ];
-    expect(editor(threadTitle).state.doc.toString()).toBe(collapsed.join("\n"));
+    await waitFor(() =>
+      expect(editor(threadTitle).state.doc.toString()).toBe(collapsed.join("\n")),
+    );
     key(choose(threadTitle, "▸ 結果を表示 (2 行・Read"), "Enter");
     const opened = [
-      ...collapsed.slice(0, 5),
+      ...collapsed.slice(0, 6),
       "  ▾ 結果を隠す (2 行・Read(/tmp/shop/src/a.ts))",
       "  ⎿  一",
       "       二",
-      ...collapsed.slice(6),
+      ...collapsed.slice(7),
     ];
     await waitFor(() => expect(editor(threadTitle).state.doc.toString()).toBe(opened.join("\n")));
     records.push({
@@ -723,6 +731,12 @@ it("（US-014）右に開いたスレッドの記録でも結果を畳んで出�
     await waitFor(() =>
       expect(editor(threadTitle).state.doc.toString()).toBe(
         [...collapsed, "AI", "読みました"].join("\n"),
+      ),
+    );
+    key(choose(threadTitle, "▾ ツールの実行を隠す (3 件)"), "Enter");
+    await waitFor(() =>
+      expect(editor(threadTitle).state.doc.toString()).toBe(
+        [...folded, "AI", "読みました"].join("\n"),
       ),
     );
   } finally {
