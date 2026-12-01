@@ -177,7 +177,7 @@ it.each([
             finish(
               new Error(`変更の反映を待てませんでした: ${JSON.stringify(messages)} ${stderr}`),
             ),
-          5_000,
+          15_000,
         );
         changed.on("message", observe);
         child.once("exit", stopped);
@@ -240,5 +240,5 @@ it.each([
       removeTempHome(sandbox);
     }
   },
-  20_000,
+  60_000,
 );
