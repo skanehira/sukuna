@@ -24,7 +24,7 @@ import type { ServerMessage } from "../../../../shared/ws";
 import { WsHub } from "../../../ws-hub";
 import { createProgressRepository } from "./progress-repository";
 import { createTimelineFilePort } from "./timeline-file";
-import { systemClock } from "../../../../runner/modules/conversation/adapter/system-clock";
+import { ManualClock } from "../../../../test/manual-clock";
 import { createTimelineWatch } from "./timeline-watch";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
 import { testEnvironment } from "../../../../test/directories";
@@ -550,8 +550,9 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
   expect(await getComments()).toEqual([]);
 
   const topic = `conversation:${id}` as const;
+  const clock = new ManualClock();
   const watcher = createTimelineWatch({
-    clock: systemClock,
+    clock,
     database: database.sqlite,
     configDir: home,
     changed: (_id, seq) =>
@@ -592,12 +593,18 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
     );
   expect((await send(queued.text, "queued", "send", [queued])).result).toBe("queued");
   expect(await getComments()).toEqual([]);
+  await clock.advance(400);
   expect(timelineChanges()).toEqual([]);
 
   expect((await send(interrupt.text, "interrupt", "interrupt", [interrupt])).result).toBe(
     "delivered",
   );
-  await expect.poll(() => timelineChanges().length).toBe(1);
+  await expect
+    .poll(async () => {
+      await clock.advance(400);
+      return timelineChanges().length;
+    })
+    .toBe(1);
   expect(await getComments()).toEqual([queued.text, interrupt.text]);
 
   await send("完了を待つ", "working", "interrupt", []);
@@ -605,7 +612,12 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
   expect((await send(automatically.text, "auto", "send", [automatically])).result).toBe("queued");
   expect(await getComments()).toEqual([queued.text, interrupt.text]);
   release();
-  await expect.poll(() => timelineChanges().length).toBe(2);
+  await expect
+    .poll(async () => {
+      await clock.advance(400);
+      return timelineChanges().length;
+    })
+    .toBe(2);
   expect(await getComments()).toEqual([queued.text, interrupt.text, automatically.text]);
 }, 15_000);
 

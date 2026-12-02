@@ -1,8 +1,9 @@
 import { once } from "node:events";
-import { accessSync, chmodSync, constants, mkdirSync, symlinkSync } from "node:fs";
+import { accessSync, chmodSync, constants, mkdirSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { terminalOpenedSchema } from "../../../../shared/api/terminal";
+import { worktreeListSchema } from "../../../../shared/api/worktree";
 import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
 import { fakePtySpawner } from "./fake-pty";
 import { runningLimit, terminalFixture } from "./terminal-test-fixture";
@@ -327,6 +328,31 @@ describe("ターミナル API と WebSocket", () => {
       cols: 120,
       rows: 40,
       data: expect.any(String),
+    });
+  });
+
+  it("同じパスに作り直した worktree は、新しいディレクトリで別の端末を開く", async () => {
+    const id = await f.openId();
+    f.git.removeWorktree(f.worktree);
+    f.git.addWorktree(f.project, f.worktree, { branch: "try-2" });
+    const { dev, ino } = statSync(f.worktree, { bigint: true });
+
+    const listed = worktreeListSchema.parse(
+      await (await f.request("/api/projects/p/worktrees", "GET")).json(),
+    );
+    const recreated = await f.openId();
+
+    expect({
+      terminals: listed.worktrees.map(({ id, terminalId }) => ({ id, terminalId })),
+      sameId: recreated === id,
+      opened: pty.latest().args.slice(-2),
+    }).toEqual({
+      terminals: [
+        { id: null, terminalId: null },
+        { id: "w", terminalId: null },
+      ],
+      sameId: false,
+      opened: [f.worktree, `${dev}:${ino}`],
     });
   });
 });

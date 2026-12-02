@@ -2068,7 +2068,7 @@ describe("worktree API", () => {
     },
   );
 
-  // cross-product: src/server/modules/workspace/usecase/create-worktree.ts:53 が既存のブランチの有無で fetch の結果を読むかを決める
+  // cross-product: src/server/modules/workspace/usecase/create-worktree.ts:54 が既存のブランチの有無で、59 の fetch の結果を読むかを決める
   it.each(
     [true, false].flatMap((existing) =>
       [true, false].map((fetchWorks) => ({ existing, fetchWorks })),

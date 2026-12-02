@@ -120,4 +120,12 @@ describe("プロジェクトの git のアダプタ", () => {
 
     expect(await createProjectGit(git).hasBranch("/repo", "main^{commit}", false)).toBe(false);
   });
+
+  it("origin の URL を末尾の改行を除いて返す", async () => {
+    const git = new ScriptedGit([
+      { match: /^remote get-url origin$/, stdout: "git@github.com:example/shop.git\n" },
+    ]);
+
+    expect(await createProjectGit(git).origin("/repo")).toBe("git@github.com:example/shop.git");
+  });
 });

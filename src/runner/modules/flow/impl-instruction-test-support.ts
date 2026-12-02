@@ -285,7 +285,6 @@ export const parentEvents = () => f.events("parent");
 export const sameIssueConversations = () =>
   f.db.select().from(conversations).where(eq(conversations.issueId, "i")).all();
 export const gitHead = (path: string) => f.git.head(path);
-export const fixture = () => f;
 export async function advanceRunnerClock(ms: number) {
   await f.advanceTo(f.runner.runtime.options.clock.now() + ms);
 }

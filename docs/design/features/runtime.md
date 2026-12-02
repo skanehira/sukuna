@@ -1021,7 +1021,7 @@ interface GhRunner {
 | git | 下の「git の偽物」 | 「git の偽物」の「本物の git で確かめる呼び出し」の表 |
 | 偽物の AI の台本の `shell` の段 (`/bin/sh -c`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c` で、E2E はこれを使う。ユニットテストは、コマンドの文字列ごとに処理を登録した口を渡し、登録の無いコマンドは失敗にする。`pwd` は作業ディレクトリを返す処理に、合図のファイルを待つループはテストが解く Promise を待つ処理に、git の操作は git の偽物を変える処理に替える。台本の形は変えない | `src/runner/modules/conversation/adapter/scripted-agent.test.ts` の 1 件 (shell の段がコマンドを実際に実行し、出力と終了コードを写す) |
 | rg (ファイルの検索) | ファイルの API を通すテスト (`src/server/modules/workspace/adapter/http.test.ts`) は、検索の Port (`SearchPort` の `files` と `content`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | アプリが頼りにする rg の振る舞い 4 つを、`src/server/modules/workspace/adapter/http.test.ts` から `src/server/modules/workspace/adapter/rg.test.ts` へ移し、本物の rg で 1 件ずつ確かめる (決定の 3)。4 つは、.gitignore に書いたファイルを除くこと、`-e` で渡した `--pre` のような語を語として扱うこと、壊れた正規表現で rg のエラーの 1 行目を返すこと、`RIPGREP_CONFIG_PATH` の設定を読まないことである |
-| 擬似端末 (`node-pty`) と、シェルの中のジョブを止める `ps` とシグナル | シェルの中のプロセスを止めることを確かめないターミナルのテスト (上限、オリジン、404、入力の大きさ、同じ場所の共有、`snapshot`、開き直し) は、`createPtySessions` の `spawn` に偽物の擬似端末を渡し、ジョブを止める処理 (`stopTerminalJobs`) にも偽物を渡す。偽物の擬似端末は入力を記録し、テストが出力と終了を流す。`terminal-jobs.ts` は変えない。このファイルは監視役のプロセスに文字列で読み込まれ、Node の組み込みだけを import できるためである | シェルの中のプロセスを止めることを確かめるテスト (worktree の削除や片付けでシェルとジョブが終わる、止められないときの結果) は、本物の擬似端末と `ps` を使う (決定の 2)。シェルが worktree の作業ディレクトリで開くことも、本物の擬似端末で確かめる。確かめるのは、パスと環境で開いて `pwd` の出力が届くこと、同じパスに作り直した worktree では新しいディレクトリで開くこと、一覧を読めず検索だけできる worktree で開けることの 3 件である。作業ディレクトリへ入るのは端末の監視役 (`terminal-jobs.ts` の `superviseTerminal`) で、E2E は出力が出ることまでを見て、作業ディレクトリの値は見ないためである。これらのテストは `src/server/modules/workspace/adapter/terminal-process.test.ts` (新しく作る) に集め、`terminal.test.ts` には偽物の擬似端末のテストだけを残す。`src/server/modules/workspace/adapter/terminal-cleanup.test.ts` と `src/server/terminal-hmr.test.ts` も本物を使う |
+| 擬似端末 (`node-pty`) と、シェルの中のジョブを止める `ps` とシグナル | シェルの中のプロセスを止めることを確かめないターミナルのテスト (上限、オリジン、404、入力の大きさ、同じ場所の共有、`snapshot`、開き直し) は、`createPtySessions` の `spawn` に偽物の擬似端末を渡し、ジョブを止める処理 (`stopTerminalJobs`) にも偽物を渡す。偽物の擬似端末は入力を記録し、テストが出力と終了を流す。`terminal-jobs.ts` は変えない。このファイルは監視役のプロセスに文字列で読み込まれ、Node の組み込みだけを import できるためである | シェルの中のプロセスを止めることを確かめるテスト (worktree の削除や片付けでシェルとジョブが終わる、止められないときの結果) は、本物の擬似端末と `ps` を使う (決定の 2)。worktree のパスと環境でシェルが開き、`pwd` の出力が届くことも、本物の擬似端末で 1 件だけ確かめる。E2E は出力が出ることまでを見て、作業ディレクトリの値は見ないためである。これらのテストは `src/server/modules/workspace/adapter/terminal-process.test.ts` (新しく作る) に集め、`terminal.test.ts` には偽物の擬似端末のテストだけを残す。`src/server/modules/workspace/adapter/terminal-cleanup.test.ts` と `src/server/terminal-hmr.test.ts` も本物を使う |
 | タイムラインのファイルを見張るタイマー (`src/server/modules/conversation/adapter/timeline-watch.ts` の 100 ms の間隔と、知らせを遅らせる 300 ms) | 見張りが時計を受け取る。画面のサーバーの組み立て (`src/server/runtime.ts`) は本物の時計を渡す。テストはファイルを書いてから、偽物の時計を間隔と遅らせる時間の合計 (400 ms) だけ進める。届かないことも、時計を進めた後に確かめる | なし (ファイルは一時ディレクトリのものを読む) |
 | テストのコードが起動するコマンド (`/bin/pwd`、`mkdir`) | Node の関数 (`realpathSync`、`mkdirSync`) に替える | なし |
 | SQLite が書き込みのロックの解放を待つ時間 (`src/server/modules/stock/adapter/http.test.ts` の 150 ms) | 変えない。待っているのは本物の SQLite の busy timeout で、時計を偽物にできないためである | なし |
@@ -1059,7 +1059,8 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 **Port の偽物**: 1 つのテストの中で、画面のサーバーとランナーの Port の偽物は 1 つの状態を共有する。片方が作った worktree やコミットを、もう片方が読むためである。
 
-- 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、時刻、変えたファイルとその中身)、worktree (パス、ブランチか detached、上流のブランチ、未コミットのファイル、未 push のコミット)、リモートのブランチ
+- 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、時刻、変えたファイルとその中身)、worktree (パス、ブランチか detached、未コミットのファイル、未 push のコミット)、リモートのブランチ
+- worktree は上流のブランチを持たない。閉じる前の要約は、上流の無い状態として答える。上流があるときの未 push の数え方 (`rev-list --count @{u}..HEAD`) は、本物の git で確かめる (下の「本物の git で確かめる呼び出し」の表の、画面のサーバーの `git-cli.ts` の行)
 - worktree を作ると、偽物はそのパスにディレクトリを作る。消すと、そのディレクトリを消す。ターミナルとファイルの API は、本物のディレクトリを読むためである
 - 状態から決まらない結果は、テストが台本で渡す。例: merge したときに衝突するか、衝突した中身、push と fetch の失敗、`ls-remote` の答え、直接の反映の失敗
 - テストは、Port のメソッドごとに、呼ばれる前と後に動く処理を登録できる。Port の呼び出しのあいだに worktree が動かされたり消されたりする競合を、この処理で作る
@@ -1095,7 +1096,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
 - ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
 
-いまの対象は次の 28 件である。表の最後の 4 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
+いまの対象は次の 30 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
 
 | アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
@@ -1104,17 +1105,19 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`.worktreeinclude` の複製の `ls-files --others --ignored --exclude-from` と `check-ignore --quiet`、実装の worktree を元の場所へ戻す `worktree move`、許可した差分の照合 (`sameChange`) の、オブジェクトを一時の置き場に書く `merge-tree`、実装のブランチの先頭を守る (`protectTip`) `symbolic-ref --quiet refs/heads/<ブランチ>` と `rev-parse --path-format=absolute --git-path <参照>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 未コミットの変更で `read-tree` が失敗する | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 途中で既定ブランチを開く worktree が切り替わる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/runner/modules/workspace/adapter/git-cli.ts` | 承認のあいだ設計のブランチの先頭を守る処理 (`protectHead`) の失敗: 先頭が承認した版から進んでいれば断る | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映のあいだ、既定ブランチの作業場所の HEAD とインデックスのロックで、別ブランチへの切り替えを止める | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 手元の既定ブランチへの反映は、`rebase.updateRefs` の設定にかかわらず、ほかのブランチの参照を動かさない | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | 承認した版の合成 (`merge-tree`) は、利用者の merge driver・`merge=union` の属性・`merge.default` の設定を使わず、同じ行の変更を衝突にする | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/runner/modules/workspace/adapter/git-cli.ts` | 承認した版の先頭が merge のコミットのとき、merge の途中で足した変更を、早送り・既定ブランチとの合成・作り直しのどの経路でも既定ブランチへ入れる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/owned-cleanup.ts` | 実装の worktree の片付けで隔離先へ動かした worktree は、git の登録が元のパスを指したままなので、`worktree list` に出ず、`worktree move` の対象にならない | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 
 - この 3 つのテストのファイルは、本物のリポジトリを一時ディレクトリに作る。リポジトリを用意する `init`・`add`・`commit` などの起動も、このファイルの中だけにある
-- `commit-tree` の本物のテストは、AI が既定ブランチを merge した設計 (先頭が merge のコミット) を、衝突を解いたあとの作り直しで反映する。既定ブランチに両方の変更が入り、先頭のコミットの親が 1 つであることを確かめる (`features/design-review.md`「テスト方針」の衝突を解いて反映の行)
+- `commit-tree` の本物のテストは、AI が既定ブランチを merge し、merge の途中で設計書を変えた設計 (先頭が merge のコミット) を、衝突を解いたあとの作り直しで反映する。既定ブランチに両方の変更が入り、先頭のコミットの親が 1 つであることを確かめる (`features/design-review.md`「テスト方針」の衝突を解いて反映の行)
 
 **git を使っていたテストの手段**: テストのコードが git を起動して状態を作ったり確かめたりしていた箇所は、次の手段に替える。
 
-- 前提の状態 (未コミットのファイル、未 push のコミット、既定ブランチに先に入ったコミット、上流のブランチ) は、Port の偽物の状態として作る
+- 前提の状態 (未コミットのファイル、未 push のコミット、既定ブランチに先に入ったコミット) は、Port の偽物の状態として作る
 - git の呼び出しの前後に割り込む競合のテストは、割り込む場所で分ける。アダプタの中の git の呼び出しのあいだに割り込むものは、実行器の偽物の前後の処理でアダプタのテストに移す。Port の呼び出しのあいだに割り込むものは、Port の偽物の前後の処理で結合のテストに残す
 - 「リポジトリにファイルが増えない」のような確かめは、`git status --porcelain` の代わりに、プロジェクトのディレクトリのファイルの一覧を前後で比べる
 - rg が `.gitignore` を読むには、ディレクトリに `.git` があればよい。`git init` の代わりに `.git` のディレクトリを作る

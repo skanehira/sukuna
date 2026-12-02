@@ -1,6 +1,4 @@
 import { spawn } from "node-pty";
-import { accessSync, chmodSync, constants, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { worktreeListSchema } from "../../../../shared/api/worktree";
 import { terminalOpenedSchema } from "../../../../shared/api/terminal";
@@ -225,75 +223,6 @@ describe("ターミナルのシェルとジョブ (本物の擬似端末)", () =
         expect(activeFixtureJob(otherJob)).toBe(action === "削除" ? otherIdentity : null);
       } finally {
         if (jobIdentity && activeFixtureJob(job) === jobIdentity) process.kill(job, "SIGKILL");
-      }
-    },
-  );
-
-  it.each([false, true])(
-    "同じパスの新しい worktree は別の端末を開く (元のシェルで cd する: %s)",
-    async (moved) => {
-      const id = await f.openId();
-      const old = f.connect(id);
-      await old.connected;
-      await old.wait(({ type }) => type === "snapshot");
-      if (moved) {
-        let output = "";
-        old.send({ type: "input", data: "cd /; printf '\\n'; pwd\r" });
-        await old.wait(
-          (frame) => frame.type === "output" && /\r?\n\/\r?\n/.test((output += frame.data)),
-        );
-      }
-      const directoryIdentity = () => {
-        const { dev, ino } = statSync(f.worktree, { bigint: true });
-        return { dev, ino };
-      };
-      const original = directoryIdentity();
-      f.git.removeWorktree(f.worktree);
-      f.git.addWorktree(f.project, f.worktree, { branch: "try-2" });
-      writeFileSync(join(f.worktree, "README"), "replacement-readme\n");
-      const list = worktreeListSchema.parse(
-        await (await f.request("/api/projects/p/worktrees", "GET")).json(),
-      );
-      expect(list.worktrees.map(({ id, terminalId }) => ({ id, terminalId }))).toEqual([
-        { id: null, terminalId: null },
-        { id: "w", terminalId: null },
-      ]);
-      expect(directoryIdentity()).not.toEqual(original);
-      const recreated = await f.openId();
-      expect(recreated).not.toBe(id);
-      const current = f.connect(recreated);
-      await current.connected;
-      await current.wait(({ type }) => type === "snapshot");
-      let output = "";
-      current.send({ type: "input", data: "printf '\\n'; cat README\r" });
-      expect(
-        await current.wait(
-          (frame) =>
-            frame.type === "output" && /\r?\nreplacement-readme\r?\n/.test((output += frame.data)),
-        ),
-      ).toEqual({ type: "output", data: expect.any(String) });
-    },
-  );
-
-  it.skipIf(process.getuid?.() === 0)(
-    "一覧を読めず検索できる worktree を開き、既知のファイルを読める",
-    async () => {
-      chmodSync(f.worktree, 0o100);
-      try {
-        expect(() => accessSync(f.worktree, constants.R_OK)).toThrow();
-        expect(() => accessSync(f.worktree, constants.X_OK)).not.toThrow();
-        const client = f.connect(await f.openId());
-        await client.connected;
-        await client.wait(({ type }) => type === "snapshot");
-        let output = "";
-        client.send({ type: "input", data: "printf '\\n'; cat README; printf '\\n'\r" });
-        expect(
-          await client.wait(
-            (frame) => frame.type === "output" && /\r?\nfixture\r?\n/.test((output += frame.data)),
-          ),
-        ).toEqual({ type: "output", data: expect.any(String) });
-      } finally {
-        chmodSync(f.worktree, 0o700);
       }
     },
   );

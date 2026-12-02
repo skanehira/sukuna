@@ -157,15 +157,13 @@ describe("設計の作業場所の片付け", () => {
     });
   });
 
-  it.each(["正常", "一覧", "状態", "未反映数"] as const)(
+  it.each(["正常", "一覧", "状態"] as const)(
     "取り下げ後の Git 確認 %s の結果を記録し、失敗だけ知らせる",
     async (failure) => {
       const tree = (await f.worktree())._unsafeUnwrap();
       if (failure === "一覧") f.git.failUntilCleared("list", "fatal: bad config line 1");
       if (failure === "状態")
         f.git.failUntilCleared("status", "fatal: not a git repository: missing-worktree-metadata");
-      if (failure === "未反映数")
-        f.git.failUntilCleared("status", "fatal: bad revision 'refs/heads/main'");
       try {
         expect((await f.request("/api/issues/issue/withdraw", "POST")).status).toBe(200);
         await f.runner.design.drain();

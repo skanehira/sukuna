@@ -199,21 +199,12 @@ describe("直接反映で確かめた版の内容を保つ", () => {
     expect(f.git.uncommitted(f.repository)).toEqual([]);
   });
 
-  it.each([
-    { github: false, conflict: true },
-    { github: true, conflict: true },
-    { github: false, conflict: false },
-    { github: true, conflict: false },
-  ])(
-    "既定ブランチとの合成（GitHub $github、競合 $conflict）で表示した設計を守る",
-    async ({ github, conflict }) => {
+  it.each([{ conflict: true }, { conflict: false }])(
+    "既定ブランチとの合成（競合 $conflict）で表示した設計を守る",
+    async ({ conflict }) => {
       f.runner.runtime.options.agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
       const base = "header\nold\nseparator\nfooter\n";
       commit(f.repository, "design.md", base, "separate changes");
-      if (github) {
-        f.git.push(f.repository, "main");
-        f.options({ usesGithub: true });
-      }
       const tree = (await f.worktree())._unsafeUnwrap();
       const head = commit(
         tree.path,
@@ -226,17 +217,13 @@ describe("直接反映で確かめた版の内容を保つ", () => {
         ? base.replace("old", "upstream")
         : base.replace("footer", "upstream footer");
       const old = commit(f.repository, "design.md", upstream, "update default branch");
-      if (github) f.git.push(f.repository, "main");
 
       expect(
         (await f.request("/api/issues/issue/design/approve", "POST", { headCommit: head })).status,
       ).toBe(202);
       await f.runner.design.drain();
 
-      const target = () =>
-        github
-          ? f.git.remoteHeadOf(f.repository, "main")!
-          : f.git.branchHead(f.repository, "main")!;
+      const target = () => f.git.branchHead(f.repository, "main")!;
       expect(f.git.head(tree.path)).toBe(head);
       if (conflict) {
         expect(f.state()).toBe("design");

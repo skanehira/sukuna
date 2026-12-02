@@ -58,16 +58,23 @@ describe("worktree の git のアダプタ", () => {
     ]);
   });
 
-  it("同じ名前の worktree やブランチがあるという git の失敗は競合にする", async () => {
-    const git = new ScriptedGit([
-      {
-        match: /^worktree add/,
-        stderr: "fatal: 'b' is already checked out at '/repo/other'\n",
-        exitCode: 128,
-      },
-    ]);
+  it.each([
+    {
+      name: "ブランチを使う worktree がある",
+      start: null,
+      stderr: "fatal: 'b' is already checked out at '/repo/other'\n",
+      exitCode: 128,
+    },
+    {
+      name: "新しく作るブランチが既にある",
+      start: "main",
+      stderr: "Preparing worktree (new branch 'b')\nfatal: a branch named 'b' already exists\n",
+      exitCode: 255,
+    },
+  ])("$name という git の失敗は競合にする", async ({ start, stderr, exitCode }) => {
+    const git = new ScriptedGit([{ match: /^worktree add/, stderr, exitCode }]);
 
-    const added = await createWorktreeGit(git, offline()).add("/repo", "/repo/b", "b", null);
+    const added = await createWorktreeGit(git, offline()).add("/repo", "/repo/b", "b", start);
 
     expect(added._unsafeUnwrapErr()).toEqual(WORKTREE_CONFLICT);
   });
@@ -127,6 +134,46 @@ describe("worktree の git のアダプタ", () => {
         args: ["rev-list", "--count", "b".repeat(40), "--not", "--remotes", "refs/heads/main"],
         cwd: "/repo",
       },
+    });
+  });
+
+  it("一覧の git の失敗は空の一覧にせず、最初の fatal の行を返す", async () => {
+    const git = new ScriptedGit([
+      {
+        match: /^worktree list --porcelain -z$/,
+        stderr: "fatal: not a git repository\n",
+        exitCode: 128,
+      },
+    ]);
+
+    const listed = await createWorktreeGit(git, offline()).list("/repo");
+
+    expect(listed._unsafeUnwrapErr()).toEqual({
+      code: "worktree_failed",
+      message: "fatal: not a git repository",
+    });
+  });
+
+  it("未 push の数を数える git の失敗は 0 件にせず、状態の取得の失敗にする", async () => {
+    const tree = join(root, "tree");
+    mkdirSync(tree);
+    const git = new ScriptedGit([
+      { match: /^status --porcelain=v1 -z$/, stdout: "" },
+      { match: /^rev-parse --verify HEAD$/, stdout: `${"b".repeat(40)}\n` },
+      { match: /^symbolic-ref --quiet HEAD$/, stdout: "refs/heads/paths\n" },
+      { match: /^rev-list --count/, stderr: "fatal: bad revision\n", exitCode: 128 },
+    ]);
+
+    const status = await createWorktreeGit(git, offline()).status(project, {
+      path: tree,
+      head: "a".repeat(40),
+      branch: "paths",
+      locked: null,
+    });
+
+    expect(status._unsafeUnwrapErr()).toEqual({
+      code: "worktree_failed",
+      message: "fatal: bad revision",
     });
   });
 

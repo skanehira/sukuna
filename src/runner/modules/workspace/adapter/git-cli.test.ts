@@ -13,8 +13,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { git } from "../../../../server/modules/flow/design-test-support";
 import { ScriptedGh } from "../../../../shared/gh/scripted-gh";
+import { ScriptedGit } from "../../../../test/scripted-git";
 import { createWorktreeGit } from "../../../../server/modules/workspace/adapter/git-cli";
-import type { DesignReflectionPlan } from "../../../../shared/api/design";
+import { designStale, type DesignReflectionPlan } from "../../../../shared/api/design";
 import { createGitCli, createImplementationGit, createRunnerDesignGit } from "./git-cli";
 
 let root: string;
@@ -320,13 +321,12 @@ it("反映中は別ブランチへの切り替えから既定ブランチの作�
   expect(readFileSync(join(r.project, "design.md"), "utf8")).toBe("first\nnew\nlast\n");
 });
 
+// cross-product: src/runner/modules/workspace/adapter/git-cli.ts:272 と :369 が、GitHub の有無で分かれた経路ごとに衝突を読む
 it.each([
   { kind: "merge driver", github: false, conflict: true },
-  { kind: "標準", github: false, conflict: true },
   { kind: "ファイル属性", github: false, conflict: true },
   { kind: "既定設定", github: false, conflict: true },
   { kind: "ファイル属性", github: true, conflict: true },
-  { kind: "既定設定", github: true, conflict: true },
   { kind: "ファイル属性", github: false, conflict: false },
   { kind: "既定設定", github: true, conflict: false },
 ] as const)(
@@ -473,7 +473,10 @@ it("AI が既定ブランチを merge した設計を、作り直しで既定ブ
   git(r.project, "add", "other.md");
   git(r.project, "commit", "-qm", "advance main");
   const main = git(r.project, "rev-parse", "HEAD");
-  git(r.tree.path, "merge", "-q", "--no-edit", "main");
+  git(r.tree.path, "merge", "-q", "--no-ff", "--no-commit", "main");
+  writeFileSync(join(r.tree.path, "design.md"), "first\nnew merged edit\nlast\n");
+  git(r.tree.path, "add", "design.md");
+  git(r.tree.path, "commit", "-q", "--no-edit");
   const merged = git(r.tree.path, "rev-parse", "HEAD");
 
   const reflected = (
@@ -490,8 +493,150 @@ it("AI が既定ブランチを merge した設計を、作り直しで既定ブ
     git(r.project, "rev-parse", "main"),
     main,
   ]);
-  expect(git(r.project, "show", "main:design.md")).toBe("first\nnew\nlast");
+  expect(git(r.project, "show", "main:design.md")).toBe("first\nnew merged edit\nlast");
   expect(git(r.project, "show", "main:other.md")).toBe("main change");
+});
+
+it.each([false, true])(
+  "merge のコミットの中で足した承認内容を既定ブランチへ入れる (既定ブランチが進んだ: %s)",
+  async (mainAdvances) => {
+    const r = designRepository();
+    git(r.project, "switch", "-q", "-c", "research-notes");
+    writeFileSync(join(r.project, "facts.md"), "reference\n");
+    git(r.project, "add", "facts.md");
+    git(r.project, "commit", "-qm", "research notes");
+    const reference = git(r.project, "rev-parse", "HEAD");
+    git(r.project, "switch", "-q", "main");
+    git(r.tree.path, "merge", "-q", "--no-ff", "--no-commit", reference);
+    writeFileSync(join(r.tree.path, "design.md"), "first\nreviewed merge refinement\nlast\n");
+    git(r.tree.path, "add", "design.md");
+    git(r.tree.path, "commit", "-q", "--no-edit");
+    const approved = git(r.tree.path, "rev-parse", "HEAD");
+    if (mainAdvances) {
+      writeFileSync(join(r.project, "main.md"), "unrelated main change\n");
+      git(r.project, "add", "main.md");
+      git(r.project, "commit", "-qm", "advance main");
+    }
+
+    const reflected = await reflector().reflect(
+      r.designProject(false),
+      r.tree,
+      { baseCommit: r.base, headCommit: approved },
+      recovery(),
+    );
+
+    expect(reflected._unsafeUnwrap().kind).toBe("reflected");
+    expect(git(r.project, "show", "main:facts.md")).toBe("reference");
+    expect(git(r.project, "show", "main:design.md")).toBe("first\nreviewed merge refinement\nlast");
+  },
+);
+
+it("衝突を解いた merge のコミットを承認した版は、解いた内容のまま進んだ既定ブランチへ入れる", async () => {
+  const r = designRepository();
+  git(r.project, "switch", "-q", "-c", "research-notes");
+  writeFileSync(join(r.project, "design.md"), "first\nnotes\nlast\n");
+  git(r.project, "commit", "-qam", "research notes");
+  const notes = git(r.project, "rev-parse", "HEAD");
+  git(r.project, "switch", "-q", "main");
+  expect(() => git(r.tree.path, "merge", "-q", "--no-ff", "--no-commit", notes)).toThrow();
+  writeFileSync(join(r.tree.path, "design.md"), "first\nresolved\nlast\n");
+  git(r.tree.path, "add", "design.md");
+  git(r.tree.path, "commit", "-q", "--no-edit");
+  const approved = git(r.tree.path, "rev-parse", "HEAD");
+  writeFileSync(join(r.project, "main.md"), "unrelated main change\n");
+  git(r.project, "add", "main.md");
+  git(r.project, "commit", "-qm", "advance main");
+
+  const reflected = await reflector().reflect(
+    r.designProject(false),
+    r.tree,
+    { baseCommit: r.base, headCommit: approved },
+    recovery(),
+  );
+
+  expect(reflected._unsafeUnwrap().kind).toBe("reflected");
+  expect(git(r.project, "show", "main:design.md")).toBe("first\nresolved\nlast");
+  expect(git(r.project, "show", "main:main.md")).toBe("unrelated main change");
+});
+
+it("合成した木が既定ブランチの木と同じなら、由来を確かめられないので反映しない", async () => {
+  const [tip, approved, base, tree] = ["1", "2", "3", "4"].map((c) => c.repeat(40));
+  const runner = new ScriptedGit([
+    {
+      match: /^rev-parse --verify --end-of-options refs\/heads\/main\^\{commit\}$/,
+      stdout: `${tip}\n`,
+    },
+    { match: /^merge-base --is-ancestor /, exitCode: 1 },
+    { match: /^symbolic-ref --quiet HEAD$/, stdout: "refs/heads/sukuna/design-42\n" },
+    {
+      match: /^rev-parse --verify --end-of-options refs\/heads\/sukuna\/design-42\^\{commit\}$/,
+      stdout: `${approved}\n`,
+    },
+    { match: /^rev-parse --show-object-format$/, stdout: "sha1\n" },
+    {
+      match: /^rev-parse --path-format=absolute --git-path objects$/,
+      stdout: "/repo/.git/objects\n",
+    },
+    { match: /^init --bare /, stdout: "" },
+    { match: /^merge-tree --write-tree /, stdout: `${tree}\0` },
+    {
+      match: new RegExp(`^rev-parse --verify --end-of-options ${tip}\\^\\{tree\\}$`),
+      stdout: `${tree}\n`,
+    },
+  ]);
+  const design = {
+    id: "p",
+    name: "設計",
+    path: "/repo",
+    defaultBranch: "main",
+    usesGithub: false,
+    designMergeMode: "direct" as const,
+    flowPaused: false,
+    autoStages: [],
+  };
+
+  const reflected = await reflector(runner).reflect(
+    design,
+    { id: "tree", path: "/repo/.claude/worktrees/design-42", branch: "sukuna/design-42" },
+    { baseCommit: base, headCommit: approved },
+    recovery(),
+  );
+
+  expect(reflected._unsafeUnwrapErr().message).toContain("承認した版の反映を確認できない");
+  expect(runner.calls.some(({ args }) => args.includes("commit-tree"))).toBe(false);
+});
+
+it("差分の確かめで git が変更ありの終了コードを返すと、変更ありと読む", async () => {
+  const runner = new ScriptedGit([
+    { match: /^diff --quiet --no-ext-diff --no-textconv base head --$/, exitCode: 1 },
+  ]);
+
+  expect((await reflector(runner).hasChanges("/repo", "base", "head"))._unsafeUnwrap()).toBe(true);
+});
+
+it("変わったパスは、NUL で区切られたすべてのパスを読む", async () => {
+  const runner = new ScriptedGit([
+    {
+      match: /^diff-tree -r -z --name-only --no-renames --no-ext-diff --no-textconv tree head --$/,
+      stdout: "design.md\0docs/other.md\0",
+    },
+  ]);
+
+  expect((await reflector(runner).changedPaths("/repo", "tree", "head"))._unsafeUnwrap()).toEqual([
+    "design.md",
+    "docs/other.md",
+  ]);
+});
+
+it("承認のあいだ設計のブランチを守る処理は、先頭が承認した版から進んでいれば断る", async () => {
+  const r = designRepository();
+  writeFileSync(join(r.tree.path, "later.md"), "later\n");
+  git(r.tree.path, "add", "later.md");
+  git(r.tree.path, "commit", "-qm", "later");
+
+  const protectedHead = await reflector().protectHead(r.project, r.tree.branch, r.head);
+
+  expect(protectedHead._unsafeUnwrapErr().message).toBe(designStale.message);
 });
 
 it("合成した版と設計の先頭のあいだで変わったパスを読み、設計のブランチを push する", async () => {
