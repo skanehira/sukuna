@@ -114,27 +114,33 @@ it.each(["offline", "invalid", "missing_cursor"])(
   },
 );
 
-import { beforeAll, afterAll } from "vite-plus/test";
 import { createGitPathFixtures, gitPathCases, expectedGitFile } from "../pr-git-test-support";
 import { createPrGitCli } from "../../workspace/adapter/git-cli";
-let gitFixtures: Awaited<ReturnType<typeof createGitPathFixtures>>;
-beforeAll(async () => {
-  gitFixtures = await createGitPathFixtures();
-});
-afterAll(() => gitFixtures.remove());
+import { ScriptedGit } from "../../../../test/scripted-git";
+const gitFixtures = createGitPathFixtures();
 it.each(gitPathCases)(
-  "本物 git と GitHub の $operation の差分が元のパス $name を指す",
+  "git と GitHub の $operation の差分が元のパス $name を指す",
   async ({ operation, name, index }) => {
     const data = gitFixtures.repos.get(operation)!;
     const expected = expectedGitFile(operation, name, index);
-    const local = await createPrGitCli().read(data.path, "impl", "main");
+    const git = new ScriptedGit([
+      {
+        match: /^rev-parse --verify refs\/heads\/impl\^\{commit\}$/,
+        stdout: `${"c".repeat(40)}\n`,
+      },
+      {
+        match: /^diff --no-ext-diff --no-color refs\/heads\/main\.\.\.c{40} --$/,
+        stdout: data.diff,
+      },
+    ]);
+    const local = await createPrGitCli(git).read("/repo", "impl", "main");
     const github = await createPrGhCli({
       run: async (args) => ({
         stdout: args[1] === "view" ? JSON.stringify({ ...rawPr, files: data.files }) : data.diff,
         stderr: "",
         exitCode: 0,
       }),
-    }).read(prUrl, data.path);
+    }).read(prUrl, "/repo");
     expect({
       local: local.isOk()
         ? local.value.files.find((file) => file.path === expected.path)

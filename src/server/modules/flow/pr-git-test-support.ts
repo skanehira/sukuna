@@ -1,7 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, renameSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { runCommand } from "../../../shared/command";
+import gitDiffs from "./pr-git-diffs.json";
 export const gitNames = [
   "regular.txt",
   "a\tb.txt",
@@ -18,61 +15,21 @@ export const gitNames = [
 export const gitPathCases = (["modified", "added", "renamed", "deleted"] as const).flatMap(
   (operation) => gitNames.map((name, index) => ({ operation, name, index })),
 );
-export async function createGitPathFixtures() {
-  const root = mkdtempSync(join(tmpdir(), "sukuna-pr-paths-"));
+export function createGitPathFixtures() {
   const repos = new Map<
     string,
-    { path: string; diff: string; files: { path: string; additions: number; deletions: number }[] }
+    { diff: string; files: { path: string; additions: number; deletions: number }[] }
   >();
-  for (const operation of ["modified", "added", "renamed", "deleted"] as const) {
-    const path = join(root, operation);
-    const git = async (args: string[]) => {
-      const r = await runCommand("git", args, { cwd: root });
-      if (r.exitCode !== 0) throw new Error(r.stderr);
-      return r.stdout;
-    };
-    await git(["init", "--initial-branch=main", path]);
-    const inRepo = async (args: string[]) => {
-      const r = await runCommand("git", args, { cwd: path });
-      if (r.exitCode !== 0) throw new Error(r.stderr);
-      return r.stdout;
-    };
-    await inRepo(["config", "user.name", "Fixture"]);
-    await inRepo(["config", "user.email", "fixture@example.invalid"]);
-    if (operation !== "added")
-      gitNames.forEach((name, i) =>
-        writeFileSync(join(path, name), `first-${i}\nsecond-${i}\nthird-${i}\n`),
-      );
-    await inRepo(["add", "--all"]);
-    await inRepo(["commit", "--allow-empty", "-m", "base"]);
-    await inRepo(["checkout", "-b", "impl"]);
-    gitNames.forEach((name, i) => {
-      const current = join(path, name);
-      if (operation === "renamed") {
-        const next = join(path, "renamed-" + name);
-        renameSync(current, next);
-        writeFileSync(next, `first-${i}\nsecond-${i}\nthird-${i}\nadded-${i}\n`);
-      } else if (operation === "deleted") rmSync(current);
-      else
-        writeFileSync(
-          current,
-          operation === "added" ? `added-${i}\n` : `first-${i}\nchanged-${i}\nthird-${i}\n`,
-        );
-    });
-    await inRepo(["add", "--all"]);
-    await inRepo(["commit", "-m", "change"]);
-    const diff = await inRepo(["diff", "main...impl"]);
+  for (const operation of ["modified", "added", "renamed", "deleted"] as const)
     repos.set(operation, {
-      path,
-      diff,
+      diff: gitDiffs[operation],
       files: gitNames.map((name) => ({
         path: operation === "renamed" ? "renamed-" + name : name,
         additions: operation === "deleted" ? 0 : 1,
         deletions: operation === "deleted" ? 3 : operation === "modified" ? 1 : 0,
       })),
     });
-  }
-  return { repos, remove: () => rmSync(root, { recursive: true, force: true }) };
+  return { repos };
 }
 export function expectedGitFile(operation: string, name: string, i: number) {
   return {

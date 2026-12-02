@@ -12,7 +12,7 @@ type AgentScriptSteps = ReturnType<typeof agentScriptSchema.parse>["rules"][numb
 type SubagentSpec = Extract<AgentScriptSteps[number], { subagent: unknown }>["subagent"];
 export type SubagentEnd = z.input<typeof subagentEndSchema>;
 import { AsyncQueue } from "../../../../shared/async-queue";
-import { runCommand } from "../../../../shared/command";
+import { runCommand, type CommandResult } from "../../../../shared/command";
 import type {
   AgentError,
   AgentPort,
@@ -23,6 +23,12 @@ import type {
   CompleteParams,
   UsageWindowsAnswer,
 } from "../domain/agent-port";
+
+export type ShellCommand = (
+  command: string,
+  opts: { cwd: string; signal: AbortSignal },
+) => Promise<CommandResult>;
+const runShell: ShellCommand = (command, opts) => runCommand("/bin/sh", ["-c", command], opts);
 
 export function turnEnd(subtype: string): Extract<AgentOutput, { kind: "turn_end" }> {
   return {
@@ -66,8 +72,14 @@ export class ScriptedAgent implements AgentPort {
   private subagents = new Map<string, { launchId: string; runs: number }>();
   private script: ReturnType<typeof agentScriptSchema.parse>;
   private uuid: () => string;
-  constructor(script: AgentScript, uuid: () => string = randomUUID) {
+  private shell: ShellCommand;
+  constructor(
+    script: AgentScript,
+    uuid: () => string = randomUUID,
+    shell: ShellCommand = runShell,
+  ) {
     this.uuid = uuid;
+    this.shell = shell;
     this.script = agentScriptSchema.parse(script);
   }
   fork(_sessionId: string, _opts: { dir: string }) {
@@ -340,7 +352,7 @@ export class ScriptedAgent implements AgentPort {
           let content = "";
           let isError = false;
           if ("shell" in step) {
-            const result = await runCommand("/bin/sh", ["-c", step.shell], {
+            const result = await this.shell(step.shell, {
               cwd: params.cwd,
               signal: turnAbort.signal,
             });

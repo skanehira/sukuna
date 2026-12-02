@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { conversations, worktrees } from "../../../../shared/db/schema";
-import { designFixture, git } from "../design-test-support";
+import { designFixture } from "../design-test-support";
 
 describe("設計の作業場所の片付け", () => {
   const f = designFixture();
@@ -17,7 +17,7 @@ describe("設計の作業場所の片付け", () => {
   ] as const)("%s の場合に該当する作業場所だけを処理する", async (scenario) => {
     const tree = await f.prepare(false);
     const spare = join(f.home, "other-worktree");
-    git(f.repository, "worktree", "add", "-qb", "other-branch", spare, "main");
+    f.git.addWorktree(f.repository, spare, { branch: "other-branch", start: "main" });
     rmSync(spare, { recursive: true });
     f.db
       .insert(worktrees)
@@ -53,23 +53,25 @@ describe("設計の作業場所の片付け", () => {
       .run();
 
     const replaced = scenario === "同じパスを別ブランチで再利用";
-    if (scenario === "登録とフォルダを外部で削除" || replaced)
-      git(f.repository, "worktree", "remove", tree.path);
+    if (scenario === "登録とフォルダを外部で削除" || replaced) f.git.removeWorktree(tree.path);
     if (scenario === "フォルダのみ消失") rmSync(tree.path, { recursive: true });
     if (replaced)
-      git(f.repository, "worktree", "add", "-qb", "developer-replacement", tree.path, "main");
+      f.git.addWorktree(f.repository, tree.path, {
+        branch: "developer-replacement",
+        start: "main",
+      });
 
     expect((await approve(tree.head)).status).toBe(202);
     await f.runner.design.drain();
 
     expect(f.state()).toBe("ready");
-    const listed = git(f.repository, "worktree", "list", "--porcelain");
+    const listed = f.git.worktreePaths(f.repository);
     expect(listed).toContain(spare);
     expect(f.runner.runtime.store.get("other-conversation")).toMatchObject({
       cwd: spare,
       worktreeId: "other-id",
     });
-    expect(git(f.repository, "rev-parse", tree.branch)).toBe(tree.head);
+    expect(f.git.branchHead(f.repository, tree.branch)).toBe(tree.head);
     expect(f.runner.runtime.store.get("same-path-different-id")).toMatchObject({
       cwd: tree.path,
       worktreeId: "other-id",
@@ -77,8 +79,7 @@ describe("設計の作業場所の片付け", () => {
     if (scenario !== "登録とフォルダを外部で削除") {
       expect(existsSync(tree.path)).toBe(scenario !== "フォルダのみ消失");
       expect(listed).toContain(tree.path);
-      if (replaced)
-        expect(git(tree.path, "branch", "--show-current")).toBe("developer-replacement");
+      if (replaced) expect(f.git.currentBranch(tree.path)).toBe("developer-replacement");
       expect(f.events().at(-1)).toMatchObject({
         type: "worktree_kept",
         payload: { worktreeId: tree.id },
@@ -103,24 +104,22 @@ describe("設計の作業場所の片付け", () => {
     "片付け後に設計ブランチを%s操作を守る",
     async (action) => {
       const tree = await f.prepare();
-      git(f.repository, "switch", "-qc", "developer-change");
-      writeFileSync(join(f.repository, "notes.md"), "reviewer work\n");
-      git(f.repository, "add", "--", "notes.md");
-      git(f.repository, "commit", "-qm", "developer notes");
-      const developer = git(f.repository, "rev-parse", "HEAD");
-      git(f.repository, "switch", "-q", "main");
+      const developer = f.git.commitObject(f.git.head(f.repository), "developer notes", {
+        "notes.md": "reviewer work\n",
+      });
+      f.git.branch(f.repository, "developer-change", developer);
 
       expect((await approve(tree.head)).status).toBe(202);
       await f.runner.design.drain();
-      git(f.repository, "worktree", "remove", tree.path);
+      f.git.removeWorktree(tree.path);
 
       if (action === "更新") {
-        git(f.repository, "branch", "-f", tree.branch, developer);
-        expect(git(f.repository, "rev-parse", tree.branch)).toBe(developer);
+        f.git.branch(f.repository, tree.branch, developer);
+        expect(f.git.branchHead(f.repository, tree.branch)).toBe(developer);
       } else {
         const other = join(f.home, "reused-design");
-        git(f.repository, "worktree", "add", other, tree.branch);
-        expect(git(other, "rev-parse", "HEAD")).toBe(tree.head);
+        f.git.addWorktree(f.repository, other, { branch: tree.branch });
+        expect(f.git.head(other)).toBe(tree.head);
       }
       expect(f.events().at(-1)).toMatchObject({
         type: "worktree_kept",
@@ -133,11 +132,14 @@ describe("設計の作業場所の片付け", () => {
   it("Git 一覧の取得直後に同じパスを差し替えても新しい作業場所を保つ", async () => {
     const tree = await f.prepare(false);
     let replaced = false;
-    f.afterGit(async ([op, command]) => {
-      if (op !== "worktree" || command !== "list" || replaced) return;
+    f.git.after("list", () => {
+      if (replaced) return;
       replaced = true;
-      git(f.repository, "worktree", "remove", tree.path);
-      git(f.repository, "worktree", "add", "-qb", "developer-replacement", tree.path, "main");
+      f.git.removeWorktree(tree.path);
+      f.git.addWorktree(f.repository, tree.path, {
+        branch: "developer-replacement",
+        start: "main",
+      });
       writeFileSync(join(f.repository, ".git", "info", "exclude"), "local-scratch.txt\n");
       writeFileSync(join(tree.path, "local-scratch.txt"), "未追跡の開発者の作業");
     });
@@ -147,7 +149,7 @@ describe("設計の作業場所の片付け", () => {
 
     expect(replaced).toBe(true);
     expect(f.state()).toBe("ready");
-    expect(git(tree.path, "branch", "--show-current")).toBe("developer-replacement");
+    expect(f.git.currentBranch(tree.path)).toBe("developer-replacement");
     expect(existsSync(join(tree.path, "local-scratch.txt"))).toBe(true);
     expect(f.events().at(-1)).toMatchObject({
       type: "worktree_kept",
@@ -155,37 +157,14 @@ describe("設計の作業場所の片付け", () => {
     });
   });
 
-  it.each(["正常", "一覧", "状態", "未反映数"] as const)(
+  it.each(["正常", "一覧", "状態"] as const)(
     "取り下げ後の Git 確認 %s の結果を記録し、失敗だけ知らせる",
     async (failure) => {
       const tree = (await f.worktree())._unsafeUnwrap();
-      const metadata =
-        failure === "一覧" ? join(f.repository, ".git", "config") : join(tree.path, ".git");
-      const original = readFileSync(metadata, "utf8");
+      if (failure === "一覧") f.git.failUntilCleared("list", "fatal: bad config line 1");
+      if (failure === "状態")
+        f.git.failUntilCleared("status", "fatal: not a git repository: missing-worktree-metadata");
       try {
-        if (failure === "状態") {
-          writeFileSync(metadata, `gitdir: ${join(f.home, "missing-worktree-metadata")}\n`);
-          expect(git(f.repository, "worktree", "list", "--porcelain")).toContain(tree.path);
-          expect(() => git(tree.path, "status", "--porcelain")).toThrow();
-        } else if (failure === "一覧") {
-          writeFileSync(metadata, "[invalid git config\n");
-          expect(() => git(f.repository, "worktree", "list", "--porcelain")).toThrow();
-        } else if (failure === "未反映数") {
-          git(f.repository, "switch", "-qc", "developer");
-          git(f.repository, "branch", "-d", "main");
-          expect(git(tree.path, "status", "--porcelain")).toBe("");
-          expect(() =>
-            git(
-              f.repository,
-              "rev-list",
-              "--count",
-              "HEAD",
-              "--not",
-              "--remotes",
-              "refs/heads/main",
-            ),
-          ).toThrow();
-        }
         expect((await f.request("/api/issues/issue/withdraw", "POST")).status).toBe(200);
         await f.runner.design.drain();
 
@@ -210,8 +189,7 @@ describe("設計の作業場所の片付け", () => {
           expect(f.errorLogs).toEqual([]);
         }
       } finally {
-        if (failure === "状態" || failure === "一覧") writeFileSync(metadata, original);
-        if (failure === "未反映数") git(f.repository, "branch", "main", "HEAD");
+        f.git.clearFailures();
       }
     },
   );

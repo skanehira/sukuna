@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initOutput, ScriptedAgent, turnEnd } from "./scripted-agent";
+import { registeredCommands } from "../../../../test/registered-commands";
 import type { OpenParams, AgentOutput } from "../domain/agent-port";
 const params: OpenParams = {
   sessionId: "session",
@@ -141,6 +142,43 @@ describe("台本型の AI", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("shell の段は、登録したコマンドでは登録した処理の戻り値を結果にし、登録の無いコマンドでは結果を失敗にする", async () => {
+  const received: unknown[] = [];
+  const agent = new ScriptedAgent(
+    {
+      rules: [],
+      fallback: [{ shell: "pwd" }, { shell: "git push" }, { end: "success" }],
+    },
+    undefined,
+    registeredCommands({
+      pwd: ({ cwd }) => {
+        received.push(cwd);
+        return { stdout: `${cwd}\n`, stderr: "", exitCode: 0 };
+      },
+    }),
+  );
+  const session = agent.open({ ...params, cwd: "/work/tree" });
+  try {
+    session.send({ text: "run", images: [] });
+    const outputs = await turn(session.output[Symbol.asyncIterator]());
+
+    expect({
+      received,
+      results: outputs.flatMap((o) =>
+        o.kind === "tool_result" ? [{ content: o.content, isError: o.isError }] : [],
+      ),
+    }).toEqual({
+      received: ["/work/tree"],
+      results: [
+        { content: "/work/tree\n", isError: false },
+        { content: "登録の無いコマンドです: git push", isError: true },
+      ],
+    });
+  } finally {
+    session.close();
+  }
 });
 
 it("台本の連続出力を指定回数だけ送り、停止した場合は残りを送らない", async () => {

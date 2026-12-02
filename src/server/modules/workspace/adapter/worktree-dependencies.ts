@@ -3,9 +3,13 @@ import { err, Result } from "neverthrow";
 import { ulid } from "ulid";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { createGhRunner, type GhRunner } from "../../../../shared/gh/gh-runner";
-import type { WorktreeDependencies, WorktreeError } from "../domain/worktree-ports";
+import type {
+  WorktreeDependencies,
+  WorktreeError,
+  WorktreeGitPort,
+} from "../domain/worktree-ports";
 import type { TerminalSessionsPort } from "../domain/terminal-ports";
-import { createGitCli, createWorktreeGit, type GitRunner } from "./git-cli";
+import { createGitCli, createWorktreeGit } from "./git-cli";
 import { createWorktreeRemovalStorage } from "./worktree-removal-storage";
 import { createWorktreeRepository } from "./worktree-repository";
 import { createTerminalLocation } from "./terminal-location";
@@ -13,7 +17,7 @@ import { createTerminalLocation } from "./terminal-location";
 export function createWorktreeDependencies(
   database: () => OpenedDatabase,
   options: {
-    git?: GitRunner;
+    git?: WorktreeGitPort;
     gh?: GhRunner;
     now?: () => number;
     id?: () => string;
@@ -21,7 +25,9 @@ export function createWorktreeDependencies(
     inboxChanged: (projectIds: string[]) => void;
   },
 ): WorktreeDependencies {
-  const git = options.git ?? createGitCli();
+  const git =
+    options.git ??
+    createWorktreeGit(createGitCli(), options.gh ?? createGhRunner(process.env.SUKUNA_GH ?? null));
   const activity: WorktreeDependencies["activity"] = {
     acquire: (ids) => createWorktreeActivity(database().directories.state).acquire(ids),
   };
@@ -48,7 +54,7 @@ export function createWorktreeDependencies(
     },
     removals: createWorktreeRemovalStorage(git),
     repository: createWorktreeRepository(() => database().db),
-    git: createWorktreeGit(git, options.gh ?? createGhRunner(process.env.SUKUNA_GH ?? null)),
+    git,
     now: options.now ?? (() => Date.now()),
     id: options.id ?? ulid,
     inboxChanged: options.inboxChanged,

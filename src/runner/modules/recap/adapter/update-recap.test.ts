@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { holdSqliteLock } from "../../../../test/sqlite-lock";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -375,8 +374,9 @@ it("US-075: 番の更新で決まったことを記録すると、データの�
     },
   ]);
   try {
-    const git = (...args: string[]) => spawnSync("git", args, { cwd: f.root, encoding: "utf8" });
-    expect(git("init", "-b", "main").status).toBe(0);
+    mkdirSync(join(f.root, ".git"));
+    const projectFiles = () => readdirSync(f.root, { recursive: true }).map(String).sort();
+    const before = projectFiles();
     const id = await f.start("保存先を決める");
     await vi.waitFor(async () =>
       expect((await f.decisions(id)).items).toEqual([
@@ -400,7 +400,7 @@ it("US-075: 番の更新で決まったことを記録すると、データの�
       '- [決定] D1: "データのディレクトリに置く" <!-- seq=1 -->',
       "",
     ]);
-    expect(git("status", "--porcelain")).toMatchObject({ status: 0, stdout: "" });
+    expect(projectFiles()).toEqual(before);
   } finally {
     await f.close();
   }
@@ -641,39 +641,10 @@ it("制限時間を過ぎた応答を破棄し、次の番の完了で未反映�
 });
 
 async function lockDatabase(file: string) {
-  const child = spawn(
-    process.execPath,
-    [
-      "-e",
-      `
-    const Database = require("better-sqlite3");
-    const db = new Database(process.argv[1]);
-    db.exec("BEGIN IMMEDIATE");
-    process.stdout.write("locked");
-    process.stdin.once("end", () => { db.exec("ROLLBACK"); db.close(); });
-    process.stdin.resume();
-  `,
-      file,
-    ],
-    { stdio: ["pipe", "pipe", "inherit"] },
-  );
-  const exit = once(child, "exit");
-  try {
-    const ready = Promise.race([
-      once(child.stdout, "data"),
-      exit.then(() => {
-        throw new Error("テスト用 SQLite のロックを開始できませんでした。");
-      }),
-    ]);
-    expect(String((await ready)[0])).toBe("locked");
-  } catch (error) {
-    child.stdin.end();
-    await exit;
-    throw error;
-  }
+  const writer = holdSqliteLock(file);
+  await writer.locked;
   return async () => {
-    child.stdin.end();
-    expect(await exit).toEqual([0, null]);
+    await writer.release();
   };
 }
 

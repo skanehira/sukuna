@@ -24,9 +24,12 @@ import type { ServerMessage } from "../../../../shared/ws";
 import { WsHub } from "../../../ws-hub";
 import { createProgressRepository } from "./progress-repository";
 import { createTimelineFilePort } from "./timeline-file";
+import { ManualClock } from "../../../../test/manual-clock";
 import { createTimelineWatch } from "./timeline-watch";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
 import { testEnvironment } from "../../../../test/directories";
+import { registeredCommands } from "../../../../test/registered-commands";
+import { randomUUID } from "node:crypto";
 
 function deferred() {
   let resolve = () => {};
@@ -53,21 +56,27 @@ async function fixture() {
       "INSERT INTO projects (id, name, path, default_branch) VALUES ('project', '会計', ?, 'main')",
     )
     .run(home);
-  const agent = new ScriptedAgent({
-    rules: [
-      {
-        match: "^完了を待つ$",
-        steps: [
-          {
-            shell:
-              'count=0; while [ ! -f timeline-release ] && [ "$count" -lt 120 ]; do sleep 0.05; count=$((count+1)); done',
-          },
-          { end: "success" },
-        ],
+  const waitForRelease =
+    'count=0; while [ ! -f timeline-release ] && [ "$count" -lt 120 ]; do sleep 0.05; count=$((count+1)); done';
+  const release = deferred();
+  const agent = new ScriptedAgent(
+    {
+      rules: [
+        {
+          match: "^完了を待つ$",
+          steps: [{ shell: waitForRelease }, { end: "success" }],
+        },
+      ],
+      fallback: [{ text: "応答開始" }, { hold: true }],
+    },
+    randomUUID,
+    registeredCommands({
+      [waitForRelease]: async () => {
+        await release.promise;
+        return { stdout: "", stderr: "", exitCode: 0 };
       },
-    ],
-    fallback: [{ text: "応答開始" }, { hold: true }],
-  });
+    }),
+  );
   const runner = await startRunnerApp({
     database,
     agent,
@@ -118,7 +127,7 @@ async function fixture() {
     cleanups.push(async () => disconnect());
     return { session, controller };
   };
-  return { api, id, client, agent, database, home, fetcher };
+  return { api, id, client, agent, database, home, fetcher, release: release.resolve };
 }
 
 it("同じ表示になる別タスクの相談を下書きから別端末へ渡し、本文とIDを失わず送る", async () => {
@@ -512,7 +521,7 @@ it("本文の位置が分からない旧相談を保存して改稿を断り、�
 });
 
 it("別端末の相談は預かった段階では表示せず、割り込みや自動配達のあと詳細に反映する", async () => {
-  const { api, id, agent, database, home, fetcher } = await fixture();
+  const { api, id, agent, database, home, fetcher, release } = await fixture();
   const send = (
     text: string,
     clientMessageId: string,
@@ -541,7 +550,9 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
   expect(await getComments()).toEqual([]);
 
   const topic = `conversation:${id}` as const;
+  const clock = new ManualClock();
   const watcher = createTimelineWatch({
+    clock,
     database: database.sqlite,
     configDir: home,
     changed: (_id, seq) =>
@@ -582,20 +593,31 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
     );
   expect((await send(queued.text, "queued", "send", [queued])).result).toBe("queued");
   expect(await getComments()).toEqual([]);
+  await clock.advance(400);
   expect(timelineChanges()).toEqual([]);
 
   expect((await send(interrupt.text, "interrupt", "interrupt", [interrupt])).result).toBe(
     "delivered",
   );
-  await expect.poll(() => timelineChanges().length).toBe(1);
+  await expect
+    .poll(async () => {
+      await clock.advance(400);
+      return timelineChanges().length;
+    })
+    .toBe(1);
   expect(await getComments()).toEqual([queued.text, interrupt.text]);
 
   await send("完了を待つ", "working", "interrupt", []);
   await expect.poll(() => agent.sent.at(-1)?.text).toBe("完了を待つ");
   expect((await send(automatically.text, "auto", "send", [automatically])).result).toBe("queued");
   expect(await getComments()).toEqual([queued.text, interrupt.text]);
-  writeFileSync(join(home, "timeline-release"), "");
-  await expect.poll(() => timelineChanges().length).toBe(2);
+  release();
+  await expect
+    .poll(async () => {
+      await clock.advance(400);
+      return timelineChanges().length;
+    })
+    .toBe(2);
   expect(await getComments()).toEqual([queued.text, interrupt.text, automatically.text]);
 }, 15_000);
 

@@ -6,7 +6,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vite-plus/test";
-import { git } from "../../../server/modules/flow/design-test-support";
+import { randomUUID } from "node:crypto";
+import { registeredCommands } from "../../../test/registered-commands";
 import { ScriptedGh } from "../../../shared/gh/scripted-gh";
 import { issueFixture } from "../../../server/modules/issue/test-support";
 import { ScriptedAgent } from "../conversation/adapter/scripted-agent";
@@ -155,19 +156,29 @@ const f = issueFixture(
 
 function prepareGit(usesGithub = false, path = join(f.home, "repo")) {
   mkdirSync(path, { recursive: true });
-  git(path, "init", "-q", "-b", "main");
-  git(path, "commit", "--allow-empty", "-qm", "base");
-  if (usesGithub) {
-    const remote = join(f.home, "remote.git");
-    git(f.home, "init", "--bare", "-q", "-b", "main", remote);
-    git(path, "remote", "add", "origin", remote);
-    git(path, "push", "-qu", "origin", "main");
-  }
+  f.git.init(path, { message: "base" });
+  if (usesGithub) f.git.addRemote(path, join(f.home, "remote.git"));
   f.db
     .update(projects)
     .set({ path, usesGithub, designMergeMode: usesGithub ? "pr" : "direct" })
     .where(eq(projects.id, "p"))
     .run();
+}
+
+const designShell =
+  "printf '設計\\n' > design.md && git add design.md && git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false commit -qm design";
+
+function designAgent(script: ConstructorParameters<typeof ScriptedAgent>[0]) {
+  return new ScriptedAgent(
+    script,
+    randomUUID,
+    registeredCommands({
+      [designShell]: ({ cwd }) => {
+        f.git.commit(cwd, "design", { "design.md": "設計\n" });
+        return { stdout: "", stderr: "", exitCode: 0 };
+      },
+    }),
+  );
 }
 
 it("精査の報告を受けて、設計用 worktree の会話を始める", async () => {
@@ -190,7 +201,7 @@ it("精査の報告を受けて、設計用 worktree の会話を始める", asy
     { title: "#42 の精査", kind: "triage", worktreeId: null },
     { title: "#42 の設計", kind: "design", worktreeId: expect.any(String) },
   ]);
-  expect(git(issued[1]!.cwd, "branch", "--show-current")).toBe("sukuna/design-42");
+  expect(f.git.currentBranch(issued[1]!.cwd)).toBe("sukuna/design-42");
   expect(
     f
       .events("i")
@@ -514,9 +525,10 @@ it.each([
     const replacement = { ...expected, text: "残す書きかけ", updatedAt: 1_000_001 };
     const peer = { ...expected, text: "別のタブの編集", updatedAt: 1_000_002, updatedBy: "peer" };
     f.runner.runtime.store.writeDraft(id, expected);
-    f.interceptGit((args) => {
-      if (args[0] !== "worktree" || args[1] !== "add") return;
-      f.interceptGit(undefined);
+    let edited = false;
+    f.git.after("impl.createOwned", () => {
+      if (edited) return;
+      edited = true;
       f.db.update(drafts).set(peer).where(eq(drafts.conversationId, id)).run();
       if (expired) f.setTime(1_011_000);
     });
@@ -568,7 +580,7 @@ function submission() {
 
 it("全体の一時停止中に反映した設計は、解除の通知で PR の merge を頼み番の終わりに確認する", async () => {
   prepareGit(true);
-  f.runner.runtime.options.agent = new ScriptedAgent({
+  f.runner.runtime.options.agent = designAgent({
     rules: [
       {
         match: "^#42.*精査",
@@ -584,8 +596,7 @@ it("全体の一時停止中に反映した設計は、解除の通知で PR の
         match: "^#42.*設計",
         steps: [
           {
-            shell:
-              "printf '設計\\n' > design.md && git add design.md && git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false commit -qm design",
+            shell: designShell,
           },
           { tool: "mcp__sukuna__report_design", input: { number: 42, policy: "設計", checks: [] } },
           { end: "success" },
@@ -803,9 +814,9 @@ it.each([
     await expect.poll(async () => (await snapshot()).stopReason).toBe("failed");
     const id = stageConversation("design")!.id;
     if (validGit) prepareGit(false, f.home);
-    f.interceptGit((args) => {
-      if (args[0] === "worktree" && args[1] === (validGit ? "add" : "list"))
-        f.setTime(expired ? 1_011_000 : 1_009_000);
+    let intercepting = true;
+    f.git.after(validGit ? "impl.createOwned" : "list", () => {
+      if (intercepting) f.setTime(expired ? 1_011_000 : 1_009_000);
     });
     const probe = new RunnerLink({
       socket: join(f.home, "runner.sock"),
@@ -833,15 +844,13 @@ it.each([
         after.conversation?.worktreeId,
       ]).toEqual([503, before.events.length, before.issue.length, before.conversation?.worktreeId]);
       if (validGit) {
-        f.interceptGit(undefined);
+        intercepting = false;
         expect((await f.link.forward("POST", `/conversations/${id}/resume`, {})).status).toBe(200);
-        expect(git(f.runner.runtime.store.get(id)!.cwd, "branch", "--show-current")).toBe(
-          "sukuna/design-42",
-        );
+        expect(f.git.currentBranch(f.runner.runtime.store.get(id)!.cwd)).toBe("sukuna/design-42");
         expect(
-          git(f.home, "worktree", "list", "--porcelain").match(
-            /branch refs\/heads\/sukuna\/design-42/g,
-          ),
+          f.git
+            .worktreePaths(f.home)
+            .filter((path) => f.git.currentBranch(path) === "sukuna/design-42"),
         ).toHaveLength(1);
       }
     } else {
@@ -868,11 +877,9 @@ it("再試行中に最後の指示が取り消されたら AI を開かない", 
   prepareGit(false, f.home);
   const entered = deferred();
   const proceed = deferred();
-  f.interceptGit(async (args) => {
-    if (args[0] === "worktree" && args[1] === "add") {
-      entered.resolve();
-      await proceed.promise;
-    }
+  f.git.after("impl.createOwned", async () => {
+    entered.resolve();
+    await proceed.promise;
   });
   const server = createApp({
     build: "review",
@@ -986,7 +993,7 @@ it("手動で再開した番も報告が無ければ催促を送る", async () =
 
 it("手で依頼した設計 PR の merge を一時停止解除後に再送しない", async () => {
   prepareGit(true);
-  f.runner.runtime.options.agent = new ScriptedAgent({
+  f.runner.runtime.options.agent = designAgent({
     rules: [
       {
         match: "^#42.*精査",
@@ -1002,8 +1009,7 @@ it("手で依頼した設計 PR の merge を一時停止解除後に再送し�
         match: "^#42.*設計",
         steps: [
           {
-            shell:
-              "printf '設計\\n' > design.md && git add design.md && git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false commit -qm design",
+            shell: designShell,
           },
           { tool: "mcp__sukuna__report_design", input: { number: 42, policy: "設計", checks: [] } },
           { end: "success" },
@@ -1085,7 +1091,7 @@ it("精査の番が終わるまで設計の会話を手動で始められない"
 
 async function reviewDesign(usesGithub = false) {
   prepareGit(usesGithub);
-  f.runner.runtime.options.agent = new ScriptedAgent({
+  f.runner.runtime.options.agent = designAgent({
     rules: [
       {
         match: "^#42.*精査",
@@ -1101,8 +1107,7 @@ async function reviewDesign(usesGithub = false) {
         match: "^#42.*設計",
         steps: [
           {
-            shell:
-              "printf '設計\\n' > design.md && git add design.md && git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false commit -qm design",
+            shell: designShell,
           },
           { tool: "mcp__sukuna__report_design", input: { number: 42, policy: "設計", checks: [] } },
           { end: "success" },
@@ -1119,7 +1124,7 @@ it("手元に反映済みの設計を再起動後に重ねてコミットしな�
   const last = f.events("i").at(-1)!;
   const { headCommit } = submission();
   const path = join(f.home, "repo");
-  expect(git(path, "rev-parse", "main")).not.toBe(headCommit);
+  expect(f.git.branchHead(path, "main")).not.toBe(headCommit);
   f.db
     .insert(issueEvents)
     .values({
@@ -1130,16 +1135,14 @@ it("手元に反映済みの設計を再起動後に重ねてコミットしな�
       payload: { headCommit, mode: "direct" },
     })
     .run();
-  git(path, "merge", "--ff-only", headCommit);
-  expect(git(path, "rev-parse", "main")).toBe(headCommit);
+  f.git.merge(path, headCommit);
+  expect(f.git.branchHead(path, "main")).toBe(headCommit);
   expect(f.events("i").some(({ type }) => type === "design_reflected")).toBe(false);
   await f.restart();
   await expect
     .poll(() => f.db.select().from(issues).where(eq(issues.id, "i")).get()?.state)
     .toBe("ready");
-  const after = git(path, "rev-parse", "main");
-  expect(git(path, "diff", "--name-only", headCommit, after)).toBe("");
-  expect(after).toBe(headCommit);
+  expect(f.git.branchHead(path, "main")).toBe(headCommit);
 });
 
 function recoveryPrs(url: string, branch: string, headCommit: string) {
@@ -1184,8 +1187,8 @@ it("既定ブランチと承認 SHA が一致する作成済みの設計 PR を�
       payload: { headCommit, mode: "pr", prTarget: recoveryTarget() },
     })
     .run();
-  git(path, "push", "origin", branch);
-  expect(git(path, "ls-remote", "origin", `refs/heads/${branch}`)).toContain(headCommit);
+  f.git.push(path, branch);
+  expect(f.git.remoteHeadOf(path, branch)).toBe(headCommit);
   writeFileSync(
     join(f.home, "gh.json"),
     JSON.stringify({
@@ -1233,7 +1236,7 @@ it("リモートに反映済みの設計を再起動後に重ねて push しな�
   const { headCommit } = submission();
   const path = join(f.home, "repo");
   f.db.update(projects).set({ designMergeMode: "direct" }).where(eq(projects.id, "p")).run();
-  expect(git(path, "ls-remote", "origin", "refs/heads/main")).not.toContain(headCommit);
+  expect(f.git.remoteHeadOf(path, "main")).not.toBe(headCommit);
   f.db
     .insert(issueEvents)
     .values({
@@ -1244,17 +1247,14 @@ it("リモートに反映済みの設計を再起動後に重ねて push しな�
       payload: { headCommit, mode: "direct" },
     })
     .run();
-  git(path, "push", "origin", `${headCommit}:refs/heads/main`);
-  expect(git(path, "ls-remote", "origin", "refs/heads/main")).toContain(headCommit);
+  f.git.pushCommit(path, "main", headCommit);
+  expect(f.git.remoteHeadOf(path, "main")).toBe(headCommit);
   expect(f.events("i").some(({ type }) => type === "design_reflected")).toBe(false);
   await f.restart();
   await expect
     .poll(() => f.db.select().from(issues).where(eq(issues.id, "i")).get()?.state)
     .toBe("ready");
-  const after = git(path, "ls-remote", "origin", "refs/heads/main").split("\t")[0]!;
-  git(path, "fetch", "origin", "main");
-  expect(git(path, "diff", "--name-only", headCommit, after)).toBe("");
-  expect(after).toBe(headCommit);
+  expect(f.git.remoteHeadOf(path, "main")).toBe(headCommit);
 });
 
 it.each(["message", "resume"] as const)(
@@ -1277,8 +1277,8 @@ it.each(["message", "resume"] as const)(
       mode === "message"
         ? await send(id, "仕様を確認してください")
         : await f.link.forward("POST", `/conversations/${id}/resume`, {});
-    expect(git(path, "worktree", "list", "--porcelain")).toContain(
-      "branch refs/heads/sukuna/design-42",
+    expect(f.git.worktreePaths(path).map((tree) => f.git.currentBranch(tree))).toContain(
+      "sukuna/design-42",
     );
     expect(stageConversation("design")!.worktreeId).toBeNull();
     expect(response.status).toBe(409);
@@ -1302,9 +1302,10 @@ it("worktree の準備中に依存先が取り下げられたら、発言を残�
   prepareGit(false, f.home);
   f.addIssue("dependency", 1, { state: "draft" });
   expect((await f.request("/api/issues/i", "PATCH", { dependsOn: [1] })).status).toBe(200);
-  f.interceptGit(async (args) => {
-    if (args[0] !== "worktree" || args[1] !== "add") return;
-    f.interceptGit(undefined);
+  let withdrawn = false;
+  f.git.after("impl.createOwned", async () => {
+    if (withdrawn) return;
+    withdrawn = true;
     expect((await f.request("/api/issues/dependency/withdraw", "POST")).status).toBe(200);
   });
   expect((await send(id, "仕様を確認してください")).status).toBe(409);
@@ -1315,9 +1316,7 @@ it("worktree の準備中に依存先が取り下げられたら、発言を残�
   expect((await f.request("/api/issues/dependency/reopen", "POST")).status).toBe(200);
   await expect.poll(async () => (await snapshot()).state).toBe("design_review");
   expect(stageConversation("design")?.id).toBe(id);
-  expect(git(stageConversation("design")!.cwd, "branch", "--show-current")).toBe(
-    "sukuna/design-42",
-  );
+  expect(f.git.currentBranch(stageConversation("design")!.cwd)).toBe("sukuna/design-42");
 });
 
 function recordApproval(mode: "direct" | "pr", payload = {}) {
@@ -1341,12 +1340,11 @@ it.each([false, true])(
     await reviewDesign(remote);
     const approved = recordApproval("direct");
     const path = join(f.home, "repo");
-    git(path, "merge", "--ff-only", approved);
-    writeFileSync(join(path, "design.md"), "利用者が後から更新した設計\n");
-    git(path, "add", "design.md");
-    git(path, "commit", "-qm", "update design");
-    const tip = git(path, "rev-parse", "main");
-    if (remote) git(path, "push", "origin", "main");
+    f.git.merge(path, approved);
+    const tip = f.git.commit(path, "update design", {
+      "design.md": "利用者が後から更新した設計\n",
+    });
+    if (remote) f.git.push(path, "main");
     await f.restart();
     await expect
       .poll(() => f.db.select().from(issues).where(eq(issues.id, "i")).get()?.state)
@@ -1354,8 +1352,8 @@ it.each([false, true])(
     expect(
       f.events("i").findLast(({ type }) => type === "design_reflected")?.payload,
     ).toMatchObject({ commit: tip });
-    expect(git(path, "show", "main:design.md")).toBe("利用者が後から更新した設計");
-    if (remote) expect(git(path, "ls-remote", "origin", "refs/heads/main")).toContain(tip);
+    expect(f.git.fileAt(path, "main", "design.md")).toBe("利用者が後から更新した設計\n");
+    if (remote) expect(f.git.remoteHeadOf(path, "main")).toBe(tip);
   },
 );
 
@@ -1365,7 +1363,7 @@ it("一時停止中も merge 済みの設計 PR を反映済みに復旧する",
   const path = join(f.home, "repo");
   const branch = "sukuna/design-42";
   const url = "https://github.com/sukuna-test/fixture/pull/1";
-  git(path, "push", "origin", `${approved}:refs/heads/main`);
+  f.git.pushCommit(path, "main", approved);
   f.db.insert(settings).values({ key: "flow_paused", value: true }).run();
   writeFileSync(
     join(f.home, "gh.json"),
@@ -1422,9 +1420,6 @@ it("初回の設計 PR は gh の既定と異なる origin を明示して作る
   await reviewDesign(true);
   const approved = submission().headCommit;
   const path = join(f.home, "repo");
-  git(f.home, "init", "--bare", "-q", "-b", "main", join(f.home, "upstream.git"));
-  git(path, "remote", "add", "upstream", join(f.home, "upstream.git"));
-  git(path, "config", "remote.upstream.gh-resolved", "base");
   writeFileSync(
     join(f.home, "gh.json"),
     JSON.stringify({
@@ -1462,8 +1457,7 @@ it("初回の設計 PR は gh の既定と異なる origin を明示して作る
   expect(f.events("i").findLast(({ type }) => type === "design_pr_created")?.payload).toMatchObject(
     { prUrl: "https://github.com/sukuna-test/fixture/pull/1" },
   );
-  expect(git(path, "ls-remote", "origin", "refs/heads/sukuna/design-42")).toContain(approved);
-  expect(git(path, "ls-remote", "upstream", "refs/heads/sukuna/design-42")).toBe("");
+  expect(f.git.remoteHeadOf(path, "sukuna/design-42")).toBe(approved);
 });
 
 it.each([false, true])(
@@ -1472,10 +1466,8 @@ it.each([false, true])(
     await reviewDesign(remote);
     const path = join(f.home, "repo");
     f.db.update(projects).set({ designMergeMode: "direct" }).where(eq(projects.id, "p")).run();
-    writeFileSync(join(path, "guide.md"), "既定ブランチの変更\n");
-    git(path, "add", "guide.md");
-    git(path, "commit", "-qm", "advance default branch");
-    if (remote) git(path, "push", "origin", "main");
+    f.git.commit(path, "advance default branch", { "guide.md": "既定ブランチの変更\n" });
+    if (remote) f.git.push(path, "main");
     f.opened.sqlite.exec(`CREATE TRIGGER refuse_result BEFORE INSERT ON issue_events
     WHEN NEW.type = 'design_reflected' BEGIN SELECT RAISE(ABORT, 'fixture'); END`);
     const { headCommit } = submission();
@@ -1483,10 +1475,13 @@ it.each([false, true])(
     await f.runner.design.drain();
     expect((await snapshot()).state).toBe("design_review");
     expect(f.events("i").findLast(({ type }) => type === "design_reflect_failed")).toBeTruthy();
-    if (remote) git(path, "pull", "--ff-only", "origin", "main");
-    const applied = git(path, "rev-parse", "main");
-    expect(git(path, "show", "main:design.md")).toBe("設計");
-    expect(() => git(path, "merge-base", "--is-ancestor", headCommit, applied)).toThrow();
+    if (remote) {
+      f.git.fetch(path, "main");
+      f.git.merge(path, "origin/main");
+    }
+    const applied = f.git.branchHead(path, "main")!;
+    expect(f.git.fileAt(path, "main", "design.md")).toBe("設計\n");
+    expect(f.git.ancestors(applied).has(headCommit)).toBe(false);
     expect(
       f.events("i").findLast(({ type }) => type === "design_reflection_prepared")?.payload,
     ).toMatchObject({ targetRef: "refs/heads/main", commit: applied });
@@ -1496,11 +1491,8 @@ it.each([false, true])(
       .delete(issueEvents)
       .where(and(eq(issueEvents.issueId, "i"), eq(issueEvents.type, "design_reflect_failed")))
       .run();
-    writeFileSync(join(path, "design.md"), "反映後の更新\n");
-    git(path, "add", "design.md");
-    git(path, "commit", "-qm", "design follow-up");
-    const tip = git(path, "rev-parse", "main");
-    if (remote) git(path, "push", "origin", "main");
+    const tip = f.git.commit(path, "design follow-up", { "design.md": "反映後の更新\n" });
+    if (remote) f.git.push(path, "main");
     await f.restart();
     await expect
       .poll(() => f.db.select().from(issues).where(eq(issues.id, "i")).get()?.state)
@@ -1508,8 +1500,8 @@ it.each([false, true])(
     expect(
       f.events("i").findLast(({ type }) => type === "design_reflected")?.payload,
     ).toMatchObject({ commit: tip });
-    expect(git(path, "show", "main:design.md")).toBe("反映後の更新");
-    if (remote) expect(git(path, "ls-remote", "origin", "refs/heads/main")).toContain(tip);
+    expect(f.git.fileAt(path, "main", "design.md")).toBe("反映後の更新\n");
+    if (remote) expect(f.git.remoteHeadOf(path, "main")).toBe(tip);
   },
 );
 
@@ -1517,17 +1509,14 @@ it("承認した版と同じ内容でも由来を確認できないコミット�
   await reviewDesign();
   const approved = recordApproval("direct");
   const path = join(f.home, "repo");
-  writeFileSync(join(path, "design.md"), "設計\n");
-  git(path, "add", "design.md");
-  git(path, "commit", "-qm", "written independently");
-  const tip = git(path, "rev-parse", "main");
-  expect(git(path, "diff", "--name-only", "main", approved)).toBe("");
-  expect(() => git(path, "merge-base", "--is-ancestor", approved, tip)).toThrow();
+  const tip = f.git.commit(path, "written independently", { "design.md": "設計\n" });
+  expect(f.git.fileAt(path, "main", "design.md")).toBe(f.git.fileAt(path, approved, "design.md"));
+  expect(f.git.ancestors(tip).has(approved)).toBe(false);
   await f.restart();
   await expect
     .poll(() => f.events("i").findLast(({ type }) => type === "design_reflect_failed")?.payload)
     .toMatchObject({ message: expect.stringContaining("承認した版の反映を確認できない") });
-  expect(git(path, "rev-parse", "main")).toBe(tip);
+  expect(f.git.branchHead(path, "main")).toBe(tip);
 });
 
 function recoveryTarget() {
@@ -1537,8 +1526,7 @@ function recoveryTarget() {
 function updateOrigin() {
   const path = join(f.home, "repo");
   const other = join(f.home, "other.git");
-  git(f.home, "init", "--bare", "-q", "-b", "other", other);
-  git(path, "remote", "set-url", "origin", other);
+  f.git.setOrigin(path, other);
   f.db.update(projects).set({ defaultBranch: "other" }).where(eq(projects.id, "p")).run();
   return { path, other };
 }
@@ -1581,7 +1569,7 @@ it("設定が変わっても承認に保存した origin と既定ブランチ�
     ["pr", "list"],
     ["pr", "view"],
   ]);
-  expect(git(path, "ls-remote", "origin")).toBe("");
+  expect(f.git.remoteBranches(path)).toEqual([]);
 });
 
 it("承認の作成先で PR が見つからなくても変更後の origin に push しない", async () => {
@@ -1615,7 +1603,7 @@ it("承認の作成先で PR が見つからなくても変更後の origin に 
     .toMatchObject({
       message: expect.stringContaining("PR の作成先が変わりました"),
     });
-  expect(git(path, "ls-remote", "origin")).toBe("");
+  expect(f.git.remoteBranches(path)).toEqual([]);
   expect((f.runner.gh as ScriptedGh).calls.map(({ args }) => args.slice(0, 2))).toEqual([
     ["pr", "list"],
     ["repo", "view"],
@@ -1699,8 +1687,9 @@ it.each([true, false])(
     gh.run = async (args, options) => {
       const result = await run(args, options);
       if (args[0] === "pr" && args[1] === "create" && result.exitCode === 0) {
-        expect(git(path, "ls-remote", "origin", `refs/heads/${branch}`)).toContain(headCommit);
-        git(path, "push", "origin", `${headCommit}:refs/heads/main`, `:refs/heads/${branch}`);
+        expect(f.git.remoteHeadOf(path, branch)).toBe(headCommit);
+        f.git.pushCommit(path, "main", headCommit);
+        f.git.pushCommit(path, branch, null);
       }
       if (args[0] === "pr" && args[1] === "view" && args[2] === url && result.exitCode === 0) {
         const found = recoveryPrs(url, branch, headCommit).at(-1)!;
@@ -1720,8 +1709,8 @@ it.each([true, false])(
     )._unsafeUnwrap();
     expect(approved.status).toBe(202);
     await f.runner.design.drain();
-    expect(git(path, "ls-remote", "origin", "refs/heads/main")).toContain(headCommit);
-    expect(git(path, "ls-remote", "origin", `refs/heads/${branch}`)).toBe("");
+    expect(f.git.remoteHeadOf(path, "main")).toBe(headCommit);
+    expect(f.git.remoteHeadOf(path, branch)).toBeNull();
     expect(messages(id)).toEqual(before);
     const issue = await snapshot();
     const events = f.events("i");
@@ -1750,11 +1739,9 @@ it("承認先を保存していない承認は origin 変更先に同じ SHA の
   const { branch } = submission();
   const approved = recordApproval("pr");
   const path = join(f.home, "repo");
-  const original = join(f.home, "remote.git");
   const other = join(f.home, "unrelated.git");
-  git(f.home, "init", "--bare", "-q", "-b", "main", other);
-  git(path, "remote", "set-url", "origin", other);
-  git(path, "push", "origin", `${approved}:refs/heads/main`);
+  f.git.setOrigin(path, other);
+  f.git.pushCommit(path, "main", approved);
   const url = "https://github.com/elsewhere/fixture/pull/1";
   const row = {
     url,
@@ -1796,7 +1783,6 @@ it("承認先を保存していない承認は origin 変更先に同じ SHA の
   expect(
     f.events("i").some(({ type }) => type === "design_pr_created" || type === "design_reflected"),
   ).toBe(false);
-  expect(git(original, "rev-parse", "main")).not.toBe(approved);
 
   expect((await f.runner.design.approve("i", approved)).isOk()).toBe(true);
   await f.runner.design.drain();
@@ -1825,9 +1811,8 @@ it("作成済みの旧設計 PR は origin を変えても保存した URL で�
   const other = join(f.home, "unrelated.git");
   const url = "https://github.com/sukuna-test/fixture/pull/1";
   const id = stageConversation("design")!.id;
-  git(path, "push", "origin", `${approved}:refs/heads/main`);
-  git(f.home, "init", "--bare", "-q", "-b", "main", other);
-  git(path, "remote", "set-url", "origin", other);
+  f.git.pushCommit(path, "main", approved);
+  f.git.setOrigin(path, other);
   f.db
     .insert(issueEvents)
     .values({

@@ -89,6 +89,7 @@ export interface WorktreeGitPort {
     Result<{ release(): Promise<void>; files?: { path: string; key: string }[] }, WorktreeError>
   >;
   mergedPrHeads(cwd: string, urls: string[]): Promise<string[]>;
+  commonDir(cwd: string): Promise<Result<string, WorktreeError>>;
 }
 export interface WorktreeUnitOfWorkPort {
   run<T>(

@@ -1,10 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vite-plus/test";
 import { createApp } from "../../../server/app";
 import { createDesignDependencies } from "../../../server/modules/flow/adapter/design-dependencies";
-import { git } from "../../../server/modules/flow/design-test-support";
 import { incomingWith } from "../../../server/modules/identity/test-support";
 import { issueFixture } from "../../../server/modules/issue/test-support";
 import { designResponseSchema, designSubmittedSchema } from "../../../shared/api/design";
@@ -13,6 +12,7 @@ import { projects, settings } from "../../../shared/db/schema";
 import type { AgentScript } from "../../../shared/agent-script";
 import { ScriptedAgent } from "../conversation/adapter/scripted-agent";
 import { conflictInstruction } from "./domain/instructions";
+import { registeredCommands, type RegisteredCommand } from "../../../test/registered-commands";
 
 const f = issueFixture(
   { rules: [], fallback: [{ hold: true }] },
@@ -21,6 +21,7 @@ const f = issueFixture(
     autoStages: ["triage", "design"],
   },
 );
+const done = { stdout: "", stderr: "", exitCode: 0 };
 
 const commitCommand =
   "git -c user.name='Test' -c user.email='test@example.test' -c commit.gpgsign=false";
@@ -58,30 +59,83 @@ function mergeDefault(usesGithub: boolean) {
   return `${usesGithub ? "git fetch -q origin main && " : ""}${commitCommand} merge --no-edit ${source} >/dev/null 2>&1; printf 'first\\n%s\\ndesign\\nlast\\n' "$(git show ${source}:design.md | sed -n 2p)" > design.md && git add design.md && ${commitCommand} commit -qm resolve`;
 }
 
+const rewriteOutside = `${commitCommand} merge --no-edit main >/dev/null 2>&1; printf 'first edited\\nmain\\ndesign\\nlast\\n' > design.md && git add design.md && ${commitCommand} commit -qm resolve`;
+const addOther = `${mergeDefault(false)} && printf 'other\\n' > other.md && git add other.md && ${commitCommand} commit -qm other`;
+const keepRemoved = `${commitCommand} merge --no-edit main >/dev/null 2>&1; git add design.md && ${commitCommand} commit -qm resolve`;
+const leftover = `${commitCommand} merge --no-edit main >/dev/null 2>&1; git add design.md && ${commitCommand} commit -qm leftover`;
+const askFirst = `${commitCommand} merge --no-edit main >/dev/null 2>&1; git status --short`;
+const advanceAgain = `printf 'first\\nmain-next\\nlast\\n' > design.md && ${commitCommand} commit -qam main-next`;
+
 type Rule = AgentScript["rules"][number];
+
+const mainLine = (_cwd: string, source: string) =>
+  f.git.fileAt(repository(), source, "design.md")?.split("\n")[1] ?? "";
+const resolveWith =
+  (source: string, contents: (cwd: string) => Record<string, string | null>): RegisteredCommand =>
+  ({ cwd }) => {
+    if (source === "origin/main") f.git.fetch(repository(), "main");
+    f.git.merge(cwd, source);
+    f.git.commit(cwd, "resolve", contents(cwd));
+    return done;
+  };
+const commands = (): Record<string, RegisteredCommand> => {
+  let round = 1;
+  return {
+    [designRule.steps[0]!.shell!]: ({ cwd }) => {
+      f.git.commit(cwd, "design", { "design.md": "first\ndesign\nlast\n" });
+      return done;
+    },
+    ...Object.fromEntries(
+      [false, true].map((usesGithub) => {
+        const source = usesGithub ? "origin/main" : "main";
+        return [
+          mergeDefault(usesGithub),
+          resolveWith(source, (cwd) => ({
+            "design.md": `first\n${mainLine(cwd, source)}\ndesign\nlast\n`,
+          })),
+        ];
+      }),
+    ),
+    [rewriteOutside]: resolveWith("main", () => ({
+      "design.md": "first edited\nmain\ndesign\nlast\n",
+    })),
+    [addOther]: resolveWith("main", (cwd) => ({
+      "design.md": `first\n${mainLine(cwd, "main")}\ndesign\nlast\n`,
+      "other.md": "other\n",
+    })),
+    [keepRemoved]: resolveWith("main", () => ({})),
+    [leftover]: resolveWith("main", () => ({})),
+    [askFirst]: ({ cwd }) => {
+      f.git.merge(cwd, "main");
+      return { stdout: "UU design.md\n", stderr: "", exitCode: 0 };
+    },
+    [advanceAgain]: () => {
+      round += 1;
+      f.git.commit(repository(), `main-${round}`, {
+        "design.md": `first\nmain-${round}\nlast\n`,
+      });
+      return done;
+    },
+  };
+};
 
 function setup(conflictSteps: Rule["steps"], usesGithub = false, extra: Rule[] = []) {
   const path = repository();
-  mkdirSync(path, { recursive: true });
-  git(path, "init", "-q", "-b", "main");
-  writeFileSync(join(path, "design.md"), "first\nold\nlast\n");
-  git(path, "add", "design.md");
-  git(path, "commit", "-qm", "base");
-  if (usesGithub) {
-    const remote = join(f.home, "remote.git");
-    git(f.home, "init", "--bare", "-q", "-b", "main", remote);
-    git(path, "remote", "add", "origin", remote);
-    git(path, "push", "-qu", "origin", "main");
-  }
+  f.git.init(path, { files: { "design.md": "first\nold\nlast\n" }, message: "base" });
+  if (usesGithub) f.git.addRemote(path, join(f.home, "remote.git"));
   f.db
     .update(projects)
     .set({ path, usesGithub, designMergeMode: "direct" })
     .where(eq(projects.id, "p"))
     .run();
-  f.runner.runtime.options.agent = new ScriptedAgent({
-    rules: [triageRule, designRule, { match: conflictMatch, steps: conflictSteps }, ...extra],
-    fallback: [{ hold: true }],
-  });
+  f.runner.runtime.options.agent = new ScriptedAgent(
+    {
+      rules: [triageRule, designRule, { match: conflictMatch, steps: conflictSteps }, ...extra],
+      fallback: [{ hold: true }],
+    },
+    randomUUID,
+    registeredCommands(commands()),
+  );
 }
 
 const app = () =>
@@ -91,6 +145,7 @@ const app = () =>
       () => f.db,
       () => f.link,
       () => {},
+      f.git.serverDesignPort(),
     ),
   });
 const design = async () =>
@@ -116,11 +171,9 @@ const toolResults = () =>
 
 function advanceDefault(line: string, usesGithub = false) {
   const path = repository();
-  writeFileSync(join(path, "design.md"), `first\n${line}\nlast\n`);
-  git(path, "add", "design.md");
-  git(path, "commit", "-qm", line);
-  if (usesGithub) git(path, "push", "-q", "origin", "main");
-  return git(path, "rev-parse", "HEAD");
+  const head = f.git.commit(path, line, { "design.md": `first\n${line}\nlast\n` });
+  if (usesGithub) f.git.push(path, "main");
+  return head;
 }
 
 async function approveConflicting(usesGithub = false) {
@@ -174,12 +227,11 @@ it.each([false, true])(
       mode: "direct",
       carriedFrom: developerApproval.seq,
     });
-    const reflected = usesGithub ? join(f.home, "remote.git") : repository();
-    expect(git(reflected, "show", "main:design.md")).toBe("first\nmain\ndesign\nlast");
-    expect(git(reflected, "rev-list", "--parents", "-n", "1", "main").split(" ")).toEqual([
-      git(reflected, "rev-parse", "main"),
-      target,
-    ]);
+    const reflected = usesGithub
+      ? f.git.remoteHeadOf(repository(), "main")!
+      : f.git.branchHead(repository(), "main")!;
+    expect(f.git.fileAt(repository(), reflected, "design.md")).toBe("first\nmain\ndesign\nlast\n");
+    expect(f.git.commits.get(reflected)?.parents).toEqual([target]);
     expect((await design()).reflection).toMatchObject({ carried: true });
   },
 );
@@ -212,12 +264,12 @@ it("一時停止中にぶつかると衝突を解く指示を送らず、解除�
 it.each([
   {
     kind: "衝突した箇所のほかも書き換える",
-    shell: `${commitCommand} merge --no-edit main >/dev/null 2>&1; printf 'first edited\\nmain\\ndesign\\nlast\\n' > design.md && git add design.md && ${commitCommand} commit -qm resolve`,
+    shell: rewriteOutside,
     changedPaths: ["design.md"],
   },
   {
     kind: "衝突しなかった設計書を足す",
-    shell: `${mergeDefault(false)} && printf 'other\\n' > other.md && git add other.md && ${commitCommand} commit -qm other`,
+    shell: addOther,
     changedPaths: ["other.md"],
   },
 ])("AI が $kind と、引き継がずに設計レビューへ戻す", async ({ shell, changedPaths }) => {
@@ -232,7 +284,7 @@ it.each([
     status: "reviewing",
     conflict: { paths: ["design.md"], carried: false, reason: "changed", changedPaths },
   });
-  expect(git(repository(), "rev-parse", "main")).toBe(target);
+  expect(f.git.branchHead(repository(), "main")).toBe(target);
   expect(toolResults()).toContain(
     `衝突した箇所のほかにも変わった設計書があるため (${changedPaths[0]})、設計レビューにしました。番を終えてください`,
   );
@@ -241,7 +293,7 @@ it.each([
 it("既定ブランチが消した設計書を AI が残して解くと、ファイルの衝突として引き継がずに設計レビューへ戻す", async () => {
   setup([
     {
-      shell: `${commitCommand} merge --no-edit main >/dev/null 2>&1; git add design.md && ${commitCommand} commit -qm resolve`,
+      shell: keepRemoved,
     },
     report,
     { end: "success" },
@@ -249,9 +301,7 @@ it("既定ブランチが消した設計書を AI が残して解くと、ファ
   f.addIssue("i", 42, { title: "在庫", state: "draft" });
   expect((await f.request("/api/issues/i/confirm", "POST")).status).toBe(200);
   await expect.poll(issueState, flowWait).toBe("design_review");
-  git(repository(), "rm", "-q", "design.md");
-  git(repository(), "commit", "-qm", "remove design");
-  const target = git(repository(), "rev-parse", "HEAD");
+  const target = f.git.commit(repository(), "remove design", { "design.md": null });
   expect((await f.runner.design.approve("i", submission().headCommit)).isOk()).toBe(true);
 
   await expect.poll(() => submission().resolvedConflict, flowWait).toBeDefined();
@@ -267,7 +317,7 @@ it("既定ブランチが消した設計書を AI が残して解くと、ファ
       changedPaths: ["design.md"],
     },
   });
-  expect(git(repository(), "rev-parse", "main")).toBe(target);
+  expect(f.git.branchHead(repository(), "main")).toBe(target);
 });
 
 it("衝突の解消待ちのあいだに反映のしかたが PR に変わると、引き継がずに設計レビューへ戻す", async () => {
@@ -291,13 +341,13 @@ it("衝突の解消待ちのあいだに反映のしかたが PR に変わると
     status: "reviewing",
     conflict: { paths: ["design.md"], carried: false, reason: "mode_changed", changedPaths: [] },
   });
-  expect(git(repository(), "rev-parse", "main")).toBe(target);
+  expect(f.git.branchHead(repository(), "main")).toBe(target);
 });
 
 it("どちらを残すか AI が尋ねて止まり、答えると衝突の解消が続いて反映される", async () => {
   setup(
     [
-      { shell: `${commitCommand} merge --no-edit main >/dev/null 2>&1; git status --short` },
+      { shell: askFirst },
       {
         tool: "mcp__sukuna__report_needs_human",
         input: {
@@ -339,19 +389,11 @@ it("どちらを残すか AI が尋ねて止まり、答えると衝突の解消
   expect(sent.status).toBe(200);
 
   await expect.poll(issueState, flowWait).toBe("ready");
-  expect(git(repository(), "show", "main:design.md")).toBe("first\nmain\ndesign\nlast");
+  expect(f.git.fileAt(repository(), "main", "design.md")).toBe("first\nmain\ndesign\nlast\n");
 });
 
 it("AI が衝突を 2 回解いた後もぶつかると、反映を止めて理由を出し設計レビューのままにする", async () => {
-  const counter = join(f.home, "rounds");
-  setup([
-    { shell: mergeDefault(false) },
-    report,
-    {
-      shell: `n=$(( $(cat '${counter}' 2>/dev/null || echo 1) + 1 )); echo $n > '${counter}'; printf 'first\\nmain-%s\\nlast\\n' $n > '${repository()}/design.md' && git -C '${repository()}' add design.md && ${commitCommand} -C '${repository()}' commit -qm main-$n`,
-    },
-    { end: "success" },
-  ]);
+  setup([{ shell: mergeDefault(false) }, report, { shell: advanceAgain }, { end: "success" }]);
   await approveConflicting();
 
   await expect
@@ -367,7 +409,7 @@ it("AI が衝突を 2 回解いた後もぶつかると、反映を止めて理�
       .map(({ payload }) => objectOf(payload).round),
   ).toEqual([1, 2]);
   expect(await issueState()).toBe("design_review");
-  expect(git(repository(), "show", "main:design.md")).toBe("first\nmain-3\nlast");
+  expect(f.git.fileAt(repository(), "main", "design.md")).toBe("first\nmain-3\nlast\n");
 
   await f.runner.design.drain();
   f.db.insert(settings).values({ key: "flow_paused", value: true }).run();
@@ -392,13 +434,7 @@ it.each([
   },
   {
     kind: "衝突の印を残して報告した",
-    steps: [
-      {
-        shell: `${commitCommand} merge --no-edit main >/dev/null 2>&1; git add design.md && ${commitCommand} commit -qm leftover`,
-      },
-      report,
-      { end: "success" },
-    ],
+    steps: [{ shell: leftover }, report, { end: "success" }],
     reply: () =>
       "衝突の印が残っています (design.md)。解いてコミットしてから、もう一度 report_design で報告してください",
   },
@@ -421,7 +457,7 @@ it("設計書と同じファイルに未コミットの変更があると反映�
   f.addIssue("i", 42, { title: "在庫", state: "draft" });
   expect((await f.request("/api/issues/i/confirm", "POST")).status).toBe(200);
   await expect.poll(issueState, flowWait).toBe("design_review");
-  writeFileSync(join(repository(), "design.md"), "first\nlocal\nlast\n");
+  f.git.edit(repository(), "design.md", "first\nlocal\nlast\n");
 
   expect((await f.runner.design.approve("i", submission().headCommit)).isOk()).toBe(true);
   await f.runner.design.drain();
