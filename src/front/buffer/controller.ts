@@ -13,7 +13,7 @@ import { CommandRegistry, CommandRetry, executeCommand } from "./commands";
 import { PositionStore, type Jump, type SavedPosition } from "./position-store";
 import { RightWindow, type RightView } from "./right-window";
 import { JumpHistory } from "./jump-history";
-import type { LineInfo, LineKind, OpenTarget } from "./line";
+import { imageRun, type LineInfo, type LineKind, type OpenTarget } from "./line";
 import { menuAt, stepMenu } from "./menu";
 import { findSeqLine } from "./seq-index";
 import type { ClipboardPort } from "./clipboard";
@@ -278,6 +278,18 @@ export class BufferController {
         where: "メニューの行",
         lines: ["menu"],
         run: () => this.stepMenu(direction),
+      });
+    for (const [name, label, direction] of [
+      ["image.row.prev", "画像の並びの左の画像を選ぶ", -1],
+      ["image.row.next", "画像の並びの右の画像を選ぶ", 1],
+    ] as const)
+      this.actions.register({
+        name,
+        label,
+        group: "会話",
+        where: "画像の行",
+        lines: ["image"],
+        run: () => this.stepImageRow(direction),
       });
     for (const [name, label, group, run] of builtins)
       this.actions.register({
@@ -812,6 +824,15 @@ export class BufferController {
     if (!handle) return;
     const line = handle.position().line;
     const next = stepMenu(handle.lines(), line, direction);
+    if (next !== line) handle.moveCursor?.(next);
+  }
+  private stepImageRow(direction: 1 | -1): void {
+    const handle = this.window(this.state.active);
+    if (!handle) return;
+    const line = handle.position().line;
+    const run = imageRun(handle.lines(), line);
+    if (!run) return;
+    const next = Math.max(run.start, Math.min(run.end - 1, line + direction));
     if (next !== line) handle.moveCursor?.(next);
   }
   private stepField(delta: number): void {

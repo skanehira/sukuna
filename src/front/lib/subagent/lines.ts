@@ -6,7 +6,7 @@ import {
   type SubagentStatus,
 } from "../../../shared/conversation/subagents";
 import { bandAfter, type Band } from "../../buffer/band";
-import type { ColumnDef, LineInfo } from "../../buffer/line";
+import { withImageModal, type ColumnDef, type LineInfo, type OpenImages } from "../../buffer/line";
 import {
   eventLines,
   groupedLines,
@@ -106,6 +106,7 @@ export type SubagentDisplay = {
   toggleResult(seq: number): void;
   openDiff(seq: number): void;
   openLaunch(toolUseId: string): void;
+  openImages: OpenImages;
 };
 
 function inputText(launch: ToolUseEvent | null, key: string): string | null {
@@ -140,10 +141,13 @@ function recordLines(run: SubagentRun<SubagentEvent>, display: SubagentDisplay):
       const summary = resultSummaryId(event.seq);
       blocks.push({
         event,
-        lines: eventLines(event, id, cwd, null, display.openResults.has(event.seq), {
-          use: use?.event.type === "tool_use" ? use.event : undefined,
-          follows,
-        }).map((line) =>
+        lines: withImageModal(
+          eventLines(event, id, cwd, null, display.openResults.has(event.seq), {
+            use: use?.event.type === "tool_use" ? use.event : undefined,
+            follows,
+          }),
+          display.openImages,
+        ).map((line) =>
           line.id === summary ? { ...line, open: () => display.toggleResult(event.seq) } : line,
         ),
       });

@@ -15,7 +15,6 @@ import {
   Decoration,
   drawSelection,
   EditorView,
-  highlightActiveLine,
   scrollPastEnd as scrollBeyondEnd,
   ViewPlugin,
   type ViewUpdate,
@@ -31,7 +30,7 @@ import {
 import type { SavedPosition } from "./position-store";
 import { menuAt, numberMenus, numberMenuOperation } from "./menu";
 import { FrameContext } from "./Frame";
-import { applyVim, vimCount, vimMode } from "./keymap/apply-vim";
+import { applyVim, runVisualMotion, vimCount, vimMode } from "./keymap/apply-vim";
 import { canPlaceCursor, initialLine, placeCursor } from "./no-cursor";
 import { findGroupLine, findSeqLine } from "./seq-index";
 import {
@@ -100,6 +99,32 @@ const characterSelection = ViewPlugin.define(
       const cursor = visualLineEndCursor(update.view);
       if (cursor) ranges.push(cursor);
       this.decorations = Decoration.set(ranges, true);
+    },
+  }),
+  { decorations: (plugin) => plugin.decorations },
+);
+
+const activeLineMark = Decoration.line({ class: "cm-activeLine" });
+
+function activeLines(view: EditorView) {
+  const { state } = view;
+  const lines = state.field(bufferField).lines;
+  const starts = new Set<number>();
+  for (const { head } of state.selection.ranges) {
+    if (lines[state.doc.lineAt(head).number - 1]?.kind !== "image")
+      starts.add(view.lineBlockAt(head).from);
+  }
+  return Decoration.set(
+    [...starts].map((start) => activeLineMark.range(start)),
+    true,
+  );
+}
+
+const cursorLine = ViewPlugin.define(
+  (view) => ({
+    decorations: activeLines(view),
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.selectionSet) this.decorations = activeLines(update.view);
     },
   }),
   { decorations: (plugin) => plugin.decorations },
@@ -313,6 +338,18 @@ function carryVisualSelection(
   return EditorSelection.create(ranges, selection.mainIndex);
 }
 
+type BlockColumns = { anchor: number; head: number };
+
+function restoreVisualBlock(view: EditorView, columns: BlockColumns): void {
+  if (!getCM(view)?.state.vim?.visualBlock) return;
+  const { doc, selection } = view.state;
+  const { ranges, mainIndex } = selection;
+  const row = (index: number) => doc.lineAt(ranges[index].from).number - 1;
+  const anchor = { line: row(mainIndex === 0 ? ranges.length - 1 : 0), ch: columns.anchor };
+  const head = { line: row(mainIndex), ch: columns.head };
+  runVisualMotion(view, () => [anchor, head], { scroll: false });
+}
+
 export function Buffer({
   side,
   posKey,
@@ -381,7 +418,7 @@ export function Buffer({
       vim(),
       characterSelection,
       drawSelection(),
-      highlightActiveLine(),
+      cursorLine,
       EditorView.lineWrapping,
       ...(config.scrollPastEnd ? [scrollBeyondEnd()] : []),
       EditorState.allowMultipleSelections.of(true),
@@ -418,7 +455,7 @@ export function Buffer({
       const line = state.doc.lineAt(state.selection.main.head).number - 1;
       view.scrollDOM.classList.toggle(
         MENU_ON_CURSOR,
-        state.field(bufferField).lines[line]?.kind === "menu",
+        ["menu", "image"].includes(state.field(bufferField).lines[line]?.kind ?? ""),
       );
     };
     cm?.on("vim-mode-change", updateCursorMode);
@@ -442,6 +479,9 @@ export function Buffer({
       const follow = config.followTail && !isBusy(view);
       const vimState = getCM(view)?.state.vim;
       const number = Number(vimCount(view));
+      const blockColumns: BlockColumns | undefined = vimState?.visualBlock
+        ? { anchor: vimState.sel.anchor.ch, head: vimState.sel.head.ch }
+        : undefined;
       let menuChanged = false;
       for (const { intent, op, changes } of batch.operations) {
         const nextLines = contentLines(op.content);
@@ -477,6 +517,7 @@ export function Buffer({
         currentLines = nextLines;
       }
       view.dispatch(bufferTransaction(batch.changes, batch.content, batch.rebuild, options));
+      if (options.selection !== undefined && blockColumns) restoreVisualBlock(view, blockColumns);
       if (menuChanged) {
         const cm = getCM(view);
         if (cm) Vim.handleKey(cm, "<Esc>", "mapping");

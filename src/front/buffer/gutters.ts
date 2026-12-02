@@ -1,6 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import { gutter, GutterMarker } from "@codemirror/view";
 import { markField, type BufferMarks } from "./marks";
+import { imageRun } from "./line";
 import { menuRun } from "./menu";
 import { bufferField } from "./state";
 import { CURSOR_NUMBER, MARK_GUTTER, NUM_GUTTER, sideMetrics, type BufferSide } from "./theme";
@@ -77,7 +78,7 @@ function numberGutter(): Extension {
       const number = view.state.doc.lineAt(block.from).number;
       const lines = view.state.field(bufferField).lines;
       const head = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
-      const cursor = (menuRun(lines, head)?.start ?? head) + 1;
+      const cursor = ((menuRun(lines, head) ?? imageRun(lines, head))?.start ?? head) + 1;
       const sourceNumber = lines[number - 1]?.lineNumber;
       return new NumberMarker(String(sourceNumber ?? number), number === cursor);
     },

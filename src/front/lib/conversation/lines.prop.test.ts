@@ -162,8 +162,8 @@ test.prop([
     expect(lines.slice(1)).toEqual([
       ...eventLines(resultEvent(text.join("\n")), "c1", "/project", null, true).slice(1),
       ...images.map((id, index) => ({
-        kind: "tool",
-        text: `     画像 ${index + 1} / ${images.length} (Enter で開く)`,
+        kind: "image",
+        text: `     画像 ${index + 1} / ${images.length}`,
         seq: 9,
         image: {
           url: `/api/conversations/c1/images/${id}`,

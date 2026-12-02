@@ -73,6 +73,39 @@ const records: Record<string, Event[]> = {
     },
   ],
   t1: [asked("在庫も"), launch(2, "inner", "在庫を調べる"), started(3, "inner")],
+  shots: [
+    asked("撮って"),
+    launch(2, "agent", "画面を撮る"),
+    started(3, "agent"),
+    {
+      seq: 4,
+      createdAt: at,
+      type: "tool_use",
+      payload: {
+        tool_use_id: "shot",
+        name: "take_screenshot",
+        input: {},
+        parent_tool_use_id: "agent",
+      },
+    },
+    {
+      seq: 5,
+      createdAt: at,
+      type: "tool_result",
+      payload: {
+        tool_use_id: "shot",
+        is_error: false,
+        content: "",
+        truncated: false,
+        bytes: 0,
+        parent_tool_use_id: "agent",
+        images: ["A", "B"].map((id) => ({
+          id: `01J0000000000000000000000${id}`,
+          media_type: "image/png",
+        })),
+      },
+    },
+  ],
 };
 const conversation = (id: string, title: string, parent: string | null): Snapshot => ({
   conversation: {
@@ -102,6 +135,7 @@ const conversation = (id: string, title: string, parent: string | null): Snapsho
 const snapshots: Record<string, Snapshot> = {
   c: conversation("c", "決済", null),
   t1: conversation("t1", "在庫のスレッド", "c"),
+  shots: conversation("shots", "撮影", null),
 };
 const api = createConversationApi(async (input) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -132,7 +166,7 @@ const env = { clientId: "tab", id: () => "id", now: () => at, schedule: () => ()
 function socket(): RealtimeSocket {
   return { onopen: null, onclose: null, onmessage: null, onerror: null, send() {}, close() {} };
 }
-async function openConversation(items: StockItem[] = []) {
+async function openConversation(items: StockItem[] = [], id = "c") {
   const navigation = createNavigation({ kind: "home" }, () => {});
   const controller = new BufferController({ navigate: navigation.navigate });
   const realtime = socket();
@@ -152,7 +186,7 @@ async function openConversation(items: StockItem[] = []) {
       />
     </SWRConfig>,
   );
-  await act(async () => controller.navigate("/conversations/c"));
+  await act(async () => controller.navigate(`/conversations/${id}`));
   await screen.findByText("▸ ツールの実行を表示 (1 件)", { exact: true });
   return { controller, realtime };
 }
@@ -189,6 +223,22 @@ it("会話の画面で、まとまりを開いて起動の行で Enter を押す
 
   const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
   expect(text(lineView(shown)).slice(4, 6)).toEqual(["依頼", "期限を調べるの依頼"]);
+});
+
+it("（US-014）サブエージェントの表示で画像を含む結果を開き、画像の行で Enter を押すと、その結果の画像の並びと行の位置で画像のモーダルが開く", async () => {
+  const { controller } = await openConversation([], "shots");
+
+  await press(controller, "main", "▸ ツールの実行を表示 (1 件)", "Enter");
+  await press(controller, "main", "● Agent(画面を撮る)", "Enter");
+  await screen.findByRole("region", { name: "サブエージェント: 画面を撮る" });
+  await press(controller, "right", "▸ ツールの実行を表示 (1 件)", "Enter");
+  await press(controller, "right", "  ▸ 結果を表示 (画像 2 件)", "Enter");
+  await press(controller, "right", "     画像 2 / 2", "Enter");
+
+  expect(controller.snapshot().imageModal).toEqual({
+    urls: ["A", "B"].map((id) => `/api/conversations/shots/images/01J0000000000000000000000${id}`),
+    index: 1,
+  });
 });
 
 it("サブエージェントのツールの行を引用した質問の印は、会話の本文で起動の行に付き、次の印へでそこへ移る", async () => {

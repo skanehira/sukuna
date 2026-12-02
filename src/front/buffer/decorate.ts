@@ -1,7 +1,14 @@
 import type { EditorState, Range } from "@codemirror/state";
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view";
 import { BOUNDARY, bandOf, speakerBand, type Band } from "./band";
-import { columnSpans, columnWidth, type ColumnDef, type LineInfo, type LineKind } from "./line";
+import {
+  columnSpans,
+  columnWidth,
+  imageRun,
+  type ColumnDef,
+  type LineInfo,
+  type LineKind,
+} from "./line";
 import { menuRun } from "./menu";
 import {
   BAND_AI,
@@ -118,6 +125,7 @@ function lineDecoration(
   index: number,
   band: Band | null,
   def: ColumnDef | undefined,
+  end = index + 1,
 ): Decoration {
   const line = lines[index];
   const classes = [`${KIND_CLASS}${line.kind}`];
@@ -126,7 +134,7 @@ function lineDecoration(
   } else if (isBody(line) && band !== null) {
     classes.push(band === "you" ? BAND_YOU : BAND_AI);
     if (!isBody(lines[index - 1])) classes.push(BAND_FIRST);
-    if (!isBody(lines[index + 1])) classes.push(BAND_LAST);
+    if (!isBody(lines[end])) classes.push(BAND_LAST);
   }
   if (line.strong === true) classes.push(STRONG);
   if (line.tone !== undefined) classes.push(toneClass(line.tone));
@@ -260,6 +268,13 @@ export function buildDecorations(
       band = speakerBand(line);
     } else if (BOUNDARY.has(line.kind)) {
       band = null;
+    }
+
+    const images = imageRun(lines, index);
+    if (images) {
+      if (index === images.start)
+        ranges.push(lineDecoration(lines, index, band, def, images.end).range(docLine.from));
+      continue;
     }
 
     ranges.push(lineDecoration(lines, index, band, def).range(docLine.from));

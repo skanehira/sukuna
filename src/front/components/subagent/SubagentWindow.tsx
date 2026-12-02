@@ -50,6 +50,7 @@ export function SubagentWindow({
       toggleResult: state.toggleResult,
       openDiff: state.openDiff,
       openLaunch: openChild,
+      openImages: (urls, index) => session.controller.openImageModal(urls, index),
     });
   }, [snapshot, agent, session, state, now, openChild, groups, results, diffs]);
   const previous = useRef(lines);

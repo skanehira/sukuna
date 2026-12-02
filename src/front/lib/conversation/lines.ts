@@ -240,13 +240,14 @@ function resultLines(
     id: resultSummaryId(seq),
   };
   if (!open) return [summary];
-  const opened: (Omit<ConversationLine, "kind" | "seq"> & { text: string })[] = [
+  const opened: (Omit<ConversationLine, "seq"> | Omit<ConversationLine, "kind" | "seq">)[] = [
     ...body,
     ...(truncation ? [{ text: truncation }] : []),
     ...images.map((image, index) => {
       const alt = `画像 ${index + 1} / ${images.length}`;
       return {
-        text: `${alt} (Enter で開く)`,
+        kind: "image" as const,
+        text: alt,
         image: { url: conversationImageUrl(id, image.id), alt },
       };
     }),
@@ -291,7 +292,7 @@ export function eventLines(
         ...images.map((image, index): ConversationLine => {
           const alt = `画像 ${index + 1} / ${images.length}`;
           return {
-            ...line("tool", `${alt} (Enter で開く)`),
+            ...line("image", alt),
             image: { url: conversationImageUrl(id, imageIdOf(image.path)), alt },
           };
         }),
