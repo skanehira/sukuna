@@ -29,7 +29,7 @@ const flow = issueFixture(
     ],
     fallback: [{ hold: true }],
   },
-  { autoFlow: true, fakeGit: true },
+  { autoFlow: true },
 );
 const gh = new ScriptedGh({ responses: [], fallback: { stdout: "", stderr: "", exit_code: 0 } });
 let app: ReturnType<typeof createApp>;

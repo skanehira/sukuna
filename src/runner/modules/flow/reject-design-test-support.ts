@@ -9,7 +9,7 @@ const quote = { kind: "terminal", mode: "line", text: "ログの内容" };
 const waitForReport = "wait-for-report";
 
 export function rejectionFixture() {
-  const fixture = designFixture({ fakeGit: true });
+  const fixture = designFixture();
   let reported = () => {};
   return Object.assign(fixture, {
     stock(id: string, kind: "instruction" | "question") {

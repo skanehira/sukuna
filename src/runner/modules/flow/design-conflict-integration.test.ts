@@ -19,7 +19,6 @@ const f = issueFixture(
   {
     autoFlow: true,
     autoStages: ["triage", "design"],
-    fakeGit: true,
   },
 );
 const done = { stdout: "", stderr: "", exitCode: 0 };

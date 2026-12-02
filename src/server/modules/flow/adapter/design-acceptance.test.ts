@@ -16,7 +16,7 @@ function deferred() {
 }
 
 describe("設計の操作を受理するときの競合", () => {
-  const f = designFixture({ fakeGit: true });
+  const f = designFixture();
   const approve = (headCommit: string) =>
     f.request("/api/issues/issue/design/approve", "POST", { headCommit });
   const reject = (text: string) => f.request("/api/issues/issue/design/reject", "POST", { text });

@@ -241,7 +241,6 @@ describe("確定した issue の変更を自動フローに反映する", () => 
   let canCloseTerminal = true;
   const f = issueFixture(undefined, {
     autoFlow: true,
-    fakeGit: true,
     terminalCleanup: () => (canCloseTerminal ? async () => {} : undefined),
   });
 

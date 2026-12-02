@@ -102,6 +102,7 @@ export class FakeGit {
   private snapshots = new Map<string, Record<string, string>>();
   private repositories = new Map<string, Repository>();
   private trees = new Map<string, Tree>();
+  private admins = new Map<string, Tree>();
   private befores = new Map<string, Hook[]>();
   private afters = new Map<string, Hook[]>();
   private failures: Failure[] = [];
@@ -186,6 +187,22 @@ export class FakeGit {
     if (!repository.remote || !head) throw new Error(`push できません: ${branch}`);
     repository.remote.branches.set(branch, head);
     repository.remoteRefs.set(branch, head);
+  }
+
+  pushCommit(repositoryPath: string, branch: string, sha: string | null): void {
+    const repository = this.repository(repositoryPath);
+    if (!repository.remote) throw new Error(`push できません: ${branch}`);
+    if (sha === null) {
+      repository.remote.branches.delete(branch);
+      repository.remoteRefs.delete(branch);
+    } else {
+      repository.remote.branches.set(branch, sha);
+      repository.remoteRefs.set(branch, sha);
+    }
+  }
+
+  remoteBranches(repositoryPath: string): string[] {
+    return [...(this.repository(repositoryPath).remote?.branches.keys() ?? [])].sort();
   }
 
   remoteHeadOf(repositoryPath: string, branch: string): string | null {
@@ -972,13 +989,13 @@ export class FakeGit {
       {
         gitlinks: async (_cwd, admin, path) => {
           if (!existsSync(admin)) return null;
-          const tree = this.treeByAdmin(admin) ?? this.liveTree(path);
+          const tree = this.treeAtAdmin(admin) ?? this.liveTree(path);
           if (!tree) return [];
           const files = this.commits.get(this.headOf(tree))!.files;
           return Object.keys(files).filter((name) => files[name]!.startsWith(GITLINK));
         },
         ownedState: async (_cwd, admin) => {
-          const tree = this.treeByAdmin(admin);
+          const tree = this.treeAtAdmin(admin);
           if (!tree) return { head: null, branch: null, clean: false };
           return {
             head: this.headOf(tree),
@@ -1175,7 +1192,7 @@ export class FakeGit {
     writeFileSync(join(registration, "gitdir"), `${join(path, ".git")}\n`);
     mkdirSync(path, { recursive: true });
     writeFileSync(join(path, ".git"), `gitdir: ${registration}\n`);
-    this.trees.set(path, {
+    const tree: Tree = {
       path,
       repository,
       name,
@@ -1184,7 +1201,9 @@ export class FakeGit {
       locked: null,
       uncommitted: [],
       mergeHead: null,
-    });
+    };
+    this.trees.set(path, tree);
+    this.admins.set(physicalDirectory(registration)!, tree);
     this.writeFiles(path, this.commits.get(head)!.files);
     return ok(undefined);
   }
@@ -1220,6 +1239,11 @@ export class FakeGit {
     return this.liveTrees().find(
       (tree) => tree.name && this.registration(tree.repository, tree.name) === admin,
     );
+  }
+
+  private treeAtAdmin(admin: string): Tree | undefined {
+    const key = physicalDirectory(admin);
+    return this.treeByAdmin(admin) ?? (key === null ? undefined : this.admins.get(key));
   }
 
   private listTrees(repository: Repository): GitWorktree[] {

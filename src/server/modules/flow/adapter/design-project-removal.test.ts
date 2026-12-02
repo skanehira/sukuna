@@ -15,7 +15,7 @@ function deferred() {
 }
 
 describe("設計の反映とプロジェクトの解除", () => {
-  const f = designFixture({ fakeGit: true });
+  const f = designFixture();
   const approve = (headCommit: string) =>
     f.request("/api/issues/issue/design/approve", "POST", { headCommit });
 

@@ -47,7 +47,7 @@ async function holdWriteLock(path: string, milliseconds: number) {
 }
 
 describe("差し戻しの番と受理した指摘", () => {
-  const f = designFixture({ fakeGit: true });
+  const f = designFixture();
   const history = () => f.runner.runtime.store.events("design");
   const runState = () => f.runner.runtime.store.get("design")?.runState;
   const reject = () =>

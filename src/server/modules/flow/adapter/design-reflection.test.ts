@@ -7,7 +7,7 @@ import { designResponseSchema } from "../../../../shared/api/design";
 import { conversations } from "../../../../shared/db/schema";
 
 describe("直接反映で確かめた版の内容を保つ", () => {
-  const f = designFixture({ fakeGit: true });
+  const f = designFixture();
   const commit = (cwd: string, file: string, contents: string, message: string) =>
     f.git.commit(cwd, message, { [file]: contents });
   const approveReviewed = async (headCommit: string, reviewed: string) => {

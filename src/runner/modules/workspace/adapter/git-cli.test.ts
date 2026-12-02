@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,7 +15,7 @@ import { git } from "../../../../server/modules/flow/design-test-support";
 import { ScriptedGh } from "../../../../shared/gh/scripted-gh";
 import { createWorktreeGit } from "../../../../server/modules/workspace/adapter/git-cli";
 import type { DesignReflectionPlan } from "../../../../shared/api/design";
-import { createGitCli, createRunnerDesignGit } from "./git-cli";
+import { createGitCli, createImplementationGit, createRunnerDesignGit } from "./git-cli";
 
 let root: string;
 beforeEach(() => {
@@ -508,4 +509,164 @@ it("合成した版と設計の先頭のあいだで変わったパスを読み�
   expect(changed).toEqual(["extra.md"]);
   expect(pushed.isOk()).toBe(true);
   expect(git(r.remote, "rev-parse", `refs/heads/${r.tree.branch}`)).toBe(head);
+});
+
+function implementationRepository() {
+  const project = join(root, "project");
+  mkdirSync(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "commit", "--allow-empty", "-qm", "base");
+  return { project, head: git(project, "rev-parse", "HEAD") };
+}
+
+const noLocks = { planned: () => {}, released: () => {} };
+
+it("include は .worktreeinclude に合い .gitignore で無視されたファイルだけを worktree に複製する", async () => {
+  const { project } = implementationRepository();
+  writeFileSync(join(project, ".gitignore"), ".local/\n");
+  writeFileSync(
+    join(project, ".worktreeinclude"),
+    "/.local/*\n!/.local/excluded\n/not-ignored\n/tracked\n",
+  );
+  writeFileSync(join(project, "tracked"), "追跡済み");
+  git(project, "add", ".gitignore", ".worktreeinclude", "tracked");
+  git(project, "commit", "-qm", "fixture");
+  mkdirSync(join(project, ".local"));
+  writeFileSync(join(project, ".local/config"), "設定");
+  writeFileSync(join(project, ".local/excluded"), "除外");
+  writeFileSync(join(project, "tracked"), "追跡ファイルの未保存変更");
+  writeFileSync(join(project, "not-ignored"), "無視していない");
+  const implementation = createImplementationGit(createGitCli(), offlineGh());
+  const path = join(root, "issue-42");
+  const identity = (
+    await implementation.createOwned(project, path, "sukuna/issue-42", "main")
+  )._unsafeUnwrap();
+
+  const included = await implementation.include(project, path, identity);
+
+  expect(included.isOk()).toBe(true);
+  expect({
+    config: readFileSync(join(path, ".local/config"), "utf8"),
+    tracked: readFileSync(join(path, "tracked"), "utf8"),
+    excluded: existsSync(join(path, ".local/excluded")),
+    notIgnored: existsSync(join(path, "not-ignored")),
+  }).toEqual({ config: "設定", tracked: "追跡済み", excluded: false, notIgnored: false });
+});
+
+it("所有する worktree を git の worktree move で別の場所へ動かす", async () => {
+  const { project } = implementationRepository();
+  const implementation = createImplementationGit(createGitCli(), offlineGh());
+  const path = join(root, "issue-42");
+  const moved = join(root, "parked");
+  (await implementation.createOwned(project, path, "sukuna/issue-42", "main"))._unsafeUnwrap();
+
+  const result = await implementation.moveOwned(project, path, moved);
+
+  const listed = git(project, "worktree", "list", "--porcelain")
+    .split("\n")
+    .filter((line) => line.startsWith("worktree "));
+  expect({ result, listed }).toEqual({
+    result: true,
+    listed: [`worktree ${project}`, `worktree ${moved}`],
+  });
+});
+
+it("片付けの隔離先は git の worktree の一覧に出ず、worktree move の対象にならない", async () => {
+  const { project, head } = implementationRepository();
+  const developer = join(project, "developer");
+  git(project, "worktree", "add", "-q", "-b", "developer/new", developer, "main");
+  const protectedFile = join(developer, "local-only.txt");
+  writeFileSync(protectedFile, "開発者の変更");
+  const path = join(project, ".claude/worktrees/issue-42");
+  let checked = false;
+  const implementation = createImplementationGit(
+    hooked((args) => {
+      const flag = args.indexOf("--work-tree");
+      if (flag === -1 || !args.includes("status")) return;
+      const hidden = args[flag + 1]!;
+      const listing = git(project, "worktree", "list", "--porcelain");
+      expect(listing).toContain(`worktree ${path}\n`);
+      expect(listing).not.toContain(`worktree ${hidden}\n`);
+      expect(() => git(project, "worktree", "move", hidden, join(project, "stolen"))).toThrow();
+      checked = true;
+    }),
+    offlineGh(),
+  );
+  const identity = (
+    await implementation.createOwned(project, path, "sukuna/issue-42", "main")
+  )._unsafeUnwrap();
+
+  const removed = await implementation.removeOwned(
+    project,
+    path,
+    identity,
+    null,
+    { head, branch: "sukuna/issue-42" },
+    () => {},
+    noLocks,
+  );
+
+  expect(removed.isOk()).toBe(true);
+  expect(checked).toBe(true);
+  expect(existsSync(path)).toBe(false);
+  expect(existsSync(protectedFile)).toBe(true);
+  expect(git(project, "worktree", "list", "--porcelain")).not.toContain(`worktree ${path}\n`);
+  expect(git(project, "branch", "--list", "sukuna/issue-42")).toBe("sukuna/issue-42");
+});
+
+it("許可した差分を新しい基準に当てた結果が今の先頭と同じときだけ、同じ変更とみなす", async () => {
+  const { project } = implementationRepository();
+  writeFileSync(join(project, "approved.txt"), "1\n2\n3\n4\n5\n6\n");
+  git(project, "add", "approved.txt");
+  git(project, "commit", "-qm", "lines");
+  const base = git(project, "rev-parse", "HEAD");
+  git(project, "switch", "-qc", "work");
+  writeFileSync(join(project, "approved.txt"), "1\n確認した内容\n3\n4\n5\n6\n");
+  git(project, "commit", "-qam", "approved");
+  const approved = git(project, "rev-parse", "HEAD");
+  git(project, "switch", "-q", "main");
+  writeFileSync(join(project, "approved.txt"), "1\n2\n3\n4\n5\n上流の変更\n");
+  git(project, "commit", "-qam", "upstream");
+  const nextBase = git(project, "rev-parse", "HEAD");
+  git(project, "switch", "-q", "work");
+  git(project, "rebase", "-q", "main");
+  const rebased = git(project, "rev-parse", "HEAD");
+  writeFileSync(join(project, "approved.txt"), "1\n許可していない内容\n3\n4\n5\n上流の変更\n");
+  git(project, "commit", "-q", "--amend", "-a", "--no-edit");
+  const amended = git(project, "rev-parse", "HEAD");
+  const implementation = createImplementationGit(createGitCli(), offlineGh());
+  const previous = { base, head: approved };
+
+  const same = {
+    rebased: await implementation.sameChange(project, previous, { base: nextBase, head: rebased }),
+    amended: await implementation.sameChange(project, previous, { base: nextBase, head: amended }),
+  };
+
+  expect(same).toEqual({ rebased: true, amended: false });
+});
+
+it("実装のブランチの先頭を守る間は、そのブランチの参照を更新できず、先頭が期待と違えばロックを残さずに失敗する", async () => {
+  const { project, head } = implementationRepository();
+  git(project, "branch", "sukuna/issue-42");
+  git(project, "commit", "--allow-empty", "-qm", "next");
+  const next = git(project, "rev-parse", "HEAD");
+  const lock = join(project, ".git/refs/heads/sukuna/issue-42.lock");
+  const implementation = createImplementationGit(createGitCli(), offlineGh());
+
+  const stale = await implementation.protectTip(project, "sukuna/issue-42", next, noLocks);
+  const staleLock = existsSync(lock);
+  const held = (
+    await implementation.protectTip(project, "sukuna/issue-42", head, noLocks)
+  )._unsafeUnwrap();
+  const update = () => git(project, "update-ref", "refs/heads/sukuna/issue-42", next, head);
+  expect(update).toThrow();
+  await held.release();
+
+  expect({ stale: stale.isErr(), staleLock, lockAfterRelease: existsSync(lock) }).toEqual({
+    stale: true,
+    staleLock: false,
+    lockAfterRelease: false,
+  });
+  update();
+  expect(git(project, "rev-parse", "refs/heads/sukuna/issue-42")).toBe(next);
 });

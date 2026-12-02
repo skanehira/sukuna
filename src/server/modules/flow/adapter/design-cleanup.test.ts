@@ -5,7 +5,7 @@ import { conversations, worktrees } from "../../../../shared/db/schema";
 import { designFixture } from "../design-test-support";
 
 describe("設計の作業場所の片付け", () => {
-  const f = designFixture({ fakeGit: true });
+  const f = designFixture();
   const approve = (headCommit: string) =>
     f.request("/api/issues/issue/design/approve", "POST", { headCommit });
 

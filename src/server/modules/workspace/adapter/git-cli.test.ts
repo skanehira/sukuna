@@ -8,6 +8,7 @@ import {
   createClosingGitCli,
   createGitCli as serverGit,
   createPrGitCli,
+  createProjectGit,
   createWorktreeGit,
 } from "./git-cli";
 import { createGitCli as runnerGit } from "../../../../runner/modules/workspace/adapter/git-cli";
@@ -77,6 +78,32 @@ describe("画面のサーバーの git のアダプタ (本物の git)", () => {
   });
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("ブランチの有無は、手元のブランチと GitHub を使うときの origin のブランチを、コミットを指す参照として確かめる", async () => {
+    const remote = join(root, "remote.git");
+    const project = join(root, "project");
+    const publisher = join(root, "publisher");
+    run(root, ["init", "-q", "--bare", "-b", "main", remote]);
+    run(root, ["clone", "-q", remote, publisher]);
+    run(publisher, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    run(publisher, ["push", "-q", "origin", "main", "main:refs/heads/remote-only"]);
+    run(root, ["clone", "-q", remote, project]);
+    const projectGit = createProjectGit(serverGit());
+
+    const found = {
+      local: await projectGit.hasBranch(project, "main", false),
+      remoteWithGithub: await projectGit.hasBranch(project, "remote-only", true),
+      remoteWithoutGithub: await projectGit.hasBranch(project, "remote-only", false),
+      missing: await projectGit.hasBranch(project, "missing", true),
+    };
+
+    expect(found).toEqual({
+      local: true,
+      remoteWithGithub: true,
+      remoteWithoutGithub: false,
+      missing: false,
+    });
   });
 
   it("fetch は origin の既定ブランチを取り込み、リモートの追跡ブランチを進める", async () => {

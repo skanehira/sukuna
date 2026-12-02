@@ -21,7 +21,6 @@ const f = issueFixture(
   { rules: [], fallback: [{ hold: true }] },
   {
     autoFlow: true,
-    fakeGit: true,
     terminalCleanup: () => () => Promise.resolve(),
     ghScript: {
       responses: [

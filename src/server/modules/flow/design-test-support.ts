@@ -1,12 +1,10 @@
 import type { GhRunner } from "../../../shared/gh/gh-runner";
 import { designSubmittedSchema } from "../../../shared/api/design";
 import { ScriptedGh } from "../../../shared/gh/scripted-gh";
-import { createGitCli } from "../../../runner/modules/workspace/adapter/git-cli";
-import { createRunnerGitPorts } from "../../../runner/modules/flow/adapter/runner-git";
 import { createIssueDependencies } from "../issue/adapter/dependencies";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect } from "vite-plus/test";
 import { eq } from "drizzle-orm";
@@ -86,7 +84,7 @@ export function supplyDesignPrFields(
   };
 }
 
-export function designFixture(setup: { fakeGit?: boolean } = {}) {
+export function designFixture() {
   let fake: FakeGit;
   let home: string;
   let repository: string;
@@ -97,9 +95,6 @@ export function designFixture(setup: { fakeGit?: boolean } = {}) {
   let link: RunnerLink;
   let app: ReturnType<typeof createApp>;
   const changes: RunnerNotice[] = [];
-  const realGit = createGitCli();
-  let afterGit: ((args: string[]) => Promise<void>) | undefined;
-  let beforeGit: ((args: string[]) => Promise<void>) | undefined;
   const errorLogs: string[] = [];
   let time: number;
   const linkTimeouts = new Set<() => void>();
@@ -109,25 +104,12 @@ export function designFixture(setup: { fakeGit?: boolean } = {}) {
     repository = join(home, "project");
     remote = join(home, "remote.git");
     changes.length = 0;
-    beforeGit = undefined;
-    afterGit = undefined;
     time = Date.now();
     linkTimeouts.clear();
     errorLogs.length = 0;
     fake = new FakeGit();
-    if (setup.fakeGit) {
-      fake.init(repository, { files: { "design.md": "first\nold\nlast\n" }, message: "base" });
-      fake.addRemote(repository, remote);
-    } else {
-      mkdirSync(repository);
-      git(repository, "init", "-q", "-b", "main");
-      writeFileSync(join(repository, "design.md"), "first\nold\nlast\n");
-      git(repository, "add", ".");
-      git(repository, "commit", "-qm", "base");
-      git(home, "init", "--bare", "-q", "-b", "main", remote);
-      git(repository, "remote", "add", "origin", remote);
-      git(repository, "push", "-q", "-u", "origin", "main");
-    }
+    fake.init(repository, { files: { "design.md": "first\nold\nlast\n" }, message: "base" });
+    fake.addRemote(repository, remote);
     const ghScript: GhScript = {
       responses: [
         {
@@ -202,17 +184,7 @@ export function designFixture(setup: { fakeGit?: boolean } = {}) {
     runner = await startRunnerApp({
       database: runnerDb,
       environment: testEnvironment(home, { SUKUNA_GH: scriptPath }),
-      git: (gh) =>
-        setup.fakeGit
-          ? fake.runnerPorts()
-          : createRunnerGitPorts(gh, {
-              run: async (args, options) => {
-                await beforeGit?.(args);
-                const result = await realGit.run(args, options);
-                await afterGit?.(args);
-                return result;
-              },
-            }),
+      git: () => fake.runnerPorts(),
       clock: { ...systemClock, now: () => time },
       agent: new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] }),
       log: (entry) => {
@@ -280,7 +252,7 @@ export function designFixture(setup: { fakeGit?: boolean } = {}) {
         () => serverDb.db,
         () => link,
         () => {},
-        ...(setup.fakeGit ? [fake.serverDesignPort()] : []),
+        fake.serverDesignPort(),
       ),
     });
   });
@@ -363,12 +335,6 @@ export function designFixture(setup: { fakeGit?: boolean } = {}) {
     async backupDatabase(path: string) {
       await serverDb.sqlite.backup(path);
     },
-    afterGit(fn: typeof afterGit) {
-      afterGit = fn;
-    },
-    interceptGit(fn: typeof beforeGit) {
-      beforeGit = fn;
-    },
     ghCalls() {
       expect(runner.gh).toBeInstanceOf(ScriptedGh);
       return (runner.gh as ScriptedGh).calls;
@@ -401,20 +367,9 @@ export function designFixture(setup: { fakeGit?: boolean } = {}) {
     },
     async prepare(change = true) {
       const tree = (await worktree())._unsafeUnwrap();
-      if (setup.fakeGit) {
-        const base = fake.head(tree.path);
-        if (change) fake.commit(tree.path, "design", { "design.md": "first\nnew\nlast\n" });
-        const head = fake.head(tree.path);
-        expect((await submit()).isOk()).toBe(true);
-        return { ...tree, base, head };
-      }
-      const base = git(tree.path, "rev-parse", "HEAD");
-      if (change) {
-        writeFileSync(join(tree.path, "design.md"), "first\nnew\nlast\n");
-        git(tree.path, "add", ".");
-        git(tree.path, "commit", "-qm", "design");
-      }
-      const head = git(tree.path, "rev-parse", "HEAD");
+      const base = fake.head(tree.path);
+      if (change) fake.commit(tree.path, "design", { "design.md": "first\nnew\nlast\n" });
+      const head = fake.head(tree.path);
       expect((await submit()).isOk()).toBe(true);
       return { ...tree, base, head };
     },

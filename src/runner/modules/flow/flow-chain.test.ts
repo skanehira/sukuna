@@ -65,7 +65,6 @@ const f = issueFixture(
       responses: [],
       fallback: { exit_code: 1, stdout: "", stderr: "このローカルリポジトリでは gh を使いません" },
     },
-    fakeGit: true,
     commands: (git) => ({
       [commitDesign]: ({ cwd }) => {
         git.commit(cwd, "design", { "design.md": "予約を記録する\n" });

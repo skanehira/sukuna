@@ -16,7 +16,7 @@ function deferred() {
 }
 
 describe("設計のAPIとランナー", () => {
-  const f = designFixture({ fakeGit: true });
+  const f = designFixture();
   const path = "/api/issues/issue/design";
   const approve = (headCommit: string) => f.request(`${path}/approve`, "POST", { headCommit });
   const reject = (text: string) => f.request(`${path}/reject`, "POST", { text });

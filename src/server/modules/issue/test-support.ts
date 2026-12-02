@@ -15,8 +15,6 @@ import type { AgentScript } from "../../../shared/agent-script";
 import type { RunnerNotice } from "../../../shared/ipc";
 import { WsHub } from "../../ws-hub";
 import type { IssueView } from "../../../shared/issue/schema";
-import { createGitCli } from "../../../runner/modules/workspace/adapter/git-cli";
-import { createRunnerGitPorts } from "../../../runner/modules/flow/adapter/runner-git";
 import { startRunnerApp } from "../../../runner/app";
 import { ScriptedAgent } from "../../../runner/modules/conversation/adapter/scripted-agent";
 import { RunnerLink } from "../../runner-link";
@@ -38,7 +36,6 @@ export function issueFixture(
     terminalCleanup?: (request: TerminalCleanupRequest) => (() => Promise<void>) | undefined;
     ghScript?: GhScript;
     ghRepository?: string;
-    fakeGit?: boolean;
     commands?: (git: FakeGit) => Record<string, RegisteredCommand>;
   } = {},
 ) {
@@ -56,9 +53,6 @@ export function issueFixture(
   const notices: RunnerNotice[] = [];
   const logs: string[] = [];
   const noticeListeners = new Set<() => void>();
-  const git = createGitCli();
-  let beforeGit: ((args: string[]) => void | Promise<void>) | undefined;
-  let afterGit: ((args: string[]) => void | Promise<void>) | undefined;
   const start = async () => {
     runnerDatabase = openMigratedDatabase(home);
     agent = new ScriptedAgent(
@@ -74,17 +68,7 @@ export function issueFixture(
         options.ghScript ? { SUKUNA_GH: join(home, "gh.json") } : {},
       ),
       agent,
-      git: (gh) =>
-        options.fakeGit
-          ? fake.runnerPorts()
-          : createRunnerGitPorts(gh, {
-              run: async (args, options) => {
-                await beforeGit?.(args);
-                const result = await git.run(args, options);
-                await afterGit?.(args);
-                return result;
-              },
-            }),
+      git: () => fake.runnerPorts(),
       clock: {
         now: () => time,
         setTimeout: (callback, delay) => {
@@ -116,8 +100,6 @@ export function issueFixture(
     if (options.ghScript) writeFileSync(join(home, "gh.json"), JSON.stringify(options.ghScript));
     time = 1000000;
     timers.clear();
-    beforeGit = undefined;
-    afterGit = undefined;
     notices.length = 0;
     logs.length = 0;
     noticeListeners.clear();
@@ -196,12 +178,6 @@ export function issueFixture(
     },
     get opened() {
       return opened;
-    },
-    interceptGitBefore(callback: typeof beforeGit) {
-      beforeGit = callback;
-    },
-    interceptGit(callback: typeof afterGit) {
-      afterGit = callback;
     },
     get agent() {
       return agent;
