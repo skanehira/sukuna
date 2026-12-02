@@ -18,6 +18,33 @@ export function vimCount(view: EditorView): string {
   return /^[1-9]\d*$/.test(count) ? count : "";
 }
 
+type VisualMotion = Parameters<typeof Vim.defineMotion>[1];
+
+const VISUAL_MOTION = "sukunaVisualMotion";
+const VISUAL_MOTION_KEY = "<SukunaVisualMotion>";
+
+export function runVisualMotion(
+  view: EditorView,
+  motion: VisualMotion,
+  { scroll = true }: { scroll?: boolean } = {},
+): void {
+  const cm = getCM(view);
+  const state = cm?.state.vim;
+  if (!cm || !state) return;
+  const { inputState, status, expectLiteralNext } = state;
+  state.inputState = new (inputState.constructor as new () => typeof inputState)();
+  if (!scroll) cm.scrollIntoView = () => {};
+  Vim.defineMotion(VISUAL_MOTION, motion);
+  Vim.mapCommand(VISUAL_MOTION_KEY, "motion", VISUAL_MOTION, {}, { context: "visual" });
+  try {
+    Vim.handleKey(cm, VISUAL_MOTION_KEY, "mapping");
+  } finally {
+    Vim.unmap(VISUAL_MOTION_KEY, "visual");
+    if (!scroll) Reflect.deleteProperty(cm, "scrollIntoView");
+    Object.assign(state, { inputState, status, expectLiteralNext });
+  }
+}
+
 function bufferSelection(view: EditorView): BufferSelection | undefined {
   const state = getCM(view)?.state.vim;
   if (!state?.visualMode) return;

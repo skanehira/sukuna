@@ -59,15 +59,12 @@ test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
   await expect(conversation.locator(".cm-kind-speaker")).toHaveCount(1);
-  await expect(
-    conversation.locator(".cm-line", { hasText: "画像 1 / 1 (Enter で開く)" }),
-  ).toBeVisible();
-  const sent = conversation.getByRole("img", { name: "画像 1 / 1" });
+  const sent = conversation.locator(".cm-kind-image").getByRole("img", { name: "画像 1 / 1" });
   await expect(sent).toBeVisible();
   await expect
     .poll(() => sent.evaluate((image: HTMLImageElement) => image.naturalWidth), {
       timeout: 10_000,
     })
     .toBeGreaterThan(0);
-  await capture(page, "送った発言の下に画像の行と画像が出た状態");
+  await capture(page, "送った発言の下の画像の並びに画像が出た状態");
 });

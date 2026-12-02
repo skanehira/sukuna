@@ -116,6 +116,51 @@ describe("回数の入力・ビジュアルモード・検索の入力の途中�
     expect(view.state.selection.main.head).toBe(selection.main.head);
   });
 
+  it("Ctrl+v の矩形で回数を打ちかけのまま追記しても、矩形と回数が残る", async () => {
+    const { handle, view } = mount({
+      lines: [text("あいうえお"), text("かきくけこ")],
+      followTail: true,
+    });
+    handle.jumpTo(0);
+    view.focus();
+    fireEvent.keyDown(view.contentDOM, { key: "v", ctrlKey: true });
+    for (const key of ["G", "l", "3"]) fireEvent.keyDown(view.contentDOM, { key });
+    const ranges = view.state.selection.ranges;
+    expect(ranges).toHaveLength(2);
+
+    handle.append([text("追記")]);
+    await nextFrame();
+
+    expect(getCM(view)?.state.vim?.status).toBe("3");
+    expect(view.state.selection.ranges).toEqual(ranges);
+  });
+
+  it("Ctrl+v の矩形のまま行が全部置き換わっても、表示をカーソルへ寄せず、続く移動では寄せて矩形も残す", async () => {
+    const lines = [text("あいうえお"), text("かきくけこ")];
+    const { handle, view } = mount({ lines });
+    handle.jumpTo(0);
+    view.focus();
+    fireEvent.keyDown(view.contentDOM, { key: "v", ctrlKey: true });
+    for (const key of ["G", "l"]) fireEvent.keyDown(view.contentDOM, { key });
+    const update = vi.spyOn(view, "update");
+    const scrolls = () => {
+      const count = update.mock.calls
+        .flatMap(([transactions]) => transactions)
+        .filter((transaction) => transaction.scrollIntoView).length;
+      update.mockClear();
+      return count;
+    };
+
+    handle.replaceAll(lines);
+    await nextFrame();
+    const byReplace = scrolls();
+    fireEvent.keyDown(view.contentDOM, { key: "h" });
+    const byMove = scrolls();
+
+    expect({ byReplace, byMove }).toEqual({ byReplace: 0, byMove: 1 });
+    expect(view.state.selection.ranges).toHaveLength(2);
+  });
+
   it("検索の入力をしている途中に追記しても、検索の語とカーソルが残る", async () => {
     const { handle, view } = mount({
       lines: [text("テストの行"), text("ほかの行")],

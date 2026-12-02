@@ -2,6 +2,7 @@ import { sameDraftReceipt } from "../../../shared/conversation/api";
 import { joinDraftContent } from "../../../shared/progress/draft";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
 import { StrictMode } from "react";
@@ -1620,7 +1621,7 @@ describe("会話の画面", () => {
     await flush();
     expect(main().state.doc.toString()).toBe("AI\n調べました");
   });
-  it("（US-014）ツールの結果の画像を行の下に出し、読み込めない画像は見つからないと出し、2 件目の行で Enter を押すと結果の画像の並びの 2 件目からモーダルに出す", async () => {
+  it("（US-014）ツールの結果の画像を並びに出し、読み込めない画像は見つからないと出し、2 件目の行で Enter を押すと結果の画像の並びの 2 件目からモーダルに出す", async () => {
     const urls = ["A", "B"].map(
       (id) => `/api/conversations/c1/images/01J000000000000000000000${id}0`,
     );
@@ -1672,13 +1673,13 @@ describe("会話の画面", () => {
       fireEvent.error(image);
     });
     expect(screen.getByText("画像が見つかりません", { exact: true })).toBeVisible();
-    await openLine("     画像 2 / 2 (Enter で開く)");
+    await openLine("     画像 2 / 2");
     expect({ modal: controller.snapshot().imageModal, opened: opened.mock.calls }).toEqual({
       modal: { urls, index: 1 },
       opened: [],
     });
   });
-  it("（US-047）発言の画像を行の下に畳まずに出し、画像 2 件の 2 件目の行で Enter を押すと発言の画像の並びの 2 件目からモーダルに出す", async () => {
+  it("（US-047）発言の画像を本文の後の並びに畳まずに出し、画像 2 件の 2 件目の行で Enter を押すと発言の画像の並びの 2 件目からモーダルに出す", async () => {
     const urls = ["A", "B"].map(
       (id) => `/api/conversations/c1/images/01J000000000000000000000${id}0`,
     );
@@ -1709,13 +1710,13 @@ describe("会話の画面", () => {
     );
     await flush();
     expect(screen.getByRole("img", { name: "画像 2 / 2" })).toHaveAttribute("src", urls[1]);
-    await openLine("画像 2 / 2 (Enter で開く)");
+    await openLine("画像 2 / 2");
     expect({ modal: controller.snapshot().imageModal, opened: opened.mock.calls }).toEqual({
       modal: { urls, index: 1 },
       opened: [],
     });
   });
-  it("（US-047）発言の画像の下にもあなたの帯を付けて最後の画像の下で角を丸め、ツールの結果の画像には付けない", async () => {
+  it("（US-047）発言の画像の並びにもあなたの帯を付けて並びの下で角を丸め、ツールの結果の画像の並びには付けない", async () => {
     await mount(
       fakeApi({
         events: async () => ({
@@ -1765,17 +1766,312 @@ describe("会話の画面", () => {
     );
     await openToolGroups();
     await openLine("  ▸ 結果を表示 (画像 1 件)");
-    expect(
-      ["画像 1 / 2", "画像 2 / 2", "画像 1 / 1"].map(
-        (name) => screen.getByRole("img", { name }).parentElement!.className,
+    const row = (name: string) => screen.getByRole("img", { name }).closest(".cm-line")!;
+    const bands = (name: string, classes: string[]) =>
+      classes.filter((band) => row(name).classList.contains(band));
+    expect({
+      sent: ["画像 1 / 2", "画像 2 / 2"].map((name) =>
+        bands(name, ["cm-band-you", "cm-band-last"]),
       ),
-    ).toEqual(["cm-sent-image", "cm-sent-image cm-sent-image-last", ""]);
-    expect(
-      Array.from(
-        main().contentDOM.querySelectorAll(".cm-sent-image-line"),
-        (line) => line.textContent,
-      ),
-    ).toEqual(["画像 1 / 2 (Enter で開く)", "画像 2 / 2 (Enter で開く)"]);
+      result: bands("画像 1 / 1", ["cm-band-you", "cm-band-ai"]),
+      sameRow: row("画像 1 / 2") === row("画像 2 / 2"),
+    }).toEqual({
+      sent: [
+        ["cm-band-you", "cm-band-last"],
+        ["cm-band-you", "cm-band-last"],
+      ],
+      result: ["cm-band-ai"],
+      sameRow: true,
+    });
+  });
+  describe("（US-014）画像の並び", () => {
+    const screenshot = (seq: number, id: string): Event[] => [
+      {
+        seq,
+        createdAt: 0,
+        type: "tool_use",
+        payload: { tool_use_id: id, name: "take_screenshot", input: {}, parent_tool_use_id: null },
+      },
+      {
+        seq: seq + 1,
+        createdAt: 0,
+        type: "tool_result",
+        payload: {
+          tool_use_id: id,
+          is_error: false,
+          content: "",
+          truncated: false,
+          bytes: 0,
+          images: Array.from({ length: id === "three" ? 3 : 1 }, (_, index) => ({
+            id: `01J00000000000000000000${id === "three" ? "T" : "O"}0${index}`,
+            media_type: "image/png",
+          })),
+        },
+      },
+    ];
+    const threeUrls = [0, 1, 2].map(
+      (index) => `/api/conversations/c1/images/01J00000000000000000000T0${index}`,
+    );
+    async function mountRows(order: ["three", "one"] | ["one", "three"] = ["three", "one"]) {
+      const mounted = await mount(
+        fakeApi({
+          events: async () => ({
+            events: [...screenshot(1, order[0]), ...screenshot(3, order[1])],
+            lastSeq: 4,
+            hasMore: false,
+          }),
+        }),
+      );
+      await openToolGroups();
+      await openLine("  ▸ 結果を表示 (画像 3 件)");
+      await openLine("  ▸ 結果を表示 (画像 1 件)");
+      return mounted;
+    }
+    const cursorText = () => main().state.doc.lineAt(main().state.selection.main.head).text;
+    const selectedImages = () =>
+      Array.from(main().contentDOM.querySelectorAll(".cm-image-selected img"), (image) =>
+        image.getAttribute("alt"),
+      );
+    function docLine(text: string) {
+      const { doc } = main().state;
+      return Array.from({ length: doc.lines }, (_, i) => doc.line(i + 1)).find(
+        (line) => line.text === text,
+      )!;
+    }
+    function place(text: string) {
+      act(() => main().dispatch({ selection: { anchor: docLine(text).from } }));
+    }
+    it("l と h で同じ並びの右と左の画像の行へ移り、3 枚の並びの 1 枚目で h、3 枚目で l を押してもカーソルの行は動かない", async () => {
+      await mountRows();
+      place("  ⎿  画像 1 / 3");
+      key(main(), "h");
+      const firstH = cursorText();
+      key(main(), "l");
+      const firstL = cursorText();
+      key(main(), "l");
+      key(main(), "l");
+      const lastL = cursorText();
+      key(main(), "h");
+      expect([firstH, firstL, lastL, cursorText()]).toEqual([
+        "  ⎿  画像 1 / 3",
+        "     画像 2 / 3",
+        "     画像 3 / 3",
+        "     画像 2 / 3",
+      ]);
+    });
+    it("2 枚目の画像をクリックするとカーソルが 2 枚目の行へ移ってモーダルは開かず、ダブルクリックすると 3 件の並びの 2 件目からモーダルに出る", async () => {
+      const { controller } = await mountRows();
+      place("  ⎿  画像 1 / 1");
+      fireEvent.click(screen.getByRole("img", { name: "画像 2 / 3" }), { detail: 1 });
+      await act(async () => {});
+      const clicked = { line: cursorText(), modal: controller.snapshot().imageModal };
+      fireEvent.click(screen.getByRole("img", { name: "画像 2 / 3" }), { detail: 2 });
+      fireEvent.doubleClick(screen.getByRole("img", { name: "画像 2 / 3" }));
+      await act(async () => {});
+      expect({ clicked, modal: controller.snapshot().imageModal }).toEqual({
+        clicked: { line: "     画像 2 / 3", modal: null },
+        modal: { urls: threeUrls, index: 1 },
+      });
+    });
+    it("ビジュアルモードのあいだは画像の行で h / l を押してもカーソルの行が動かず、範囲に入った画像だけに選んだ範囲の枠が付く", async () => {
+      await mountRows();
+      place("     画像 2 / 3");
+      key(main(), "V");
+      key(main(), "l");
+      key(main(), "h");
+      await act(async () => {});
+      expect({
+        line: cursorText(),
+        selected: Array.from(
+          main().contentDOM.querySelectorAll(".cm-image-selected img"),
+          (image) => image.getAttribute("alt"),
+        ),
+      }).toEqual({ line: "     画像 2 / 3", selected: ["画像 2 / 3"] });
+    });
+    it("矩形の選択の範囲が 1 枚目から 3 枚目の行にまたがると、主の範囲の外の行や、行の文字より右で空になった行の画像にも選んだ範囲の枠が付く", async () => {
+      await mountRows();
+      const [first, second, third] = ["  ⎿  画像 1 / 3", "     画像 2 / 3", "     画像 3 / 3"].map(
+        docLine,
+      );
+      act(() =>
+        main().dispatch({
+          selection: EditorSelection.create(
+            [
+              EditorSelection.range(first.from, first.from + 2),
+              EditorSelection.cursor(second.to),
+              EditorSelection.range(third.from, third.from + 2),
+            ],
+            0,
+          ),
+        }),
+      );
+      await act(async () => {});
+      expect(selectedImages()).toEqual(["画像 1 / 3", "画像 2 / 3", "画像 3 / 3"]);
+    });
+    function stubRunLayout() {
+      const rects: Record<string, DOMRect> = {
+        "画像 1 / 1": new DOMRect(0, 0, 380, 100),
+        "画像 1 / 3": new DOMRect(10, 0, 130, 100),
+        "画像 2 / 3": new DOMRect(150, 0, 130, 100),
+        "画像 3 / 3": new DOMRect(305, 0, 130, 100),
+      };
+      const alt = (element: Element) =>
+        element.querySelector(".cm-image-item img")?.getAttribute("alt");
+      const spies = [
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+          this: Element,
+        ) {
+          return this.classList.contains("cm-image-item")
+            ? rects[alt(this) ?? ""]!
+            : new DOMRect(0, 0, 0, 0);
+        }),
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+          this: HTMLElement,
+        ) {
+          return alt(this)?.endsWith(" / 3") ? 300 : 400;
+        }),
+        vi
+          .spyOn(EditorView.prototype, "coordsAtPos")
+          .mockReturnValue({ left: 310, right: 310, top: 0, bottom: 0 }),
+      ];
+      const restore = () => spies.forEach((spy) => spy.mockRestore());
+      onTestFinished(restore);
+      return restore;
+    }
+    it("j で並びに入ると、入った並びの見える範囲で見えている画像のうち、移る前の横の位置に近い画像を選び、上の別の並びの見える範囲では選ばない", async () => {
+      await mountRows(["one", "three"]);
+      stubRunLayout();
+      act(() => main().dispatch({ selection: { anchor: docLine("  ⎿  画像 1 / 3").from - 1 } }));
+      key(main(), "j");
+      await flush();
+      await flush();
+      expect({ line: cursorText(), selected: selectedImages() }).toEqual({
+        line: "     画像 2 / 3",
+        selected: [],
+      });
+    });
+    it("矩形の選択のまま j で並びに入ると、近い見えている画像の行を選び直して矩形の範囲を始まりの行から保ち、続く j でも始まりの行を残す", async () => {
+      await mountRows(["one", "three"]);
+      const restoreLayout = stubRunLayout();
+      act(() => main().dispatch({ selection: { anchor: docLine("  ⎿  画像 1 / 3").from - 1 } }));
+      key(main(), "v", { ctrlKey: true });
+      key(main(), "j");
+      await flush();
+      await flush();
+      const block = () => {
+        const { doc, selection } = main().state;
+        return {
+          line: cursorText(),
+          ranges: selection.ranges.map(({ from, to }) => {
+            const line = doc.lineAt(from);
+            return [line.text, from - line.from, to - line.from];
+          }),
+          selected: selectedImages(),
+        };
+      };
+      const entered = block();
+      restoreLayout();
+      key(main(), "j");
+      await flush();
+      expect({ entered, next: block() }).toEqual({
+        entered: {
+          line: "     画像 2 / 3",
+          ranges: [
+            ["  ▾ 結果を隠す (画像 3 件)", 13, 18],
+            ["  ⎿  画像 1 / 3", 13, 13],
+            ["     画像 2 / 3", 13, 13],
+          ],
+          selected: ["画像 1 / 3", "画像 2 / 3"],
+        },
+        next: {
+          line: "     画像 3 / 3",
+          ranges: [
+            ["  ▾ 結果を隠す (画像 3 件)", 13, 18],
+            ["  ⎿  画像 1 / 3", 13, 13],
+            ["     画像 2 / 3", 13, 13],
+            ["     画像 3 / 3", 13, 13],
+          ],
+          selected: ["画像 1 / 3", "画像 2 / 3", "画像 3 / 3"],
+        },
+      });
+    });
+    it("V の範囲の始まりが並びの下にあるとき、k で並びに入ると近い見えている画像の行を選び直し、範囲を始まりの行まで保つ", async () => {
+      await mountRows();
+      const one = docLine("  ⎿  画像 1 / 1");
+      const third = docLine("     画像 3 / 3");
+      place("  ⎿  画像 1 / 1");
+      key(main(), "V");
+      key(main(), "k");
+      await flush();
+      stubRunLayout();
+      act(() => main().dispatch({ selection: EditorSelection.single(one.to, third.from) }));
+      await flush();
+      await flush();
+      expect({ line: cursorText(), selected: selectedImages() }).toEqual({
+        line: "     画像 2 / 3",
+        selected: ["画像 2 / 3", "画像 3 / 3", "画像 1 / 1"],
+      });
+    });
+    it("V の範囲の始まりが並びの中にあるとき、上下の移動で並びの外から戻ると近い見えている画像の行を選び直し、始まりの行の画像を範囲に残す", async () => {
+      await mountRows();
+      place("     画像 3 / 3");
+      key(main(), "V");
+      key(main(), "j");
+      await flush();
+      const third = docLine("     画像 3 / 3");
+      stubRunLayout();
+      act(() => main().dispatch({ selection: EditorSelection.single(third.from, third.to) }));
+      await flush();
+      await flush();
+      expect({ line: cursorText(), selected: selectedImages() }).toEqual({
+        line: "     画像 2 / 3",
+        selected: ["画像 2 / 3", "画像 3 / 3"],
+      });
+    });
+    it("カーソルが並びに出入りしても、並びの画像の要素は作り直されず同じ要素のまま残る", async () => {
+      await mountRows();
+      const images = () =>
+        ["画像 1 / 3", "画像 2 / 3", "画像 3 / 3"].map((name) => screen.getByRole("img", { name }));
+      const before = images();
+      place("  ⎿  画像 1 / 3");
+      await flush();
+      key(main(), "l");
+      await flush();
+      place("● take_screenshot()");
+      await flush();
+      expect({
+        line: cursorText(),
+        same: images().map((image, index) => image === before[index]),
+      }).toEqual({ line: "● take_screenshot()", same: [true, true, true] });
+    });
+    it("各画像の左上に並びの中の番号を出す", async () => {
+      await mountRows();
+      expect(
+        Array.from(
+          main().contentDOM.querySelectorAll(".cm-image-number"),
+          (number) => number.textContent,
+        ),
+      ).toEqual(["1", "2", "3", "1"]);
+    });
+    it("並びの後ろに行を追記しても、並びの画像の要素は作り直されず同じ要素のまま残る", async () => {
+      const { session } = await mountRows();
+      const before = ["画像 3 / 3", "画像 1 / 1"].map((name) => screen.getByRole("img", { name }));
+      act(() =>
+        session.receiveEvent({
+          seq: 5,
+          createdAt: 0,
+          type: "assistant_text",
+          payload: { text: "撮りました", parent_tool_use_id: null },
+        }),
+      );
+      await flush();
+      expect({
+        appended: main().state.doc.toString().endsWith("撮りました"),
+        same: ["画像 3 / 3", "画像 1 / 1"].map(
+          (name, index) => screen.getByRole("img", { name }) === before[index],
+        ),
+      }).toEqual({ appended: true, same: [true, true] });
+    });
   });
   it("（US-016）選択は保存だけを行い、もう一度 Enter で外れ、未回答を残して送ると y の確認を出す", async () => {
     const { api, controller } = await mount(fakeApi(), [question]);

@@ -6,6 +6,7 @@ export type LineKind =
   | "text"
   | "ask"
   | "tool"
+  | "image"
   | "add"
   | "del"
   | "code"
@@ -91,6 +92,21 @@ export function columnSpans(line: LineInfo): ColumnSpan[] {
     from = to + COLUMN_GAP.length;
   }
   return spans;
+}
+
+export type ImageRun = { start: number; end: number };
+
+function sameImageRun(left: LineInfo | undefined, right: LineInfo | undefined): boolean {
+  return left?.kind === "image" && right?.kind === "image" && left.seq === right.seq;
+}
+
+export function imageRun(lines: readonly LineInfo[], index: number): ImageRun | null {
+  if (lines[index]?.kind !== "image") return null;
+  let start = index;
+  while (sameImageRun(lines[start - 1], lines[start])) start -= 1;
+  let end = index + 1;
+  while (sameImageRun(lines[end - 1], lines[end])) end += 1;
+  return { start, end };
 }
 
 export type OpenImages = (urls: readonly string[], index: number) => void;

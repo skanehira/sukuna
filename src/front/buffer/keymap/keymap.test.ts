@@ -340,7 +340,7 @@ describe("入力欄の動作", () => {
     return { controller, calls };
   }
 
-  it("ヘルプの会話の節に、入力欄と画像のモーダルの動作を今のキーと使える場所とともに並べる", () => {
+  it("ヘルプの会話の節に、入力欄と画像の並びと画像のモーダルの動作を今のキーと使える場所とともに並べる", () => {
     const controller = new BufferController();
     const lines = helpLines(controller.entries(), controller.actions, []);
     const start = lines.findIndex((line) => line.kind === "heading" && line.text === "会話");
@@ -362,6 +362,8 @@ describe("入力欄の動作", () => {
       "Enter  選んだ画像をモーダルに出す  prompt.image.open  入力欄の画像の段",
       "Esc  本文の Normal へ戻る  prompt.image.leave  入力欄の画像の段",
       "i  本文の Insert へ戻る  prompt.image.insert  入力欄の画像の段",
+      "h  画像の並びの左の画像を選ぶ  image.row.prev  画像の行",
+      "l  画像の並びの右の画像を選ぶ  image.row.next  画像の行",
       "Ctrl+n  次の画像を出す  image.next  画像のモーダル",
       "Ctrl+p  前の画像を出す  image.prev  画像のモーダル",
       "Esc、q  画像のモーダルを閉じる  image.close  画像のモーダル",

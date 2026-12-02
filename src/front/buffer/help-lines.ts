@@ -66,6 +66,8 @@ const actionOrder = new Map(
     "prompt.image.open",
     "prompt.image.leave",
     "prompt.image.insert",
+    "image.row.prev",
+    "image.row.next",
     "image.next",
     "image.prev",
     "image.close",

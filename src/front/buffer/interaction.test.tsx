@@ -503,6 +503,64 @@ describe("画面の復元とコピー", () => {
     await act(async () => {});
     expect(fallback.mock.calls).toEqual([["de"]]);
   });
+  it.each([
+    { name: "下へ", start: [], end: ["G", "0", "l", "l"] },
+    { name: "上へ", start: ["G"], end: ["g", "g", "0", "l", "l"] },
+  ])(
+    "Ctrl+v の矩形を $name 伸ばして選んだまま行が全部置き換わっても、y は矩形の全行の文字をコピーする",
+    async ({ start, end }) => {
+      const fallback = vi.fn(() => true);
+      const controller = new BufferController({
+        clipboard: { secure: false, fallback, write: vi.fn(), notify: vi.fn() },
+      });
+      const block: LineInfo[] = ["あいうえお", "かきくけこ", "さしすせそ", "たちつてと"].map(
+        (text) => ({ kind: "text", text }),
+      );
+      const { views, handles } = mount(controller, block);
+      for (const input of [...start, "l"]) key(views[1], input);
+      key(views[1], "v", true);
+      for (const input of end) key(views[1], input);
+
+      await act(async () => {
+        handles[1].replaceAll(block);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      key(views[1], "y");
+      await act(async () => {});
+
+      expect(fallback.mock.calls).toEqual([["いう\nきく\nしす\nちつ"]]);
+    },
+  );
+  it.each([
+    { name: "f", pending: "f", next: "と", copied: "いうえお\nきくけこ\nしすせそ\nちつてと" },
+    { name: "回数の 2", pending: "2", next: "h", copied: "あい\nかき\nさし\nたち" },
+  ])(
+    "Ctrl+v の矩形で $name を打ちかけたまま行が全部置き換わっても、続けて打ったキーが打ちかけにつながり、y は矩形の全行の文字をコピーする",
+    async ({ pending, next, copied }) => {
+      const fallback = vi.fn(() => true);
+      const controller = new BufferController({
+        clipboard: { secure: false, fallback, write: vi.fn(), notify: vi.fn() },
+      });
+      const block: LineInfo[] = ["あいうえお", "かきくけこ", "さしすせそ", "たちつてと"].map(
+        (text) => ({ kind: "text", text }),
+      );
+      const { views, handles } = mount(controller, block);
+      key(views[1], "l");
+      key(views[1], "v", true);
+      for (const input of ["G", "0", "l", "l", pending]) key(views[1], input);
+
+      await act(async () => {
+        handles[1].replaceAll(block);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(getCM(views[1])?.state.vim?.status).toBe(pending);
+      key(views[1], next);
+      key(views[1], "y");
+      await act(async () => {});
+
+      expect(fallback.mock.calls).toEqual([[copied]]);
+    },
+  );
 });
 
 describe("Vim の移動を保った割り当て", () => {
