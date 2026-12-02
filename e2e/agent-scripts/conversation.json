@@ -12,22 +12,6 @@
   },
   "rules": [
     {
-      "match": "^ステータス行を確かめる$",
-      "steps": [
-        { "text": "ステータス行の値を返します。" },
-        {
-          "end": "success",
-          "values": {
-            "apiDurationMs": 397000,
-            "costUsd": 3.57,
-            "contextTokens": 152000,
-            "contextWindow": 1000000,
-            "effort": "high"
-          }
-        }
-      ]
-    },
-    {
       "match": "^決済の期限の扱いをサブエージェントに調べさせて$",
       "steps": [
         { "text": "サブエージェントに調べてもらいます。" },
