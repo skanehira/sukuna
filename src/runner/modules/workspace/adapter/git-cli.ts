@@ -464,8 +464,48 @@ export function createImplementationGit(git: GitRunner, gh: GhRunner): Implement
     return result.exitCode === 0 ? ok(result.stdout.trim()) : err(failure(result));
   };
 
+  const owned: Pick<ImplementationGit, "gitlinks" | "ownedState" | "moveOwned"> = {
+    async gitlinks(cwd, admin, path, common) {
+      const list = await git.run(
+        ["--git-dir", admin, "--work-tree", path, "ls-files", "--stage", "-z"],
+        { cwd, ...(common ? { env: { GIT_COMMON_DIR: common } } : {}) },
+      );
+      if (list.exitCode !== 0) return null;
+      const links: string[] = [];
+      for (const entry of list.stdout.split("\0")) {
+        if (!entry.startsWith("160000 ")) continue;
+        const separator = entry.indexOf("\t");
+        if (separator < 0) return null;
+        links.push(entry.slice(separator + 1));
+      }
+      return links;
+    },
+    async ownedState(cwd, admin, path) {
+      const head = await run(cwd, ["--git-dir", admin, "rev-parse", "--verify", "HEAD"]);
+      const branch = await run(cwd, ["--git-dir", admin, "symbolic-ref", "--quiet", "HEAD"]);
+      const status = await run(cwd, [
+        "--git-dir",
+        admin,
+        "--work-tree",
+        path,
+        "status",
+        "--porcelain=v1",
+        "-z",
+      ]);
+      return {
+        head: head.exitCode === 0 ? head.stdout.trim() : null,
+        branch: branch.exitCode === 0 ? branch.stdout.trim() : null,
+        clean: status.exitCode === 0 && status.stdout === "",
+      };
+    },
+    async moveOwned(cwd, from, to) {
+      return (await run(cwd, ["worktree", "move", from, to])).exitCode === 0;
+    },
+  };
+
   return {
     ...workspace,
+    ...owned,
     owns,
     registrationExists(identity) {
       const [gitDir, ...stat] = identity.registration.split("\0");
@@ -555,7 +595,7 @@ export function createImplementationGit(git: GitRunner, gh: GhRunner): Implement
         await pinned.close();
       }
     },
-    ...createOwnedImplementationCleanup(git, owns),
+    ...createOwnedImplementationCleanup(owned, owns),
     async directoryKey(path) {
       const entry = await lstat(path, { bigint: true }).catch(() => null);
       return entry?.isDirectory() ? `${entry.dev}:${entry.ino}` : null;

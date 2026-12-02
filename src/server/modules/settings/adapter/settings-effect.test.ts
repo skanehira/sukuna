@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -9,7 +8,6 @@ import { ScriptedGh } from "../../../../shared/gh/scripted-gh";
 import type { ServerMessage } from "../../../../shared/ws";
 import { createApp } from "../../../app";
 import { createConversationDependencies } from "../../conversation/adapter/dependencies";
-import { git } from "../../flow/design-test-support";
 import { incomingWith } from "../../identity/test-support";
 import { issueFixture } from "../../issue/test-support";
 import { createProjectDependencies } from "../../workspace/adapter/project-dependencies";
@@ -40,8 +38,7 @@ let messages: ServerMessage[];
 
 beforeEach(() => {
   cwd = realpathSync(flow.home);
-  execFileSync("git", ["init", "-q", "-b", "main", cwd]);
-  git(cwd, "commit", "-q", "--allow-empty", "-m", "base");
+  flow.git.init(cwd, { message: "base" });
   flow.db.update(projects).set({ path: cwd, model: "opus", permissionMode: "default" }).run();
   messages = [];
   const client = {
@@ -68,6 +65,7 @@ beforeEach(() => {
       runner: () => flow.link,
       changed: (project_id) => flow.hub.notice({ kind: "project", project_id }),
       gh,
+      git: flow.git.projectPort(),
     }),
     conversations: createConversationDependencies({
       sqlite: flow.opened.sqlite,
@@ -334,8 +332,7 @@ it("実装を自動処理から外すと精査だけが始まり、手動の /de
 it("プロジェクトだけを一時停止するとそのプロジェクトの精査だけが待つ", async () => {
   const otherPath = join(cwd, "other");
   mkdirSync(otherPath);
-  execFileSync("git", ["init", "-q", "-b", "main", otherPath]);
-  git(otherPath, "commit", "-q", "--allow-empty", "-m", "base");
+  flow.git.init(otherPath, { message: "base" });
   flow.db
     .insert(projects)
     .values({

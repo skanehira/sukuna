@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -20,7 +19,7 @@ import {
   WorkspaceClock,
 } from "../../workspace/adapter/worktree-conversation-test-support";
 import { createWorktreeDependencies } from "../../workspace/adapter/worktree-dependencies";
-import { createGitCli, type GitRunner } from "../../workspace/adapter/git-cli";
+import { FakeGit } from "../../../../test/fake-git";
 import { createConversationDependencies } from "./dependencies";
 import { directoriesIn, testEnvironment } from "../../../../test/directories";
 
@@ -28,14 +27,6 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-}
 
 async function openProxy(path: string, upstreamPath: string) {
   const links = new Map<Socket, Socket>();
@@ -82,23 +73,13 @@ async function openProxy(path: string, upstreamPath: string) {
 }
 
 async function fixture(
-  options: { git?: GitRunner; deadlineClock?: boolean; proxy?: boolean } = {},
+  options: { git?: (fake: FakeGit) => void; deadlineClock?: boolean; proxy?: boolean } = {},
 ) {
   const home = realpathSync(createTempHome());
   const project = join(home, "project");
-  mkdirSync(project);
-  git(project, "init", "-b", "main");
-  git(
-    project,
-    "-c",
-    "user.name=Test",
-    "-c",
-    "user.email=test@example.com",
-    "commit",
-    "--allow-empty",
-    "-m",
-    "Initial",
-  );
+  const fake = new FakeGit();
+  fake.init(project, { message: "Initial" });
+  options.git?.(fake);
 
   const serverDb = openMigratedDatabase(home);
   const runnerDb = openDatabase(directoriesIn(home));
@@ -145,7 +126,7 @@ async function fixture(
     worktrees: createWorktreeDependencies(() => serverDb, {
       now: () => date.getTime(),
       inboxChanged: () => {},
-      ...(options.git ? { git: options.git } : {}),
+      git: fake.worktreePort(),
     }),
   });
 
@@ -228,6 +209,7 @@ async function fixture(
   return {
     serverDb,
     runnerDb,
+    fake,
     project,
     runner,
     sdk,
@@ -265,7 +247,7 @@ it("名前を付けて新しい worktree で会話を始めると、空の会話
   });
   expect(f.runner.runtime.store.get(c.id)).toMatchObject({ cwd: path, worktreeId: c.worktree?.id });
   expect(f.sdk.opened).toEqual([]);
-  expect(git(path, "branch", "--show-current")).toBe("draft-api");
+  expect(f.fake.currentBranch(path)).toBe("draft-api");
   await f.send(c.id, "first");
   await f.waitFor(c.id, "idle");
   expect(f.sdk.opened).toMatchObject([{ cwd: path, resume: false }]);
@@ -279,7 +261,7 @@ it("名前を付けて新しい worktree で会話を始めると、空の会話
 
 it("名前を省くと、同時刻の未使用の番号で新たなブランチを作る", async () => {
   const f = await fixture();
-  git(f.project, "branch", "chat-20261126-1030");
+  f.fake.branch(f.project, "chat-20261126-1030");
   await f.createWorktree("chat-20261126-1030-2");
 
   const response = await f.start({ kind: "new_worktree" });
@@ -322,6 +304,7 @@ it("Git リポジトリではない場所から worktree を作ると Git の理
   const path = join(f.project, "../not-git");
   mkdirSync(path);
   f.serverDb.sqlite.prepare("UPDATE projects SET path=? WHERE id='p'").run(path);
+  f.fake.failNext("list", "fatal: not a git repository (or any of the parent directories): .git");
 
   const response = await f.start({ kind: "new_worktree", name: "fail" });
 
@@ -429,7 +412,7 @@ it.each(["folder missing", "another project"])(
     const id = await f.startChat();
     const target = await f.createWorktree("not-selectable");
     if (condition === "folder missing") {
-      git(f.project, "worktree", "remove", target.path);
+      f.fake.removeWorktree(target.path);
     } else {
       f.serverDb.sqlite
         .prepare(
@@ -554,23 +537,18 @@ it("古い実行を閉じている間に別接続が移動先を削除すると�
 });
 
 it("同じ分に名前を省いて会話を始めると、別々の最小空き名で両方の会話が作られる", async () => {
-  const actualGit = createGitCli();
   let checked = 0;
   let resumeBoth: () => void;
   const checkedBoth = new Promise<void>((resolve) => {
     resumeBoth = resolve;
   });
   const f = await fixture({
-    git: {
-      async run(args, options) {
-        const result = await actualGit.run(args, options);
-        if (args[0] === "show-ref" && args.at(-1) === "refs/heads/chat-20261126-1030") {
-          if (++checked === 2) resumeBoth();
-          await checkedBoth;
-        }
-        return result;
-      },
-    },
+    git: (fake) =>
+      fake.after("branchExists", async (_cwd: string, branch: string) => {
+        if (branch !== "chat-20261126-1030") return;
+        if (++checked === 2) resumeBoth();
+        await checkedBoth;
+      }),
   });
 
   const results = await Promise.all([
@@ -589,7 +567,7 @@ it("同じ分に名前を省いて会話を始めると、別々の最小空き�
   for (const { id, cwd, worktree } of created) {
     expect(cwd).toBe(join(f.project, ".claude/worktrees", worktree!.name));
     expect(f.runner.runtime.store.get(id)).toMatchObject({ cwd, worktreeId: worktree!.id });
-    expect(git(cwd, "branch", "--show-current")).toBe(worktree!.name);
+    expect(f.fake.currentBranch(cwd)).toBe(worktree!.name);
   }
 });
 
@@ -611,23 +589,14 @@ it("明示名が同じ場合は片方だけが作られ、もう片方は同名�
 });
 
 it("Git 追加直前に自動名のブランチが作られると、失敗した予約を解除して次の名前を作る", async () => {
-  const actualGit = createGitCli();
   let collision = false;
   const f = await fixture({
-    git: {
-      async run(args, options) {
-        if (
-          !collision &&
-          args[0] === "worktree" &&
-          args[1] === "add" &&
-          args[3] === "chat-20261126-1030"
-        ) {
-          collision = true;
-          git(options.cwd, "branch", "chat-20261126-1030");
-        }
-        return actualGit.run(args, options);
-      },
-    },
+    git: (fake) =>
+      fake.before("add", (cwd: string, _path: string, branch: string) => {
+        if (collision || branch !== "chat-20261126-1030") return;
+        collision = true;
+        fake.branch(cwd, "chat-20261126-1030");
+      }),
   });
 
   const result = await f.start({ kind: "new_worktree" });
@@ -659,7 +628,7 @@ it.each(["project", "worktree"] as const)(
     await f.send(id, "first");
     await f.waitFor(id, "idle");
     const previous = f.runner.runtime.store.get(id)!;
-    git(f.project, "worktree", "remove", source.path);
+    f.fake.removeWorktree(source.path);
 
     const response = await f.switchTo(id, target?.id ?? null);
 

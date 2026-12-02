@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { ok } from "neverthrow";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -20,6 +19,7 @@ import { WsHub } from "../../../ws-hub";
 import { incomingWith } from "../../identity/test-support";
 import { createProjectDependencies } from "./project-dependencies";
 import { createWorktreeDependencies } from "./worktree-dependencies";
+import { FakeGit } from "../../../../test/fake-git";
 import { WorkspaceClock } from "./worktree-conversation-test-support";
 import { directoriesIn, testEnvironment } from "../../../../test/directories";
 
@@ -27,24 +27,6 @@ const cleanups: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync(
-    "git",
-    [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "-c",
-      "commit.gpgsign=false",
-      "-c",
-      "user.name=Example",
-      "-c",
-      "user.email=dev@example.invalid",
-      ...args,
-    ],
-    { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  ).trimEnd();
-}
 
 const ghLoginNote = "gh にログインしていません。ターミナルで gh auth login を実行してください";
 const rootNote = "リポジトリの最上位のパスで登録しました";
@@ -66,11 +48,8 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
   const home = realpathSync(createTempHome());
   cleanups.push(() => removeTempHome(home));
   const repository = join(home, "shop-api");
-  mkdirSync(repository);
-  writeFileSync(join(repository, "README.md"), "fixture\n");
-  git(repository, "init", "-b", "main");
-  git(repository, "add", "README.md");
-  git(repository, "commit", "-m", "fixture");
+  const fake = new FakeGit();
+  fake.init(repository, { files: { "README.md": "fixture\n" } });
   const database = openMigratedDatabase(home);
   cleanups.push(() => database.close());
   const clock = new WorkspaceClock();
@@ -158,13 +137,14 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
         dismissProject: (id, at) => hub.projectRemoved(id, at),
         restoreProject: (id) => hub.projectRestored(id),
       },
+      git: fake.projectPort(),
       gh,
       home,
       now: clock.now,
       id: () => `p${++projectNumber}`,
     }),
     worktrees: createWorktreeDependencies(() => database, {
-      gh,
+      git: fake.worktreePort(),
       now: clock.now,
       inboxChanged: () => {},
     }),
@@ -210,6 +190,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
     calls,
     clock,
     database,
+    fake,
     gh,
     home,
     ipc: (path: string, input: unknown) =>
@@ -275,7 +256,7 @@ it("ホームからのサブディレクトリとシンボリックリンクを�
 it("別の作業場所を登録せずリポジトリ本体を案内する", async () => {
   const f = await fixture();
   const worktree = join(f.home, "separate");
-  git(f.repository, "worktree", "add", "-b", "feature", worktree);
+  f.fake.addWorktree(f.repository, worktree, { branch: "feature", start: "refs/heads/main" });
   expect(await f.register(worktree)).toEqual({
     status: 400,
     body: {
@@ -293,9 +274,9 @@ it("gh の未ログインを通知し、手元の既定ブランチで登録す�
     ghExit: 1,
     ghStderr: "To get started with GitHub CLI, please run:  gh auth login",
   });
-  git(f.repository, "remote", "add", "origin", "git@github.com:example/shop.git");
-  git(f.repository, "update-ref", "refs/remotes/origin/trunk", "HEAD");
-  git(f.repository, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  f.fake.setOrigin(f.repository, "git@github.com:example/shop.git");
+  f.fake.setRemoteRef(f.repository, "trunk", f.fake.head(f.repository));
+  f.fake.setRemoteHead(f.repository, "trunk");
   expect(await f.register()).toEqual({
     status: 201,
     body: {
@@ -328,7 +309,7 @@ it("設定を全項目で検査し、一部が不正な間は書き込みも配�
     },
   });
   expect(await f.request("/api/projects/p1")).toEqual({ status: 200, body: original });
-  git(f.repository, "branch", "release");
+  f.fake.branch(f.repository, "release");
   const patch = {
     defaultBranch: "release",
     model: "sonnet",
@@ -572,7 +553,7 @@ it("停止の応答から解除を記録するまで新しい番と新規会話�
 it("GitHub を使う指定と PR 反映を同じ要求で保存し、GitHub を外すだけの操作を断る", async () => {
   const f = await fixture();
   expect((await f.register()).status).toBe(201);
-  git(f.repository, "remote", "add", "origin", "git@github.com:example/shop.git");
+  f.fake.setOrigin(f.repository, "git@github.com:example/shop.git");
   const updated = {
     id: "p1",
     name: "shop-api",
@@ -610,8 +591,7 @@ it("GitHub を使う指定と PR 反映を同じ要求で保存し、GitHub を�
 it("同じパスを同時に登録しても 1 件だけ作り、登録中の別のパスには名前を重ねない", async () => {
   const f = await fixture();
   const other = join(f.home, "second");
-  mkdirSync(other);
-  git(other, "init", "-b", "main");
+  f.fake.init(other);
   const simultaneous = await Promise.all([f.register(), f.register()]);
   expect(simultaneous.sort((a, b) => a.status - b.status)).toEqual([
     {
@@ -753,10 +733,8 @@ it("指示つきの開始を受け付けている間は解除を延期し、成�
 
 it("GitHub の origin/HEAD が削除済みの参照を指す場合はローカルの HEAD で登録する", async () => {
   const f = await fixture();
-  git(f.repository, "remote", "add", "origin", "https://github.com/example/shop.git");
-  git(f.repository, "update-ref", "refs/remotes/origin/old", "HEAD");
-  git(f.repository, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/old");
-  git(f.repository, "update-ref", "-d", "refs/remotes/origin/old");
+  f.fake.setOrigin(f.repository, "https://github.com/example/shop.git");
+  f.fake.setRemoteHead(f.repository, "old");
   expect(await f.register()).toEqual({
     status: 201,
     body: {
@@ -775,8 +753,8 @@ it("GitHub の origin/HEAD が削除済みの参照を指す場合はローカ�
 
 it("GitHub 無効時は origin 専用ブランチを拒み、有効化と設定を一緒に行えば受け付ける", async () => {
   const f = await fixture();
-  git(f.repository, "update-ref", "refs/remotes/origin/release", "HEAD");
-  git(f.repository, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/release");
+  f.fake.setRemoteRef(f.repository, "release", f.fake.head(f.repository));
+  f.fake.setRemoteHead(f.repository, "release");
   expect(await f.register()).toEqual({
     status: 201,
     body: {
@@ -808,10 +786,10 @@ it("GitHub 無効時は origin 専用ブランチを拒み、有効化と設定�
     name: "after-settings",
   });
   expect(worktree.status).toBe(201);
-  expect(git(f.repository, "rev-parse", "refs/heads/after-settings")).toBe(
-    git(f.repository, "rev-parse", "refs/heads/main"),
+  expect(f.fake.branchHead(f.repository, "after-settings")).toBe(
+    f.fake.branchHead(f.repository, "main"),
   );
-  git(f.repository, "remote", "add", "origin", "https://github.com/example/shop.git");
+  f.fake.setOrigin(f.repository, "https://github.com/example/shop.git");
   expect(
     (await f.request("/api/projects/p1", "PATCH", { usesGithub: true, defaultBranch: "release" }))
       .status,
@@ -860,7 +838,7 @@ it.each([
   "git@GITHUB.COM:example/shop.git",
 ])("origin の GitHub ホスト名 %s を正規化して確認する", async (origin) => {
   const f = await fixture();
-  git(f.repository, "remote", "add", "origin", origin);
+  f.fake.setOrigin(f.repository, origin);
   expect(await f.register()).toEqual({
     status: 201,
     body: {
@@ -885,9 +863,9 @@ it.each([
 
 it("GitHub の実在する origin/HEAD があれば本体のローカル HEAD に優先する", async () => {
   const f = await fixture();
-  git(f.repository, "remote", "add", "origin", "https://github.com/example/shop.git");
-  git(f.repository, "update-ref", "refs/remotes/origin/trunk", "HEAD");
-  git(f.repository, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  f.fake.setOrigin(f.repository, "https://github.com/example/shop.git");
+  f.fake.setRemoteRef(f.repository, "trunk", f.fake.head(f.repository));
+  f.fake.setRemoteHead(f.repository, "trunk");
   expect(await f.register()).toEqual({
     status: 201,
     body: {
@@ -906,13 +884,7 @@ it("GitHub の実在する origin/HEAD があれば本体のローカル HEAD �
 
 it("GitHub と名前が似た別ホストの origin は GitHub の確認へ送らない", async () => {
   const f = await fixture();
-  git(
-    f.repository,
-    "remote",
-    "add",
-    "origin",
-    "ssh://git@GITHUB.COM.EXAMPLE.INVALID/example/shop.git",
-  );
+  f.fake.setOrigin(f.repository, "ssh://git@GITHUB.COM.EXAMPLE.INVALID/example/shop.git");
   expect(await f.register()).toEqual({
     status: 201,
     body: {
@@ -942,8 +914,7 @@ it.each([
   const f = await fixture();
   expect((await f.register()).status).toBe(201);
   const otherPath = join(f.home, "second");
-  mkdirSync(otherPath);
-  git(otherPath, "init", "-b", "main");
+  f.fake.init(otherPath);
   expect((await f.register(otherPath)).status).toBe(201);
   const limited = await f.start("limit", "usage_limited");
   const other = await f.start("limit", "usage_limited", "p2", otherPath);

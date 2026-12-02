@@ -1,3 +1,4 @@
+import { FakeGit } from "../../../test/fake-git";
 import type { GhRunner } from "../../../shared/gh/gh-runner";
 import { afterEach } from "vite-plus/test";
 import { eq } from "drizzle-orm";
@@ -68,6 +69,7 @@ afterEach(async () => {
 });
 export function prFixture(options: { interruptBusy?: () => Promise<void>; gh?: GhRunner } = {}) {
   const home = createTempHome();
+  const git = new FakeGit();
   const database = openMigratedDatabase(home);
   const agent = new ScriptedAgent({
     rules: [{ match: "^busy$", steps: [{ hold: true }] }],
@@ -190,6 +192,7 @@ export function prFixture(options: { interruptBusy?: () => Promise<void>; gh?: G
       },
     }),
     changed: () => {},
+    git: git.prPort(),
   });
   const app = createApp({
     build: "test",
@@ -224,6 +227,7 @@ export function prFixture(options: { interruptBusy?: () => Promise<void>; gh?: G
   });
   return {
     home,
+    git,
     database,
     agent,
     runtime,

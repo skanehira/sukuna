@@ -180,13 +180,8 @@ describe("PR の表示の材料", () => {
   });
 });
 
-import { beforeAll, afterAll } from "vite-plus/test";
 import { createGitPathFixtures, gitPathCases, expectedGitFile } from "../pr-git-test-support";
-let gitFixtures: Awaited<ReturnType<typeof createGitPathFixtures>>;
-beforeAll(async () => {
-  gitFixtures = await createGitPathFixtures();
-});
-afterAll(() => gitFixtures.remove());
+const gitFixtures = createGitPathFixtures();
 it.each(gitPathCases)(
   "Git の $operation の引用済みパス $name を元の名前で読む",
   ({ operation, name, index }) => {

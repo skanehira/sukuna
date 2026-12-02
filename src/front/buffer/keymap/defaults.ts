@@ -3,6 +3,8 @@ const normal: [string, string][] = [
   ["<CR>", "open"],
   ["h", "menu.prev"],
   ["l", "menu.next"],
+  ["h", "image.row.prev"],
+  ["l", "image.row.next"],
   ["-", "back"],
   [":", "cmdline"],
   ["q", "right.close"],

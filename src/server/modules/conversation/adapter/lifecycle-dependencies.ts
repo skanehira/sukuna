@@ -8,7 +8,7 @@ import { releaseReservationSchema } from "../../../../shared/ipc";
 import { createDecisionFileStore } from "../../../../shared/recap/decision-file-store";
 import type { Logger } from "../../../../shared/log";
 import { runnerUnavailable, type RunnerLink } from "../../../runner-link";
-import { createClosingGitCli, createGitCli, type GitRunner } from "../../workspace/adapter/git-cli";
+import { createClosingGitCli, createGitCli } from "../../workspace/adapter/git-cli";
 import type { WorkspaceDependencies } from "../../workspace/domain/ports";
 import { listChanges } from "../../workspace/usecase/list-changes";
 import {
@@ -26,8 +26,7 @@ export function createLifecycleDependencies(options: {
   runner: Pick<RunnerLink, "forward">;
   workspace: WorkspaceDependencies;
   gh: GhRunner;
-  git?: GitRunner;
-  gitDeadline?: () => AbortSignal;
+  git?: LifecycleDependencies["git"];
   log: Logger;
   now: LifecycleDependencies["now"];
   withdraw: LifecycleDependencies["withdraw"];
@@ -41,7 +40,7 @@ export function createLifecycleDependencies(options: {
   });
   return {
     repository,
-    git: createClosingGitCli(options.git ?? createGitCli(), options.gh, options.gitDeadline),
+    git: options.git ?? createClosingGitCli(createGitCli(), options.gh),
     changedFiles: async (id) =>
       (await listChanges(id, options.workspace)).map(({ files }) => files.map(({ path }) => path)),
     async reserve(id, onlyIdle) {

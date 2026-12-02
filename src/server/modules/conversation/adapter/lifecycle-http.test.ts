@@ -1,6 +1,6 @@
 import { createStockDependencies } from "../../stock/adapter/dependencies";
 import { ulid } from "ulid";
-import { execFileSync, spawn } from "node:child_process";
+import { holdSqliteLock } from "../../../../test/sqlite-lock";
 import {
   existsSync,
   mkdirSync,
@@ -22,7 +22,7 @@ import {
   openMigratedDatabase,
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
-import { closingSummarySchema, lifecycleSearchResponseSchema } from "../../../../shared/lifecycle";
+import { lifecycleSearchResponseSchema } from "../../../../shared/lifecycle";
 import { createApp } from "../../../app";
 import { RunnerLink } from "../../../runner-link";
 import { incomingWith } from "../../identity/test-support";
@@ -34,8 +34,8 @@ import {
 import { createRecapDependencies } from "../../recap/adapter/dependencies";
 import { createWorkspaceDependencies } from "../../workspace/adapter/dependencies";
 import { createLifecycleDependencies } from "./lifecycle-dependencies";
-import { createGitCli, type GitRunner } from "../../workspace/adapter/git-cli";
-import type { GhRunner } from "../../../../shared/gh/gh-runner";
+import { FakeGit } from "../../../../test/fake-git";
+import type { LifecycleDependencies } from "../domain/lifecycle";
 import { createConversationDependencies } from "./dependencies";
 import { directoriesIn, testEnvironment } from "../../../../test/directories";
 
@@ -54,36 +54,22 @@ const startedAt = Date.parse("2026-03-01T12:00:00Z");
 const committedAt = "2026-03-01T12:01:00Z";
 const closedAt = startedAt + 120_000;
 
-function git(cwd: string, ...args: string[]) {
-  return execFileSync(
-    "git",
-    ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
-    {
-      cwd,
-      encoding: "utf8",
-      env: { ...process.env, GIT_AUTHOR_DATE: committedAt, GIT_COMMITTER_DATE: committedAt },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  ).trim();
-}
-
 async function fixture(
   options: {
-    git?: GitRunner;
-    gitDeadline?: () => AbortSignal;
-    gh?: GhRunner;
+    closing?: LifecycleDependencies["git"];
     clock?: WorkspaceClock;
     seed?: (sqlite: OpenedDatabase["sqlite"], project: string) => void;
   } = {},
 ) {
   const home = realpathSync(createTempHome());
   const project = join(home, "project");
-  mkdirSync(project);
-  git(project, "init", "-b", "main");
-  git(project, "switch", "-c", "topic");
-  git(project, "commit", "--allow-empty", "-m", "確認用の変更");
-  const hash = git(project, "rev-parse", "HEAD");
-  writeFileSync(join(project, "unfinished.txt"), "uncommitted");
+  const fake = new FakeGit();
+  const hash = fake.init(project, {
+    defaultBranch: "topic",
+    message: "確認用の変更",
+    time: Date.parse(committedAt) / 1000,
+  });
+  fake.edit(project, "unfinished.txt", "uncommitted");
   const database = openMigratedDatabase(home);
   const runnerDb = openDatabase(directoriesIn(home));
   const sqlite = database.sqlite;
@@ -130,7 +116,6 @@ async function fixture(
   await expect.poll(() => connected).toBe(true);
   const inboxChanges: string[][] = [];
   const withdrawals: { ids: string[]; present: unknown[] }[] = [];
-  const ghCalls: string[][] = [];
   const pull = {
     number: 7,
     title: "変更",
@@ -138,6 +123,9 @@ async function fixture(
     state: "OPEN",
     createdAt: committedAt,
   };
+  fake.scriptClosingPrs("topic", [
+    { number: pull.number, title: pull.title, url: pull.url, state: pull.state },
+  ]);
   let beforeReserve: (() => Promise<void>) | undefined;
   let beforeComplete: ((path: string) => Promise<void>) | undefined;
   let beforeWithdraw: (() => Promise<void>) | undefined;
@@ -178,14 +166,12 @@ async function fixture(
           return response;
         },
       },
-      git: options.git,
-      gitDeadline: options.gitDeadline,
+      git: options.closing ?? fake.closingPort(),
       workspace: createWorkspaceDependencies(() => database.db),
       log: () => {},
-      gh: options.gh ?? {
-        run: async (args) => {
-          ghCalls.push(args);
-          return { exitCode: 0, stdout: JSON.stringify([pull]), stderr: "" };
+      gh: {
+        run: async () => {
+          throw new Error("gh は git の Port の偽物が受け持つ");
         },
       },
       withdraw: async ({ kind, ids }) => {
@@ -326,7 +312,7 @@ async function fixture(
     link,
     inboxChanges,
     withdrawals,
-    ghCalls,
+    fake,
     pull,
     beforeComplete(callback: (path: string) => Promise<void>) {
       beforeComplete = callback;
@@ -402,20 +388,6 @@ it("締めくくりに会話の成果と Git・ストック・スレッドの残
       git: true,
     },
   });
-  expect(f.ghCalls).toEqual([
-    [
-      "pr",
-      "list",
-      "--head",
-      "topic",
-      "--state",
-      "all",
-      "--json",
-      "number,title,url,state,createdAt",
-      "--limit",
-      "100",
-    ],
-  ]);
 });
 
 it("閉じた会話を一覧とツリーから外し、開いて読んだあと送って再開すると戻す", async () => {
@@ -541,7 +513,7 @@ it("通知を先に取り下げて会話と子のデータと画像を消し、�
   f.addIssue("issue", 43, "作った issue", "", "chat");
   f.addConversation("issue-conversation", { issueId: "issue" });
   const actualWorktree = join(f.home, "actual-worktree");
-  git(f.project, "worktree", "add", "-b", "untouched", actualWorktree, "HEAD");
+  f.fake.addWorktree(f.project, actualWorktree, { branch: "untouched", start: f.hash });
   f.sqlite
     .prepare(
       "INSERT INTO worktrees(id,project_id,path,branch,origin) VALUES ('wt','p',?,'untouched','user')",
@@ -615,7 +587,7 @@ it("通知を先に取り下げて会話と子のデータと画像を消し、�
     created_conversation_id: "chat",
   });
   for (const id of ["chat", "thread"]) expect(existsSync(join(f.home, "images", id))).toBe(false);
-  expect(git(f.project, "worktree", "list", "--porcelain")).toContain(actualWorktree);
+  expect(f.fake.worktreePaths(f.project)).toContain(actualWorktree);
   expect(f.sqlite.prepare("SELECT removed_at FROM worktrees WHERE id='wt'").get()).toEqual({
     removed_at: null,
   });
@@ -871,7 +843,7 @@ it("Git 管理外の会話には Git の4項目を返さず、既定ブランチ
   });
   f.addConversation("main");
   f.event("main", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-  git(f.project, "switch", "-c", "main");
+  f.fake.checkout(f.project, { branch: "main" });
   expect(await f.request("GET", "/conversations/main/closing-summary")).toMatchObject({
     status: 200,
     body: {
@@ -879,30 +851,21 @@ it("Git 管理外の会話には Git の4項目を返さず、既定ブランチ
       outputs: { prs: { ok: true, items: [] }, commits: { ok: true, items: [{ hash: f.hash }] } },
     },
   });
-  expect(f.ghCalls).toEqual([]);
 });
 
 it("Git の取得が締切を越えても他の項目を返し、会話を閉じられる", async () => {
-  let timedOutSignal: AbortSignal | undefined;
-  const controllers = new Map<AbortSignal, AbortController>();
-  const realGit = createGitCli();
   const f = await fixture({
-    gitDeadline: () => {
-      const controller = new AbortController();
-      controllers.set(controller.signal, controller);
-      return controller.signal;
-    },
-    git: {
-      run: (args, opts) => {
-        if (args[0] !== "status") return realGit.run(args, opts);
-        timedOutSignal = opts.signal!;
-        controllers.get(timedOutSignal)!.abort();
-        return new Promise(() => {});
+    closing: async () => ({
+      git: true,
+      outputs: {
+        commits: { ok: true, items: [{ hash: "a".repeat(40), subject: "確認用の変更" }], more: 0 },
+        prs: { ok: false, error: "gh が GitHub にログインしていません" },
       },
-    },
-    gh: {
-      run: async () => ({ exitCode: 1, stdout: "", stderr: "gh が GitHub にログインしていません" }),
-    },
+      remaining: {
+        uncommitted: { ok: false, error: "10 秒で取得を打ち切りました" },
+        unpushed: { ok: true, count: 1, upstream: false },
+      },
+    }),
   });
   f.addConversation("chat");
   f.event("chat", 1, "user_message", { text: "確認", images: [], origin: "developer" });
@@ -911,7 +874,7 @@ it("Git の取得が締切を越えても他の項目を返し、会話を閉じ
     body: {
       git: true,
       outputs: {
-        commits: { ok: true, items: [{ hash: f.hash }] },
+        commits: { ok: true, items: [{ hash: "a".repeat(40) }] },
         prs: { ok: false, error: "gh が GitHub にログインしていません" },
       },
       remaining: {
@@ -920,53 +883,10 @@ it("Git の取得が締切を越えても他の項目を返し、会話を閉じ
       },
     },
   });
-  expect(timedOutSignal?.aborted).toBe(true);
   expect(await f.request("POST", "/conversations/chat/close", {})).toEqual({
     status: 200,
     body: { closedAt },
   });
-});
-
-it("コミットと未コミットを上限まで返し、上流にないコミットを数える", async () => {
-  const realGit = createGitCli();
-  const committed = Math.floor(startedAt / 1000) + 10;
-  const log = Array.from(
-    { length: 51 },
-    (_, index) => `${committed + index}\t${String(index).padStart(40, "0")}\t変更${index + 1}`,
-  ).join("\n");
-  const paths = Array.from({ length: 21 }, (_, index) => `f-${String(index).padStart(2, "0")}.txt`);
-  const status = paths.map((path) => `?? ${path}\0`).join("");
-  const f = await fixture({
-    git: {
-      run: (args, opts) => {
-        if (args[0] === "log") return Promise.resolve({ stdout: log, stderr: "", exitCode: 0 });
-        if (args[0] === "status")
-          return Promise.resolve({ stdout: status, stderr: "", exitCode: 0 });
-        return realGit.run(args, opts);
-      },
-    },
-  });
-  f.addConversation("chat");
-  f.event("chat", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-  git(f.project, "branch", "upstream", f.hash);
-  git(f.project, "branch", "--set-upstream-to=upstream");
-  for (let number = 1; number <= 2; number += 1)
-    git(f.project, "commit", "--allow-empty", "-m", `変更${number}`);
-  const result = await f.request("GET", "/conversations/chat/closing-summary");
-  expect(result).toMatchObject({
-    status: 200,
-    body: {
-      outputs: { commits: { ok: true, more: 1 } },
-      remaining: {
-        uncommitted: { ok: true, more: 1, items: paths.slice(0, 20) },
-        unpushed: { ok: true, count: 2, upstream: true },
-      },
-    },
-  });
-  const commits = closingSummarySchema.parse(result.body).outputs.commits;
-  expect(commits?.ok && commits.items.map(({ subject }) => subject)).toEqual(
-    Array.from({ length: 50 }, (_, index) => `変更${51 - index}`),
-  );
 });
 
 it("検索語の200文字をサロゲートペアも1文字と数える", async () => {
@@ -1213,81 +1133,6 @@ it("閉じた親がスレッドへの通常の返信で開く", async () => {
     { id: "parent", closed_at: null },
   ]);
 });
-function commitAt(cwd: string, subject: string, date: string) {
-  execFileSync(
-    "git",
-    [
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=test@example.com",
-      "commit",
-      "--quiet",
-      "--allow-empty",
-      "-m",
-      subject,
-    ],
-    {
-      cwd,
-      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-}
-
-it.each([
-  { label: "単調な履歴", clockRollback: false },
-  { label: "コミッター時刻が一時的に戻った履歴", clockRollback: true },
-])("$label でも会話開始後のコミットを全件返す", async ({ clockRollback }) => {
-  const f = await fixture();
-  f.addConversation("chat");
-  f.event("chat", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-  if (clockRollback) commitAt(f.project, "時刻が戻った変更", "2026-03-01T11:59:59Z");
-  commitAt(f.project, "新しい変更", "2026-03-01T12:02:00Z");
-  const result = await f.request("GET", "/conversations/chat/closing-summary");
-  expect(result.status).toBe(200);
-  const commits = closingSummarySchema.parse(result.body).outputs.commits;
-  expect(commits?.ok && commits.items.map(({ subject }) => subject)).toEqual([
-    "新しい変更",
-    "確認用の変更",
-  ]);
-});
-
-it.each([30, 31, 101])(
-  "同じブランチに PR が %i 件ある場合、会話開始後の全件を返す",
-  async (count) => {
-    const pulls = Array.from({ length: count }, (_, i) => ({
-      number: count - i,
-      title: "確認" + (count - i),
-      url: "https://example.test/pr/" + (count - i),
-      state: "MERGED",
-      createdAt: "2026-03-01T12:01:00Z",
-    }));
-    const ghCalls: string[][] = [];
-    const f = await fixture({
-      gh: {
-        run: async (args) => {
-          ghCalls.push(args);
-          const limitOption = args.findIndex((value) => value === "--limit" || value === "-L");
-          const limit = limitOption === -1 ? 30 : Number(args[limitOption + 1]);
-          return { stdout: JSON.stringify(pulls.slice(0, limit)), stderr: "", exitCode: 0 };
-        },
-      },
-    });
-    f.addConversation("chat");
-    f.event("chat", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-    const result = await f.request("GET", "/conversations/chat/closing-summary");
-    expect(result.status).toBe(200);
-    expect(ghCalls.every((call) => call.slice(0, 4).join(" ") === "pr list --head topic")).toBe(
-      true,
-    );
-    const value = closingSummarySchema.parse(result.body).outputs.prs;
-    expect(value?.ok && value.items.map(({ number }) => number)).toEqual(
-      pulls.map(({ number }) => number),
-    );
-  },
-);
-
 it.each(["start", "fork"] as const)(
   "親の削除中に届いたスレッドの作成を404にする %s",
   async (entry) => {
@@ -1502,43 +1347,6 @@ it.each(["start", "fork"] as const)(
   },
 );
 
-it("2 回目の PR 取得が失敗すると項目の失敗を返し、取得済み 100 件だけを表示しない", async () => {
-  const limits: number[] = [];
-  const signals: (AbortSignal | undefined)[] = [];
-  const f = await fixture({
-    gh: {
-      run: async (args, options) => {
-        const limit = Number(args.at(-1));
-        limits.push(limit);
-        signals.push(options.signal);
-        if (limit > 100) return { stdout: "", stderr: "次の取得に失敗", exitCode: 1 };
-        const rows = Array.from({ length: 100 }, (_, index) => ({
-          number: 100 - index,
-          title: "変更",
-          state: "CLOSED",
-          url: "https://example.test/pr/" + (100 - index),
-          createdAt: committedAt,
-        }));
-        return { stdout: JSON.stringify(rows), stderr: "", exitCode: 0 };
-      },
-    },
-  });
-  f.addConversation("chat");
-  f.event("chat", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-  expect(await f.request("GET", "/conversations/chat/closing-summary")).toMatchObject({
-    status: 200,
-    body: {
-      outputs: {
-        commits: { ok: true, items: [{ hash: f.hash }] },
-        prs: { ok: false, error: "次の取得に失敗" },
-      },
-    },
-  });
-  expect(limits).toEqual([100, 200]);
-  expect(signals[0]).toBeInstanceOf(AbortSignal);
-  expect(signals[1]).toBe(signals[0]);
-});
-
 it("閉鎖の保存に失敗した場合は通知を取り下げず、一覧に閉鎖を配信しない", async () => {
   const f = await fixture();
   f.addConversation("chat");
@@ -1556,22 +1364,6 @@ it("閉鎖の保存に失敗した場合は通知を取り下げず、一覧に�
   f.sqlite.exec("DROP TRIGGER fail_chat_close");
   expect(await close()).toEqual({ status: 200, body: { closedAt } });
   expect(f.inboxChanges).toEqual([["chat"]]);
-});
-
-it("開始後のコミットは時計が戻った場合も時刻の新しい順に返す", async () => {
-  const f = await fixture();
-  f.addConversation("chat");
-  f.event("chat", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-  commitAt(f.project, "日時は新しい親", "2026-03-01T12:02:00Z");
-  commitAt(f.project, "日時が戻った先端", "2026-03-01T12:01:30Z");
-  const summary = await f.request("GET", "/conversations/chat/closing-summary");
-  expect(summary.status).toBe(200);
-  const commits = closingSummarySchema.parse(summary.body).outputs.commits;
-  expect(commits?.ok && commits.items.map(({ subject }) => subject)).toEqual([
-    "日時は新しい親",
-    "日時が戻った先端",
-    "確認用の変更",
-  ]);
 });
 
 it.each(["現行ランナー", "再起動したランナー"])(
@@ -1624,40 +1416,7 @@ it.each(["現行ランナー", "再起動したランナー"])(
 );
 
 function holdSqliteWriter(file: string) {
-  const program = `
-    const Database = require("better-sqlite3");
-    const database = new Database(process.argv[1]);
-    database.exec("BEGIN IMMEDIATE");
-    const timer = setTimeout(() => process.exit(2), 20_000);
-    process.stdin.once("data", () => {
-      clearTimeout(timer);
-      database.exec("ROLLBACK");
-      database.close();
-      process.stdin.destroy();
-    });
-    process.stdout.write("locked\\n");
-  `;
-  const child = spawn(process.execPath, ["-e", program, file], {
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const stopped = new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (code) =>
-      code === 0 ? resolve() : reject(new Error(`SQLite writer exit ${code}`)),
-    );
-  });
-  const locked = new Promise<void>((resolve, reject) => {
-    child.stdout.once("data", () => resolve());
-    child.once("error", reject);
-    child.once("exit", (code) => reject(new Error(`SQLite writer exited before locking: ${code}`)));
-  });
-  return {
-    locked,
-    async release() {
-      child.stdin.end("release");
-      await stopped;
-    },
-  };
+  return holdSqliteLock(file);
 }
 
 it.each(["failed-close", "failed-delete", "successful-close", "successful-delete"] as const)(

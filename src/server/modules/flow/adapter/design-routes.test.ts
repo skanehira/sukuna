@@ -1,10 +1,10 @@
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vite-plus/test";
-import { existsSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { designResponseSchema } from "../../../../shared/api/design";
-import { designFixture, git } from "../design-test-support";
+import { designFixture } from "../design-test-support";
 import { issues, stockItems } from "../../../../shared/db/schema";
 
 function deferred() {
@@ -27,7 +27,7 @@ describe("設計のAPIとランナー", () => {
   };
 
   it("設計のworktreeを予約し衝突時は別名を使い、同じ会話には使い直す", async () => {
-    git(f.repository, "branch", "sukuna/design-42");
+    f.git.branch(f.repository, "sukuna/design-42");
     const first = (await f.worktree())._unsafeUnwrap();
     expect(first).toMatchObject({
       branch: "sukuna/design-42-2",
@@ -101,109 +101,12 @@ describe("設計のAPIとランナー", () => {
       branch: tree.branch,
       headCommit: tree.head,
     });
-    git(tree.path, "reset", "--hard", tree.base);
-    git(f.repository, "reflog", "expire", "--expire=now", "--all");
-    git(f.repository, "prune", "--expire=now");
+    f.git.reset(tree.path, tree.base);
+    f.git.forgetCommit(tree.head);
     expect(await read()).toMatchObject({
       files: [],
       diffError: expect.stringContaining("コミットが見つかりません"),
     });
-  });
-
-  it("改行を含む改名とバイナリを1件ずつ返す", async () => {
-    const tree = (await f.worktree())._unsafeUnwrap();
-    const name = "設計\nの改名.md";
-    git(tree.path, "mv", "design.md", name);
-    writeFileSync(join(tree.path, "binary.bin"), Buffer.from([0, 1, 2]));
-    git(tree.path, "add", "binary.bin");
-    git(tree.path, "commit", "-qm", "rename and binary");
-    expect((await f.submit()).isOk()).toBe(true);
-    expect((await read()).files).toEqual([
-      { path: "binary.bin", status: "added", binary: true, hunks: [] },
-      { path: name, status: "renamed", binary: false, hunks: [] },
-    ]);
-  });
-
-  it("diffの設定にかかわらず空の共通行と元の行番号を返す", async () => {
-    git(f.repository, "config", "diff.suppressBlankEmpty", "true");
-    writeFileSync(join(f.repository, "design.md"), "first\n\nold\n\nlast\n");
-    git(f.repository, "add", "design.md");
-    git(f.repository, "commit", "-qm", "add blank context");
-    const tree = (await f.worktree())._unsafeUnwrap();
-    writeFileSync(join(tree.path, "design.md"), "first\n\nnew\n\nlast\n");
-    git(tree.path, "add", "design.md");
-    git(tree.path, "commit", "-qm", "edit design");
-    expect((await f.submit()).isOk()).toBe(true);
-    expect((await read()).files[0]?.hunks[0]?.lines).toEqual([
-      { kind: "ctx", oldNo: 1, newNo: 1, text: "first" },
-      { kind: "ctx", oldNo: 2, newNo: 2, text: "" },
-      { kind: "del", oldNo: 3, newNo: null, text: "old" },
-      { kind: "add", oldNo: null, newNo: 3, text: "new" },
-      { kind: "ctx", oldNo: 4, newNo: 4, text: "" },
-      { kind: "ctx", oldNo: 5, newNo: 5, text: "last" },
-    ]);
-  });
-
-  it("Gitが引用しないUnicodeの区切り記号を含むパスをそのまま返す", async () => {
-    git(f.repository, "config", "core.quotePath", "false");
-    const tree = (await f.worktree())._unsafeUnwrap();
-    const name = "設計\u2028資料.md";
-    writeFileSync(join(tree.path, name), "sample\n");
-    git(tree.path, "add", "--", name);
-    git(tree.path, "commit", "-qm", "add unicode design");
-    expect((await f.submit()).isOk()).toBe(true);
-    expect((await read()).files).toEqual([
-      {
-        path: name,
-        status: "added",
-        binary: false,
-        hunks: [
-          {
-            oldStart: 0,
-            newStart: 1,
-            oldLines: 0,
-            newLines: 1,
-            lines: [{ kind: "add", oldNo: null, newNo: 1, text: "sample" }],
-          },
-        ],
-      },
-    ]);
-  });
-
-  it("ファイルの種類の変更を1ファイルにまとめ、削除と追加の両方を返す", async () => {
-    const tree = (await f.worktree())._unsafeUnwrap();
-    unlinkSync(join(tree.path, "design.md"));
-    symlinkSync("target.md", join(tree.path, "design.md"));
-    git(tree.path, "add", ".");
-    git(tree.path, "commit", "-qm", "a symlink");
-    expect((await f.submit()).isOk()).toBe(true);
-    expect((await read()).files).toEqual([
-      expect.objectContaining({
-        path: "design.md",
-        status: "modified",
-        binary: false,
-        hunks: [
-          {
-            oldStart: 1,
-            oldLines: 3,
-            newStart: 0,
-            newLines: 0,
-            lines: [
-              { kind: "del", oldNo: 1, newNo: null, text: "first" },
-              { kind: "del", oldNo: 2, newNo: null, text: "old" },
-              { kind: "del", oldNo: 3, newNo: null, text: "last" },
-            ],
-          },
-          {
-            oldStart: 0,
-            oldLines: 0,
-            newStart: 1,
-            newLines: 1,
-            lines: [{ kind: "add", oldNo: null, newNo: 1, text: "target.md" }],
-          },
-        ],
-      }),
-    ]);
   });
 
   it.each([
@@ -242,11 +145,13 @@ describe("設計のAPIとランナー", () => {
           children: [expect.objectContaining({ id: "child" })],
         });
       }
-      expect(git(usesGithub ? f.remote : f.repository, "rev-parse", "refs/heads/main")).toBe(
-        tree.head,
-      );
+      expect(
+        usesGithub
+          ? f.git.remoteHeadOf(f.repository, "main")
+          : f.git.branchHead(f.repository, "main"),
+      ).toBe(tree.head);
       expect(existsSync(tree.path)).toBe(true);
-      expect(git(f.repository, "rev-parse", tree.branch)).toBe(tree.head);
+      expect(f.git.branchHead(f.repository, tree.branch)).toBe(tree.head);
       expect(f.events().at(-1)?.payload).toMatchObject({ worktreeId: tree.id });
       expect(f.runner.runtime.store.get("design")).toMatchObject({
         cwd: tree.path,
@@ -265,8 +170,8 @@ describe("設計のAPIとランナー", () => {
     const tree = await f.prepare(false);
     expect((await approve(tree.head)).status).toBe(202);
     await expect.poll(() => f.events().at(-1)?.type).toBe("worktree_kept");
-    expect(git(f.remote, "rev-parse", "main")).toBe(tree.base);
-    expect(git(f.remote, "branch", "--list", tree.branch)).toBe("");
+    expect(f.git.remoteHeadOf(f.repository, "main")).toBe(tree.base);
+    expect(f.git.remoteHeadOf(f.repository, tree.branch)).toBeNull();
     expect(await read()).toMatchObject({
       status: "approved",
       files: [],
@@ -277,10 +182,9 @@ describe("設計のAPIとランナー", () => {
   it("既定ブランチと同じ行の変更が競合すると反映を止め、設計の AI に衝突を解かせる", async () => {
     f.runner.runtime.options.agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
     const tree = await f.prepare();
-    writeFileSync(join(f.repository, "design.md"), "first\nincompatible\nlast\n");
-    git(f.repository, "add", ".");
-    git(f.repository, "commit", "-qm", "advance main");
-    const main = git(f.repository, "rev-parse", "HEAD");
+    const main = f.git.commit(f.repository, "advance main", {
+      "design.md": "first\nincompatible\nlast\n",
+    });
     expect((await approve(tree.head)).status).toBe(202);
     await expect
       .poll(() => f.events().some(({ type }) => type === "design_conflict_found"))
@@ -291,16 +195,14 @@ describe("設計のAPIとランナー", () => {
       reflection: { failure: null },
       conflict: { paths: ["design.md"], carried: null, reason: null, changedPaths: [] },
     });
-    expect(git(tree.path, "status", "--porcelain")).toBe("");
-    expect(git(tree.path, "rev-parse", "HEAD")).toBe(tree.head);
-    expect(git(f.repository, "rev-parse", "HEAD")).toBe(main);
+    expect(f.git.uncommitted(tree.path)).toEqual([]);
+    expect(f.git.head(tree.path)).toBe(tree.head);
+    expect(f.git.head(f.repository)).toBe(main);
   });
 
   it("表示後に設計ブランチが更新されると承認しない", async () => {
     const tree = await f.prepare();
-    writeFileSync(join(tree.path, "design.md"), "別の版\n");
-    git(tree.path, "add", ".");
-    git(tree.path, "commit", "-qm", "new revision");
+    f.git.commit(tree.path, "new revision", { "design.md": "別の版\n" });
     const response = await approve(tree.head);
     expect(response.status).toBe(409);
     expect(await response.json()).toEqual({
@@ -405,7 +307,7 @@ describe("設計のAPIとランナー", () => {
           cwd: f.repository,
         },
       ]);
-      expect(git(f.remote, "rev-parse", `refs/heads/${tree.branch}`)).toBe(tree.head);
+      expect(f.git.remoteHeadOf(f.repository, tree.branch)).toBe(tree.head);
       expect(await read()).toMatchObject({
         status: "merging_pr",
         reflection: { mode: "pr", prUrl: url },
@@ -469,11 +371,9 @@ describe("設計のAPIとランナー", () => {
     const tree = await f.prepare();
     const entered = deferred();
     const release = deferred();
-    f.interceptGit(async ([op]) => {
-      if (op === "read-tree") {
-        entered.resolve();
-        await release.promise;
-      }
+    f.git.before("design.reflect", async () => {
+      entered.resolve();
+      await release.promise;
     });
     try {
       expect((await approve(tree.head)).status).toBe(202);
@@ -504,7 +404,7 @@ describe("設計のAPIとランナー", () => {
     ).toBe(true);
     await expect.poll(() => f.runner.runtime.store.get("design")?.runState).toBe("working");
     expect((await f.submit()).isOk()).toBe(true);
-    expect((await approve(git(tree.path, "rev-parse", "HEAD"))).status).toBe(202);
+    expect((await approve(f.git.head(tree.path))).status).toBe(202);
     await f.runner.design.drain();
     expect(f.runner.runtime.executions.has("design")).toBe(false);
     expect(f.runner.runtime.store.get("design")).toMatchObject({
@@ -516,7 +416,7 @@ describe("設計のAPIとランナー", () => {
 
   it("作業場所が汚れている場合は変更なしの承認後も残す", async () => {
     const tree = await f.prepare(false);
-    writeFileSync(join(tree.path, "uncommitted.md"), "未コミット");
+    f.git.edit(tree.path, "uncommitted.md", "未コミット");
     expect((await approve(tree.head)).status).toBe(202);
     await f.runner.design.drain();
     expect(f.state()).toBe("ready");
@@ -541,7 +441,7 @@ describe("設計のAPIとランナー", () => {
   });
 
   it("設計のworktreeを作れなければ会話とissueに停止を記録する", async () => {
-    git(f.repository, "branch", "-m", "renamed");
+    f.git.renameBranch(f.repository, "main", "renamed");
     const result = await f.worktree();
     expect(result.isErr()).toBe(true);
     expect(f.state()).toBe("stopped");

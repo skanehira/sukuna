@@ -39,6 +39,13 @@ export interface ImplementationGit extends DesignWorkspaceGit {
     planned: (path: string, detached: boolean) => void,
     observer: LockObserver,
   ): Promise<Result<void, GitError & { retainedPath?: string }>>;
+  gitlinks(cwd: string, admin: string, path: string, common?: string): Promise<string[] | null>;
+  ownedState(
+    cwd: string,
+    admin: string,
+    path: string,
+  ): Promise<{ head: string | null; branch: string | null; clean: boolean }>;
+  moveOwned(cwd: string, from: string, to: string): Promise<boolean>;
   recoverLocks(tree: ImplementationTree): void;
   recoverOwned(
     project: DesignProject,

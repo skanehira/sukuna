@@ -98,6 +98,7 @@ const display: SubagentDisplay = {
   toggleResult: () => {},
   openDiff: () => {},
   openLaunch: () => {},
+  openImages: () => {},
 };
 const windowTexts = (events: Event[]) =>
   subagentWindowLines(collectSubagents(events)[0], display).map((line) => line.text);
@@ -147,6 +148,47 @@ describe("サブエージェントの一覧の行", () => {
 });
 
 describe("サブエージェントの表示", () => {
+  it("（US-014）画像を含むツールの結果を開くと画像の行が並び、画像の行で Enter を押すと、その結果の画像の並びと行の位置で画像のモーダルを開く", () => {
+    const shot = (id: string, images: string[]) =>
+      ({
+        type: "tool_result",
+        payload: {
+          tool_use_id: id,
+          is_error: false,
+          content: "",
+          truncated: false,
+          bytes: 0,
+          parent_tool_use_id: "a",
+          images: images.map((image) => ({ id: image, media_type: "image/png" })),
+        },
+      }) satisfies ConversationEvent;
+    const events = log(
+      launch("a", "画面を撮る"),
+      started("a"),
+      read("r1", "a"),
+      shot("r1", ["01J0000000000000000000000A", "01J0000000000000000000000B"]),
+      read("r2", "a"),
+      shot("r2", ["01J0000000000000000000000C"]),
+    );
+    const opened: [readonly string[], number][] = [];
+    const seqs = new Set(events.map((event) => event.seq));
+    const lines = subagentWindowLines(collectSubagents(events)[0], {
+      ...display,
+      openGroups: seqs,
+      openResults: seqs,
+      openImages: (urls, index) => opened.push([urls, index]),
+    }).filter((line) => line.kind === "image");
+    for (const line of lines) void line.open?.();
+    const url = (id: string) => `/api/conversations/c/images/01J000000000000000000000${id}`;
+    expect({ texts: lines.map((line) => line.text), opened }).toEqual({
+      texts: ["  ⎿  画像 1 / 2", "     画像 2 / 2", "  ⎿  画像 1 / 1"],
+      opened: [
+        [[url("0A"), url("0B")], 0],
+        [[url("0A"), url("0B")], 1],
+        [[url("0C")], 0],
+      ],
+    });
+  });
   it("（US-082）発言の無い回が終わると、依頼・ツールの実行・報告・所要時間と回数の区切りが順に並ぶ", () => {
     expect(
       windowTexts(

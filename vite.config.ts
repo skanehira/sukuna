@@ -342,6 +342,7 @@ export default defineConfig({
             "src/runner/**/*.test.ts",
             "src/shared/**/*.test.ts",
             "scripts/**/*.test.ts",
+            "src/test/**/*.test.ts",
           ],
         },
       },

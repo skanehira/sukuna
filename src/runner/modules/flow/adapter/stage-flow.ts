@@ -21,7 +21,7 @@ import type { StageRepository } from "../domain/stage-ports";
 import { createImplementationFlow } from "./impl-flow";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import type { ImplementationTerminalCleanup } from "../domain/impl-ports";
-import type { GitRunner } from "../../workspace/adapter/git-cli";
+import type { ImplementationGit } from "../domain/impl-ports";
 
 const stages = { triage: "精査", design: "設計", impl: "実装" };
 const stateNames = {
@@ -46,7 +46,7 @@ export function createStageFlow(
   log: Logger,
   gh: GhRunner,
   terminals: ImplementationTerminalCleanup,
-  git?: GitRunner,
+  git?: ImplementationGit,
 ) {
   const move = createMoveState({
     unitOfWork: createIssueUnitOfWork(database),

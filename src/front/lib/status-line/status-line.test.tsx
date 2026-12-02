@@ -17,6 +17,7 @@ const stops: (() => void)[] = [];
 afterEach(() => {
   cleanup();
   stops.splice(0).forEach((stop) => stop());
+  served = snapshot;
 });
 
 const now = Date.parse("2026-12-01T09:00:00+09:00");
@@ -58,14 +59,13 @@ const snapshot: Snapshot = {
   backgroundWait: null,
   statusLine,
 };
+let served = snapshot;
 const api = createConversationApi(async (input) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (!url.includes("/conversations/c"))
     return Response.json({ error: { code: "not_found", message: "ありません" } }, { status: 404 });
   return Response.json(
-    url.includes("/events")
-      ? { events: [], hasMore: false, lastSeq: 0 }
-      : structuredClone(snapshot),
+    url.includes("/events") ? { events: [], hasMore: false, lastSeq: 0 } : structuredClone(served),
   );
 });
 const retries: (() => void)[] = [];
@@ -152,6 +152,28 @@ describe("ステータス行", () => {
     await waitFor(() =>
       expect(status()).toBe(
         "NORMAL6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8",
+      ),
+    );
+  });
+
+  it("会話を開いたあとに、ステータス行の値が変わったと知らされると、会話を読み直してステータス行を新しい値に替える", async () => {
+    const { controller, message } = await openApp();
+    await act(async () => controller.navigate("/conversations/c"));
+    await waitFor(() =>
+      expect(status()).toBe(
+        "NORMAL6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8",
+      ),
+    );
+    served = { ...snapshot, statusLine: { ...statusLine, costUsd: 4.12 } };
+    message({
+      topic: "conversation:c",
+      seq: 1,
+      type: "changed",
+      payload: { parts: ["status_line"] },
+    });
+    await waitFor(() =>
+      expect(status()).toBe(
+        "NORMAL6m37s | $4.12 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8",
       ),
     );
   });

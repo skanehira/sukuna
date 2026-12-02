@@ -1,11 +1,8 @@
+import type { ImplementationGit } from "../domain/impl-ports";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import type { ConversationRuntime } from "../../conversation/usecase/runtime";
-import {
-  createGitCli,
-  createImplementationGit,
-  type GitRunner,
-} from "../../workspace/adapter/git-cli";
+import { createGitCli, createImplementationGit } from "../../workspace/adapter/git-cli";
 import { createImplementationGithub } from "./gh-cli";
 import { createImplementationTrees } from "./impl-repository";
 import { createImplementationStart } from "../usecase/start-implementation";
@@ -23,14 +20,13 @@ export function createImplementationFlow(
   notices: IssueNoticePort,
   allows: ReturnType<typeof createFlowGate>,
   ghRunner: GhRunner,
-  gitRunner: GitRunner = createGitCli(),
+  git: ImplementationGit = createImplementationGit(createGitCli(), ghRunner),
   logFailure: (error: unknown, id: string) => void,
   terminals: ImplementationTerminalCleanup,
   schedule: (projectId: string) => void,
   defer: (projectId: string) => void,
   designCleanupFailed: (id: string, error: unknown) => void,
 ) {
-  const git = createImplementationGit(gitRunner, ghRunner);
   const gh = createImplementationGithub(ghRunner);
   const trees = createImplementationTrees(database);
   const start = createImplementationStart({ repo, runtime, notices, allows, git, gh, trees });

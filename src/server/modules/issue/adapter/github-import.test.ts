@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { incomingWith } from "../../identity/test-support";
 import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import { createApp } from "../../../app";
@@ -12,20 +11,16 @@ import { conversations, issues, projects } from "../../../../shared/db/schema";
 import { newIssue } from "../../../../shared/issue/rules";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import { createGithubImportDependencies } from "./github-import-routes";
+import { FakeGit } from "../../../../test/fake-git";
 
 let home: string;
 let database: OpenedDatabase;
-function git(...args: string[]) {
-  return execFileSync("git", args, {
-    cwd: home,
-    encoding: "utf8",
-    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-  }).trim();
-}
+let git: FakeGit;
 beforeEach(() => {
   home = createTempHome();
-  git("init", "-q");
-  git("remote", "add", "origin", "git@github.com:example/repo.git");
+  git = new FakeGit();
+  git.init(home);
+  git.setOrigin(home, "git@github.com:example/repo.git");
   database = openMigratedDatabase(home);
   database.db
     .insert(projects)
@@ -72,6 +67,7 @@ function fixture(gh: GhRunner) {
       id: () => "imported-" + ++nextId,
       changed: (id, projectId) => changed.push([id, projectId]),
       log: () => {},
+      git: git.projectPort(),
     }),
   });
   return {
@@ -250,9 +246,7 @@ it("同じ課題を並行して取り込んでも下書きと通知は1件だけ
 });
 
 it("CLIの既定とは別のSSH originを候補と取り込みの両方で使う", async () => {
-  git("remote", "set-url", "origin", "ssh://git@SSH.GITHUB.COM:443/registered/shop.git");
-  git("remote", "add", "upstream", "https://github.com/other/shop.git");
-  git("config", "--local", "remote.upstream.gh-resolved", "base");
+  git.setOrigin(home, "ssh://git@SSH.GITHUB.COM:443/registered/shop.git");
   const targets: string[] = [];
   const createdAt = "2026-11-28T02:00:00Z";
   const candidate = {
@@ -263,10 +257,7 @@ it("CLIの既定とは別のSSH originを候補と取り込みの両方で使う
   const f = fixture({
     async run(args) {
       const repoAt = args.indexOf("--repo");
-      const target =
-        repoAt === -1 && git("config", "--local", "--get", "remote.upstream.gh-resolved") === "base"
-          ? "github.com/other/shop"
-          : args[repoAt + 1]!;
+      const target = repoAt === -1 ? "github.com/other/shop" : args[repoAt + 1]!;
       targets.push(target);
       const row =
         target === "github.com/registered/shop"
@@ -397,7 +388,7 @@ it("別件の取得待ちに取り下げられた番号は取り込み済みと�
 });
 
 it("originを消したプロジェクトで、CLIの既定リポジトリに切り替わらない", async () => {
-  git("remote", "remove", "origin");
+  git.removeOrigin(home);
   const calls: string[][] = [];
   const f = fixture({
     async run(args) {

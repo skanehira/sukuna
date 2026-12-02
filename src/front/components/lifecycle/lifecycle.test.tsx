@@ -558,7 +558,7 @@ it("issue の下のスレッドは元の会話を特定し、右に記録を出�
   }
 });
 
-it("（US-014）右のスレッドの記録でもツールの結果の画像を行の下に出し、行で Enter を押すとモーダルに出す", async () => {
+it("（US-014）右のスレッドの記録でもツールの結果の画像を並びに出し、画像の行で Enter を押すとモーダルに出す", async () => {
   const url = "/api/conversations/t1/images/01J0000000000000000000000A";
   const app = mount("/conversations/c1?thread=t1", (request) =>
     request.path.startsWith("/api/conversations/t1/events?")
@@ -602,9 +602,9 @@ it("（US-014）右のスレッドの記録でもツールの結果の画像を�
     const preview = screen.getByRole("region", { name: threadTitle });
     expect(within(preview).queryByRole("img", { name: "画像 1 / 1" })).toBeNull();
     key(choose(threadTitle, "▸ 結果を表示 (1 行・画像 1 件)"), "Enter");
-    await find(threadTitle, "画像 1 / 1 (Enter で開く)");
+    await find(threadTitle, "画像 1 / 1");
     expect(within(preview).getByRole("img", { name: "画像 1 / 1" })).toHaveAttribute("src", url);
-    key(choose(threadTitle, "画像 1 / 1 (Enter で開く)"), "Enter");
+    key(choose(threadTitle, "画像 1 / 1"), "Enter");
     await waitFor(() =>
       expect(app.controller.snapshot().imageModal).toEqual({ urls: [url], index: 0 }),
     );
@@ -613,7 +613,7 @@ it("（US-014）右のスレッドの記録でもツールの結果の画像を�
   }
 });
 
-it("（US-047）右のスレッドの記録でも発言の画像を行の下に出し、画像 2 件の 2 件目の行で Enter を押すと発言の画像の並びの 2 件目からモーダルに出す", async () => {
+it("（US-047）右のスレッドの記録でも発言の画像を並びに出し、画像 2 件の 2 件目の行で Enter を押すと発言の画像の並びの 2 件目からモーダルに出す", async () => {
   const urls = ["A", "B"].map(
     (id) => `/api/conversations/t1/images/01J000000000000000000000${id}0`,
   );
@@ -642,13 +642,13 @@ it("（US-047）右のスレッドの記録でも発言の画像を行の下に�
   );
   try {
     const threadTitle = "スレッド: 在庫の質問";
-    await find(threadTitle, "画像 2 / 2 (Enter で開く)");
+    await find(threadTitle, "画像 2 / 2");
     const preview = screen.getByRole("region", { name: threadTitle });
     expect(within(preview).getByRole("img", { name: "画像 2 / 2" })).toHaveAttribute(
       "src",
       urls[1],
     );
-    key(choose(threadTitle, "画像 2 / 2 (Enter で開く)"), "Enter");
+    key(choose(threadTitle, "画像 2 / 2"), "Enter");
     await waitFor(() =>
       expect({
         modal: app.controller.snapshot().imageModal,

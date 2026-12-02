@@ -1,6 +1,6 @@
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
-import type { PrDependencies } from "../domain/pr-ports";
+import type { PrDependencies, PrGitPort } from "../domain/pr-ports";
 import { createPrRepository } from "./pr-repository";
 import { createPrGhCli } from "./gh-cli";
 import { createPrGitCli } from "../../workspace/adapter/git-cli";
@@ -10,6 +10,7 @@ export function createPrDependencies(options: {
   runner(): PrDependencies["runner"];
   now(): number;
   changed(id: string): void;
+  git?: PrGitPort;
 }): PrDependencies {
   return {
     get repository() {
@@ -17,7 +18,7 @@ export function createPrDependencies(options: {
     },
     transaction: (action) => options.database().transaction((tx) => action(createPrRepository(tx))),
     github: createPrGhCli(options.gh),
-    git: createPrGitCli(),
+    git: options.git ?? createPrGitCli(),
     runner: { forward: (method, path, input) => options.runner().forward(method, path, input) },
     now: () => options.now(),
     publishing: new Set(),

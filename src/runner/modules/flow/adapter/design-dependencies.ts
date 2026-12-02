@@ -3,15 +3,9 @@ import { createOutgoingStockRepository } from "../../stock/adapter/outgoing-stoc
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
-import { createWorktreeGit } from "../../../../server/modules/workspace/adapter/git-cli";
 import type { ConversationRuntime } from "../../conversation/usecase/runtime";
 import { ProjectRunBlocked } from "../../conversation/domain/conversation-store";
-import {
-  createGitCli,
-  createImplementationGit,
-  createRunnerDesignGit,
-  type GitRunner,
-} from "../../workspace/adapter/git-cli";
+import { createRunnerGitPorts, type RunnerGitPorts } from "./runner-git";
 import { createDesignGithub } from "./gh-cli";
 import { createDesignRepository } from "./design-repository";
 import { createImplementationTrees } from "./impl-repository";
@@ -29,12 +23,12 @@ export function createDesignFlow(
     DesignFlowDependencies,
     "clock" | "notices" | "alert" | "log" | "allowPrInstruction"
   >,
-  gitRunner: GitRunner = createGitCli(),
+  git: RunnerGitPorts = createRunnerGitPorts(gh),
 ) {
   const activity = createWorktreeActivity(database.directories.state);
-  const workspaceGit = createWorktreeGit(gitRunner, gh);
+  const workspaceGit = git.workspace;
   const ownedTrees = createImplementationTrees(database);
-  const ownedGit = createImplementationGit(gitRunner, gh);
+  const ownedGit = git.implementation;
   const deps: DesignFlowDependencies = {
     ...options,
     activity,
@@ -43,7 +37,7 @@ export function createDesignFlow(
       const created = await ownedGit.createOwned(cwd, tree.path, tree.branch, start);
       return created.map((identity) => ownedTrees.bindIdentity(tree.id, identity));
     },
-    git: createRunnerDesignGit(gitRunner, workspaceGit),
+    git: git.design,
     gh: createDesignGithub(gh),
     repo: createDesignRepository(database.db),
     transaction(action, reservation) {

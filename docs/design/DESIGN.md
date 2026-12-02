@@ -453,6 +453,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Vite+ のテストのファイルキャッシュに、`import.meta.glob` が集めたマイグレーションの一覧が残ることがある。SQL ファイルを追加したあとに一覧が更新されなければ、`vp test --clearCache` を実行してからテストを流す
 - `http://macstudio:<port>` は安全なオリジンではない。Service Worker、通知の許可、Web Push の購読、クリップボードの読み取り (Clipboard API の `read`) は使えない。使えるかは実行時に判定し、使えないときは通知の購読を試みない (PoC `web-push-tailscale`)。クリップボードの扱いは `features/conversation.md`「貼り付けた画像」に従う
 - Playwright の `Desktop Chrome` は `navigator.userAgentData.platform` を `Windows` にする。macOS かの判定は `navigator.platform` で行い、E2E では `addInitScript` で `navigator.platform` を差し替える
+- Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す
 - Chromium は、クリップボードへの書き込みと読み取りが重なると、読み取りを拒む。E2E でクリップボードに入れ直すときは、前の貼り付けの結果が画面に出るのを待ってから書き込む
 - 通知の取り下げは Web Push の仕組みに無い。取り下げ用の push を送り、Service Worker が同じ `tag` の通知を探して閉じる。push を受けて通知を 1 件も出さないと、Chrome が代わりの通知を出すことがある
 - Agent SDK の停止は、入力を流れとして渡した実行でだけ使える。バックグラウンドへ移ったコマンドは停止では止まらず、終わると AI の番が自動で始まる。停止の操作では、動いているバックグラウンドのタスクも止める (PoC `agent-sdk-interrupt`)
@@ -475,6 +476,9 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - CodeMirror の更新中は、表示位置などのレイアウトを読み取れない。Vim のイベントに反応して表示位置を読む処理は、更新が終わってから呼ぶ
 - CodeMirror のエディターを広げて折り返しが減ると、末尾の近くを見ていた場合に先頭の行が上へずれる。ブラウザが `scrollTop` を新しい上限に詰め、CodeMirror がそこから先頭より上の行の縮みの分をさらに引くためである。幅を変える前に `EditorView.scrollSnapshot()` で位置を取り、新しい幅を DOM に当ててから、その効果を dispatch して戻す
 - CodeMirror Vim は、文字単位の選択端が行末の文字にあると、その文字の右にカーソルを描くことがある。読み取り専用バッファでは、Vim が持つ文字の位置にカーソルを描く
+- CodeMirror Vim は、Vim の操作の外で置かれた選択を、主の範囲だけから自分の選択に写し直す。ビジュアルモードの選択を外から置くと、矩形の範囲の始まりの行が失われ、次の上下の移動で範囲が崩れる。ビジュアルモードの選択を動かすときは、Vim の motion を定義して実行し、範囲を Vim に作らせる
+- CodeMirror Vim は、プログラムから渡したキーを、利用者が打ちかけたキー (回数や `f` など) の続きとして読む。続けたキーがどの割り当てにも当たらなければ、motion は実行されず、打ちかけのキーも消える。motion を渡す前に Vim の入力の状態 (`inputState`・`status`・`expectLiteralNext`) を空のものに替え、実行の後に元へ戻す
+- CodeMirror Vim は、Vim の操作でカーソルが動くと、カーソルが見える位置まで表示を動かす。利用者の移動ではない motion (行を置き換えた後に矩形を作り直すなど) では、表示を動かす処理を止めて実行する。`EditorView.scrollSnapshot()` で取った位置は、文書の全体を 1 つの変更で替える置き換えをまたぐと保てないので、表示を戻す方法には使わない
 - Chromium の標準の選択表示は、複数行を選ぶと改行の右にも色が付く。読み取り専用バッファの文字単位の選択では、CodeMirror の装飾で選んだ文字の背景を塗る
 - jsdom では、本文を置き換える dispatch をまだ受けていない CodeMirror のエディターの外に要素を足すと、`selectionchange` を受けたエディターのカーソルが先頭に移る。Chromium では移らない。カーソルの位置を確かめる単体テストは、本文を dispatch で置き換えた後の位置を見る
 - jsdom には `ResizeObserver` が無く、ルートの要素の `getComputedStyle` の `fontSize` は `medium` を返す。単体テストでは `src/test/setup.ts` が何もしない `ResizeObserver` を置く。px から rem に直すときは、数として読めない文字の大きさを 16px とする

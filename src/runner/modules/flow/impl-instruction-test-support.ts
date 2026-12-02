@@ -1,9 +1,9 @@
 import { mkdirSync, realpathSync } from "node:fs";
+import { registeredCommands, type RegisteredCommand } from "../../../test/registered-commands";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { expect } from "vite-plus/test";
 import { conversations, issues, projects, stockItems } from "../../../shared/db/schema";
-import { git } from "../../../server/modules/flow/design-test-support";
 import { issueFixture } from "../../../server/modules/issue/test-support";
 import { createApp } from "../../../server/app";
 import { createConversationDependencies } from "../../../server/modules/conversation/adapter/dependencies";
@@ -42,14 +42,8 @@ export function prepareGit(usesGithub = false) {
   const path = join(f.home, "repo");
   mkdirSync(path);
   const cwd = realpathSync(path);
-  git(cwd, "init", "-q", "-b", "main");
-  git(cwd, "commit", "--allow-empty", "-qm", "base");
-  if (usesGithub) {
-    const remote = join(realpathSync(f.home), "origin.git");
-    git(cwd, "init", "--bare", "-q", "-b", "main", remote);
-    git(cwd, "remote", "add", "origin", remote);
-    git(cwd, "push", "-qu", "origin", "main");
-  }
+  f.git.init(cwd, { message: "base" });
+  if (usesGithub) f.git.addRemote(cwd, join(realpathSync(f.home), "origin.git"));
   f.db.update(projects).set({ path: cwd, usesGithub }).where(eq(projects.id, "p")).run();
   return cwd;
 }
@@ -80,6 +74,7 @@ function app() {
       runner: () => f.link,
       now: () => 1_000_000,
       changed: () => {},
+      git: f.git.prPort(),
     }),
     stock: createStockDependencies({
       database: () => f.opened,
@@ -221,8 +216,15 @@ export const merged = (head: string, url?: string) =>
 
 export const events = () => f.events("i");
 
-export function useAgent(script: ConstructorParameters<typeof ScriptedAgent>[0]) {
-  f.runner.runtime.options.agent = new ScriptedAgent(script);
+export function useAgent(
+  script: ConstructorParameters<typeof ScriptedAgent>[0],
+  commands?: Record<string, RegisteredCommand>,
+) {
+  f.runner.runtime.options.agent = new ScriptedAgent(
+    script,
+    randomUUID,
+    commands ? registeredCommands(commands) : undefined,
+  );
 }
 
 export function failNextAgentOpen() {
@@ -282,4 +284,7 @@ export const parent = () => f.db.select().from(issues).where(eq(issues.id, "pare
 export const parentEvents = () => f.events("parent");
 export const sameIssueConversations = () =>
   f.db.select().from(conversations).where(eq(conversations.issueId, "i")).all();
-export { git };
+export const gitHead = (path: string) => f.git.head(path);
+export async function advanceRunnerClock(ms: number) {
+  await f.advanceTo(f.runner.runtime.options.clock.now() + ms);
+}

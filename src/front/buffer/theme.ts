@@ -323,6 +323,18 @@ function createBufferTheme(side: BufferSide): Extension {
     "&:not(.cm-focused) .cm-cursorLayer": { display: "none" },
     [`${activeLine}.${MENU}`]: { backgroundColor: "transparent" },
     [`${activeLine}.${BAND_YOU}`]: { backgroundColor: "var(--color-line)" },
+    [`.cm-line.${KIND_CLASS}image`]: {
+      whiteSpace: "nowrap",
+      overflowX: "auto",
+      overflowY: "hidden",
+      padding: "4px 0 8px 16px",
+      lineHeight: "0",
+    },
+    [`.cm-line.${KIND_CLASS}image::-webkit-scrollbar`]: { height: "8px" },
+    [`.cm-line.${KIND_CLASS}image::-webkit-scrollbar-thumb`]: {
+      backgroundColor: "var(--color-line)",
+      borderRadius: "4px",
+    },
     [`&.cm-focused > .cm-scroller.${STEADY_CURSOR} > .cm-vimCursorLayer`]: {
       animationName: "none !important",
     },

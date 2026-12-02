@@ -1,6 +1,6 @@
 import { endsPartialReply } from "../shared/events";
 import { createStockSender } from "./modules/stock/adapter/dependencies";
-import type { GitRunner } from "./modules/workspace/adapter/git-cli";
+import { createRunnerGitPorts, type RunnerGitPorts } from "./modules/flow/adapter/runner-git";
 import { createDesignFlow } from "./modules/flow/adapter/design-dependencies";
 import { createStageRepository } from "./modules/flow/adapter/stage-repository";
 import { createFlowNotifyHandler } from "./modules/flow/adapter/notify-handler";
@@ -20,7 +20,7 @@ import { readDesignRecord } from "../shared/db/design-reader";
 import type { Environment } from "../shared/env";
 import type { Logger } from "../shared/log";
 import { agentScriptSchema } from "../shared/agent-script";
-import { createGhRunner } from "../shared/gh/gh-runner";
+import { createGhRunner, type GhRunner } from "../shared/gh/gh-runner";
 import { ConversationRuntime } from "./modules/conversation/usecase/runtime";
 import { switchWorkspace } from "./modules/conversation/usecase/switch-workspace";
 import { recover } from "./modules/conversation/usecase/recover";
@@ -60,7 +60,7 @@ export async function startRunnerApp(options: {
   ipc?: IpcExtensions;
   issueReports?: IssueReportsPort;
   summarizer?: SummarizerPort;
-  designGit?: GitRunner;
+  git?: (gh: GhRunner) => RunnerGitPorts;
 }) {
   const { environment: env, database, log } = options;
   const socket = await reserveRunnerSocket(env.socket);
@@ -226,6 +226,7 @@ export async function startRunnerApp(options: {
         });
     });
     const gh = createGhRunner(env.ghScript);
+    const git = options.git?.(gh) ?? createRunnerGitPorts(gh);
     let scheduleFlow: ((id: string) => void) | undefined;
     const notices = {
       publish: (notice: IssueNotice) => {
@@ -259,7 +260,7 @@ export async function startRunnerApp(options: {
             error,
           }),
       },
-      options.designGit,
+      git,
     );
     const flow = createStageFlow(
       database,
@@ -271,7 +272,7 @@ export async function startRunnerApp(options: {
       log,
       gh,
       terminalCleanup,
-      options.designGit,
+      git.implementation,
     );
     scheduleFlow = flow.schedule;
     const checkStop = async (stop: ReturnType<typeof runtime.prepareStop>) => {
