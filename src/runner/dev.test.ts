@@ -15,18 +15,17 @@ import Database from "better-sqlite3";
 import { expect, it } from "vite-plus/test";
 import { migrations } from "../shared/db/migrate";
 import { createTempHome, removeTempHome, tableNames } from "../shared/db/test-helpers";
-import { vitePlusVariables, xdgDirectoriesIn, xdgVariablesIn } from "../test/directories";
+import { xdgDirectoriesIn, xdgVariablesIn } from "../test/directories";
 
-it("開発用ランナーのコマンドを実行すると、全テーブルを用意して起動し、SIGTERM で終了する", async () => {
+it("開発用ランナーを起動すると、全テーブルを用意して起動し、SIGTERM で終了する", async () => {
   const home = createTempHome();
   const directories = xdgDirectoriesIn(home);
-  const child = spawn("vp", ["run", "dev:runner"], {
+  const child = spawn(process.execPath, ["src/runner/dev.mjs"], {
     cwd: fileURLToPath(new URL("../..", import.meta.url)),
     env: {
       ...process.env,
       NODE_ENV: "development",
       VITEST: undefined,
-      ...vitePlusVariables(),
       ...xdgVariablesIn(home),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -131,13 +130,12 @@ it.each([
     cpSync(join(root, "package.json"), join(sandbox, "package.json"));
     symlinkSync(join(root, "node_modules"), join(sandbox, "node_modules"), "dir");
     const directories = xdgDirectoriesIn(join(sandbox, "data"));
-    const child = spawn("vp", ["run", "dev:runner"], {
+    const child = spawn(process.execPath, ["src/runner/dev.mjs"], {
       cwd: sandbox,
       env: {
         ...process.env,
         NODE_ENV: "development",
         VITEST: undefined,
-        ...vitePlusVariables(),
         ...xdgVariablesIn(join(sandbox, "data")),
       },
       stdio: ["ignore", "pipe", "pipe"],
