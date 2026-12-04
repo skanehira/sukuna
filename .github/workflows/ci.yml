@@ -34,7 +34,7 @@ jobs:
         run: vp check
 
       - name: Test
-        run: CI=1 vp test --run
+        run: CI=1 vp test --run --maxWorkers=100%
 
       - name: Build
         run: vp build
