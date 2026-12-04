@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { holdSqliteLock } from "../../../../test/sqlite-lock";
+import { failWritesAsBusy } from "../../../../test/sqlite-busy";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ok } from "neverthrow";
@@ -14,7 +14,6 @@ import type {
   OpenParams,
 } from "../../../../runner/modules/conversation/domain/agent-port";
 import { AsyncQueue } from "../../../../shared/async-queue";
-import { RUNNER_IPC_TIMEOUT_MS } from "../../../../shared/ipc";
 import { reserveProjectActivity } from "../../../../shared/project/sqlite-project-run-activity";
 import { createApp } from "../../../app";
 import { incomingWith } from "../../identity/test-support";
@@ -29,21 +28,6 @@ function deferred() {
     resolve = finish;
   });
   return { promise, resolve };
-}
-
-async function holdWriteLock(path: string, milliseconds: number) {
-  const writer = holdSqliteLock(path, milliseconds);
-  const exited = writer.released.then((code) => [code, null] as const);
-  const stop = async () => {
-    await writer.release();
-  };
-  try {
-    await writer.locked;
-    return { exited, stop };
-  } catch (error) {
-    await stop();
-    throw error;
-  }
 }
 
 describe("差し戻しの番と受理した指摘", () => {
@@ -302,14 +286,13 @@ describe("差し戻しの番と受理した指摘", () => {
     try {
       await entered.promise;
       expect((await pending).status).toBe(202);
-      const writer = await holdWriteLock(join(f.home, "sukuna.db"), 6300);
+      const failing = failWritesAsBusy(f.connections, () => failing.release());
       try {
         opened[0]!.output.close();
         release.resolve();
         await f.runner.design.drain();
-        expect(await writer.exited).toEqual([0, null]);
       } finally {
-        await writer.stop();
+        failing.release();
       }
       const store = f.runner.runtime.store;
       expect(sent).toHaveLength(1);
@@ -328,14 +311,13 @@ describe("差し戻しの番と受理した指摘", () => {
     }
   }, 20000);
 
-  it.each([0, 11200])(
-    "差し戻しの回収を待つ通常指示を、書き込み競合 %s ミリ秒と呼び出し期限に応じて扱う",
-    async (hold) => {
+  it.each([false, true])(
+    "差し戻しの回収を待つ通常指示を、書き込み競合=%s と呼び出し期限に応じて扱う",
+    async (busy) => {
       const { entered, release, opened, sent } = useControlledAgent();
       await reportDesign();
       const pending = reject();
-      let writer: Awaited<ReturnType<typeof holdWriteLock>> | undefined;
-      let timer: ReturnType<typeof setTimeout> | undefined;
+      let failing: ReturnType<typeof failWritesAsBusy> | undefined;
       try {
         await entered.promise;
         expect((await pending).status).toBe(202);
@@ -362,22 +344,26 @@ describe("差し戻しの番と受理した指摘", () => {
             throw new Error(`通常指示が待機に入る前に HTTP ${response.status} を返しました。`);
           }),
         ]);
-        if (hold) {
-          writer = await holdWriteLock(join(f.home, "sukuna.db"), hold);
-          timer = setTimeout(() => f.disconnectAtDeadline(), RUNNER_IPC_TIMEOUT_MS);
+        if (busy) {
+          let expired = false;
+          failing = failWritesAsBusy(f.connections, () => {
+            if (expired) return;
+            expired = true;
+            f.disconnectAtDeadline();
+          });
         }
         opened[0]!.output.close();
         release.resolve();
 
         const response = await next;
-        if (writer) expect(await writer.exited).toEqual([0, null]);
+        failing?.release();
         await f.runner.design.drain();
         await runtime.serial("design", () => Promise.resolve(ok(undefined)));
 
         const messages = history().flatMap((event) =>
           event.type === "user_message" ? [event.payload.text] : [],
         );
-        if (hold) {
+        if (busy) {
           expect(response.status).toBe(503);
           expect(await response.json()).toMatchObject({
             error: { code: "runner_unavailable" },
@@ -395,8 +381,7 @@ describe("差し戻しの番と受理した指摘", () => {
         }
       } finally {
         release.resolve();
-        if (timer) clearTimeout(timer);
-        await writer?.stop();
+        failing?.release();
       }
     },
     24000,
