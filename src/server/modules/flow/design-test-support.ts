@@ -357,6 +357,9 @@ export function designFixture() {
     get db() {
       return serverDb.db;
     },
+    get connections() {
+      return [serverDb.sqlite, runnerDb.sqlite];
+    },
     get errorLogs() {
       return errorLogs;
     },

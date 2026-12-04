@@ -1,6 +1,6 @@
 import { createStockDependencies } from "../../stock/adapter/dependencies";
 import { ulid } from "ulid";
-import { holdSqliteLock } from "../../../../test/sqlite-lock";
+import { failWritesAsBusy } from "../../../../test/sqlite-busy";
 import {
   existsSync,
   mkdirSync,
@@ -301,6 +301,7 @@ async function fixture(
     releaseReplies,
     hash,
     sqlite,
+    connections: [sqlite, runnerDb.sqlite],
     request,
     addConversation,
     addIssue,
@@ -1415,8 +1416,8 @@ it.each(["現行ランナー", "再起動したランナー"])(
   },
 );
 
-function holdSqliteWriter(file: string) {
-  return holdSqliteLock(file);
+function failWrites(f: { connections: OpenedDatabase["sqlite"][] }) {
+  return failWritesAsBusy(f.connections);
 }
 
 it.each(["failed-close", "failed-delete", "successful-close", "successful-delete"] as const)(
@@ -1443,12 +1444,11 @@ it.each(["failed-close", "failed-delete", "successful-close", "successful-delete
       ? await f.link.forward("POST", "/conversations/child/release/reserve")
       : undefined;
     if (childLease) expect(childLease.status).toBe(200);
-    let writer: ReturnType<typeof holdSqliteWriter> | undefined;
+    let failing: ReturnType<typeof failWrites> | undefined;
     const completePath = "/conversations/parent/release/complete";
     f.beforeComplete(async (path) => {
-      if (path !== completePath || writer) return;
-      writer = holdSqliteWriter(f.sqlite.name);
-      await writer.locked;
+      if (path !== completePath || failing) return;
+      failing = failWrites(f);
     });
     try {
       const result = mode.endsWith("delete")
@@ -1463,8 +1463,8 @@ it.each(["failed-close", "failed-delete", "successful-close", "successful-delete
         f.sqlite.prepare("SELECT key FROM settings WHERE key='runner-release:parent'").get();
       expect(token()).toEqual({ key: "runner-release:parent" });
 
-      await writer!.release();
-      writer = undefined;
+      failing!.release();
+      failing = undefined;
       if (childLease)
         expect(
           (
@@ -1490,7 +1490,7 @@ it.each(["failed-close", "failed-delete", "successful-close", "successful-delete
       expect(token()).toBeUndefined();
       expect(f.runtime.releases.has("parent")).toBe(false);
     } finally {
-      if (writer) await writer.release();
+      failing?.release();
     }
   },
   20_000,
@@ -1514,14 +1514,13 @@ it.each([false, true])(
     const expiredLease = await f.link.forward("POST", path + "/reserve");
     expect(expiredLease.status).toBe(200);
     const expiredToken: unknown = await expiredLease.json();
-    const writer = busy ? holdSqliteWriter(f.sqlite.name) : undefined;
+    const failing = busy ? failWrites(f) : undefined;
     let held = false;
     try {
-      await writer?.locked;
       await clock.advance(10_000);
       held = f.runtime.releases.has("parent");
     } finally {
-      await writer?.release();
+      failing?.release();
     }
     await clock.advance(250);
     const freshLease = await f.link.forward("POST", path + "/reserve");

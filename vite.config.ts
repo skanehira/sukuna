@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import devServer from "@hono/vite-dev-server";
 import { execSync } from "node:child_process";
+import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import { defineConfig } from "vite-plus";
 import { normalizePath, type Plugin, type ViteDevServer } from "vite";
@@ -108,6 +109,9 @@ function createBuildId(): string {
 }
 
 const buildId = createBuildId();
+
+const testCpuShare = 0.5;
+const expectedConcurrentTestRuns = 5;
 
 export default defineConfig({
   define: {
@@ -319,6 +323,10 @@ export default defineConfig({
   },
 
   test: {
+    maxWorkers: Math.max(
+      1,
+      Math.floor((availableParallelism() * testCpuShare) / expectedConcurrentTestRuns),
+    ),
     projects: [
       {
         extends: true,

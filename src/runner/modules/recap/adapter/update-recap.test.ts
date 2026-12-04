@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { holdSqliteLock } from "../../../../test/sqlite-lock";
+import { failWritesAsBusy } from "../../../../test/sqlite-busy";
 import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -7,6 +7,7 @@ import {
   createTempHome,
   openMigratedDatabase,
   removeTempHome,
+  type OpenedDatabase,
 } from "../../../../shared/db/test-helpers";
 import {
   decisionsResponseSchema,
@@ -640,12 +641,9 @@ it("制限時間を過ぎた応答を破棄し、次の番の完了で未反映�
   }
 });
 
-async function lockDatabase(file: string) {
-  const writer = holdSqliteLock(file);
-  await writer.locked;
-  return async () => {
-    await writer.release();
-  };
+function failWrites(database: OpenedDatabase) {
+  const failing = failWritesAsBusy([database.sqlite]);
+  return () => failing.release();
 }
 
 it("決定のファイル保存後に SQLite の反映が失敗しても、再起動後の作り直しで発言と番号を一度だけ反映する", async () => {
@@ -742,16 +740,15 @@ it("別プロセスが二度の SQLite 書き込みを塞いでも、ロック�
   const pending = deferredSummary();
   const retry = holdWriteRetry();
   const f = await fixture([() => pending.promise], retry.clock);
-  let release: (() => Promise<void>) | undefined;
+  let release: (() => void) | undefined;
   try {
-    f.database.sqlite.pragma("busy_timeout = 30");
     const id = await f.start("最初の番をまとめる");
     await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(1));
-    release = await lockDatabase(f.database.sqlite.name);
+    release = failWrites(f.database);
     pending.resolve(chapter("これまでの経過"));
     await vi.waitFor(() => expect(retry.waiting()).toBe(true));
     expect((await f.toc(id)).state).toEqual({ reflectedSeq: 0, failedAt: null, updating: true });
-    await release();
+    release();
     release = undefined;
     await retry.resume();
     await vi.waitFor(async () => {
@@ -768,7 +765,7 @@ it("別プロセスが二度の SQLite 書き込みを塞いでも、ロック�
     });
     expect((await f.toc(id)).chapters).toEqual([]);
   } finally {
-    await release?.();
+    release?.();
     await f.close();
   }
 });
@@ -780,15 +777,14 @@ it("失敗時刻の保存を待つ間に次の番が終わると、前の番か�
     [() => pending.promise, chapter("前の番"), chapter("新しい番")],
     retry.clock,
   );
-  let release: (() => Promise<void>) | undefined;
+  let release: (() => void) | undefined;
   try {
-    f.database.sqlite.pragma("busy_timeout = 30");
     const id = await f.start("前の番");
     await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(1));
-    release = await lockDatabase(f.database.sqlite.name);
+    release = failWrites(f.database);
     pending.resolve(chapter("保存が失敗した番"));
     await vi.waitFor(() => expect(retry.waiting()).toBe(true));
-    await release();
+    release();
     release = undefined;
     await f.send(id, "新しい番");
     await vi.waitFor(async () => {
@@ -799,7 +795,7 @@ it("失敗時刻の保存を待つ間に次の番が終わると、前の番か�
     expect(f.summarize).toHaveBeenCalledTimes(3);
     expect(retry.waiting()).toBe(false);
   } finally {
-    await release?.();
+    release?.();
     await f.close();
   }
 });
@@ -807,14 +803,13 @@ it("失敗時刻の保存を待つ間に次の番が終わると、前の番か�
 it("失敗時刻の消去がロックされても作り直しを受け付け、ランナー終了後に古い仕事を再開しない", async () => {
   const retry = holdWriteRetry();
   const f = await fixture([null, null, chapter("再起動後に作り直した章")], retry.clock);
-  let release: (() => Promise<void>) | undefined;
+  let release: (() => void) | undefined;
   try {
-    f.database.sqlite.pragma("busy_timeout = 30");
     const id = await f.start("失敗した番");
     await vi.waitFor(async () =>
       expect((await f.toc(id)).state.failedAt).toEqual(expect.any(Number)),
     );
-    release = await lockDatabase(f.database.sqlite.name);
+    release = failWrites(f.database);
     const attempts = await Promise.all([
       f.request(id, "recap/rebuild", "POST"),
       f.request(id, "recap/rebuild", "POST"),
@@ -824,7 +819,7 @@ it("失敗時刻の消去がロックされても作り直しを受け付け、�
     expect(f.summarize).toHaveBeenCalledTimes(2);
     await f.stopRunner();
     expect(retry.waiting()).toBe(false);
-    await release();
+    release();
     release = undefined;
     await f.restart();
     expect((await f.toc(id)).state).toMatchObject({
@@ -842,7 +837,7 @@ it("失敗時刻の消去がロックされても作り直しを受け付け、�
     );
     expect(f.summarize).toHaveBeenCalledTimes(3);
   } finally {
-    await release?.();
+    release?.();
     await f.close();
   }
 });
@@ -852,15 +847,14 @@ it("失敗時刻を保存できない間の作り直しを引き受け、同じ�
   const rebuilding = deferredSummary();
   const retry = holdWriteRetry();
   const f = await fixture([() => pending.promise, () => rebuilding.promise], retry.clock);
-  let release: (() => Promise<void>) | undefined;
+  let release: (() => void) | undefined;
   try {
-    f.database.sqlite.pragma("busy_timeout = 30");
     const id = await f.start("章を作る");
     await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(1));
-    release = await lockDatabase(f.database.sqlite.name);
+    release = failWrites(f.database);
     pending.resolve(chapter("最初の試行"));
     await vi.waitFor(() => expect(retry.waiting()).toBe(true));
-    await release();
+    release();
     release = undefined;
     const responses = await Promise.all([
       f.request(id, "recap/rebuild", "POST"),
@@ -880,7 +874,7 @@ it("失敗時刻を保存できない間の作り直しを引き受け、同じ�
     expect(f.summarize).toHaveBeenCalledTimes(2);
     expect(retry.waiting()).toBe(false);
   } finally {
-    await release?.();
+    release?.();
     await f.close();
   }
 });
