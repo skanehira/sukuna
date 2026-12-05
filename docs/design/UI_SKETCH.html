@@ -299,6 +299,9 @@ const STOPPED = mk([
   ["sep", "──── 止まっています: 利用枠を使い切りました。15:00 に戻り、自動で再開します ────"],
   ["action", "いま再開する", { act: "resume" }],
 ]);
+/* ツリーの行の省略を見せる画面 (buffer-ui.md「ツリーの行の省略」) だけで足す、長い題名の会話と長い名前のファイル */
+const LONG_CONV = "Webhook の二重受信で注文が 2 回確定する不具合の調査";
+const LONG_FILE = { k: "file", t: "      reservation-expiry-scheduler.when-payment-webhook-arrives-twice.integration.test.ts", go: { s: "file", file: "src/order/reservation-expiry-scheduler.when-payment-webhook-arrives-twice.integration.test.ts" }, long: true };
 const FILES = [
   { k: "dir", t: "▾ docs" },
   { k: "file", t: "    DESIGN.md", go: { s: "file", file: "docs/DESIGN.md" } },
@@ -1206,6 +1209,7 @@ function PC() {
   const [hist, setHist] = useKept("pc.hist", [{ s: "home" }]);
   const v = hist[hist.length - 1];
   const [focus, setFocus] = useState(() => (load("once.pc.input", null) ? "prompt" : load("once.pc.focus", null) || "main"));
+  const longTitle = load("pc.longTitle", false);
   const [right, setRight] = useKept("pc.right", null);
   const [rightW, setRightW] = useKept("pc.rightW", RIGHT_W.base);
   const windowRow = useRef(null), [rowRem, setRowRem] = useState(null);
@@ -1309,7 +1313,7 @@ function PC() {
     { k: "item", t: "一覧", go: { s: "home" } },
     ...PROJECTS.flatMap((p) => [
       { k: "head", t: p.id + (p.auto ? "" : "  (自動の処理なし)"), go: { s: "project", project: p.id } },
-      ...p.convs.map((c, n) => ({ k: "item", t: `  会話: ${c}`, go: { s: "conv", project: p.id, conv: n } })).filter((x) => !hidden.includes(goKey(x.go))),
+      ...[...p.convs, ...(longTitle && p.id === "shop-api" ? [LONG_CONV] : [])].map((c, n) => ({ k: "item", t: `  会話: ${c}`, go: { s: "conv", project: p.id, conv: n }, ...(c === LONG_CONV ? { long: true } : {}) })).filter((x) => !hidden.includes(goKey(x.go))),
       ...ISSUES.filter((i) => i.project === p.id && !["完了", "取り下げ"].includes(i.state)).map((i) => ({ k: "item", t: `  #${i.id} ${i.title}`, go: issueGo(i) })),
     ]),
     { k: "head", t: "アプリ" },
@@ -1372,7 +1376,7 @@ function PC() {
         { k: "note", t: "閉じても、会話の内容・目次・決まったことは残ります。" }, { k: "note", t: "worktree とファイルは消しません。" }]
     : right === "timeline" ? TASK_TREE
     : right === "task" ? TASK_DETAIL
-    : right === "files" ? FILES
+    : right === "files" ? (longTitle ? [...FILES.slice(0, 6), LONG_FILE, ...FILES.slice(6)] : FILES)
     : right === "switch" ? PROJECTS.flatMap((p) => [{ k: "head", t: p.id }, ...p.convs.map((c, n) => ({ k: "item", t: `会話: ${c}`, go: { s: "conv", project: p.id, conv: n } })).filter((x) => !hidden.includes(goKey(x.go))), ...ISSUES.filter((i) => i.project === p.id && !["下書き", "完了", "取り下げ"].includes(i.state)).map((i) => ({ k: "item", t: `#${i.id} ${i.title}`, go: issueGo(i) })), { k: "action", t: `${p.id} で会話を始める`, act: "newconv:" + p.id }, ...(p.id === project ? [{ k: "action", t: "worktree を作って会話を始める", act: "newconvwt" }] : [])])
     : right === "worktree" ? [...proj.worktrees.map(([w, br, use]) => ({ k: "wt", cols: [w, br, use], act: "worktree:" + w, wt: w })), { k: "text", t: "" }, { k: "action", t: "worktree を作る", act: "newworktree" }, { k: "note", t: "● は、いま開いている会話か issue が動いている場所です。" }, { k: "note", t: "main はプロジェクトのディレクトリで、worktree を作らない会話はここで動きます。" }]
     : [];
@@ -1769,7 +1773,7 @@ function PC() {
     <div ref={box} tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
       <div ref={windowRow} data-window-row className="flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
         <Frame title="プロジェクト" focused={focus === "tree"}>
-          <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" {...bufProps("tree")} />
+          <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
         </Frame>
         <Frame edge title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
@@ -1788,7 +1792,7 @@ function PC() {
           <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
             <Boundary scope="ウィンドウ">{right === "thread" || right === "subagent"
               ? <Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} />
-              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : undefined} {...bufProps("right")} />}</Boundary>
+              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : longTitle && right === "files" ? rightMenu.findIndex((l) => l.long) : undefined} {...bufProps("right")} />}</Boundary>
           </Frame>
         )}
       </div>
@@ -2238,6 +2242,7 @@ const SKETCH_VIEWS = {
   "pc-home--switch": pc({ s: "home" }, "switch"),
   "pc-home--close": pc({ s: "home" }, "close", { keep: { "pc.closeFrom": { go: { s: "conv", project: "shop-api", conv: 1 }, title: "エラー処理の調査", from: "main" } }, once: { "pc.focus": "right" } }),
   "pc-home--closed": pc({ s: "home" }, null, { keep: { "pc.closed": [...CLOSED0, convKey("shop-api", 1)] } }),
+  "pc-home--tree-long": pc({ s: "home" }, null, { keep: { "pc.longTitle": true }, once: { "pc.focus": "tree" } }),
   "pc-conv--cursor": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal" } }),
   "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { convtools: true, screenshot: true } } }),
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
@@ -2282,6 +2287,7 @@ const SKETCH_VIEWS = {
   "pc-project": pc({ s: "project", project: "shop-api", tab: 0 }),
   "pc-issueform": pc({ s: "issueForm", project: "shop-api", tab: 0 }),
   "pc-file": pc({ s: "file", project: "shop-api", file: "src/order/confirm.ts", tab: 0 }, "files"),
+  "pc-file--tree-long": pc({ s: "file", project: "shop-api", file: "src/order/confirm.ts", tab: 0 }, "files", { keep: { "pc.longTitle": true }, once: { "pc.focus": "right" } }),
   "pc-grep": pc({ s: "grep", tab: 0 }, null, { keep: { "pc.query": "reserve" } }),
   "pc-search": pc({ s: "search", tab: 0 }, null, { keep: { "pc.query": "在庫" } }),
   "pc-terminal": pc({ s: "terminal", tab: 0 }),
