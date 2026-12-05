@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { fireEvent, render } from "@testing-library/react";
-import { EditorState } from "@codemirror/state";
+import { ChangeSet, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
 import { Buffer, type BufferHandle, type BufferProps } from "./Buffer";
@@ -258,6 +258,40 @@ describe("並べ替え", () => {
     await nextFrame();
 
     expect(cursorLine(view)).toBe(1);
+  });
+});
+
+describe("全体の置き換えの文字の変更", () => {
+  it("番号の変わらないメニューの行は変更に含めず、書き換えた行と足した行を別の変更にする", async () => {
+    const menu: LineInfo = { kind: "menu", text: "開く  ファイルを開く" };
+    const { handle, view } = mount({ lines: [text("見出し"), menu, text("本文"), text("末尾")] });
+    const dispatch = vi.spyOn(view, "dispatch");
+
+    handle.replaceAll([
+      text("見出し"),
+      menu,
+      text("本文改"),
+      text("追記1"),
+      text("追記2"),
+      text("末尾"),
+    ]);
+    await nextFrame();
+
+    const changes = dispatch.mock.calls.flatMap(([spec]) => {
+      if (!("changes" in spec) || !(spec.changes instanceof ChangeSet)) return [];
+      const found: { from: number; to: number; insert: string }[] = [];
+      spec.changes.iterChanges((from, to, _fromB, _toB, inserted) =>
+        found.push({ from, to, insert: inserted.toString() }),
+      );
+      return found;
+    });
+    expect(changes).toEqual([
+      { from: 19, to: 21, insert: "本文改" },
+      { from: 22, to: 22, insert: "追記1\n追記2\n" },
+    ]);
+    expect(view.state.doc.toString()).toBe(
+      "見出し\n1  開く  ファイルを開く\n本文改\n追記1\n追記2\n末尾",
+    );
   });
 });
 
