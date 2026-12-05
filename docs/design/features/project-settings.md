@@ -389,7 +389,7 @@
 | 全体の一時停止 → settings | ユースケース | `src/server/modules/settings/usecase/set-flow-paused.ts` | 足す |
 | 取り込みの候補と取り込み → issues | ユースケース | `src/server/modules/issue/usecase/github-import.ts` | 足す |
 | git の実行 (最上位のパス、既定ブランチ、ブランチの有無) | インフラ (git の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
-| ディレクトリの直下の名前と種類、`.git` の有無を読む。一覧と確かめを合わせて 3 秒で打ち切る (ホームディレクトリの置き換えは登録のパスと共有する) | インフラ (`ProjectDependencies` の口) | `src/server/modules/workspace/domain/project-settings.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts` | 足す |
+| ディレクトリの直下の名前と種類、`.git` の有無を読む。一覧と確かめを合わせて 3 秒で打ち切る (ホームディレクトリの置き換えは登録のパスと共有する)。直下を読む処理と 3 秒の打ち切りは、会話の入力欄の `@` の候補と共有する `directory-reader.ts` を使い、ディレクトリだけを残す (`features/conversation.md`「実装の配置」) | インフラ (`ProjectDependencies` の口) | `src/server/modules/workspace/domain/project-settings.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts` | 足す |
 | `gh` の実行 (リポジトリの確かめ、issue の一覧と取得) | インフラ (GitHub の Port) | `src/server/modules/issue/adapter/gh-cli.ts` | 足す |
 | 利用量の集計 (期間、スレッドの付け替え) → conversation_events, conversations, issues, projects, settings | ドメイン / ユースケース | `src/server/modules/conversation/domain/usage.ts`、`src/server/modules/conversation/usecase/get-usage.ts` | 足す |
 | API ハンドラ (プロジェクト、登録のパスの候補、取り込み、利用量) | API ハンドラ | `src/server/modules/workspace/adapter/project-routes.ts`、`src/server/modules/issue/adapter/github-import-routes.ts`、`src/server/modules/conversation/adapter/usage-routes.ts` | 足す |

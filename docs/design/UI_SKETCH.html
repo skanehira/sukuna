@@ -1032,7 +1032,16 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
 }
 /* 会話の入力欄の補完のウィンドウ (buffer-ui.md「補完のウィンドウ」、conversation.md「スキルとファイルの候補」)。
    スキルは名前に絞る語をひと続きに含むもの、ファイルは絞る語の文字が順に現れるものを候補にする */
-const SKILLS = [["dev-feat-spec", "機能追加の設計ループ。needs-design の issue を設計する (user)"], ["dev-impl", "実装ループ。ready の issue を依存順に実装する (user)"], ["dev-spec", "設計ループ。ユーザーストーリーから issue まで作る (user)"], ["shop-release", "本番へリリースする手順 (project)"], ["workflow-review", "ローカルの差分をレビューする (user)"], ["workflow-commit", "変更を Conventional Commit でコミットする (user)"], ["code-review", "Review the current diff for correctness bugs"], ["codex:review", "(codex) Run a Codex code review against local git state"]];
+const SKILLS = [["dev-feat-spec", "機能追加の設計ループ。needs-design の issue を設計する (user)"], ["dev-impl", "実装ループ。ready の issue を依存順に実装する (user)"], ["dev-spec", "設計ループ。ユーザーストーリーから issue まで作る (user)"], ["shop-release", "本番へリリースする手順 (project)"], ["workflow-review", "ローカルの差分をレビューする (user)"], ["workflow-commit", "変更を Conventional Commit でコミットする (user)"], ["code-review", "Review the current diff for correctness bugs"], ["codex:review", "(codex) Run a Codex code review against local git state"], ["__remote-workflow", "Run the workflow script delivered in this session environment"], ["workflow-launch-exec", "Execute a server-launched workflow handoff"]];
+/* Claude Code の内部用のコマンド (conversation.md「スキルの一覧」)。候補に出さない */
+const hiddenSkill = (n) => n.startsWith("__") || n === "workflow-launch-exec";
+/* @ の後ろを / ~/ ./ ../ で始めたときに読むディレクトリの中身の見本 (名前, ディレクトリか) */
+const AT_DIRS = {
+  "~/": [[".claude", true], [".config", true], [".zshrc", false], ["Documents", true], ["src", true]],
+  "~/src/": [["booking-web", true], ["notes-cli", true], ["shop-api", true], ["shop-web", true]],
+  "~/src/shop-web/": [[".github", true], ["README.md", false], ["docs", true], ["package.json", false], ["playwright.config.ts", false], ["src", true]],
+};
+const atPath = (raw) => /^(\/|~\/|\.\/|\.\.\/)/.test(raw);
 const SKETCH_PATHS = ["docs/DESIGN.md", "docs/order-flow.md", "package.json", "src/order/confirm.ts", "src/order/order-api.ts", "src/order/stock.ts"];
 const byName = (a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0);
 const subseq = (q, t) => { let n = 0; for (const c of t) if (n < q.length && c === q[n]) n += 1; return n === q.length; };
@@ -1041,16 +1050,22 @@ const subseq = (q, t) => { let n = 0; for (const c of t) if (n < q.length && c =
 const completionToken = (doc, pos) => {
   for (let i = pos - 1; i >= 0 && !/\s/.test(doc[i]); i -= 1) {
     const c = doc[i], ok = c === "/" ? i === 0 : c === "@" ? i === 0 || !/[A-Za-z0-9]/.test(doc[i - 1]) : false;
-    if (ok) return { kind: c, start: i, end: pos, q: doc.slice(i + 1, pos).toLowerCase() };
+    if (ok) return { kind: c, start: i, end: pos, raw: doc.slice(i + 1, pos), q: doc.slice(i + 1, pos).toLowerCase() };
   }
   return null;
 };
 const completionCands = (tok) => {
   if (!tok) return [];
   if (tok.kind === "/") {
-    const xs = SKILLS.filter(([n]) => n.toLowerCase().includes(tok.q));
+    const xs = SKILLS.filter(([n]) => !hiddenSkill(n) && n.toLowerCase().includes(tok.q));
     const head = (n) => (n.toLowerCase().startsWith(tok.q) ? 0 : 1);
     return xs.sort(([a], [b]) => head(a) - head(b) || byName(a, b)).map(([n, d]) => ({ text: "/" + n, main: "/" + n, desc: d }));
+  }
+  if (atPath(tok.raw)) {
+    /* 打ったパスのディレクトリの中。ディレクトリは語を続ける候補 (入れても空白を置かない) */
+    const dir = tok.raw.slice(0, tok.raw.lastIndexOf("/") + 1), head = tok.raw.slice(dir.length).toLowerCase();
+    return (AT_DIRS[dir] || []).filter(([n]) => n.toLowerCase().startsWith(head) && (!n.startsWith(".") || head.startsWith("."))).sort(([a], [b]) => byName(a, b))
+      .map(([n, d]) => { const p = dir + n + (d ? "/" : ""); return { text: /\s/.test(p) ? `@"${p}"` : "@" + p, main: p, desc: "", cont: d && !/\s/.test(p) }; });
   }
   const group = (p) => (p.slice(p.lastIndexOf("/") + 1).toLowerCase().startsWith(tok.q) ? 0 : p.toLowerCase().includes(tok.q) ? 1 : 2);
   const xs = SKETCH_PATHS.filter((p) => subseq(tok.q, p.toLowerCase()));
@@ -1064,7 +1079,7 @@ function CompletionWindow({ cands, sel, left, onPick }) {
       <div ref={list} className="max-h-[240px] overflow-y-auto py-1">
         {cands.slice(0, 100).map((c, n) => (
           <div key={c.text} role="option" aria-selected={n === sel} onMouseDown={(e) => { e.preventDefault(); onPick(n); }} className={`h-6 px-3 flex items-baseline gap-3 cursor-pointer ${n === sel ? "bg-sel" : ""}`}>
-            <span className={`font-mono text-[13px] shrink-0 ${n === sel ? "text-accent" : "text-ink"}`}>{c.main}</span>
+            <span data-sketch-change={c.cont !== undefined && n === 0 ? "completion-path:打ったパスの中" : undefined} className={`font-mono text-[13px] shrink-0 ${n === sel ? "text-accent" : "text-ink"}`}>{c.main}</span>
             {c.desc && <span className="text-[13px] text-muted truncate min-w-0">{c.desc.split("\n")[0]}</span>}
           </div>
         ))}
@@ -1126,8 +1141,8 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
   if (closedAt != null && (!tok || tok.start !== closedAt)) queueMicrotask(() => setClosedAt(null));
   const pick = (n) => {
     const c = shown[n], doc = view.current.state.doc.toString(), spaced = doc[tok.end] === " ";
-    const ins = c.text + (spaced ? "" : " ");
-    view.current.dispatch({ changes: { from: tok.start, to: tok.end, insert: ins }, selection: { anchor: tok.start + c.text.length + 1 } });
+    const ins = c.cont ? c.text : c.text + (spaced ? "" : " ");
+    view.current.dispatch({ changes: { from: tok.start, to: tok.end, insert: ins }, selection: { anchor: tok.start + c.text.length + (c.cont ? 0 : 1) } });
     view.current.focus();
   };
   const onKey = (e) => {
@@ -2320,6 +2335,8 @@ const SKETCH_VIEWS = {
   "pc-conv--input": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "" } } }),
   "pc-conv--input-skills": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "/dev" } } }),
   "pc-conv--input-files": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "注文の確定で在庫が引けない。@order" } } }),
+  "pc-conv--input-skills-hidden": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "/work" } } }),
+  "pc-conv--input-paths": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "この E2E の設定に合わせて。@~/src/shop-web/" } } }),
   "pc-conv--images": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3 } } }),
   "pc-conv--images-select": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 } } }),
   "pc-conv--image-modal": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 }, "pc.viewer": { k: 2, n: 3 } } }),

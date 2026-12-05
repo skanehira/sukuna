@@ -223,6 +223,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | POST | `/api/conversations` | 会話を始める | `features/conversation.md` |
 | GET | `/api/conversations/:id` | 会話の状態 | `features/conversation.md` |
 | GET | `/api/conversations/:id/commands` | スキルとコマンドの候補の一覧 | `features/conversation.md` |
+| GET | `/api/conversations/:id/directory` | 入力欄の `@` の候補のための、ディレクトリの直下の名前の一覧 (作業ディレクトリの外も読む) | `features/conversation.md` |
 | GET | `/api/conversations/:id/events` | 会話のイベント (範囲の指定) | `features/conversation.md` |
 | POST | `/api/conversations/:id/messages` | 指示を送る (預ける、割り込む) | `features/conversation.md` |
 | POST | `/api/conversations/:id/stop` | AI を止める | `features/conversation.md` |
