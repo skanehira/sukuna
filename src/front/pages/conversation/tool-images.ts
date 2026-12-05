@@ -286,7 +286,7 @@ export const toolImageDisplay = [
     [`.${IMAGE_ITEM}:last-of-type`]: { marginRight: "16px" },
     [`.${IMAGE_ITEM} > img`]: {
       display: "block",
-      maxWidth: "calc(100cqw - 2rem)",
+      maxWidth: "calc(100cqw - 18px)",
       maxHeight: "16rem",
       objectFit: "contain",
     },

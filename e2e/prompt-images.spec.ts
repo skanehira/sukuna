@@ -27,13 +27,13 @@ test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像
 
   await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
-    canvas.width = 160;
-    canvas.height = 100;
+    canvas.width = 1280;
+    canvas.height = 720;
     const context = canvas.getContext("2d")!;
     context.fillStyle = "#2f6fdf";
-    context.fillRect(0, 0, 160, 100);
+    context.fillRect(0, 0, 1280, 720);
     context.fillStyle = "#f4b400";
-    context.fillRect(40, 25, 80, 50);
+    context.fillRect(320, 180, 640, 360);
     const blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob((value) => (value ? resolve(value) : reject(new Error("no png"))), "image/png"),
     );
@@ -67,4 +67,18 @@ test("macOS の入力欄で Ctrl+v を押すと、クリップボードの画像
     })
     .toBeGreaterThan(0);
   await capture(page, "送った発言の下の画像の並びに画像が出た状態");
+
+  await page.setViewportSize({ width: 520, height: 900 });
+  const row = conversation.locator(".cm-line.cm-kind-image");
+  const fit = () =>
+    row.evaluate((element: HTMLElement) => ({
+      overflow: element.scrollWidth - element.clientWidth,
+      spare:
+        element.clientWidth -
+        32 -
+        element.querySelector(".cm-image-item")!.getBoundingClientRect().width,
+    }));
+  await expect.poll(async () => (await fit()).overflow).toBe(0);
+  await expect.poll(async () => Math.abs((await fit()).spare)).toBeLessThanOrEqual(1);
+  await capture(page, "幅 520px で、送った横長の画像 1 枚が並びに収まった状態");
 });
