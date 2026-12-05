@@ -40,16 +40,11 @@ import { createIssueDataUnitOfWork } from "../server/modules/issue/adapter/issue
 import { registerIssueTools } from "./modules/issue/adapter/app-tools";
 import type { IssueReportsPort } from "./modules/issue/domain/ports";
 import { createIssueOpsHandler } from "./modules/flow/adapter/issue-ops-handler";
-import { createDecisionFileStore } from "../shared/recap/decision-file-store";
-import { pendingRecapFiles } from "./modules/recap/adapter/pending-recap-files";
 import { createRunnerRecapRepository } from "./modules/recap/adapter/repository";
 import { createSummarizer } from "./modules/recap/adapter/summarizer";
-import { recapRead, registerRecapInstructions } from "./modules/recap/adapter/recap-tool";
 import type { SummarizerPort } from "./modules/recap/domain/summarizer-port";
 import { RecapUpdates } from "./modules/recap/usecase/update-recap";
 import { TitleSummaries } from "./modules/conversation/usecase/summarize-title";
-import { copyLegacyDecisionFiles } from "./modules/recap/usecase/copy-legacy-decision-files";
-import { setImmediate as nextTick } from "node:timers/promises";
 
 export async function startRunnerApp(options: {
   database: OpenedDatabase;
@@ -157,18 +152,11 @@ export async function startRunnerApp(options: {
       },
     });
     const recapRepository = createRunnerRecapRepository(database.db, store);
-    const files = createDecisionFileStore({
-      directory: env.directories.data,
-      exists: (id) => recapRepository.exists(id),
-    });
     const recap = new RecapUpdates({
       repository: recapRepository,
-      files,
-      pending: pendingRecapFiles(env.directories.state),
       summarizer: options.summarizer ?? createSummarizer(agent),
       clock,
       id: ulid,
-      uuid: randomUUID,
       changed: (id) =>
         changes.publish({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
       failure: (id, error) =>
@@ -176,7 +164,7 @@ export async function startRunnerApp(options: {
           level: "warn",
           component: "runner.recap",
           conversation_id: id,
-          message: "会話の目次と決まったことを更新できませんでした。",
+          message: "会話の質問の一覧を更新できませんでした。",
           error,
         }),
       autoClosed: (id, closed) => {
@@ -220,7 +208,6 @@ export async function startRunnerApp(options: {
         }),
     });
     runtime.runOptions.registerInstructions(issueInstructions);
-    registerRecapInstructions(runtime.runOptions);
     runtime.subscribe((signal) => {
       const conversation = runtime.store.get(signal.conversationId);
       if (signal.type === "parts")
@@ -341,7 +328,6 @@ export async function startRunnerApp(options: {
       flow: issueOps,
       reports: options.issueReports ?? flow.reports,
     });
-    runtime.tools.register(recapRead(recapRepository, files));
     await flow.recoverBeforeConversations();
     recover(runtime);
     const routes = createIpcRoutes(
@@ -373,7 +359,6 @@ export async function startRunnerApp(options: {
           )
           .route("/", createFlowNotifyHandler(flow.notify))
           .route("/", terminalCleanup.app),
-        rebuildRecap: (id) => recap.rebuild(id),
         allowMerge: createRunnerAllowMerge(database.db, runtime, {
           publish: (notice) => changes.publish(notice),
         }),
@@ -385,28 +370,6 @@ export async function startRunnerApp(options: {
     });
     recap.recover();
     flow.recover();
-    const legacyCopy = new AbortController();
-    const copyingLegacy = copyLegacyDecisionFiles({
-      repository: recapRepository,
-      files,
-      failure: (id, error) =>
-        log({
-          level: "warn",
-          component: "runner.recap",
-          conversation_id: id,
-          message: "以前の置き場所の決まったことのファイルを写せませんでした。",
-          error,
-        }),
-      next: () => nextTick(),
-      signal: legacyCopy.signal,
-    }).catch((error: unknown) =>
-      log({
-        level: "warn",
-        component: "runner.recap",
-        message: "以前の置き場所の決まったことのファイルを写せませんでした。",
-        error,
-      }),
-    );
     return {
       runtime,
       changes,
@@ -415,8 +378,6 @@ export async function startRunnerApp(options: {
       shutdown: async () => {
         socket.stopAccepting();
         terminalCleanup.stop();
-        legacyCopy.abort();
-        await copyingLegacy;
         await flow.stop();
         await design.drain();
         await Promise.all([runtime.shutdown(), recap.stop(), titles.stop()]);

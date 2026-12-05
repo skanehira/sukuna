@@ -348,7 +348,6 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
             counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
             lastReadSeq: 2,
             lastPosition: null,
-            state: { reflectedSeq: 2, failedAt: null, updating: false },
           },
         });
       if (path === "/api/conversations/c1/events")

@@ -146,11 +146,6 @@ function seedConversationChildren(
     )
     .run(`stock-${suffix}`, conversationId, "question", "ストック", "stocked");
   sqlite
-    .prepare(
-      "INSERT INTO toc_entries (conversation_id, position, title, start_seq) VALUES (?, ?, ?, ?)",
-    )
-    .run(conversationId, 1, "章", 1);
-  sqlite
     .prepare("INSERT INTO questions (id, conversation_id, seq, kind, text) VALUES (?, ?, ?, ?, ?)")
     .run(`question-${suffix}`, conversationId, 1, "text", "質問");
 }
@@ -161,7 +156,6 @@ const conversationChildTables = [
   "queued_instructions",
   "pending_answers",
   "stock_items",
-  "toc_entries",
   "questions",
 ];
 
@@ -250,7 +244,7 @@ describe("データベースの制約", () => {
     expect(countRows(opened.sqlite, "conversation_events")).toBe(4);
   });
 
-  it("会話を消すと、そのイベント・書きかけ・届く前の指示・送る前の回答・ストック・目次・質問の行が消える", () => {
+  it("会話を消すと、そのイベント・書きかけ・届く前の指示・送る前の回答・ストック・質問の行が消える", () => {
     insertProject(opened.sqlite, "p1", "/repo/a");
     insertConversation(opened.sqlite, "c1");
     insertConversation(opened.sqlite, "c2");

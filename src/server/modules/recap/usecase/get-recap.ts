@@ -1,5 +1,6 @@
+import { err, ok } from "neverthrow";
 import type { RecapDependencies } from "../domain/ports";
-import { getContext } from "./context";
+import { notFound } from "./context";
 export function getRecap(id: string, deps: RecapDependencies) {
-  return getContext(id, deps).map((context) => context.recap);
+  return deps.repository.recap(id).andThen((recap) => (recap ? ok(recap) : err(notFound)));
 }

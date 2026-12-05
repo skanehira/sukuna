@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
   conversations,
@@ -7,7 +7,6 @@ import {
   projects,
   queuedInstructions,
   questions,
-  tocEntries,
 } from "../../../../shared/db/schema";
 import type { ConversationEvent, StoredEvent } from "../../../../shared/events";
 import type { AutoClosed, RecapRepository } from "../domain/repository";
@@ -126,38 +125,13 @@ export function createRunnerRecapRepository(
       db
         .select({
           id: conversations.id,
-          path: projects.path,
           cwd: conversations.cwd,
-          title: sql<string>`coalesce(${conversations.title}, '')`,
           reflectedSeq: conversations.recapSeq,
           failedAt: conversations.recapFailedAt,
         })
         .from(conversations)
         .innerJoin(projects, eq(conversations.projectId, projects.id))
         .where(eq(conversations.id, id))
-        .get(),
-    exists: (id) =>
-      db
-        .select({ id: conversations.id })
-        .from(conversations)
-        .where(eq(conversations.id, id))
-        .get() !== undefined,
-    copyTargets: () =>
-      db
-        .select({ id: conversations.id, path: projects.path })
-        .from(conversations)
-        .innerJoin(projects, eq(conversations.projectId, projects.id))
-        .where(isNull(projects.removedAt))
-        .orderBy(asc(conversations.id))
-        .all(),
-    lastTurn: (id) =>
-      db
-        .select({ seq: conversationEvents.seq, createdAt: conversationEvents.createdAt })
-        .from(conversationEvents)
-        .where(
-          and(eq(conversationEvents.conversationId, id), eq(conversationEvents.type, "turn_end")),
-        )
-        .orderBy(desc(conversationEvents.seq))
         .get(),
     unfinished: () =>
       db.all<{ id: string; endSeq: number }>(sql`
@@ -194,17 +168,6 @@ export function createRunnerRecapRepository(
         .all();
       return { startSeq: events[0]?.seq ?? end.seq, endSeq: end.seq, events };
     },
-    chapters: (id) =>
-      db
-        .select({
-          position: tocEntries.position,
-          title: tocEntries.title,
-          startSeq: tocEntries.startSeq,
-        })
-        .from(tocEntries)
-        .where(eq(tocEntries.conversationId, id))
-        .orderBy(asc(tocEntries.position))
-        .all(),
     questions: (id) =>
       db
         .select({ id: questions.id, text: questions.text })
@@ -229,22 +192,6 @@ export function createRunnerRecapRepository(
             .where(and(eq(conversations.id, id), eq(conversations.recapSeq, reflectedSeq)))
             .run();
           if (advanced.changes !== 1) throw new Error("会話の反映位置が変わりました。");
-          const last = tx
-            .select()
-            .from(tocEntries)
-            .where(eq(tocEntries.conversationId, id))
-            .orderBy(desc(tocEntries.position))
-            .get();
-          if (summary.title !== null && (!last || turn.startSeq > last.startSeq)) {
-            tx.insert(tocEntries)
-              .values({
-                conversationId: id,
-                position: (last?.position ?? 0) + 1,
-                title: summary.title,
-                startSeq: turn.startSeq,
-              })
-              .run();
-          }
           for (const question of summary.questions)
             tx.insert(questions)
               .values({ ...question, conversationId: id, kind: "text" })

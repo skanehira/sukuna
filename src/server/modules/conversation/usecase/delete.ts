@@ -36,7 +36,6 @@ export function deleteConversation(
         });
         if (result.isErr()) return result;
         await Promise.all(ids.map((id) => deps.removeImages(id)));
-        for (const id of ids) deps.removeDecisions(id);
         deps.changed(
           current.projectId,
           ids,

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
-test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し、検索と表示の履歴を使う", async ({
+test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表示し、再読み込みでも直近を開いたまま戻す", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -10,54 +10,7 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
   page.on("console", (message) => {
     if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
   });
-  const state = { reflectedSeq: 4, failedAt: null, updating: false };
   let readSeq = 2;
-  const toc = {
-    chapters: [
-      {
-        position: 1,
-        title: "APIの整理",
-        startSeq: 1,
-        endSeq: 2,
-        decisions: [{ id: "D1", text: "既存のAPIを使う" }],
-      },
-      { position: 2, title: "在庫の引き当て", startSeq: 3, endSeq: null, decisions: [] },
-    ],
-    state,
-  };
-  const decisions = {
-    path: "/Users/me/.local/share/sukuna/decisions/recap-ui.md",
-    exists: true,
-    hash: "h",
-    legacy: false,
-    state,
-    items: [
-      {
-        id: "D1",
-        kind: "decision",
-        text: "既存のAPIを使う",
-        reason: null,
-        seq: 2,
-        changedTo: null,
-      },
-      {
-        id: "D2",
-        kind: "rejected",
-        text: "別の認証を作る",
-        reason: "既存のセッションを使うため",
-        seq: 2,
-        changedTo: null,
-      },
-      {
-        id: "D3",
-        kind: "pending",
-        text: "期限を設定で変えるか",
-        reason: null,
-        seq: 4,
-        changedTo: null,
-      },
-    ],
-  };
   const events = [
     {
       seq: 1,
@@ -131,15 +84,8 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
             counts: { stock: 2, threads: 1, activeThreads: 1, queue: 0 },
             lastReadSeq: readSeq,
             lastPosition: 1,
-            state,
           },
         });
-      if (path.endsWith("/toc")) return route.fulfill({ json: toc });
-      if (path.endsWith("/toc/2")) {
-        toc.chapters[1].title = request.postDataJSON().title;
-        return route.fulfill({ json: toc });
-      }
-      if (path.endsWith("/decisions")) return route.fulfill({ json: decisions });
       if (path.endsWith("/commands"))
         return route.fulfill({ json: { commands: [], loading: false } });
       return route.fulfill({
@@ -191,39 +137,5 @@ test("API fixtureを使うUIブラウザ確認: 未読から目次を編集し�
   await capture(page, "未読の先頭と直近の質問を表示");
   await page.reload();
   await expect(page.getByRole("region", { name: "直近" })).toBeVisible();
-  const main = page.getByRole("region", { name: "会話: 予約APIの壁打ち" }).getByLabel("バッファ");
-  await main.focus();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("m");
-  await expect(page.getByRole("region", { name: "目次" })).toBeVisible();
-  await capture(page, "目次に章と決まったことを表示");
-  const tocBuffer = page.getByRole("region", { name: "目次" }).getByRole("listbox");
-  await tocBuffer.focus();
-  await page.keyboard.press("j");
-  await page.keyboard.press("j");
-  await page.keyboard.press("c");
-  await page.keyboard.press("c");
-  const prompt = page.getByRole("textbox", { name: "章の名前" });
-  await expect(prompt).toBeVisible();
-  await page.keyboard.press("Meta+a");
-  await page.keyboard.type("在庫の引き当てと期限");
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("Enter");
-  await expect(prompt).toHaveCount(0);
-  await capture(page, "章の名前を保存した目次");
-  await tocBuffer.focus();
-  await page.keyboard.press("/");
-  const search = page.getByRole("textbox", { name: "検索" });
-  await search.fill("API");
-  await search.press("Enter");
-  await expect(page.getByRole("region", { name: "検索結果" })).toBeVisible();
-  await capture(page, "章と決まったことと本文を検索");
-  await page.getByRole("region", { name: "検索結果" }).getByRole("listbox").focus();
-  await page.keyboard.press("Control+h");
-  await expect(page.getByRole("region", { name: "目次" })).toBeVisible();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("d");
-  await expect(page.getByRole("region", { name: "決まったこと" })).toBeVisible();
-  await capture(page, "決定と採らなかった案と保留を表示");
   expect(errors).toEqual([]);
 });

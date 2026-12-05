@@ -58,20 +58,20 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   await command(page, "h");
   const sameTabHelp = page.getByRole("region", { name: "ヘルプ" });
   await expect(sameTabHelp.getByRole("listbox")).toBeFocused();
-  await command(another, "map <Space>M recap.toc");
+  await command(another, "map <Space>M recap.recent");
   for (const tabHelp of [sameTabHelp, help]) {
-    await expect(tabHelp.getByText("Space m、Space M", { exact: true })).toBeVisible();
+    await expect(tabHelp.getByText("Space i、Space M", { exact: true })).toBeVisible();
   }
-  const tocKey = sameTabHelp.getByText("Space m、Space M", { exact: true });
-  await tocKey.click();
-  await expect(tocKey).toBeInViewport();
-  await capture(page, "会話から開いたヘルプに、別タブで変更した目次のキーが出る");
+  const recentKey = sameTabHelp.getByText("Space i、Space M", { exact: true });
+  await recentKey.click();
+  await expect(recentKey).toBeInViewport();
+  await capture(page, "会話から開いたヘルプに、別タブで変更した直近のキーが出る");
   await page.keyboard.press("-");
   await expect(conversationBuffer).toBeFocused();
   await page.keyboard.press("Space");
   await page.keyboard.press("Shift+M");
-  await expect(page.getByRole("region", { name: "目次", exact: true })).toBeVisible();
-  await capture(page, "変更したキーで目次を開く");
+  await expect(page.getByRole("region", { name: "直近", exact: true })).toBeVisible();
+  await capture(page, "変更したキーで直近を開く");
   await command(page, "q");
   await expect(conversationBuffer).toBeFocused();
 
@@ -101,7 +101,7 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   await capture(page, "既定の割り当てに戻す前の確認");
   await page.keyboard.press("y");
   await expect(help.getByText("Space p", { exact: true })).toBeVisible();
-  await expect(help.getByText("Space m", { exact: true })).toBeVisible();
+  await expect(help.getByText("Space i", { exact: true })).toBeVisible();
   await expect(help.getByText("Space b", { exact: true })).toBeVisible();
   await expect(settings.getByText("既定のまま", { exact: true })).toBeVisible();
   await capture(page, "既定の割り当てに戻した設定画面");

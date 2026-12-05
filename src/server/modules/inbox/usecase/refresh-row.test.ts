@@ -108,7 +108,7 @@ it.each([
   },
 );
 
-it("番の終わりのあとに記録が足されて最後の番号が進んでも、目次の更新が最後の番の終わりまで済んでいれば、応答をまとめている行にしない", () => {
+it("番の終わりのあとに記録が足されて最後の番号が進んでも、番ごとの更新が最後の番の終わりまで済んでいれば、応答をまとめている行にしない", () => {
   const project = implementing(null);
 
   const row = refreshRow(project, project.issues[0]!, deps, false);

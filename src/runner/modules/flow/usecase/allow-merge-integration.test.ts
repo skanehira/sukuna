@@ -43,7 +43,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。`,
+        appendSystemPrompt: `${issueInstructions()}`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",
@@ -56,7 +56,6 @@ it.each(scenarios)(
           "report_ci_failed",
           "report_implementation_done",
           "report_needs_human",
-          "recap_read",
         ].sort(),
       });
       expect({

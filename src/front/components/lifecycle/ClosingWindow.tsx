@@ -20,7 +20,7 @@ const stopAndClose = "lifecycle.stop-and-close";
 const cancelClose = "lifecycle.cancel-close";
 const runRowAction = "lifecycle.closing-row";
 const safeRow = "closing:retained-content";
-const draftNote = "閉じても、会話の内容・目次・決まったことは残ります。";
+const draftNote = "閉じても、会話の内容は残ります。";
 
 type RowAction = { kind: "copy" | "external"; value: string };
 type ClosingContent = { lines: LineInfo[]; actions: Map<string, RowAction> };

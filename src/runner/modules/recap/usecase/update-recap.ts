@@ -1,9 +1,4 @@
-import { createHash } from "node:crypto";
-import { err, ok } from "neverthrow";
-import type { RecapState } from "../../../../shared/recap/api";
-import type { DecisionFileStore } from "../../../../shared/recap/ports";
 import type { Clock } from "../../conversation/domain/clock";
-import type { PendingRecaps } from "../domain/pending-recap";
 import { saveRecap } from "./save-recap";
 import type {
   AutoClosed,
@@ -16,12 +11,9 @@ import { applySummary, turnLines } from "../domain/turn-summary";
 
 type Dependencies = {
   repository: RecapRepository;
-  files: DecisionFileStore;
-  pending: PendingRecaps;
   summarizer: SummarizerPort;
   clock: Clock;
   id: () => string;
-  uuid: () => string;
   changed: (id: string) => void;
   failure: (id: string, error: unknown) => void;
   autoClosed: (id: string, closed: AutoClosed) => void;
@@ -29,8 +21,6 @@ type Dependencies = {
 
 type Job = {
   through: number;
-  markingFailure: boolean;
-  rebuildRequested: boolean;
   wake?: () => void;
   done: Promise<void>;
 };
@@ -59,31 +49,11 @@ export class RecapUpdates {
     for (const { id, endSeq } of this.deps.repository.unfinished()) this.enqueue(id, endSeq);
   }
 
-  rebuild(id: string) {
-    const conversation = this.deps.repository.get(id);
-    if (!conversation)
-      return err({ code: "not_found" as const, message: "会話が見つかりません。" });
-    const last = this.deps.repository.lastTurn(id);
-    if (!last || last.seq <= conversation.reflectedSeq)
-      return err({
-        code: "conflict" as const,
-        message: "反映していない番がありません。次の応答を待ってください。",
-      });
-    this.enqueue(id, last.seq, true);
-    const state: RecapState = {
-      reflectedSeq: conversation.reflectedSeq,
-      failedAt: null,
-      updating: true,
-    };
-    return ok({ state });
-  }
-
-  enqueue(id: string, endSeq: number, rebuild = false): void {
+  enqueue(id: string, endSeq: number): void {
     if (this.shutdown.signal.aborted) return;
     const current = this.jobs.get(id);
     if (current) {
       current.through = Math.max(current.through, endSeq);
-      if (rebuild && current.markingFailure) current.rebuildRequested = true;
       current.wake?.();
       return;
     }
@@ -91,8 +61,6 @@ export class RecapUpdates {
     if (!conversation || conversation.reflectedSeq >= endSeq) return;
     const job: Job = {
       through: endSeq,
-      markingFailure: false,
-      rebuildRequested: false,
       done: Promise.resolve()
         .then(() => this.drain(id, job))
         .catch((error: unknown) => {
@@ -114,8 +82,6 @@ export class RecapUpdates {
     const owns = () => !this.shutdown.signal.aborted && this.jobs.get(id) === job;
     try {
       while (owns()) {
-        job.markingFailure = false;
-        job.rebuildRequested = false;
         const conversation = repository.get(id);
         if (!conversation) return;
         const turn = repository.nextTurn(id, conversation.reflectedSeq);
@@ -125,13 +91,12 @@ export class RecapUpdates {
           this.deps.changed(id);
         }
         const requestedThrough = job.through;
-        const superseded = () => job.through > requestedThrough || job.rebuildRequested;
+        const superseded = () => job.through > requestedThrough;
         try {
           await this.update(conversation, turn);
         } catch (error) {
           if (!owns()) return;
           this.deps.failure(id, error);
-          job.markingFailure = true;
           const marked = await this.writeFailure(
             conversation,
             () => this.deps.clock.now(),
@@ -179,32 +144,16 @@ export class RecapUpdates {
   }
 
   private async update(conversation: RecapConversation, turn: RecapTurn): Promise<void> {
-    const { pending } = this.deps;
-    const { id } = conversation;
-    const turnHash = createHash("sha256").update(JSON.stringify(turn.events)).digest("hex");
-    const stored = pending.read(id);
-    if (stored?.endSeq === turn.endSeq && stored.turnHash === turnHash) {
-      saveRecap(this.deps, conversation, turn, stored);
-      return;
-    }
     const summary = await this.summarize(conversation, turn);
     this.shutdown.signal.throwIfAborted();
-    const record = { endSeq: turn.endSeq, turnHash, token: this.deps.uuid(), summary };
-    saveRecap(this.deps, conversation, turn, record);
+    saveRecap(this.deps, conversation, turn, summary);
   }
 
   private async summarize(conversation: RecapConversation, turn: RecapTurn) {
-    const { id, path, cwd } = conversation;
-    const { repository, files, summarizer } = this.deps;
-    const file = files.read({ conversationId: id, projectPath: path }, { copy: true });
-    if (file.isErr()) throw new Error(file.error.message);
+    const { id, cwd } = conversation;
+    const { repository, summarizer } = this.deps;
     const { entries, ...references } = turnLines(turn.events, cwd);
-    const input = {
-      chapters: repository.chapters(id).map(({ position, title }) => ({ position, title })),
-      decisions: file.value.items.map(({ id, kind, text }) => ({ id, kind, text })),
-      questions: repository.questions(id),
-      entries,
-    };
+    const input = { questions: repository.questions(id), entries };
     const deadline = new AbortController();
     const signal = AbortSignal.any([this.shutdown.signal, deadline.signal]);
     const timeout = this.deps.clock.setTimeout(

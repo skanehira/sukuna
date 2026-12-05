@@ -86,7 +86,7 @@ export function UsagePage({
       kind: "note",
       text: "料金の目安は API の料金に換算した値で、サブスクリプションの請求額ではありません",
     },
-    { kind: "note", text: "目次などの更新に使った分は含みません" },
+    { kind: "note", text: "質問の一覧の更新などに使った分は含みません" },
   );
   return (
     <Frame title={usageTitle} side="main" columns={columns}>

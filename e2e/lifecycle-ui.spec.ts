@@ -132,7 +132,6 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
             counts: { stock: 1, threads: 1, activeThreads: 0, queue: 0 },
             lastReadSeq: 0,
             lastPosition: null,
-            state: { reflectedSeq: 1, failedAt: null, updating: false },
           },
         });
       }

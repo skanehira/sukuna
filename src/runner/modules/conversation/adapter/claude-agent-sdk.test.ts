@@ -3,8 +3,6 @@ import { ClaudeAgentSdk, type QueryLike } from "./claude-agent-sdk";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { OpenParams } from "../domain/agent-port";
-import { recapRead } from "../../recap/adapter/recap-tool";
-import { createDecisionFileStore } from "../../../../shared/recap/decision-file-store";
 
 it.each(["success", "startup", "stream", "result"] as const)(
   "complete の %s をResultで返し作成済み実行を閉じる",
@@ -216,10 +214,14 @@ it("確認なしで使わせるアプリのツールだけを options.allowedToo
     permissionMode: "default",
     appendSystemPrompt: "",
     appTools: [
-      recapRead(
-        { get: () => undefined, chapters: () => [] },
-        createDecisionFileStore({ directory: "/data", exists: () => true }),
-      ),
+      {
+        name: "example_read",
+        description: "確認の要らない架空のツール",
+        input: {},
+        alwaysLoad: true,
+        autoAllow: true,
+        handler: () => Promise.resolve({ text: "", isError: false }),
+      },
       {
         name: "issue_get",
         description: "issue を読む",
@@ -232,7 +234,7 @@ it("確認なしで使わせるアプリのツールだけを options.allowedToo
     onQuestion: () => Promise.resolve({}),
     onPermission: () => Promise.resolve({ behavior: "allow" }),
   });
-  expect(options?.allowedTools).toEqual(["mcp__sukuna__recap_read"]);
+  expect(options?.allowedTools).toEqual(["mcp__sukuna__example_read"]);
   session.close();
 });
 

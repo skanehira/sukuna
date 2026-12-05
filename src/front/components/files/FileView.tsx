@@ -70,7 +70,6 @@ export function FileView({
 }) {
   const { id, cwd } = scope;
   const watchedPath = relativeFilePath(path, cwd) ?? path;
-  const [preview, setPreview] = useState(true);
   const [changed, setChanged] = useState(false);
   const [checksRequested, requestCheck] = useState(0);
   const [dismissedCheck, dismissCheck] = useState(0);
@@ -130,11 +129,11 @@ export function FileView({
     if (retryable(compare.error) && !compare.isValidating)
       void compare.mutate().catch(() => undefined);
   });
-  const { data: syntax } = useSWR(
-    !markdown || !preview ? ["file-syntax", path] : null,
-    () => fileSyntax(path),
-    { revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false },
-  );
+  const { data: syntax } = useSWR(markdown ? null : ["file-syntax", path], () => fileSyntax(path), {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+    shouldRetryOnError: false,
+  });
   const lines = useMemo(() => contentLines(data, error), [data, error]);
   const available = error ? false : data !== undefined ? true : undefined;
   useEffect(() => {
@@ -178,7 +177,6 @@ export function FileView({
           void mutate().catch(() => undefined);
           void stock?.load("stock");
         },
-        toggle: () => setPreview((current) => !current),
       }),
     [files, url, mutate, checksRequested, stock],
   );
@@ -203,7 +201,7 @@ export function FileView({
           lines={lines}
           viewName={view}
           startLine={initial}
-          display={markdown && preview ? markdownPreview : syntax}
+          display={markdown ? markdownPreview : syntax}
           marks={stock?.bufferMarks((lines) => fileSource(watchedPath, lines))}
         />
       ) : (

@@ -315,12 +315,6 @@ export function createFilesWorkspace({
         action("files.folder-close", "フォルダを閉じる", () => currentTree()?.folder(false), [
           "file-tree",
         ]),
-        action(
-          "files.markdown-toggle",
-          "Markdown の表示を切り替える",
-          () => currentFile()?.toggle(),
-          ["markdown-file"],
-        ),
         action("files.grep", "ファイルの中身を検索する", () => {
           if (requireSearchScope()) controller.openCommand("rg ");
         }),

@@ -5,7 +5,6 @@ import { z } from "zod";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import { releaseReservationSchema } from "../../../../shared/ipc";
-import { createDecisionFileStore } from "../../../../shared/recap/decision-file-store";
 import type { Logger } from "../../../../shared/log";
 import { runnerUnavailable, type RunnerLink } from "../../../runner-link";
 import { createClosingGitCli, createGitCli } from "../../workspace/adapter/git-cli";
@@ -34,10 +33,6 @@ export function createLifecycleDependencies(options: {
 }): LifecycleDependencies {
   const running = new Map<string, Promise<unknown>>();
   const repository = createLifecycleRepository(options.database);
-  const decisions = createDecisionFileStore({
-    directory: options.home,
-    exists: (id) => repository.conversation(id) !== undefined,
-  });
   return {
     repository,
     git: options.git ?? createClosingGitCli(createGitCli(), options.gh),
@@ -97,17 +92,6 @@ export function createLifecycleDependencies(options: {
           error,
         });
       }
-    },
-    removeDecisions(id) {
-      const removed = decisions.remove(id);
-      if (removed.isErr())
-        options.log({
-          level: "error",
-          component: "server.conversation",
-          conversation_id: id,
-          message: "会話の決まったことのファイルを削除できませんでした。",
-          error: removed.error,
-        });
     },
     withdraw: options.withdraw,
     logWithdrawalFailure: (id, error) =>

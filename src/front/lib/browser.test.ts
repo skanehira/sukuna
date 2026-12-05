@@ -21,7 +21,7 @@ describe("ブラウザのタブ", () => {
     window.sessionStorage.clear();
     const first = createBrowserController(window, vi.fn());
     first.controller.positions.setPosition("/:main:home", { line: 4, column: 2, topLine: 1 });
-    first.controller.openRight({ view: "toc", target: "c1" });
+    first.controller.openRight({ view: "recent", target: "c1" });
     window.dispatchEvent(new Event("pagehide"));
     first.dispose();
     const second = createBrowserController(window, vi.fn());
@@ -30,7 +30,27 @@ describe("ブラウザのタブ", () => {
       column: 2,
       topLine: 1,
     });
-    expect(second.controller.right.current).toEqual({ view: "toc", target: "c1" });
+    expect(second.controller.right.current).toEqual({ view: "recent", target: "c1" });
+    second.dispose();
+    window.sessionStorage.clear();
+  });
+  it("再読み込みで、覚えた右の表示のうちアプリに無い表示は戻さず、右のウィンドウを閉じたまま開く", () => {
+    window.history.replaceState(null, "", "/");
+    window.sessionStorage.clear();
+    const recent = { view: "recent", target: "c1" };
+    const first = createBrowserController(window, vi.fn());
+    first.controller.positions.setRight({
+      current: { view: "example-gone", target: "c1" },
+      stack: [recent],
+    });
+    first.controller.positions.setActive("right");
+    window.dispatchEvent(new Event("pagehide"));
+    first.dispose();
+    const second = createBrowserController(window, vi.fn());
+    expect({
+      right: second.controller.right.state(),
+      active: second.controller.snapshot().active,
+    }).toEqual({ right: { current: null, stack: [recent] }, active: "main" });
     second.dispose();
     window.sessionStorage.clear();
   });

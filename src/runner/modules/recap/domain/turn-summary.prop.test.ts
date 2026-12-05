@@ -7,7 +7,7 @@ const characters = fc.array(fc.constantFrom("A", "あ", "𠮷", "🎋"), {
   maxLength: 250,
 });
 test.prop([characters, fc.integer({ min: 1, max: 50_000 }), fc.constantFrom("\n", "\r\n")])(
-  "文字数を制限しても根拠の発言の位置と質問の原文が保たれる",
+  "質問は行の番号で選ばれ、その発言の位置と原文のまま保たれる",
   (characters, seq, newline) => {
     const first = characters.slice(0, 100).join("");
     const question = "  " + characters.slice(100).join("") + "？";
@@ -15,26 +15,10 @@ test.prop([characters, fc.integer({ min: 1, max: 50_000 }), fc.constantFrom("\n"
       [{ seq, type: "assistant_text", payload: { text: first + newline + question } }],
       "/project",
     );
-    const text = characters.join("");
-    const output = {
-      chapter: { kind: "new", title: text },
-      decisions: [{ kind: "decision", text, reason: text, line: 1 }],
-      changes: [],
-      questions: [2],
-      answered: [],
-    };
-    expect(
-      applySummary(
-        output,
-        { chapters: [], decisions: [], questions: [], entries: turn.entries },
-        turn,
-      ),
-    ).toMatchObject({
-      title: characters.slice(0, 30).join(""),
-      decisions: [
-        { seq, text: characters.slice(0, 200).join(""), reason: characters.slice(0, 200).join("") },
-      ],
+    const output = { questions: [2], answered: [] };
+    expect(applySummary(output, { questions: [], entries: turn.entries }, turn)).toEqual({
       questions: [{ seq, text: question }],
+      answered: [],
     });
   },
 );
