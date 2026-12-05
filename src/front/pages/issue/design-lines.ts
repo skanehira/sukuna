@@ -74,18 +74,16 @@ function changeLines(
       return lines.map(({ kind, oldNo, newNo, text }): LineInfo => {
         const position = newNo ?? newLine;
         if (newNo !== null) newLine = newNo + 1;
+        const row =
+          newNo === null && oldNo !== null
+            ? { side: "old" as const, line: oldNo }
+            : { side: "new" as const, line: position };
         return {
           kind: kind === "ctx" ? "code" : kind,
           text,
+          id: JSON.stringify(["design-line", path, row.side, row.line]),
           lineNumber: newNo ?? oldNo ?? undefined,
-          designDiff: {
-            path,
-            newNo: position,
-            row:
-              newNo === null && oldNo !== null
-                ? { side: "old", line: oldNo }
-                : { side: "new", line: position },
-          },
+          designDiff: { path, newNo: position, row },
         };
       });
     });

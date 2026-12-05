@@ -6,7 +6,39 @@ import { basename, join } from "node:path";
 import { capture } from "./evidence";
 import { databasePath } from "./database-path";
 
-const test = base.extend<{ worktreeProject: string }>({
+const test = base.extend<{ worktreeProject: string; terminalConversation: string }>({
+  terminalConversation: async ({ browserName }, use) => {
+    const home = process.env.SUKUNA_E2E_HOME;
+    if (!home) throw new Error("E2E のデータディレクトリがありません。");
+    const cwd = realpathSync(mkdtempSync(join(home, `terminal-normal-${browserName}-`)));
+    const id = basename(cwd);
+    const db = new Database(databasePath(home), { fileMustExist: true });
+    db.pragma("foreign_keys = ON");
+    try {
+      execFileSync("git", ["init", "-q", "-b", "main", cwd]);
+      db.transaction(() => {
+        db.prepare(
+          "INSERT INTO projects(id,name,path,default_branch) VALUES (?, ?, ?, 'main')",
+        ).run(id, "inventory-normal", cwd);
+        db.prepare(
+          "INSERT INTO conversations(id,project_id,kind,cwd,title,run_state,last_activity_at) VALUES (?, ?, 'chat', ?, ?, 'idle', ?)",
+        ).run(id, id, cwd, "テストの失敗を直す", Date.now());
+      })();
+      await use(id);
+    } finally {
+      try {
+        db.transaction(() => {
+          db.prepare("DELETE FROM stock_items WHERE conversation_id = ?").run(id);
+          db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+          db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(id);
+          db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+        })();
+      } finally {
+        db.close();
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    }
+  },
   worktreeProject: async ({ browserName }, use) => {
     const home = process.env.SUKUNA_E2E_HOME;
     if (!home) throw new Error("E2E のデータディレクトリがありません。");
@@ -91,4 +123,62 @@ test("worktree をキーで作って選び、そのターミナルから出力�
     terminal.locator(".xterm-rows").getByText(/\.claude\/worktrees\/try-2/),
   ).toBeVisible();
   await capture(page, "worktree のターミナルの出力");
+});
+
+test("ターミナルの出力を色のついたまま Normal モードで読み、選んだ語に指示をストックする", async ({
+  page,
+  terminalConversation,
+}) => {
+  await page.goto(`/conversations/${terminalConversation}`);
+  const conversation = page.getByRole("region", { name: "会話: テストの失敗を直す", exact: true });
+  await expect(conversation.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("g");
+
+  const terminal = page.getByRole("region", { name: /^ターミナル/ });
+  await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect(terminal.locator(".xterm-rows > div").first()).not.toHaveText("");
+  await page.keyboard.type("printf '\\033[31mAssertionError: boom\\033[0m\\nsecond line\\n'");
+  await page.keyboard.press("Enter");
+  const failure = terminal.locator(".xterm-rows span.xterm-fg-1", { hasText: "AssertionError" });
+  await expect(failure).toBeVisible();
+  await expect(
+    terminal.locator(".xterm-rows").getByText("second line", { exact: true }),
+  ).toBeVisible();
+
+  await page.keyboard.press("Control+]");
+  const status = page.getByRole("status").first();
+  await expect(status).toContainText("NORMAL");
+  await expect(failure).toBeVisible();
+  await expect(terminal.locator("[data-terminal-cursor]")).toBeVisible();
+  await capture(page, "Normal モードに移った色のついた出力");
+
+  for (const key of ["k", "k", "^", "v", "e"]) await page.keyboard.press(key);
+  await expect(status).toContainText("VISUAL");
+  await capture(page, "v と e で選んだ失敗の語");
+  await page.keyboard.press("Space");
+  await expect(page.getByLabel("続けて押せるキー", { exact: true })).toBeVisible();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(status).toContainText("VISUAL");
+  await page.keyboard.press("c");
+  const prompt = page.getByRole("textbox", { name: "指示", exact: true });
+  await expect(prompt).toBeFocused();
+  await page.keyboard.insertText("この失敗を直して");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
+  await expect(prompt).toBeHidden();
+
+  await page.goto(`/conversations/${terminalConversation}`);
+  await expect(conversation.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("l");
+  const stock = page.getByRole("region", { name: /^ストック/ });
+  await expect(stock.getByText(/ターミナル/)).toBeVisible();
+  await expect(stock.getByText("> AssertionError", { exact: true })).toBeVisible();
+  await capture(page, "ストックに入ったターミナルの引用");
 });

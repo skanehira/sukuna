@@ -50,6 +50,7 @@ export type ItemWindowProps = {
   ready?: boolean;
   placement?: { id: string };
   missingCursorTarget?: string;
+  initialPosition?: { line: number };
   onReady: (handle: BufferHandle) => void;
   onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
 };
@@ -183,6 +184,7 @@ type RowProps = {
   mark: string | undefined;
   fieldState: string;
   source: string;
+  numbered: boolean;
   onPick: (index: number) => void;
   onOpen: () => void;
   onHover: (key: string) => void;
@@ -204,12 +206,18 @@ const Row = memo(function Row({
   query,
   mark,
   source,
+  numbered,
   onPick,
   onOpen,
   onHover,
   onLeave,
 }: RowProps) {
   const metrics = METRICS[side];
+  const rowElement = useRef<HTMLDivElement | null>(null);
+  const remeasure = useCallback(() => {
+    if (rowElement.current) model.measure(index, rowElement.current.offsetHeight);
+    model.refresh();
+  }, [model, index]);
   const pad = side === "tree" || side === "right" ? "4px" : "8px";
   const background = selected ? "bg-sel" : cursor && active ? "bg-raised" : "";
   const hang = line.kind === "pair" && (def?.widths[0] ?? 0) > 0 ? def!.widths[0] : 0;
@@ -269,6 +277,7 @@ const Row = memo(function Row({
         ...(line.progress ? { background: progressStyle(line.progress) } : {}),
       }}
       ref={(element) => {
+        rowElement.current = element;
         if (!element) return;
         model.measure(index, element.offsetHeight);
         for (let inner = index + 1; inner < end; inner += 1) model.measure(inner, 0);
@@ -291,10 +300,64 @@ const Row = memo(function Row({
       >
         {mark ?? line.mark ?? ""}
       </span>
-      <div className="min-w-0 flex-1">{content}</div>
+      {numbered ? (
+        <span
+          aria-hidden="true"
+          className={`item-line-number w-[2.5rem] shrink-0 pr-2 text-right font-mono text-[12px] ${cursor ? "text-ink" : "text-muted"}`}
+        >
+          {line.lineNumber ?? ""}
+        </span>
+      ) : null}
+      <div className="min-w-0 flex-1">
+        {content}
+        {line.belowImage ? <BelowImage image={line.belowImage} onSettled={remeasure} /> : null}
+      </div>
     </div>
   );
 });
+
+function BelowImage({
+  image,
+  onSettled,
+}: {
+  image: NonNullable<LineInfo["belowImage"]>;
+  onSettled: () => void;
+}) {
+  const [settled, setSettled] = useState<{ image: object; failed: boolean } | null>(null);
+  const failed = settled?.image === image && settled.failed;
+  useLayoutEffect(() => {
+    if (settled) onSettled();
+  }, [settled, onSettled]);
+  if (failed) return null;
+  return (
+    <img
+      key={imageKey(image)}
+      src={image.url}
+      alt={image.alt}
+      referrerPolicy="no-referrer"
+      className="mt-1 mb-2 ml-4 block max-h-[24rem] max-w-[calc(100%-2rem)] rounded-md border border-line object-contain"
+      onLoad={() => {
+        image.onLoad?.();
+        setSettled({ image, failed: false });
+      }}
+      onError={() => {
+        image.onError?.();
+        setSettled({ image, failed: true });
+      }}
+    />
+  );
+}
+
+const imageKeys = new WeakMap<object, number>();
+let nextImageKey = 0;
+function imageKey(image: object): number {
+  let key = imageKeys.get(image);
+  if (key === undefined) {
+    key = ++nextImageKey;
+    imageKeys.set(image, key);
+  }
+  return key;
+}
 
 type ButtonRunProps = {
   model: ItemModel;
@@ -307,6 +370,7 @@ type ButtonRunProps = {
   query: string | null;
   mark: string | undefined;
   hideNumber: boolean;
+  numbered: boolean;
   onPick: (index: number) => void;
   onRun: () => void;
 };
@@ -342,6 +406,7 @@ function ButtonRun({
   query,
   mark,
   hideNumber,
+  numbered,
   onPick,
   onRun,
 }: ButtonRunProps) {
@@ -371,6 +436,9 @@ function ButtonRun({
       >
         {mark ?? lines[0].mark ?? ""}
       </span>
+      {numbered ? (
+        <span aria-hidden="true" className="item-line-number w-[2.5rem] shrink-0" />
+      ) : null}
       <div className="min-w-0 flex-1 pt-2 pb-1">
         <div className="flex flex-wrap gap-2">
           {lines.map((line, offset) => {
@@ -488,6 +556,7 @@ export function ItemWindow({
   ready = true,
   placement,
   missingCursorTarget,
+  initialPosition,
   onReady,
   onFieldSave,
 }: ItemWindowProps) {
@@ -528,6 +597,7 @@ export function ItemWindow({
         {
           controller,
           side: logicalSide,
+          view,
           rowHeight: METRICS[side].lineHeight,
           temporary,
           followTail,
@@ -544,7 +614,7 @@ export function ItemWindow({
         startLine,
       ),
   );
-  model.sync({ lines, ready, placement, missingCursorTarget });
+  model.sync({ lines, ready, placement, missingCursorTarget, initialPosition });
   const [markStore] = useState(() => ({ version: 0 }));
   const subscribeMarks = useCallback(
     (notify: () => void) =>
@@ -678,6 +748,7 @@ export function ItemWindow({
   const selection = model.selection();
   const markMap = marks ? marks.read(model.lines) : undefined;
   const [start, end] = model.renderRange();
+  const numbered = model.lines.some((line) => line.lineNumber !== undefined);
   const rows: ReactNode[] = [];
   const keys = new Set<string>();
   const clipKeys = new Map<number, string>();
@@ -701,6 +772,7 @@ export function ItemWindow({
           query={model.highlight}
           mark={markMap?.get(index)}
           hideNumber={choices}
+          numbered={numbered}
           onPick={pointer.pick}
           onRun={pointer.open}
         />,
@@ -744,6 +816,7 @@ export function ItemWindow({
                 .join("\n")
             : ""
         }
+        numbered={numbered}
         onPick={pointer.pick}
         onOpen={pointer.open}
         onHover={pointer.hover}

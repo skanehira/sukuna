@@ -1112,3 +1112,142 @@ describe("ツリーの行の省略", () => {
     expect(parseFloat(full.style.left) + parseFloat(full.style.width)).toBe(400 - 8);
   });
 });
+
+describe("設計と差分の表示の部品のウィンドウ", () => {
+  const modeBadge = () => screen.getByRole("status").firstElementChild?.textContent;
+  function mountView(
+    viewName: string,
+    lines: LineInfo[],
+    options: { initialPosition?: { line: number }; controller?: BufferController } = {},
+  ) {
+    const controller = options.controller ?? new BufferController();
+    const view = (next: LineInfo[]) => (
+      <Layout
+        controller={controller}
+        main={
+          <Frame title="設計" side="main">
+            <ItemWindow
+              side="main"
+              posKey="issue:design"
+              viewName={viewName}
+              lines={next}
+              initialPosition={options.initialPosition}
+              onReady={() => {}}
+            />
+          </Frame>
+        }
+      />
+    );
+    const { rerender } = render(view(lines));
+    act(() => controller.focus("main"));
+    return {
+      controller,
+      window: itemWindow("設計"),
+      rerender: (next: LineInfo[]) => rerender(view(next)),
+    };
+  }
+
+  it.each(["issue-design", "issue-diff"])(
+    "%s で v を押しても行単位の選択に入らず札は NORMAL のまま、V と Ctrl+v では VISUAL LINE になる",
+    (viewName) => {
+      const { window } = mountView(viewName, [text("一行目"), text("二行目")]);
+      const seen: (string | null | undefined)[] = [];
+
+      press(window, "vj");
+      seen.push(modeBadge(), visualTexts(window).join("|"));
+      press(window, "<Esc>ggVj");
+      seen.push(modeBadge(), visualTexts(window).join("|"));
+      press(window, "<Esc>gg<C-v>j");
+      seen.push(modeBadge(), visualTexts(window).join("|"));
+
+      expect(seen).toEqual([
+        "NORMAL",
+        "",
+        "VISUAL LINE",
+        "一行目|二行目",
+        "VISUAL LINE",
+        "一行目|二行目",
+      ]);
+    },
+  );
+
+  it("ほかの表示では v で行単位の選択に入る", () => {
+    const { window } = mountView("list", [text("一行目"), text("二行目")]);
+
+    press(window, "vj");
+
+    expect([modeBadge(), visualTexts(window)]).toEqual(["VISUAL LINE", ["一行目", "二行目"]]);
+  });
+
+  it("lineNumber を持つ行がある表示には行番号の桁が出て、lineNumber の無い行の桁は空く", () => {
+    const { window } = mountView("issue-diff", [
+      { kind: "heading", text: "a.ts  +1 −1" },
+      { kind: "del", text: "old", lineNumber: 12 },
+      { kind: "add", text: "new", lineNumber: 12 },
+      { kind: "note", text: "残り 30 行 (Enter か zo で開く)" },
+    ]);
+
+    expect(
+      itemRows(window).map((row) => row.querySelector(".item-line-number")?.textContent ?? null),
+    ).toEqual(["", "12", "12", ""]);
+  });
+
+  it("lineNumber を持つ行が無い表示には行番号の桁を出さない", () => {
+    const { window } = mountView("list", [text("一行目"), text("二行目")]);
+
+    expect(itemRows(window).map((row) => row.querySelector(".item-line-number"))).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it("開く位置の指定付きで開くと、覚えた位置があっても指定の行に置かれ、同じ指定のまま行を取り直してもカーソルは動かない", () => {
+    const controller = new BufferController();
+    const lines = [text("a", "a"), text("b", "b"), text("c", "c"), text("d", "d")];
+    controller.positions.setPosition("issue:design", { line: 1, column: 0, topLine: 0, id: "b" });
+    const { window, rerender } = mountView("issue-design", lines, {
+      controller,
+      initialPosition: { line: 2 },
+    });
+    const opened = cursorText(window);
+    press(window, "j");
+
+    rerender([...lines]);
+
+    expect([opened, cursorText(window)]).toEqual(["c", "d"]);
+  });
+
+  it("行の下の画像は読み込めると onLoad を呼び、読み込めないと画像が消えて onError を呼ぶ", () => {
+    const onLoad = vi.fn();
+    const onError = vi.fn();
+    const { window } = mountView("issue-diff", [
+      {
+        kind: "row",
+        text: "https://example.test/a.png",
+        belowImage: { url: "https://example.test/a.png", alt: "一覧", onLoad },
+      },
+      {
+        kind: "row",
+        text: "https://example.test/b.png",
+        belowImage: { url: "https://example.test/b.png", alt: "詳細", onError },
+      },
+    ]);
+    const [first, second] = itemRows(window).map((row) => row.querySelector("img")!);
+    const shown = [first.getAttribute("src"), first.alt, second.getAttribute("src"), second.alt];
+
+    fireEvent.load(first);
+    fireEvent.error(second);
+
+    expect({
+      shown,
+      after: itemRows(window).map((row) => row.querySelector("img")?.alt ?? null),
+      onLoad: onLoad.mock.calls.length,
+      onError: onError.mock.calls.length,
+    }).toEqual({
+      shown: ["https://example.test/a.png", "一覧", "https://example.test/b.png", "詳細"],
+      after: ["一覧", null],
+      onLoad: 1,
+      onError: 1,
+    });
+  });
+});

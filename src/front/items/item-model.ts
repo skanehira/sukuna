@@ -39,11 +39,13 @@ export type ItemSource = {
   ready: boolean;
   placement?: { id: string };
   missingCursorTarget?: string;
+  initialPosition?: { line: number };
 };
 
 export type ItemEnv = {
   controller: BufferController | null;
   side: string;
+  view: string;
   rowHeight: number;
   temporary: boolean;
   followTail: boolean;
@@ -54,6 +56,7 @@ export type ItemEnv = {
 };
 
 const COPY_FAILURE = "クリップボードに書けませんでした";
+const lineOnlyViews = new Set(["issue-design", "issue-diff"]);
 const lineKey = (line: LineInfo) => line.id ?? `text:${line.text}`;
 
 export class ItemModel {
@@ -74,6 +77,7 @@ export class ItemModel {
   private linesVersion = 0;
   private source: { lines: LineInfo[]; ready: boolean };
   private placed: { id: string } | undefined;
+  private initialPlaced = false;
   private registered = false;
   private latest: ItemSource | null = null;
   private outside: (() => void)[] | null = null;
@@ -95,6 +99,10 @@ export class ItemModel {
   private active(): boolean {
     const controller = this.env.controller;
     return !controller || controller.snapshot().active === this.env.side;
+  }
+
+  refresh(): void {
+    this.env.changed();
   }
 
   revision(): number {
@@ -348,13 +356,19 @@ export class ItemModel {
   sync(next: ItemSource): void {
     this.latest = next;
     const placement = next.placement;
-    const target =
+    const placed =
       this.registered && placement && placement !== this.placed
         ? next.lines.findIndex((line) => line.id === placement.id)
         : -1;
+    const initial =
+      this.registered && !this.initialPlaced && next.initialPosition && next.lines.length
+        ? Math.min(next.initialPosition.line, next.lines.length - 1)
+        : -1;
+    if (initial >= 0) this.initialPlaced = true;
+    const target = placed >= 0 ? placed : initial;
     if (next.lines === this.source.lines && next.ready === this.source.ready && target < 0) return;
     this.source = { lines: next.lines, ready: next.ready };
-    if (target >= 0) this.placed = placement;
+    if (placed >= 0) this.placed = placement;
     this.outside ??= [];
     this.replaceAll(next.lines, {
       ready: next.ready,
@@ -547,6 +561,7 @@ export class ItemModel {
       case "V":
       case "v":
       case "<C-v>":
+        if (key === "v" && lineOnlyViews.has(this.env.view)) return done();
         if (this.anchor === null) this.enterVisual();
         else this.exitVisual();
         return done();

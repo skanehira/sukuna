@@ -425,7 +425,13 @@ export function createStockWorkspace({
     } else controller.notify("これより先に印はありません");
   }
 
-  const register = (name: string, label: string, run: ActionDef["run"], views?: string[]) =>
+  const register = (
+    name: string,
+    label: string,
+    run: ActionDef["run"],
+    views?: string[],
+    range?: boolean,
+  ) =>
     controller.actions.register({
       name,
       label,
@@ -433,6 +439,7 @@ export function createStockWorkspace({
       where: views ? "会話・ファイル" : "会話を開いているとき",
       views,
       run,
+      ...(range ? { range } : {}),
     });
 
   function prepareThread() {
@@ -490,12 +497,19 @@ export function createStockWorkspace({
     const open = (ctx: ActionContext) => openMarked(ctx) || oldOpen?.(ctx) || false;
     controller.options.openMarked = open;
     const remove = [
-      register("stock.question", "箇所に質問を書く", (ctx) => compose("question", ctx), quoteViews),
+      register(
+        "stock.question",
+        "箇所に質問を書く",
+        (ctx) => compose("question", ctx),
+        quoteViews,
+        true,
+      ),
       register(
         "stock.instruct",
         "箇所に指示を書く",
         (ctx) => compose("instruction", ctx),
         quoteViews,
+        true,
       ),
       register("stock.list", "ストックの一覧", () => {
         const value = context();

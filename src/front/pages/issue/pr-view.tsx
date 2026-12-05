@@ -7,7 +7,7 @@ import type { PrResponse } from "../../../shared/api/pr";
 import { Frame } from "../../buffer/Frame";
 import { ScreenOpeningContext, type BufferController } from "../../buffer/controller";
 import type { ColumnDef, LineInfo } from "../../buffer/line";
-import { FileBuffer } from "../../components/files/FileBuffer";
+import { ListingBuffer } from "../../components/listing-buffer";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { ConversationSession } from "../../lib/conversation/session";
 import { ConversationApiError } from "../../lib/conversation/api";
@@ -24,7 +24,6 @@ import {
   runningChecks,
   type PrLine,
 } from "./pr-lines";
-import { prImageDisplay } from "./pr-images";
 
 export type PrReviewServices = {
   api: PrApi;
@@ -64,6 +63,7 @@ function location(query: string) {
     : null;
 }
 
+type BelowImage = NonNullable<LineInfo["belowImage"]>;
 type PrRead =
   | { ok: true; data: PrResponse }
   | { ok: false; data?: PrResponse; error: { message: string; status?: number } };
@@ -137,14 +137,8 @@ function PrReviewBody({
   const alive = useRef(false);
   const dismiss = useRef<() => void>(undefined);
   const stopDraftTracking = useRef<() => void>(undefined);
-  const placed = useRef(false);
   const failedImages = useRef(new Set<string>());
-  const [display] = useState(() =>
-    prImageDisplay({
-      loaded: (url) => failedImages.current.delete(url),
-      failed: (url) => failedImages.current.add(url),
-    }),
-  );
+  const imageSets = useRef(new WeakMap<PrResponse, Map<string, BelowImage>>());
   const current = () => alive.current && opening === controller.screenOpening();
   const conversationId = snapshot?.implConversationId;
   const stock = conversationId ? services.stock?.session(conversationId) : undefined;
@@ -339,23 +333,42 @@ function PrReviewBody({
           diff.position.side === locationToOpen.side,
       )
     : -1;
-  useEffect(() => {
-    if (placed.current || startLine < 0 || !locationToOpen) return;
-    placed.current = true;
-    controller.place("main", startLine, locationToOpen.col);
-  }, [controller, locationToOpen, startLine]);
+  let belowImages = snapshot ? imageSets.current.get(snapshot) : undefined;
+  if (!belowImages) {
+    belowImages = new Map();
+    if (snapshot) imageSets.current.set(snapshot, belowImages);
+  }
+  const shown = lines.map((line): PrLine => {
+    const image = line.image;
+    if (!image || !belowImages) return line;
+    const key = JSON.stringify([image.alt, image.url]);
+    let below = belowImages.get(key);
+    if (!below) {
+      below = {
+        ...image,
+        onLoad: () => failedImages.current.delete(image.url),
+        onError: () => failedImages.current.add(image.url),
+      };
+      belowImages.set(key, below);
+    }
+    return { ...line, belowImage: below };
+  });
 
   return (
     <Frame title={title} side="main">
       {tabs}
-      <FileBuffer
+      <ListingBuffer
         key={stock?.id ?? "no-stock"}
-        lines={lines}
+        side="main"
+        lines={shown}
         columns={columns}
-        display={display}
         marks={marks}
         posKey={positionKey}
-        startLine={startLine >= 0 ? startLine : undefined}
+        initialPosition={
+          startLine >= 0 && locationToOpen
+            ? { line: startLine, column: locationToOpen.col }
+            : undefined
+        }
         ready={Boolean(data || error)}
         viewName={prView}
       />

@@ -66,6 +66,11 @@ export function ListingBuffer({
   return buffer ? (
     <ListingCodeBuffer {...props} initialPosition={initialPosition} />
   ) : (
-    <ItemWindow {...props} onFieldSave={onFieldSave} onReady={() => {}} />
+    <ItemWindow
+      {...props}
+      initialPosition={initialPosition}
+      onFieldSave={onFieldSave}
+      onReady={() => {}}
+    />
   );
 }

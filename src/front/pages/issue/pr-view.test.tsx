@@ -79,14 +79,16 @@ async function fixture(
   {
     loadFromWorkspace = false,
     pendingPr,
+    url = "/issues/i/diff",
   }: {
     loadFromWorkspace?: boolean;
     pendingPr?: Promise<PrResponse>;
+    url?: string;
   } = {},
 ) {
   let data = initial;
   let items = initialStock;
-  const controller = new BufferController({ url: "/issues/i/diff" });
+  const controller = new BufferController({ url });
   const notify = vi.fn<(message: string, kind: string) => void>();
   controller.options.notify = notify;
   const sent = vi.fn(async () => ({ result: "delivered" as const, queueItem: null }));
@@ -1085,5 +1087,103 @@ it("実装に戻す入力欄に対象件数を出し、Enter で本文と未送�
     mode: "send",
     stockIds: ["a"],
     text: "追加の指摘",
+  });
+});
+
+const diffMarks = () =>
+  [...screen.getByRole("listbox").querySelectorAll<HTMLElement>("[data-line]")]
+    .filter((row) => ["add", "del", "code"].includes(row.dataset.kind ?? ""))
+    .map((row) => row.querySelector(".item-mark")?.textContent ?? "");
+
+it("V で差分の 3 行を選んで Space c を押すと 3 行の line の引用になり、3 行と保存済みの char の引用の行に印が付く", async () => {
+  const saved: StockItem = {
+    ...item("saved"),
+    quote: {
+      kind: "pr_diff",
+      mode: "char",
+      path: file.path,
+      commit: sha,
+      text: "days",
+      start: { side: "new", line: 21, col: 7 },
+      end: { side: "new", line: 21, col: 11 },
+    },
+  };
+  const f = await fixture(response, [saved]);
+  f.cursor("fetchHolidays()");
+  await f.press("V", "j", "j", " ", "c");
+  await f.submit("祝日の取り方を直す");
+  await waitFor(() => expect(diffMarks()).toEqual(["!", "!", "!", "!"]));
+  expect(f.stockApi.add).toHaveBeenCalledExactlyOnceWith("c", {
+    kind: "instruction",
+    text: "祝日の取り方を直す",
+    quote: {
+      kind: "pr_diff",
+      path: file.path,
+      commit: sha,
+      mode: "line",
+      text: "const days = fetchHolidays()\nconst days = fetchHolidays(year)\n",
+      start: { side: "old", line: 18, col: 0 },
+      end: { side: "new", line: 20, col: 0 },
+    },
+  });
+});
+
+it("30 秒ごとの取得で上に行が増えても、カーソルと V で選んだ範囲は同じ差分の行に残る", async () => {
+  const running = { ...response, checks: [check("test", "running")] };
+  const f = await fixture(running);
+  f.cursor("fetchHolidays()");
+  await f.press("V", "j");
+  f.set({ ...running, checks: [check("lint", "success"), check("test", "running")] });
+
+  await f.advance(30_000);
+  await screen.findByText("lint", { exact: true });
+
+  expect({
+    mode: f.controller.snapshot().mode,
+    cursor: f.controller.currentLine("main")?.text,
+    selected: f.controller.context("main").selectedLines?.map(({ text }) => text),
+  }).toEqual({
+    mode: "VISUAL LINE",
+    cursor: "const days = fetchHolidays(year)",
+    selected: ["const days = fetchHolidays()", "const days = fetchHolidays(year)"],
+  });
+});
+
+it("ストックの一覧から引用した差分の行へ移ると、その行にカーソルが置かれる", async () => {
+  const f = await fixture(response, [], false, false, {
+    url: `/issues/i/diff?path=${encodeURIComponent(file.path)}&side=new&line=21&col=7`,
+  });
+
+  expect(f.controller.currentLine("main")?.text).toBe("return days");
+});
+
+const longFile = {
+  ...file,
+  additions: 30,
+  deletions: 0,
+  hunks: [
+    {
+      oldStart: 0,
+      oldLines: 0,
+      newStart: 1,
+      newLines: 30,
+      lines: Array.from({ length: 30 }, (_, index) => `+行 ${index + 1}`),
+    },
+  ],
+};
+
+it.each(["Enter", "zo"])("畳んだ「残り n 行」の行には番号が出ず、%s で開く", async (keys) => {
+  const f = await fixture({ ...response, files: [longFile] });
+  const fold = screen
+    .getByText("残り 20 行 (Enter か zo で開く)")
+    .closest<HTMLElement>("[data-line]")!;
+  const number = fold.querySelector(".item-line-number")?.textContent;
+  f.cursor("残り 20 行");
+
+  await f.press(...(keys === "zo" ? ["z", "o"] : [keys]));
+
+  expect({ number, last: await screen.findByText("行 30") }).toEqual({
+    number: "",
+    last: expect.any(HTMLElement),
   });
 });

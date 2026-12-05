@@ -119,7 +119,7 @@ test("設計を差し戻し、設計の会話の続きで直った設計を読�
   await page.goto(`/issues/${issue}`);
   const design = page.getByRole("region", { name: /\/ 設計$/ });
   await expect(design.getByText(original, { exact: true })).toBeVisible();
-  await expect(design.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(design.getByRole("listbox")).toBeFocused();
   await capture(page, "差し戻す前の設計レビュー");
   await page.keyboard.press("2");
   await page.keyboard.press("Enter");
@@ -142,11 +142,14 @@ test("設計書の差分から指示をストックし、確認して設計を�
   const design = page.getByRole("region", { name: /\/ 設計$/ });
   await expect(design.getByText(original, { exact: true })).toBeVisible();
   await expect(design.getByText("同時に在庫を確保する", { exact: true })).toBeVisible();
-  await expect(design.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+  await expect(design.getByRole("listbox")).toBeFocused();
   await capture(page, "方針と設計書の差分");
   await page.keyboard.press("/");
   await page.keyboard.insertText("同時に在庫を確保する");
   await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+V");
+  await page.keyboard.press("k");
+  await expect(design.locator("[data-visual]")).toHaveCount(2);
   await page.keyboard.press("Space");
   await page.keyboard.press("c");
   await expect(page.getByRole("textbox", { name: "指示", exact: true })).toBeFocused();

@@ -37,9 +37,10 @@ export const vimKeys = [
   "a(",
 ];
 const itemWindowKeys = ["zt", "zz", "zb", "<C-f>", "<C-b>", "<Down>", "<Up>"];
+const terminalKeys = ["<Left>", "<Right>"];
 const byContext = {
-  normal: [...vimKeys, ...itemWindowKeys],
-  visual: [...vimKeys, ...itemWindowKeys, "o", "O", "c", "d", "x", "p", "P", "r"],
+  normal: [...vimKeys, ...itemWindowKeys, ...terminalKeys],
+  visual: [...vimKeys, ...itemWindowKeys, ...terminalKeys, "o", "O", "c", "d", "x", "p", "P", "r"],
   prompt: [
     ...vimKeys,
     "i",

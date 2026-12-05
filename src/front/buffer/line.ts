@@ -62,6 +62,7 @@ export type LineInfo = {
   seqLine?: number;
   seqs?: number[];
   lineNumber?: number;
+  belowImage?: { url: string; alt: string; onLoad?: () => void; onError?: () => void };
   designDiff?: { path: string; newNo?: number; row?: { side: "old" | "new"; line: number } };
   noQuote?: true;
   markdown?: true;
