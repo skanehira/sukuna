@@ -10,7 +10,7 @@ Claude Code のエージェントを、プロジェクト・issue・会話の単
 作るもの:
 
 - 会話で AI に作業を頼み、発言・ツールの実行・差分を読み、質問に答える (UC-002〜UC-006)
-- 全プロジェクトの会話と issue を、判断待ち・指示待ち・作業中に分けた一覧で見る (UC-001)
+- 全プロジェクトの会話と issue を、要対応と工程のカラムに並べたボードで見る (UC-001)
 - issue を作ると、精査・設計・設計レビュー・実装・merge までを AI が進める自動フロー (UC-007〜UC-012)
 - worktree、ターミナル、プロジェクトの設定、アプリの導入と保守 (UC-013〜UC-015)
 
@@ -73,7 +73,7 @@ flowchart LR
 | ツール | Vite+ (`vp`)、pnpm、lefthook | テンプレートと同じ。開発・テスト・lint・ビルドを `vp` に揃える。1 つのプロジェクトで SPA とサーバーを開発・テスト・ビルドできた (PoC `vite-plus-node-stack`) |
 | 画面 | React 19、SWR、Tailwind CSS v4 | テンプレートと同じ。ルーティングのライブラリは使わず、URL の解析と今の画面の保持を `src/front/lib/routes.ts` と `src/front/shell/navigation.ts` で持つ |
 | 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 会話・スレッド・ファイルなど、文字の位置で選んで引用するウィンドウと入力欄に使う。1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
-| 部品のウィンドウ | React 19 の部品、`@lezer/markdown` | 一覧・設定・操作のウィンドウと、行を選んで引用する設計と差分の表示に使う。Vim と同じキーの操作はアプリのキーの受け口で作り、ライブラリを足さない。Markdown は構文木から React の要素を作って描く (`features/buffer-ui.md`「部品のウィンドウの操作」) |
+| 部品のウィンドウ | React 19 の部品、`@lezer/markdown` | ツリー・設定・操作のウィンドウと、一覧とプロジェクトの画面のボードと、行を選んで引用する設計と差分の表示に使う。Vim と同じキーの操作はアプリのキーの受け口で作り、ライブラリを足さない。Markdown は構文木から React の要素を作って描く (`features/buffer-ui.md`「部品のウィンドウの操作」) |
 | 図 | Mermaid (`mermaid`) | 会話、タイムラインの定期レポート、Markdown のファイルの `mermaid` のコードブロックを図にする。図を描くときだけ読み込むので、最初に読む画面のファイルは大きくならない (`features/files.md`「Mermaid の図」) |
 | サーバー | Node.js、Hono (`@hono/node-server`) | テンプレートの Hono を Node.js で動かす。Mac Studio に常駐させるため Cloudflare には依存しない |
 | AI の実行 | Claude Agent SDK (TypeScript) | 会話、skills、選択式の質問、再開、停止、分岐がすべて成立した (PoC `agent-sdk-conversation`、`agent-sdk-resume`、`agent-sdk-interrupt`、`agent-sdk-thread`) |
@@ -213,9 +213,8 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | メソッド | パス | 概要 | 機能設計書 |
 | --- | --- | --- | --- |
 | GET | `/api/me` | ビルドと復元世代 | `features/operations.md` |
-| GET | `/api/inbox` | 一覧 (セクション分け、未読、作業中の状況) | `features/inbox.md` |
-| GET | `/api/projects` | プロジェクトと、その会話・issue のツリー | `features/inbox.md` |
-| GET | `/api/projects/:id/overview` | プロジェクトの画面 (状態ごとの issue と会話) | `features/inbox.md` |
+| GET | `/api/inbox` | 一覧とプロジェクトの画面のボード (カラムとカード、未読、作業中の状況、進捗)。`project` で 1 つのプロジェクトに絞る | `features/inbox.md` |
+| GET | `/api/projects` | ツリーの要対応の行と、プロジェクトとその会話・issue (記号と件数つき) | `features/inbox.md` |
 | POST | `/api/push/subscriptions` | 通知の購読の登録 | `features/inbox.md` |
 | DELETE | `/api/push/subscriptions/:id` | 通知の購読の解除 | `features/inbox.md` |
 | POST | `/api/conversations` | 会話を始める | `features/conversation.md` |
@@ -361,7 +360,7 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 ### 画面の共通の作り
 
 - 文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル) は、読み取り専用の Vim のバッファとして作る。行は本物の文字列で、列・印・枠は装飾で付ける
-- ほかのウィンドウ (ツリー、一覧、設定、右のウィンドウの一覧、設計の表示、差分の表示など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
+- ほかのウィンドウ (ツリー、一覧とプロジェクトの画面のボード、設定、右のウィンドウの一覧、設計の表示、差分の表示など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
 - ターミナルの Normal モードは、xterm.js の端末の表示の上で、Vim と同じキーで文字か行を選ぶ
 - どの作りも、キーの割り当てとステータス行を共有する。バッファと部品のウィンドウは、行の種類と位置の記憶も共有する。作り分けとそれぞれの作りは `features/buffer-ui.md` が正本である
 - 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、プロジェクトの解除、復元) は、実行の前に y / n の確認を挟む

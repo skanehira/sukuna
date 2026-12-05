@@ -24,7 +24,7 @@
 - 既定では CI が通ると AI が merge する。merge 前の確認を指定した issue は、PR ができると停止中になり、開発者の許可を待つ (BR-049)
 - CI が失敗すると merge せず、失敗した検査を示して停止中になる
 - GitHub を使わないプロジェクトでは、検証を通った変更を、PR を作らずに既定ブランチへ入れる
-- 未コミットの変更か未 push のコミットがある worktree は消さずに残し、残したことをプロジェクトの画面の issue の行と issue の画面に出す (BR-051)
+- 未コミットの変更か未 push のコミットがある worktree は消さずに残し、残したことを一覧とプロジェクトのボードの完了のカードと issue の画面に出す (BR-051)
 - 親の issue は実装せず、子がすべて閉じたら閉じる (BR-036)
 
 ## 入出力と振る舞い
@@ -320,9 +320,9 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 - Git の登録を指す名前を変えずに、作業ディレクトリの実物を非公開の一時パスへ移す。Git 登録と実物の双方を、作成時の記録に照合してから削除する。確認できなければ残す
 - ブランチは、別の Git 操作がそのブランチを開く場合に備えて保持する。worktree を消したあとに `worktree_removed` (`{ "worktreeId": "...", "path": "..." }`) を足す
 - 消さないときは、`worktree_kept` (`{ "worktreeId": "...", "path": "...", "uncommittedFiles": <数>, "unpushedCommits": <数> }`) を足し、ランナーの `issue` の知らせを出す (UC-010 E2)。画面のサーバーはそれを受けて `inbox` に `changed` を出す (`features/runtime.md`「配信」)
-- 残したことは、プロジェクトの画面の完了か取り下げの issue の行 (`features/inbox.md`) と、issue の画面の末尾 (`features/issue.md`) に「worktree を残しました: <パス>」と出す
+- 残したことは、一覧とプロジェクトのボードの完了と取り下げの issue のカード (`features/inbox.md`) と、issue の画面の末尾 (`features/issue.md`) に「worktree を残しました: <パス>」と出す
 - 残したことは通知にしない。開発者の対応が要る変化ではなく、issue の画面とプロジェクトの画面で分かるためである
-- 残した worktree は、開発者が消す。消すのは、worktree の一覧の `dd` (`features/worktree-terminal.md`) か、プロジェクトの画面の完了と取り下げの issue の行の `dd` (`features/inbox.md`「閉じた issue の行の dd」) である
+- 残した worktree は、開発者が消す。消すのは、worktree の一覧の `dd` (`features/worktree-terminal.md`) か、一覧かプロジェクトの画面の、完了のカラムの issue のカードの `dd` (`features/inbox.md`「閉じた issue のカードの dd」) である
 - 設計の worktree の端末確認を保留した記録 (`awaitingTerminal: true`) は、接続が戻ったときに再評価する
 - 片付けに失敗したとき (git の失敗) も、残したときと同じに記録する。issue の完了は取り消さない
 
@@ -380,10 +380,10 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 
 1. **空・最小データ**: 実装待ちの issue が 0 件なら何もしない。依存先が 0 件の issue は、依存の条件を満たしたものとして扱う。変更が 0 件のまま `report_ready_for_merge` が来ても、そのまま受ける (PR の画面が「変更はありません」を出す)
 2. **上限・境界値**: 同時実装の件数の範囲は `features/project-settings.md` が決める。上限ちょうどの件数が実装中なら、新しく始めない。CI の待ちは、検査の登録を待ち始めてから 60 分までとする。rebase による復旧は 1 回までとする
-3. **エラー時に利用者へ見えるもの**: worktree を作れない、CI の失敗、merge できない、のどれも停止中にして、理由を `detail` に入れる。一覧の状況の文と会話の末尾に出る。worktree を残したときは `worktree_kept` を記録し、プロジェクトの画面の issue の行と issue の画面に出す
+3. **エラー時に利用者へ見えるもの**: worktree を作れない、CI の失敗、merge できない、のどれも停止中にして、理由を `detail` に入れる。一覧の状況の文と会話の末尾に出る。worktree を残したときは `worktree_kept` を記録し、ボードの完了のカードと issue の画面に出す
 4. **並行操作・二重実行**: 評価は何度呼んでも同じ結果になり、実装中の件数の数えと移り変わりを 1 つのトランザクションで行う。`report_implementation_done` が 2 回来たら、2 回目は状態が完了なのでツールが失敗を返す。開発者の指示のあと、AI が報告し直さずに PR を merge したときの扱いは「merge を確かめる PR」に従う。GitHub を使わないプロジェクトには PR の画面からの完了が無いので、merge 前の確認の issue を許可なしに入れたときは、AI を止めるだけで完了にはしない。指示のあと AI が古い PR を閉じ、同じブランチで新しい PR を作って報告し直さずに merge したときは、URL が違うので断る。同じプロジェクトの複数の issue が同時に merge して既定ブランチが進んだら、後の issue は「merge の手順」の 7 の rebase で取り込む
 5. **再表示時の整合**: 状態と段階は `issue_events` に残し、画面は配信を受けて API で読み直す。PR の状況は PR の画面が GitHub から読み直す (`features/pr-review.md`)
-6. **表示の寿命**: 「worktree を残しました」は、issue が閉じていて、残した worktree を開発者が消すまで、issue の画面の末尾に出す。プロジェクトの画面の行での出し方は `features/inbox.md` に従う。停止中の `detail` は、実装中に戻ると消える。段階 (`stage_changed`) は完了の後も記録として残す
+6. **表示の寿命**: 「worktree を残しました」は、issue が閉じていて、残した worktree を開発者が消すまで、issue の画面の末尾に出す。ボードのカードでの出し方は `features/inbox.md` に従う。停止中の `detail` は、実装中に戻ると消える。段階 (`stage_changed`) は完了の後も記録として残す
 7. **送る前のデータ**: 該当なし (この機能は開発者の入力を受けない。merge 前の確認への指示は会話とストックが持つ)
 8. **状態の移り変わり**: 実装待ち → 実装中 → (停止中 → 実装中)* → 完了。停止中になるのは、質問・失敗・利用枠切れ・CI の失敗・merge 前の確認・依存先の取り下げのときである。表は `features/issue-flow.md` にある。親は実装待ちから、子がすべて閉じると完了に移る
 9. **自動で進むこと**: 実装の開始、CI の待ち、merge、完了、worktree の片付け、親を閉じることは、開発者の操作なしに進める (P2)。CI の失敗と merge できないときは自動でやり直さない。保持が確定した worktree の片付けは自動でやり直さない

@@ -76,6 +76,57 @@ input, textarea, select { color:var(--ink); }
 .iw-full { position:fixed; z-index:30; white-space:pre; overflow:hidden; text-overflow:ellipsis; border:1px solid var(--line); border-radius:6px; box-sizing:border-box; }
 .iw-tree .iw-full { padding:0 8px 0 4px; } .iw-right .iw-full { padding:0 12px 0 4px; }
 .iw .iw-vis, .iw:focus-within .iw-vis { background-color:var(--sel); }
+/* 一覧のボード (カンバン)。主のウィンドウの 64rem の上限を外して幅いっぱいに並べ、1 カラムが 11rem を切るときは横にスクロールする。
+   題名と 3 行目は切らずに全文を出して折り返す。状況の文 (2 行目) は 1 行に収め、超える分は「…」で切る */
+.bd { position:relative; flex:1; min-height:0; overflow:auto; outline:none; padding:0 12px 24px; }
+.bd-cols { display:flex; gap:10px; align-items:flex-start; padding-top:8px; }
+.bd-col { flex:1 1 0; min-width:11rem; overflow:hidden; background:var(--ground); border-radius:8px; padding:0 6px 6px; }
+.bd-colhead { position:sticky; top:0; z-index:1; display:flex; gap:8px; align-items:baseline; padding:10px 4px 4px; font-size:13px; font-weight:700; background:var(--ground); border-radius:8px 8px 0 0; }
+.bd-colhead .bd-n { font-weight:400; color:var(--muted); font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:12px; }
+/* カードは 4 つの段: 題名 / 優先度とプロジェクト / 状況の窪み / 補足。帯や影で飾らず、状況の窪みだけに色を付ける。
+   窪みの先頭の記号は、アプリが既に使う記号に揃える: ? 判断待ち (質問の印) / › 指示待ち (入力を促す印) / スピナー AI が作業中 (作業中の表示と同じ字) /
+   ○ 順番や開始を待つ (タスクの未着手) / ✓ 完了 (終えたスレッド) / ~ 下書き (Vim の空の行) / ✕ 取り下げ (タスクの停止)。記号と文で読めるので、色だけに頼らない (BR-001) */
+.bd-card { --tone:var(--muted); --well:transparent; background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:9px 10px 8px; margin-top:8px; font-size:13px; line-height:20px; cursor:default; }
+.bd-t-wait { --tone:var(--wait); --well:color-mix(in srgb, var(--wait) 9%, white); }
+.bd-t-ask { --tone:var(--accent); --well:color-mix(in srgb, var(--accent) 8%, white); }
+.bd-t-doing { --tone:var(--doing); --well:color-mix(in srgb, var(--doing) 9%, white); }
+.bd-t-done { --tone:var(--done); }
+.bd-t-draft, .bd-t-gone { border-style:dashed; }
+.bd-title { font-size:14px; line-height:21px; font-weight:500; overflow-wrap:anywhere; }
+.bd-unread { color:var(--accent); font-size:9px; margin-right:6px; vertical-align:2px; }
+.bd-meta { display:flex; flex-wrap:wrap; gap:2px 12px; margin-top:3px; font-size:12px; line-height:18px; color:var(--muted); }
+.bd-pri { font-weight:700; color:var(--wait); } .bd-pri-low { font-weight:400; color:var(--muted); }
+.bd-proj { color:var(--ink); } .bd-proj::before { content:""; display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:2px; background:var(--pc); vertical-align:-1px; }
+.bd-well { margin:8px -4px 0; padding:4px 6px 5px; border-radius:4px; background:var(--well); }
+.bd-st { display:flex; gap:7px; align-items:baseline; min-width:0; }
+.bd-st > span:last-child { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bd-sign { flex:none; width:1em; text-align:center; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-weight:700; color:var(--tone); }
+.bd-t-wait .bd-st, .bd-t-ask .bd-st { font-weight:500; } .bd-t-idle .bd-st, .bd-t-draft .bd-st, .bd-t-gone .bd-st { color:var(--muted); } .bd-t-done .bd-st { color:var(--done); }
+.bd-bar { height:3px; margin:5px 0 1px calc(1em + 7px); border-radius:2px; background:color-mix(in srgb, var(--tone) 18%, white); overflow:hidden; } .bd-bar > span { display:block; height:100%; background:var(--tone); }
+.bd-foot { display:flex; gap:10px; align-items:baseline; margin-top:6px; color:var(--muted); font-size:12px; line-height:18px; }
+.bd-foot > :first-child { flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:0 10px; } .bd-foot > :first-child > span { white-space:nowrap; } .bd-foot .bd-tool > span { white-space:normal; overflow-wrap:anywhere; } .bd-foot .bd-tool { font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:11.5px; }
+.bd-foot .bd-state { color:var(--tone); }
+.bd-ago { flex:none; white-space:nowrap; }
+.bd-colhead .bd-hot { color:var(--wait); font-weight:700; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:12px; }
+.bd-new { border-style:dashed; color:var(--muted); }
+.bd-empty { color:var(--muted); font-size:12px; padding:8px 4px 2px; }
+.bd-card.bd-cur { border-color:var(--muted); }
+/* ツリーの状態の記号と件数 (ボードの記号と同じ意味と色) */
+.tr-sign { font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-weight:700; }
+.tr-wait { color:var(--wait); } .tr-ask { color:var(--accent); } .tr-doing { color:var(--doing); } .tr-idle, .tr-draft, .tr-gone { color:var(--muted); } .tr-done { color:var(--done); }
+.tr-row { display:flex; gap:8px; align-items:baseline; } .tr-row > :first-child { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.tr-counts { flex:none; display:flex; gap:7px; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:11.5px; font-weight:700; }
+.iw-line.tr-now { background-color:color-mix(in srgb, var(--sel) 55%, white); font-weight:700; color:var(--ink); }
+.iw-line.tr-unread { font-weight:700; }
+.tr-ch { padding-left:14px; } .tr-csign { display:inline-block; width:1em; margin-right:6px; text-align:center; }
+.tr-where { flex:none; font-size:11px; color:var(--muted); font-weight:400; }
+/* プロジェクトの見出しは、ボードのカードと同じ色の四角を付け、地の文の色と太字で出す */
+.iw-tree .iw-line.app-head.tr-sect { color:var(--ink); font-size:13px; font-weight:700; padding-top:2px; }
+.iw-tree .iw-line.app-head.tr-proj { color:var(--ink); font-size:13px; font-weight:700; padding-top:2px; }
+/* プロジェクトの色の四角は印の桁に置き、名前を左端から始める。四角は行の高さの中央ではなく文字の並ぶ線 (ベースライン) の 1px 下に置く。
+   中央に置くと、英字の小文字の見た目の中心より上にずれて見える */
+.tr-psq { display:inline-block; width:8px; height:8px; border-radius:2px; background:var(--pc); vertical-align:-1px; }
+.bd:focus-within .bd-card.bd-cur { outline:2px solid var(--accent); outline-offset:1px; border-color:var(--line); }
 </style>
 <script>
 tailwind.config = { theme: { extend: {
@@ -110,14 +161,23 @@ const PROJECTS = [
   { id: "notes-cli", auto: false, worktrees: [["main", "main", "会話 1 件"]], convs: ["README の見直し"] },
 ];
 const ISSUES = [
-  { id: 42, project: "shop-api", title: "在庫の引き当てを追加する", state: "設計レビュー", wait: true, why: "設計の承認", ago: "12分前" },
+  { id: 42, project: "shop-api", title: "在庫の引き当てを追加する", state: "設計レビュー", wait: true, why: "設計の承認", ago: "12分前", pri: "高" },
   { id: 43, project: "shop-api", title: "注文 CSV の文字化けを直す", state: "実装中", wait: false, why: "実装 11分", ago: "1分前" },
-  { id: 44, project: "shop-api", title: "返金の扱いを決める", state: "停止中", wait: true, why: "利用枠切れで停止", ago: "3時間前" },
+  { id: 44, project: "shop-api", title: "返金の扱いを決める", state: "停止中", wait: true, why: "利用枠切れで停止", ago: "3時間前", pri: "高" },
   { id: 45, project: "shop-api", title: "ログの保存期間を設定する", state: "実装待ち", wait: false, why: "#43 の完了を待つ", ago: "40分前" },
   { id: 46, project: "shop-api", title: "商品検索を速くする", state: "下書き", wait: false, why: "", ago: "2日前" },
   { id: 7, project: "booking-web", title: "予約の変更画面を作る", state: "設計待ち", wait: false, why: "設計 4分", ago: "30秒前" },
   { id: 8, project: "booking-web", title: "カレンダーの祝日表示", state: "実装中", wait: true, why: "merge 前の確認", ago: "25分前" },
   { id: 9, project: "booking-web", title: "通知メールの文面", state: "完了", wait: false, why: "worktree を残しました: /Users/me/src/booking-web/.claude/worktrees/issue-9", ago: "1日前" },
+  /* ボード (一覧のカンバン) の見本に足した issue */
+  { id: 40, project: "shop-api", title: "在庫まわりを整理する", state: "実装待ち", wait: false, why: "子の完了を待つ", ago: "1日前", pri: "高" },
+  { id: 47, project: "shop-api", title: "返品の受付を足す", state: "精査待ち", wait: false, why: "精査 1分未満", ago: "20秒前", pri: "低" },
+  { id: 41, project: "shop-api", title: "注文番号の採番を変える", state: "完了", wait: false, why: "", ago: "2時間前" },
+  { id: 39, project: "shop-api", title: "旧 API を消す", state: "取り下げ", wait: false, why: "", ago: "1日前" },
+  { id: 10, project: "booking-web", title: "空き枠の表示を速くする", state: "実装待ち", wait: false, why: "実装の空きを待つ", ago: "15分前", pri: "低" },
+  { id: 11, project: "booking-web", title: "予約の確認メールを送る", state: "実装中", wait: false, why: "CI 待ち 3分", ago: "40秒前" },
+  { id: 3, project: "notes-cli", title: "設定ファイルの場所を変える", state: "精査待ち", wait: false, why: "自動で処理しない段階です", ago: "1日前" },
+  { id: 2, project: "notes-cli", title: "検索に正規表現を使えるようにする", state: "完了", wait: false, why: "", ago: "3日前" },
 ];
 const STATES = ["停止中", "設計レビュー", "実装中", "設計待ち", "精査待ち", "実装待ち", "下書き", "完了", "取り下げ"];
 
@@ -245,6 +305,54 @@ const listLines = (seen, hidden = [], waiting = null) => SECTIONS.flatMap(([name
       : [{ k: "note", t: `${desc}はありません` }])];
 });
 const listMarks = (lines) => Object.fromEntries(lines.map((l, n) => [n, l.unread ? "●" : ""]).filter((x) => x[1]));
+/* 一覧のボード (カンバン)。左端の要対応に判断待ちと指示待ちを置き、残りを工程のカラムに分ける。
+   プロジェクトの画面は同じボードをそのプロジェクトで絞り、左端に下書きのカラムを足す。取り下げは完了のカラムに混ぜる */
+const BOARD_COLS = ["要対応", "会話", "精査・設計", "実装待ち", "実装中", "完了"];
+/* 要対応のカードの 3 行目に出す、止まっている工程 */
+const STAGE_NOW = { "issue-shop-api-42-": "設計レビュー", "issue-booking-web-8-": "実装中", "issue-shop-api-44-": "実装中で停止" };
+const BOARD_REST = [
+  { col: "会話", project: "booking-web", title: "会話: 画面の相談", l2: "応答 2分 · Read(src/pages/reserve.tsx)", ago: "10秒前", go: { s: "conv", project: "booking-web", conv: 0 } },
+  { col: "精査・設計", issue: 7, l2: "設計 4分 · Read(docs/design/DESIGN.md)" },
+  { col: "精査・設計", issue: 47, l2: "精査 1分未満 · Grep(refund)" },
+  { col: "精査・設計", issue: 3, l2: "自動で処理しない段階です" },
+  { col: "実装待ち", issue: 40, l2: "子の完了を待つ", l3: "子 1/3 完了", pct: 33.33 },
+  { col: "実装待ち", issue: 45, l2: "#43 の完了を待つ" },
+  { col: "実装待ち", issue: 10, l2: "実装の空きを待つ" },
+  { col: "実装中", issue: 43, l2: "実装 11分 · 37.50%", l3: "Bash(npm test -- csv)", pct: 37.5, tool: true },
+  { col: "実装中", issue: 11, l2: "CI 待ち 3分 · 62.50%", l3: "Bash(gh pr checks 31)", pct: 62.5, tool: true },
+  { col: "完了", issue: 41, l2: "完了 2時間前" },
+  { col: "完了", issue: 39, l2: "取り下げ 1日前", projectOnly: true },
+  { col: "完了", issue: 9, l2: "完了 1日前" },
+  { col: "完了", issue: 2, l2: "完了 3日前" },
+  { col: "下書き", issue: 46, l2: "下書き · 2日前", projectOnly: true },
+];
+const card = (x) => ({ k: "card", ...x, cols: [x.title, x.l2, x.l3 || "", x.project] });
+/* プロジェクトの札の色。実際のアプリでは、登録した順に決まった色の並びから割り当てる */
+const PROJECT_COLOR = { "shop-api": "#0e7490", "booking-web": "#7c3aed", "notes-cli": "#8a5a2b" };
+/* カードの帯の色 (CSS の bd-t-*)。AI が動いていない工程のカード (開始待ち・一時停止・自動で処理しない段階) は idle にする */
+const IDLE_WHY = /開始を待っています|一時停止しています|自動で処理しない段階です/;
+const toneOf = (col, l2) => col === "実装待ち" ? "idle" : col === "完了" ? (l2.startsWith("取り下げ") ? "gone" : "done") : col === "下書き" ? "draft" : IDLE_WHY.test(l2) ? "idle" : "doing";
+const boardLines = (seen, hidden = [], waiting = null, only = null, keptGone = []) => {
+  const urgent = LIST.filter((x) => (x.sect === "判断待ち" || x.sect === "指示待ち") && !hidden.includes(goKey(x.go)) && (!only || x.project === only)).map((x) => {
+    const i = x.go.s === "issue" ? ISSUES.find((y) => y.id === x.go.issue && y.project === x.project) : null;
+    return card({ col: "要対応", project: x.project, title: x.title, pri: i?.pri, l2: x.why, state: x.sect, l3: STAGE_NOW[goKey(x.go)] || "会話", ago: x.ago, showAgo: true, tone: x.sect === "判断待ち" ? "wait" : "ask", unread: x.unread && !seen.has(goKey(x.go)), go: x.go });
+  });
+  const rest = BOARD_REST.filter((x) => (only ? true : !x.projectOnly)).map((x) => {
+    const i = x.issue ? ISSUES.find((y) => y.id === x.issue) : null, go = i ? issueGo(i) : x.go;
+    const waits = waiting && x.issue === 43;
+    const kept = i?.why?.startsWith("worktree を残しました: ") && !keptGone.includes(i.id) ? i.why : null;
+    return card({ col: x.col, project: i ? i.project : x.project, title: i ? `#${i.id} ${i.title}` : x.title, pri: i?.pri, l2: waits ? WAITING_WHY[waiting] : x.l2, l3: waits ? x.l2 : kept || x.l3, kept, ago: i ? i.ago : x.ago, go, tone: toneOf(x.col, x.l2), pct: x.pct, tool: !!x.tool, ...(waits ? { change: "28:裏の作業を待つ行" } : {}) });
+  }).filter((c) => (!only || c.project === only) && !hidden.includes(goKey(c.go)));
+  /* カラムの中は、判断待ち・指示待ちの順 (要対応だけ)、未読、優先度の高い順に並べる。同じなら見本の順 (更新の新しい順) のまま。完了は閉じた順のまま */
+  const rank = (c) => [c.tone === "ask" ? 1 : 0, c.unread ? 0 : 1, { 高: 0, 低: 2 }[c.pri] ?? 1];
+  const before = (a, b) => { const x = rank(a), y = rank(b); for (let n = 0; n < x.length; n++) if (x[n] !== y[n]) return x[n] - y[n]; return 0; };
+  const sorted = [...urgent, ...rest].map((c, n) => ({ c, n })).sort((a, b) => (a.c.col === b.c.col && a.c.col !== "完了" ? before(a.c, b.c) : 0) || a.n - b.n).map((x) => x.c);
+  /* プロジェクトで絞ったボードでは、どのカードも同じプロジェクトなので名札を出さない */
+  const cards = sorted.map((c) => (only ? { ...c, noTag: true } : c));
+  const cols = only ? ["下書き", ...BOARD_COLS] : BOARD_COLS;
+  return cols.flatMap((c) => [...cards.filter((x) => x.col === c), ...(only && c === "会話" ? [{ k: "action", col: "会話", t: "会話を始める", d: "プロジェクトのディレクトリで始める", act: "newconv:" + only + ":main" }] : [])]);
+};
+const boardCols = (only) => (only ? ["下書き", ...BOARD_COLS] : BOARD_COLS);
 
 const kv = (a, b, x) => ({ k: "kv", cols: [a, b], ...(x || {}) });
 /* 設計の表示。v.design で、衝突の解消待ち (resolving) と、衝突を解いた版で承認を引き継げなかった設計レビュー (not-carried) を描く */
@@ -857,6 +965,7 @@ const itemKey = (e) => {
 const ITEM_LOCAL = ["j", "k", "gg", "G", "<C-d>", "<C-u>", "<C-f>", "<C-b>", "{", "}", "V", "v", "<C-v>", "yy", "<Esc>", "<C-a>", "<C-x>", "dd", "cc", "u", "i", "a", "<CR>"];
 const ITEM_SEQS = [...ITEM_LOCAL, ...KEYS.map(([k]) => k).filter((k) => !ITEM_LOCAL.includes(k))];
 function ItemBody({ l, cur, onFieldText, onFieldSave, onFieldCancel }) {
+  if (l.node) return l.node;
   if (l.k === "field") {
     const boxed = cur && l.editable && !l.editing && l.type !== "body";
     return <>
@@ -997,7 +1106,7 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
             );
           }
           const top = padTop(lines, i), gapT = top - (PAD[l.k] || 0), gapB = padBottom(lines, i);
-          const cls = (LINE[l.k] || "") + (l.opt ? " app-opt" : "") + (clips(l) ? " iw-clip" : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
+          const cls = (LINE[l.k] || "") + (l.cls ? " " + l.cls : "") + (l.opt ? " app-opt" : "") + (clips(l) ? " iw-clip" : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
           return (
             <div key={i} ref={(el) => { rows.current[i] = el; }} className="iw-row" onMouseDown={() => { if (!NOCUR(l) && (!range || (i >= range[0] && i <= range[1]))) setCur(i); }} onDoubleClick={() => latest.current.act?.("enter")}
               onMouseEnter={() => setHover(i)} onMouseLeave={(e) => { if (!e.relatedTarget?.closest?.(".iw-full")) setHover((h) => (h === i ? -1 : h)); }}>
@@ -1011,11 +1120,111 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
         })}
       </div>
       {[...new Set([...(focused ? [cur] : []), hover])].filter((i) => i >= 0 && clips(lines[i])).map((i) => (
-        <FullLine key={i} row={rows.current[i]} text={lines[i].t} cls={LINE[lines[i].k] || ""}
+        <FullLine key={i} row={rows.current[i]} text={lines[i].node || lines[i].t} cls={(lines[i].cls ? lines[i].cls + " " : "") + LINE[lines[i].k] || ""}
           bg={i >= lo && i <= hi ? "var(--sel)" : focused && i === cur ? "var(--raised)" : "var(--surface)"}
           onEnter={() => setHover(i)} onLeave={(e) => { if (!rows.current[i]?.contains(e.relatedTarget)) setHover(-1); }}
           onPick={() => setCur(i)} onOpen={() => latest.current.act?.("enter")} />
       ))}
+    </div>
+  );
+}
+/* 一覧のボード。カードを部品のウィンドウの行と同じく平らな並びで受け取り、カラムごとに描く。
+   j / k はカラムの中を上下に、h / l は隣のカラムの同じ番目 (無ければ最後) のカードへ移る。空のカラムは飛ばす。
+   回数を付けると、その数だけ動き、端を越える分は端で止まる (Vim と同じ)。gg / G はカラムの最初 / 最後のカード、
+   0 / ^ / $ は最初 / 最後のカラム、Ctrl+d / Ctrl+u はカラムの中を半画面分動く */
+const SIGN = { wait: "?", ask: "›", idle: "○", done: "✓", draft: "~", gone: "✕" };
+/* ツリーの記号はボードと同じ。作業中はスピナーを回さずに止めた字にする (ツリーは画面の端にあり、動くものが並ぶと目を引きすぎるため) */
+const TREE_SIGN = { ...SIGN, doing: "✻" };
+const TREE_WORD = { wait: "判断待ち", ask: "指示待ち", doing: "作業中", idle: "順番や開始を待つ", done: "完了", draft: "下書き", gone: "取り下げ" };
+/* AI が作業中のカードの記号。会話の作業中の表示 (WorkingStrip) と同じ字を回す。動きを減らす設定では止める */
+function Spin() {
+  const [n, setN] = useState(0);
+  useEffect(() => { if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return; const t = setInterval(() => setN((x) => (x + 1) % SPIN.length), 160); return () => clearInterval(t); }, []);
+  return <>{SPIN[n] === "·" ? "✢" : SPIN[n]}</>;
+}
+const BOARD_LOCAL = ["h", "l", "j", "k", "gg", "G", "0", "^", "$", "<C-d>", "<C-u>", "yy", "<Esc>", "dd", "cc", "i", "a", "<CR>"];
+const BOARD_SEQS = [...BOARD_LOCAL, ...KEYS.map(([k]) => k).filter((k) => !BOARD_LOCAL.includes(k))];
+function Board({ lines, columns, posKey, startLine, crash, act, onKeys, onMode, onView, onFocus, onLine }) {
+  if (crash) throw new Error("demo");
+  const host = useRef(null), cards = useRef([]), seq = useRef(""), count = useRef(""), latest = useRef({});
+  const fit = (n) => Math.max(0, Math.min(lines.length - 1, n));
+  const [cur, setCur] = useState(() => fit(startLine ?? POS["bd:" + posKey] ?? 0));
+  latest.current = { act, onKeys, onMode, onFocus, onLine, lines, cur };
+  const ids = (c) => latest.current.lines.flatMap((l, i) => (l.col === c ? [i] : []));
+  useEffect(() => { setCur((c) => fit(c)); }, [lines.length]);
+  /* カーソルのカードが見えるようにスクロールする。横はカラムの単位で、ボードの余白を含めて合わせる (最初のカラムなら左端まで戻す)。
+     縦はカラムの見出しの下に出す。scrollIntoView はカードの端に合わせて余白を削るので使わない */
+  useEffect(() => {
+    POS["bd:" + posKey] = cur; latest.current.onLine?.(cur);
+    const h = host.current, el = cards.current[cur], sec = el?.closest("section"); if (!h || !el || !sec) return;
+    const pad = 12, l = sec.offsetLeft - pad, r = sec.offsetLeft + sec.offsetWidth + pad;
+    if (l < h.scrollLeft) h.scrollLeft = Math.max(0, l); else if (r > h.scrollLeft + h.clientWidth) h.scrollLeft = r - h.clientWidth;
+    const head = sec.querySelector(".bd-colhead")?.offsetHeight || 0, first = ids(lines[cur]?.col)[0] === cur;
+    const t = first ? 0 : el.offsetTop - head - 6, b = el.offsetTop + el.offsetHeight + 8;
+    if (t < h.scrollTop) h.scrollTop = Math.max(0, t); else if (b > h.scrollTop + h.clientHeight) h.scrollTop = b - h.clientHeight;
+  }, [cur]);
+  useEffect(() => {
+    onView?.({ item: true, focus: () => host.current?.focus(), getLine: () => latest.current.cur, setLine: (n) => setCur(fit(n)), getRange: () => [latest.current.cur, latest.current.cur], exitVisual: () => {} });
+    return () => onView?.(null);
+  }, []);
+  const vert = (d, n) => { const c = latest.current.cur, xs = ids(lines[c]?.col), p = xs.indexOf(c); if (p >= 0) setCur(xs[Math.max(0, Math.min(xs.length - 1, p + d * n))]); };
+  const edge = (last) => { const xs = ids(lines[latest.current.cur]?.col); if (xs.length) setCur(last ? xs[xs.length - 1] : xs[0]); };
+  const horiz = (d, n) => {
+    const c = latest.current.cur, p = Math.max(0, ids(lines[c]?.col).indexOf(c));
+    let t = columns.indexOf(lines[c]?.col), left = n, hit = null;
+    while (left > 0) { t += d; if (t < 0 || t >= columns.length) break; const xs = ids(columns[t]); if (xs.length) { hit = xs[Math.min(p, xs.length - 1)]; left -= 1; } }
+    if (hit !== null) setCur(hit);
+  };
+  const half = () => Math.max(1, Math.floor((host.current?.clientHeight || 0) / 2 / 80));
+  const run = (s, n) => {
+    const a = latest.current.act;
+    if (s === "j" || s === "k") return vert(s === "j" ? 1 : -1, n || 1);
+    if (s === "h" || s === "l") return horiz(s === "l" ? 1 : -1, n || 1);
+    if (s === "0" || s === "^" || s === "$") return horiz(s === "$" ? 1 : -1, columns.length);
+    if (s === "<C-d>" || s === "<C-u>") return vert(s === "<C-d>" ? 1 : -1, half());
+    if (s === "gg" || s === "G") return edge(s === "G");
+    if (s === "yy") { const l = lines[latest.current.cur]; navigator.clipboard?.writeText(l ? textOf(l) : "").catch(() => { /* コピーできない環境では何もしない */ }); return; }
+    if (s === "<Esc>") return a?.("escape");
+    if (s === "dd") return a?.("drop");
+    if (s === "cc") return a?.("edit");
+    if (s === "i" || s === "a") return a?.("prompt");
+    if (s === "<CR>") return a?.("enter", {});
+    const k = KEYS.find(([x]) => x === s); if (k) a?.(k[1], {});
+  };
+  const onKeyDown = (e) => {
+    if (e.target !== host.current) return;
+    const t = { ArrowLeft: "h", ArrowRight: "l" }[e.key] || itemKey(e); if (!t) return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) latest.current.onKeys?.(e.key, !seq.current);
+    e.preventDefault();
+    if (!seq.current && /^[0-9]$/.test(t) && (count.current || t !== "0")) { count.current += t; return; }
+    const s = seq.current + t;
+    if (BOARD_SEQS.includes(s)) { seq.current = ""; const n = Number(count.current) || 0; count.current = ""; run(s, n); return; }
+    if (BOARD_SEQS.some((x) => x.startsWith(s))) { seq.current = s; return; }
+    seq.current = ""; count.current = "";
+  };
+  return (
+    <div ref={host} tabIndex={0} role="grid" aria-label="ボード" data-sketch-change="kanban:一覧をカンバンにする" className="bd" onKeyDown={onKeyDown} onFocus={() => latest.current.onFocus?.()}>
+      <div className="bd-cols">
+        {columns.map((c) => { const xs = lines.flatMap((l, i) => (l.col === c ? [i] : [])), n = xs.filter((i) => lines[i].k === "card").length; return (
+          <section key={c} className="bd-col" aria-label={c}>
+            <div className="bd-colhead"><span>{c}</span>{c === "要対応" && n ? <span className="bd-hot">{n}</span> : <span className="bd-n">{n}</span>}</div>
+            {xs.map((i) => { const l = lines[i], on = i === cur ? " bd-cur" : "";
+              if (l.k !== "card") return <div key={i} ref={(el) => { cards.current[i] = el; }} className={"bd-card bd-new" + on} onMouseDown={() => setCur(i)} onClick={() => latest.current.act?.("enter")}>＋ {l.cols?.[1] || l.t}</div>;
+              return (
+                <div key={i} ref={(el) => { cards.current[i] = el; }} className={`bd-card bd-t-${l.tone || "idle"}` + on} onMouseDown={() => setCur(i)} onDoubleClick={() => latest.current.act?.("enter")} {...(l.change ? { "data-sketch-change": l.change } : {})}>
+                  <div className="bd-title">{l.unread && <span className="bd-unread" aria-label="未読">●</span>}<span className={l.unread ? "font-bold" : ""}>{l.title}</span></div>
+                  {(l.pri === "高" || l.pri === "低" || !l.noTag) && <div className="bd-meta">
+                    {l.pri === "高" ? <span className="bd-pri">優先度 高</span> : l.pri === "低" ? <span className="bd-pri bd-pri-low">優先度 低</span> : null}
+                    {!l.noTag && <span className="bd-proj" style={{ "--pc": PROJECT_COLOR[l.project] || "var(--muted)" }}>{l.project}</span>}</div>}
+                  <div className="bd-well">
+                    <div className="bd-st" title={l.l2}><span className="bd-sign" aria-hidden="true">{l.tone === "doing" ? <Spin /> : SIGN[l.tone] || "○"}</span><span>{l.l2}</span></div>
+                    {l.pct != null && <div className="bd-bar" role="progressbar" aria-valuenow={l.pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${l.pct}%` }} /></div>}
+                  </div>
+                  {(l.l3 || l.showAgo) && <div className="bd-foot"><span className={l.tool ? "bd-tool" : ""}>{l.state && <span className="bd-state">{l.state}</span>}{l.l3 && <span>{l.l3}</span>}</span>{l.showAgo && <span className="bd-ago">{l.ago}</span>}</div>}
+                </div>); })}
+            {!xs.length && <div className="bd-empty">{c}はありません</div>}
+          </section>); })}
+      </div>
     </div>
   );
 }
@@ -1358,7 +1567,7 @@ function PC() {
   const stockHere = stock.filter((s) => s.ckey === ckey).sort((a, b) => a.line - b.line);
   const threadsHere = threads.filter((t) => t.ckey === ckey);
   const side = v.s === "home" ? "list" : TABLES.has(v.s) ? "table" : "main";
-  const treeLines = [
+  const treeLines0 = [
     { k: "item", t: "一覧", go: { s: "home" } },
     ...PROJECTS.flatMap((p) => [
       { k: "head", t: p.id + (p.auto ? "" : "  (自動の処理なし)"), go: { s: "project", project: p.id } },
@@ -1368,7 +1577,8 @@ function PC() {
     { k: "head", t: "アプリ" },
     { k: "item", t: "設定", go: { s: "settings" } }, { k: "item", t: "ヘルプ", go: { s: "help" } },
   ];
-  let mainLines = v.s === "home" ? listLines(seen, hidden, waiting)
+  let mainLines = v.s === "home" ? boardLines(seen, hidden, waiting)
+    : v.s === "project" ? boardLines(seen, hidden, null, (PROJECTS.find((x) => x.id === v.project) || PROJECTS[0]).id, keptGone)
     : v.s === "terminal" ? term.map((t) => ({ k: "code", t }))
     : stopped ? STOPPED
     : waitingShown ? WAITING
@@ -1391,7 +1601,32 @@ function PC() {
   threadsHere.filter((t) => t.key === key).forEach((t) => { marks[t.line] = t.done ? "✓" : "?"; });
   if (input && input.key === key && input.line !== undefined && !input.id) for (let n = input.line; n <= input.line2; n++) marks[n] = "›";
   const stockAt = (n) => stockHere.find((s) => s.key === key && n >= s.line && n <= s.line2);
-  const treeMarks = {}; treeLines.forEach((l, n) => { if (l.go && (l.go.s === "home" || l.go.s === "settings" || l.go.s === "help" ? v.s === l.go.s : l.go.s === "project" ? v.s === "project" && v.project === l.go.project : chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") && goKey(l.go) === goKey(chatV))) treeMarks[n] = "›"; });
+  /* ツリーにもボードと同じ状態を出す。「一覧」の下に要対応のセクションを置き、判断待ちと指示待ちの会話と issue は、プロジェクトの下からそこへ移す。
+     要対応の中はボードの要対応のカラムと同じ並びにし、行の右にプロジェクトの名前を出す。プロジェクトの下に残る行は、会話は始めた順、issue は番号の順のまま動かさない。
+     会話と issue の行は印の桁に状態の記号を置き、プロジェクトの見出しには判断待ち・指示待ち・作業中の件数を出す。主のウィンドウで開いている行は、印の桁ではなく行の地と太字で示す */
+  const isNow = (l) => !!l.go && (l.go.s === "home" || l.go.s === "settings" || l.go.s === "help" ? v.s === l.go.s : l.go.s === "project" ? v.s === "project" && v.project === l.go.project : chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") && goKey(l.go) === goKey(chatV));
+  const stateOf = {}; PROJECTS.forEach((p) => boardLines(seen, hidden, waiting, p.id, []).forEach((c) => { if (c.k === "card") stateOf[goKey(c.go)] = c; }));
+  const urgentCards = boardLines(seen, hidden, waiting).filter((c) => c.col === "要対応"), urgentKeys = new Set(urgentCards.map((c) => goKey(c.go)));
+  const countOf = (pid) => { const xs = Object.values(stateOf).filter((c) => c.project === pid); return ["wait", "ask", "doing"].map((t) => [t, xs.filter((c) => c.tone === t).length]).filter(([, n]) => n); };
+  /* 見出し (一覧・要対応・プロジェクト・アプリ) は左端から、その下の会話・issue・画面の行は一段右から始める。プロジェクトの色の四角は印の桁に置く */
+  const deco = (l0) => {
+    const child = l0.k === "item" && l0.go?.s !== "home", l = child ? { ...l0, t: l0.t.trim() } : l0;
+    const c = l.go && stateOf[goKey(l.go)], cls = [isNow(l) ? "tr-now" : "", c?.unread ? "tr-unread" : "", l.k === "head" && l.go?.s === "project" ? "tr-proj" : ""].filter(Boolean).join(" ");
+    const pid = l.k === "head" && l.go?.s === "project" ? l.go.project : null;
+    /* 一段右に下げた行は、状態の記号を印の桁ではなく題名の直前に置き、記号ごと下げる */
+    const sign = <span className={`tr-sign tr-csign tr-${c?.tone || ""}`} title={c ? TREE_WORD[c.tone] : undefined}>{c ? TREE_SIGN[c.tone] : ""}</span>;
+    const node = l.urgent ? <span className="tr-row tr-ch"><span>{sign}{l.t}</span><span className="tr-where">{l.urgent}</span></span>
+      : child ? <span className="tr-ch">{sign}{l.t}</span>
+      : pid ? <span className="tr-row" style={{ "--pc": PROJECT_COLOR[pid] || "var(--muted)" }}><span className="tr-name">{l.t}</span><span className="tr-counts">{countOf(pid).map(([t, n]) => <span key={t} className={`tr-${t}`} title={{ wait: "判断待ち", ask: "指示待ち", doing: "作業中" }[t] + ` ${n} 件`}>{TREE_SIGN[t]}{n}</span>)}</span></span> : null;
+    return { ...l, ...(cls || l.cls ? { cls: [l.cls, cls].filter(Boolean).join(" ") } : {}), ...(node ? { node } : {}), ...(c && !child ? { tone: c.tone } : {}) };
+  };
+  const treeLines = [
+    treeLines0[0],
+    { k: "head", t: `要対応  ${urgentCards.length}`, cls: "tr-sect", node: <span className="tr-row"><span>要対応</span><span className="tr-counts"><span className="tr-wait">{urgentCards.length}</span></span></span> },
+    ...(urgentCards.length ? urgentCards.map((c) => ({ k: "item", t: c.title, go: c.go, urgent: c.project })) : [{ k: "note", t: "要対応はありません", node: <span className="tr-ch"><span className="tr-csign" />要対応はありません</span> }]),
+    ...treeLines0.slice(1).filter((l) => !(l.k === "item" && l.go && urgentKeys.has(goKey(l.go)))),
+  ].map(deco);
+  const treeMarks = {}; treeLines.forEach((l, n) => { if (l.k === "head" && l.go?.s === "project") treeMarks[n] = <span className="tr-psq" style={{ "--pc": PROJECT_COLOR[l.go.project] || "var(--muted)" }} />; if (l.tone) treeMarks[n] = <span className={`tr-sign tr-${l.tone}`} title={TREE_WORD[l.tone]}>{TREE_SIGN[l.tone]}</span>; });
   const proj = PROJECTS.find((p) => p.id === project) || PROJECTS[0];
   const live = threadsHere.filter((t) => !t.done);
   const span = (s) => `${s.line + 1}${s.line2 > s.line ? "-" + (s.line2 + 1) : ""}`;
@@ -1677,7 +1912,7 @@ function PC() {
           else if (g?.s === "issue" && ["完了", "取り下げ"].includes(ISSUES.find((i) => goKey(issueGo(i)) === goKey(g))?.state)) {
             if (where === "main" && v.s === "home") toast(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`);
             /* プロジェクトの画面の完了と取り下げの行の dd: 残した worktree を消す確認を出す (inbox.md「閉じた issue の行の dd」) */
-            else if (where === "main" && v.s === "project") { const kept = rowLine.cols?.[1]?.startsWith("worktree を残しました: ") && !keptGone.includes(g.issue) ? rowLine.cols[1].slice("worktree を残しました: ".length) : null; if (kept) setConfirm({ a: `rmkept:${g.issue}:${kept}`, t: `#${g.issue} に残した worktree ${kept} を消しますか?` }); else toast(`#${g.issue} に残した worktree はありません`); }
+            else if (where === "main" && v.s === "project") { const keptText = rowLine.kept ?? rowLine.cols?.[1], kept = keptText?.startsWith("worktree を残しました: ") && !keptGone.includes(g.issue) ? keptText.slice("worktree を残しました: ".length) : null; if (kept) setConfirm({ a: `rmkept:${g.issue}:${kept}`, t: `#${g.issue} に残した worktree ${kept} を消しますか?` }); else toast(`#${g.issue} に残した worktree はありません`); }
           }
           else if (g?.s === "issue") setConfirm({ a: "close", t: `${name} を取り下げて閉じますか?` });
           return;
@@ -1801,8 +2036,8 @@ function PC() {
     : here?.jump !== undefined ? [["Enter", "会話のその場所へ"], ["Ctrl+o", "元の位置へ"], ...backHint, ["q", "閉じる"]]
     : focus === "right" ? [...(right === "thread" && live.length ? [["i", "返信"]] : []), ["Enter", "選ぶ"], ...backHint, ["q", "閉じる"], ["Ctrl+w h", "左のウィンドウへ"]]
     : focus === "tree" ? [["Enter", "開く"], ["dd", "締めくくる・取り下げる", "row-dd:dd の案内"], ["Ctrl+w l", "主のウィンドウへ"]]
-    : v.s === "home" ? [["●", "未読"], ["Enter", "開く"], ["dd", "締めくくる・取り下げる", "row-dd:dd の案内"], ["/", "検索"], ["Space n", "会話を始める・切り替える"], ["Space o", "issue を作る"], ["Space", "ほかのキー"]]
-    : v.s === "project" ? [["Enter", "開く"], ["dd", "締めくくる・取り下げる", "row-dd:dd の案内"], ["Space o", "issue を作る"], ["-", "戻る"]]
+    : v.s === "home" ? [["●", "未読"], ["h / l", "カラムを移る"], ["Enter", "開く"], ["dd", "締めくくる・取り下げる", "row-dd:dd の案内"], ["/", "検索"], ["Space n", "会話を始める・切り替える"], ["Space o", "issue を作る"], ["Space", "ほかのキー"]]
+    : v.s === "project" ? [["h / l", "カラムを移る"], ["Enter", "開く"], ["dd", "締めくくる・取り下げる", "row-dd:dd の案内"], ["Space o", "issue を作る"], ["-", "戻る"]]
     : v.s === "convs" ? [["Enter", "開く"], ["dd", "削除する"], ["-", "戻る"]]
     : v.s === "terminal" ? [["i", "入力へ戻る"], ["-", "戻る"]]
     : working ? [["i", "指示を預ける"], ["Space x", "AI を止める"], ...tabHint, ["Space t", "タイムライン"], ["-", "戻る"]]
@@ -1819,7 +2054,7 @@ function PC() {
         </button>); })}
       <span className="ml-auto"><Hint items={[["Ctrl+h", "前の表示"], ["Ctrl+l", "次の表示"]]} /></span>
     </div>
-  ) : v.s === "terminal" ? null : HEADS[{ home: "row", project: "irow", search: "row", convs: "row", help: "key" }[v.s]] ? <ColHead kind={{ home: "row", project: "irow", search: "row", convs: "row", help: "key" }[v.s]} side={side} />
+  ) : v.s === "terminal" || v.s === "home" || v.s === "project" ? null : HEADS[{ home: "row", project: "irow", search: "row", convs: "row", help: "key" }[v.s]] ? <ColHead kind={{ home: "row", project: "irow", search: "row", convs: "row", help: "key" }[v.s]} side={side} />
     : v.s === "issueForm" || v.s === "settings" ? <ColHead kind="field" side={side} /> : null;
 
   return (
@@ -1832,6 +2067,8 @@ function PC() {
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal"
               ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
+              : v.s === "home" || v.s === "project" ? <Board key={key} posKey={key} lines={mainMenu} columns={boardCols(v.s === "project" ? (PROJECTS.find((x) => x.id === v.project) || PROJECTS[0]).id : null)} crash={crash}
+                  startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined} {...bufProps("main")} />
               : itemMain ? <ItemWindow key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} change={v.s === "settings" || v.s === "issueForm" ? "15:値の欄" : "15:部品のウィンドウ"}
                   range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
                   startLine={fieldStart ?? (v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined)}
@@ -2190,8 +2427,8 @@ function Phone() {
  * 文書のページ
  * ------------------------------------------------------------------ */
 const SCREENS = [
-  ["PC", "一覧", "全プロジェクトの会話と issue を、判断待ち・指示待ち・作業中のセクションに分けて表示", "UC-001"],
-  ["PC", "プロジェクト", "issue を状況別に縦に並べる。会話と worktree の一覧", "US-003, 018, 064, 065"],
+  ["PC", "一覧", "全プロジェクトの会話と issue をカードにし、要対応・会話・精査・設計・実装待ち・実装中・完了のカラムに並べたボード。左のツリーに要対応とプロジェクトごとの件数", "UC-001"],
+  ["PC", "プロジェクト", "一覧と同じボードをそのプロジェクトに絞り、左端に下書きのカラムを足す。会話のカラムの最後に「会話を始める」", "US-003, 018, 064, 065"],
   ["PC", "issue", "会話・設計・差分を切り替える", "US-009, 014〜016, 063"],
   ["PC", "issue の作成・編集", "下書きと確定、親子・依存・優先度、merge 前の確認の指定", "US-004〜007"],
   ["PC", "会話", "issue にしない壁打ち。/dev-spec を起動する", "US-018, 064"],

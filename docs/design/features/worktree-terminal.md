@@ -247,10 +247,10 @@ worktree の一覧の行で Enter を押すと、いま主のウィンドウに�
 
 ### DELETE `/api/worktrees/:id`
 
-呼ぶのは、worktree の一覧の `dd` と、プロジェクトの画面の完了と取り下げの issue の行の `dd` (`features/inbox.md`「閉じた issue の行の dd」) である。
+呼ぶのは、worktree の一覧の `dd` と、一覧とプロジェクトの画面の、完了のカラムの issue のカードの `dd` (`features/inbox.md`「閉じた issue のカードの dd」) である。
 
 - 応答: 200 `{ "removedBranch": false, "movedConversationIds": ["01J..."] }`
-- 消し終えたら、`inbox` に `changed` を出し、`project_ids` に worktree のプロジェクトを入れる。プロジェクトの画面の完了と取り下げの行の状況が、残した worktree を出さなくなるためである (`features/runtime.md`「配信」)
+- 消し終えたら、`inbox` に `changed` を出し、`project_ids` に worktree のプロジェクトを入れる。完了のカラムのカードの補足が、残した worktree を出さなくなるためである (`features/runtime.md`「配信」)
 - `removedBranch` は常に `false` とする (「消す」)
 - 409 `conflict`: 「消す」の表の 1〜6 に当てはまる。`message` に表の文を入れ、`error.details` に `{ "reason": "uncommitted" | "unpushed" | "flow" | "running" | "locked" | "main", "count": 3, "sample": ["src/a.ts"] }` を入れる
 - 404 `not_found`: 記録が無いか、削除とその後の片付けが全て終わっている
