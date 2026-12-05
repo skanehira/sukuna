@@ -739,11 +739,11 @@ const THEME = (side) => EditorView.theme({
   ".cm-line.app-you": { backgroundColor: "var(--raised)", boxShadow: "inset 3px 0 0 var(--accent)", marginRight: "16px" },
   ".cm-line.app-ai": { boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--ink) 28%, transparent)" },
   ".cm-line.app-you.app-turn-a": { borderTopRightRadius: "8px" }, ".cm-line.app-you.app-turn-z": { borderBottomRightRadius: "8px" },
-  /* 画像の並び。画像は高さ 16rem まで縮めて上端を揃え、間を 8px 空ける。入りきらない分は横にスクロールし、そのあいだスクロールバーを常に出す */
-  ".cm-line.app-shotrow-cm": { whiteSpace: "nowrap", overflowX: "auto", lineHeight: "0", padding: "4px 16px 8px 16px" },
+  /* 画像の並び。画像は高さ 16rem と並びの行の内側の幅 (行をコンテナにした 100cqw から枠と右の間を引いた幅) まで縮めて上端を揃え、間を 8px 空ける。入りきらない分は横にスクロールし、そのあいだスクロールバーを常に出す */
+  ".cm-line.app-shotrow-cm": { whiteSpace: "nowrap", overflowX: "auto", lineHeight: "0", padding: "4px 16px 8px 16px", containerType: "inline-size" },
   ".cm-line.app-shotrow-cm::-webkit-scrollbar": { height: "8px" }, ".cm-line.app-shotrow-cm::-webkit-scrollbar-thumb": { backgroundColor: "var(--line)", borderRadius: "4px" },
   ".app-shot-item": { position: "relative", display: "inline-block", verticalAlign: "top", marginRight: "8px", border: "1px solid var(--line)", borderRadius: "6px", overflow: "hidden" },
-  ".app-shot-item img": { display: "block", maxHeight: "16rem", maxWidth: "none" },
+  ".app-shot-item img": { display: "block", maxHeight: "16rem", maxWidth: "calc(100cqw - 10px)" },
   ".app-shot-item.app-shot-sel": { boxShadow: "0 0 0 2px var(--accent)" },
   ".app-shot-num": { position: "absolute", left: "0", top: "0", backgroundColor: "var(--raised)", fontFamily: MONO, fontSize: "11px", lineHeight: "16px", padding: "0 4px", borderBottomRightRadius: "4px" },
   ".cm-line.app-skel": { backgroundImage: "linear-gradient(var(--raised), var(--raised))", backgroundSize: "60% 12px", backgroundRepeat: "no-repeat", backgroundPosition: "8px center", animation: "pulse 2s cubic-bezier(0.4,0,0.6,1) infinite" },
