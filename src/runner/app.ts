@@ -47,6 +47,7 @@ import { createSummarizer } from "./modules/recap/adapter/summarizer";
 import { recapRead, registerRecapInstructions } from "./modules/recap/adapter/recap-tool";
 import type { SummarizerPort } from "./modules/recap/domain/summarizer-port";
 import { RecapUpdates } from "./modules/recap/usecase/update-recap";
+import { TitleSummaries } from "./modules/conversation/usecase/summarize-title";
 import { copyLegacyDecisionFiles } from "./modules/recap/usecase/copy-legacy-decision-files";
 import { setImmediate as nextTick } from "node:timers/promises";
 
@@ -60,6 +61,7 @@ export async function startRunnerApp(options: {
   ipc?: IpcExtensions;
   issueReports?: IssueReportsPort;
   summarizer?: SummarizerPort;
+  titleAgent?: Pick<AgentPort, "complete">;
   git?: (gh: GhRunner) => RunnerGitPorts;
 }) {
   const { environment: env, database, log } = options;
@@ -177,6 +179,21 @@ export async function startRunnerApp(options: {
           error,
         }),
     });
+    const titles = new TitleSummaries({
+      store: runtime.store,
+      agent: options.titleAgent ?? agent,
+      clock,
+      changed: (id) =>
+        changes.publish({ kind: "conversation_parts", conversation_id: id, parts: ["title"] }),
+      failure: (id, error) =>
+        log({
+          level: "warn",
+          component: "runner.title",
+          conversation_id: id,
+          message: "会話の題名を要約できませんでした。",
+          error,
+        }),
+    });
     runtime.runOptions.registerInstructions(issueInstructions);
     registerRecapInstructions(runtime.runOptions);
     runtime.subscribe((signal) => {
@@ -188,6 +205,7 @@ export async function startRunnerApp(options: {
           parts: signal.parts,
         });
       if (signal.type === "turnEnded") recap.enqueue(signal.conversationId, signal.endSeq);
+      if (signal.type === "inputRecorded") titles.recorded(signal.conversationId, signal.seq);
       if (signal.type === "delta") changes.delta(signal.conversationId, signal.text);
       if (signal.type === "outputTokens")
         changes.outputTokens(signal.conversationId, signal.tokens);
@@ -376,7 +394,7 @@ export async function startRunnerApp(options: {
         await copyingLegacy;
         await flow.stop();
         await design.drain();
-        await Promise.all([runtime.shutdown(), recap.stop()]);
+        await Promise.all([runtime.shutdown(), recap.stop(), titles.stop()]);
         changes.close();
         await socket.close();
       },

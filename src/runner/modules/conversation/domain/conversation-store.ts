@@ -89,6 +89,8 @@ export interface ConversationStore {
   recorded(id: string, sdkUuid: string): boolean;
   hasLaunchTool(id: string, toolUseId: string): boolean;
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[];
+  firstInstruction(id: string, seq: number): string | null;
+  replaceTitle(id: string, from: string, to: string): boolean;
   latestStopSeq(id: string): number | null;
   append(id: string, event: ConversationEvent, now: number): StoredEvent | null;
   stageAccepted(instruction: AcceptedInstruction): void;
