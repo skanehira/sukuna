@@ -97,10 +97,12 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | --- | --- | --- |
 | `conversations` の行の作成、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_activity_at`、`title`、`background_tasks`、`background_wait` | ランナー | 会話を始められないときに行を残さない。状態は AI の出力から決まる。`cwd` と `worktree_id` は、worktree の削除のときだけ画面のサーバーも書く (表の下の、2 つのプロセスが書く列) |
 | `conversations` の `status_line` | ランナー | 会話の実行の知らせから決まる (`features/status-line.md`「値の持ち方」) |
-| `conversations` の `recap_seq`、`recap_failed_at` | ランナー | 目次などの更新はランナーで動く (`features/recap.md`) |
+| `conversations` の `recap_seq`、`recap_failed_at`、`no_question_turn_at` | ランナー | 目次などの更新はランナーで動く (`features/recap.md`、`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | `toc_entries` の行の追加 (番ごとの更新) | ランナー | 目次などの更新が章を足す (`features/recap.md`) |
 | `toc_entries` の `title`・`start_seq` の修正 | 画面のサーバー | 開発者が目次を直す (`features/recap.md`) |
-| `conversations` の `last_read_seq`、`last_position`、`closed_at` | 画面のサーバー | 開発者の操作で決まる |
+| `conversations` の `last_read_seq`、`last_position` | 画面のサーバー | 開発者の操作で決まる |
+| `conversations` の `closed_at` (開発者が閉じる・開き直す) | 画面のサーバー | 開発者の操作で決まる (`features/conversation-lifecycle.md`) |
+| `conversations` の `closed_at` (issue を作った会話を自動で閉じる) | ランナー | 判断待ちの質問が決まる番ごとの更新と同じトランザクションで書く (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | `conversation_events` | ランナー | 記録の `seq` を 1 か所で振る |
 | `queued_instructions` の追加 (`stock_item_id` と `delivery_context` を含む) と、届けたときの削除 | ランナー | 預けるか届けるかは、ランナーだけが知る AI の状態で決まる |
 | `queued_instructions` の編集と取り消し | 画面のサーバー | 開発者の操作。届けた行は残っていないので、409 になる |
@@ -146,6 +148,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - `conversations` の `cwd` と `worktree_id`。worktree の削除では、画面のサーバーが `cwd` が消した worktree のパスのときだけ書く。merge のあとの直しなど、自動フローが worktree を用意したときと、開発者が作業場所を切り替えたときはランナーが書く。切り替えでは、読んだときの `cwd` を条件に付ける (`features/worktree-terminal.md`、`features/implementation-flow.md`)
 - `settings` の `runner-workspace-switch:` で始まるキー。ランナーは確定結果を、画面のサーバーは未確定の要求の取消しを書く。どちらも SQLite の書き込みロック内で同じ要求の行が無いことを確かめてから追加する。この名前で始まる期限切れの行だけを掃除する
 - `worktrees` の `removed_at`。どちらのプロセスも、`removed_at` が空のときだけ書く (`features/worktree-terminal.md`「書くプロセス」)
+- `conversations` の `closed_at`。ランナーは、会話の最後の番を反映するトランザクションの中で、`closed_at` が空のときだけ書く。開き直しは開発者の送信をランナーが受け付けた後に行う。受け付けた会話は `working` になり、スレッドへの返信ならスレッドが動くので、どちらもランナーの閉じる条件に当たらず、開き直しを上書きしない。画面のサーバーは、閉じる操作では自動で閉じた時刻を上書きしてよい (`features/conversation-lifecycle.md`「エッジケースの決定」の 4)
 
 会話の画像は `<データのディレクトリ>/images/<conversation_id>/<ID>.<拡張子>` に置く (`features/operations.md`「データの置き場所」)。貼り付けた画像は画面のサーバーが書き、ツールの結果の画像はランナーが書く。ランナーは、指示を送るときに貼り付けた画像を読む。画面のサーバーは、画面に表示するために両方を読む (`features/conversation.md`「GET /api/conversations/:id/images/:imageId」)。
 
@@ -243,6 +246,7 @@ type RunnerNotice =
   | { kind: "delta"; conversation_id: string; text: string }
   | { kind: "output_tokens"; conversation_id: string; tokens: number }
   | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_wait" | "title")[] }
+  | { kind: "conversation_auto_closed"; conversation_id: string; closed_at: number }
   | { kind: "usage_windows"; windows: UsageWindows } // features/status-line.md「値の持ち方」
   | { kind: "issue"; issue_id: string; project_id: string; seq: number }
   | { kind: "project"; project_id: string }
@@ -255,6 +259,7 @@ type RunnerNotice =
 - `delta` を出すのは、サブエージェントでない AI の発言 (`parent_tool_use_id` が無いもの) だけにする。1 つの会話で同時に書きかけになる発言は 1 つである
 - `output_tokens` は、作業中の表示に出す、AI が出力したトークンの数である。数え方は「番の途中の出力トークンの数」に従う。保存しない。会話ごとに 500 ミリ秒の間に変わった分を、最後の値の 1 件にまとめる
 - `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、目次など、ストック、スレッド、ステータスラインの値、待っている内訳、要約した題名)
+- `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げる (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」)
 - `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
 - 目次などの更新が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
 - `issue` は、`issue_events` に記録を足したときに出す (状態の移り変わり、`worktree_kept` など)。`seq` は `issue_events.seq` である
@@ -290,6 +295,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 | `stopped` | 作業が止まったとき | `reason`、`detail?`、`resets_at?`、`flow_trigger?`、`previous_run_state?`、`background_tasks?`、`tasks_stopped?` |
 | `resumed` | 止まった作業を再開したとき | `by` (`developer` / `usage_limit` / `flow`) |
 | `background_tasks` | 持っているバックグラウンドのタスクか、その生きているかが変わったとき (本書「タスクの集合の記録」) | `tasks` |
+| `auto_closed` | issue を作った会話をランナーが自動で閉じたとき (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) | `issues` (数えた issue の番号。小さい順) |
 
 ```ts
 type UserMessage = {

@@ -99,7 +99,7 @@ stateDiagram-v2
 | 会話する | [会話の振り返り](features/recap.md) | 未読の先頭、答える質問、目次、決まったことを見せる |
 | 会話する | [ストックとスレッド](features/stock-thread.md) | 箇所を選んだ質問と指示を書きためて送る |
 | 会話する | [ファイル](features/files.md) | 会話が動いているディレクトリのファイルを探して読む |
-| 会話する | [会話の締めくくり](features/conversation-lifecycle.md) | 成果と残りを確かめて閉じ、あとから探して再開する |
+| 会話する | [会話の締めくくり](features/conversation-lifecycle.md) | 成果と残りを確かめて閉じ、あとから探して再開する。issue を作り終えた会話は自動で閉じる |
 | issue を進める | [issue](features/issue.md) | issue を作り、親・依存・優先度を管理する |
 | issue を進める | [精査と設計の自動フロー](features/issue-flow.md) | 確定した issue を AI が精査して設計する。状態の移り変わりを決める |
 | issue を進める | [設計レビュー](features/design-review.md) | 設計を読み、承認するか差し戻す |
