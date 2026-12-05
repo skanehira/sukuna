@@ -1173,18 +1173,18 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
   );
 }
 /* ウィンドウの見出し。sub には、列の見出しや、issue の中の表示の並びを置く (バッファの外なので通常の HTML) */
-/* 作業中の会話のウィンドウの下端に出す作業中の表示 (work-monitor.md「作業中の会話の表示」)。
-   印は · ✢ ✳ ✶ ✻ ✽ を往復し、1 つの形を 120 ミリ秒ずつ出す。動きを減らす設定では ✻ で止める */
+/* 作業中の会話の作業中の表示。ステータス行のモードの札のすぐ右に出す (work-monitor.md「作業中の会話の表示」、status-line.md「ステータス行の並び」)。
+   印は · ✢ ✳ ✶ ✻ ✽ を往復し、1 つの形を 120 ミリ秒ずつ出す。動きを減らす設定では ✻ で止める。tok/s は考え中のときだけ出す */
 const SPIN = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 function WorkingStrip({ thinking, chat }) {
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const [n, setN] = useState(0);
   useEffect(() => { if (still) return; const t = setInterval(() => setN((x) => (x + 1) % SPIN.length), 120); return () => clearInterval(t); }, [still]);
   return (
-    <div data-sketch-change={chat ? "158:工程を出さない" : thinking ? "158:考え中の表示" : "158:動く印・秒・トークン"} className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-doing" aria-label="作業中の状況">
+    <span data-sketch-change={chat || thinking ? "tokps:ステータス行へ・tok/s" : "tokps:ステータス行へ"} className="shrink-0 text-doing tabular-nums" aria-label="作業中の状況" aria-live="off">
       <span aria-hidden="true" className="inline-block w-[1em] text-center">{still ? "✻" : SPIN[n]}</span>{" "}
-      {chat ? "考え中… (8秒 · ↓ 120 トークン)" : `${thinking ? "考え中… (2分31秒 · ↓ 2.4k トークン)" : "ツールを実行中… (2分5秒 · ↓ 2.1k トークン)"} / 実装 11分`}
-    </div>
+      {chat ? "考え中… (8秒 · ↓ 120 トークン · 20 tok/s)" : `${thinking ? "考え中… (2分31秒 · ↓ 2.4k トークン · 100 tok/s)" : "ツールを実行中… (2分5秒 · ↓ 2.1k トークン)"} / 実装 11分`}
+    </span>
   );
 }
 
@@ -1842,7 +1842,6 @@ function PC() {
                   onFieldText={(t) => setFieldEdit((e) => (e ? { ...e, text: t } : e))} onFieldSave={saveEdit} onFieldCancel={cancelEdit} {...bufProps("main")} />
               : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
-          {working && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
           {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
         {right && (
@@ -1884,6 +1883,7 @@ function PC() {
       {confirm && <div className="border-t border-line bg-ground flex items-center text-[13px] px-3 h-7 font-bold" role="alertdialog" aria-label="確認">{confirm.t}<span className="font-mono font-normal ml-3">(y / n)</span></div>}
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
         <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(mode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[mode] || "bg-muted"}`}>{mode}</span>
+        {working && (v.s === "conv" || (v.s === "issue" && v.tab === 0)) && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
         <span data-sketch-change="statusline:Claude Code の値" className="font-mono text-ink truncate min-w-0">{v.s === "conv" || (v.s === "issue" && v.tab === 0) ? STATUSLINE_DEMO.conv : STATUSLINE_DEMO.usage}</span>
       </div>
