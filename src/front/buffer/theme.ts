@@ -324,6 +324,7 @@ function createBufferTheme(side: BufferSide): Extension {
     [`${activeLine}.${MENU}`]: { backgroundColor: "transparent" },
     [`${activeLine}.${BAND_YOU}`]: { backgroundColor: "var(--color-line)" },
     [`.cm-line.${KIND_CLASS}image`]: {
+      containerType: "inline-size",
       whiteSpace: "nowrap",
       overflowX: "auto",
       overflowY: "hidden",
