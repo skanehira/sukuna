@@ -102,6 +102,7 @@ type TerminalQuote = {
 - 設計の差分では `start.line` と `end.line` に変更後の行番号を入れる。対応する行を区別するため、`row` に表示した側とその側の行番号を入れる。削除行は `old`、追加と前後の行は `new` とする
 - 会話の行とイベントの対応 (どの行が何番の `seq` の何行目か) は `features/conversation.md` の「会話に並べる行」で決まる
 - 会話で位置に使える行は、発言・ツールの実行・結果の本文・差分の本文である。ツールの結果の行番号と桁は `features/conversation.md`「ツールの結果を開く・隠す」に従う
+- 設計と PR の差分の表示は行単位の選択だけを持つので、そこから作る引用の `mode` は `line` になる。ターミナルの Normal モードから作る引用は `char` か `line` になる。すでに保存した `char` と `block` の引用は、そのまま印と指示の文に使う
 - 差分で位置に使える行は、追加・削除・前後の行だけとする。ファイルの見出しと「残り n 行」の行は位置に使わない
 - 選んだ範囲の最初と最後に近い、位置に使える行を `start` と `end` にする。そうした行が範囲に 1 つも無ければ、ストックに入れない
 - 位置の書き方の「<開始の行>〜<終わりの行>」は、1 行の引用では「<行>」にする
@@ -144,7 +145,7 @@ type TerminalQuote = {
 
 | 操作 | 場所 | 画面に起きること |
 | --- | --- | --- |
-| v / V / Ctrl+v で選んで Space q / Space c | 会話、ファイルの表示、設計と PR の差分、ターミナル (Normal) | 見出し「質問」/「指示」の入力欄が開き、選んだ行に `›` が付く |
+| 選んで Space q / Space c (会話とファイルの表示は v / V / Ctrl+v、設計と PR の差分は V、ターミナルの Normal モードは v / V) | 会話、ファイルの表示、設計と PR の差分、ターミナル (Normal) | 見出し「質問」/「指示」の入力欄が開き、選んだ行に `›` が付く (ターミナルには印が付かない) |
 | 選ばずに Space q / Space c | 同上 | カーソルの行を引用にして、同じ入力欄が開く |
 | 印 (`!` か `?`) の行で、選ばずに Space q / Space c | 同上 | その件を直す入力欄が、いまの本文で開く |
 | 入力欄 (Normal) で Enter | 入力欄 | ストックに入れ、印を付ける。お知らせ「質問をストックしました。続けて別の箇所にも書けます」 |
@@ -456,6 +457,7 @@ DESIGN.md「API 一覧」のうち、本機能の 7 本を持つ。エラーの�
 | ストックを送る → stock_items、conversations、queued_instructions、conversation_events、settings | ユースケース | `src/runner/modules/stock/usecase/send-stock.ts` | 足す |
 | 届く前の指示を届けたときの `sent_seq`、取り消したときの戻し → stock_items。取り消しの戻しは edit-queue.ts から return-queued.ts を呼ぶ | ユースケース | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/server/modules/conversation/usecase/edit-queue.ts`、`src/server/modules/stock/usecase/return-queued.ts` | 足す |
 | 選んだ範囲から引用を作る (会話・ファイル・設計の差分・PR の差分・ターミナルの行) | UI | `src/front/lib/stock/quote.ts` | 足す |
+| `stock.question` と `stock.instruct` に、部品のウィンドウの行単位の選択の範囲を受け取らせる (`range`)。設計と差分の表示では、選んだ行の範囲を `line` の選択として引用を作る | UI | `src/front/lib/stock/workspace.tsx` | 足す |
 | 印の計算 (優先の順、古い引用を除く) | UI | `src/front/lib/stock/marks.ts` | 足す |
 | ストックの一覧とスレッドの一覧。`src/front/items/` の部品のウィンドウ (`ItemWindow`) で描く | UI | `src/front/components/stock/StockWindow.tsx`、`src/front/components/stock/ThreadList.tsx` | 足す |
 | スレッドの表示。バッファのウィンドウで描く | UI | `src/front/components/stock/ThreadWindow.tsx` | 足す |
@@ -492,6 +494,7 @@ DESIGN.md「API 一覧」のうち、本機能の 7 本を持つ。エラーの�
 | --- | --- |
 | （US-019）回答の文を文字・行・矩形のどれかで選び、質問か指示を書くと、ストックに入り、選んだ箇所に印が付く | 単体 |
 | （US-019）何も選ばずに質問か指示を書くと、カーソルのある行が引用になる | 単体 |
+| 設計と PR の差分の表示で V で 3 行を選んで Space c を押すと、3 行の `line` の引用になり、3 行に印が付く。保存済みの `char` の引用の印も出る | 単体 |
 | （US-020）ストックを開くと、質問と指示が引用とともに並び、1 件を編集または取り消しできる | 結合 |
 | （US-020）ストックの 1 件を取り消すと、その箇所の印が消える | 単体 |
 | （US-020）質問だけ、指示だけ、全部のどれかを選んで送ると、選んだ種類だけが送られ、残りはストックに残る | 結合 |

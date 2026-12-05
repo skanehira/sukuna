@@ -886,6 +886,9 @@ function ItemBody({ l, cur, onFieldText, onFieldSave, onFieldCancel }) {
     const w = colW(l.of || l.k, m), at = l.st && m === 0 ? l.d * 4 : -1;
     return <React.Fragment key={m}>{m > 0 && "  "}<span className={colClass(l, m)} style={w ? { width: w } : undefined}>{at >= 0 ? <>{c.slice(0, at)}<span className={ST[l.st][1]}>{c[at]}</span>{c.slice(at + 1)}</> : c}</span></React.Fragment>;
   });
+  /* 設計と差分の表示の差分の行は、行番号を印の桁の右の行番号の桁に出す (buffer-ui.md「印の桁と行番号」) */
+  const no = (l.k === "add" || l.k === "del") && /^\s*(\d+) (.*)$/.exec(l.t);
+  if (no) return <><span data-sketch-change="iwdiff:行番号の桁" className="inline-block w-[2.5rem] pr-2 text-right font-mono text-[12px] text-muted">{no[1]}</span>{no[2]}</>;
   return l.t || " ";
 }
 /* 切れた行の全文の表示。行と同じ位置から出し、画面の右端から 8px 内側を越えるなら左へ寄せる。画面に収まらなければ左端 8px から出して切る */
@@ -900,6 +903,19 @@ function FullLine({ row, text, cls, bg, onEnter, onLeave, onPick, onOpen }) {
   if (!pos) return null;
   return <div className={`iw-full ${cls}`} data-sketch-change="tree-clip:全文の表示" style={{ left: pos.left, top: pos.top, minHeight: pos.height, maxWidth: pos.maxWidth, background: bg }}
     onMouseEnter={onEnter} onMouseLeave={onLeave} onMouseDown={onPick} onDoubleClick={onOpen}>{text}</div>;
+}
+/* ターミナルの表示。入力のモードも Normal モードも、同じ端末の表示 (色を含む) で出す。
+ * Normal モードでは、端末の上にカーソルのブロックを重ね、選んだ文字に端末の選択の色を付ける (buffer-ui.md「ターミナルの Normal モード」) */
+const termTone = (t) => (/✓|passed/.test(t) && !/failed/.test(t) ? "text-done" : /✗|Error|failed/.test(t) ? "text-wait" : "");
+function TermView({ lines, mode, cur, anchor }) {
+  const normal = mode !== "TERMINAL";
+  const [a, b] = anchor ? ([anchor, cur].sort((x, y) => x[0] - y[0] || x[1] - y[1])) : [null, null];
+  const inSel = (r, c) => !!a && (mode === "VISUAL LINE" ? r >= a[0] && r <= b[0] : (r > a[0] || (r === a[0] && c >= a[1])) && (r < b[0] || (r === b[0] && c <= b[1])));
+  return <pre data-sketch-change="tnormal:端末の表示のまま操作する" className="flex-1 overflow-auto px-3 py-1 text-[13px] leading-5 font-mono">
+    {lines.map((t, r) => <div key={r} className={termTone(t)}>{normal ? [...(t || " ")].map((ch, c) => r === cur[0] && c === cur[1]
+      ? <span key={c} data-sketch-change="tnormal:カーソルのブロック" className="bg-accent text-surface rounded-[2px]">{ch}</span>
+      : <span key={c} className={inSel(r, c) ? "bg-sel" : ""}>{ch}</span>) : <>{t}{r === lines.length - 1 && "█"}</>}</div>)}
+  </pre>;
 }
 function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, range, change, act, onKeys, onMode, onView, onFocus, onLine, onFieldText, onFieldSave, onFieldCancel }) {
   if (crash) throw new Error("demo");
@@ -1242,7 +1258,7 @@ function PC() {
   useEffect(() => { const el = windowRow.current; if (!el) return; const ro = new ResizeObserver(() => setRowRem(el.getBoundingClientRect().width / parseFloat(getComputedStyle(document.documentElement).fontSize))); ro.observe(el); return () => ro.disconnect(); }, []);
   const shownW = rowRem === null ? rightW : fitRight(rightW, rowRem);
   const [rstack, setRstack] = useKept("pc.rstack", []);
-  const [mode, setMode] = useState(() => (load("once.pc.fieldEdit", null) ? "INSERT" : load("pc.hist", [{}]).slice(-1)[0].s === "terminal" && !load("pc.termDemo", false) ? "TERMINAL" : "NORMAL"));
+  const [mode, setMode] = useState(() => (load("once.pc.fieldEdit", null) ? "INSERT" : load("pc.hist", [{}]).slice(-1)[0].s === "terminal" && !load("pc.termDemo", false) ? "TERMINAL" : load("pc.termDemo", false) === "visual" ? "VISUAL" : "NORMAL"));
   const [stock, setStock] = useKept("pc.stock", []);
   const [threads, setThreads] = useKept("pc.threads", []);
   const [queue, setQueue] = useKept("pc.queue", []);
@@ -1264,6 +1280,9 @@ function PC() {
   const [input, setInput] = useState(() => once("pc.input"));
   const [cmd, setCmd] = useState("");
   const [term, setTerm] = useState(() => (load("pc.termDemo", false) ? TERM_DEMO : ["$ "]));
+  /* ターミナルの Normal モードのカーソル [行, 桁] と、選択の始まり。見本の画面は、出力の 7 行目の語を選んだ状態から始める */
+  const [termCur, setTermCur] = useState(() => (load("pc.termDemo", false) === "visual" ? [6, 16] : load("pc.termDemo", false) ? [TERM_DEMO.length - 1, 1] : [0, 1]));
+  const [termAnchor, setTermAnchor] = useState(() => (load("pc.termDemo", false) === "visual" ? [6, 3] : null));
   const [msg, setMsg] = useState(null);
   /* AI の質問への回答。選んだだけ・書いただけでは送らず、「回答をまとめて送る」で 1 通にして送る */
   const [answers, setAnswers] = useKept("pc.answers", {});
@@ -1410,8 +1429,8 @@ function PC() {
   const rightMarks = right === "worktree" ? Object.fromEntries(proj.worktrees.map(([w], n) => [n, w === wtNow ? "●" : ""]).filter((x) => x[1])) : undefined;
   const mainMenu = menuize(mainLines, ansSent, fieldOpen), rightMenu = menuize(rightLines, ansSent);
   const linesFor = { tree: treeLines, main: mainMenu, right: rightMenu };
-  /* 主のウィンドウを部品で作るか。会話・issue・ファイル・ターミナルはバッファのまま */
-  const itemMain = side === "list" || side === "table";
+  /* 主のウィンドウを部品で作るか。issue の設計と差分の表示も部品で作る。会話・issue の会話・ファイルはバッファのまま。ターミナルは端末の表示 */
+  const itemMain = side === "list" || side === "table" || (v.s === "issue" && (v.tab === 1 || v.tab === 2));
   const fieldRow = (name) => mainMenu.findIndex((l) => l.k === "field" && l.field === name);
   /* 値の欄の状態を最初から描く画面では、その欄 (選択肢を開いているなら今の値の選択肢) にカーソルを置く */
   const fieldStart = (() => {
@@ -1708,8 +1727,20 @@ function PC() {
   };
   /* ターミナルの入力中だけ、キーを中のプログラムへ送る。Ctrl+] で Normal に戻る */
   const onTerm = (e) => {
-    if (mode !== "TERMINAL" || e.nativeEvent.isComposing || e.metaKey) return;
+    if (e.nativeEvent.isComposing || e.metaKey) return;
     const eat = () => { e.preventDefault(); e.stopPropagation(); };
+    /* Normal モードも端末の表示のまま、カーソルのブロックを動かして文字か行を選ぶ (buffer-ui.md「ターミナルの Normal モード」) */
+    if (v.s === "terminal" && focus === "main" && ["NORMAL", "VISUAL", "VISUAL LINE"].includes(mode) && !e.ctrlKey) {
+      const last = term.length - 1, len = (r) => Math.max(0, (term[r] || "").trimEnd().length - 1);
+      const mv = { h: ([r, c]) => [r, Math.max(0, c - 1)], l: ([r, c]) => [r, Math.min(len(r), c + 1)], j: ([r, c]) => [Math.min(last, r + 1), Math.min(len(r + 1), c)], k: ([r, c]) => [Math.max(0, r - 1), Math.min(len(r - 1), c)], 0: ([r]) => [r, 0], $: ([r]) => [r, len(r)], G: () => [last, 0] }[e.key];
+      if (mv) setTermCur(mv);
+      else if (e.key === "v" || e.key === "V") { setTermAnchor(termCur); setMode(e.key === "v" ? "VISUAL" : "VISUAL LINE"); }
+      else if (e.key === "Escape") { setTermAnchor(null); setMode("NORMAL"); }
+      else if (e.key === "i") { setTermAnchor(null); setMode("TERMINAL"); }
+      else return;
+      eat(); return;
+    }
+    if (mode !== "TERMINAL") return;
     if (e.ctrlKey && e.key === "]") { setMode("NORMAL"); eat(); return; }
     if (e.key.length === 1 && !e.ctrlKey) setTerm((t) => [...t.slice(0, -1), t[t.length - 1] + e.key]);
     else if (e.key === "Backspace") setTerm((t) => [...t.slice(0, -1), t[t.length - 1].length > 2 ? t[t.length - 1].slice(0, -1) : t[t.length - 1]]);
@@ -1729,7 +1760,7 @@ function PC() {
   /* 入力欄とコマンド欄は自分でフォーカスを取る。それ以外は、操作中のウィンドウへ戻す */
   useEffect(() => {
     if (mode === "COMMAND") return;
-    if (mode === "TERMINAL") box.current?.focus(); else views.current[focus]?.focus();
+    if (mode === "TERMINAL" || (v.s === "terminal" && focus === "main")) box.current?.focus(); else views.current[focus]?.focus();
   }, [mode, key, focus, right, input?.uid]);
   useEffect(() => { syncScreen(); }, [hist, right]);
   /* 入力欄が開いて主のウィンドウが縮んでも、カーソルの行が隠れないようにする */
@@ -1803,8 +1834,8 @@ function PC() {
         </Frame>
         <Frame edge title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
-            {v.s === "terminal" && mode === "TERMINAL"
-              ? <pre className="flex-1 overflow-auto px-3 py-1 text-[13px] leading-5 font-mono">{term.join("\n")}█</pre>
+            {v.s === "terminal"
+              ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
               : itemMain ? <ItemWindow key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} change={v.s === "settings" || v.s === "issueForm" ? "15:値の欄" : "15:部品のウィンドウ"}
                   range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
                   startLine={fieldStart ?? (v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined)}
@@ -2320,6 +2351,7 @@ const SKETCH_VIEWS = {
   "pc-search": pc({ s: "search", tab: 0 }, null, { keep: { "pc.query": "在庫" } }),
   "pc-terminal": pc({ s: "terminal", tab: 0 }),
   "pc-terminal--normal": pc({ s: "terminal", tab: 0 }, null, { keep: { "pc.termDemo": true } }),
+  "pc-terminal--visual": pc({ s: "terminal", tab: 0 }, null, { keep: { "pc.termDemo": "visual" } }),
   "pc-help": pc({ s: "help", tab: 0 }),
   "pc-settings": pc({ s: "settings", tab: 0 }),
   "pc-settings--number": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldAt": "実装の同時実行" } }),

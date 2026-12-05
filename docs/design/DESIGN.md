@@ -72,8 +72,8 @@ flowchart LR
 | --- | --- | --- |
 | ツール | Vite+ (`vp`)、pnpm、lefthook | テンプレートと同じ。開発・テスト・lint・ビルドを `vp` に揃える。1 つのプロジェクトで SPA とサーバーを開発・テスト・ビルドできた (PoC `vite-plus-node-stack`) |
 | 画面 | React 19、SWR、Tailwind CSS v4 | テンプレートと同じ。ルーティングのライブラリは使わず、URL の解析と今の画面の保持を `src/front/lib/routes.ts` と `src/front/shell/navigation.ts` で持つ |
-| 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 会話・ファイル・設計・差分など、文字の位置で選んで引用するウィンドウと入力欄に使う。1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
-| 部品のウィンドウ | React 19 の部品、`@lezer/markdown` | 一覧・設定・操作のウィンドウに使う。Vim と同じキーの操作はアプリのキーの受け口で作り、ライブラリを足さない。Markdown は構文木から React の要素を作って描く (`features/buffer-ui.md`「部品のウィンドウの操作」) |
+| 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 会話・スレッド・ファイルなど、文字の位置で選んで引用するウィンドウと入力欄に使う。1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
+| 部品のウィンドウ | React 19 の部品、`@lezer/markdown` | 一覧・設定・操作のウィンドウと、行を選んで引用する設計と差分の表示に使う。Vim と同じキーの操作はアプリのキーの受け口で作り、ライブラリを足さない。Markdown は構文木から React の要素を作って描く (`features/buffer-ui.md`「部品のウィンドウの操作」) |
 | 図 | Mermaid (`mermaid`) | 会話、タイムラインの定期レポート、Markdown のファイルの `mermaid` のコードブロックを図にする。図を描くときだけ読み込むので、最初に読む画面のファイルは大きくならない (`features/files.md`「Mermaid の図」) |
 | サーバー | Node.js、Hono (`@hono/node-server`) | テンプレートの Hono を Node.js で動かす。Mac Studio に常駐させるため Cloudflare には依存しない |
 | AI の実行 | Claude Agent SDK (TypeScript) | 会話、skills、選択式の質問、再開、停止、分岐がすべて成立した (PoC `agent-sdk-conversation`、`agent-sdk-resume`、`agent-sdk-interrupt`、`agent-sdk-thread`) |
@@ -83,7 +83,7 @@ flowchart LR
 | テスト | Vitest (`vp test`)、Testing Library、Playwright、fast-check (`@fast-check/vitest`)、Stryker | 画面 (jsdom) とサーバー (本物の SQLite) を 1 つの設定で流せた (PoC `vite-plus-node-stack`)。fast-check と Stryker は、Vitest と Vite+ の設定を変えずに、2 つの project の両方で動く |
 | 接続範囲 | ループバックと Tailscale IPv4 | TCP の接続元で判定する |
 | 通知 | Web Push (`web-push`、VAPID)、Service Worker | 購読・送信・ページを閉じた状態での受信・取り下げが通った (PoC `web-push-tailscale`) |
-| ターミナル | `node-pty`、xterm.js | 擬似端末がビルドの成果物から動いた (PoC `vite-plus-node-stack`) |
+| ターミナル | `node-pty`、xterm.js | 擬似端末がビルドの成果物から動いた (PoC `vite-plus-node-stack`)。Normal モードも xterm.js の表示の上で、選択とスクロールの API を使って作る (`features/buffer-ui.md`「ターミナルの Normal モード」) |
 
 却下した案:
 
@@ -366,9 +366,10 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 
 ### 画面の共通の作り
 
-- 文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル、設計の表示、差分の表示、ターミナルの出力) は、読み取り専用の Vim のバッファとして作る。行は本物の文字列で、列・印・枠は装飾で付ける
-- ほかのウィンドウ (ツリー、一覧、設定、右のウィンドウの一覧など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
-- どちらの作りも、行の種類・キーの割り当て・ステータス行・位置の記憶を共有する。作り分けと両方の作りは `features/buffer-ui.md` が正本である
+- 文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル) は、読み取り専用の Vim のバッファとして作る。行は本物の文字列で、列・印・枠は装飾で付ける
+- ほかのウィンドウ (ツリー、一覧、設定、右のウィンドウの一覧、設計の表示、差分の表示など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
+- ターミナルの Normal モードは、xterm.js の端末の表示の上で、Vim と同じキーで文字か行を選ぶ
+- どの作りも、キーの割り当てとステータス行を共有する。バッファと部品のウィンドウは、行の種類と位置の記憶も共有する。作り分けとそれぞれの作りは `features/buffer-ui.md` が正本である
 - 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、プロジェクトの解除、復元) は、実行の前に y / n の確認を挟む
 - 明るさはライトだけとする
 
@@ -505,6 +506,8 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - `node-pty` の終了操作は、擬似端末で直接起動したプロセスだけを止める。監視役が生きている間に、macOS では制御端末、Linux ではセッションでジョブの所属を確認して止める
 - Linux のファイルシステムは、削除したディレクトリの inode 番号を再利用できる。端末が動く間は作業ディレクトリのファイル記述子を開いたままにし、同じパスに作り直したディレクトリと区別する
 - 端末の作業ディレクトリに入るには、検索権限が要る。macOS では `O_SEARCH` でファイル記述子を取得する。Linux では検索権限を確かめてから `O_PATH` で取得する
+- xterm.js の装飾 (`registerDecoration`) は、代替バッファ (vim・less などの全画面のプログラムが使う画面) のあいだは作れない。印 (`registerMarker`) も通常のバッファにだけ付く。ターミナルの Normal モードのカーソルは、端末の上に重ねた要素で描く (`features/buffer-ui.md`「ターミナルの Normal モード」)
+- xterm.js は、端末の行の数が変わったとき、代替バッファに出入りしたとき、プログラムがマウスの報告を切り替えたときに、選択を消す。アプリは選んだ範囲を自分で持ち、消されたら描き直すか選択を抜ける
 - 画面のサーバーは `@xterm/headless` と `@xterm/addon-serialize` を Node.js の CommonJS ローダーで読む。端末の出力は非同期に反映される。端末の状態を書き出す前に、それまでの出力が反映されるのを待つ
 - Tailscale のローカル API のポートとトークンは、Tailscale の再起動で変わる。起動時に固定せず、認証か接続に失敗したら読み直す (PoC `tailscale-identity`)
 - 目次などの更新の実行には、題名を必ず渡す。渡さないと、題名を作る別の呼び出しが毎回走る (PoC `summary-ai-cost`)

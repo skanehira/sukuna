@@ -108,7 +108,7 @@ stateDiagram-v2
 | worktree とターミナル | [worktree とターミナル](features/worktree-terminal.md) | worktree を作って消し、ターミナルでコマンドを実行する |
 | 設定と運用 | [プロジェクトの設定](features/project-settings.md) | プロジェクトを登録し、AI の動かし方と自動フローを設定する |
 | 設定と運用 | [導入と運用](features/operations.md) | 常駐、接続範囲、更新、バックアップ、キーの割り当て |
-| 土台 | [画面の土台](features/buffer-ui.md) | 文を選んで引用するウィンドウは Vim のバッファで、一覧と設定は React の部品で作る。どれも Vim と同じキーで動かす |
+| 土台 | [画面の土台](features/buffer-ui.md) | 文字の位置で選んで引用するウィンドウは Vim のバッファで、一覧・設定・設計と差分の表示は React の部品で作る。ターミナルは端末の表示のまま操作する。どれも Vim と同じキーで動かす |
 | 土台 | [実行の土台](features/runtime.md) | AI を動かす部分と画面を分け、出力を保存して届ける |
 
 ## 作らないもの
