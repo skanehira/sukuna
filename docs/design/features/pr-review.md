@@ -78,8 +78,8 @@ PR の画面から送った指示も、会話から送った発言も、実装�
 
 | 届けたときの issue | 起きること |
 | --- | --- |
-| 停止中 (merge 前の確認) | issue を実装中にし、指示を届ける。AI が直して PR を更新し、`report_ready_for_merge` で PR の用意ができたと報告すると、もう一度 merge 前の確認で止まる (BR-099) |
-| 停止中 (CI の失敗) | issue を実装中にし、指示を届ける。AI が直して push し、`report_ready_for_merge` を呼び直す (`features/implementation-flow.md`「CI の失敗」) |
+| 停止中 (merge 前の確認) | issue を実装中にし、下の「報告し直す案内」を付けて指示を届ける。AI が直して PR を更新し、`report_ready_for_merge` で PR の用意ができたと報告すると、もう一度 merge 前の確認で止まる (BR-099) |
+| 停止中 (CI の失敗) | issue を実装中にし、下の「報告し直す案内」を付けて指示を届ける。AI が直して push し、`report_ready_for_merge` を呼び直す (`features/implementation-flow.md`「CI の失敗」) |
 | 停止中 (worktree を作れなかった) | `flow` が worktree を作り直し、実装の最初の指示と開発者の指示を 1 通で届ける (`features/issue-flow.md`「停止中から戻る」の `retryStageWorktree`)。merge の後の直しで作れなかったときは、最初の指示を下の「merge の後に直させる」の前置きの文にする |
 | 実装中で AI が作業中 | 届く前の指示として預け、今の作業が終わってから届ける (BR-009。`features/conversation.md`) |
 | 完了 | 下の「merge の後に直させる」 |
@@ -88,8 +88,29 @@ PR の画面から送った指示も、会話から送った発言も、実装�
 - 「merge 前の確認で止まる」かどうかは、`issues.confirm_before_merge` で決める。指示で直した後も、この値は変えない
 - 停止中に修正指示を受け付けたときは、実装中への状態変更と同じトランザクションで `implementation_revision_requested` を記録する。`state_changed` の `cause` は `impl_instruction` とする
 - `implementation_revision_requested` の payload は `{ "conversationId": "...", "afterTurnSeq": <数>, "queuedIds": ["..."] }` とする。`afterTurnSeq` は受理時の最後の会話イベントの番号で、`queuedIds` は預かった指示の ID である
-- 実装の報告は、受理時より後の発言で始まり、記録した指示が待ち行列に残っていない番から受け付ける。指示が届く前の番の報告で、merge 前の確認や CI の失敗へ戻るのを防ぐ
+- 実装の報告は、次の 2 つを満たす番から受け付ける。指示が届く前から動いていた番の報告で、merge 前の確認や CI の失敗へ戻るのを防ぐ
+  - 番の始まりの番号が `afterTurnSeq` より大きい。番の始まりの番号は `features/runtime.md`「番の始まりの番号」に従い、タスクの終わりで SDK が始めた番も同じに判定する。動いている番が無いときの報告は断る
+  - 記録した指示が待ち行列に残っていない
+- 例: CI の失敗で止まった issue に開発者が指示を送り、AI が CI の再実行を裏で待って番を終える。CI の完了で SDK が始めた番は指示より後に始まったので、その番の報告を受け付ける。指示を受理したときに SDK が始めた番がすでに動いていれば、指示はその番に入る。その番の報告は、指示を届けるまでは断り、届けたあとは受け付ける
 - 質問 (スレッド) は、どの状態でも issue の状態を変えない
+
+#### 報告し直す案内
+
+停止中 (merge 前の確認、CI の失敗) から実装中に戻して届ける指示には、開発者の文の後ろに空行を 1 行はさみ、次の 1 文を付ける。
+
+```text
+merge の前に report_ready_for_merge を呼び直し、返ってきた文に従ってください。報告を断られたら merge せず、report_needs_human で報告してください。
+```
+
+- 付けるのは、issue を停止中から実装中に戻すときである。すぐ届ける指示は、届ける文の後ろに付ける。AI が作業中で指示を預けるときは、預ける指示の本文の後ろに付けて保存する。預けた指示をあとで届けるときは、もう一度は付けない
+- 会話から送っても、PR の画面やストックから送っても付ける。GitHub を使わないプロジェクトでも付ける
+- 会話には、付けた文を含めて開発者の発言として出す。開発者が書いた範囲には入れない
+- 預けた指示の記録 (`delivery_context`) には、ストックからまとめて預けた指示と同じに、開発者が書いた範囲 (`originalRanges`) と、開発者の本文と画像 (`original`) の両方を入れる。範囲の外の文は前置きと同じに扱われる。預けた指示を直す処理は範囲の前後の文を保ち、取り消しは `original` だけを書きかけに戻すので、どちらも変えずに、直すときは案内を保ち、取り消すときは捨てる (`features/conversation.md`「指示を届ける規則」「届く前の指示を入力欄で直す」)
+- 停止中のほかの理由 (worktree を作れなかったときなど) と完了から届ける指示には付けない。前者はまだ PR の用意を報告していない段階に戻り、後者は新しい PR を作るためである
+
+決定: 停止中 (merge 前の確認、CI の失敗) から戻す指示に、報告し直す案内を付ける
+理由: 指示で実装中に戻ると、それより前の PR の用意の報告は merge 前の確認の許可にも CI の待ちにも使えない。開発者が「CI が通ったら merge して」と送ると、案内が無い AI は報告し直さずに merge し、merge 前の確認と CI の待ちを通らない
+採らなかった案: 開発者の文の前に付ける (AI には開発者の指示を先に読ませたい。案内は、指示どおりに直したあと merge の直前に守る決まりである)
 
 ### merge の後に直させる
 
@@ -257,6 +278,9 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | GitHub を使わないプロジェクトの差分 | インフラ (git の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
 | API ハンドラ (`/api/issues/:id/pr` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/pr-routes.ts` | 足す |
 | 指示を届けるときの移り変わり (`deliverImplInstruction`)、merge の後に直させる、merge の許可 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/impl-instruction.ts`、`src/runner/modules/flow/usecase/allow-merge.ts` | 足す |
+| 報告し直す案内の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` | 足す |
+| 指示の後ろに付ける文を届ける (前置きと同じに、会話には開発者の発言として出し、開発者が書いた範囲には入れない) | ユースケース | `src/runner/modules/conversation/usecase/run-options.ts`、`src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/usecase/accepted-delivery.ts`、`src/runner/modules/conversation/usecase/send.ts`、`src/runner/modules/conversation/usecase/deliver-queue.ts` | 足す |
+| 実装の報告を受け付ける番の判定 (`afterTurnSeq` と番の始まりの番号の比較) | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
 | 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` | 足す |
 | 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、読み込めなかった画像の行を新しいタブで開くこと、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts`、`src/front/pages/issue/pr-images.ts` | 足す |
 

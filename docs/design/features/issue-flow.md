@@ -129,8 +129,8 @@
 | 実装中 | 実装の AI が merge の完了を報告し、`flow` が merge を確かめる | 完了 | worktree を片付け、親を確かめる | `implementation_done` | `features/implementation-flow.md` |
 | 実装中 / 停止中 (停止前の状態が実装中) | 開発者が GitHub で PR を merge し、`flow` が merge を確かめる | 完了 | worktree を片付け、親を確かめる | `implementation_done` | `features/implementation-flow.md`「GitHub で merge されたとき」 |
 | 停止中 (`merge_confirm`) | 開発者が merge を許可する | 実装中 | merge の指示が届く | `merge_allowed` | `features/pr-review.md` |
-| 停止中 (`merge_confirm`) | 開発者が実装の会話に指示を送る | 実装中 | 指示が届く。直して PR の用意ができたと報告すると、もう一度停止中 (`merge_confirm`) | `impl_instruction` | `features/pr-review.md` (BR-099) |
-| 停止中 (`ci_failed`) | 開発者が実装の会話に指示を送る | 実装中 | 指示が届く | `impl_instruction` | `features/implementation-flow.md` |
+| 停止中 (`merge_confirm`) | 開発者が実装の会話に指示を送る | 実装中 | 報告し直す案内を付けて指示が届く (`features/pr-review.md`「報告し直す案内」)。直して PR の用意ができたと報告すると、もう一度停止中 (`merge_confirm`) | `impl_instruction` | `features/pr-review.md` (BR-099) |
+| 停止中 (`ci_failed`) | 開発者が実装の会話に指示を送る | 実装中 | 報告し直す案内を付けて指示が届く (`features/pr-review.md`「報告し直す案内」) | `impl_instruction` | `features/implementation-flow.md` |
 | 停止中 (`question` / `failed` / `usage_limit`) | 停止前の段階の会話に、回答・発言・再開 (枠の戻りを含む) が記録される | 停止前の状態 | 会話が続きを行う | `agent_resumed` | 本書「停止中から戻る」 |
 | 停止中 (`failed`、`cause` が `worktree_failed`) | 開発者が段階の会話に指示を送るか再開を選び、`flow` が worktree を作り直せる | 停止前の状態 | 最初の指示を届ける。開発者の指示があれば続けて 1 通にする | `agent_resumed` | 本書「停止中から戻る」 |
 | 停止中 (`failed`、`cause` が `worktree_failed`) | 開発者が段階の会話に指示を送るか再開を選び、`flow` が worktree を作り直せない | 停止中 (`failed`) | 会話に新しい文で止まった記録 (`error`) を書く。開発者の指示は届けない | `worktree_failed` | 本書「停止中から戻る」 |

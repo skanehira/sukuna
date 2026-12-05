@@ -214,7 +214,7 @@ AI が `report_ready_for_merge` を呼ぶと、`flow` は次を行う。
 merge 前の確認を指定した issue (`issues.confirm_before_merge` が真) は、PR ができると停止中 (`merge_confirm`) になる (UC-010 A、BR-049)。
 
 - 開発者は PR の画面で確かめ、merge を許可する。許可を受けると、`flow` が issue を実装中に戻し、実装の会話に merge の指示を届ける。届けた後の AI は「merge の手順」で進める。許可の受け方と指示の文は `features/pr-review.md`「merge の許可」に従う
-- 開発者が指示を送ると、issue は実装中に戻る。AI が直して `report_ready_for_merge` を呼ぶと、もう一度停止中 (`merge_confirm`) になる (BR-099。`features/pr-review.md`)
+- 開発者が指示を送ると、issue は実装中に戻る。指示には、merge の前に報告し直す案内が付く。AI が直して `report_ready_for_merge` を呼ぶと、もう一度停止中 (`merge_confirm`) になる (BR-099。`features/pr-review.md`)
 - GitHub を使わないプロジェクトでも同じに止まる。開発者は実装のブランチの差分を読んで許可する (`features/pr-review.md`)
 - 確認の指定を実装の途中で変えたときは、`report_ready_for_merge` を受けた時点の値で決める
 
@@ -245,14 +245,14 @@ AI は CI の失敗を見つけたら merge せずに `report_ci_failed` で報�
 
 - 失敗した検査は、一覧の状況の文 (`features/inbox.md`)、会話の末尾 (`features/issue.md`)、PR の画面 (`features/pr-review.md`) に出る
 - CI の失敗では、AI に直させる周回を自動で回さない。ローカルの検証が通って CI だけが失敗するのは環境の差が疑われ、どちらを正とするかを開発者が決めるためである (`dev-impl` の SKILL.md「2.4」の終了コード 11 と同じ扱い)
-- 開発者が実装の会話に指示を送ると、届ける前に issue は実装中に戻る (`features/pr-review.md` の `deliverImplInstruction`)。AI は直して push し、`report_ready_for_merge` を呼び直す
+- 開発者が実装の会話に指示を送ると、届ける前に issue は実装中に戻る (`features/pr-review.md` の `deliverImplInstruction`)。指示には、merge の前に報告し直す案内が付く (`features/pr-review.md`「報告し直す案内」)。AI は直して push し、`report_ready_for_merge` を呼び直す
 
 ### 完了
 
 AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめてから完了にする。
 
 1. 状態が実装中であることを確かめる。違えばツールは失敗を返す
-2. GitHub を使うプロジェクトでは、`gh pr view <pr_url> --json state,mergeCommit,headRefOid` で、状態が `MERGED` であることを確かめる。使わないプロジェクトでは、`merge_commit` と worktree の `HEAD` が既定ブランチに含まれることを確かめる
+2. GitHub を使うプロジェクトでは、下の「merge を確かめる PR」の照合をすべて満たすことを確かめる。使わないプロジェクトでは、`merge_commit` と worktree の `HEAD` が既定ブランチに含まれることを確かめる
 3. 確かめられなければ、ツールは「merge を確かめられませんでした: <理由>。merge の手順を見直してから、もう一度報告してください」を返し、状態を変えない
 4. 確かめたら、`implementation_done` (`{ "prUrl": "..." \| null, "mergeCommit": "...", "summary": "..." }`) を足し、issue を完了に移す
 5. worktree を片付ける (下の「worktree の片付け」)。実装の会話の作業ディレクトリは、片付けたらプロジェクトのディレクトリにする。会話は残し、あとで再開できる (BR-058)
@@ -260,13 +260,48 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 7. 評価を行う。この issue を待っていた issue の実装がここで始まる
 8. ツールは「完了にしました。番を終えてください」を返す
 
+#### merge を確かめる PR
+
+GitHub を使うプロジェクトでは、完了の報告を、この実装で受けた PR の用意の報告 (`ready_for_merge`) と照らす。照らす報告と照合は、開発者の指示 (`state_changed` の `cause` が `impl_instruction`) より後に報告があるかで決める。区切りは、実装を始めた記録 (`impl_started` か `reopened_for_fix`) と最後の指示のうち、後のほうである。
+
+| 場合 | 照らす報告 | 照合 |
+| --- | --- | --- |
+| 区切りより後に報告がある | 区切りより後の最後の報告 | 共通の照合に加えて、報告の worktree が実装の worktree と同じで、PR の先頭のコミットが報告の `headSha` と同じ |
+| 区切りより後に報告が無く、実装を始めてから区切りまでに報告がある (指示より前の報告だけがある) | 実装を始めてから最後の報告 | 共通の照合だけを行う。PR の先頭のコミットと worktree は比べない |
+| 実装を始めてから報告が 1 件も無い | 無い | URL の照合で断る (merge 前の確認の issue では、許可の照合が先に断る) |
+
+共通の照合は次の 4 つである。
+
+- 完了の報告の PR の URL が、照らす報告の URL と `issues.pr_url` の両方と同じ。この実装でまだ完了に使っていない PR である
+- `gh pr view` で取った PR の head のブランチが実装の worktree のブランチで、base が既定ブランチである
+- PR の状態が `MERGED` である
+- 完了の報告に `merge_commit` があれば、PR の merge のコミットと同じである
+
+AI の報告で、merge 前の確認を指定した issue (`issues.confirm_before_merge` が真) は、照らす報告に開発者の許可があることも求める (`features/pr-review.md`「merge の許可」)。指示より前の報告への許可は、指示を受けた時点で使えなくなる。そのため、指示より前の報告だけと照らすときは、AI の報告を断る。GitHub で merge されたとき (下の節) は許可を問わない。
+
+照合は次の表の順に調べ、最初に満たさない照合の理由を返す。表に無い失敗 (実装の worktree が見つからない、PR を取得できない、PR のブランチか base が違う) は、取得の失敗としてその文を理由にする。ツールの文は「完了」の 3 に従う。許可が無いときだけは、ツールの文を「merge を確かめられませんでした: この実装への merge の許可がありません。merge したなら、report_needs_human で、許可なしに merge したことと、開発者が PR の画面を開くと issue が完了になることを書いて報告してください」にする。merge 済みの PR は報告し直せないので、開発者に知らせて止めるためである。許可の照合とこの文は、GitHub を使わないプロジェクトにも当てる。GitHub を使わないプロジェクトで照らす報告は、区切りより後の報告だけである (表の 2 行目は使わない)。
+
+| 満たさない照合 | 理由の文 |
+| --- | --- |
+| 報告の worktree が実装の worktree と違う | 用意した実装の作業場所が変わりました |
+| 許可が無い | この実装への merge の許可がありません |
+| 報告が 1 件も無い、または URL が違う | この実装で用意した PR の URL を指定してください |
+| 状態、merge のコミット、先頭のコミットのどれかが違う | PR の状態か merge のコミットが一致しません |
+
+指示より前の報告と照らすときに報告の worktree を比べないのは、PR のブランチが実装の worktree のブランチであることを `gh pr view` で照らしているためである。
+
+決定: 指示より後に報告が無い merge 済みの PR は、指示より前の報告と URL で照らし、先頭のコミットは比べない
+理由: PR の用意の報告は開いた PR しか受けないので、PR が merge されたあとは報告し直せない。画面にも手で完了にする操作は無い。ここで断ると、issue は実装中のまま止まり続ける。指示のあとに AI が push した直しが merge されていても、PR のブランチが実装の worktree のブランチであることは `gh pr view` の照合で確かめている
+採らなかった案: PR の先頭のコミットが実装の worktree の `HEAD` と同じことも求める (開発者が PR のブランチに GitHub で push してから merge すると、また完了にできなくなる)
+採らなかった案: 指示より前の報告への許可も、merge 前の確認の許可として使う (開発者が許可したあとに直させた版を、許可なしに merge できてしまう)
+
 ### GitHub で merge されたとき
 
 開発者が GitHub で PR を直接 merge したときも、`flow` が merge を確かめて完了にする。画面のサーバーは、PR の取得で状態が `MERGED` なら、`/flow/notify` を `issue_id` 付きで送る (`features/pr-review.md`「取得と最後に取得した内容」)。
 
 1. `flow` は、その issue が実装中か、停止前の状態が実装中の停止中で、`issues.pr_url` があるときだけ確かめる
 2. 実装の会話が `working` / `waiting_answer` / `waiting_permission` なら、まだ確かめない。`flow` はその issue をメモリに覚えておき、その会話の番が終わるか止まったときに 1 から確かめる。覚えた issue はランナーの再起動で消えるが、次に PR を取得したときの知らせで確かめ直す
-3. `gh pr view <pr_url> --json state,mergeCommit` で、状態が `MERGED` であることを確かめる。違えば何もしない
+3. 「merge を確かめる PR」の照合を、`issues.pr_url` を完了の報告の URL として行う。merge 前の確認の許可は問わない。満たさなければ何もしない
 4. 「完了」の 4〜7 を行う。`implementation_done` の `mergeCommit` は取得した値、`summary` は「GitHub で merge されました」とする
 
 ### 報告の催促
@@ -332,6 +367,7 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 | 最初の指示の文、読み替えの表、merge の手順の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` | 足す |
 | 実装を始める → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
 | PR の用意・CI の失敗・段階の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
+| 完了の報告と照らす PR の用意の報告の選び方 (「merge を確かめる PR」)。PR の用意の報告を数える既存の関数 (`implementationReady`) は、merge の許可と rebase の許可の引き継ぎも使うので変えず、別の関数を足す | ドメイン | `src/runner/modules/flow/domain/impl-history.ts` | 足す |
 | 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
 | worktree の作成と削除 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
 | PR の状態の確認 (`gh pr view`) | インフラ (GitHub の Port) | `src/runner/modules/flow/adapter/gh-cli.ts` | 足す |
@@ -345,7 +381,7 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 1. **空・最小データ**: 実装待ちの issue が 0 件なら何もしない。依存先が 0 件の issue は、依存の条件を満たしたものとして扱う。変更が 0 件のまま `report_ready_for_merge` が来ても、そのまま受ける (PR の画面が「変更はありません」を出す)
 2. **上限・境界値**: 同時実装の件数の範囲は `features/project-settings.md` が決める。上限ちょうどの件数が実装中なら、新しく始めない。CI の待ちは、検査の登録を待ち始めてから 60 分までとする。rebase による復旧は 1 回までとする
 3. **エラー時に利用者へ見えるもの**: worktree を作れない、CI の失敗、merge できない、のどれも停止中にして、理由を `detail` に入れる。一覧の状況の文と会話の末尾に出る。worktree を残したときは `worktree_kept` を記録し、プロジェクトの画面の issue の行と issue の画面に出す
-4. **並行操作・二重実行**: 評価は何度呼んでも同じ結果になり、実装中の件数の数えと移り変わりを 1 つのトランザクションで行う。`report_implementation_done` が 2 回来たら、2 回目は状態が完了なのでツールが失敗を返す。同じプロジェクトの複数の issue が同時に merge して既定ブランチが進んだら、後の issue は「merge の手順」の 7 の rebase で取り込む
+4. **並行操作・二重実行**: 評価は何度呼んでも同じ結果になり、実装中の件数の数えと移り変わりを 1 つのトランザクションで行う。`report_implementation_done` が 2 回来たら、2 回目は状態が完了なのでツールが失敗を返す。開発者の指示のあと、AI が報告し直さずに PR を merge したときの扱いは「merge を確かめる PR」に従う。GitHub を使わないプロジェクトには PR の画面からの完了が無いので、merge 前の確認の issue を許可なしに入れたときは、AI を止めるだけで完了にはしない。指示のあと AI が古い PR を閉じ、同じブランチで新しい PR を作って報告し直さずに merge したときは、URL が違うので断る。同じプロジェクトの複数の issue が同時に merge して既定ブランチが進んだら、後の issue は「merge の手順」の 7 の rebase で取り込む
 5. **再表示時の整合**: 状態と段階は `issue_events` に残し、画面は配信を受けて API で読み直す。PR の状況は PR の画面が GitHub から読み直す (`features/pr-review.md`)
 6. **表示の寿命**: 「worktree を残しました」は、issue が閉じていて、残した worktree を開発者が消すまで、issue の画面の末尾に出す。プロジェクトの画面の行での出し方は `features/inbox.md` に従う。停止中の `detail` は、実装中に戻ると消える。段階 (`stage_changed`) は完了の後も記録として残す
 7. **送る前のデータ**: 該当なし (この機能は開発者の入力を受けない。merge 前の確認への指示は会話とストックが持つ)
@@ -368,6 +404,10 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 | （US-013）issue が完了になると、自動フローが作った worktree が片付けられる | 結合 |
 | （US-013）未コミットの変更か未 push のコミットがある worktree は消されずに残り、残したことが知らされる | 結合 |
 | （US-060）GitHub を使わないプロジェクトでは、検証を通った変更が、PR を作らずに既定ブランチへ merge される | 結合 |
+| （US-038）CI の失敗で止まった issue に開発者が指示を送ったあとで PR が merge されると、issue が完了になる | 結合 |
+| （US-038）CI の失敗か merge 前の確認で止まった issue に指示を送ると、merge の前に PR の用意を報告し直す案内が、指示の後ろに付いて AI に届く | 結合 |
+| （US-038）止まった issue に指示を送ったあと、AI が裏の作業の終わりで自分から動き出しても、PR の用意の報告が受け付けられる | 結合 |
+| （US-054）merge 前の確認で止まった issue に指示を送ったあと、AI が許可なしに merge すると、AI は止まり、開発者が PR の画面を開くと issue が完了になる | 結合 |
 
 - 結合: ランナーの `flow` を、本物の SQLite と、git の Port の偽物 (既定ブランチとリモートのブランチを状態に持つ。`features/runtime.md`「git の偽物」) で動かす。Agent SDK は台本どおりに動く偽物、`gh` は Port の偽物 (決めた PR の状態と merge の結果を返す) に差し替える。Agent SDK の偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。報告のツールを呼ぶ台本で、`flow` の処理まで通す
 - 「AI は実装し、テストを通し、レビューの指摘を直してから PR を作る」は AI のスキルの振る舞いで、アプリが渡すのは最初の指示だけである。単体テストで、最初の指示に `dev-impl` の手順、読み替えの表の全行、worktree のパス、merge の手順が入ることを完全一致で確かめる
@@ -378,5 +418,11 @@ AI が `report_implementation_done` を呼ぶと、`flow` は merge を確かめ
 - worktree の行の、手元だけのコミットと未コミットのファイルは、テストのコードが台本を流す前に git の偽物の状態として作る
 - CI が通る行は、実装待ちの issue を前提データで用意し、偽物の AI と偽物の `gh` で PR・CI の成功・merge を流すと、issue が完了になり、`inbox` の `changed` が出ることを確かめる
 - GitHub で直接 merge された PR は、偽物の `gh` が `MERGED` を返すと、`/flow/notify` の後に issue が完了になることを結合で確かめる
+- 指示のあとの merge の行は、PR の用意の報告、CI の失敗の報告、開発者の指示の順に流した issue で、偽物の `gh` が `MERGED` を返す 2 つの場合を確かめる。1 つは、偽物の AI が報告し直さずに `report_implementation_done` を呼ぶと完了になる場合である。もう 1 つは、AI が報告しないまま `/flow/notify` を送ると完了になる場合である。PR の先頭のコミットが指示より前の報告の `headSha` と違っても完了になることも確かめる
+- 許可なしに merge する行は、merge 前の確認を指定した issue を、PR の用意の報告、merge 前の確認での停止、開発者の指示、偽物の `gh` が `MERGED` を返す順で確かめる。指示のあとに偽物の AI が呼んだ `report_implementation_done` は、許可が無いときの文 (「merge を確かめる PR」) で断られ、`/flow/notify` では完了になる。実装を始めてから PR の用意の報告が 1 件も無い issue では、どちらも完了にならないことを確かめる
+- 同じ行で、指示より後に PR の用意の報告があるときは、PR の先頭のコミットがその報告の `headSha` と違えば断られることを確かめる
+- 案内の行は、merge 前の確認と CI の失敗で止まった issue に指示を送り、AI に届く文が「開発者の文、空行、報告し直す案内」になることを完全一致で確かめる。AI の作業中に預けた指示が届いたときも同じ文になり、預けた記録の開発者が書いた範囲には案内が入らないことも確かめる。預けた指示の直しと取り消しは、画面のサーバーの単体テストで確かめる。見本は、ランナーが作るのと同じ形の預けた記録 (`original` と `originalRanges` を持つ) にする。開発者の本文を直すと案内が保たれ、取り消すと書きかけに案内が戻らないことを確かめる。取り消すと開発者の本文と画像が書きかけに戻ることも確かめる。完了した issue への指示には案内が付かないことも確かめる
+- SDK が始めた番の行は、CI の失敗で止まった issue に指示を送ったあと、偽物の AI の台本で裏のタスクを終わらせ、SDK が始めた番から `report_ready_for_merge` を呼ぶと受け付けられることを確かめる。SDK が始めた番が動いているあいだに指示を送ったときは、届けたあとにその番から呼んだ報告が受け付けられることも確かめる。届ける前の報告は issue が停止中なので状態で断られ、番号の判定は `features/runtime.md` の行で確かめる。AI の作業中に停止中の issue へ指示を預けたときは、動いている番から呼んだ報告が断られることも確かめる
+- 照らす報告の選び方は、`src/runner/modules/flow/domain/impl-history.prop.test.ts` の property テストで確かめる。実装の開始・指示・PR の用意の報告をでたらめな順に並べた記録で、正の性質として「最後の区切りより後に報告があれば、その最後の報告を選び、先頭のコミットを比べる」「区切りより後に無ければ、実装を始めてから最後の報告を選び、先頭のコミットを比べない」「実装を始めてから報告が無ければ何も選ばない」を確かめる
 
 E2E 対象動線: なし (画面を持たない。merge から完了までは `features/pr-review.md` の E2E がなぞる)
