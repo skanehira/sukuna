@@ -526,6 +526,7 @@ export function createConversationWorkspace(
     } catch (error) {
       resolveFile(false);
       const code = error instanceof ConversationApiError ? error.code : "network_error";
+      if (code === "not_found") stock?.forget(route.id);
       const cachedSession = sessions.get(route.id);
       return {
         kind: "error",

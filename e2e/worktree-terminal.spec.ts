@@ -173,7 +173,7 @@ test("ターミナルの出力を色のついたまま Normal モードで読み
   await page.keyboard.press("Enter");
   await expect(prompt).toBeHidden();
 
-  await page.goto(`/conversations/${terminalConversation}`);
+  await page.goBack();
   await expect(conversation.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
   await page.keyboard.press("Space");
   await page.keyboard.press("l");
