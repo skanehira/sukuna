@@ -484,10 +484,17 @@ export function createStockWorkspace({
       }
       shownThread = now;
     };
+    let shownScreen = controller.screenOpening();
     const stopRoute = controller.subscribe(() => {
       const value = route();
+      const screenChanged = shownScreen !== controller.screenOpening();
+      shownScreen = controller.screenOpening();
       if (active && !onIssue(value) && (value.kind !== "conversation" || value.id !== active.id))
         leave();
+      if (screenChanged && !active && value.kind === "conversation" && value.id) {
+        const scope = scopes.has(value.id) && (lookup?.(value.id) ?? scopes.get(value.id));
+        if (scope) enter(scope);
+      }
       prepareThread();
       if (collapseScheduled) return;
       collapseScheduled = true;
@@ -628,6 +635,10 @@ export function createStockWorkspace({
     enterIssue,
     enterReview,
     leave,
+    forget(id: string) {
+      scopes.delete(id);
+      if (active?.id === id) leave();
+    },
     session,
     right(view: RightView) {
       const value = current();

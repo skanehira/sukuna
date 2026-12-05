@@ -28,6 +28,7 @@ async function fixture(
   initial: StockItem[] = [],
   conversations = createConversationApi(async () => new Response(null, { status: 404 })),
   threads: Thread[] = [],
+  lookup?: (id: string) => { id: string; title: string; issueId: null } | undefined,
 ) {
   let items = initial;
   const callbacks = new Set<(message?: ServerMessage) => void>();
@@ -88,6 +89,7 @@ async function fixture(
     showConversation: () => () => {},
     openFile,
     queuedId: () => undefined,
+    lookup,
   });
   const stop = workspace.start();
   workspace.enter({ id: "c", title: "予約の会話", issueId: null, cwd: "/tmp/shop" });
@@ -860,6 +862,54 @@ it("右の表示をストックのスレッドのまま、ストックから出�
     );
     await nextFrame();
     expect(await shownBash(firstThread.name)).toEqual(openedBash);
+  } finally {
+    f.close();
+  }
+});
+
+async function leaveAndReturn(f: Awaited<ReturnType<typeof fixture>>, url = "/conversations/c") {
+  await act(async () => {
+    f.controller.changeScreen("/terminals/t");
+    f.controller.update({});
+  });
+  await act(async () => {
+    f.controller.changeScreen(url);
+    f.controller.update({});
+  });
+  f.focus(0, 0);
+  await f.press(" ", "l");
+}
+
+it("会話から外の画面へ移って会話へ戻ると、会話を読み込み直さなくても Space l でストックの一覧が開く", async () => {
+  const f = await fixture();
+  try {
+    await leaveAndReturn(f);
+    expect(await screen.findByRole("region", { name: "ストック: 予約の会話" })).toBeVisible();
+  } finally {
+    f.close();
+  }
+});
+
+it("記録を消した会話へ外の画面から戻ると、Space l で会話を開くよう知らせ、ストックの一覧を開かない", async () => {
+  const f = await fixture();
+  try {
+    act(() => f.workspace.forget("c"));
+    await leaveAndReturn(f);
+    expect(f.controller.snapshot().notice?.message).toBe("会話を開いてから使えます");
+    expect(f.controller.right.current).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+it("ストックに入ったことの無い会話へ外の画面から移ると、Space l で会話を開くよう知らせる", async () => {
+  const f = await fixture(undefined, undefined, undefined, undefined, undefined, (id) =>
+    id === "thread" ? { id, title: "前提のスレッド", issueId: null } : undefined,
+  );
+  try {
+    await leaveAndReturn(f, "/conversations/thread");
+    expect(f.controller.snapshot().notice?.message).toBe("会話を開いてから使えます");
+    expect(f.controller.right.current).toBeNull();
   } finally {
     f.close();
   }
