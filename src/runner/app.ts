@@ -103,6 +103,7 @@ export async function startRunnerApp(options: {
       },
     });
     const imageFiles = createImageFiles(env.directories.data);
+    const store = new SqliteConversationStore(database.sqlite, database.directories.state);
     const runtime = new ConversationRuntime({
       canResume: (conversation) =>
         Promise.resolve(
@@ -111,7 +112,7 @@ export async function startRunnerApp(options: {
             conversation.kind === "impl") &&
             allows(conversation.projectId, conversation.kind),
         ),
-      store: new SqliteConversationStore(database.sqlite, database.directories.state),
+      store,
       agent,
       images: imageFiles,
       toolImages: imageFiles,
@@ -155,7 +156,7 @@ export async function startRunnerApp(options: {
         });
       },
     });
-    const recapRepository = createRunnerRecapRepository(database.db);
+    const recapRepository = createRunnerRecapRepository(database.db, store);
     const files = createDecisionFileStore({
       directory: env.directories.data,
       exists: (id) => recapRepository.exists(id),
@@ -178,6 +179,30 @@ export async function startRunnerApp(options: {
           message: "会話の目次と決まったことを更新できませんでした。",
           error,
         }),
+      autoClosed: (id, closed) => {
+        changes.publish({
+          kind: "conversation_auto_closed",
+          conversation_id: id,
+          closed_at: closed.closedAt,
+        });
+        changes.publish({
+          kind: "conversation",
+          conversation_id: id,
+          seq: closed.seq,
+          run_state: closed.runState,
+          project_id: closed.projectId,
+          issue_id: closed.issueId,
+        });
+        void runtime.releaseAutoClosed(id, closed.threads).catch((error: unknown) =>
+          log({
+            level: "warn",
+            component: "runner.agent",
+            conversation_id: id,
+            message: "自動で閉じた会話の実行を手放せませんでした。",
+            error,
+          }),
+        );
+      },
     });
     const titles = new TitleSummaries({
       store: runtime.store,

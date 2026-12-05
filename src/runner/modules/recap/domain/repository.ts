@@ -1,3 +1,5 @@
+import type { RunState } from "../../../../shared/events";
+
 export type RecapConversation = {
   id: string;
   path: string;
@@ -12,6 +14,15 @@ export type RecapTurn = {
   startSeq: number;
   endSeq: number;
   events: { seq: number; type: string; payload: unknown; createdAt: number }[];
+};
+
+export type AutoClosed = {
+  closedAt: number;
+  seq: number;
+  runState: RunState;
+  projectId: string;
+  issueId: string | null;
+  threads: string[];
 };
 
 export interface RecapRepository {
@@ -33,5 +44,6 @@ export interface RecapRepository {
       questions: { id: string; seq: number; text: string }[];
       answered: string[];
     },
-  ): void;
+    now: number,
+  ): AutoClosed | null;
 }

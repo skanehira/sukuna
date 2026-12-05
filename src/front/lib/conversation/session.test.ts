@@ -203,6 +203,41 @@ it.each(["gap", "reconnect", "resync"])(
   },
 );
 
+describe("（US-084）自動で閉じた記録", () => {
+  const autoClosed = (seq: number): Event => ({
+    seq,
+    createdAt: seq,
+    type: "auto_closed",
+    payload: { issues: [12] },
+  });
+  async function sendAfter(f: ReturnType<typeof fixture>, record: () => void) {
+    await f.session.load();
+    const disconnect = f.session.connect();
+    record();
+    const controller = f.session.controller;
+    controller.openPrompt(controller.options.prompt!()!);
+    controller.setPromptDraft("続きをお願いします");
+    controller.snapshot().prompt!.change!("続きをお願いします");
+    await controller.submitPrompt(controller.promptText());
+    disconnect();
+    return controller.snapshot().notice;
+  }
+
+  it("開いている会話に届くと、閉じた会話として扱い、送ったときに再開を知らせる", async () => {
+    const f = fixture();
+    const notice = await sendAfter(f, () => f.session.receiveEvent(autoClosed(2)));
+    expect(notice).toEqual({ message: "送りました。会話を再開し、一覧に戻します", kind: "info" });
+  });
+
+  it("開き直した会話の履歴にあるだけなら、閉じた会話として扱わない", async () => {
+    const f = fixture();
+    f.events.push(autoClosed(2));
+    f.data.conversation.lastSeq = 2;
+    const notice = await sendAfter(f, () => {});
+    expect(notice).toEqual({ message: "送りました", kind: "info" });
+  });
+});
+
 it("初回のページ取得中に後続seqが届いても、取得した前の記録を先に出す", async () => {
   const f = fixture();
   let pageReady = () => {};

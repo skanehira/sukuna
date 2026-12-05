@@ -738,6 +738,15 @@ export class ConversationSession {
     if (endsPartialReply(event)) this.reply = "";
     const data = this.state.data;
     if (!data) return;
+    if (
+      event.type === "auto_closed" &&
+      event.seq > data.conversation.lastSeq &&
+      data.conversation.closedAt === null
+    )
+      this.state.data = {
+        ...data,
+        conversation: { ...data.conversation, closedAt: event.createdAt },
+      };
     let source: ResultSource | undefined;
     if (event.type === "tool_result") {
       const { use, follows } = resultSource(this.blocks, event);

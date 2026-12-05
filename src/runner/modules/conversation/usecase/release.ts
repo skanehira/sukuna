@@ -25,3 +25,20 @@ export async function releaseUnlocked(
   this.forgetBackgroundTasks(id);
   return ok({ runState: this.store.get(id)?.runState ?? c.runState });
 }
+
+export async function releaseAutoClosed(
+  this: ConversationRuntime,
+  id: string,
+  threads: string[],
+): Promise<void> {
+  for (const target of [id, ...threads])
+    await this.serial(target, async () => {
+      const current = this.store.get(target);
+      const idle =
+        current?.runState === "idle" ||
+        (current?.runState === "stopped" && current.stopReason === "user");
+      if (!idle || this.store.get(id)?.closedAt == null) return ok(undefined);
+      const released = await releaseUnlocked.call(this, target);
+      return released.map(() => undefined);
+    });
+}

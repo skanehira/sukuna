@@ -448,6 +448,17 @@ describe("会話の行", () => {
       ]);
     },
   );
+  it.each([
+    { issues: [12], text: "issue #12 を作ったので、この会話を閉じました。続きを送ると再開します" },
+    {
+      issues: [12, 13],
+      text: "issue #12、#13 を作ったので、この会話を閉じました。続きを送ると再開します",
+    },
+  ])("（US-084）issue $issues を作って自動で閉じた記録は、区切りの行で出す", ({ issues, text }) => {
+    expect(
+      eventLines(event(9, { type: "auto_closed", payload: { issues } }), "c1", "/project"),
+    ).toEqual([{ kind: "separator", text, seq: 9 }]);
+  });
   it("切替一覧はプロジェクトごとに会話・対象 issue・開始メニューを並べ、現在のプロジェクトだけ worktree の開始を出す", () => {
     const projects = [
       {

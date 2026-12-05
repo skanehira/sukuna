@@ -136,6 +136,11 @@ export const runnerNoticeSchema = z.discriminatedUnion("kind", [
       ]),
     ),
   }),
+  z.object({
+    kind: z.literal("conversation_auto_closed"),
+    conversation_id: z.string(),
+    closed_at: z.number().int().nonnegative(),
+  }),
   z.object({ kind: z.literal("usage_windows"), windows: usageWindowsSchema }),
   z.object({
     kind: z.literal("issue"),

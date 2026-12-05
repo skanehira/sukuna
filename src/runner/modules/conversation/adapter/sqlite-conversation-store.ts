@@ -406,56 +406,57 @@ export class SqliteConversationStore implements ConversationStore {
       .all(id, taskId) as { agentToolUseId: string | null }[];
   }
   append(id: string, input: ConversationEvent, now: number): StoredEvent | null {
-    return this.withWorkspace(id, () => {
-      const event = eventSchema.parse(input);
-      const c = this.get(id);
-      if (!c) throw new Error("会話がありません。");
-      if (event.sdkUuid && this.recorded(id, event.sdkUuid)) return null;
-      const seq = c.lastSeq + 1;
+    return this.withWorkspace(id, () => this.appendUnreserved(id, input, now));
+  }
+  appendUnreserved(id: string, input: ConversationEvent, now: number): StoredEvent | null {
+    const event = eventSchema.parse(input);
+    const c = this.get(id);
+    if (!c) throw new Error("会話がありません。");
+    if (event.sdkUuid && this.recorded(id, event.sdkUuid)) return null;
+    const seq = c.lastSeq + 1;
+    this.sqlite
+      .prepare(
+        "INSERT INTO conversation_events (conversation_id, seq, type, payload, sdk_uuid, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      )
+      .run(id, seq, event.type, JSON.stringify(event.payload), event.sdkUuid ?? null, now);
+    const stopReason =
+      event.type === "stopped"
+        ? event.payload.reason
+        : event.type === "user_message" || event.type === "resumed"
+          ? null
+          : c.stopReason;
+    const resetsAt =
+      event.type === "stopped"
+        ? (event.payload.resets_at ?? null)
+        : event.type === "user_message" || event.type === "resumed"
+          ? null
+          : c.resetsAt;
+    this.sqlite
+      .prepare(
+        "UPDATE conversations SET last_seq = ?, run_state = ?, stop_reason = ?, resets_at = ?, last_activity_at = ? WHERE id = ?",
+      )
+      .run(
+        seq,
+        nextRunState(c.runState, event),
+        stopReason,
+        resetsAt,
+        event.type === "background_tasks" ? c.lastActivityAt : now,
+        id,
+      );
+    if (event.type === "user_message" && event.payload.origin !== "flow")
       this.sqlite
         .prepare(
-          "INSERT INTO conversation_events (conversation_id, seq, type, payload, sdk_uuid, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+          `UPDATE conversations SET title=? WHERE id=? AND kind='chat' AND (title IS NULL OR title='新しい会話') AND ${firstUserMessage}`,
         )
-        .run(id, seq, event.type, JSON.stringify(event.payload), event.sdkUuid ?? null, now);
-      const stopReason =
-        event.type === "stopped"
-          ? event.payload.reason
-          : event.type === "user_message" || event.type === "resumed"
-            ? null
-            : c.stopReason;
-      const resetsAt =
-        event.type === "stopped"
-          ? (event.payload.resets_at ?? null)
-          : event.type === "user_message" || event.type === "resumed"
-            ? null
-            : c.resetsAt;
-      this.sqlite
-        .prepare(
-          "UPDATE conversations SET last_seq = ?, run_state = ?, stop_reason = ?, resets_at = ?, last_activity_at = ? WHERE id = ?",
-        )
-        .run(
-          seq,
-          nextRunState(c.runState, event),
-          stopReason,
-          resetsAt,
-          event.type === "background_tasks" ? c.lastActivityAt : now,
-          id,
-        );
-      if (event.type === "user_message" && event.payload.origin !== "flow")
+        .run(provisionalTitle(event.payload.text), id, id, seq);
+    if (event.type === "question")
+      for (const [index, q] of event.payload.questions.entries())
         this.sqlite
           .prepare(
-            `UPDATE conversations SET title=? WHERE id=? AND kind='chat' AND (title IS NULL OR title='新しい会話') AND ${firstUserMessage}`,
+            "INSERT INTO questions (id, conversation_id, seq, kind, text, answered) VALUES (?, ?, ?, 'choice', ?, 0)",
           )
-          .run(provisionalTitle(event.payload.text), id, id, seq);
-      if (event.type === "question")
-        for (const [index, q] of event.payload.questions.entries())
-          this.sqlite
-            .prepare(
-              "INSERT INTO questions (id, conversation_id, seq, kind, text, answered) VALUES (?, ?, ?, 'choice', ?, 0)",
-            )
-            .run(`${id}:${seq}:${index}`, id, seq, q.question);
-      return { ...event, conversationId: id, seq, createdAt: now };
-    });
+          .run(`${id}:${seq}:${index}`, id, seq, q.question);
+    return { ...event, conversationId: id, seq, createdAt: now };
   }
   stageAccepted(instruction: AcceptedInstruction): void {
     this.sqlite

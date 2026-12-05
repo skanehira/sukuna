@@ -5,6 +5,7 @@ import {
   removeTempHome,
   type OpenedDatabase,
 } from "../../../../shared/db/test-helpers";
+import { SqliteConversationStore } from "../../conversation/adapter/sqlite-conversation-store";
 import { createRunnerRecapRepository } from "./repository";
 
 let home: string;
@@ -36,7 +37,145 @@ it("US-073: 開発者の発言の後に前の番の文章の質問を足して�
   question.run("earlier", 2, "前の番の質問");
   question.run("current", 4, "今の番の質問");
 
-  expect(createRunnerRecapRepository(database.db).questions("c")).toEqual([
+  const store = new SqliteConversationStore(database.sqlite, database.directories.state);
+  expect(createRunnerRecapRepository(database.db, store).questions("c")).toEqual([
     { id: "current", text: "今の番の質問" },
   ]);
 });
+
+function closableConversation() {
+  database.sqlite
+    .prepare(
+      "INSERT INTO issues (id,project_id,number,title,body,state,created_conversation_id,created_at,updated_at) VALUES ('i','p',1,'題名','','triage','c',5,5)",
+    )
+    .run();
+  const repository = createRunnerRecapRepository(
+    database.db,
+    new SqliteConversationStore(database.sqlite, database.directories.state),
+  );
+  const columns = database.sqlite.prepare(
+    "SELECT closed_at AS closedAt, no_question_turn_at AS noQuestionTurnAt FROM conversations WHERE id='c'",
+  );
+  return {
+    turnEnds(...times: number[]) {
+      const event = database.sqlite.prepare(
+        "INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES ('c',?,'turn_end','{}',?)",
+      );
+      times.forEach((at, index) => event.run(index + 1, at));
+      database.sqlite.prepare("UPDATE conversations SET last_seq=? WHERE id='c'").run(times.length);
+    },
+    save: (reflectedSeq: number, endSeq: number, createdAt: number, now: number) =>
+      repository.save(
+        "c",
+        reflectedSeq,
+        {
+          startSeq: endSeq,
+          endSeq,
+          events: [{ seq: endSeq, type: "turn_end", payload: {}, createdAt }],
+        },
+        { title: null, questions: [], answered: [] },
+        now,
+      ),
+    columns: () => columns.get(),
+  };
+}
+
+it("US-084: issue を作った会話で、反映した番の後に別の番が終わっていれば閉じず、最後の番を反映したときに閉じる", () => {
+  const conversation = closableConversation();
+  conversation.turnEnds(11, 21);
+
+  expect(conversation.save(0, 1, 11, 30)).toBeNull();
+  expect(conversation.columns()).toEqual({ closedAt: null, noQuestionTurnAt: null });
+
+  expect(conversation.save(1, 2, 21, 40)).toEqual({
+    closedAt: 40,
+    seq: 3,
+    runState: "idle",
+    projectId: "p",
+    issueId: null,
+    threads: [],
+  });
+  expect(conversation.columns()).toEqual({ closedAt: 40, noQuestionTurnAt: 21 });
+});
+
+const threadTurnEnd =
+  "INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES ('t',1,'turn_end','{}',1)";
+const thread = (columns: string, values: string) =>
+  `INSERT INTO conversations (id,project_id,kind,parent_conversation_id,cwd${columns}) VALUES ('t','p','thread','c','/p'${values})`;
+it.each([
+  {
+    name: "届く前の指示がある",
+    setup:
+      "INSERT INTO queued_instructions (id,conversation_id,text,position,created_at) VALUES ('q','c','次',1,1)",
+    closes: false,
+    records: false,
+  },
+  {
+    name: "裏のタスクの数が残る",
+    setup: "UPDATE conversations SET background_tasks=1 WHERE id='c'",
+    closes: false,
+    records: false,
+  },
+  {
+    name: "待っている内訳がある",
+    setup: `UPDATE conversations SET background_wait='{"tasks":[]}' WHERE id='c'`,
+    closes: false,
+    records: false,
+  },
+  {
+    name: "スレッドの最後の番が反映されていない",
+    setup: `${thread("", "")}; ${threadTurnEnd}`,
+    closes: false,
+    records: true,
+  },
+  {
+    name: "スレッドの最後の番の反映に失敗している",
+    setup: `${thread(",recap_failed_at", ",1")}; ${threadTurnEnd}`,
+    closes: true,
+    records: true,
+  },
+  {
+    name: "スレッドの前の番の反映に失敗し、最後の番が反映されていない",
+    setup: `${thread(",recap_failed_at,last_seq", ",2,2")}; ${threadTurnEnd}; INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES ('t',2,'turn_end','{}',5)`,
+    closes: false,
+    records: true,
+  },
+  {
+    name: "スレッドに判断待ちの質問がある",
+    setup: `${thread("", "")}; INSERT INTO questions (id,conversation_id,seq,kind,text) VALUES ('tq','t',1,'text','どうしますか？')`,
+    closes: false,
+    records: true,
+  },
+  {
+    name: "スレッドの裏のタスクの数が残る",
+    setup: thread(",background_tasks", ",1"),
+    closes: false,
+    records: true,
+  },
+  {
+    name: "スレッドの待っている内訳がある",
+    setup: thread(",background_wait", `,'{"tasks":[]}'`),
+    closes: false,
+    records: true,
+  },
+  {
+    name: "作業中のスレッドが閉じている",
+    setup: thread(",run_state,closed_at", ",'working',3"),
+    closes: true,
+    records: true,
+  },
+])(
+  "US-084: issue を作った会話の最後の番を反映するとき、$name なら、閉じるのは $closes で、質問なしの番の時刻を書くのは $records",
+  ({ setup, closes, records }) => {
+    const conversation = closableConversation();
+    conversation.turnEnds(11);
+    database.sqlite.exec(setup);
+
+    conversation.save(0, 1, 11, 30);
+
+    expect(conversation.columns()).toEqual({
+      closedAt: closes ? 30 : null,
+      noQuestionTurnAt: records ? 11 : null,
+    });
+  },
+);

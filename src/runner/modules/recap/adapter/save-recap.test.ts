@@ -36,8 +36,10 @@ it("保存の直前に会話が削除されていれば、ファイルも SQLite
       repository: { save },
       files: createDecisionFileStore({ directory: join(root, "data"), exists: () => false }),
       pending,
+      clock: { now: () => 0 },
       id: () => "q",
       failure: () => {},
+      autoClosed: () => {},
     },
     {
       id: "c",

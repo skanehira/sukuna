@@ -5,7 +5,12 @@ import type { DecisionFileStore } from "../../../../shared/recap/ports";
 import type { Clock } from "../../conversation/domain/clock";
 import type { PendingRecaps } from "../domain/pending-recap";
 import { saveRecap } from "./save-recap";
-import type { RecapConversation, RecapRepository, RecapTurn } from "../domain/repository";
+import type {
+  AutoClosed,
+  RecapConversation,
+  RecapRepository,
+  RecapTurn,
+} from "../domain/repository";
 import type { SummarizerPort } from "../domain/summarizer-port";
 import { applySummary, turnLines } from "../domain/turn-summary";
 
@@ -19,6 +24,7 @@ type Dependencies = {
   uuid: () => string;
   changed: (id: string) => void;
   failure: (id: string, error: unknown) => void;
+  autoClosed: (id: string, closed: AutoClosed) => void;
 };
 
 type Job = {

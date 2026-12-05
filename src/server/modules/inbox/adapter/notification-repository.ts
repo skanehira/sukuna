@@ -42,7 +42,7 @@ export function createNotificationRepository(sqlite: Database.Database): Notific
   );
   const withdrawal = sqlite.prepare(`
     SELECT id, target_id AS targetId FROM notifications
-    WHERE dismissed_at IS NULL AND target_kind = 'conversation'
+    WHERE (dismissed_at IS NULL OR @includeDismissed = 1) AND target_kind = 'conversation'
       AND CASE @kind
         WHEN 'notifications' THEN id IN (SELECT value FROM json_each(@ids))
         ELSE target_id IN (SELECT value FROM json_each(@ids))
@@ -84,8 +84,12 @@ export function createNotificationRepository(sqlite: Database.Database): Notific
     dismissProject: (id, at) => {
       project.run({ id, at });
     },
-    withdrawalGroups({ kind, ids }) {
-      const rows = withdrawal.all({ kind, ids: JSON.stringify(ids) }) as {
+    withdrawalGroups({ kind, ids, includeDismissed }) {
+      const rows = withdrawal.all({
+        kind,
+        ids: JSON.stringify(ids),
+        includeDismissed: includeDismissed ? 1 : 0,
+      }) as {
         id: string;
         targetId: string;
       }[];

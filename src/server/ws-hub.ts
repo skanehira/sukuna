@@ -36,7 +36,10 @@ type NotificationOptions = {
   onError?(error: unknown): void;
   notificationPush?: NotificationPush;
 };
-type HubOptions = { timeline?: TimelineWatch } & (NotificationOptions | { inbox?: never });
+type HubOptions = {
+  timeline?: TimelineWatch;
+  autoClosed?: (conversationId: string, closedAt: number) => void;
+} & (NotificationOptions | { inbox?: never });
 
 export class WsHub {
   private clients = new Map<HubClient, Connection>();
@@ -47,9 +50,11 @@ export class WsHub {
   private snapshotPending = true;
   private notificationError?: (error: unknown) => void;
   private timeline?: TimelineWatch;
+  private autoClosed?: HubOptions["autoClosed"];
   constructor(database: Database.Database, options?: HubOptions) {
     this.database = database;
     this.timeline = options?.timeline;
+    this.autoClosed = options?.autoClosed;
     if (!options?.inbox) return;
     const { inbox } = options;
     this.notificationError = (error) => options.onError?.(error);
@@ -311,6 +316,8 @@ export class WsHub {
       this.publish({ topic, seq: notice.seq, type: "changed", payload: {} });
       this.inbox([], [notice.issue_id], [notice.project_id]);
     } else if (notice.kind === "project") this.inbox([], [], [notice.project_id]);
+    else if (notice.kind === "conversation_auto_closed")
+      this.autoClosed?.(notice.conversation_id, notice.closed_at);
     else if (notice.kind === "usage_windows") {
       const message: ServerMessage = {
         topic: "app",

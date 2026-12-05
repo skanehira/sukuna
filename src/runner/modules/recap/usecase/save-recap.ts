@@ -3,14 +3,22 @@ import type { DecisionFileStore } from "../../../../shared/recap/ports";
 import { readDecisionRecap } from "../../../../shared/recap/decision-file";
 import { addDecisions } from "../domain/decisions";
 import type { PendingRecap, PendingRecaps } from "../domain/pending-recap";
-import type { RecapConversation, RecapRepository, RecapTurn } from "../domain/repository";
+import type {
+  AutoClosed,
+  RecapConversation,
+  RecapRepository,
+  RecapTurn,
+} from "../domain/repository";
+import type { Clock } from "../../conversation/domain/clock";
 
 type Dependencies = {
   repository: Pick<RecapRepository, "save">;
   files: DecisionFileStore;
   pending: PendingRecaps;
+  clock: Pick<Clock, "now">;
   id: () => string;
   failure: (id: string, error: unknown) => void;
+  autoClosed: (id: string, closed: AutoClosed) => void;
 };
 
 export function saveRecap(
@@ -57,10 +65,16 @@ export function saveRecap(
     }
     if (saved.isErr()) throw new Error(saved.error.message);
   }
-  deps.repository.save(id, reflectedSeq, turn, {
-    ...summary,
-    questions: summary.questions.map((question) => ({ ...question, id: deps.id() })),
-  });
+  const closed = deps.repository.save(
+    id,
+    reflectedSeq,
+    turn,
+    {
+      ...summary,
+      questions: summary.questions.map((question) => ({ ...question, id: deps.id() })),
+    },
+    deps.clock.now(),
+  );
   if (summary.decisions.length) {
     try {
       deps.pending.remove(id);
@@ -68,4 +82,5 @@ export function saveRecap(
       deps.failure(id, error);
     }
   }
+  if (closed) deps.autoClosed(id, closed);
 }

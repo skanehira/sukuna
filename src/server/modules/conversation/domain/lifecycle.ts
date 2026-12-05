@@ -69,12 +69,13 @@ export interface LifecycleRepository {
   close(id: string, at: number, conversationIds: string[]): void;
   pendingWithdrawal(id: string, at: number): string[] | undefined;
   completeWithdrawal(id: string, at: number): void;
+  notificationsBefore(id: string, at: number): string[];
   delete(ids: string[]): void;
 }
 
 export type WithdrawalTarget =
   | { kind: "conversations"; ids: string[] }
-  | { kind: "notifications"; ids: string[] };
+  | { kind: "notifications"; ids: string[]; includeDismissed?: true };
 
 export interface LifecycleDependencies {
   repository: LifecycleRepository;
