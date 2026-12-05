@@ -845,3 +845,270 @@ describe("値の欄", () => {
     expect(save).not.toHaveBeenCalled();
   });
 });
+
+describe("ツリーの行の省略", () => {
+  const ROW_HEIGHT = 26;
+  type Geometry = {
+    screenWidth: number;
+    textLeft: number;
+    widths: Record<string, { shown: number; full: number }>;
+    scrollTop?: number;
+  };
+
+  function measure(geometry: Geometry) {
+    const of = (element: HTMLElement) =>
+      element.classList.contains("item-text")
+        ? geometry.widths[element.textContent ?? ""]
+        : undefined;
+    const top = (element: Element) =>
+      Number(element.closest<HTMLElement>("[data-line]")?.dataset.line ?? 0) * ROW_HEIGHT -
+      (geometry.scrollTop ?? 0);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this === document.documentElement ? geometry.screenWidth : (of(this)?.shown ?? 0);
+    });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return of(this)?.full ?? 0;
+    });
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.getAttribute("role") === "listbox")
+        return new DOMRect(0, 0, geometry.screenWidth, 10_000);
+      const width = of(this);
+      if (width) return new DOMRect(geometry.textLeft, top(this), width.shown, ROW_HEIGHT);
+      if (this.matches("[data-line]"))
+        return new DOMRect(geometry.textLeft - 20, top(this), 200, ROW_HEIGHT);
+      return new DOMRect(0, 0, 0, 0);
+    });
+  }
+
+  function observeResizes() {
+    const observers: { notify: () => void; targets: Element[] }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        targets: Element[] = [];
+        constructor(notify: () => void) {
+          observers.push({ notify, targets: this.targets });
+        }
+        observe(target: Element) {
+          this.targets.push(target);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    return (target: Element) =>
+      act(() =>
+        observers
+          .filter((observer) => observer.targets.includes(target))
+          .forEach((observer) => observer.notify()),
+      );
+  }
+
+  const treeLine = (value: string, id: string, open?: () => void): LineInfo => ({
+    kind: "tree",
+    id,
+    text: value,
+    ...(open ? { open } : {}),
+  });
+
+  function tree(lines: LineInfo[], focus: "tree" | "main") {
+    const controller = new BufferController();
+    render(
+      <Layout
+        controller={controller}
+        tree={
+          <Frame title="sukuna" side="tree">
+            <ItemWindow side="tree" viewName="tree" lines={lines} onReady={() => {}} />
+          </Frame>
+        }
+        main={
+          <Frame title="一覧" side="main">
+            <ItemWindow side="main" lines={[text("本文")]} onReady={() => {}} />
+          </Frame>
+        }
+      />,
+    );
+    act(() => controller.focus(focus));
+    return { controller, window: itemWindow("sukuna") };
+  }
+
+  const fullTexts = () =>
+    screen
+      .queryAllByRole("tooltip")
+      .map((element) => element.querySelector(".item-text")?.textContent);
+  const LONG = "  会話: Webhook の二重受信で注文が 2 回確定する不具合の調査";
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("ファイルツリーで長い名前のファイルの行にカーソルを当てると、全文の表示が左へ寄り、右端が画面の右端から 8px 内側にそろう", () => {
+    const name = "      reservation-expiry-scheduler.when-payment-webhook-arrives-twice.ts";
+    measure({
+      screenWidth: 1280,
+      textLeft: 1020,
+      widths: { "  ▸ src": { shown: 40, full: 40 }, [name]: { shown: 240, full: 600 } },
+    });
+    const controller = new BufferController();
+    render(
+      <Layout
+        controller={controller}
+        main={
+          <Frame title="一覧" side="main">
+            <ItemWindow side="main" lines={[text("本文")]} onReady={() => {}} />
+          </Frame>
+        }
+        right={
+          <Frame title="ファイル" side="right">
+            <ItemWindow
+              side="right"
+              viewName="file-tree"
+              lines={[treeLine("  ▸ src", "src"), { ...treeLine(name, "file"), mark: "●" }]}
+              onReady={() => {}}
+            />
+          </Frame>
+        }
+      />,
+    );
+    act(() => controller.focus("right"));
+
+    press(itemWindow("ファイル"), "j");
+
+    const full = screen.getByRole("tooltip");
+    expect({
+      mark: full.querySelector(".item-mark")?.textContent,
+      text: full.querySelector(".item-text")?.textContent,
+      right: parseFloat(full.style.left) + parseFloat(full.style.width),
+      width: full.style.width,
+    }).toEqual({ mark: "●", text: name, right: 1280 - 8, width: `${16 + 600 + 1 + 4 + 12 + 2}px` });
+  });
+
+  it("ウィンドウを操作していないとき、文字が切れている行にマウスを乗せると全文が出て、全文の表示へ移っても出たままで、行と全文の表示の外へ出ると消える", () => {
+    measure({ screenWidth: 1440, textLeft: 20, widths: { [LONG]: { shown: 200, full: 420 } } });
+    const { window } = tree([treeLine("一覧", "home"), treeLine(LONG, "long")], "main");
+    const row = itemRows(window)[1];
+
+    fireEvent.mouseEnter(row);
+    const shown = fullTexts();
+    fireEvent.mouseLeave(row, { relatedTarget: screen.getByRole("tooltip") });
+    const onFull = fullTexts();
+    fireEvent.mouseLeave(screen.getByRole("tooltip"), { relatedTarget: document.body });
+    const leftFull = fullTexts();
+    fireEvent.mouseEnter(row);
+    fireEvent.mouseLeave(row, { relatedTarget: document.body });
+
+    expect({ shown, onFull, leftFull, leftRow: fullTexts() }).toEqual({
+      shown: [LONG],
+      onFull: [LONG],
+      leftFull: [],
+      leftRow: [],
+    });
+  });
+
+  it("文字が切れていない行には、カーソルを当ててもマウスを乗せても全文の表示が出ず、切れている行には出る", () => {
+    measure({
+      screenWidth: 1440,
+      textLeft: 20,
+      widths: { "  会話: 短い題名": { shown: 120, full: 120 }, [LONG]: { shown: 200, full: 420 } },
+    });
+    const { window } = tree(
+      [treeLine("  会話: 短い題名", "short"), treeLine(LONG, "long")],
+      "tree",
+    );
+
+    fireEvent.mouseEnter(itemRows(window)[0]);
+    const short = fullTexts();
+    press(window, "j");
+
+    expect({ short, long: fullTexts() }).toEqual({ short: [], long: [LONG] });
+  });
+
+  it("全文の表示をクリックするとその行にカーソルが置かれ、ダブルクリックするとその行を開く", async () => {
+    measure({ screenWidth: 1440, textLeft: 20, widths: { [LONG]: { shown: 200, full: 420 } } });
+    const open = vi.fn();
+    const { window, controller } = tree(
+      [treeLine("一覧", "home"), treeLine(LONG, "long", open)],
+      "main",
+    );
+    fireEvent.mouseEnter(itemRows(window)[1]);
+
+    fireEvent.mouseDown(screen.getByRole("tooltip"));
+    const picked = [controller.snapshot().active, cursorText(window)];
+    fireEvent.doubleClick(screen.getByRole("tooltip"));
+    await flush();
+
+    expect(picked).toEqual(["tree", LONG]);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("全文の表示は字の頭を元の行にそろえて重なり、スクロールすると行と一緒に動き、行がウィンドウの上か下の外へ出ると消える", () => {
+    const geometry: Geometry = {
+      screenWidth: 1440,
+      textLeft: 20,
+      widths: { [LONG]: { shown: 200, full: 420 } },
+    };
+    measure(geometry);
+    const { window } = tree([treeLine("一覧", "home"), treeLine(LONG, "long")], "tree");
+    press(window, "j");
+    const left = screen.getByRole("tooltip").style.left;
+    const tops = [screen.getByRole("tooltip").style.top];
+
+    geometry.scrollTop = 20;
+    fireEvent.scroll(window);
+    tops.push(screen.getByRole("tooltip").style.top);
+    geometry.scrollTop = 30;
+    fireEvent.scroll(window);
+    const aboveWindow = fullTexts();
+    geometry.scrollTop = 20 - 10_000;
+    fireEvent.scroll(window);
+
+    expect({ left, tops, aboveWindow, belowWindow: fullTexts() }).toEqual({
+      left: `${20 - 4 - 1}px`,
+      tops: ["25px", "5px"],
+      aboveWindow: [],
+      belowWindow: [],
+    });
+  });
+
+  it("ウィンドウの幅が変わって文字が切れなくなると、カーソルの行の全文の表示が消える", () => {
+    const geometry: Geometry = {
+      screenWidth: 1440,
+      textLeft: 20,
+      widths: { [LONG]: { shown: 200, full: 420 } },
+    };
+    measure(geometry);
+    const resize = observeResizes();
+    const { window } = tree([treeLine("一覧", "home"), treeLine(LONG, "long")], "tree");
+    press(window, "j");
+    const before = fullTexts();
+
+    geometry.widths[LONG] = { shown: 420, full: 420 };
+    resize(window);
+
+    expect({ before, after: fullTexts() }).toEqual({ before: [LONG], after: [] });
+  });
+
+  it("画面の幅が狭くなると、カーソルの行の全文の表示が左へ寄り、右端が新しい画面の右端から 8px 内側にそろう", () => {
+    const geometry: Geometry = {
+      screenWidth: 1440,
+      textLeft: 20,
+      widths: { [LONG]: { shown: 200, full: 420 } },
+    };
+    measure(geometry);
+    const resize = observeResizes();
+    const { window } = tree([treeLine("一覧", "home"), treeLine(LONG, "long")], "tree");
+    press(window, "j");
+
+    geometry.screenWidth = 400;
+    resize(document.documentElement);
+
+    const full = screen.getByRole("tooltip");
+    expect(parseFloat(full.style.left) + parseFloat(full.style.width)).toBe(400 - 8);
+  });
+});
