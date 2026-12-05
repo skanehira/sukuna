@@ -26,8 +26,14 @@ export function acceptCompletion(
   text: string,
   word: { from: number; to: number },
   insert: string,
+  continues = false,
 ): { text: string; cursor: number } {
   const after = text.slice(word.to);
+  if (continues)
+    return {
+      text: `${text.slice(0, word.from)}${insert}${after}`,
+      cursor: word.from + insert.length,
+    };
   const space = blank.test(after.charAt(0)) ? "" : " ";
   return {
     text: `${text.slice(0, word.from)}${insert}${space}${after}`,
@@ -39,7 +45,12 @@ export function stepSelection(selected: number, count: number, step: 1 | -1): nu
   return (selected + step + count) % count;
 }
 
-export type CompletionItem = { insert: string; label: string; description: string };
+export type CompletionItem = {
+  insert: string;
+  label: string;
+  description: string;
+  continues?: boolean;
+};
 export type CompletionAnswer =
   | { kind: "items"; items: CompletionItem[]; note?: string }
   | { kind: "message"; text: string };

@@ -72,11 +72,24 @@ import {
   type ResultSource,
   type ToolResultEvent,
 } from "./lines";
-import { fileItem, matchFiles, matchSkills, skillItem } from "./completion-sources";
-import type { CompletionSource, CompletionSpec } from "../../buffer/completion-window";
+import {
+  directoryItem,
+  fileItem,
+  matchDirectoryEntries,
+  matchFiles,
+  matchSkills,
+  skillItem,
+  splitPathTerm,
+} from "./completion-sources";
+import type {
+  CompletionAnswer,
+  CompletionSource,
+  CompletionSpec,
+} from "../../buffer/completion-window";
 import type {
   Commands,
   ConversationApi,
+  DirectoryListing,
   DraftContent,
   DraftRequest,
   Event,
@@ -1262,11 +1275,14 @@ export class ConversationSession {
         },
       );
     };
+    const directories = this.directorySource();
     return {
       char: "@",
       anywhere: true,
       name: "ファイル",
       query: (term) => {
+        const path = splitPathTerm(term);
+        if (path) return directories(path.directory, path.prefix);
         if (files.kind === "idle") load();
         if (files.kind === "failed")
           return {
@@ -1282,6 +1298,49 @@ export class ConversationSession {
             : {}),
         };
       },
+    };
+  }
+  private directorySource(): (directory: string, prefix: string) => CompletionAnswer {
+    type Listing =
+      | { kind: "loading" }
+      | { kind: "ready"; listing: DirectoryListing }
+      | { kind: "failed"; message: string };
+    const listings = new Map<string, Listing>();
+    const load = (directory: string) => {
+      const loading: Listing = { kind: "loading" };
+      listings.set(directory, loading);
+      const settle = (next: Listing) => {
+        if (listings.get(directory) !== loading) return;
+        listings.set(directory, next);
+        this.completionChanged();
+        if (next.kind === "failed") listings.delete(directory);
+      };
+      this.api.directory(this.id, directory).then(
+        (listing) => settle({ kind: "ready", listing }),
+        (error: unknown) => settle({ kind: "failed", message: this.reason(error) }),
+      );
+    };
+    return (directory, prefix) => {
+      if (!listings.has(directory)) load(directory);
+      const state = listings.get(directory)!;
+      if (state.kind === "failed")
+        return {
+          kind: "message",
+          text: `ファイルの一覧を読み込めませんでした: ${state.message}`,
+        };
+      if (state.kind === "loading") return { kind: "message", text: "ファイルを読み込んでいます…" };
+      const { listing } = state;
+      if (listing.status === "unreadable")
+        return { kind: "message", text: `ディレクトリを読めません: ${directory}` };
+      return {
+        kind: "items",
+        items: matchDirectoryEntries(listing.entries, prefix).map((entry) =>
+          directoryItem(directory, entry),
+        ),
+        ...(listing.truncated
+          ? { note: "項目が多いため、名前の順の先頭 5,000 件から探しています" }
+          : {}),
+      };
     };
   }
   private completion(): CompletionSpec {

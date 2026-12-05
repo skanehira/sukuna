@@ -33,3 +33,21 @@ it("回答の送信では確認した質問の番号と回答内容を送る", a
     },
   ]);
 });
+
+it("ディレクトリの中身は、探すディレクトリを path のクエリに入れて問い合わせ、応答の項目をそのまま返す", async () => {
+  const paths: string[] = [];
+  const listing = {
+    entries: [{ name: "shop web", directory: true }],
+    truncated: false,
+    status: "listed",
+  };
+  const api = createConversationApi(async (path) => {
+    if (typeof path !== "string") throw new Error("問い合わせ先が文字列ではありません。");
+    paths.push(path);
+    return Response.json(listing);
+  });
+  expect({ listing: await api.directory("c1", "~/src/my dir/"), paths }).toEqual({
+    listing,
+    paths: ["/api/conversations/c1/directory?path=~%2Fsrc%2Fmy%20dir%2F"],
+  });
+});

@@ -84,6 +84,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     upload: async () => ({ image: { id: "img" } }),
     commands: async () => ({ commands: [], loading: false }),
     files: async () => ({ files: [], truncated: false }),
+    directory: async () => ({ entries: [], truncated: false, status: "listed" }),
   };
   let committed: LineInfo[] = [];
   let nextId = 0;

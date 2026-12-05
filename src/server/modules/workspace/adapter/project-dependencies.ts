@@ -1,8 +1,6 @@
-import type { Dirent } from "node:fs";
-import { readdir, realpath, stat } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { err, ok } from "neverthrow";
 import { ulid } from "ulid";
 import type { OpenedDatabase } from "../../../../shared/db/open";
@@ -16,45 +14,33 @@ import type { ProjectDependencies } from "../domain/project-settings";
 import { createGitCli, createProjectGit } from "./git-cli";
 import type { ProjectGit } from "../domain/project-settings";
 import { createProjectRepository } from "./project-repository";
+import {
+  expandHome,
+  isDirectoryAt,
+  nodeDirectories,
+  nodeWait,
+  readDirectoryItems,
+  withinReadLimit,
+  type DirectoryReader,
+  type ReadWait,
+} from "./directory-reader";
 
-type DirectoryReader = {
-  readdir(path: string): Promise<Dirent[]>;
-  stat(path: string): Promise<{ isDirectory(): boolean }>;
-};
-const nodeDirectories: DirectoryReader = {
-  readdir: (path) => readdir(path, { withFileTypes: true }),
-  stat,
-};
-const directoryReadLimitMs = 3000;
-
-async function listDirectory(
+async function listDirectories(
   reader: DirectoryReader,
   path: string,
   accept: (name: string) => boolean,
 ): Promise<DirectoryListing> {
-  let dirents: Dirent[];
-  try {
-    dirents = await reader.readdir(path);
-  } catch (error) {
-    const code = error instanceof Error && "code" in error ? error.code : undefined;
-    return code === "ENOENT" || code === "ENOTDIR" ? { kind: "missing" } : { kind: "unreadable" };
-  }
-  const isDirectory = (target: string) =>
-    reader.stat(target).then(
-      (info) => info.isDirectory(),
-      () => false,
-    );
+  const listing = await readDirectoryItems(reader, path, accept);
+  if (listing.kind !== "listed") return listing;
   const entries = await Promise.all(
-    dirents
-      .filter((dirent) => accept(dirent.name))
-      .map(async (dirent): Promise<DirectoryEntry[]> => {
-        const target = join(path, dirent.name);
-        if (!dirent.isDirectory() && !(dirent.isSymbolicLink() && (await isDirectory(target))))
-          return [];
-        return [{ name: dirent.name, repository: await isDirectory(join(target, ".git")) }];
-      }),
+    listing.entries
+      .filter((entry) => entry.directory)
+      .map(async ({ name }): Promise<DirectoryEntry> => ({
+        name,
+        repository: await isDirectoryAt(reader, join(path, name, ".git")),
+      })),
   );
-  return { kind: "listed", entries: entries.flat() };
+  return { kind: "listed", entries };
 }
 
 type Options = {
@@ -65,7 +51,7 @@ type Options = {
   gh?: GhRunner;
   home?: string;
   directories?: DirectoryReader;
-  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+  wait?: ReadWait;
   now?: () => number;
   id?: () => string;
 };
@@ -74,10 +60,8 @@ export function createProjectDependencies(
   options: Options,
 ): ProjectDependencies {
   const home = options.home ?? homedir();
-  const expandHome = (input: string) =>
-    input === "~" ? home : input.startsWith("~/") ? join(home, input.slice(2)) : input;
   const directories = options.directories ?? nodeDirectories;
-  const wait = options.wait ?? ((ms, signal) => delay(ms, undefined, { signal }));
+  const wait = options.wait ?? nodeWait;
   return {
     repository: createProjectRepository(database),
     transaction: (operation) => database().sqlite.transaction(operation).immediate(),
@@ -90,28 +74,19 @@ export function createProjectDependencies(
           code: "invalid_input",
           message: "パスは / または ~/ で始まる形で指定してください。",
         });
-      const path = expandHome(input);
+      const path = expandHome(home, input);
       try {
         return ok(await realpath(path));
       } catch {
         return err({ code: "invalid_input", message: `パスがありません: ${path}` });
       }
     },
-    async readDirectory(directory, accept) {
-      const abort = new AbortController();
-      const timedOut = wait(directoryReadLimitMs, abort.signal).then(
-        (): DirectoryListing => ({ kind: "unreadable" }),
-        (): DirectoryListing => ({ kind: "unreadable" }),
-      );
-      try {
-        return await Promise.race([
-          listDirectory(directories, expandHome(directory), accept),
-          timedOut,
-        ]);
-      } finally {
-        abort.abort();
-      }
-    },
+    readDirectory: (directory, accept) =>
+      withinReadLimit(
+        wait,
+        () => listDirectories(directories, expandHome(home, directory), accept),
+        { kind: "unreadable" },
+      ),
     git: options.git ?? createProjectGit(createGitCli()),
     github: createProjectGithub(options.gh ?? createGhRunner(process.env.SUKUNA_GH ?? null)),
     id: options.id ?? ulid,

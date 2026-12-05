@@ -153,6 +153,12 @@ export const conversationCommandsSchema = z.object({
   loading: z.boolean(),
 });
 export type ConversationCommands = z.infer<typeof conversationCommandsSchema>;
+export const conversationDirectorySchema = z.object({
+  entries: z.array(z.object({ name: z.string(), directory: z.boolean() })),
+  truncated: z.boolean(),
+  status: z.enum(["listed", "missing", "unreadable"]),
+});
+export type ConversationDirectory = z.infer<typeof conversationDirectorySchema>;
 export type ConversationEventsPage = {
   events: (import("../events").ConversationEvent & {
     seq: number;

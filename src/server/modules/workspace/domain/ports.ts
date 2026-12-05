@@ -31,8 +31,23 @@ export type DiffRecord = { seq: number; createdAt: number; payload: z.infer<type
 export interface SearchClockPort {
   schedule(callback: () => void, milliseconds: number): () => void;
 }
+export type DirectoryItem = { name: string; directory: boolean };
+export type DirectoryRead =
+  | { kind: "listed"; entries: DirectoryItem[] }
+  | { kind: "missing" }
+  | { kind: "unreadable" };
+export interface DirectoryPort {
+  readonly home: string;
+  read(path: string): Promise<DirectoryRead>;
+  withinLimit<T>(work: (signal: AbortSignal) => Promise<T>, timedOut: T): Promise<T>;
+}
+export interface IgnorePort {
+  ignored(cwd: string, paths: string[], signal: AbortSignal): Promise<Set<string>>;
+}
 export type WorkspaceDependencies = {
   fs: FileSystemPort;
   search: SearchPort;
   repository: WorkspaceRepositoryPort;
+  directories: DirectoryPort;
+  ignore: IgnorePort;
 };

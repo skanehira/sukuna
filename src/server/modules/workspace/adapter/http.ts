@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { Result } from "neverthrow";
 import type { WorkspaceDependencies, WorkspaceError } from "../domain/ports";
+import { listDirectory } from "../usecase/list-directory";
 import { listFiles } from "../usecase/list-files";
 import { listChanges } from "../usecase/list-changes";
 import { readFile } from "../usecase/read-file";
@@ -19,6 +20,9 @@ export function createWorkspaceRoutes(deps: WorkspaceDependencies): Hono {
   });
   app.get("/:id/files/content", async (c) =>
     response(c, await readFile(c.req.param("id"), c.req.query("path") ?? "", deps)),
+  );
+  app.get("/:id/directory", async (c) =>
+    response(c, await listDirectory(c.req.param("id"), c.req.query("path") ?? "", deps)),
   );
   app.get("/:id/changes", async (c) => response(c, await listChanges(c.req.param("id"), deps)));
   app.get("/:id/search", async (c) =>
