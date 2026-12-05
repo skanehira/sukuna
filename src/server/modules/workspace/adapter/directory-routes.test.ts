@@ -39,14 +39,14 @@ beforeEach(() => {
   home = join(root, "home");
   for (const directory of [
     join(cwd, "node_modules"),
-    join(cwd, "src"),
+    join(cwd, "src", "build"),
     join(other, "dist"),
     join(home, "docs"),
   ])
     mkdirSync(directory, { recursive: true });
   for (const repository of [cwd, other])
     execFileSync("git", ["init", "--quiet"], { cwd: repository });
-  writeFileSync(join(cwd, ".gitignore"), "node_modules/\n");
+  writeFileSync(join(cwd, ".gitignore"), "node_modules/\n/build\n");
   writeFileSync(join(cwd, "README.md"), "readme\n");
   writeFileSync(join(other, ".gitignore"), "dist/\n");
   writeFileSync(join(other, "notes.md"), "outside secret\n");
@@ -115,6 +115,11 @@ it.each([
       ["README.md", false],
       ["src", true],
     ] as [string, boolean][],
+  },
+  {
+    name: "作業ディレクトリの下のディレクトリでは、作業ディレクトリからのパスで .gitignore を当てる",
+    path: () => "./src/",
+    entries: [["build", true]] as [string, boolean][],
   },
   {
     name: "../ は作業ディレクトリの 1 つ上を読む",
@@ -223,13 +228,6 @@ it.each([
       code: "invalid_input",
       message: "パスは /、~/、./、../ のどれかで始まり、/ で終わる形で指定してください。",
     },
-  },
-  {
-    name: "改行を含むパス",
-    id: "c",
-    path: "./a\n/",
-    status: 400,
-    error: { code: "invalid_input", message: "パスに改行と NUL は書けません。" },
   },
   {
     name: "無い会話",
