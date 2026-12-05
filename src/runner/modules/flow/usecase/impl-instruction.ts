@@ -8,6 +8,7 @@ import {
 } from "../../conversation/usecase/runtime";
 import type { PreparedDelivery } from "../../conversation/usecase/run-options";
 import { hasFlowHistory } from "../domain/evaluate";
+import { reportAgainGuidance } from "../domain/impl-instructions";
 import {
   implementationFixInstruction,
   pendingImplementationFix,
@@ -48,6 +49,7 @@ export function createImplementationInstructionDelivery(
     let blocked = false;
     return ok<PreparedDelivery>({
       input,
+      suffix: reportAgainGuidance,
       before: () => {
         notice = runtime.store.withWorktreeReservation((lease) =>
           repo.transaction((flow, data) => {

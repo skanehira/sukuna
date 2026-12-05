@@ -30,7 +30,11 @@ import {
   sameIssueConversations,
   gitHead,
   advanceRunnerClock,
+  queue,
+  stopTurn,
+  deliverQueued,
 } from "../impl-instruction-test-support";
+import { reportAgainGuidance } from "../domain/impl-instructions";
 
 it("merge 確認中の実装で質問を先に送っても停止を保ち、指示でだけ戻って再確認する", async () => {
   const path = prepareGit(true);
@@ -39,7 +43,7 @@ it("merge 確認中の実装で質問を先に送っても停止を保ち、指�
   useAgent({
     rules: [
       { match: "^#42", steps: [{ text: "色を変更しました。" }, ready(head), { end: "success" }] },
-      { match: "^祝日の色を直す$", steps: [ready(head), { end: "success" }] },
+      { match: "^祝日の色を直す", steps: [ready(head), { end: "success" }] },
     ],
     fallback: [{ hold: true }],
   });
@@ -57,7 +61,10 @@ it("merge 確認中の実装で質問を先に送っても停止を保ち、指�
   await waitIdle("merge_confirm");
   expect(issue().confirmBeforeMerge).toBe(true);
   expect(implementation().worktreeId).toBe(c.worktreeId);
-  expect(messages().at(-1)).toMatchObject({ origin: "developer", text: "祝日の色を直す" });
+  expect(messages().at(-1)).toMatchObject({
+    origin: "developer",
+    text: `祝日の色を直す\n\n${reportAgainGuidance}`,
+  });
   expect(
     events()
       .filter(({ type }) => type === "state_changed")
@@ -89,7 +96,7 @@ it("許可後の CI 失敗に指示を送ると、同じ PR の rebase 報告に
         ],
       },
       {
-        match: "^CI を確かめ直す$",
+        match: "^CI を確かめ直す",
         steps: [
           tool("report_ready_for_merge", {
             number: 42,
@@ -157,6 +164,7 @@ it("CI 失敗の止まった会話へ指示を送ると実装中に戻り、作�
     text: expect.stringContaining("CI の失敗を直す"),
   });
   expect(messages().at(-1)?.text).toContain("calendar.ts");
+  expect(messages().at(-1)?.text.split("\n\n").at(-1)).toBe(reportAgainGuidance);
 });
 
 it("確認の報告を終える前に届いた修正指示は預け、旧版への許可を受け付けない", async () => {
@@ -171,12 +179,93 @@ it("確認の報告を終える前に届いた修正指示は預け、旧版へ�
   expect(queued.status).toBe(202);
   expect(await queued.json()).toMatchObject({
     result: "queued",
-    queueItem: { text: "確認前に修正してください" },
+    queueItem: { text: `確認前に修正してください\n\n${reportAgainGuidance}` },
   });
   expect(issue()).toMatchObject({ state: "implementing", confirmBeforeMerge: true });
   expect((await request("/api/issues/i/pr/allow-merge", "POST", { headSha: head })).status).toBe(
     409,
   );
+});
+
+it("実装中に預けた指示が merge 前の確認で止まったあとに残れば、届く前の指示を送ると報告し直す案内を付けて届ける", async () => {
+  const path = prepareGit(true);
+  const head = gitHead(path);
+  github(head, "sukuna/issue-42");
+  let releaseGate = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  useAgent(
+    {
+      rules: [{ match: "^#42", steps: [{ shell: "wait-for-queue" }, ready(head), { hold: true }] }],
+      fallback: [{ hold: true }],
+    },
+    {
+      "wait-for-queue": async () => {
+        await gate;
+        return { stdout: "", stderr: "", exitCode: 0 };
+      },
+    },
+  );
+  await startImplementation(true);
+  const queued = await send("祝日の色を直す");
+  expect(await queued.json()).toMatchObject({
+    result: "queued",
+    queueItem: { text: "祝日の色を直す" },
+  });
+  releaseGate();
+  await expect.poll(() => issue().stopReason).toBe("merge_confirm");
+  expect((await stopTurn()).status).toBe(200);
+  await expect.poll(() => implementation().runState).toBe("stopped");
+  expect(issue()).toMatchObject({ state: "stopped", stopReason: "merge_confirm" });
+  expect(queue().map(({ text }) => text)).toEqual(["祝日の色を直す"]);
+
+  expect((await deliverQueued()).status).toBe(200);
+
+  expect(messages().at(-1)?.text).toBe(`祝日の色を直す\n\n${reportAgainGuidance}`);
+});
+
+it("止まった issue の作業中の会話に本文とストックを一緒に送ると、ストックと開発者の本文を記録して案内付きで預ける", async () => {
+  const path = prepareGit(true);
+  const head = gitHead(path);
+  github(head, "sukuna/issue-42");
+  useAgent({ rules: [{ match: "^#42", steps: [ready(head), { hold: true }] }] });
+  await startImplementation(true);
+  await expect.poll(() => issue().stopReason).toBe("merge_confirm");
+  const id = implementation().id;
+  expect(implementation().runState).toBe("working");
+  addStock(id, "instruction", "境界の日付も確認", undefined, "selected-date");
+  const stockText =
+    "ストックした指示が 1 件あります。順に対応してください。\n\n1. ターミナルの出力から\n> 休日の色\n境界の日付も確認";
+  const developerText = "色を直してください";
+
+  const sent = await request(`/api/conversations/${id}/messages`, "POST", {
+    text: developerText,
+    images: [],
+    mode: "send",
+    clientMessageId: "pr-feedback-queued",
+    stockIds: ["selected-date"],
+  });
+
+  expect(sent.status, await sent.clone().text()).toBe(202);
+  expect(queue()).toEqual([
+    {
+      id: expect.any(String),
+      conversationId: id,
+      text: `${stockText}\n\n${developerText}\n\n${reportAgainGuidance}`,
+      images: [],
+      position: 1,
+      clientId: "pr-feedback-queued",
+      createdAt: expect.any(Number),
+      deliveryContext: {
+        stockIds: ["selected-date"],
+        original: { text: developerText, images: [] },
+        originalRanges: [
+          { from: stockText.length + 2, to: stockText.length + 2 + developerText.length },
+        ],
+      },
+    },
+  ]);
 });
 
 it.each([
@@ -247,10 +336,38 @@ it.each([
     }
     expect(issue().state).toBe("implementing");
     expect(messages()).toEqual(delivered);
+    const queued = queue();
+    if (source === "message")
+      expect(queued).toEqual([
+        {
+          id: expect.any(String),
+          conversationId: active.id,
+          text: `祝日の色を直す\n\n${reportAgainGuidance}`,
+          images: [],
+          position: 1,
+          clientId: "impl-test",
+          createdAt: expect.any(Number),
+          deliveryContext: {
+            original: { text: "祝日の色を直す", images: [] },
+            originalRanges: [{ from: 0, to: 7 }],
+          },
+        },
+      ]);
+    else
+      expect(queued.at(-1)).toEqual({
+        id: expect.any(String),
+        conversationId: active.id,
+        text: reportAgainGuidance,
+        images: [],
+        position: 2,
+        clientId: null,
+        createdAt: expect.any(Number),
+        deliveryContext: { originalRanges: [], guidanceFor: [queued[0]!.id] },
+      });
     releaseGate();
     await waitIdle(reason);
     expect(messages()).toHaveLength(delivered.length + 1);
-    expect(messages().at(-1)?.text).toContain("祝日の色を直す");
+    expect(messages().at(-1)?.text).toBe(queued.map(({ text }) => text).join("\n\n"));
     const reported = events().filter(({ type }) => type === report);
     expect(reported).toHaveLength(report === "ready_for_merge" ? 2 : 1);
     expect(reported.at(-1)?.payload).toMatchObject({ summary: "配達後の報告" });

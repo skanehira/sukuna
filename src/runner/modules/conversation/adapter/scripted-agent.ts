@@ -121,6 +121,7 @@ export class ScriptedAgent implements AgentPort {
     let release: (() => void) | null = null;
     let running = Promise.resolve();
     let playing = false;
+    let playingSteps: AgentScriptSteps = [];
     const afterTurn: AgentScriptSteps[] = [];
     let turnAbort = new AbortController();
     type Steps = AgentScriptSteps;
@@ -458,7 +459,8 @@ export class ScriptedAgent implements AgentPort {
       cancelled = false;
       turnAbort = new AbortController();
       playing = true;
-      running = play(steps, after)
+      playingSteps = [...steps];
+      running = play(playingSteps, after)
         .catch(() => {
           output.push(turnEnd("error_during_execution"));
         })
@@ -491,6 +493,14 @@ export class ScriptedAgent implements AgentPort {
       send: ({ text }) => {
         this.sent.push({ sessionId: params.sessionId, text });
         const rule = this.script.rules.find((r) => new RegExp(r.match).test(text));
+        if (playing) {
+          const inserted = (rule?.steps ?? this.script.fallback ?? []).filter(
+            (step) => !("end" in step),
+          );
+          const end = playingSteps.findIndex((step) => "end" in step);
+          playingSteps.splice(end < 0 ? playingSteps.length : end, 0, ...inserted);
+          return;
+        }
         startTurn(
           rule?.steps ?? this.script.fallback ?? [{ end: "success" }],
           rule?.after_background,

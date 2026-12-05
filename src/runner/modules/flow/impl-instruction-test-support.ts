@@ -140,6 +140,7 @@ export const tool = (name: string, input: Record<string, unknown>) => ({
 export function github(head: string, expectedBranch: string, mergeOnApproval = false) {
   let state: "OPEN" | "MERGED" = "OPEN";
   let branch = expectedBranch;
+  let current = head;
   const runner = f.runner.gh;
   const fallback = runner.run.bind(runner);
   runner.run = (args, options) => {
@@ -160,12 +161,12 @@ export function github(head: string, expectedBranch: string, mergeOnApproval = f
             state: approved ? "MERGED" : state,
             isDraft: false,
             headRefName: branch,
-            headRefOid: head,
+            headRefOid: current,
             baseRefName: "main",
             baseRefOid: head,
             mergeable: "MERGEABLE",
             mergedAt: null,
-            mergeCommit: { oid: head },
+            mergeCommit: { oid: current },
             body: "",
             statusCheckRollup: [],
             files: [],
@@ -177,9 +178,10 @@ export function github(head: string, expectedBranch: string, mergeOnApproval = f
       fallback: { stdout: data, stderr: "", exit_code: 0 },
     }).run(args, options);
   };
-  return (next: "OPEN" | "MERGED", headRef = expectedBranch) => {
+  return (next: "OPEN" | "MERGED", headRef = expectedBranch, nextHead = head) => {
     state = next;
     branch = headRef;
+    current = nextHead;
   };
 }
 
@@ -220,11 +222,32 @@ export function useAgent(
   script: ConstructorParameters<typeof ScriptedAgent>[0],
   commands?: Record<string, RegisteredCommand>,
 ) {
-  f.runner.runtime.options.agent = new ScriptedAgent(
+  const agent = new ScriptedAgent(
     script,
     randomUUID,
     commands ? registeredCommands(commands) : undefined,
   );
+  f.runner.runtime.options.agent = agent;
+  return agent;
+}
+
+export async function notifyMerged() {
+  const response = await f.link.forward("POST", "/flow/notify", { issue_id: "i" });
+  expect(response.status).toBe(200);
+}
+
+export const queue = () => f.runner.runtime.store.queue(implementation().id);
+
+export const turnRunning = () => f.runner.runtime.turnRunning(implementation().id);
+
+export function toolResults() {
+  return f.runner.runtime.store
+    .events(implementation().id)
+    .flatMap((event) => (event.type === "tool_result" ? [event.payload.content] : []));
+}
+
+export function setPrUrl(url: string) {
+  f.db.update(issues).set({ prUrl: url }).where(eq(issues.id, "i")).run();
 }
 
 export function failNextAgentOpen() {
@@ -288,3 +311,7 @@ export const gitHead = (path: string) => f.git.head(path);
 export async function advanceRunnerClock(ms: number) {
   await f.advanceTo(f.runner.runtime.options.clock.now() + ms);
 }
+export const stopTurn = () =>
+  f.link.forward("POST", `/conversations/${implementation().id}/stop`, {});
+export const deliverQueued = () =>
+  f.link.forward("POST", `/conversations/${implementation().id}/queue/deliver`, {});

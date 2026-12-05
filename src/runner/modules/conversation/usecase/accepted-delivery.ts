@@ -19,6 +19,17 @@ export function inputContent(input: SendInput | QueuedInstruction): Conversation
   });
 }
 
+export function withSuffix(input: SendInput, suffix: string): SendInput {
+  return {
+    ...input,
+    text: [input.text, suffix].filter(Boolean).join("\n\n"),
+    deliveryContext: input.deliveryContext ?? {
+      original: inputContent(input),
+      originalRanges: [{ from: 0, to: input.text.length }],
+    },
+  };
+}
+
 export function queueReceipts(queued: readonly QueuedInstruction[]) {
   return queued.flatMap((item) => [
     ...(item.deliveryContext?.receipts ?? []),

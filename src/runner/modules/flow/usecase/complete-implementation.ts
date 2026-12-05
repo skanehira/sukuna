@@ -18,6 +18,7 @@ import { stateChange } from "../domain/evaluate";
 import {
   completedPr,
   implementationApproval,
+  implementationMergeReady,
   implementationPrUrl,
   implementationReady,
   issueHistoryPoint,
@@ -39,6 +40,11 @@ const fail = (message: string) =>
     code: "conflict" as const,
     message: `merge を確かめられませんでした: ${message}。merge の手順を見直してから、もう一度報告してください`,
   });
+const unapproved = err({
+  code: "conflict" as const,
+  message:
+    "merge を確かめられませんでした: この実装への merge の許可がありません。merge したなら、report_needs_human で、許可なしに merge したことと、開発者が PR の画面を開くと issue が完了になることを書いて報告してください",
+});
 const closed = (record: StageSnapshot) => ["done", "withdrawn"].includes(record.issue.state);
 
 function isKept(event: StageSnapshot["events"][number], worktreeId: string) {
@@ -399,16 +405,20 @@ export function createImplementationCompletion(deps: {
       );
     const tree = conversation ? start.activeTree(project.id, conversation.id) : undefined;
     if (!conversation || !tree) return fail("実装の worktree が見つかりません");
-    const ready = implementationReady(record.events);
-    const binding = readyDetails(ready);
-    if (binding && binding.worktreeId !== tree.id)
+    const matched = (events: StageSnapshot["events"]) => {
+      const selected = implementationMergeReady(events);
+      return project.usesGithub || selected?.comparesHead ? selected : undefined;
+    };
+    const selected = matched(record.events);
+    const binding = readyDetails(selected?.ready);
+    if (selected?.comparesHead && binding && binding.worktreeId !== tree.id)
       return fail("用意した実装の作業場所が変わりました");
     if (
       report.source === "agent" &&
       issue.confirmBeforeMerge &&
-      !implementationApproval(record.events, ready)
+      !implementationApproval(record.events, implementationReady(record.events))
     )
-      return fail("この実装への merge の許可がありません");
+      return unapproved;
     const prUrl = implementationPrUrl(report.prUrl);
     let commit = report.mergeCommit?.toLowerCase();
     let mergedHead: string | undefined;
@@ -434,7 +444,7 @@ export function createImplementationCompletion(deps: {
         result.value.state !== "MERGED" ||
         !result.value.merge ||
         (commit !== undefined && result.value.merge.toLowerCase() !== commit) ||
-        binding.head !== result.value.head.toLowerCase()
+        (selected?.comparesHead && binding.head !== result.value.head.toLowerCase())
       )
         return fail("PR の状態か merge のコミットが一致しません");
       commit = result.value.merge;
@@ -487,7 +497,7 @@ export function createImplementationCompletion(deps: {
           current.issue.prUrl !== issue.prUrl ||
           current.issue.state !== issue.state ||
           issueHistoryPoint(current.events) !== issueHistoryPoint(record.events) ||
-          implementationReady(current.events)?.seq !== implementationReady(record.events)?.seq ||
+          matched(current.events)?.ready.seq !== selected?.ready.seq ||
           (report.source === "github" && isBusy(id))
         )
           return;

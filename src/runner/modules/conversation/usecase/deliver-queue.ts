@@ -34,14 +34,14 @@ export function deliverQueue(
       callerCancelled,
     );
     if (prepared.isErr()) return err(prepared.error);
-    const { input: instruction, committed, rejected, release, prefix } = prepared.value;
+    const { input: instruction, committed, rejected, release, prefix, suffix } = prepared.value;
     try {
       const accepted = callerInputAcceptance(callerCancelled);
       const result = await this.deliver(
         id,
         instruction,
         prepareAcceptance(prepared.value, accepted),
-        { prefix, checkStage: "owner" },
+        { prefix, suffix, checkStage: "owner" },
       );
       if (result.isOk()) committed?.();
       else rejected?.();

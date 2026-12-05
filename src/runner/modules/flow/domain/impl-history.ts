@@ -30,6 +30,16 @@ export function implementationReady(events: readonly FlowEvent[]) {
   return events.findLast((event) => event.seq > origin && event.type === "ready_for_merge");
 }
 
+export function implementationMergeReady(events: readonly FlowEvent[]) {
+  const ready = implementationReady(events);
+  if (ready) return { ready, comparesHead: true };
+  const origin = implementationOrigin(events)?.seq ?? 0;
+  const earlier = events.findLast(
+    (event) => event.seq > origin && event.type === "ready_for_merge",
+  );
+  return earlier ? { ready: earlier, comparesHead: false } : undefined;
+}
+
 function implementationReviewBoundary(events: readonly FlowEvent[]) {
   return Math.max(
     implementationOrigin(events)?.seq ?? 0,
