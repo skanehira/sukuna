@@ -52,6 +52,9 @@ const localMerge = `merge の手順 (GitHub を使わないプロジェクト)
 4. 既定ブランチが先に進んでいて fast-forward できなければ、2 と 3 を 1 回だけやり直す。それでも入れられないか、開かれている worktree の未コミットの変更とぶつかったら、report_needs_human で報告する。
 5. 入れたら、完了のコメントを書き、report_implementation_done で既定ブランチの新しい先頭のコミットを報告する。`;
 
+export const reportAgainGuidance =
+  "merge の前に report_ready_for_merge を呼び直し、返ってきた文に従ってください。報告を断られたら merge せず、report_needs_human で報告してください。";
+
 export function implementationInstruction(
   issue: Pick<IssueRecord, "number" | "title">,
   project: Pick<StageProject, "name" | "path" | "defaultBranch" | "usesGithub">,

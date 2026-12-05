@@ -1,5 +1,5 @@
 import { joinDraftContent } from "../../../../shared/progress/draft";
-import { inputContent } from "./accepted-delivery";
+import { inputContent, withSuffix } from "./accepted-delivery";
 import { prepareAcceptance } from "./run-options";
 import { sameDraftReceipt } from "../../../../shared/conversation/api";
 import { err, ok, type Result } from "neverthrow";
@@ -131,6 +131,8 @@ export async function sendUnlocked(
       queuedId,
     ]);
     if (prepared.isErr()) return err(prepared.error);
+    const { suffix } = prepared.value;
+    const queued = suffix ? withSuffix(input, suffix) : input;
     try {
       this.record(
         id,
@@ -143,7 +145,7 @@ export async function sendUnlocked(
           this.store.enqueue({
             id: queuedId,
             conversationId: id,
-            text: input.text,
+            text: queued.text,
             images: input.images,
             ...(input.timelineComments === undefined
               ? {}
@@ -152,7 +154,7 @@ export async function sendUnlocked(
               ? {}
               : { timelineAnchors: input.timelineAnchors }),
             position: (queue.at(-1)?.position ?? 0) + 1,
-            deliveryContext: input.deliveryContext,
+            deliveryContext: queued.deliveryContext,
             clientId: input.clientId ?? null,
             createdAt: this.options.clock.now(),
           });
@@ -187,7 +189,7 @@ export async function sendUnlocked(
       return err(acceptance?.checkBeforeCommit?.() ?? preparationRefusal);
     return err(prepared.error);
   }
-  const { input: instruction, committed, rejected, release, prefix } = prepared.value;
+  const { input: instruction, committed, rejected, release, prefix, suffix } = prepared.value;
   try {
     const delivered = await this.deliver(
       id,
@@ -199,7 +201,13 @@ export async function sendUnlocked(
             : instruction.origin,
       },
       prepareAcceptance(prepared.value, acceptance),
-      { interrupt: activeStates.includes(c.runState), projectRun, prefix, checkStage: "owner" },
+      {
+        interrupt: activeStates.includes(c.runState),
+        projectRun,
+        prefix,
+        suffix,
+        checkStage: "owner",
+      },
     );
     if (delivered.isOk()) {
       committed?.();

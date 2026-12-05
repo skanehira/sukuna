@@ -1870,6 +1870,40 @@ describe("バックグラウンドのタスクの数", () => {
   });
 });
 
+it("タスクの終わりで SDK が始めた番は始まりを知った時点の最後の記録の番号を持ち、途中で指示を届けると指示の記録の番号に替わり、番が終わると番号を持たない", async () => {
+  const f = fixture(holdScript);
+  const agent = new ControlledAgent({ rules: [] });
+  f.runtime.options.agent = agent;
+  const id = await f.start();
+  await f.runtime.send(id, send("run"));
+  agent.outputs[0].push(turnEnd("success"));
+  await f.until(id, () => f.store.get(id)?.runState === "idle");
+  const known = f.store.get(id)!.lastSeq;
+
+  agent.outputs[0].push({ kind: "message_start", parentToolUseId: null });
+  await expect.poll(() => f.runtime.activeTurnSeq(id)).toBe(known);
+  agent.outputs[0].push({
+    kind: "assistant_text",
+    uuid: "sdk-turn",
+    text: "結果を読みました",
+    parentToolUseId: null,
+  });
+  await f.until(id, () => f.store.events(id).at(-1)?.type === "assistant_text");
+  expect(f.runtime.activeTurnSeq(id)).toBe(known);
+
+  const delivered = await f.runtime.send(id, send("直してください"));
+  const instruction = f.store.events(id).findLast((event) => event.type === "user_message");
+  expect(delivered._unsafeUnwrap()).toEqual({ result: "delivered", seq: instruction?.seq });
+  expect(f.runtime.activeTurnSeq(id)).toBe(instruction?.seq);
+
+  agent.outputs[0].push(turnEnd("success"));
+  await f.until(
+    id,
+    () => f.store.events(id).filter((event) => event.type === "turn_end").length === 2,
+  );
+  expect(f.runtime.activeTurnSeq(id)).toBeUndefined();
+});
+
 describe("裏の作業の生きているかと待っている内訳", () => {
   const minute = 60_000;
   const waitingScript: AgentScript = {

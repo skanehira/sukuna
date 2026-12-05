@@ -102,7 +102,11 @@ PR の画面から送った指示も、会話から送った発言も、実装�
 merge の前に report_ready_for_merge を呼び直し、返ってきた文に従ってください。報告を断られたら merge せず、report_needs_human で報告してください。
 ```
 
-- 付けるのは、issue を停止中から実装中に戻すときである。すぐ届ける指示は、届ける文の後ろに付ける。AI が作業中で指示を預けるときは、預ける指示の本文の後ろに付けて保存する。預けた指示をあとで届けるときは、もう一度は付けない
+- 付けるのは、issue を停止中から実装中に戻すときである。すぐ届ける指示は、届ける文の後ろに付ける。AI が作業中で指示を預けるときは、預ける指示の本文の後ろに付けて保存する。ストックの指示だけを預けるときは、下のとおり別の 1 件にする。預けた指示をあとで届けるときは、もう一度は付けない
+- ストックの指示を AI の作業中に預けるときは、ストックごとに 1 件ずつ預け、その後ろに案内だけの指示を 1 件預ける。届けるときは預けた順につなぐので、AI に届く文はすぐ届けたときと同じ形になる
+- 案内だけの指示の `delivery_context` には、同じ受付で預けたストックの指示の ID を `guidanceFor` に入れる。`delivery_context` の `queuedIds` (届いた記録が、一緒に届けた指示の ID を数える欄) には入れない。入れると、案内の指示が届いた記録に、ストックの指示の ID が重ねて数えられる
+- 画面のサーバーは、`guidanceFor` の指示がすべて列から消えたら、最後の取り消しと同じトランザクションで案内だけの指示も消す。一部だけ取り消したときは案内を残し、残ったストックの指示の後ろに届ける。こうして、取り消したまま預け直さなければ案内はどの指示にも届かない (`features/conversation.md`「指示を届ける規則」)
+- 案内だけの指示には、開発者が書いた範囲が無い。直そうとすると 409 `conflict` で断る。案内だけの指示を取り消しても、書きかけには何も戻らない
 - 会話から送っても、PR の画面やストックから送っても付ける。GitHub を使わないプロジェクトでも付ける
 - 会話には、付けた文を含めて開発者の発言として出す。開発者が書いた範囲には入れない
 - 預けた指示の記録 (`delivery_context`) には、ストックからまとめて預けた指示と同じに、開発者が書いた範囲 (`originalRanges`) と、開発者の本文と画像 (`original`) の両方を入れる。範囲の外の文は前置きと同じに扱われる。預けた指示を直す処理は範囲の前後の文を保ち、取り消しは `original` だけを書きかけに戻すので、どちらも変えずに、直すときは案内を保ち、取り消すときは捨てる (`features/conversation.md`「指示を届ける規則」「届く前の指示を入力欄で直す」)
@@ -111,6 +115,10 @@ merge の前に report_ready_for_merge を呼び直し、返ってきた文に�
 決定: 停止中 (merge 前の確認、CI の失敗) から戻す指示に、報告し直す案内を付ける
 理由: 指示で実装中に戻ると、それより前の PR の用意の報告は merge 前の確認の許可にも CI の待ちにも使えない。開発者が「CI が通ったら merge して」と送ると、案内が無い AI は報告し直さずに merge し、merge 前の確認と CI の待ちを通らない
 採らなかった案: 開発者の文の前に付ける (AI には開発者の指示を先に読ませたい。案内は、指示どおりに直したあと merge の直前に守る決まりである)
+
+決定: ストックの指示を AI の作業中に預けるときは、案内を別の 1 件として預け、ストックの指示がすべて取り消されたら一緒に消す
+理由: ストックの指示は 1 件ずつ取り消せる。案内をどれか 1 件の本文に付けると、その 1 件を取り消したときに、ほかの指示が案内なしで届く
+採らなかった案: 最後のストックの指示の本文の後ろに付ける (最後の 1 件だけを取り消すと、ほかの指示が案内なしで届く。ストックの指示の直しと取り消しの振る舞いも変わる)。取り消したあとも案内を残す (開発者が取り消したのに、案内だけが届いて AI が動く)
 
 ### merge の後に直させる
 
@@ -280,6 +288,7 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | 指示を届けるときの移り変わり (`deliverImplInstruction`)、merge の後に直させる、merge の許可 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/impl-instruction.ts`、`src/runner/modules/flow/usecase/allow-merge.ts` | 足す |
 | 報告し直す案内の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` | 足す |
 | 指示の後ろに付ける文を届ける (前置きと同じに、会話には開発者の発言として出し、開発者が書いた範囲には入れない) | ユースケース | `src/runner/modules/conversation/usecase/run-options.ts`、`src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/usecase/accepted-delivery.ts`、`src/runner/modules/conversation/usecase/send.ts`、`src/runner/modules/conversation/usecase/deliver-queue.ts` | 足す |
+| ストックの指示の後ろに案内だけの指示を預ける。ストックの指示がすべて取り消されたら、案内だけの指示も消す → queued_instructions | ユースケース | `src/runner/modules/stock/usecase/send-stock.ts`、`src/server/modules/conversation/usecase/edit-queue.ts` | 足す |
 | 実装の報告を受け付ける番の判定 (`afterTurnSeq` と番の始まりの番号の比較) | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
 | 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` | 足す |
 | 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、読み込めなかった画像の行を新しいタブで開くこと、メニュー、確認、30 秒ごとの取得) | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts`、`src/front/pages/issue/pr-images.ts` | 足す |

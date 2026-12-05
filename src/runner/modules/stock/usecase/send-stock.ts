@@ -154,8 +154,13 @@ async function sendInstructions(
     }
     if (activeStates.includes(current.runState)) {
       const queuedIds = messages.map(() => runtime.options.id());
-      const prepared = runtime.runOptions.prepareQueue(current, input, cancelled, queuedIds);
+      const guidanceId = runtime.options.id();
+      const prepared = runtime.runOptions.prepareQueue(current, input, cancelled, [
+        ...queuedIds,
+        guidanceId,
+      ]);
       if (prepared.isErr()) return err(prepared.error);
+      const { suffix } = prepared.value;
       try {
         runtime.record(
           id,
@@ -178,6 +183,17 @@ async function sendInstructions(
                 createdAt: now,
               });
             }
+            if (suffix)
+              runtime.store.enqueue({
+                id: guidanceId,
+                conversationId: id,
+                text: suffix,
+                images: [],
+                position: last + messages.length + 1,
+                deliveryContext: { originalRanges: [], guidanceFor: queuedIds },
+                clientId: null,
+                createdAt: now,
+              });
             receipt?.instructions(
               { count: messages.length, delivery: "queued" },
               runtime.store.get(id)?.closedAt ?? null,
@@ -196,7 +212,7 @@ async function sendInstructions(
     }
     const prepared = await runtime.runOptions.prepareDelivery(current, input, "message", cancelled);
     if (prepared.isErr()) return err(prepared.error);
-    const { input: instruction, committed, rejected, prefix } = prepared.value;
+    const { input: instruction, committed, rejected, prefix, suffix } = prepared.value;
     release = prepared.value.release;
     current = runtime.store.get(id) ?? current;
     const result = await runtime.deliver(
@@ -225,7 +241,7 @@ async function sendInstructions(
           );
         },
       }),
-      { reopensAfterAcceptance: "stock", prefix, checkStage: "owner" },
+      { reopensAfterAcceptance: "stock", prefix, suffix, checkStage: "owner" },
     );
     if (result.isErr()) {
       rejected?.();

@@ -68,6 +68,7 @@ export function cancelQueue(id: string, itemId: string, deps: ConversationDepend
   const item = deps.repository.transaction(() => {
     const removed = deps.repository.removeQueue(id, itemId);
     if (!removed) return null;
+    removeOrphanedGuidance(id, deps);
     const stocks = queuedStockIds(removed);
     for (const stockId of stocks) returnQueuedStock(stockId, deps.repository);
     const addition = queuedDraftContent(removed);
@@ -87,4 +88,14 @@ export function cancelQueue(id: string, itemId: string, deps: ConversationDepend
   if (item.addition) parts.push("draft");
   deps.changed(id, parts);
   return ok(undefined);
+}
+
+function removeOrphanedGuidance(id: string, deps: ConversationDependencies) {
+  const queue = deps.repository.queue(id);
+  const remaining = new Set(queue.map((item) => item.id));
+  for (const item of queue) {
+    const guided = item.deliveryContext?.guidanceFor;
+    if (guided && !guided.some((guidedId) => remaining.has(guidedId)))
+      deps.repository.removeQueue(id, item.id);
+  }
 }

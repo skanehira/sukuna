@@ -154,6 +154,7 @@ export type SendInput = {
 type DeliveryOptions = {
   includeQueued?: boolean;
   prefix?: string;
+  suffix?: string;
   checkStage?: "owner" | "accepted";
   interrupt?: boolean;
   omitMissingImages?: boolean;
@@ -233,6 +234,7 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
   refusedInterrupt?: { startSeq: number; message: string };
   streamEnded: boolean;
   turnActive: boolean;
+  sdkTurnSeq?: number;
   initialized: boolean;
   contextUsage?: ContextUsage | null;
   effort?: string | null;
@@ -577,7 +579,7 @@ export class ConversationRuntime {
   send = send.bind(this);
   activeTurnSeq(id: string): number | undefined {
     const execution = this.executions.get(id);
-    return execution?.turnActive ? execution.startSeq : undefined;
+    return execution?.turnActive ? execution.startSeq : execution?.sdkTurnSeq;
   }
   private execution(c: Conversation, worktreeId: string | null): Execution {
     const opened = this.executions.get(c.id);
@@ -648,7 +650,7 @@ export class ConversationRuntime {
     input: SendInput,
     options: Pick<
       DeliveryOptions,
-      "afterAcceptance" | "includeQueued" | "omitMissingImages" | "prefix"
+      "afterAcceptance" | "includeQueued" | "omitMissingImages" | "prefix" | "suffix"
     > = {},
   ) {
     const includeQueued = options.includeQueued ?? !options.afterAcceptance;
@@ -680,7 +682,7 @@ export class ConversationRuntime {
         message:
           "画像が見つからないため、指示を届けられませんでした。画像を添付し直して、もう一度送ってください。",
       });
-    const message = [options.prefix, text].filter(Boolean).join("\n\n");
+    const message = [options.prefix, text, options.suffix].filter(Boolean).join("\n\n");
     return ok({ includeQueued, queued, inputs, text: message, images, missingImages });
   }
   private async deliverWithProjectRun(
@@ -1342,6 +1344,7 @@ export class ConversationRuntime {
       !this.background.get(id)?.state.turnActive
     ) {
       this.startBackgroundTurn(id, false);
+      execution.sdkTurnSeq = this.store.get(id)?.lastSeq ?? 0;
       execution.ended = new Promise((resolve) => {
         execution.end = resolve;
       });
@@ -1434,6 +1437,7 @@ export class ConversationRuntime {
       const finishedSeq = execution.startSeq;
       const reopening = execution.reopening;
       execution.turnActive = false;
+      delete execution.sdkTurnSeq;
       execution.end();
       if (stop.state === "usage_limited") {
         const stopped = records.find((record) => record.type === "stopped");

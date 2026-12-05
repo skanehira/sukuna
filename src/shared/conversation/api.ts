@@ -183,6 +183,7 @@ export const queueDeliveryContextSchema = z.object({
     .optional(),
   legacyTexts: z.array(z.string()).optional(),
   queuedIds: z.array(z.string()).optional(),
+  guidanceFor: z.array(z.string()).optional(),
   originalRanges: z
     .array(
       z.object({

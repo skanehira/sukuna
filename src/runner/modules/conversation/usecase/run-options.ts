@@ -13,6 +13,7 @@ import {
 export type PreparedDelivery = {
   input: SendInput;
   prefix?: string;
+  suffix?: string;
   workspace?: { path: string; id: string };
   release?: () => void;
   before?: () => void;
