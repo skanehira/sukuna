@@ -125,6 +125,38 @@ describe("マイグレーション", () => {
     }
   });
 
+  it("質問なしの番の時刻の列を足すと、既存の会話には最後の番の終わりの時刻が入る", () => {
+    const home = createTempHome();
+    const opened = openDatabase(directoriesIn(home));
+    try {
+      const before = migrations.findIndex(({ tag }) => tag.startsWith("0008_"));
+      expect(before).toBeGreaterThan(0);
+      expect(applyMigrations(opened.sqlite, migrations.slice(0, before)).isOk()).toBe(true);
+      const record = opened.sqlite.prepare(
+        "INSERT INTO conversation_events (conversation_id, seq, type, payload, created_at) VALUES (?, ?, ?, '{}', ?)",
+      );
+      opened.sqlite.exec(
+        "INSERT INTO conversations (id, project_id, kind, cwd) VALUES ('ended','p','chat','/work'), ('silent','p','chat','/work')",
+      );
+      record.run("ended", 1, "turn_end", 10);
+      record.run("ended", 2, "turn_end", 30);
+      record.run("ended", 3, "assistant_text", 40);
+      record.run("silent", 1, "user_message", 50);
+      expect(applyMigrations(opened.sqlite, migrations).isOk()).toBe(true);
+      expect(
+        opened.sqlite
+          .prepare("SELECT id, no_question_turn_at FROM conversations ORDER BY id")
+          .all(),
+      ).toEqual([
+        { id: "ended", no_question_turn_at: 30 },
+        { id: "silent", no_question_turn_at: null },
+      ]);
+    } finally {
+      opened.close();
+      removeTempHome(home);
+    }
+  });
+
   it("当て済みのデータベースにもう一度当てても、何も変わらない", () => {
     const home = createTempHome();
     const opened = openMigratedDatabase(home);

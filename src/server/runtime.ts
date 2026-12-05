@@ -1,6 +1,7 @@
 import { allowsRequestAuthority } from "./network-access";
 import { createLifecycleDependencies } from "./modules/conversation/adapter/lifecycle-dependencies";
 import type { LifecycleDependencies } from "./modules/conversation/domain/lifecycle";
+import { withdrawAutoClosedNotifications } from "./modules/conversation/usecase/close";
 import { createWorkspaceDependencies } from "./modules/workspace/adapter/dependencies";
 import { ulid } from "ulid";
 import { createConversationDependencies } from "./modules/conversation/adapter/dependencies";
@@ -201,6 +202,8 @@ export async function initializeRuntime(
           component: "server.inbox",
           message: "一覧のお知らせの記録を更新できませんでした。",
         }),
+      autoClosed: (id, at) =>
+        void withdrawAutoClosedNotifications(id, at, getLifecycleDependencies()),
       timeline: createTimelineWatch({
         clock: {
           setTimeout: (callback, ms) => {

@@ -183,6 +183,16 @@ export function createLifecycleRepository(database: () => OpenedDatabase): Lifec
       const parsed = withdrawalSchema.safeParse(row?.value);
       if (parsed.success && parsed.data.closedAt === at) return parsed.data.notificationIds;
     },
+    notificationsBefore(id, at) {
+      return database()
+        .sqlite.prepare(
+          `SELECT id FROM notifications WHERE target_kind='conversation' AND created_at < @at AND (
+            target_id=@id OR target_id IN (SELECT id FROM conversations WHERE parent_conversation_id=@id AND kind='thread')
+          ) ORDER BY id`,
+        )
+        .all({ id, at })
+        .map((row) => (row as { id: string }).id);
+    },
     completeWithdrawal(id, at) {
       database()
         .sqlite.prepare("DELETE FROM settings WHERE key=? AND json_extract(value,'$.closedAt')=?")

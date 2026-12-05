@@ -786,6 +786,39 @@ it("SDK の履歴が成立する前の会話は分岐せず状態の競合を返
   expect(f.store.list().map((c) => c.id)).toEqual([id]);
 });
 
+it("US-084: 自動で閉じた会話の実行を手放すとき、開発者の指示で作業中の会話は止めずに残し、idle のスレッドだけを手放す", async () => {
+  const f = fixture(holdScript);
+  const closed: string[] = [];
+  const open = f.agent.open.bind(f.agent);
+  f.agent.open = (params) => {
+    const session = open(params);
+    return {
+      ...session,
+      close: () => {
+        closed.push(params.sessionId);
+        session.close();
+      },
+    };
+  };
+  const id = await f.start("chat", "run");
+  await f.until(id, () => f.store.get(id)?.runState === "idle");
+  const thread = (await f.runtime.fork(id, { title: "スレッド", kind: "thread" }))._unsafeUnwrap()
+    .conversationId;
+  await f.runtime.send(thread, send("first"));
+  await f.until(thread, () => f.store.get(thread)?.runState === "idle");
+  await f.runtime.send(id, send("hold 閉じた後の指示"));
+  await f.until(id, () => f.store.get(id)?.runState === "working");
+  f.database.sqlite.prepare("UPDATE conversations SET closed_at = 1 WHERE id = ?").run(id);
+
+  await f.runtime.releaseAutoClosed(id, [thread]);
+
+  expect({
+    closed,
+    state: f.store.get(id)?.runState,
+    stops: f.store.events(id).filter((e) => e.type === "stopped"),
+  }).toEqual({ closed: [f.store.get(thread)?.sessionId], state: "working", stops: [] });
+});
+
 describe("会話の実行と記録", () => {
   it("最初の指示なしでは行だけ作り、指示のあと出力を順序と状態と時刻ごと保存する", async () => {
     const f = fixture(holdScript);

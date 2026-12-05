@@ -28,7 +28,7 @@ import { resume } from "./resume";
 import { fork } from "./fork";
 import { answer } from "./answers";
 import { permission } from "./permissions";
-import { release } from "./release";
+import { release, releaseAutoClosed } from "./release";
 import { ReleaseReservations } from "./release-reservations";
 import { err, ok, type Result } from "neverthrow";
 import type {
@@ -1682,6 +1682,7 @@ export class ConversationRuntime {
   answer = answer.bind(this);
   permission = permission.bind(this);
   release = release.bind(this);
+  releaseAutoClosed = releaseAutoClosed.bind(this);
   private reopenWait(c: Conversation, reopening: Reopening | null): number {
     return reopening && c.closedAt === reopening.closedAt
       ? Math.max(0, reopening.until - this.options.clock.now())

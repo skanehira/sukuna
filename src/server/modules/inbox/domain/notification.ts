@@ -6,6 +6,7 @@ export const closeWithdrawalKeyPrefix = "conversation-close-withdraw:";
 export type NotificationWithdrawal = {
   kind: "notifications" | "conversations";
   ids: string[];
+  includeDismissed?: true;
 };
 
 export function isWaiting(section: Section | undefined): boolean {

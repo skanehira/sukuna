@@ -366,6 +366,15 @@ export function eventLines(
       ];
     case "resumed":
       return [line("separator", "再開しました")];
+    case "auto_closed": {
+      const numbers = event.payload.issues.map((number) => `#${number}`).join("、");
+      return [
+        line(
+          "separator",
+          `issue ${numbers} を作ったので、この会話を閉じました。続きを送ると再開します`,
+        ),
+      ];
+    }
     default:
       return [];
   }

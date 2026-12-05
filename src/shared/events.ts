@@ -208,6 +208,7 @@ export const eventSchema = z.discriminatedUnion("type", [
     }),
   ),
   event("resumed", z.object({ by: z.enum(["developer", "usage_limit", "flow"]) })),
+  event("auto_closed", z.object({ issues: z.array(z.number().int().positive()) })),
   event(
     "background_tasks",
     z.object({

@@ -1,16 +1,126 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
   conversations,
   conversationEvents,
+  issues,
   projects,
+  queuedInstructions,
   questions,
   tocEntries,
 } from "../../../../shared/db/schema";
-import type { RecapRepository } from "../domain/repository";
+import type { ConversationEvent, StoredEvent } from "../../../../shared/events";
+import type { AutoClosed, RecapRepository } from "../domain/repository";
 import { awaitingDecision } from "../../../../shared/conversation/sqlite-question";
+import { judgeAutoClose } from "../../conversation/domain/auto-close";
 
-export function createRunnerRecapRepository(db: OpenedDatabase["db"]): RecapRepository {
+type Transaction = Parameters<Parameters<OpenedDatabase["db"]["transaction"]>[0]>[0];
+export type UnreservedEvents = {
+  appendUnreserved(id: string, event: ConversationEvent, now: number): StoredEvent | null;
+};
+
+const lastTurnEnd = (id: SQL) =>
+  sql<
+    number | null
+  >`(SELECT max(${conversationEvents.seq}) FROM ${conversationEvents} WHERE ${conversationEvents.conversationId} = ${id} AND ${conversationEvents.type} = 'turn_end')`;
+const pendingQuestions = (id: SQL) =>
+  sql<number>`(SELECT count(*) FROM ${questions} WHERE ${questions.conversationId} = ${id} AND ${awaitingDecision()})`;
+
+function closeIfDone(
+  tx: Transaction,
+  events: UnreservedEvents,
+  id: string,
+  turnEnd: { seq: number; createdAt: number },
+  now: number,
+): AutoClosed | null {
+  const conversation = tx
+    .select({
+      kind: conversations.kind,
+      closedAt: conversations.closedAt,
+      runState: conversations.runState,
+      projectId: conversations.projectId,
+      issueId: conversations.issueId,
+      backgroundTasks: conversations.backgroundTasks,
+      backgroundWait: conversations.backgroundWait,
+      noQuestionTurnAt: conversations.noQuestionTurnAt,
+      lastTurnEnd: lastTurnEnd(sql`${id}`),
+      pendingQuestions: pendingQuestions(sql`${id}`),
+      queuedInstructions: sql<number>`(SELECT count(*) FROM ${queuedInstructions} WHERE ${queuedInstructions.conversationId} = ${id})`,
+    })
+    .from(conversations)
+    .where(eq(conversations.id, id))
+    .get();
+  if (!conversation) return null;
+  const threads = tx
+    .select({
+      id: conversations.id,
+      runState: conversations.runState,
+      stopReason: conversations.stopReason,
+      reflected: sql<number>`(${conversations.recapSeq} >= coalesce(${lastTurnEnd(sql`${conversations.id}`)}, 0) OR ${conversations.recapFailedAt} >= (SELECT ${conversationEvents.createdAt} FROM ${conversationEvents} WHERE ${conversationEvents.conversationId} = ${conversations.id} AND ${conversationEvents.seq} = ${lastTurnEnd(sql`${conversations.id}`)}))`,
+      pendingQuestions: pendingQuestions(sql`${conversations.id}`),
+      backgroundTasks: conversations.backgroundTasks,
+      backgroundWait: conversations.backgroundWait,
+    })
+    .from(conversations)
+    .where(
+      and(
+        eq(conversations.parentConversationId, id),
+        eq(conversations.kind, "thread"),
+        isNull(conversations.closedAt),
+      ),
+    )
+    .all();
+  const judgement = judgeAutoClose({
+    kind: conversation.kind,
+    closed: conversation.closedAt !== null,
+    lastTurn: conversation.lastTurnEnd === turnEnd.seq,
+    runState: conversation.runState,
+    pendingQuestions: conversation.pendingQuestions,
+    queuedInstructions: conversation.queuedInstructions,
+    backgroundTasks: conversation.backgroundTasks,
+    backgroundWait: conversation.backgroundWait !== null,
+    noQuestionTurnAt: conversation.noQuestionTurnAt,
+    issues: tx
+      .select({ number: issues.number, createdAt: issues.createdAt })
+      .from(issues)
+      .where(eq(issues.createdConversationId, id))
+      .all(),
+    threads: threads.map((thread) => ({
+      ...thread,
+      reflected: thread.reflected === 1,
+      backgroundWait: thread.backgroundWait !== null,
+    })),
+  });
+  if (judgement.recordsTurn)
+    tx.update(conversations)
+      .set({ noQuestionTurnAt: turnEnd.createdAt })
+      .where(eq(conversations.id, id))
+      .run();
+  if (!judgement.closes) return null;
+  tx.update(conversations)
+    .set({ closedAt: now })
+    .where(and(eq(conversations.id, id), isNull(conversations.closedAt)))
+    .run();
+  const recorded = events.appendUnreserved(
+    id,
+    { type: "auto_closed", payload: { issues: judgement.issues } },
+    now,
+  );
+  if (!recorded) throw new Error("自動で閉じた記録を書けませんでした。");
+  return {
+    closedAt: now,
+    seq: recorded.seq,
+    runState: conversation.runState,
+    projectId: conversation.projectId,
+    issueId: conversation.issueId,
+    threads: threads.map((thread) => thread.id),
+  };
+}
+
+export function createRunnerRecapRepository(
+  db: OpenedDatabase["db"],
+  events: UnreservedEvents,
+): RecapRepository {
   return {
     get: (id) =>
       db
@@ -110,7 +220,7 @@ export function createRunnerRecapRepository(db: OpenedDatabase["db"]): RecapRepo
         .set({ recapFailedAt: time })
         .where(and(eq(conversations.id, id), eq(conversations.recapSeq, reflectedSeq)))
         .run().changes === 1,
-    save: (id, reflectedSeq, turn, summary) => {
+    save: (id, reflectedSeq, turn, summary, now) =>
       db.transaction(
         (tx) => {
           const advanced = tx
@@ -151,9 +261,10 @@ export function createRunnerRecapRepository(db: OpenedDatabase["db"]): RecapRepo
               )
               .run();
           }
+          const turnEnd = turn.events.find(({ seq }) => seq === turn.endSeq);
+          return turnEnd ? closeIfDone(tx, events, id, turnEnd, now) : null;
         },
         { behavior: "immediate" },
-      );
-    },
+      ),
   };
 }
