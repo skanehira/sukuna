@@ -2,14 +2,11 @@ import type { RunState } from "../../../../shared/events";
 
 export type RecapConversation = {
   id: string;
-  path: string;
   cwd: string;
-  title: string;
   reflectedSeq: number;
   failedAt: number | null;
 };
 
-export type Chapter = { position: number; title: string; startSeq: number };
 export type RecapTurn = {
   startSeq: number;
   endSeq: number;
@@ -27,12 +24,8 @@ export type AutoClosed = {
 
 export interface RecapRepository {
   get(id: string): RecapConversation | undefined;
-  exists(id: string): boolean;
-  copyTargets(): { id: string; path: string }[];
-  lastTurn(id: string): { seq: number; createdAt: number } | undefined;
   unfinished(): { id: string; endSeq: number }[];
   nextTurn(id: string, after: number): RecapTurn | undefined;
-  chapters(id: string): Chapter[];
   questions(id: string): { id: string; text: string }[];
   fail(id: string, reflectedSeq: number, time: number | null): boolean;
   save(
@@ -40,7 +33,6 @@ export interface RecapRepository {
     reflectedSeq: number,
     turn: RecapTurn,
     summary: {
-      title: string | null;
       questions: { id: string; seq: number; text: string }[];
       answered: string[];
     },

@@ -312,12 +312,12 @@
     {
       "purpose": "recap",
       "match": "回答を受け取りました。",
-      "text": "{\"chapter\":{\"kind\":\"new\",\"title\":\"回答の確認\"},\"decisions\":[],\"changes\":[],\"questions\":[],\"answered\":[]}"
+      "text": "{\"questions\":[],\"answered\":[]}"
     },
     {
       "purpose": "recap",
       "match": "引き当ての期限は 30 分にしてください。",
-      "text": "{\"chapter\":{\"kind\":\"continue\"},\"decisions\":[],\"changes\":[],\"questions\":[],\"answered\":[\"recap-navigation-conversation-question\"]}"
+      "text": "{\"questions\":[],\"answered\":[\"recap-navigation-conversation-question\"]}"
     }
   ]
 }

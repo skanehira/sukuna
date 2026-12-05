@@ -87,7 +87,6 @@ it("開発用ランナーを起動すると、全テーブルを用意して起�
         "queued_instructions",
         "settings",
         "stock_items",
-        "toc_entries",
         "worktrees",
       ]);
       expect(sqlite.prepare("SELECT count(*) AS count FROM __drizzle_migrations").get()).toEqual({

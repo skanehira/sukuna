@@ -6,8 +6,6 @@ import { createSummarizer } from "./summarizer";
 import type { SummaryInput } from "../domain/summarizer-port";
 
 const input: SummaryInput = {
-  chapters: [],
-  decisions: [],
   questions: [],
   entries: [{ number: 1, speaker: "developer", text: "営業時間を調べます" }],
 };
@@ -47,7 +45,7 @@ it("要約を会話から独立した記録なしの Haiku 呼び出しで中断
   const result = createSummarizer(sdk).summarize(input, source.signal);
   expect(captured).toMatchObject({
     model: "haiku",
-    title: "会話の目次を更新",
+    title: "会話の質問の一覧を更新",
     tools: [],
     settingSources: [],
     persistSession: false,

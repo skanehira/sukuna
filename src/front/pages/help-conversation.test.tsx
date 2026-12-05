@@ -311,12 +311,8 @@ describe("設定の通常操作", () => {
     expect(textInBuffer(f.main)).toContain("Space x、Q  AI を止める  agent.stop  会話");
   });
 
-  it("会話を開いていないヘルプで、直近・目次・決まったこと・検索の割り当てを編集できる", async () => {
-    const f = await start({
-      screen: "help",
-      withRecap: true,
-      entries: [{ keys: "<Space>M", context: "normal", to: { action: "recap.toc" } }],
-    });
+  it("会話を開いていないヘルプで、状況を思い出す動作は直近だけが並び、その割り当てを編集できる", async () => {
+    const f = await start({ screen: "help", withRecap: true });
     const recapLabels = new Set([
       "直近",
       "目次",
@@ -328,34 +324,13 @@ describe("設定の通常操作", () => {
       textInBuffer(f.main)
         .split("\n")
         .filter((row) => recapLabels.has(row.split("  ")[1]));
-    await waitFor(() =>
-      expect(recapRows()).toEqual([
-        "Space i  直近  recap.recent  会話",
-        "Space m、Space M  目次  recap.toc  会話",
-        "Space d  決まったこと  recap.decisions  会話",
-        "/  目次と決まったことを検索する  recap.search  目次・決まったこと",
-        ":toc  章の始まりを移す  —  会話",
-      ]),
-    );
+    await waitFor(() => expect(recapRows()).toEqual(["Space i  直近  recap.recent  会話"]));
     await f.command(":map <Space>I recap.recent");
-    await f.command(":map <Space>T recap.toc");
-    await f.command(":map <Space>D recap.decisions");
-    await f.command(":map <Space>S recap.search");
     expect(f.entries()).toEqual([
-      { keys: "<Space>M", context: "normal", to: { action: "recap.toc" } },
       { keys: "<Space>I", context: "normal", to: { action: "recap.recent" } },
-      { keys: "<Space>T", context: "normal", to: { action: "recap.toc" } },
-      { keys: "<Space>D", context: "normal", to: { action: "recap.decisions" } },
-      { keys: "<Space>S", context: "normal", to: { action: "recap.search" } },
     ]);
     await waitFor(() =>
-      expect(recapRows()).toEqual([
-        "Space i、Space I  直近  recap.recent  会話",
-        "Space m、Space M、Space T  目次  recap.toc  会話",
-        "Space d、Space D  決まったこと  recap.decisions  会話",
-        "/、Space S  目次と決まったことを検索する  recap.search  目次・決まったこと",
-        ":toc  章の始まりを移す  —  会話",
-      ]),
+      expect(recapRows()).toEqual(["Space i、Space I  直近  recap.recent  会話"]),
     );
   });
 
@@ -391,31 +366,31 @@ describe("設定の通常操作", () => {
     );
   });
 
-  it("一覧とヘルプのどちらで割り当てても、目次と削除が重なるときは保存前に確認する", async () => {
+  it("一覧とヘルプのどちらで割り当てても、直近と削除が重なるときは保存前に確認する", async () => {
     const f = await start({ withRecap: true, withLifecycle: true });
-    const toc = { keys: "Q", context: "normal", to: { action: "recap.toc" } } as const;
-    await f.command(":map Q recap.toc");
+    const recent = { keys: "Q", context: "normal", to: { action: "recap.recent" } } as const;
+    await f.command(":map Q recap.recent");
     await f.command(":convs");
     const list = await screen.findByRole("region", { name: "会話とスレッドの一覧" });
     await within(list).findByText(/予約 API/);
 
     await f.command(":map Q item.delete");
-    expect(await screen.findByLabelText("操作の確認")).toHaveTextContent("Q は「目次」");
+    expect(await screen.findByLabelText("操作の確認")).toHaveTextContent("Q は「直近」");
     await act(async () => {
       f.controller.answer(new KeyboardEvent("keydown", { key: "n" }));
     });
-    expect(f.entries()).toEqual([toc]);
+    expect(f.entries()).toEqual([recent]);
 
     await f.command(":h");
     await screen.findByRole("region", { name: "ヘルプ" });
     await f.command(":map Q item.delete");
-    expect(await screen.findByLabelText("操作の確認")).toHaveTextContent("Q は「目次」");
+    expect(await screen.findByLabelText("操作の確認")).toHaveTextContent("Q は「直近」");
     await act(async () => {
       f.controller.answer(new KeyboardEvent("keydown", { key: "y" }));
     });
     await waitFor(() =>
       expect(f.entries()).toEqual([
-        toc,
+        recent,
         { keys: "Q", context: "normal", to: null },
         { keys: "Q", context: "normal", to: { action: "item.delete" } },
       ]),
@@ -424,7 +399,7 @@ describe("設定の通常操作", () => {
 
   it("保存済みの重なりには画面をまたいで同じ割り当てを適用し、設定は書き換えない", async () => {
     const entries: KeymapEntry[] = [
-      { keys: "Q", context: "normal", to: { action: "recap.toc" } },
+      { keys: "Q", context: "normal", to: { action: "recap.recent" } },
       { keys: "Q", context: "normal", to: { action: "item.delete" } },
     ];
     const f = await start({ entries, withRecap: true, withLifecycle: true });
@@ -437,19 +412,6 @@ describe("設定の通常操作", () => {
     expect(f.entries()).toEqual(entries);
     expect(f.calls).not.toContain("PUT /api/settings/keymap");
   });
-
-  it.each(["item.edit", "item.undo"])(
-    "ヘルプで %s を割り当てるときも、決まったことの検索との重なりを確認する",
-    async (action) => {
-      const search = { keys: "Q", context: "normal", to: { action: "recap.search" } } as const;
-      const f = await start({ screen: "help", entries: [search], withRecap: true });
-      await f.command(`:map Q ${action}`);
-      expect(screen.getByLabelText("操作の確認")).toHaveTextContent(
-        "Q は「目次と決まったことを検索する」",
-      );
-      expect(f.entries()).toEqual([search]);
-    },
-  );
 
   it.each([
     ["conversation.answers.send", "回答をまとめて送る"],

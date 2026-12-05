@@ -80,7 +80,6 @@ const expectedColumns: Record<string, string[]> = {
     "thread_conversation_id",
     "github_comment_url",
   ],
-  toc_entries: ["conversation_id", "position", "title", "start_seq"],
   questions: ["id", "conversation_id", "seq", "kind", "text", "answered"],
   issues: [
     "id",
@@ -167,7 +166,7 @@ describe("データベースのスキーマ", () => {
     removeTempHome(home);
   });
 
-  it("空のデータベースに当てると、DESIGN.md の 17 テーブルと主な列ができる", () => {
+  it("空のデータベースに当てると、DESIGN.md の 16 テーブルと主な列ができ、目次のテーブル toc_entries は無い", () => {
     expect(tableNames(opened.sqlite)).toEqual(Object.keys(expectedColumns).sort());
     for (const [table, columns] of Object.entries(expectedColumns)) {
       expect(columnNames(opened.sqlite, table)).toEqual(columns);

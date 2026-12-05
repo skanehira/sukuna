@@ -23,7 +23,7 @@ import { Frame } from "./Frame";
 import { Skeleton } from "../shell/loading";
 import { BufferController } from "./controller";
 import { PositionStore } from "./position-store";
-import type { KeymapConfig } from "./keymap/registry";
+import type { KeymapConfig, KeymapEntry } from "./keymap/registry";
 import type { LineInfo } from "./line";
 import { lineView } from "../items/item-window.test-support";
 
@@ -349,6 +349,147 @@ describe("キーとコマンド", () => {
     key(view, "Escape");
     expect(controller.snapshot().prefix).toBe("");
   });
+  it("設定の割り当てが無い動作を指すあいだは、そのキーが既定の動作を呼び、動作ができると設定の割り当てが効く", async () => {
+    const save = vi.fn();
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [{ keys: "<Space>q", context: "normal", to: { action: "example.later" } }],
+        }),
+        subscribe: () => () => {},
+        save,
+      },
+    });
+    const question = register(controller, "stock.question");
+    const { views } = mount(controller);
+    await act(async () => {});
+    key(views[1], " ");
+    key(views[1], "q");
+    let later = vi.fn();
+    act(() => {
+      later = register(controller, "example.later");
+    });
+    key(views[1], " ");
+    key(views[1], "q");
+    await act(async () => {});
+    expect({
+      question: question.mock.calls.length,
+      later: later.mock.calls.length,
+      saved: save.mock.calls.length,
+    }).toEqual({ question: 1, later: 1, saved: 0 });
+  });
+  it("設定の割り当てが無い動作を指すキーへ :map すると、その割り当てとの重なりを確かめ、y で外す行と新しい行を保存する", async () => {
+    const save = vi.fn(async () => {});
+    const other: KeymapEntry = {
+      keys: "<Space>T",
+      context: "normal",
+      to: { action: "example.elsewhere" },
+    };
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({ version: 1, entries: [other] }),
+        subscribe: () => () => {},
+        save,
+      },
+    });
+    register(controller, "example.here", vi.fn(), { views: ["conversation"] });
+    const stop = controller.start();
+    await act(async () => {});
+    await controller.command("map <Space>T example.here");
+    const confirmation = controller.snapshot().confirmation?.text;
+    controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+    await act(async () => {});
+    stop();
+    expect({ confirmation, saved: save.mock.calls }).toEqual({
+      confirmation:
+        "Space T は「example.elsewhere」に使われています。新しい割り当てを使いますか? (y: 新しい割り当て / n: 今のまま)",
+      saved: [
+        [{ keys: "<Space>T", context: "normal", to: null }],
+        [{ keys: "<Space>T", context: "normal", to: { action: "example.here" } }],
+      ],
+    });
+  });
+  it("設定の割り当てが無い動作を指すキーへ、既定の動作と画面の重ならない動作を :map しても、確認はその割り当てだけを示し、y のあとも既定の動作がそのキーで動く", async () => {
+    const save = vi.fn(async () => {});
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [{ keys: "zo", context: "normal", to: { action: "example.elsewhere" } }],
+        }),
+        subscribe: () => () => {},
+        save,
+      },
+    });
+    const expand = register(controller, "diff.expand", vi.fn(), { views: ["conversation"] });
+    register(controller, "files.folder-open", vi.fn(), { views: ["file-tree"] });
+    register(controller, "example.here", vi.fn(), { views: ["inbox"] });
+    const { views } = mount(controller, lines, { view: "conversation" });
+    await act(async () => {});
+    await act(() => controller.command("map zo example.here"));
+    const confirmation = controller.snapshot().confirmation?.text;
+    await act(async () => {
+      controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+    });
+    key(views[1], "z");
+    key(views[1], "o");
+    expect({ confirmation, expanded: expand.mock.calls.length }).toEqual({
+      confirmation:
+        "z o は「example.elsewhere」に使われています。新しい割り当てを使いますか? (y: 新しい割り当て / n: 今のまま)",
+      expanded: 1,
+    });
+  });
+  it("設定の割り当てが無い動作を指す行のあとに同じキーの別の動作の行があっても、:map はその割り当てとの重なりを確かめる", async () => {
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [
+            { keys: "zo", context: "normal", to: { action: "example.elsewhere" } },
+            { keys: "zo", context: "normal", to: { action: "example.timeline" } },
+          ],
+        }),
+        subscribe: () => () => {},
+        save: vi.fn(async () => {}),
+      },
+    });
+    register(controller, "example.timeline", vi.fn(), { views: ["timeline"] });
+    register(controller, "example.here", vi.fn(), { views: ["inbox"] });
+    mount(controller);
+    await act(async () => {});
+    await act(() => controller.command("map zo example.here"));
+    expect(controller.snapshot().confirmation?.text).toBe(
+      "z o は「example.elsewhere」に使われています。新しい割り当てを使いますか? (y: 新しい割り当て / n: 今のまま)",
+    );
+  });
+  it("設定の割り当てが無い動作を指す行を後の行で外したキーへ :map すると、確かめずに新しい行を保存する", async () => {
+    const save = vi.fn(async () => {});
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [
+            { keys: "zo", context: "normal", to: { action: "example.elsewhere" } },
+            { keys: "zo", context: "normal", to: null },
+          ],
+        }),
+        subscribe: () => () => {},
+        save,
+      },
+    });
+    register(controller, "example.here", vi.fn(), { views: ["inbox"] });
+    mount(controller);
+    await act(async () => {});
+    await act(() => controller.command("map zo example.here"));
+    expect({
+      confirmation: controller.snapshot().confirmation,
+      saved: save.mock.calls,
+    }).toEqual({
+      confirmation: null,
+      saved: [[{ keys: "zo", context: "normal", to: { action: "example.here" } }]],
+    });
+  });
   it("設定の再配信後も同じ EditorView で、新しいキーだけ動く", async () => {
     let changed = () => {};
     let config: KeymapConfig = { version: 1, entries: [] };
@@ -383,18 +524,6 @@ describe("キーとコマンド", () => {
     key(view, "Q");
     expect(run).toHaveBeenCalledTimes(2);
     expect(EditorView.findFromDOM(view.dom)).toBe(view);
-  });
-  it.each([
-    ["toc", true],
-    ["decisions", true],
-    ["conversation", false],
-  ])("%s の / は指定した検索を選ぶ", (name, app) => {
-    const controller = new BufferController();
-    const run = register(controller, "recap.search", vi.fn(), { views: ["toc", "decisions"] });
-    const { views } = mount(controller, lines, { view: name });
-    key(views[1], "/");
-    expect(run).toHaveBeenCalledTimes(app ? 1 : 0);
-    if (!app) expect(views[1].dom.querySelector(".cm-vim-panel input")).toBeInTheDocument();
   });
   it("コマンド行は完全一致で引き、IME の Enter は実行しない", async () => {
     const controller = new BufferController();

@@ -1,6 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   createTempHome,
@@ -12,34 +11,16 @@ import { openDatabase } from "../../../../shared/db/open";
 import { createApp } from "../../../app";
 import { incomingWith } from "../../identity/test-support";
 import { createRecapDependencies } from "./dependencies";
-import {
-  recapResponseSchema,
-  tocResponseSchema,
-  decisionsResponseSchema,
-} from "../../../../shared/recap/api";
-import type { DecisionItem } from "../../../../shared/recap/decision-file";
+import { recapResponseSchema } from "../../../../shared/recap/api";
 import type { RecapDependencies } from "../domain/ports";
 import { directoriesIn } from "../../../../test/directories";
 import { WsHub, type HubClient } from "../../../ws-hub";
 import type { ServerMessage } from "../../../../shared/ws";
 
-const state = { reflectedSeq: 0, failedAt: null, updating: false };
-const item: DecisionItem = {
-  id: "D1",
-  kind: "decision",
-  text: "24 時間前",
-  reason: null,
-  seq: 4,
-  changedTo: null,
-};
-const line = "- [決定] D1: 24 時間前 <!-- seq=4 -->\n";
-const hash = (content: string) => createHash("sha256").update(content).digest("hex");
-
-describe("会話の直近・目次・決まったこと API", () => {
+describe("会話の直近と既読の API", () => {
   let home: string;
   let database: OpenedDatabase;
   let root: string;
-  let file: string;
   let deps: RecapDependencies;
   let notices: string[];
   beforeEach(() => {
@@ -47,8 +28,6 @@ describe("会話の直近・目次・決まったこと API", () => {
     database = openMigratedDatabase(home);
     root = join(home, "project");
     mkdirSync(root);
-    mkdirSync(join(home, "decisions"));
-    file = join(home, "decisions/c.md");
     database.sqlite
       .prepare("INSERT INTO projects (id,name,path,default_branch) VALUES ('p','test',?,'main')")
       .run(root);
@@ -60,21 +39,7 @@ describe("会話の直近・目次・決まったこと API", () => {
     notices = [];
     deps = createRecapDependencies(
       () => database.db,
-      {
-        forward: async () =>
-          Response.json(
-            {
-              error: {
-                code: "runner_unavailable",
-                message:
-                  "AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。",
-              },
-            },
-            { status: 503 },
-          ),
-      },
       (id) => notices.push(id),
-      database.directories.data,
     );
   });
   afterEach(() => {
@@ -171,7 +136,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       counts: { stock: 2, threads: 3, activeThreads: 1, queue: 1 },
       lastReadSeq: 0,
       lastPosition: null,
-      state: { ...state, updating: true },
     });
   });
   it("空の会話と空の書きかけには空の直近を返す", async () => {
@@ -187,24 +151,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
       lastReadSeq: 0,
       lastPosition: null,
-      state,
-    });
-  });
-  it.each([
-    [null, 0, true],
-    [599, 0, true],
-    [600, 0, false],
-    [601, 0, false],
-    [null, 6, false],
-  ])("最後の番に対して失敗 %s・反映 %i なら更新中 %s", async (failedAt, reflectedSeq, updating) => {
-    event(6, "turn_end", {}, 600);
-    database.sqlite
-      .prepare("UPDATE conversations SET recap_seq=?,recap_failed_at=? WHERE id='c'")
-      .run(reflectedSeq, failedAt);
-    const response = await request("c/toc");
-    expect(await response.json()).toEqual({
-      chapters: [],
-      state: { reflectedSeq, failedAt, updating },
     });
   });
   it("待機中の許可の確認だけを返し、許可済みや停止後には残さない", async () => {
@@ -231,7 +177,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
       lastReadSeq: 0,
       lastPosition: null,
-      state,
     };
     expect(await (await request("c/recap")).json()).toEqual(expected);
     event(5, "permission_decision", { request_id: "r", behavior: "deny" });
@@ -264,7 +209,6 @@ describe("会話の直近・目次・決まったこと API", () => {
       counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
       lastReadSeq: 0,
       lastPosition: null,
-      state,
     };
     expect(await (await request("c/recap")).json()).toEqual(expected);
   });
@@ -394,15 +338,12 @@ describe("会話の直近・目次・決まったこと API", () => {
     });
   });
   it("SQLite が書き込み中でも内部のエラーコードを公開せず再操作を案内する", async () => {
-    database.sqlite.prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1)").run();
+    question("t", 2, "text");
     const other = openDatabase(directoriesIn(home));
     database.sqlite.pragma("busy_timeout = 0");
     other.sqlite.exec("BEGIN IMMEDIATE");
     try {
-      const response = await request("c/toc/1", "PATCH", {
-        title: "変更",
-        base: { title: "最初", startSeq: 1 },
-      });
+      const response = await request("c/questions/t/dismiss", "POST");
       expect(response.status).toBe(500);
       expect(await response.json()).toEqual({
         error: {
@@ -414,9 +355,9 @@ describe("会話の直近・目次・決まったこと API", () => {
       other.sqlite.exec("ROLLBACK");
       other.close();
     }
-    expect(database.sqlite.prepare("SELECT title,start_seq FROM toc_entries").all()).toEqual([
-      { title: "最初", start_seq: 1 },
-    ]);
+    expect(database.sqlite.prepare("SELECT answered FROM questions").get()).toEqual({
+      answered: 0,
+    });
   });
   it("既読は増やす方向に last_seq まで進め、位置は後着の端末の値にする", async () => {
     for (const [body, expected] of [
@@ -440,373 +381,29 @@ describe("会話の直近・目次・決まったこと API", () => {
     }
     expect(notices).toEqual(["c", "c", "c", "c"]);
   });
-  it("目次は章の範囲の現在の決定だけ返す", async () => {
-    database.sqlite
-      .prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1),('c',2,'次',10)")
-      .run();
-    writeFileSync(
-      file,
-      `${line}- [決定] D2: 古い → D3 <!-- seq=5 -->\n- [保留] D3: 保留 <!-- seq=6 -->\n- [決定] D4: 新しい <!-- seq=10 -->\n- [決定] D5: 手書き\n- [決定] D6: 章末の決定 <!-- seq=9 -->\n`,
-    );
-    const response = await request("c/toc");
-    expect(tocResponseSchema.parse(await response.json())).toEqual({
-      chapters: [
-        {
-          position: 1,
-          title: "最初",
-          startSeq: 1,
-          endSeq: 9,
-          decisions: [
-            { id: "D1", text: "24 時間前" },
-            { id: "D6", text: "章末の決定" },
-          ],
-        },
-        {
-          position: 2,
-          title: "次",
-          startSeq: 10,
-          endSeq: null,
-          decisions: [{ id: "D4", text: "新しい" }],
-        },
-      ],
-      state,
-    });
-  });
-  it("章の題名と始まりを base が合うときだけ更新し、古い base は上書きしない", async () => {
-    database.sqlite
-      .prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1),('c',2,'次',10),('c',3,'最後',20)")
-      .run();
-    const patch = { title: "在庫", startSeq: 12, base: { title: "次", startSeq: 10 } };
-    const response = await request("c/toc/2", "PATCH", patch);
-    expect(response.status).toBe(200);
-    expect(tocResponseSchema.parse(await response.json())).toEqual({
-      chapters: [
-        { position: 1, title: "最初", startSeq: 1, endSeq: 11, decisions: [] },
-        { position: 2, title: "在庫", startSeq: 12, endSeq: 19, decisions: [] },
-        { position: 3, title: "最後", startSeq: 20, endSeq: null, decisions: [] },
-      ],
-      state,
-    });
-    expect((await request("c/toc/2", "PATCH", patch)).status).toBe(409);
-    expect(
-      database.sqlite
-        .prepare("SELECT position,title,start_seq FROM toc_entries ORDER BY position")
-        .all(),
-    ).toEqual([
-      { position: 1, title: "最初", start_seq: 1 },
-      { position: 2, title: "在庫", start_seq: 12 },
-      { position: 3, title: "最後", start_seq: 20 },
-    ]);
-    expect(notices).toEqual(["c"]);
-  });
-  it.each([{ title: "" }, { title: "名".repeat(61) }, { startSeq: 1 }, { startSeq: 20 }])(
-    "範囲や長さの合わない章の変更は拒否する: %j",
-    async (patch) => {
-      database.sqlite
-        .prepare(
-          "INSERT INTO toc_entries VALUES ('c',1,'最初',1),('c',2,'次',10),('c',3,'最後',20)",
-        )
-        .run();
-      expect(
-        (await request("c/toc/2", "PATCH", { ...patch, base: { title: "次", startSeq: 10 } }))
-          .status,
-      ).toBe(400);
-      expect(
-        database.sqlite.prepare("SELECT title,start_seq FROM toc_entries WHERE position=2").get(),
-      ).toEqual({ title: "次", start_seq: 10 });
-    },
-  );
-  it("1 章の題名だけを 60 文字まで直せるが始まりは動かせない", async () => {
-    database.sqlite.prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1)").run();
-    expect(
-      (
-        await request("c/toc/1", "PATCH", {
-          title: "名".repeat(60),
-          base: { title: "最初", startSeq: 1 },
-        })
-      ).status,
-    ).toBe(200);
-    expect(
-      (
-        await request("c/toc/1", "PATCH", {
-          startSeq: 2,
-          base: { title: "名".repeat(60), startSeq: 1 },
-        })
-      ).status,
-    ).toBe(400);
-  });
-  it("US-075: 項目を直すとデータのディレクトリのファイルが更新されて path がその絶対パスになり、手書き行が残り、古い hash は競合する", async () => {
-    const source = `# 手書きの題名\n${line}手書きの文\n`;
-    writeFileSync(file, source);
-    expect(decisionsResponseSchema.parse(await (await request("c/decisions")).json())).toEqual({
-      path: file,
-      exists: true,
-      hash: hash(source),
-      items: [item],
-      legacy: false,
-      state,
-    });
-    const edited = { ...item, kind: "pending", text: "12 時間前", reason: "再検討" };
-    const response = await request("c/decisions", "PUT", {
-      baseHash: hash(source),
-      items: [edited],
-    });
-    const updated =
-      '<!-- sukuna-decisions:v2 -->\n# 手書きの題名\n- [保留] D1: "12 時間前" — "再検討" <!-- seq=4 -->\n手書きの文\n';
-    expect(response.status).toBe(200);
-    expect(decisionsResponseSchema.parse(await response.json())).toEqual({
-      path: file,
-      exists: true,
-      hash: hash(updated),
-      items: [edited],
-      legacy: false,
-      state,
-    });
-    expect(readFileSync(file, "utf8")).toBe(updated);
-    expect(readdirSync(root)).toEqual([]);
-    expect(
-      (await request("c/decisions", "PUT", { baseHash: hash(source), items: [item] })).status,
-    ).toBe(409);
-    expect(readFileSync(file, "utf8")).toBe(updated);
-    expect(notices).toEqual(["c"]);
-  });
-  it("項目を消して同じ番号で戻し、外部エディターによる更新も読み直す", async () => {
-    writeFileSync(file, line);
-    expect((await request("c/decisions", "PUT", { baseHash: hash(line), items: [] })).status).toBe(
-      200,
-    );
-    expect(readFileSync(file, "utf8")).toBe("<!-- sukuna-decisions:v2 -->\n");
-    const restored = await request("c/decisions", "PUT", {
-      baseHash: hash("<!-- sukuna-decisions:v2 -->\n"),
-      items: [item],
-    });
-    expect(restored.status).toBe(200);
-    expect(readFileSync(file, "utf8")).toBe(
-      '<!-- sukuna-decisions:v2 -->\n- [決定] D1: "24 時間前" <!-- seq=4 -->\n',
-    );
-    writeFileSync(file, line.replace("24", "48"));
-    expect(await (await request("c/decisions")).json()).toEqual({
-      path: file,
-      exists: true,
-      hash: hash(line.replace("24", "48")),
-      items: [{ ...item, text: "48 時間前" }],
-      legacy: false,
-      state,
-    });
-  });
-  it("ファイルが無い会話には空を返し、空の保存では作らない", async () => {
-    const expected = { path: file, exists: false, hash: null, items: [], legacy: false, state };
-    expect(await (await request("c/decisions")).json()).toEqual(expected);
-    expect(
-      await (await request("c/decisions", "PUT", { baseHash: null, items: [] })).json(),
-    ).toEqual(expected);
-  });
-  it.each([false, true])(
-    "ファイル形式 %s の上限内の項目だけを API に返し、契約外の原文は保存でも残す",
-    async (quoted) => {
-      const valid = {
-        ...item,
-        id: "D9007199254740993",
-        text: "🙂".repeat(200),
-        reason: "",
-        seq: Number.MAX_SAFE_INTEGER,
-      };
-      const line = (text: string, reason: string | null, seq: string, id = "D9") =>
-        `- [決定] ${id}: ${quoted ? JSON.stringify(text) : text}${reason === null ? "" : ` — ${quoted ? JSON.stringify(reason) : reason}`} <!-- seq=${seq} -->`;
-      const invalid = [
-        line("🙂".repeat(201), null, "1"),
-        line("本文", "🙂".repeat(201), "1"),
-        line("本文", null, "9007199254740993"),
-        line("本文", null, "9".repeat(400)),
-      ];
-      const source = `${quoted ? "<!-- sukuna-decisions:v2 -->\n" : ""}${line(valid.text, valid.reason, String(valid.seq), valid.id)}\n${invalid.join("\n")}\n`;
-      writeFileSync(file, source);
-      const expected = {
-        path: file,
-        exists: true,
-        hash: hash(source),
-        items: [valid],
-        legacy: false,
-        state,
-      };
-      expect(decisionsResponseSchema.parse(await (await request("c/decisions")).json())).toEqual(
-        expected,
-      );
-      const saved = await request("c/decisions", "PUT", { baseHash: hash(source), items: [valid] });
-      expect(saved.status).toBe(200);
-      const updated = readFileSync(file, "utf8");
-      expect(decisionsResponseSchema.parse(await saved.json())).toEqual({
-        ...expected,
-        hash: hash(updated),
-      });
-      for (const original of invalid)
-        expect(updated.split("\n").filter((line) => line === original)).toEqual([original]);
-    },
-  );
-  it.each(
-    [
-      [{ ...item, text: "" }],
-      [{ ...item, text: "字".repeat(201) }],
-      [{ ...item, reason: "字".repeat(201) }],
-      [item, item],
-      [{ ...item, changedTo: "D9" }],
-    ].map((items) => ({ items })),
-  )("不正な項目 %j はファイルを書き換えず拒否する", async ({ items }) => {
-    writeFileSync(file, line);
-    const response = await request("c/decisions", "PUT", { baseHash: hash(line), items });
-    expect(response.status).toBe(400);
-    expect(readFileSync(file, "utf8")).toBe(line);
-  });
-  it.each([
-    { text: "内容 — 注記", reason: null },
-    { text: "内容 → D9", reason: null },
-    { text: "内容 <!-- seq=99 -->", reason: null },
-    { text: "改行\n行", reason: null },
-    { text: "本文", reason: "理由 <!-- seq=99 -->" },
-    {
-      text: '本文 "引用"\n次の行 — 文 → D9 <!-- seq=90 -->',
-      reason: '理由 "引用"\r\n次の行 — 理由 → D8 <!-- seq=80 -->',
-    },
-    { text: "本文", reason: "" },
-  ])(
-    "許可される内容と理由 %j を保存しても同じ項目として読み直せ、手書き行を残す",
-    async (values) => {
-      const source = `# 手書きの題名\n${line}手で書いた文\n`;
-      writeFileSync(file, source);
-      const edited = { ...item, ...values };
-      const saved = await request("c/decisions", "PUT", {
-        baseHash: hash(source),
-        items: [edited],
-      });
-      expect(saved.status).toBe(200);
-      expect(readFileSync(file, "utf8")).toBe(
-        `<!-- sukuna-decisions:v2 -->\n# 手書きの題名\n- [決定] D1: ${JSON.stringify(edited.text)}${edited.reason === null ? "" : ` — ${JSON.stringify(edited.reason)}`} <!-- seq=4 -->\n手で書いた文\n`,
-      );
-      const expected = {
-        path: file,
-        exists: true,
-        hash: hash(readFileSync(file, "utf8")),
-        items: [edited],
-        legacy: false,
-        state,
-      };
-      expect(decisionsResponseSchema.parse(await saved.json())).toEqual(expected);
-      const response = await request("c/decisions");
-      expect(decisionsResponseSchema.parse(await response.json())).toEqual(expected);
-    },
-  );
-  it("読めない決まったことのファイルのパスを内部エラーに含める", async () => {
-    writeFileSync(file, line);
-    chmodSync(file, 0);
-    const response = await request("c/decisions");
-    chmodSync(file, 0o600);
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "internal",
-        message: `決まったことのファイルを読めませんでした (${file})。パスとアクセス権を確認してください。`,
-      },
-    });
-  });
-  it("US-075: 以前の置き場所にだけファイルがある会話は、読み出しでは写さずに legacy 付きで返し、直すと写してから直す", async () => {
-    const legacyFile = join(root, "docs/decisions/c.md");
-    mkdirSync(dirname(legacyFile), { recursive: true });
-    writeFileSync(legacyFile, line);
-    database.sqlite.prepare("INSERT INTO toc_entries VALUES ('c',1,'最初',1)").run();
-    expect(decisionsResponseSchema.parse(await (await request("c/decisions")).json())).toEqual({
-      path: legacyFile,
-      exists: true,
-      hash: hash(line),
-      items: [item],
-      legacy: true,
-      state,
-    });
-    expect(tocResponseSchema.parse(await (await request("c/toc")).json())).toEqual({
-      chapters: [
-        {
-          position: 1,
-          title: "最初",
-          startSeq: 1,
-          endSeq: null,
-          decisions: [{ id: "D1", text: "24 時間前" }],
-        },
-      ],
-      state,
-    });
-    expect(readdirSync(join(home, "decisions"))).toEqual([]);
-    const edited = { ...item, text: "12 時間前" };
-    const saved = await request("c/decisions", "PUT", { baseHash: hash(line), items: [edited] });
-    const updated = '<!-- sukuna-decisions:v2 -->\n- [決定] D1: "12 時間前" <!-- seq=4 -->\n';
-    expect(decisionsResponseSchema.parse(await saved.json())).toEqual({
-      path: file,
-      exists: true,
-      hash: hash(updated),
-      items: [edited],
-      legacy: false,
-      state,
-    });
-    expect(readFileSync(file, "utf8")).toBe(updated);
-    expect(readFileSync(legacyFile, "utf8")).toBe(line);
-  });
-  it("作り直す番が無ければ競合、あればランナー未接続を返す", async () => {
-    expect((await request("c/recap/rebuild", "POST")).status).toBe(409);
-    event(6, "turn_end", {});
-    const response = await request("c/recap/rebuild", "POST");
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "runner_unavailable",
-        message: "AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。",
-      },
-    });
-  });
-  it("作り直しはランナーの内部 API に渡し、返った state を 202 で返す", async () => {
-    event(6, "turn_end", {});
-    const calls: unknown[] = [];
-    deps = createRecapDependencies(
-      () => database.db,
-      {
-        forward: async (...args) => {
-          calls.push(args);
-          return Response.json({ state: { ...state, updating: true } });
-        },
-      },
-      (id) => notices.push(id),
-      database.directories.data,
-    );
-    const response = await request("c/recap/rebuild", "POST");
-    expect(response.status).toBe(202);
-    expect(await response.json()).toEqual({ state: { ...state, updating: true } });
-    expect(calls).toEqual([["POST", "/conversations/c/recap/rebuild"]]);
-    expect(
-      database.sqlite
-        .prepare("SELECT recap_seq,recap_failed_at FROM conversations WHERE id='c'")
-        .get(),
-    ).toEqual({ recap_seq: 0, recap_failed_at: null });
-  });
   it.each([
     ["GET", "missing/recap"],
-    ["GET", "missing/toc"],
-    ["GET", "missing/decisions"],
     ["POST", "missing/read"],
-    ["POST", "missing/recap/rebuild"],
-    ["PATCH", "c/toc/9"],
   ])("%s %s は見つからない応答を返す", async (method, path) => {
-    const response = await request(
-      path,
-      method,
-      method === "PATCH"
-        ? { title: "name", base: { title: "old", startSeq: 1 } }
-        : method === "POST"
-          ? {}
-          : undefined,
-    );
+    const response = await request(path, method, method === "POST" ? {} : undefined);
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({
       error: {
         code: "not_found",
-        message: "会話または章が見つかりません。会話を開き直してください。",
+        message: "会話が見つかりません。会話を開き直してください。",
       },
+    });
+  });
+  it.each([
+    ["GET", "c/toc"],
+    ["GET", "c/decisions"],
+    ["POST", "c/recap/rebuild"],
+  ])("外した API の %s %s は 404 を返す", async (method, path) => {
+    event(6, "turn_end", {});
+    const response = await request(path, method);
+    expect({ status: response.status, body: await response.text() }).toEqual({
+      status: 404,
+      body: "404 Not Found",
     });
   });
   it.each([{ readSeq: -1 }, { position: 1.5 }])("不正な既読入力 %j は拒否する", async (body) => {

@@ -23,12 +23,9 @@ const normal: [string, string][] = [
   ["<Space>r", "thread.list"],
   ["<Space>a", "subagent.list"],
   ["<Space>i", "recap.recent"],
-  ["<Space>m", "recap.toc"],
-  ["<Space>d", "recap.decisions"],
   ["<Space>t", "timeline.open"],
   ["<Space>e", "files.tree"],
   ["<Space>/", "files.grep"],
-  ["<Space>v", "files.markdown-toggle"],
   ["<Space>f", "search.open"],
   ["<Space>n", "conversation.switch"],
   ["<Space>b", "conversation.list"],
@@ -57,7 +54,6 @@ const normal: [string, string][] = [
   ["h", "files.folder-close"],
   ["<C-a>", "field.increment"],
   ["<C-x>", "field.decrement"],
-  ["/", "recap.search"],
 ];
 const windows: [string, string][] = [
   ["<C-w>h", "win.left"],

@@ -17,7 +17,7 @@ import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { RecapPanel } from "../../components/recap/RecapPanel";
 import { RecapSession } from "../recap/session";
 import { ShownRead } from "../recap/shown-read";
-import { recapActions, recapCommands, recapItemActions } from "../recap/keymap";
+import { recapActions, recapItemActions } from "../recap/keymap";
 import type { RecapApi } from "../recap/api";
 import type { TabStorage } from "../recap/read-tracking";
 import type { FilesApi } from "../files/api";
@@ -686,11 +686,9 @@ export function createConversationWorkspace(
           />
         ) : null;
       }
-      if (["recent", "toc", "decisions", "recap-search"].includes(view.view)) {
+      if (view.view === "recent") {
         const recap = sessions.get(view.target)?.recap;
-        return recap ? (
-          <RecapPanel key={`${view.target}:${view.view}`} recap={recap} view={view.view} />
-        ) : null;
+        return recap ? <RecapPanel key={view.target} recap={recap} /> : null;
       }
       if (view.view !== "conversation-switch") return lifecycle?.right(view) ?? null;
       const route = parseRoute(controller.options.url ?? "/");
@@ -742,10 +740,9 @@ export function createConversationWorkspace(
         ...(progress ? Object.values(timelineActions) : []),
         ...(recap ? Object.values(recapActions) : []),
       ]);
-      const removeCommandHelp = controller.commands.declareHelp([
-        ...Object.values(conversationCommands),
-        ...(recap ? Object.values(recapCommands) : []),
-      ]);
+      const removeCommandHelp = controller.commands.declareHelp(
+        Object.values(conversationCommands),
+      );
       const unsubscribeApp =
         settingsChanged || notifications ? realtime.subscribe("app") : undefined;
       const unsubscribeInbox = inbox ? realtime.subscribe("inbox") : undefined;

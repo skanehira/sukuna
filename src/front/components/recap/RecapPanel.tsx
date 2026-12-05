@@ -1,27 +1,17 @@
 import { useState } from "react";
 import { ItemWindow } from "../../items/ItemWindow";
 import { Frame } from "../../buffer/Frame";
-import type { RecapSession, RecapView } from "../../lib/recap/session";
-const titles: Record<RecapView, string> = {
-  recent: "直近",
-  toc: "目次",
-  decisions: "決まったこと",
-  "recap-search": "検索結果",
-};
-function RecapWindow({ recap, view }: { recap: RecapSession; view: RecapView }) {
-  const [opened] = useState(() => recap.lines(view));
+import type { RecapSession } from "../../lib/recap/session";
+export function RecapPanel({ recap }: { recap: RecapSession }) {
+  const [opened] = useState(() => recap.lines());
   return (
-    <Frame title={titles[view]} side="right">
+    <Frame title="直近" side="right">
       <ItemWindow
         side="right"
-        viewName={view}
+        viewName="recent"
         lines={opened}
-        onReady={(handle) => recap.bindRight(view, handle)}
+        onReady={(handle) => recap.bindRight(handle)}
       />
     </Frame>
   );
-}
-export function RecapPanel({ recap, view }: { recap: RecapSession; view: string }) {
-  if (!(view in titles)) return null;
-  return <RecapWindow recap={recap} view={view as RecapView} />;
 }

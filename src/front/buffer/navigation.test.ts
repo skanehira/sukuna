@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { RightWindow } from "./right-window";
+import { BufferController } from "./controller";
 import { PositionStore } from "./position-store";
 import { JumpHistory } from "./jump-history";
 import { openRoute, routeUrl } from "../lib/routes";
@@ -52,6 +53,23 @@ describe("右のウィンドウ", () => {
 });
 
 describe("タブごとの位置", () => {
+  it("覚えた右の表示と積んだ表示のうち、アプリに無い表示は戻さずに捨て、右のウィンドウを閉じたまま開く", () => {
+    const kept = { view: "example-kept", target: "c1" };
+    const store = new PositionStore();
+    store.setRight({
+      current: { view: "example-gone", target: "c1" },
+      stack: [kept, { view: "example-gone", target: "c2" }],
+    });
+    store.setActive("right");
+    const controller = new BufferController({
+      positions: store,
+      rightViews: new Set([kept.view]),
+    });
+    expect({ right: controller.right.state(), active: controller.snapshot().active }).toEqual({
+      right: { current: null, stack: [kept] },
+      active: "main",
+    });
+  });
   it("300ms 後とページを離れるときに書き、再生成でカーソルと右の表示を戻す", () => {
     vi.useFakeTimers();
     const values = new Map<string, string>();

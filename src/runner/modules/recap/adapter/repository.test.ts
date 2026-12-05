@@ -73,7 +73,7 @@ function closableConversation() {
           endSeq,
           events: [{ seq: endSeq, type: "turn_end", payload: {}, createdAt }],
         },
-        { title: null, questions: [], answered: [] },
+        { questions: [], answered: [] },
         now,
       ),
     columns: () => columns.get(),

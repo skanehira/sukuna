@@ -22,9 +22,10 @@ export class RightWindow {
   current: RightView | null;
   private revision = 0;
   private stack: RightView[];
-  constructor(state: RightState = { current: null, stack: [] }) {
-    this.current = state.current;
-    this.stack = state.stack.slice(-20);
+  constructor(state: RightState = { current: null, stack: [] }, known?: ReadonlySet<string>) {
+    const exists = (view: RightView) => !known || known.has(view.view);
+    this.current = state.current && exists(state.current) ? state.current : null;
+    this.stack = state.stack.filter(exists).slice(-20);
   }
   openingRevision(): number {
     return this.revision;

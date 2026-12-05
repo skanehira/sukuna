@@ -1,7 +1,6 @@
 import { stockSendSchema } from "./stock";
 import { designCommitSchema } from "./api/design";
 import { z } from "zod";
-import { recapStateSchema } from "./recap/api";
 import { answersSchema, originSchema, runStateSchema } from "./events";
 import { timelineInputCommentSchema } from "./progress/schema";
 import { timelineAnchorSchema, validTimelineAnchors } from "./progress/draft";
@@ -183,7 +182,6 @@ export const issuePatchIpcSchema = z.strictObject({
   priority: z.enum(["high", "medium", "low"]).nullable().optional(),
   confirm_before_merge: z.boolean().optional(),
 });
-export const rebuildRecapResponseSchema = z.strictObject({ state: recapStateSchema });
 
 export const allowMergeIpcSchema = z.strictObject({
   head_sha: z.string().regex(/^[a-f0-9]{40}$/i),

@@ -4,6 +4,7 @@ import { isThreadRight } from "../buffer/right-window";
 import { PositionStore } from "../buffer/position-store";
 import { openRoute, parseRoute, type Route } from "./routes";
 import { z } from "zod";
+import { rightViews } from "./right-views";
 const historyState = z.object({
   sukunaDepth: z.number().int().nonnegative(),
   sukunaEntry: z.string().optional(),
@@ -27,6 +28,7 @@ export function createBrowserController(
   browser.history.replaceState(stateFor(initial?.sukunaEntry), "");
   const controller = new BufferController({
     positions,
+    rightViews,
     url: `${browser.location.pathname}${browser.location.search}`,
     entry: initial?.sukunaEntry,
     navigate(url, entry, replace) {

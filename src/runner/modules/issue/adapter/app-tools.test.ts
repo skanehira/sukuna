@@ -627,20 +627,20 @@ describe("issue のアプリツール", () => {
     ],
   ] as const)("%s の実行には決めたツールだけを毎回 alwaysLoad で渡す", async (kind, names) => {
     const opened: OpenParams[] = [];
-    let recapCalls = 0;
+    let otherCalls = 0;
     f.runner.runtime.tools.register({
-      name: "recap_read",
+      name: "example_read",
       description: "別モジュールのツール",
       input: {},
       alwaysLoad: true,
       handler: async () => {
-        recapCalls++;
-        return { text: "目次の見本", isError: false };
+        otherCalls++;
+        return { text: "別モジュールの見本", isError: false };
       },
     });
     const agent = new ScriptedAgent({
       rules: [],
-      fallback: [{ tool: "mcp__sukuna__recap_read", input: {} }, { end: "success" }],
+      fallback: [{ tool: "mcp__sukuna__example_read", input: {} }, { end: "success" }],
     });
     const open = agent.open.bind(agent);
     agent.open = (params) => {
@@ -672,18 +672,18 @@ describe("issue のアプリツール", () => {
       ),
     ).toEqual(
       [1, 2].map(() =>
-        [...names, "recap_read"]
+        [...names, "example_read"]
           .sort((a, b) => a.localeCompare(b))
           .map((name) => ({ name, alwaysLoad: true })),
       ),
     );
-    expect(recapCalls).toBe(2);
+    expect(otherCalls).toBe(2);
     expect(
       f.runner.runtime.store
         .events(id)
         .filter((event) => event.type === "tool_result")
         .map((event) => event.payload.content),
-    ).toEqual(["目次の見本", "目次の見本"]);
+    ).toEqual(["別モジュールの見本", "別モジュールの見本"]);
   });
 });
 

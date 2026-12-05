@@ -27,7 +27,6 @@ import {
 import { incomingWith } from "../../identity/test-support";
 import { createInboxRepository } from "../../inbox/adapter/inbox-repository";
 import { createRecapDependencies } from "../../recap/adapter/dependencies";
-import { recapResponseSchema } from "../../../../shared/recap/api";
 import type { DismissNotification } from "../../inbox/domain/push-port";
 import { z } from "zod";
 
@@ -84,13 +83,7 @@ function summarize(input: SummaryInput) {
       ? [entry.number]
       : [],
   );
-  return Promise.resolve({
-    chapter: input.chapters.length ? { kind: "continue" } : { kind: "new", title: "相談" },
-    decisions: [],
-    changes: [],
-    questions: asked,
-    answered: [],
-  });
+  return Promise.resolve({ questions: asked, answered: [] });
 }
 let last = 0;
 const clock: Clock = {
@@ -135,9 +128,7 @@ beforeAll(async () => {
     inbox: { repository: createInboxRepository(() => getDatabase().db), resetTime: String },
     recap: createRecapDependencies(
       () => getDatabase().db,
-      getRunnerLink(),
       () => {},
-      home,
     ),
   });
 });
@@ -183,10 +174,10 @@ async function reflected(id: string) {
   await expect
     .poll(async () => {
       const ended = (await events(id)).findLast(({ type }) => type === "turn_end");
-      const { state } = recapResponseSchema.parse(
-        await request("GET", `/conversations/${id}/recap`),
-      );
-      return ended !== undefined && state.reflectedSeq >= ended.seq && !state.updating;
+      const { recap_seq: reflectedSeq } = getDatabase()
+        .sqlite.prepare("SELECT recap_seq FROM conversations WHERE id = ?")
+        .get(id) as { recap_seq: number };
+      return ended !== undefined && reflectedSeq >= ended.seq;
     })
     .toBe(true);
 }

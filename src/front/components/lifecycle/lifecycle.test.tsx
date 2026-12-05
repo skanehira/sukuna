@@ -307,6 +307,10 @@ it("作業中・取得できない項目・空の項目を見せ、停止を指�
     expect(body.split("\n")[0]).toBe("AI が作業中です。閉じるには AI を止めます");
     expect(body).toContain("取得できませんでした (GitHub に接続できません)");
     expect(body).toContain("なし");
+    expect(body.split("\n").slice(-2)).toEqual([
+      "閉じても、会話の内容は残ります。",
+      "worktree とファイルは消しません。",
+    ]);
     key(choose(closeTitle, "AI を止めて、この会話を閉じる"), "Enter");
     await screen.findByRole("region", { name: "一覧" });
     expect(app.requests.filter((r) => r.method === "POST")).toEqual([

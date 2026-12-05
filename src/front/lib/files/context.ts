@@ -12,7 +12,7 @@ export type FileScope = Pick<Conversation, "id" | "cwd" | "lastSeq"> & {
   observedThrough?: ReadonlyMap<string, number>;
 };
 export type FileRecovery = { replaySignal: AbortSignal; recheck(): void; reconnected(): void };
-export type FileControls = { reload(): void; toggle(): void };
+export type FileControls = { reload(): void };
 export type TreeControls = {
   reload(): void;
   reveal(path: string | undefined): void;

@@ -1,18 +1,16 @@
-import type { DecisionsResponse, RecapResponse, TocResponse } from "../../../shared/recap/api";
+import type { RecapResponse } from "../../../shared/recap/api";
 import type { BufferHandle } from "../../buffer/Buffer";
-import { CommandRetry } from "../../buffer/commands";
 import type { ActionInfo } from "../../buffer/keymap/registry";
 import { canPlaceCursor } from "../../buffer/no-cursor";
 import type { LineInfo } from "../../buffer/line";
 import { isTimelineView } from "../../buffer/right-window";
 import type { ConversationSession } from "../conversation/session";
 import type { Event, Snapshot } from "../conversation/types";
-import { ConversationApiError } from "../conversation/api";
 import { eventLines } from "../conversation/lines";
 import { findGroupLine } from "../../buffer/seq-index";
 import { parseRoute } from "../routes";
 import type { RecapApi } from "./api";
-import { recapAction, recapActions, recapCommands, recapItemActions } from "./keymap";
+import { recapAction, recapActions, recapItemActions } from "./keymap";
 import { openPosition } from "./open-position";
 import {
   forgetOpening,
@@ -21,35 +19,18 @@ import {
   type Opening,
   type TabStorage,
 } from "./read-tracking";
-import { searchRecap } from "./search";
-export type RecapView = "recent" | "toc" | "decisions" | "recap-search";
-type Decision = DecisionsResponse["items"][number];
-type Chapter = TocResponse["chapters"][number];
-type DeletedDecision = {
-  item: Decision;
-  before: string[];
-  after: string[];
-  links: Decision[];
-};
-const conflict = (error: unknown): error is ConversationApiError =>
-  error instanceof ConversationApiError && error.status === 409;
-const labels = { decision: "決定", rejected: "採らなかった案", pending: "保留" };
 export class RecapSession {
   private opening: Opening | null = null;
   private position: ReturnType<typeof openPosition> | null = null;
   private recent: RecapResponse | null = null;
-  private toc: TocResponse | null = null;
-  private decisions: DecisionsResponse | null = null;
-  private failures: Partial<Record<RecapView, string>> = {};
-  private requests: Partial<Record<RecapView, number>> = {};
+  private failure: string | null = null;
+  private request = 0;
   private openingRequest = 0;
   private rememberedPrevious = false;
-  private mountReady: RecapView | null = null;
-  private query = "";
-  private right: { view: RecapView; handle: BufferHandle } | null = null;
+  private mountReady = false;
+  private right: BufferHandle | null = null;
   private main: BufferHandle | null = null;
   private tracking: ReadTracking;
-  private undo: DeletedDecision | null = null;
   private openingCursorRevision = 0;
   private selectedWhileLoading: { line: LineInfo; index: number; column: number } | null = null;
   private cancelCursor: (() => void) | null = null;
@@ -147,7 +128,7 @@ export class RecapSession {
       right?.view !== "thread" &&
       right?.view !== "conversation-switch"
     )
-      void this.open("recent", false);
+      void this.open(false);
   }
   private findLine(position: number | null, lines = this.conversation.bodyLines()): number | null {
     const seq = position === null ? null : this.conversation.bodySeqFrom(position);
@@ -156,19 +137,6 @@ export class RecapSession {
       (line) => line.seq === seq && line.seqs === undefined && canPlaceCursor(line),
     );
     return found >= 0 ? found : findGroupLine(lines, seq);
-  }
-  private bodyHitLine(hit: LineInfo): number | null {
-    if (!hit.id?.startsWith("body:")) return null;
-    const found = this.conversation
-      .bodyLines()
-      .findIndex(
-        (line) =>
-          line.seq === hit.seq &&
-          line.seqLine === undefined &&
-          line.text === hit.text &&
-          canPlaceCursor(line),
-      );
-    return found >= 0 ? found : null;
   }
   private cursorSeq(): number | null {
     return this.conversation.controller.currentLine("main")?.seq ?? null;
@@ -179,59 +147,22 @@ export class RecapSession {
     const register = (action: ActionInfo, run: () => void | Promise<void>) => {
       removers.push(controller.actions.register({ ...action, run }));
     };
-    for (const view of ["recent", "toc", "decisions"] as const)
-      register(recapActions[view], () => this.open(view));
-    register(recapActions.search, () =>
-      controller.openSearch(async (query) => {
-        const current = this.beginRightOpening();
-        const [toc, decisions] = await Promise.all([
-          this.api.toc(this.conversation.id),
-          this.api.decisions(this.conversation.id),
-        ]);
-        if (!current()) return;
-        this.query = query;
-        this.toc = toc;
-        this.decisions = decisions;
-        controller.openRight({ view: "recap-search", target: this.conversation.id });
-      }),
+    register(recapActions.recent, () => this.open());
+    const action = recapItemActions.delete;
+    const old = controller.actions.get(action.name);
+    register({ ...action, views: ["conversation", ...action.views] }, () =>
+      controller.context().view === "conversation"
+        ? old?.run(controller.context())
+        : this.dismiss(),
     );
-    for (const [action, run] of [
-      [recapItemActions.edit, () => this.edit()],
-      [recapItemActions.delete, () => this.remove()],
-      [recapItemActions.undo, () => this.restore()],
-    ] as const) {
-      const old = controller.actions.get(action.name);
-      register({ ...action, views: ["conversation", ...action.views] }, () =>
-        controller.context().view === "conversation" ? old?.run(controller.context()) : run(),
-      );
-      if (old)
-        removers.push(() => {
-          controller.actions.register(old);
-        });
-    }
-    removers.push(
-      controller.commands.register({
-        ...recapCommands.toc,
-        run: async (args) => {
-          if (args[0] !== "start" || args.length !== 2 || !/^\d+$/.test(args[1]))
-            throw new Error("使い方: :toc start <章の番号>");
-          const position = Number(args[1]);
-          const seq = this.cursorSeq();
-          if (!Number.isSafeInteger(position) || position < 1 || seq === null)
-            throw new Error("章か本文の行を選んでください");
-          await this.moveChapter(position, seq);
-        },
-      }),
-    );
+    if (old)
+      removers.push(() => {
+        controller.actions.register(old);
+      });
     const jump = (name: string, label: string, run: () => void | Promise<void>) => {
-      register(recapAction(name, label, ["recent", "toc", "decisions", "recap-search"]), run);
+      register(recapAction(name, label, ["recent"]), run);
     };
     jump("recap.jump", "本文へ移る", () => this.selectedJump());
-    jump("recap.rebuild", "目次を作り直す", async () => {
-      const current = this.beginRightOpening();
-      await this.api.rebuild(this.conversation.id);
-      if (current()) await this.open("toc", true, current);
-    });
     jump("recap.draft", "入力の続きを書く", () =>
       controller.run("prompt.open", {
         window: "main",
@@ -253,13 +184,10 @@ export class RecapSession {
       const cursor = controller.windowPosition("main");
       if (!cursor) return;
       const seq = this.cursorSeq();
-      const chapterChanged = seq !== previousSeq;
       const moved = cursor.line !== previousCursor?.line || cursor.column !== previousCursor.column;
+      if (moved || seq !== previousSeq) this.tracking.cursor(seq);
       previousCursor = cursor;
       previousSeq = seq;
-      if (moved || chapterChanged) this.tracking.cursor(seq);
-      if (chapterChanged && controller.right.current?.view === "toc" && this.right?.view === "toc")
-        this.repaint();
     });
     return () => {
       this.openingRequest++;
@@ -293,36 +221,19 @@ export class RecapSession {
   changed(): void {
     this.received();
     const view = this.conversation.controller.right.current;
-    if (
-      view?.target === this.conversation.id &&
-      ["recent", "toc", "decisions"].includes(view.view)
-    ) {
-      const current = view.view as RecapView;
-      void this.loadView(current).then(() => {
-        if (this.right?.view === current) this.repaint();
-      });
-    }
+    if (view?.target === this.conversation.id && view.view === "recent")
+      void this.loadRecent().then(() => this.repaint());
   }
-  private async loadView(view: RecapView): Promise<void> {
-    const request = (this.requests[view] ?? 0) + 1;
-    this.requests[view] = request;
+  private async loadRecent(): Promise<void> {
+    const request = ++this.request;
     try {
-      if (view === "recent") {
-        const value = await this.api.recent(this.conversation.id);
-        if (this.requests[view] === request) this.recent = value;
-      }
-      if (view === "toc") {
-        const value = await this.api.toc(this.conversation.id);
-        if (this.requests[view] === request) this.toc = value;
-      }
-      if (view === "decisions") {
-        const value = await this.api.decisions(this.conversation.id);
-        if (this.requests[view] === request) this.decisions = value;
-      }
-      if (this.requests[view] === request) delete this.failures[view];
+      const value = await this.api.recent(this.conversation.id);
+      if (this.request !== request) return;
+      this.recent = value;
+      this.failure = null;
     } catch (error) {
-      if (this.requests[view] === request)
-        this.failures[view] = error instanceof Error ? error.message : "取得できませんでした";
+      if (this.request === request)
+        this.failure = error instanceof Error ? error.message : "取得できませんでした";
     }
   }
   private beginRightOpening(): () => boolean {
@@ -338,182 +249,79 @@ export class RecapSession {
       revision === controller.right.openingRevision() &&
       url === controller.options.url;
   }
-  async open(view: RecapView, focus = true, current = this.beginRightOpening()): Promise<void> {
-    await this.loadView(view);
+  async open(focus = true): Promise<void> {
+    const current = this.beginRightOpening();
+    await this.loadRecent();
     const controller = this.conversation.controller;
     if (!current()) return;
-    const mounted = this.right?.view === view;
-    this.mountReady = mounted ? null : view;
-    controller.openRight({ view, target: this.conversation.id });
+    const mounted = this.right !== null;
+    this.mountReady = !mounted;
+    controller.openRight({ view: "recent", target: this.conversation.id });
     if (mounted) this.repaint();
     if (!focus) controller.focus("main");
   }
-  bindRight(view: RecapView, handle: BufferHandle): void {
-    this.right = { view, handle };
-    if (this.mountReady === view) this.mountReady = null;
+  bindRight(handle: BufferHandle): void {
+    this.right = handle;
+    if (this.mountReady) this.mountReady = false;
     else
-      void this.loadView(view).then(() => {
-        if (this.right?.handle === handle) this.repaint();
+      void this.loadRecent().then(() => {
+        if (this.right === handle) this.repaint();
       });
   }
   private repaint(): void {
-    if (this.right) this.right.handle.replaceAll(this.lines(this.right.view));
+    this.right?.replaceAll(this.lines());
   }
-  private row(text: string, seq: number | null, id?: string, seqLine?: number): LineInfo {
-    return {
-      kind: "text",
-      text,
-      action: "recap.jump",
-      ...(seq === null ? {} : { seq }),
-      ...(id ? { id } : {}),
-      ...(seqLine === undefined ? {} : { seqLine }),
-    };
+  private row(text: string, seq: number, id: string): LineInfo {
+    return { kind: "text", text, action: "recap.jump", seq, id };
   }
-  lines(view: RecapView): LineInfo[] {
-    return this.viewLines(view).flatMap((line) =>
+  lines(): LineInfo[] {
+    return this.recentLines().flatMap((line) =>
       line.text.split("\n").map((text) => ({ ...line, text })),
     );
   }
-  private viewLines(view: RecapView): LineInfo[] {
-    if (view === "recent") {
-      const data = this.recent;
-      if (!data) return [{ kind: "note", text: this.failures[view] ?? "読み込み中" }];
-      const rows: LineInfo[] = [
-        {
-          kind: "heading",
-          text: `判断すること ${data.questions.length + (data.pendingPermission ? 1 : 0)}`,
-        },
-        ...data.questions.map((question) => ({
-          ...this.row(question.text, question.seq, `question:${question.id}`),
-          markdown: true as const,
-        })),
-      ];
-      if (data.pendingPermission)
-        rows.push(
-          this.row(
-            `許可の確認: ${data.pendingPermission.toolName}(${data.pendingPermission.summary})`,
-            data.pendingPermission.seq,
-            `permission:${data.pendingPermission.requestId}`,
-          ),
-        );
-      if (!data.questions.length && !data.pendingPermission)
-        rows.push({ kind: "note", text: "ありません" });
-      rows.push({ kind: "heading", text: "書きかけ" });
-      if (data.draft.exists)
-        rows.push({ kind: "text", text: "入力の書きかけ (i で続きを書く)", action: "recap.draft" });
+  private recentLines(): LineInfo[] {
+    const data = this.recent;
+    if (!data) return [{ kind: "note", text: this.failure ?? "読み込み中" }];
+    const rows: LineInfo[] = [
+      {
+        kind: "heading",
+        text: `判断すること ${data.questions.length + (data.pendingPermission ? 1 : 0)}`,
+      },
+      ...data.questions.map((question) => ({
+        ...this.row(question.text, question.seq, `question:${question.id}`),
+        markdown: true as const,
+      })),
+    ];
+    if (data.pendingPermission)
       rows.push(
-        { kind: "text", text: `ストック ${data.counts.stock} 件`, action: "recap.stock" },
-        {
-          kind: "text",
-          text: `スレッド ${data.counts.threads} 件 (動いているもの ${data.counts.activeThreads} 件)`,
-          action: "recap.threads",
-        },
-      );
-      if (data.counts.queue)
-        rows.push({ kind: "text", text: `届く前の指示 ${data.counts.queue} 件` });
-      return rows;
-    }
-    if (view === "toc") {
-      const data = this.toc;
-      if (!data) return [{ kind: "note", text: this.failures[view] ?? "読み込み中" }];
-      const seq = this.cursorSeq();
-      const rows = data.chapters.flatMap((chapter) => [
         this.row(
-          `${chapter.position} ${chapter.title}${seq !== null && seq >= chapter.startSeq && (chapter.endSeq === null || seq <= chapter.endSeq) ? "  いまここ" : ""}`,
-          chapter.startSeq,
-          `chapter:${chapter.position}`,
+          `許可の確認: ${data.pendingPermission.toolName}(${data.pendingPermission.summary})`,
+          data.pendingPermission.seq,
+          `permission:${data.pendingPermission.requestId}`,
         ),
-        ...chapter.decisions.map((item) => this.row(`決定: ${item.text}`, chapter.startSeq)),
-      ]);
-      if (!data.chapters.length)
-        rows.push({ kind: "note", text: "最初の応答が終わると、目次ができます。" });
-      rows.push({ kind: "note", text: "章の名前は AI が付けます。/ で検索できます。" });
-      return [...rows, ...this.status(data.state)];
-    }
-    if (view === "decisions") {
-      const data = this.decisions;
-      if (this.failures[view]) return [{ kind: "note", text: this.failures[view] }];
-      if (!data) return [{ kind: "note", text: "読み込み中" }];
-      const rows = data.items.map((item): LineInfo => ({
-        ...this.row(
-          `${labels[item.kind]}: ${item.text}${item.kind === "rejected" && item.reason !== null ? ` — ${item.reason}` : ""}${item.changedTo ? ` → 変わった先: ${data.items.find((next) => next.id === item.changedTo)?.text ?? item.changedTo}` : ""}`,
-          item.seq,
-          `decision:${item.id}`,
-        ),
-        ...(item.kind === "pending" ? { tone: "wait" } : {}),
-      }));
-      if (!data.items.length) rows.push({ kind: "note", text: "まだ決まったことはありません。" });
-      rows.push({
-        kind: "note",
-        text: data.legacy
-          ? `以前の置き場所 ${data.path} を読んでいます。AI を動かすプロセスを起動し直すと、新しい置き場所へ写ります。`
-          : `${data.path} に保存しています。`,
-      });
-      return [...rows, ...this.status(data.state)];
-    }
-    const result = searchRecap(
+      );
+    if (!data.questions.length && !data.pendingPermission)
+      rows.push({ kind: "note", text: "ありません" });
+    rows.push({ kind: "heading", text: "書きかけ" });
+    if (data.draft.exists)
+      rows.push({ kind: "text", text: "入力の書きかけ (i で続きを書く)", action: "recap.draft" });
+    rows.push(
+      { kind: "text", text: `ストック ${data.counts.stock} 件`, action: "recap.stock" },
       {
-        chapters:
-          this.toc?.chapters.map((chapter) => ({ text: chapter.title, seq: chapter.startSeq })) ??
-          [],
-        decisions:
-          this.decisions?.items.map((item) => ({
-            text: `${labels[item.kind]}: ${item.text}${item.reason === null ? "" : ` — ${item.reason}`}`,
-            seq: item.seq,
-          })) ?? [],
-        body: this.conversation
-          .searchLines()
-          .filter((line) => line.seq !== undefined)
-          .map((line) => ({
-            text: line.text,
-            seq: line.seq!,
-            ...(line.seqLine === undefined ? {} : { seqLine: line.seqLine }),
-          })),
+        kind: "text",
+        text: `スレッド ${data.counts.threads} 件 (動いているもの ${data.counts.activeThreads} 件)`,
+        action: "recap.threads",
       },
-      this.query,
     );
-    return (
-      [
-        ["章", result.chapters],
-        ["決まったこと", result.decisions],
-        ["本文", result.body],
-      ] as const
-    ).flatMap(([title, hits]) => [
-      {
-        kind: "heading" as const,
-        text: `${title} ${hits.length + (title === "本文" ? result.remaining : 0)}`,
-      },
-      ...hits.map((hit, index) =>
-        this.row(hit.text, hit.seq, title === "本文" ? `body:${index}` : undefined, hit.seqLine),
-      ),
-      ...(title === "本文" && result.remaining
-        ? [{ kind: "note" as const, text: `ほか ${result.remaining} 件` }]
-        : []),
-    ]);
-  }
-  private status(state: RecapResponse["state"]): LineInfo[] {
-    if (state.failedAt !== null)
-      return [
-        {
-          kind: "note",
-          text: `目次を更新できませんでした (${new Date(state.failedAt).toLocaleString("ja-JP")})`,
-        },
-        { kind: "menu", text: "目次を作り直す", action: "recap.rebuild" },
-      ];
-    return state.updating ? [{ kind: "note", text: "最後の往復を反映しています" }] : [];
+    if (data.counts.queue)
+      rows.push({ kind: "text", text: `届く前の指示 ${data.counts.queue} 件` });
+    return rows;
   }
   private selectedJump(): void {
     const line = this.conversation.controller.currentLine();
-    if (line?.seq === undefined) {
-      this.conversation.controller.notify("根拠の発言がありません");
-      return;
-    }
-    const events = this.conversation.eventRecords();
-    const event = events.find((event) => event.seq === line.seq);
-    if (event?.type === "diff") this.conversation.expandDiff(event.seq, true);
-    const visible = line.seqLine === undefined ? this.bodyHitLine(line) : null;
-    const result =
-      visible === null ? this.conversation.openRecord(line.seq, line.seqLine) : undefined;
+    if (line?.seq === undefined) return;
+    const event = this.conversation.eventRecords().find((event) => event.seq === line.seq);
+    const result = this.conversation.openRecord(line.seq, line.seqLine);
     let seqLine = result ? result.seqLine : line.seqLine;
     if (line.id?.startsWith("question:")) {
       if (event?.type === "assistant_text") {
@@ -532,155 +340,9 @@ export class RecapSession {
       }
     }
     const index =
-      seqLine === undefined
-        ? (visible ?? this.bodyHitLine(line) ?? this.findLine(line.seq))
-        : this.main?.findSeq(line.seq, seqLine);
+      seqLine === undefined ? this.findLine(line.seq) : this.main?.findSeq(line.seq, seqLine);
     this.conversation.controller.focus("main");
     if (index !== null && index !== undefined) this.main?.jumpTo(index);
-  }
-  private async moveChapter(position: number, seq: number, base?: Chapter): Promise<void> {
-    let chapter = base;
-    if (!chapter) {
-      try {
-        chapter = (await this.api.toc(this.conversation.id)).chapters.find(
-          (chapter) => chapter.position === position,
-        );
-      } catch (error) {
-        throw new CommandRetry(
-          error instanceof Error ? error.message : "目次を読み込めませんでした",
-          () => this.moveChapter(position, seq),
-        );
-      }
-    }
-    if (!chapter) throw new Error("章か本文の行を選んでください");
-    try {
-      this.toc = await this.api.patchToc(this.conversation.id, position, {
-        startSeq: seq,
-        base: { title: chapter.title, startSeq: chapter.startSeq },
-      });
-    } catch (error) {
-      const latest = conflict(error)
-        ? (await this.reloadToc())?.chapters.find((chapter) => chapter.position === position)
-        : chapter;
-      throw new CommandRetry(
-        error instanceof Error ? error.message : "目次を保存できませんでした",
-        () => this.moveChapter(position, seq, latest),
-      );
-    }
-    this.repaint();
-  }
-  private async reloadToc(): Promise<TocResponse | null> {
-    const latest = await this.api.toc(this.conversation.id).catch(() => null);
-    if (latest) {
-      this.toc = latest;
-      this.repaint();
-    }
-    return latest;
-  }
-  private async reloadDecisions(): Promise<DecisionsResponse | null> {
-    const latest = await this.api.decisions(this.conversation.id).catch(() => null);
-    if (latest) {
-      this.decisions = latest;
-      this.repaint();
-    }
-    return latest;
-  }
-  private async edit(): Promise<void> {
-    const controller = this.conversation.controller;
-    const id = controller.currentLine()?.id;
-    const chapter = this.toc?.chapters.find((chapter) => id === `chapter:${chapter.position}`);
-    const decisions = this.decisions;
-    const item = decisions?.items.find((item) => id === `decision:${item.id}`);
-    if (controller.context().view === "toc" && chapter) {
-      let base: Chapter | undefined = chapter;
-      controller.openPrompt({
-        label: "章の名前",
-        target: `会話: ${this.conversation.snapshot().data!.conversation.title}`,
-        verb: "保存する",
-        initialText: chapter.title,
-        close: () => {},
-        submit: async (title) => {
-          if (!base) throw new Error("編集している章が見つかりません");
-          try {
-            this.toc = await this.api.patchToc(this.conversation.id, chapter.position, {
-              title,
-              base: { title: base.title, startSeq: base.startSeq },
-            });
-            this.repaint();
-          } catch (error) {
-            if (conflict(error)) {
-              const latest = await this.reloadToc();
-              if (latest)
-                base = latest.chapters.find((value) => value.position === chapter.position);
-            }
-            throw error;
-          }
-        },
-      });
-    } else if (controller.context().view === "decisions" && item && decisions) {
-      let base = decisions;
-      controller.openPrompt({
-        label: "決まったこと",
-        target: `会話: ${this.conversation.snapshot().data!.conversation.title}`,
-        verb: "保存する",
-        initialText: `${labels[item.kind]}: ${item.text}`,
-        close: () => {},
-        submit: async (text) => {
-          const match = /^(決定|採らなかった案|保留):\s*([\s\S]+)$/.exec(text);
-          if (!match)
-            throw new Error("決定: 内容、採らなかった案: 内容、保留: 内容 の形で書いてください");
-          if (!base.items.some((value) => value.id === item.id))
-            throw new Error("編集している項目が見つかりません");
-          const kind =
-            match[1] === "決定" ? "decision" : match[1] === "保留" ? "pending" : "rejected";
-          try {
-            await this.saveItems(
-              base,
-              base.items.map((value) =>
-                value.id === item.id ? { ...value, kind, text: match[2] } : value,
-              ),
-            );
-          } catch (error) {
-            if (conflict(error)) base = (await this.reloadDecisions()) ?? base;
-            throw error;
-          }
-        },
-      });
-    }
-  }
-  private async saveItems(base: DecisionsResponse, items: Decision[]): Promise<void> {
-    this.decisions = await this.api.putDecisions(this.conversation.id, {
-      baseHash: base.hash,
-      items,
-    });
-    this.repaint();
-  }
-  private async remove(): Promise<void> {
-    if (this.conversation.controller.context().view === "recent") return this.dismiss();
-    const base = this.decisions;
-    if (this.conversation.controller.context().view !== "decisions" || !base) return;
-    const id = this.conversation.controller.currentLine()?.id;
-    const index = base.items.findIndex((item) => id === `decision:${item.id}`);
-    if (index < 0) return;
-    const item = base.items[index];
-    const links = base.items.filter((value) => value.changedTo === item.id);
-    try {
-      await this.saveItems(
-        base,
-        base.items
-          .filter((value) => value.id !== item.id)
-          .map((value) => (value.changedTo === item.id ? { ...value, changedTo: null } : value)),
-      );
-      this.undo = {
-        item,
-        before: base.items.slice(0, index).map((value) => value.id),
-        after: base.items.slice(index + 1).map((value) => value.id),
-        links,
-      };
-    } catch (error) {
-      if (conflict(error)) await this.reloadDecisions();
-      throw error;
-    }
   }
   private async dismiss(): Promise<void> {
     const controller = this.conversation.controller;
@@ -697,44 +359,7 @@ export class RecapSession {
       controller.notify("選択式の質問と許可の確認は、会話で答えてください");
   }
   private async reloadRecent(): Promise<void> {
-    await this.loadView("recent");
-    if (this.right?.view === "recent") this.repaint();
-  }
-  private async restore(): Promise<void> {
-    const undo = this.undo;
-    const base = this.decisions;
-    if (!undo || !base || this.conversation.controller.context().view !== "decisions") return;
-    if (base.items.some((item) => item.id === undo.item.id))
-      throw new Error("同じ番号の項目があるため、削除した項目を戻せません");
-    const items = base.items.map((item) => {
-      const link = undo.links.find((link) => link.id === item.id);
-      return link &&
-        item.changedTo === null &&
-        item.kind === link.kind &&
-        item.text === link.text &&
-        item.reason === link.reason &&
-        item.seq === link.seq
-        ? { ...item, changedTo: undo.item.id }
-        : item;
-    });
-    const before = undo.before.findLast((id) => items.some((item) => item.id === id));
-    const after = undo.after.find((id) => items.some((item) => item.id === id));
-    const index = before
-      ? items.findIndex((item) => item.id === before) + 1
-      : after
-        ? items.findIndex((item) => item.id === after)
-        : Math.min(undo.before.length, items.length);
-    const item =
-      undo.item.changedTo !== null && !items.some((value) => value.id === undo.item.changedTo)
-        ? { ...undo.item, changedTo: null }
-        : undo.item;
-    items.splice(index, 0, item);
-    try {
-      await this.saveItems(base, items);
-      this.undo = null;
-    } catch (error) {
-      if (conflict(error)) await this.reloadDecisions();
-      throw error;
-    }
+    await this.loadRecent();
+    this.repaint();
   }
 }

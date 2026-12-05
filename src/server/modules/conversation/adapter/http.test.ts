@@ -395,15 +395,8 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。`,
-        tools: [
-          "issue_get",
-          "issue_list",
-          "issue_create",
-          "issue_update",
-          "issue_comment",
-          "recap_read",
-        ],
+        instructions: `${issueInstructions()}`,
+        tools: ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"],
       },
     });
     await f.restart();
@@ -1162,15 +1155,8 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions()}\n\nこの会話の目次と決まったことの一覧は、ツール recap_read で読める。前に決めたことを尋ねられたら、recap_read で読んで答える。\n\n追加の指示`,
-    tools: [
-      "issue_get",
-      "issue_list",
-      "issue_create",
-      "issue_update",
-      "issue_comment",
-      "recap_read",
-    ],
+    instructions: `${issueInstructions()}\n\n追加の指示`,
+    tools: ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"],
     resume: false,
     sent: ["/dev-spec 要件を整理\n次の行"],
   });

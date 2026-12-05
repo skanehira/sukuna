@@ -1113,27 +1113,18 @@ test("消えたファイルをツリーで選ぶと、主に失敗が出てツ�
   }
 });
 
-test("Markdownの記号はカーソル行にだけ出て、Space vでもカーソル行が保たれる", async () => {
+test("（US-077）Markdownは整えた表示で開き、記号はカーソル行にだけ出て、Space vを押しても切り替わらない", async () => {
   const app = mount({}, "/conversations/c1/file?path=README.md&line=3");
   try {
     const file = await buffer(/README.md.*読み取り専用/, "**bold**");
     const lines = () =>
       Array.from(file.contentDOM.querySelectorAll(".cm-line"), (line) => line.textContent);
+    const preview = ["Intro", "", "A **bold** word.", "[画像: diagram]"];
     expect(caret(file)).toMatchObject({ line: 3 });
-    await waitFor(() =>
-      expect(lines()).toEqual(["Intro", "", "A **bold** word.", "[画像: diagram]"]),
-    );
+    await waitFor(() => expect(lines()).toEqual(preview));
     key(file, " ", "v");
-    await waitFor(() =>
-      expect(lines()).toEqual([
-        "# Intro",
-        "",
-        "A **bold** word.",
-        "![diagram](https://fixture.test/p.png)",
-      ]),
-    );
-    expect(caret(file)).toMatchObject({ line: 3 });
-    key(file, " ", "v");
+    await act(async () => {});
+    expect({ lines: lines(), caret: caret(file).line }).toEqual({ lines: preview, caret: 3 });
     select(file, "# Intro");
     await waitFor(() =>
       expect(lines()).toEqual(["# Intro", "", "A bold word.", "[画像: diagram]"]),
@@ -1556,28 +1547,6 @@ test("自動リンクはカーソル行以外で山括弧を隠し、インラ�
         .slice(1, 3)
         .map((line) => line.textContent),
     ).toEqual(["https://fixture.test/docs", "help@fixture.test"]);
-  } finally {
-    app.close();
-  }
-});
-
-test("Markdownのソース表示は自動リンクの山括弧とカーソル行を保つ", async () => {
-  const content = "# Links\n<https://fixture.test/docs>\n<help@fixture.test>";
-  const app = mount(
-    {
-      async content(_id, path) {
-        return { path, kind: "text", size: content.length, content };
-      },
-    },
-    "/conversations/c1/file?path=README.md&line=1",
-  );
-  try {
-    const file = await buffer(/README.md.*読み取り専用/, content);
-    const rendered = () =>
-      Array.from(file.contentDOM.querySelectorAll(".cm-line"), (line) => line.textContent);
-    key(file, " ", "v");
-    await waitFor(() => expect(rendered()).toEqual(content.split("\n")));
-    expect(caret(file).line).toBe(1);
   } finally {
     app.close();
   }

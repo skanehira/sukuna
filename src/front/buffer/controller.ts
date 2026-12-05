@@ -133,6 +133,7 @@ export type ImageModal = { urls: readonly string[]; index: number };
 type ImageReturn = { side: string; position?: SavedPosition; line?: LineInfo };
 export type ControllerOptions = {
   positions?: PositionStore;
+  rightViews?: ReadonlySet<string>;
   keymap?: KeymapPort;
   url?: string;
   entry?: string;
@@ -181,7 +182,6 @@ export class BufferController {
   private promptLabel: (() => void) | null = null;
   private commandRevision = 0;
   private commandRetry: { input: string; run: () => Promise<void> } | null = null;
-  private searchSubmit: ((query: string) => void | Promise<void>) | null = null;
   private itemSearch: { side: string; direction: 1 | -1 } | null = null;
   lastSearch: ItemSearch | null = null;
   private origin = "main";
@@ -195,7 +195,7 @@ export class BufferController {
   constructor(options: ControllerOptions = {}) {
     this.options = { ...options };
     this.positions = options.positions ?? new PositionStore();
-    this.right = new RightWindow(this.positions.right());
+    this.right = new RightWindow(this.positions.right(), options.rightViews);
     this.jumps = new JumpHistory(this.positions);
     const active = this.positions.active();
     this.state = {
@@ -478,8 +478,17 @@ export class BufferController {
     this.update({ prefix: "" });
   }
   private rebuildKeymap(): void {
-    this.bindings = resolveKeymap(defaultKeymap, this.configured, (name) =>
-      this.actions.describe(name),
+    this.bindings = this.resolveConfigured(this.configured, "skip");
+  }
+  private resolveConfigured(
+    configured: KeymapEntry[],
+    unknownActions: "append" | "skip",
+  ): KeymapEntry[] {
+    return resolveKeymap(
+      defaultKeymap,
+      configured,
+      (name) => this.actions.describe(name),
+      unknownActions,
     );
   }
   start(): () => void {
@@ -1000,15 +1009,9 @@ export class BufferController {
       found < 0 ? back.position : { line: found, column, topLine: topLine + found - line },
     );
   }
-  openSearch(submit: (query: string) => void | Promise<void>): void {
-    this.openCommand();
-    this.searchSubmit = submit;
-    this.update({ commandPrefix: "/" });
-  }
   openCommand(initial = ""): void {
     this.commandRevision++;
     this.commandRetry = null;
-    this.searchSubmit = null;
     this.itemSearch = null;
     this.origin = this.state.active;
     this.update({ command: initial, mode: "COMMAND", prefix: "", commandPrefix: ":" });
@@ -1016,7 +1019,6 @@ export class BufferController {
   closeCommand(): void {
     this.commandRevision++;
     this.commandRetry = null;
-    this.searchSubmit = null;
     const item = this.itemSearch;
     this.itemSearch = null;
     if (item) this.window(item.side)?.items?.endSearch();
@@ -1033,16 +1035,6 @@ export class BufferController {
       else {
         this.lastSearch = { query: input, direction: item.direction };
         target?.search(input, item.direction, false);
-      }
-      return;
-    }
-    const search = this.searchSubmit;
-    if (search) {
-      this.closeCommand();
-      try {
-        await search(input);
-      } catch (error) {
-        this.notify(error instanceof Error ? error.message : "検索できませんでした", "error");
       }
       return;
     }
@@ -1092,7 +1084,11 @@ export class BufferController {
         const current =
           latest?.entries ?? (port.replace ? (await port.load()).entries : this.configured);
         this.adoptKeymap(current);
-        const change = proposeKeymapChange(this.bindings, entry, this.actions);
+        const change = proposeKeymapChange(
+          this.resolveConfigured(current, "append"),
+          entry,
+          this.actions,
+        );
         if (
           change.confirmation &&
           change.conflicts.some((item) => !includesConflict(accepted, item))

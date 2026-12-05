@@ -18,7 +18,6 @@ import {
   startConversationSchema,
   workspaceSchema,
 } from "../../../../shared/ipc";
-import type { RecapState } from "../../../../shared/recap/api";
 import {
   proposeThreadFinish,
   threadFinishRefusal,
@@ -39,7 +38,6 @@ function wireResult(value: unknown): unknown {
 }
 export type IpcExtensions = {
   flow?: Hono;
-  rebuildRecap?: (id: string) => Result<{ state: RecapState }, OperationError>;
   sendStock?: (
     id: string,
     input: StockSendIpcInput,
@@ -245,9 +243,6 @@ export function createIpcRoutes(
       allowMerge(id, p.head_sha),
     );
   }
-  const rebuildRecap = extensions.rebuildRecap;
-  if (rebuildRecap)
-    route("/conversations/:id/recap/rebuild", empty, (id) => Promise.resolve(rebuildRecap(id)));
   route("/flow/projects/:id/stop", empty, (id, _body, _params, callerCancelled) =>
     stopProject(runtime, id, callerCancelled),
   );

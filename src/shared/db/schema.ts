@@ -194,19 +194,6 @@ export const stockItems = sqliteTable(
   ],
 );
 
-export const tocEntries = sqliteTable(
-  "toc_entries",
-  {
-    conversationId: text("conversation_id")
-      .notNull()
-      .references(() => conversations.id, { onDelete: "cascade" }),
-    position: integer("position").notNull(),
-    title: text("title").notNull(),
-    startSeq: integer("start_seq").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.conversationId, table.position] })],
-);
-
 export const questions = sqliteTable("questions", {
   id: text("id").primaryKey(),
   conversationId: text("conversation_id")
