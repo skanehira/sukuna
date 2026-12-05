@@ -102,6 +102,7 @@ flowchart LR
 - スレッドは、元の会話の分岐として作る。分岐は会話の履歴だけを分け、ファイルは元の会話と共有する
 - 精査・設計・実装の AI も、それぞれ 1 つの会話として動かす。会話の最初の指示で、既存のスキル (`dev-triage`、`dev-feat-spec`、`dev-impl`) の手順を使うことと、issue の読み書きをアプリのツールで行うことを伝える (「横断規約 > 自動フローと既存のスキル」)
 - 目次・決まったこと・質問の一覧は、AI の番が終わるたびに、ツールを持たない小さいモデルの別の実行で更新する。前回の一覧と新しい 1 往復だけを渡し、変更点だけを出させる (PoC `summary-ai-cost`)
+- 開発者が始めた会話の題名は、最初の指示を、同じ小さいモデルの別の実行で要約して付ける (`features/conversation.md`「会話の題名」)
 
 ## 開発・検証コマンド
 
@@ -197,7 +198,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 
 | 操作 | 1 つのトランザクションに入れる書き込み |
 | --- | --- |
-| 会話のイベントの保存 | `conversation_events` への追加、`conversations` の `last_seq`・`run_state`・`last_activity_at` の更新 (タスクの集合の記録では `last_activity_at` を変えない。`features/runtime.md`「タスクの集合の記録」) |
+| 会話のイベントの保存 | `conversation_events` への追加、`conversations` の `last_seq`・`run_state`・`last_activity_at` の更新、`chat` の会話の最初の指示の仮の題名 (`title`) の書き込み (`features/conversation.md`「会話の題名」。タスクの集合の記録では `last_activity_at` を変えない。`features/runtime.md`「タスクの集合の記録」) |
 | 回答をまとめて送る | `pending_answers` の削除、`questions` の `answered` の更新、送った回答の `conversation_events` への追加 |
 | ストックの質問を送る (質問 1 件ごと) | スレッドの `conversations` の追加、最初の指示の `conversation_events` への追加、その `stock_items` の `state` の更新。1 件の失敗でほかの件を止めない |
 | 届く前の指示を届ける | `queued_instructions` の削除、開発者の発言の `conversation_events` への追加、ストックから来た指示の `stock_items.sent_seq` の更新 |
