@@ -33,6 +33,7 @@ import { MarkdownBlock } from "./MarkdownBlock";
 import { highlighted } from "./highlighted";
 import { menuRun } from "../buffer/menu";
 import { settleLine, unitEnd } from "./motions";
+import { clipsLine, fullLineRows, placeFullLine, type FullLineSpot } from "./truncated-line";
 
 export type ItemWindowProps = {
   side: BufferSide;
@@ -60,6 +61,10 @@ const METRICS: Record<BufferSide, { fontSize: number; lineHeight: number; markWi
   main: { fontSize: 14, lineHeight: 26, markWidth: 20 },
   right: { fontSize: 13, lineHeight: 22, markWidth: 16 },
 };
+const PAD_RIGHT: Record<BufferSide, number> = { tree: 8, list: 16, table: 16, main: 16, right: 12 };
+const FULL_PAD_LEFT = 4;
+// scrollWidth は整数に丸めた値で、文字の幅の端数を切り捨てることがある
+const SCROLL_WIDTH_ROUNDING = 1;
 const TONE = { wait: "text-wait", doing: "text-doing", done: "text-done", muted: "text-muted" };
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
@@ -166,8 +171,10 @@ type RowProps = {
   model: ItemModel;
   line: LineInfo;
   index: number;
+  rowKey: string;
   end: number;
   side: BufferSide;
+  clip: boolean;
   def: ColumnDef | undefined;
   cursor: boolean;
   active: boolean;
@@ -178,14 +185,18 @@ type RowProps = {
   source: string;
   onPick: (index: number) => void;
   onOpen: () => void;
+  onHover: (key: string) => void;
+  onLeave: (key: string) => void;
 };
 
 const Row = memo(function Row({
   model,
   line,
   index,
+  rowKey,
   end,
   side,
+  clip,
   def,
   cursor,
   active,
@@ -195,6 +206,8 @@ const Row = memo(function Row({
   source,
   onPick,
   onOpen,
+  onHover,
+  onLeave,
 }: RowProps) {
   const metrics = METRICS[side];
   const pad = side === "tree" || side === "right" ? "4px" : "8px";
@@ -227,7 +240,7 @@ const Row = memo(function Row({
   else
     content = (
       <div
-        className="item-text min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]"
+        className={`item-text min-w-0 ${clip ? "overflow-hidden text-ellipsis whitespace-pre" : "whitespace-pre-wrap [overflow-wrap:anywhere]"}`}
         style={
           hang
             ? { paddingLeft: `calc(${hang}rem + 8px)`, textIndent: `calc(-${hang}rem - 8px)` }
@@ -252,7 +265,7 @@ const Row = memo(function Row({
       style={{
         minHeight: `${metrics.lineHeight}px`,
         paddingLeft: pad,
-        paddingRight: side === "tree" ? "8px" : side === "right" ? "12px" : "16px",
+        paddingRight: `${PAD_RIGHT[side]}px`,
         ...(line.progress ? { background: progressStyle(line.progress) } : {}),
       }}
       ref={(element) => {
@@ -268,6 +281,8 @@ const Row = memo(function Row({
         onPick(index);
       }}
       onDoubleClick={onOpen}
+      onMouseEnter={clip ? () => onHover(rowKey) : undefined}
+      onMouseLeave={clip ? () => onLeave(rowKey) : undefined}
     >
       <span
         aria-hidden="true"
@@ -403,6 +418,61 @@ function ButtonRun({
   );
 }
 
+type FullLine = FullLineSpot & {
+  key: string;
+  index: number;
+  top: number;
+  height: number;
+  markWidth: number;
+};
+
+function measureFullLines(
+  scroller: HTMLElement | null,
+  side: BufferSide,
+  keys: Map<number, string>,
+  cursor: number | null,
+  hovered: number | null,
+): FullLine[] {
+  if (!scroller || (cursor === null && hovered === null)) return [];
+  const textOf = (index: number) =>
+    scroller.querySelector<HTMLElement>(`[data-line="${index}"] .item-text`);
+  const box = scroller.getBoundingClientRect();
+  const screenWidth = document.documentElement.clientWidth;
+  const truncated = (index: number) => {
+    const text = textOf(index);
+    return text !== null && text.scrollWidth > text.clientWidth;
+  };
+  return fullLineRows({ cursor, hovered, truncated }).flatMap((index) => {
+    const text = textOf(index)!;
+    const row = text.closest<HTMLElement>("[data-line]")!.getBoundingClientRect();
+    if (row.top < box.top - 0.5 || row.bottom > box.bottom + 0.5) return [];
+    const lineLeft = text.getBoundingClientRect().left - FULL_PAD_LEFT - 1;
+    const fullWidth =
+      text.scrollWidth + SCROLL_WIDTH_ROUNDING + FULL_PAD_LEFT + PAD_RIGHT[side] + 2;
+    const inPlace = placeFullLine({ lineLeft, fullWidth, screenWidth });
+    const markWidth = inPlace.left === lineLeft ? 0 : METRICS[side].markWidth;
+    const spot = markWidth
+      ? placeFullLine({
+          lineLeft: lineLeft - markWidth,
+          fullWidth: fullWidth + markWidth,
+          screenWidth,
+        })
+      : inPlace;
+    return [
+      {
+        ...spot,
+        key: keys.get(index)!,
+        index,
+        top: row.top - 1,
+        height: row.height + 2,
+        markWidth,
+      },
+    ];
+  });
+}
+
+const sameFullLines = (a: FullLine[], b: FullLine[]) => JSON.stringify(a) === JSON.stringify(b);
+
 export function ItemWindow({
   side,
   posKey,
@@ -430,6 +500,22 @@ export function ItemWindow({
   );
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const measuring = useRef(false);
+  const [observeScroller] = useState(() => (element: HTMLDivElement | null) => {
+    scrollerRef.current = element;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (measuring.current) rerender();
+    });
+    observer.observe(element);
+    observer.observe(document.documentElement);
+    return () => {
+      observer.disconnect();
+      scrollerRef.current = null;
+    };
+  });
+  const [hovered, setHovered] = useState<string | null>(null);
+  const [fullLines, setFullLines] = useState<FullLine[]>([]);
   const identity = useRef({});
   const saveRef = useRef(onFieldSave);
   saveRef.current = onFieldSave;
@@ -490,6 +576,8 @@ export function ItemWindow({
       model.moveCursor(settleLine(model.lines, model.cursor, picked));
     },
     open: () => controller?.open(),
+    hover: (key: string) => setHovered(key),
+    leave: (key: string) => setHovered((current) => (current === key ? null : current)),
   }));
 
   useEffect(() => {
@@ -592,6 +680,7 @@ export function ItemWindow({
   const [start, end] = model.renderRange();
   const rows: ReactNode[] = [];
   const keys = new Set<string>();
+  const clipKeys = new Map<number, string>();
   for (let index = start; index < end;) {
     const line = model.lines[index];
     const run = menuRun(model.lines, index);
@@ -624,14 +713,18 @@ export function ItemWindow({
     const key =
       line.id === undefined || keys.has(`id:${line.id}`) ? `at:${index}` : `id:${line.id}`;
     keys.add(key);
+    const clip = clipsLine(side, line);
+    if (clip) clipKeys.set(index, key);
     rows.push(
       <Row
         key={key}
         model={model}
         line={line}
         index={index}
+        rowKey={key}
         end={last}
         side={side}
+        clip={clip}
         def={columns?.find((column) => column.name === line.colDef)}
         cursor={model.cursor === index}
         active={active}
@@ -653,10 +746,25 @@ export function ItemWindow({
         }
         onPick={pointer.pick}
         onOpen={pointer.open}
+        onHover={pointer.hover}
+        onLeave={pointer.leave}
       />,
     );
     index = last;
   }
+  const hoveredIndex = [...clipKeys].find(([, key]) => key === hovered)?.[0] ?? null;
+  const cursorClips = active && clipKeys.has(model.cursor) ? model.cursor : null;
+  useLayoutEffect(() => {
+    measuring.current = cursorClips !== null || hoveredIndex !== null;
+    const measured = measureFullLines(
+      scrollerRef.current,
+      side,
+      clipKeys,
+      cursorClips,
+      hoveredIndex,
+    );
+    if (!sameFullLines(measured, fullLines)) setFullLines(measured);
+  });
   const topSpace = model.offsetOf(start);
   const bottomSpace = model.offsetOf(model.lines.length) - model.offsetOf(end);
   return (
@@ -669,7 +777,7 @@ export function ItemWindow({
         />
       ) : null}
       <div
-        ref={scrollerRef}
+        ref={observeScroller}
         role="listbox"
         aria-label={name ?? frameTitle ?? "ウィンドウ"}
         tabIndex={0}
@@ -733,6 +841,48 @@ export function ItemWindow({
           {rows}
           <div style={{ height: `${bottomSpace}px` }} />
         </div>
+        {fullLines.map((full) => {
+          const line = model.lines[full.index];
+          if (!line) return null;
+          const ground =
+            selection !== undefined && full.index >= selection[0] && full.index <= selection[1]
+              ? "bg-sel"
+              : active && model.cursor === full.index
+                ? "bg-raised"
+                : "bg-surface";
+          return (
+            <div
+              key={full.key}
+              role="tooltip"
+              className={`fixed z-[15] box-border flex items-start overflow-hidden rounded-md border border-line ${rowClass(line, side)} ${ground}`}
+              style={{
+                left: `${full.left}px`,
+                top: `${full.top}px`,
+                width: `${full.width}px`,
+                height: `${full.height}px`,
+                paddingLeft: `${FULL_PAD_LEFT}px`,
+                paddingRight: `${PAD_RIGHT[side]}px`,
+              }}
+              onMouseEnter={() => pointer.hover(full.key)}
+              onMouseLeave={() => pointer.leave(full.key)}
+              onMouseDown={() => pointer.pick(full.index)}
+              onDoubleClick={pointer.open}
+            >
+              {full.markWidth ? (
+                <span
+                  aria-hidden="true"
+                  className={`item-mark shrink-0 text-center font-bold text-accent ${side === "list" ? "text-[8px]" : "text-[12px]"}`}
+                  style={{ width: `${full.markWidth}px` }}
+                >
+                  {markMap?.get(full.index) ?? line.mark ?? ""}
+                </span>
+              ) : null}
+              <div className="item-text min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre">
+                {highlighted(line.text, model.highlight)}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
