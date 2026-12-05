@@ -5,6 +5,7 @@ import {
   ActionRegistry,
   type ActionContext,
   type KeymapEntry,
+  type SelectedQuote,
   type KeymapPort,
 } from "./keymap/registry";
 import { defaultKeymap } from "./keymap/defaults";
@@ -69,6 +70,7 @@ export type WindowHandle = {
   lines(): LineInfo[];
   position(): SavedPosition;
   selectionLines?(): [number, number] | undefined;
+  selectedQuote?(): SelectedQuote | undefined;
   place(position: SavedPosition): void;
   moveCursor?(line: number): void;
   view: string;
@@ -646,11 +648,31 @@ export class BufferController {
   context(side = this.state.active): ActionContext {
     const window = this.window(side);
     const range = window?.selectionLines?.();
+    const selectedLines =
+      range && window ? window.lines().slice(range[0], range[1] + 1) : undefined;
+    const quote = window?.selectedQuote?.();
     return {
       window: side,
       view: window?.view ?? "",
       line: window?.position().line ?? 0,
-      ...(range && window ? { selectedLines: window.lines().slice(range[0], range[1] + 1) } : {}),
+      ...(quote === undefined ? {} : { quote }),
+      ...(range && selectedLines
+        ? {
+            selectedLines,
+            ...(window?.items
+              ? {
+                  selection: {
+                    mode: "line" as const,
+                    ranges: selectedLines.map((line, index) => ({
+                      line: range[0] + index,
+                      from: 0,
+                      to: line.text.length,
+                    })),
+                  },
+                }
+              : {}),
+          }
+        : {}),
     };
   }
   windowLines(side = this.state.active): readonly LineInfo[] {
@@ -890,9 +912,12 @@ export class BufferController {
         if (visual) target.exitVisual();
         return;
       }
-      if (visual && !(inVisual.exact && this.actions.describe(action)?.range)) target.exitVisual();
+      const ranged = visual && inVisual.exact !== undefined && this.actions.describe(action)?.range;
+      const selected = { ...this.context(side), view };
+      const quoting = action === "stock.question" || action === "stock.instruct";
+      if (visual && (!ranged || quoting)) target.exitVisual();
       if (!action.startsWith("field.")) this.update({ number: "" });
-      void this.run(action, { ...this.context(side), view });
+      void this.run(action, ranged || quoting ? selected : { ...this.context(side), view });
       if (visual && token === "<CR>") target.exitVisual();
       return;
     }

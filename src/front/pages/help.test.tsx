@@ -104,7 +104,7 @@ describe("ヘルプとキーの設定", () => {
     act(() => f.unregister());
   });
 
-  it("部品のウィンドウで何もしない組み込みのキーには「バッファだけ」と書く", async () => {
+  it("部品のウィンドウで何もしない組み込みのキーには「バッファだけ」と書き、ターミナルの Normal モードで使えるキーにはその場所も書く", async () => {
     const f = mountHelp();
     await act(async () => {});
     const nativeKeys = helpLines(
@@ -114,9 +114,21 @@ describe("ヘルプとキーの設定", () => {
     )
       .at(-1)
       ?.text.split("、");
-    expect(nativeKeys).toContain("h (バッファだけ)");
-    expect(nativeKeys).toContain("$ (バッファだけ)");
-    expect(nativeKeys).toContain("j");
+    expect(nativeKeys).toEqual(
+      expect.arrayContaining([
+        "f (バッファだけ)",
+        "h (バッファ・ターミナルの Normal モード)",
+        "$ (バッファ・ターミナルの Normal モード)",
+        "j (ターミナルの Normal モードも)",
+        "{",
+        "Ctrl+f (ターミナルの Normal モードも)",
+        "Ctrl+b (ターミナルの Normal モードも)",
+        "← (バッファ・ターミナルの Normal モード)",
+        "→ (バッファ・ターミナルの Normal モード)",
+        "↓ (ターミナルの Normal モードも)",
+        "↑ (ターミナルの Normal モードも)",
+      ]),
+    );
     act(() => f.unregister());
   });
 
@@ -126,13 +138,13 @@ describe("ヘルプとキーの設定", () => {
       helpLines(f.controller.entries(), f.controller.actions, f.controller.commands)
         .at(-1)
         ?.text.split("、");
-    expect(nativeKeys()).toContain("j");
+    expect(nativeKeys()).toContain("j (ターミナルの Normal モードも)");
     await act(async () => f.controller.command(":map j timeline.open"));
     await act(async () => answer(f.controller, "y"));
-    expect(nativeKeys()).not.toContain("j");
-    expect(nativeKeys()).toContain("k");
+    expect(nativeKeys()).not.toContain("j (ターミナルの Normal モードも)");
+    expect(nativeKeys()).toContain("k (ターミナルの Normal モードも)");
     await act(async () => f.controller.command(":unmap j"));
-    expect(nativeKeys()).toContain("j");
+    expect(nativeKeys()).toContain("j (ターミナルの Normal モードも)");
     act(() => f.unregister());
   });
 

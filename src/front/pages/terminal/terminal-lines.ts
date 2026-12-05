@@ -1,34 +1,38 @@
-type TerminalLine = {
-  length: number;
-  isWrapped: boolean;
-  getCell(index: number): { getChars(): string; getWidth(): number } | undefined;
-  translateToString(trimRight?: boolean, startColumn?: number, endColumn?: number): string;
-};
+import {
+  logicalEnd,
+  logicalStart,
+  widePadding,
+  type TerminalPoint,
+  type TerminalRows,
+  type TerminalSelection,
+} from "../../buffer/terminal-motions";
 
-type TerminalBuffer = {
-  length: number;
-  baseY: number;
-  cursorY: number;
-  getLine(index: number): TerminalLine | undefined;
-};
+const ordered = (a: TerminalPoint, b: TerminalPoint): [TerminalPoint, TerminalPoint] =>
+  a.row < b.row || (a.row === b.row && a.col <= b.col) ? [a, b] : [b, a];
 
-export function terminalLines(buffer: TerminalBuffer): string[] {
-  const lines: string[] = [];
-  let last = 0;
-  for (let index = 0; index < buffer.length; index++) {
-    const row = buffer.getLine(index);
-    if (!row) continue;
-    const following = index + 1 < buffer.length ? buffer.getLine(index + 1) : undefined;
-    const lastCell = row.getCell(row.length - 1);
-    const wideWrapPadding =
-      following?.isWrapped &&
-      following.getCell(0)?.getWidth() === 2 &&
-      lastCell?.getWidth() === 1 &&
-      lastCell.getChars() === "";
-    const text = row.translateToString(false, 0, wideWrapPadding ? row.length - 1 : undefined);
-    if (row.isWrapped && lines.length > 0) lines[lines.length - 1] += text;
-    else lines.push(text);
-    if (index <= buffer.baseY + buffer.cursorY || text.trimEnd() !== "") last = lines.length;
+export function terminalText(rows: TerminalRows, selection: TerminalSelection): string {
+  let [from, to] = ordered(selection.from, selection.to);
+  if (selection.mode === "line") {
+    const end = logicalEnd(rows, to.row);
+    from = { row: logicalStart(rows, from.row), col: 0 };
+    to = { row: end, col: Number.MAX_SAFE_INTEGER };
   }
-  return lines.slice(0, last).map((line) => line.trimEnd());
+  const lines: string[] = [];
+  let current = "";
+  for (let row = from.row; row <= to.row; row++) {
+    const line = rows.at(row);
+    if (!line) break;
+    if (row > from.row && !line.wrapped) {
+      lines.push(current.trimEnd());
+      current = "";
+    }
+    line.cells.forEach((cell, col) => {
+      if (cell.width === 0 || widePadding(rows, row, col)) return;
+      if (row === from.row && col < from.col) return;
+      if (row === to.row && col > to.col) return;
+      current += cell.char || " ";
+    });
+  }
+  lines.push(current.trimEnd());
+  return lines.join("\n");
 }

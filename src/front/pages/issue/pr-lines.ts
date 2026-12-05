@@ -186,9 +186,8 @@ function diffRows(file: PrFile, commit: string, options: PrLineOptions): PrLine[
       ? [
           ...lines.slice(0, 10),
           {
-            ...menu(`残り ${lines.length - 10} 行 (Enter か zo で開く)`, () =>
-              options.expand?.(file.path),
-            ),
+            ...note(`残り ${lines.length - 10} 行 (Enter か zo で開く)`),
+            open: () => options.expand?.(file.path),
             id: `pr-fold:${file.path}`,
             diffPath: file.path,
             hiddenDiffPositions: lines.slice(10).map(({ diff }) => diff.position),

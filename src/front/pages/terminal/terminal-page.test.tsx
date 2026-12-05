@@ -9,6 +9,9 @@ import type { TerminalOutputFrame } from "../../../shared/api/terminal";
 import { Layout } from "../../buffer/Layout";
 import { BufferController } from "../../buffer/controller";
 import type { KeymapEntry } from "../../buffer/keymap/registry";
+import { terminalRowsOf } from "../../buffer/terminal-motions";
+import { Terminal } from "@xterm/headless";
+import type { TerminalSurface } from "./terminal-client";
 import {
   createTerminalComposer,
   registerTerminalOpen,
@@ -72,29 +75,91 @@ function mount(
   });
   const restart = vi.fn(async () => record);
   const key = vi.fn();
-  let contents = delayed ? [] : ["command output"];
   const writes: (() => void)[] = [];
+  const pending: Promise<void>[] = [];
+  const surfaceCalls: string[] = [];
+  let mouse = false;
+  let hostSize: { cols: number; rows: number } | undefined;
+  const observers: (() => void)[] = [];
+  type Range = { start: { row: number; col: number }; end: { row: number; col: number } };
+  let dragRange: Range | undefined;
+  let selectionChanged = () => {};
+  let term!: Terminal;
   let messages: (frame: TerminalOutputFrame) => void;
   let closed: () => void;
-  const createSurface = vi.fn((host: HTMLDivElement) => ({
-    focus: () => host.focus(),
-    fit: () => ({ cols: 120, rows: 40 }),
-    resize: vi.fn(),
-    write: (text: string, done: () => void) => {
-      if (delayed)
-        writes.push(() => {
-          contents = [text];
-          done();
-        });
-      else done();
-    },
-    reset: vi.fn(),
-    scrollToBottom: vi.fn(),
-    lines: () => contents,
-    onKey: key,
-    observe: () => () => {},
-    dispose: vi.fn(),
-  }));
+  const createSurface = vi.fn((host: HTMLDivElement) => {
+    term = new Terminal({ cols: 20, rows: 4, scrollback: 50, allowProposedApi: true });
+    const buffer = () => term.buffer.active;
+    const record = (name: string) => () => {
+      surfaceCalls.push(name);
+    };
+    return {
+      focus: () => host.focus(),
+      blur: record("blur"),
+      fit: () => {
+        if (hostSize && (hostSize.cols !== term.cols || hostSize.rows !== term.rows))
+          term.resize(hostSize.cols, hostSize.rows);
+        return { cols: term.cols, rows: term.rows };
+      },
+      resize: (cols: number, rows: number) => term.resize(cols, rows),
+      write: (text: string, done: () => void) => {
+        const written = () =>
+          new Promise<void>((resolve) =>
+            term.write(text, () => {
+              done();
+              resolve();
+            }),
+          );
+        if (delayed) writes.push(() => void pending.push(written()));
+        else pending.push(written());
+      },
+      reset: () => term.reset(),
+      scrollToBottom: record("scrollToBottom"),
+      rows: () => terminalRowsOf(buffer()),
+      cursor: () => ({ row: buffer().baseY + buffer().cursorY, col: buffer().cursorX }),
+      viewport: () => ({ top: buffer().viewportY, height: term.rows }),
+      cols: () => term.cols,
+      alternate: () => buffer().type === "alternate",
+      scrollToLine: (line: number) => term.scrollToLine(line),
+      select: (col: number, row: number, length: number) =>
+        surfaceCalls.push(`select ${col} ${row} ${length}`),
+      selectLines: (from: number, to: number) => surfaceCalls.push(`selectLines ${from} ${to}`),
+      clearSelection: record("clearSelection"),
+      mouseReporting: () => mouse,
+      selectionRange: () => dragRange,
+      onSelectionChange: (handler: () => void) => {
+        selectionChanged = handler;
+        return () => {};
+      },
+      onChange: (handler: (change: "resize" | "buffer" | "scroll") => void) => {
+        const listeners = [
+          term.onResize(() => handler("resize")),
+          term.buffer.onBufferChange(() => handler("buffer")),
+        ];
+        return () => listeners.forEach((listener) => listener.dispose());
+      },
+      marker: (row: number) => {
+        const marker = term.registerMarker(row - (buffer().baseY + buffer().cursorY));
+        if (!marker) return null;
+        return {
+          line: () => marker.line,
+          disposed: () => marker.isDisposed,
+          dispose: () => marker.dispose(),
+        };
+      },
+      setNormal: (on: boolean) => surfaceCalls.push(on ? "setNormal on" : "setNormal off"),
+      geometry: () => ({ left: 12, top: 0, width: 8, height: 16 }),
+      onKey: key,
+      observe: (resize: () => void) => {
+        observers.push(resize);
+        return () => {};
+      },
+      dispose: vi.fn(),
+    } satisfies TerminalSurface;
+  });
+  const settle = async () => {
+    while (pending.length) await pending.shift();
+  };
   const connect = vi.fn(
     (_id: string, handlers: { frame: (value: TerminalOutputFrame) => void; close: () => void }) => {
       messages = handlers.frame;
@@ -121,82 +186,212 @@ function mount(
   return {
     controller,
     requests,
-    flush: () => act(() => writes.splice(0).forEach((done) => done())),
+    surfaceCalls,
+    term: () => term,
+    useMouse: () => {
+      mouse = true;
+    },
+    resizeHost: (cols: number, rows: number) =>
+      act(() => {
+        hostSize = { cols, rows };
+        observers.forEach((resize) => resize());
+      }),
+    drag: (range: Range) =>
+      act(() => {
+        dragRange = range;
+        selectionChanged();
+      }),
+    flush: () =>
+      act(async () => {
+        writes.splice(0).forEach((write) => write());
+        await settle();
+      }),
     send,
     key,
     connect,
     restart,
     exists,
     remember,
-    frame: (value: TerminalOutputFrame) => act(() => messages(value)),
-    disconnect: () => act(() => closed()),
+    frame: (value: TerminalOutputFrame) =>
+      act(async () => {
+        messages(value);
+        await settle();
+      }),
+    frames: (...values: TerminalOutputFrame[]) =>
+      act(async () => {
+        values.forEach((value) => messages(value));
+        await settle();
+      }),
+    disconnect: () =>
+      act(async () => {
+        closed();
+        await settle();
+      }),
+    press: (...keys: KeyboardEventInit[]) =>
+      act(async () => {
+        for (const init of keys) fireEvent.keyDown(screen.getByLabelText("ターミナルの出力"), init);
+        await settle();
+      }),
   };
 }
 
-it("xterm の入力中に Ctrl+[ は Esc を送り、Ctrl+] は出力を Normal で表示する", async () => {
+const cursorBlock = () => document.querySelector<HTMLElement>("[data-terminal-cursor]");
+const blockAt = () => {
+  const block = cursorBlock();
+  return block ? { left: block.style.left, top: block.style.top, text: block.textContent } : null;
+};
+
+it("xterm の入力中に Ctrl+[ は Esc を送り、Ctrl+] は表示を替えずに Normal へ移って、端末のカーソルの位置にカーソルのブロックを重ねる", async () => {
   const ui = mount();
-  ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "output" });
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "output" });
   const onKey = ui.key.mock.calls[0][0] as (event: KeyboardEvent) => boolean;
   act(() => {
     onKey(new KeyboardEvent("keydown", { key: "[", ctrlKey: true }));
     onKey(new KeyboardEvent("keydown", { key: "]", ctrlKey: true }));
   });
-  await screen.findByText("command output");
-  expect(ui.send.mock.calls.filter(([frame]) => frame.type === "input")).toEqual([
-    [{ type: "input", data: "\u001b" }],
-  ]);
-  expect(ui.controller.snapshot().mode).toBe("NORMAL");
+  expect({
+    sent: ui.send.mock.calls.filter(([frame]) => frame.type === "input"),
+    mode: ui.controller.snapshot().mode,
+    calls: ui.surfaceCalls,
+    block: blockAt(),
+    focused: document.activeElement === screen.getByLabelText("ターミナルの出力"),
+  }).toEqual({
+    sent: [[{ type: "input", data: "\u001b" }]],
+    mode: "NORMAL",
+    calls: ["setNormal on"],
+    block: { left: "60px", top: "0px", text: "" },
+    focused: true,
+  });
 });
 
-it("終了のフレームを表示し、i で同じ端末の作業場所を開く", async () => {
+it("Normal のあいだに押したキーはプログラムへ送らず、i で入力に戻ると端末の入力とカーソルを戻す", async () => {
   const ui = mount();
-  ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "" });
-  ui.frame({ type: "exit", code: 0, signal: null });
-  await screen.findByText("[終了しました (コード 0)]");
-  fireEvent.keyDown(screen.getByRole("textbox", { name: "バッファ" }), { key: "i" });
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "output" });
+  normal(ui);
+  await ui.press({ key: "h" }, { key: "x" }, { key: "Enter" });
+  const sent = ui.send.mock.calls.filter(([frame]) => frame.type === "input");
+
+  await ui.press({ key: "i" });
+
+  expect({ sent, calls: ui.surfaceCalls, mode: ui.controller.snapshot().mode }).toEqual({
+    sent: [],
+    calls: ["setNormal on", "setNormal off", "scrollToBottom"],
+    mode: "TERMINAL",
+  });
+});
+
+it("終了のフレームを案内の行に出して Normal に移り、i で同じ端末の作業場所を開く", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "" });
+  await ui.frame({ type: "exit", code: 0, signal: null });
+  expect(screen.getByText("[終了しました (コード 0)]")).toBeVisible();
+  expect(ui.controller.snapshot().mode).toBe("NORMAL");
+  await ui.press({ key: "i" });
   await waitFor(() => expect(ui.restart).toHaveBeenCalledWith(record));
 });
 
-it("終了済みの端末へ接続すると最後の出力と終了結果を読む", async () => {
+it("終了済みの端末へ接続すると、終了の後に届いた最後の出力の末尾にカーソルを置き、終了結果を出す", async () => {
   const ui = mount(undefined, null, true);
-  ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "last output" });
-  ui.frame({ type: "exit", code: 0, signal: null });
-  ui.flush();
-  await screen.findByText("last output");
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "last output" });
+  await ui.frame({ type: "exit", code: 0, signal: null });
+  await ui.flush();
+  expect(blockAt()).toEqual({ left: "100px", top: "0px", text: "" });
   expect(screen.getByText("[終了しました (コード 0)]")).toBeVisible();
 });
 
 it("つながっていた端末の ID が残っていればシェルを開かず再接続する", async () => {
   const ui = mount(vi.fn(async () => true));
-  ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "output" });
-  ui.disconnect();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "output" });
+  await ui.disconnect();
   await waitFor(() => expect(ui.connect.mock.calls.map(([id]) => id)).toEqual(["term", "term"]));
   expect(ui.restart).not.toHaveBeenCalled();
 });
 
-it("再接続前に ID が消えていればサーバー再起動として表示する", async () => {
+it("つなぎ直して端末の状態を受け取り直すと、選択を抜けてカーソルを端末のカーソルの位置へ移す", async () => {
+  const ui = mount(vi.fn(async () => true));
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "one\r\ntwo" });
+  normal(ui);
+  await ui.press({ key: "g" }, { key: "g" }, { key: "v" });
+  await ui.disconnect();
+  await waitFor(() => expect(ui.connect).toHaveBeenCalledTimes(2));
+
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "one\r\ntwo\r\nthree" });
+
+  expect({
+    mode: ui.controller.snapshot().mode,
+    block: blockAt(),
+    last: ui.surfaceCalls.at(-1),
+  }).toEqual({
+    mode: "NORMAL",
+    block: { left: "52px", top: "32px", text: "" },
+    last: "clearSelection",
+  });
+});
+
+it("再接続前に ID が消えていればサーバー再起動として案内の行に出し、Normal に移る", async () => {
   const ui = mount();
-  ui.disconnect();
+  await ui.disconnect();
   await screen.findByText(
     "ターミナルは終了しています (画面のサーバーが再起動しました)。i で新しく開きます",
   );
+  expect(ui.controller.snapshot().mode).toBe("NORMAL");
   expect(ui.exists).toHaveBeenCalledWith("term", expect.any(AbortSignal));
   expect(ui.restart).not.toHaveBeenCalled();
 });
 
-it("接続と存在確認の両方が失敗したら再読み込みを提示する", async () => {
-  const ui = mount(
-    vi.fn(async () => {
+it.each(["Enter", "ボタン"])(
+  "接続と存在確認の両方が失敗したら案内の行に再読み込みを出し、%s でつなぎ直す",
+  async (how) => {
+    const exists = vi.fn(async (): Promise<boolean> => {
       throw new Error("offline");
-    }),
-  );
-  ui.disconnect();
-  await screen.findByText("ターミナルにつながりません");
-  expect(screen.getByText(/再読み込み/)).toBeVisible();
+    });
+    const ui = mount(exists);
+    await ui.disconnect();
+    await screen.findByText("ターミナルにつながりません");
+    const mode = ui.controller.snapshot().mode;
+    exists.mockResolvedValueOnce(true);
+
+    if (how === "Enter") await ui.press({ key: "Enter" });
+    else await act(async () => fireEvent.click(screen.getByRole("button", { name: "再読み込み" })));
+
+    await waitFor(() => expect(ui.connect).toHaveBeenCalledTimes(2));
+    expect(mode).toBe("NORMAL");
+  },
+);
+
+it("代替バッファのあいだもカーソルのブロックが出る", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "shell\r\n" });
+  normal(ui);
+
+  await ui.frame({ type: "output", data: "\u001b[?1049h\u001b[Hless view\r\n~" });
+
+  expect({ alternate: ui.term().buffer.active.type, block: blockAt() }).toEqual({
+    alternate: "alternate",
+    block: { left: "20px", top: "16px", text: "" },
+  });
+});
+
+it("/ で探した語の、表示している範囲の一致に地が付き、Esc で消える", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "fail a\r\nfail b\r\n$ " });
+  normal(ui);
+  await act(async () => {
+    ui.controller.openItemSearch("main", 1);
+    await ui.controller.command("fail");
+  });
+  const matches = () =>
+    [...document.querySelectorAll<HTMLElement>("[data-terminal-match]")].map(
+      (match) => `${match.style.left},${match.style.top},${match.style.width}`,
+    );
+  const found = matches();
+
+  await ui.press({ key: "Escape" });
+
+  expect([found, matches()]).toEqual([["12px,0px,32px", "12px,16px,32px"], []]);
 });
 
 function normal(ui: ReturnType<typeof mount>) {
-  ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "output" });
   const onKey = ui.key.mock.calls[0][0] as (event: KeyboardEvent) => boolean;
   act(() => {
     onKey(new KeyboardEvent("keydown", { key: "]", ctrlKey: true }));
@@ -207,16 +402,12 @@ it.each([
   { key: "q", kind: "question" },
   { key: "c", kind: "instruction" },
 ] as const)(
-  "Normal の Space $key は選んだ出力を $kind の terminal 引用にする",
+  "Normal の Space $key は、選ばなければカーソルの出力の行を $kind の terminal 引用にする",
   async ({ key, kind }) => {
     const ui = mount(undefined, "c");
+    await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "command output" });
     normal(ui);
-    await screen.findByText("command output");
-    const buffer = screen.getByRole("textbox", { name: "バッファ" });
-    await act(async () => {
-      fireEvent.keyDown(buffer, { key: " " });
-      fireEvent.keyDown(buffer, { key });
-    });
+    await ui.press({ key: " " }, { key });
     await screen.findByRole("textbox", { name: kind === "question" ? "質問" : "指示" });
     act(() => ui.controller.replacePromptText("行について"));
     await act(async () => ui.controller.submitPrompt("行について"));
@@ -230,15 +421,57 @@ it.each([
   },
 );
 
+it("Normal で v と e で選んだ語に Space c を押すと、その語の char の terminal 引用にする", async () => {
+  const ui = mount(undefined, "c");
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "Error: boom\r\n$ " });
+  normal(ui);
+  await ui.press(
+    { key: "k" },
+    { key: "0" },
+    { key: "v" },
+    { key: "e" },
+    { key: " " },
+    { key: "c" },
+  );
+  await screen.findByRole("textbox", { name: "指示" });
+  act(() => ui.controller.replacePromptText("直して"));
+  await act(async () => ui.controller.submitPrompt("直して"));
+  expect(ui.requests).toEqual([
+    {
+      kind: "instruction",
+      text: "直して",
+      quote: { kind: "terminal", text: "Error", mode: "char" },
+    },
+  ]);
+});
+
+it("Normal で V で折り返された行を選んで Space c を押すと、まとまり全体の line の terminal 引用にする", async () => {
+  const ui = mount(undefined, "c");
+  await ui.frame({
+    type: "snapshot",
+    cols: 20,
+    rows: 4,
+    data: "Error: boom boom boom boom\r\n$ ",
+  });
+  normal(ui);
+  await ui.press({ key: "k" }, { key: "V" }, { key: " " }, { key: "c" });
+  await screen.findByRole("textbox", { name: "指示" });
+  act(() => ui.controller.replacePromptText("直して"));
+  await act(async () => ui.controller.submitPrompt("直して"));
+  expect(ui.requests).toEqual([
+    {
+      kind: "instruction",
+      text: "直して",
+      quote: { kind: "terminal", text: "Error: boom boom boom boom", mode: "line" },
+    },
+  ]);
+});
+
 it("送り先のない端末からのストックは理由を表示して送らない", async () => {
   const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "command output" });
   normal(ui);
-  await screen.findByText("command output");
-  const buffer = screen.getByRole("textbox", { name: "バッファ" });
-  await act(async () => {
-    fireEvent.keyDown(buffer, { key: " " });
-    fireEvent.keyDown(buffer, { key: "q" });
-  });
+  await ui.press({ key: " " }, { key: "q" });
   expect(ui.controller.snapshot().notice?.message).toBe(
     "送り先の会話がありません。会話か issue を開いてから押してください",
   );
@@ -248,25 +481,17 @@ it("送り先のない端末からのストックは理由を表示して送ら�
 it("出力を開いている間に送り先が削除されると、端末を維持して送り先の記録を消す", async () => {
   const findDestination = vi.fn(async () => null);
   const ui = mount(undefined, "c", false, findDestination);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "command output" });
   normal(ui);
-  await screen.findByText("command output");
-  const buffer = screen.getByRole("textbox", { name: "バッファ" });
 
-  await act(async () => {
-    fireEvent.keyDown(buffer, { key: " " });
-    fireEvent.keyDown(buffer, { key: "c" });
-  });
+  await ui.press({ key: " " }, { key: "c" });
   expect(ui.controller.snapshot().notice?.message).toBe(
     "送り先の会話がありません。会話か issue を開いてから押してください",
   );
   expect(ui.remember).toHaveBeenCalledWith(record);
   expect(ui.connect).toHaveBeenCalledTimes(1);
   expect(ui.requests).toEqual([]);
-  await act(async () => {
-    fireEvent.keyDown(buffer, { key: "Escape" });
-    fireEvent.keyDown(buffer, { key: " " });
-    fireEvent.keyDown(buffer, { key: "q" });
-  });
+  await ui.press({ key: "Escape" }, { key: " " }, { key: "q" });
   expect(findDestination).toHaveBeenCalledTimes(1);
 });
 
@@ -274,20 +499,12 @@ it("出力の質問時に送り先の取得が一時的に失敗しても、再�
   const findDestination = vi.fn(async (_id: string) => ({ title: "作業の会話" }));
   findDestination.mockRejectedValueOnce(new ConversationApiError(503, "offline", "再試行できます"));
   const ui = mount(undefined, "c", false, findDestination);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "command output" });
   normal(ui);
-  await screen.findByText("command output");
-  const buffer = screen.getByRole("textbox", { name: "バッファ" });
 
-  await act(async () => {
-    fireEvent.keyDown(buffer, { key: " " });
-    fireEvent.keyDown(buffer, { key: "q" });
-  });
+  await ui.press({ key: " " }, { key: "q" });
   expect(ui.controller.snapshot().notice?.message).toBe("再試行できます");
-  await act(async () => {
-    fireEvent.keyDown(buffer, { key: "Escape" });
-    fireEvent.keyDown(buffer, { key: " " });
-    fireEvent.keyDown(buffer, { key: "q" });
-  });
+  await ui.press({ key: "Escape" }, { key: " " }, { key: "q" });
   await screen.findByRole("textbox", { name: "質問" });
   expect(findDestination.mock.calls).toEqual([["c"], ["c"]]);
   expect(ui.remember).not.toHaveBeenCalled();
@@ -466,7 +683,7 @@ it.each([
     const header = () =>
       screen.getByRole("heading", { name: /^ターミナル/ }).parentElement!.textContent;
     await waitFor(() => expect(header()).toBe(`ターミナル  demo / worktree: demo${heading}`));
-    ui.frame({ type: "snapshot", cols: 120, rows: 40, data: "output" });
+    await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "output" });
     const onKey = ui.key.mock.calls[0][0] as (event: KeyboardEvent) => boolean;
     act(() => {
       onKey(
@@ -476,7 +693,290 @@ it.each([
         }),
       );
     });
-    await screen.findByText("command output");
+    expect(ui.controller.snapshot().mode).toBe("NORMAL");
     expect(header()).toBe("ターミナル  demo / worktree: demo");
   },
 );
+
+it("スクロールバックの上限を超えて古い行が消えても、カーソルは同じ文字の行に付いて行く", async () => {
+  const ui = mount();
+  const lines = Array.from({ length: 60 }, (_, index) => `line ${index}`);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: lines.join("\r\n") });
+  normal(ui);
+  await ui.press({ key: "1" }, { key: "1" }, { key: "G" });
+  const rowText = () => {
+    const row = ui.controller.windowPosition("main")?.line ?? -1;
+    return ui.term().buffer.active.getLine(row)?.translateToString(true);
+  };
+  const before = rowText();
+
+  await ui.frame({ type: "output", data: "\r\nnew a\r\nnew b\r\nnew c" });
+
+  expect({ before, after: rowText(), row: ui.controller.windowPosition("main")?.line }).toEqual({
+    before: "line 16",
+    after: "line 16",
+    row: 7,
+  });
+});
+
+it("解析の前に 2 つの出力が続けて届いて古い行が消えても、カーソルは同じ文字の行に付いて行く", async () => {
+  const ui = mount();
+  const lines = Array.from({ length: 60 }, (_, index) => `line ${index}`);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: lines.join("\r\n") });
+  normal(ui);
+  await ui.press({ key: "1" }, { key: "1" }, { key: "G" });
+  const rowText = () => {
+    const row = ui.controller.windowPosition("main")?.line ?? -1;
+    return ui.term().buffer.active.getLine(row)?.translateToString(true);
+  };
+  const before = rowText();
+
+  await ui.frames(
+    { type: "output", data: "\r\nnew a\r\nnew b" },
+    { type: "output", data: "\r\nnew c\r\nnew d" },
+  );
+
+  expect({ before, after: rowText() }).toEqual({ before: "line 16", after: "line 16" });
+});
+
+it("出力の解析を待つあいだにカーソルを動かすと、古い行が消えても動かした先の文字の行に付いて行く", async () => {
+  const ui = mount(undefined, null, true);
+  const lines = Array.from({ length: 60 }, (_, index) => `line ${index}`);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: lines.join("\r\n") });
+  await ui.flush();
+  normal(ui);
+  await ui.press({ key: "g" }, { key: "g" });
+  await ui.frame({ type: "output", data: "\r\nnew a\r\nnew b\r\nnew c" });
+  await ui.press({ key: "5" }, { key: "j" });
+  const rowText = () => {
+    const row = ui.controller.windowPosition("main")?.line ?? -1;
+    return ui.term().buffer.active.getLine(row)?.translateToString(true);
+  };
+  const before = rowText();
+
+  await ui.flush();
+
+  expect({ before, after: rowText() }).toEqual({ before: "line 11", after: "line 11" });
+});
+
+it.each([
+  {
+    during: "つなぎ直しても",
+    line: "line 15",
+    interrupt: async (ui: ReturnType<typeof mount>, lines: string[]) => {
+      normal(ui);
+      await ui.frame({ type: "output", data: "\r\nold a" });
+      await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: lines.join("\r\n") });
+    },
+  },
+  {
+    during: "Ctrl+] で Normal へ移っても",
+    line: "line 16",
+    interrupt: async (ui: ReturnType<typeof mount>) => {
+      await ui.frame({ type: "output", data: "\r\nold a" });
+      normal(ui);
+    },
+  },
+])(
+  "出力の解析を待つあいだに$during、その後に動かしたカーソルは古い行が消えても同じ文字の行に付いて行く",
+  async ({ interrupt, line }) => {
+    const ui = mount(undefined, null, true);
+    const lines = Array.from({ length: 60 }, (_, index) => `line ${index}`);
+    await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: lines.join("\r\n") });
+    await ui.flush();
+    await interrupt(ui, lines);
+    await ui.flush();
+    await ui.press({ key: "1" }, { key: "1" }, { key: "G" });
+    await ui.frame({ type: "output", data: "\r\nnew a\r\nnew b" });
+    await ui.press({ key: "k" });
+    const rowText = () => {
+      const row = ui.controller.windowPosition("main")?.line ?? -1;
+      return ui.term().buffer.active.getLine(row)?.translateToString(true);
+    };
+    const before = rowText();
+
+    await ui.flush();
+
+    expect({ before, after: rowText() }).toEqual({ before: line, after: line });
+  },
+);
+
+it("出力のある最後の行にいると、解析の前に 2 つの出力が続けて届いても、新しい最後の行へ付いて行く", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "$ " });
+  normal(ui);
+
+  await ui.frames({ type: "output", data: "a\r\n" }, { type: "output", data: "b\r\nc\r\n$ " });
+
+  expect(ui.controller.windowPosition("main")).toEqual({ line: 3, column: 2, topLine: 0 });
+});
+
+it("入力中に届いた出力の解析を待つあいだに Ctrl+] で Normal へ移ると、解析の後にカーソルが端末のカーソルの位置へ移る", async () => {
+  const ui = mount(undefined, null, true);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "$ " });
+  await ui.flush();
+  await ui.frame({ type: "output", data: "ls\r\nfile\r\n$ " });
+  normal(ui);
+
+  await ui.flush();
+
+  expect(ui.controller.windowPosition("main")).toEqual({ line: 2, column: 2, topLine: 0 });
+});
+
+it("入力中に届いた出力の解析を待つあいだに終了の知らせが届くと、解析の後にカーソルが端末のカーソルの位置へ移る", async () => {
+  const ui = mount(undefined, null, true);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "$ exit" });
+  await ui.flush();
+  await ui.frame({ type: "output", data: "\r\nlogout\r\n" });
+  await ui.frame({ type: "exit", code: 0, signal: null });
+
+  await ui.flush();
+
+  expect(ui.controller.windowPosition("main")).toEqual({ line: 2, column: 0, topLine: 0 });
+});
+
+it("選んでいるあいだにカーソルの行だけが古い行として消えても、引用の範囲は選び始めた行のまま残る", async () => {
+  const ui = mount(undefined, "c");
+  const lines = Array.from({ length: 60 }, (_, index) => `line ${index}`);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: lines.join("\r\n") });
+  normal(ui);
+  await ui.press({ key: "1" }, { key: "1" }, { key: "G" }, { key: "V" });
+  await ui.press({ key: "1" }, { key: "0" }, { key: "k" });
+
+  await ui.frame({ type: "output", data: "\r\nnew a\r\nnew b\r\nnew c" });
+  await ui.press({ key: " " }, { key: "c" });
+  await screen.findByRole("textbox", { name: "指示" });
+  act(() => ui.controller.replacePromptText("直して"));
+  await act(async () => ui.controller.submitPrompt("直して"));
+
+  expect(ui.requests).toEqual([
+    {
+      kind: "instruction",
+      text: "直して",
+      quote: {
+        kind: "terminal",
+        text: Array.from({ length: 8 }, (_, index) => `line ${index + 9}`).join("\n"),
+        mode: "line",
+      },
+    },
+  ]);
+});
+
+it("Normal で選んでいるあいだに端末の行の数が変わると、選択を抜けてカーソルのブロックが端末のカーソルの位置へ移る", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "one\r\ntwo" });
+  normal(ui);
+  await ui.press({ key: "g" }, { key: "g" }, { key: "v" });
+
+  act(() => ui.term().resize(20, 6));
+
+  expect({
+    mode: ui.controller.snapshot().mode,
+    last: ui.surfaceCalls.at(-1),
+    block: blockAt(),
+  }).toEqual({
+    mode: "NORMAL",
+    last: "clearSelection",
+    block: { left: "36px", top: "16px", text: "" },
+  });
+});
+
+const resizesSent = (ui: ReturnType<typeof mount>) =>
+  ui.send.mock.calls.map(([frame]) => frame).filter((frame) => frame.type === "resize");
+
+it.each([
+  { cover: "Space の候補", open: (ui: ReturnType<typeof mount>) => ui.press({ key: " " }) },
+  { cover: "検索の欄", open: (ui: ReturnType<typeof mount>) => ui.press({ key: "/" }) },
+  {
+    cover: "y / n の確認",
+    open: (ui: ReturnType<typeof mount>) =>
+      act(async () => {
+        ui.controller.confirm("消しますか?", ui.controller.context(), () => {});
+      }),
+  },
+])(
+  "Normal で選んで $cover を出しているあいだに端末の画面が縮んでも、端末の大きさを変えず、選択とカーソルが残る",
+  async ({ open }) => {
+    const ui = mount();
+    await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "hello world\r\n$ " });
+    normal(ui);
+    await ui.press({ key: "g" }, { key: "g" }, { key: "v" }, { key: "e" });
+    await open(ui);
+
+    ui.resizeHost(20, 3);
+
+    expect({
+      rows: ui.term().rows,
+      position: ui.controller.windowPosition("main"),
+      selection: ui.surfaceCalls.at(-1),
+      resizes: resizesSent(ui),
+    }).toEqual({
+      rows: 4,
+      position: { line: 0, column: 4, topLine: 0 },
+      selection: "select 0 0 5",
+      resizes: [{ type: "resize", cols: 20, rows: 4 }],
+    });
+  },
+);
+
+it("Space の候補を出しているあいだに端末の画面の大きさが変わると、候補を閉じたときに端末の大きさを合わせ直してシェルへ送る", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "$ " });
+  normal(ui);
+  await ui.press({ key: " " });
+  ui.resizeHost(20, 3);
+  await ui.press({ key: "Escape" });
+
+  ui.resizeHost(20, 3);
+
+  expect({ rows: ui.term().rows, resizes: resizesSent(ui) }).toEqual({
+    rows: 3,
+    resizes: [
+      { type: "resize", cols: 20, rows: 4 },
+      { type: "resize", cols: 20, rows: 3 },
+    ],
+  });
+});
+
+it("Normal で出力をドラッグして選ぶと v の選択になり、クリックで選択を抜けてその文字にカーソルが置かれる", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "hello world\r\n$ " });
+  normal(ui);
+  ui.drag({ start: { row: 0, col: 6 }, end: { row: 0, col: 10 } });
+  const dragged = { mode: ui.controller.snapshot().mode, block: blockAt() };
+
+  act(() => {
+    fireEvent.mouseDown(screen.getByLabelText("ターミナルの出力"), { clientX: 29, clientY: 1 });
+  });
+
+  expect({ dragged, mode: ui.controller.snapshot().mode, block: blockAt() }).toEqual({
+    dragged: { mode: "VISUAL", block: { left: "92px", top: "0px", text: "d" } },
+    mode: "NORMAL",
+    block: { left: "28px", top: "0px", text: "l" },
+  });
+});
+
+it("Normal で最後の行の下の余白をクリックすると、カーソルは最後の行に置かれる", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "a\r\nb\r\nc\r\nd" });
+  normal(ui);
+
+  act(() => {
+    fireEvent.mouseDown(screen.getByLabelText("ターミナルの出力"), { clientX: 13, clientY: 66 });
+  });
+
+  expect(blockAt()).toEqual({ left: "12px", top: "48px", text: "d" });
+});
+
+it("プログラムがマウスの報告を使っているあいだは、Normal でクリックしてもカーソルが動かない", async () => {
+  const ui = mount();
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "hello world\r\n$ " });
+  normal(ui);
+  ui.useMouse();
+
+  act(() => {
+    fireEvent.mouseDown(screen.getByLabelText("ターミナルの出力"), { clientX: 29, clientY: 1 });
+  });
+
+  expect(blockAt()).toEqual({ left: "28px", top: "16px", text: "" });
+});

@@ -10,11 +10,13 @@ export type HelpGroup =
   | "質問と指示"
   | "状況を思い出す"
   | "そのほか";
+export type SelectedQuote = { mode: "char" | "line"; text: string };
 export type ActionContext = {
   view: string;
   window: string;
   line: number;
   text?: string;
+  quote?: SelectedQuote;
   selectedLines?: readonly LineInfo[];
   selection?: BufferSelection;
 };

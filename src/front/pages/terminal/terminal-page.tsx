@@ -1,26 +1,26 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useReducer, useRef, useState, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: xterm.js と専用 WebSocket を画面の寿命に合わせて管理する
 import { useEffect } from "react";
 import type { OpenTerminalInput, TerminalOpened } from "../../../shared/api/terminal";
 import type { StockItem } from "../../../shared/stock";
-import { Buffer, type BufferHandle } from "../../buffer/Buffer";
 import type { BufferController } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
 import { resolveHints } from "../../buffer/hints";
-import type { ActionContext, KeymapEntry } from "../../buffer/keymap/registry";
-import type { LineInfo } from "../../buffer/line";
-import { TerminalInput } from "../../buffer/terminal";
+import type { KeymapEntry } from "../../buffer/keymap/registry";
+import { eventKey } from "../../buffer/keymap/notation";
+import { TerminalInput, TerminalNormal, type TerminalRemoved } from "../../buffer/terminal";
 import type { Conversation } from "../../lib/conversation/types";
 import type { StockApi } from "../../lib/stock/api";
 import { StockSession } from "../../lib/stock/session";
-import { makeQuote } from "../../lib/stock/quote";
 import type { FindWorktreeLocation } from "../../lib/worktree-location";
 import { parseRoute } from "../../lib/routes";
+import { terminalText } from "./terminal-lines";
 import {
   sendTerminalInput,
   type CreateSurface,
   type InputFrame,
   type TerminalConnect,
+  type TerminalMarker,
   type TerminalSurface,
 } from "./terminal-client";
 
@@ -36,6 +36,7 @@ export type TerminalPort = {
   exists(id: string, signal: AbortSignal): Promise<boolean>;
   restart(record: TerminalRecord): Promise<TerminalRecord>;
 };
+type Track = { mark: TerminalMarker; line: number };
 type Status =
   | { kind: "connecting" | "ready" | "failed" | "missing" }
   | { kind: "ended"; code: number };
@@ -49,6 +50,8 @@ function normalKeyHint(controller: BufferController, entries: KeymapEntry[]): st
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : "ターミナルを開けませんでした";
 
+export type TerminalQuoteText = { mode: "char" | "line"; text: string };
+
 export function createTerminalComposer(
   controller: BufferController,
   findDestination: (id: string) => Promise<Pick<Conversation, "title"> | null>,
@@ -57,7 +60,7 @@ export function createTerminalComposer(
   const missing = "送り先の会話がありません。会話か issue を開いてから押してください";
   return async function compose(
     kind: StockItem["kind"],
-    context: ActionContext,
+    selected: TerminalQuoteText,
     record: TerminalRecord,
   ): Promise<"missing" | undefined> {
     const conversationId = record.opened.conversationId;
@@ -65,18 +68,8 @@ export function createTerminalComposer(
       controller.notify(missing);
       return;
     }
-    const source = controller.windowLines(context.window);
-    const lines = source.map(({ text }) => text);
-    const selected = context.selection ?? {
-      mode: "line" as const,
-      ranges: [{ line: context.line, from: 0, to: lines[context.line]?.length ?? 0 }],
-    };
-    const quote = makeQuote({ kind: "terminal" }, lines, {
-      ...selected,
-      ranges: selected.ranges.filter(({ line }) => source[line]?.kind === "code"),
-    });
-    if (!quote) return;
-    if (Array.from(quote.text).length > 20_000) {
+    if (!selected.text) return;
+    if (Array.from(selected.text).length > 20_000) {
       controller.notify("選んだ範囲が長すぎます。20,000 文字以内で選んでください", "error");
       return;
     }
@@ -89,7 +82,11 @@ export function createTerminalComposer(
       controller.notify(missing);
       return "missing";
     }
-    new StockSession(conversationId, stock, controller).compose(kind, target.title, quote);
+    new StockSession(conversationId, stock, controller).compose(kind, target.title, {
+      kind: "terminal",
+      mode: selected.mode,
+      text: selected.text,
+    });
   };
 }
 
@@ -140,55 +137,40 @@ export function registerTerminalOpen(
   });
 }
 
-function TerminalOutput({
-  lines,
-  tail,
-  retry,
-  terminalId,
-}: {
-  lines: string[];
-  tail?: string;
-  retry?: () => void;
-  terminalId: string;
-}) {
-  const buffer = useRef<BufferHandle | null>(null);
-  const previous = useRef<LineInfo[] | undefined>(undefined);
-  const output: LineInfo[] = lines.map((text) => ({ kind: "code", text }));
-  if (tail) output.push({ kind: "note", text: tail });
-  if (retry) output.push({ kind: "menu", text: "再読み込み", open: retry, main: true });
-  useEffect(() => {
-    const old = previous.current;
-    if (!old || !buffer.current) return;
-    previous.current = output;
-    let from = 0;
-    while (
-      from < old.length &&
-      from < output.length &&
-      old[from].text === output[from].text &&
-      old[from].kind === output[from].kind
-    )
-      from++;
-    if (from >= old.length && from >= output.length) return;
-    if (from < old.length) {
-      const end = Math.min(old.length, output.length);
-      buffer.current.replace(from, old.length, output.slice(from, end));
-      if (output.length > end) buffer.current.append(output.slice(end));
-    } else buffer.current.append(output.slice(from));
+function NormalOverlay({ normal, surface }: { normal: TerminalNormal; surface: TerminalSurface }) {
+  const geometry = surface.geometry();
+  if (!geometry) return null;
+  const { top, height } = surface.viewport();
+  const rows = surface.rows();
+  const box = (row: number, col: number, width: number) => ({
+    left: geometry.left + col * geometry.width,
+    top: geometry.top + (row - top) * geometry.height,
+    width: width * geometry.width,
+    height: geometry.height,
+    lineHeight: `${geometry.height}px`,
   });
+  const { row, col } = normal.cursor;
+  const cell = rows.at(row)?.cells[col];
   return (
-    <Buffer
-      side="main"
-      posKey={`terminal:${terminalId}`}
-      viewName={viewName}
-      lines={output}
-      startLine={output.length - 1}
-      restorePosition={false}
-      followTail
-      onReady={(handle) => {
-        buffer.current = handle;
-        previous.current = output;
-      }}
-    />
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+      {normal.matches().map((match) => (
+        <span
+          key={`${match.row}:${match.col}`}
+          data-terminal-match=""
+          className="absolute bg-sel mix-blend-multiply"
+          style={box(match.row, match.col, match.width)}
+        />
+      ))}
+      {row >= top && row < top + height ? (
+        <span
+          data-terminal-cursor=""
+          className="absolute bg-accent text-center font-mono text-[13px] text-surface"
+          style={box(row, col, Math.max(1, cell?.width ?? 1))}
+        >
+          {cell?.char ?? ""}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -210,7 +192,7 @@ export function TerminalPage({
   compose(
     this: void,
     kind: StockItem["kind"],
-    context: ActionContext,
+    selected: TerminalQuoteText,
     record: TerminalRecord,
   ): Promise<"missing" | undefined>;
 }) {
@@ -219,9 +201,11 @@ export function TerminalPage({
   const entries = useSyncExternalStore(controller.subscribe, controller.bindingSnapshot);
   const outputMode = useRef(initialMode);
   const [status, setStatus] = useState<Status>({ kind: "connecting" });
-  const [lines, setLines] = useState<string[]>([]);
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
   const host = useRef<HTMLDivElement>(null);
+  const keys = useRef<HTMLDivElement>(null);
   const surface = useRef<TerminalSurface>(null);
+  const normalState = useRef<TerminalNormal>(null);
   const retry = useRef<() => void>(() => {});
   const reopening = useRef(false);
   const title = `ターミナル  ${record.projectName} / ${record.opened.label}`;
@@ -236,22 +220,76 @@ export function TerminalPage({
     let ended = false;
     let generation = 0;
     let runningCheck = false;
+    let drawing = false;
     let resized: { cols: number; rows: number } | null = null;
+    let writing = 0;
+    let epoch = 0;
+    let tracks: { cursor: Track | null; anchor: Track | null } | null = null;
     const send = (frame: InputFrame) => {
       if (ready) channel?.send(frame);
     };
     const input = (value: string) => sendTerminalInput(send, value);
     const term = terminal.createSurface(element, input);
     surface.current = term;
+    const guard = (draw: () => void) => {
+      drawing = true;
+      try {
+        draw();
+      } finally {
+        drawing = false;
+      }
+    };
+    const normalMode = new TerminalNormal(
+      controller,
+      {
+        ...term,
+        select: (col, row, length) => guard(() => term.select(col, row, length)),
+        selectLines: (from, to) => guard(() => term.selectLines(from, to)),
+        clearSelection: () => guard(() => term.clearSelection()),
+      },
+      {
+        side: "main",
+        changed: () => {
+          retrack();
+          rerender();
+        },
+        text: terminalText,
+      },
+    );
+    const track = (row: number): Track | null => {
+      const mark = term.marker(row);
+      return mark ? { mark, line: mark.line() } : null;
+    };
+    const untrack = () => {
+      tracks?.cursor?.mark.dispose();
+      tracks?.anchor?.mark.dispose();
+      tracks = null;
+    };
+    function retrack() {
+      untrack();
+      if (writing === 0) return;
+      tracks = {
+        cursor: track(normalMode.cursor.row),
+        anchor: normalMode.anchor ? track(normalMode.anchor.row) : null,
+      };
+    }
+    const removed = (tracked: Track | null | undefined): TerminalRemoved =>
+      !tracked ? 0 : tracked.mark.disposed() ? "gone" : tracked.line - tracked.mark.line();
+    normalState.current = normalMode;
     const keyboard = new TerminalInput(controller, input);
+    const inNormal = () => outputMode.current === "normal";
+    if (inNormal()) term.setNormal(true);
     const normal = () => {
+      const entering = !inNormal();
       outputMode.current = "normal";
-      setLines(term.lines());
+      term.setNormal(true);
+      if (entering) normalMode.enter();
       setMode("normal");
       rememberMode("normal");
     };
     term.onKey((event) => {
       if (event.metaKey) return false;
+      if (inNormal()) return false;
       if (event.type !== "keydown") return true;
       if (keyboard.intercept(event)) {
         if (controller.snapshot().mode === "NORMAL") normal();
@@ -264,16 +302,48 @@ export function TerminalPage({
       }
       return true;
     });
+    const stopChanges = term.onChange((change) => {
+      if (!inNormal()) return;
+      if (change === "scroll") rerender();
+      else normalMode.reset();
+    });
+    const stopSelection = term.onSelectionChange(() => {
+      if (!inNormal() || drawing) return;
+      const range = term.selectionRange();
+      if (range) normalMode.dragged(range.start, range.end);
+    });
+    const covered = () => {
+      const { prefix, command, confirmation } = controller.snapshot();
+      return prefix.startsWith("<Space>") || command !== null || confirmation !== null;
+    };
     const resize = () => {
-      if (!ready || element.hidden) return;
+      if (!ready || element.hidden || covered()) return;
       const size = term.fit();
       if (resized?.cols === size.cols && resized.rows === size.rows) return;
       resized = size;
       send({ type: "resize", ...size });
     };
     const stopResizing = term.observe(resize);
-    const read = () => {
-      if (!abort.signal.aborted && outputMode.current === "normal") setLines(term.lines());
+    const output = (data: string) => {
+      const written = epoch;
+      writing++;
+      if (inNormal()) {
+        if (writing === 1) retrack();
+        normalMode.beforeOutput();
+      }
+      term.write(data, () => {
+        if (abort.signal.aborted || written !== epoch) return;
+        writing--;
+        if (!inNormal()) {
+          untrack();
+          return;
+        }
+        const cursor = removed(tracks?.cursor);
+        const anchor = removed(tracks?.anchor);
+        untrack();
+        normalMode.shift(cursor, anchor);
+        normalMode.afterOutput();
+      });
     };
 
     async function reconnect(afterSnapshot: boolean) {
@@ -305,17 +375,20 @@ export function TerminalPage({
         frame(frame) {
           if (abort.signal.aborted || generation !== connected) return;
           if (frame.type === "snapshot") {
+            epoch++;
+            writing = 0;
+            untrack();
             term.reset();
             term.resize(frame.cols, frame.rows);
             term.write(frame.data, () => {
               if (abort.signal.aborted || generation !== connected) return;
-              read();
+              if (inNormal()) normalMode.reset();
               if (ended) return;
               ready = true;
               setStatus({ kind: "ready" });
               resize();
             });
-          } else if (frame.type === "output") term.write(frame.data, read);
+          } else if (frame.type === "output") output(frame.data);
           else if (frame.type === "exit") {
             ended = true;
             ready = false;
@@ -338,9 +411,13 @@ export function TerminalPage({
     return () => {
       abort.abort();
       stopResizing();
+      stopChanges();
+      stopSelection();
       channel?.close();
+      untrack();
       term.dispose();
       surface.current = null;
+      normalState.current = null;
       retry.current = () => {};
     };
   }, [controller, id, rememberMode, terminal]);
@@ -366,6 +443,40 @@ export function TerminalPage({
   }, [controller, id, mode, title]);
 
   useEffect(() => {
+    const normal = normalState.current;
+    if (mode !== "normal" || !normal) return;
+    return controller.registerWindow("main", {
+      focus() {
+        keys.current?.focus();
+        controller.update({
+          mode:
+            normal.visual === "char"
+              ? "VISUAL"
+              : normal.visual === "line"
+                ? "VISUAL LINE"
+                : "NORMAL",
+          number: "",
+        });
+      },
+      lines: () => [],
+      position: () => ({
+        line: normal.cursor.row,
+        column: normal.cursor.col,
+        topLine: surface.current?.viewport().top ?? 0,
+      }),
+      place: (position) => normal.place(position.line),
+      selectedQuote: () => normal.selectedQuote(),
+      view: viewName,
+      name: title,
+      posKey: `terminal:${id}`,
+      url: controller.options.url ?? "/",
+      scrollCursor() {},
+      temporary: true,
+      items: normal.target,
+    });
+  }, [controller, id, mode, title]);
+
+  useEffect(() => {
     const input = async () => {
       if (status.kind === "failed") {
         retry.current();
@@ -380,7 +491,6 @@ export function TerminalPage({
           if (controller.screenOpening() !== opening) return true;
           remember(next);
           setRecord(next);
-          setLines([]);
         } catch (error) {
           controller.notify(messageOf(error), "error");
           return true;
@@ -388,6 +498,8 @@ export function TerminalPage({
           reopening.current = false;
         }
       }
+      normalState.current?.escape();
+      surface.current?.setNormal(false);
       outputMode.current = "input";
       setMode("input");
       rememberMode("input");
@@ -402,7 +514,9 @@ export function TerminalPage({
           {
             views: [viewName],
             async run(context) {
-              if ((await compose(kind, context, record)) === "missing") {
+              const normal = normalState.current;
+              if (!normal) return true;
+              if ((await compose(kind, context.quote ?? normal.quote(), record)) === "missing") {
                 const next = {
                   ...record,
                   opened: { ...record.opened, conversationId: null },
@@ -420,7 +534,7 @@ export function TerminalPage({
     return () => remove.forEach((stop) => stop());
   }, [compose, controller, record, remember, rememberMode, status.kind, terminal]);
 
-  const tail =
+  const guide =
     status.kind === "ended"
       ? `[終了しました (コード ${status.code})]`
       : status.kind === "missing"
@@ -428,6 +542,18 @@ export function TerminalPage({
         : status.kind === "failed"
           ? "ターミナルにつながりません"
           : undefined;
+  const normal = normalState.current;
+  const pointAt = (event: React.MouseEvent) => {
+    const geometry = surface.current?.geometry();
+    const view = surface.current?.viewport();
+    const element = host.current;
+    if (!geometry || !view || !element) return null;
+    const bounds = element.getBoundingClientRect();
+    return {
+      row: view.top + Math.floor((event.clientY - bounds.top - geometry.top) / geometry.height),
+      col: Math.max(0, Math.floor((event.clientX - bounds.left - geometry.left) / geometry.width)),
+    };
+  };
 
   return (
     <Frame
@@ -436,23 +562,63 @@ export function TerminalPage({
       aside={mode === "input" ? normalKeyHint(controller, entries) : undefined}
     >
       <div
-        ref={host}
-        hidden={mode !== "input"}
+        ref={keys}
         tabIndex={-1}
-        className="min-h-0 flex-1 overflow-hidden px-3 pb-2"
-        onFocus={() => {
-          if (mode === "input" && controller.snapshot().mode !== "TERMINAL")
-            controller.update({ active: "main", mode: "TERMINAL" });
+        aria-label="ターミナルの出力"
+        className="relative flex min-h-0 flex-1 flex-col outline-none"
+        onKeyDown={(event) => {
+          if (mode !== "normal" || !normal) return;
+          const native = event.nativeEvent;
+          const snapshot = controller.snapshot();
+          if (
+            status.kind === "failed" &&
+            !snapshot.prefix &&
+            !snapshot.number &&
+            eventKey(native) === "<CR>"
+          ) {
+            event.preventDefault();
+            retry.current();
+            return;
+          }
+          controller.receiveItemKey(native, "main", viewName, normal.target);
         }}
-      />
-      {mode === "normal" && (
-        <TerminalOutput
-          lines={lines}
-          tail={tail}
-          retry={status.kind === "failed" ? () => retry.current() : undefined}
-          terminalId={id}
+        onMouseDown={(event) => {
+          if (mode !== "normal" || !normal) return;
+          controller.focus("main");
+          const point = pointAt(event);
+          if (point) normal.click(point);
+        }}
+        onMouseUp={() => {
+          if (mode === "normal") keys.current?.focus();
+        }}
+      >
+        <div
+          ref={host}
+          tabIndex={-1}
+          className="min-h-0 flex-1 overflow-hidden px-3 pb-2"
+          onFocus={() => {
+            if (mode === "input" && controller.snapshot().mode !== "TERMINAL")
+              controller.update({ active: "main", mode: "TERMINAL" });
+          }}
         />
-      )}
+        {mode === "normal" && normal && surface.current ? (
+          <NormalOverlay normal={normal} surface={surface.current} />
+        ) : null}
+      </div>
+      {guide ? (
+        <div className="flex shrink-0 items-center gap-3 border-t border-line px-3 py-1 text-[13px] text-muted">
+          <span>{guide}</span>
+          {status.kind === "failed" ? (
+            <button
+              type="button"
+              className="rounded-md border border-accent bg-accent px-3 py-0.5 font-bold text-surface"
+              onClick={() => retry.current()}
+            >
+              再読み込み
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </Frame>
   );
 }

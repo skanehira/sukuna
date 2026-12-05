@@ -9,8 +9,10 @@ import { stockMarks } from "../../lib/stock/marks";
 import { createStockApi } from "../../lib/stock/api";
 import { createStockWorkspace } from "../../lib/stock/workspace";
 import { designSource, makeQuote } from "../../lib/stock/quote";
+import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { DesignApi } from "./design-api";
 import { approvalConfirmation, designLines } from "./design-lines";
+import { press } from "../../items/item-window.test-support";
 import { DesignView } from "./design-view";
 
 const design: DesignResponse = {
@@ -62,12 +64,14 @@ it("方針と確かめたい点、変更前後のファイルの行を表示す�
     {
       kind: "del",
       text: "出荷時に減らす",
+      id: JSON.stringify(["design-line", "docs/stock.md", "old", 7]),
       lineNumber: 7,
       designDiff: { path: "docs/stock.md", newNo: 8, row: { side: "old", line: 7 } },
     },
     {
       kind: "add",
       text: "予約時に確保する",
+      id: JSON.stringify(["design-line", "docs/stock.md", "new", 8]),
       lineNumber: 8,
       designDiff: { path: "docs/stock.md", newNo: 8, row: { side: "new", line: 8 } },
     },
@@ -310,10 +314,41 @@ it("矩形内の UTF-16 サロゲートの後半を選んでも、完全な文�
 });
 
 const noFeed = () => () => {};
+const marksOf = (window: HTMLElement) =>
+  [...window.querySelectorAll(".item-mark")].map((mark) => mark.textContent).join("");
+function stockServer() {
+  const added = vi.fn();
+  let stored: object[] = [];
+  const stockFetch: typeof fetch = async (_request, init) => {
+    if (init?.method !== "POST") return Response.json({ items: stored, threads: [] });
+    if (typeof init.body !== "string") throw new Error("ストックの本文がありません");
+    const body = JSON.parse(init.body) as object;
+    added(body);
+    const item = {
+      ...body,
+      id: `stock-${stored.length}`,
+      conversationId: "design",
+      stale: false,
+      state: "stocked",
+      sentAt: null,
+      sentSeq: null,
+      thread: null,
+      githubCommentUrl: null,
+    };
+    stored = [...stored, item];
+    return Response.json({ item });
+  };
+  return { added, stockFetch };
+}
 
 async function renderReview(
   unsentInstructionCount: number,
-  options?: { url: string; stockFetch: typeof fetch },
+  options?: {
+    url?: string;
+    stockFetch: typeof fetch;
+    get?: DesignApi["get"];
+    subscribe?: LifecycleFeed;
+  },
 ) {
   const notify = vi.fn();
   const controller = new BufferController({
@@ -348,11 +383,15 @@ async function renderReview(
             positionKey="/issues/issue/design"
             controller={controller}
             design={{
-              api: { get: async () => ({ ...design, unsentInstructionCount }), approve, reject },
+              api: {
+                get: options?.get ?? (async () => ({ ...design, unsentInstructionCount })),
+                approve,
+                reject,
+              },
               enterStock: stock?.enterIssue,
               stockSession: stock?.session,
             }}
-            subscribe={noFeed}
+            subscribe={options?.subscribe ?? noFeed}
             stopDetail={null}
             showConversation={showConversation}
           />
@@ -361,6 +400,7 @@ async function renderReview(
     </SWRConfig>,
   );
   await screen.findByText("修正方針", { exact: true });
+  await act(async () => {});
   return {
     controller,
     notify,
@@ -430,23 +470,19 @@ it("引用の位置を開いて Space c を押すと追加行のパスと行を�
   });
   try {
     await waitFor(() => expect(view.controller.currentLine("main")?.text).toBe("予約時に確保する"));
-    const editor = screen.getByRole("textbox", { name: "バッファ" });
+    const window = screen.getByRole("listbox");
     await act(async () => {
-      editor.focus();
-      fireEvent.keyDown(editor, { key: " " });
-      fireEvent.keyDown(editor, { key: "c" });
+      window.focus();
+      fireEvent.keyDown(window, { key: " " });
+      fireEvent.keyDown(window, { key: "c" });
     });
     expect(await screen.findByRole("textbox", { name: "指示" })).toBeVisible();
-    await waitFor(() =>
-      expect(document.querySelector(".cm-mark-gutter")?.textContent).toContain("›"),
-    );
+    await waitFor(() => expect(marksOf(window)).toContain("›"));
     await act(async () => {
       view.controller.setPromptDraft("在庫の確保を確認してください");
       await view.controller.submitPrompt("在庫の確保を確認してください");
     });
-    await waitFor(() =>
-      expect(document.querySelector(".cm-mark-gutter")?.textContent).toContain("!"),
-    );
+    await waitFor(() => expect(marksOf(window)).toContain("!"));
     expect(added).toHaveBeenCalledExactlyOnceWith({
       kind: "instruction",
       text: "在庫の確保を確認してください",
@@ -458,6 +494,112 @@ it("引用の位置を開いて Space c を押すと追加行のパスと行を�
         start: { line: 8, col: 0, row: { side: "new", line: 8 } },
         end: { line: 8, col: 8, row: { side: "new", line: 8 } },
       },
+    });
+  } finally {
+    act(() => view.dispose());
+  }
+});
+
+it("V で差分の 2 行を選んで Space c を押すと、2 行の line の引用で指示をストックし、2 行に印が付く", async () => {
+  const server = stockServer();
+  const view = await renderReview(0, { stockFetch: server.stockFetch });
+  try {
+    const window = screen.getByRole("listbox");
+    await act(async () => {
+      window.focus();
+      view.controller.place("main", 6, 0);
+    });
+    await act(async () => press(window, "Vj<Space>c"));
+    expect(await screen.findByRole("textbox", { name: "指示" })).toBeVisible();
+    await act(async () => {
+      view.controller.setPromptDraft("確保の時点を確かめて");
+      await view.controller.submitPrompt("確保の時点を確かめて");
+    });
+    await waitFor(() => expect(marksOf(window)).toBe("!!"));
+    expect(server.added).toHaveBeenCalledExactlyOnceWith({
+      kind: "instruction",
+      text: "確保の時点を確かめて",
+      quote: {
+        kind: "design_diff",
+        mode: "line",
+        path: "docs/stock.md",
+        text: "出荷時に減らす\n予約時に確保する",
+        start: { line: 8, col: 0, row: { side: "old", line: 7 } },
+        end: { line: 8, col: 8, row: { side: "new", line: 8 } },
+      },
+    });
+  } finally {
+    act(() => view.dispose());
+  }
+});
+
+it("表示を取り直して差分の上に行が増えても、カーソルは同じ差分の行に残る", async () => {
+  let refresh = () => {};
+  let policy = design.policy;
+  const view = await renderReview(0, {
+    stockFetch: stockServer().stockFetch,
+    get: async () => ({ ...design, policy }),
+    subscribe: (_topic, listener) => {
+      refresh = () => listener();
+      return () => {};
+    },
+  });
+  try {
+    act(() => view.controller.place("main", 7, 0));
+    policy = `${design.policy}\n戻すときは在庫を返す。`;
+    await act(async () => refresh());
+    await waitFor(() => expect(screen.getByText("戻すときは在庫を返す。")).toBeVisible());
+
+    expect(view.controller.currentLine("main")?.text).toBe("予約時に確保する");
+  } finally {
+    act(() => view.dispose());
+  }
+});
+
+const longDesign: DesignResponse = {
+  ...design,
+  files: [
+    {
+      ...design.files[0],
+      hunks: [
+        {
+          oldStart: 1,
+          newStart: 1,
+          oldLines: 30,
+          newLines: 30,
+          lines: Array.from({ length: 30 }, (_, index) => ({
+            kind: "ctx" as const,
+            text: `行 ${index + 1}`,
+            oldNo: index + 1,
+            newNo: index + 1,
+          })),
+        },
+      ],
+    },
+  ],
+};
+
+it.each(["<CR>", "zo"])("畳んだ「残り n 行」の行には番号が出ず、%s で開く", async (keys) => {
+  const view = await renderReview(0, {
+    stockFetch: stockServer().stockFetch,
+    get: async () => longDesign,
+  });
+  try {
+    const window = screen.getByRole("listbox");
+    const fold = screen
+      .getByText("残り 20 行 (Enter か zo で開く)")
+      .closest<HTMLElement>("[data-line]")!;
+    const number = fold.querySelector(".item-line-number")?.textContent;
+    await act(async () => {
+      window.focus();
+      view.controller.place("main", Number(fold.dataset.line), 0);
+    });
+
+    await act(async () => press(window, keys));
+
+    expect({ number, last: await screen.findByText("行 30") }).toEqual({
+      number: "",
+      last: expect.any(HTMLElement),
     });
   } finally {
     act(() => view.dispose());

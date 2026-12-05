@@ -3,17 +3,26 @@ import {
   TERMINAL_INPUT_BYTES,
   type TerminalOutputFrame,
 } from "../../../shared/api/terminal";
+import type { TerminalView } from "../../buffer/terminal";
+import type { TerminalPoint } from "../../buffer/terminal-motions";
 
 type Size = { cols: number; rows: number };
 export type InputFrame = { type: "input"; data: string } | ({ type: "resize" } & Size);
-export type TerminalSurface = {
+export type TerminalMarker = { line(): number; disposed(): boolean; dispose(): void };
+export type TerminalSurface = TerminalView & {
   focus(): void;
+  blur(): void;
   fit(): Size;
   resize(cols: number, rows: number): void;
   write(text: string, done: () => void): void;
   reset(): void;
   scrollToBottom(): void;
-  lines(): string[];
+  selectionRange(): { start: TerminalPoint; end: TerminalPoint } | undefined;
+  onSelectionChange(handler: () => void): () => void;
+  onChange(handler: (change: "resize" | "buffer" | "scroll") => void): () => void;
+  marker(row: number): TerminalMarker | null;
+  setNormal(on: boolean): void;
+  geometry(): { left: number; top: number; width: number; height: number } | null;
   observe(resize: () => void): () => void;
   onKey(handler: (event: KeyboardEvent) => boolean): void;
   dispose(): void;

@@ -23,7 +23,42 @@ const bufferOnlyKeys = new Set([
   'a"',
   "i(",
   "a(",
+  "<Left>",
+  "<Right>",
 ]);
+const pagingAndArrowKeys = ["<C-f>", "<C-b>", "<Left>", "<Right>", "<Down>", "<Up>"];
+const terminalKeys = new Set([
+  "h",
+  "j",
+  "k",
+  "l",
+  "w",
+  "b",
+  "e",
+  "0",
+  "^",
+  "$",
+  "gg",
+  "G",
+  "<C-d>",
+  "<C-u>",
+  "/",
+  "?",
+  "n",
+  "N",
+  "v",
+  "V",
+  "y",
+  ...pagingAndArrowKeys,
+]);
+function availableKey(keys: string): string {
+  const shown = displayKeys(keys);
+  if (bufferOnlyKeys.has(keys))
+    return terminalKeys.has(keys)
+      ? `${shown} (バッファ・ターミナルの Normal モード)`
+      : `${shown} (バッファだけ)`;
+  return terminalKeys.has(keys) ? `${shown} (ターミナルの Normal モードも)` : shown;
+}
 export const helpGroups: HelpGroup[] = [
   "開く・戻る",
   "ウィンドウ",
@@ -207,16 +242,12 @@ export function helpLines(
       allActions.some((action) => action.name === to.action && !action.views && !action.lines)
     );
   });
-  const available = vimKeys.filter(
+  const available = [...vimKeys, ...pagingAndArrowKeys].filter(
     (keys) => !globalMappings.some((entry) => keys.startsWith(entry.keys)),
   );
   lines.push({
     kind: "text",
-    text: available
-      .map((keys) =>
-        bufferOnlyKeys.has(keys) ? `${displayKeys(keys)} (バッファだけ)` : displayKeys(keys),
-      )
-      .join("、"),
+    text: available.map(availableKey).join("、"),
   });
   return lines;
 }

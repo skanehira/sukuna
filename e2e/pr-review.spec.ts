@@ -129,28 +129,36 @@ test("キーボードで PR の差分に指摘を送り、直しを確認して 
   );
   await page.goto(`/issues/${reviewIssue}`);
   const diff = page.getByRole("region", { name: /\/ 差分$/ });
-  const buffer = diff.getByRole("textbox", { name: "バッファ" });
+  const buffer = diff.getByRole("listbox");
   const keys = async (...sequence: string[]) => {
     for (const key of sequence) await page.keyboard.press(key);
   };
   await expect(buffer).toBeFocused();
   const historyLength = await page.evaluate(() => window.history.length);
   await expect(diff.getByRole("img", { name: "祝日を表示したカレンダー" })).toBeVisible();
-  await expect(diff.locator(".cm-kind-add").filter({ hasText: "holidayAccent" })).toBeVisible();
+  await expect(
+    diff.locator('[data-kind="add"]').filter({ hasText: "holidayAccent" }),
+  ).toBeVisible();
   await capture(page, "merge 前に開く差分、CI の状況と動作確認の画像");
 
   await keys("/", ...Array.from("holidayAccent"), "Enter");
-  await expect(diff.locator(".cm-activeLine").filter({ hasText: "holidayAccent" })).toBeVisible();
+  await expect(
+    diff.locator('[aria-selected="true"]').filter({ hasText: "holidayAccent" }),
+  ).toBeVisible();
+  await keys("Shift+V");
+  await expect(diff.locator("[data-visual]").filter({ hasText: "holidayAccent" })).toBeVisible();
   await keys("Space", "c");
   const prompt = page.getByRole("textbox", { name: "指示", exact: true });
   await expect(prompt).toBeFocused();
   await page.keyboard.insertText("祝日の色を見直す");
   await keys("Escape", "Enter");
-  await expect(diff.locator(".cm-mark-gutter span").filter({ hasText: /^!$/ })).toBeVisible();
+  await expect(diff.locator(".item-mark").filter({ hasText: /^!$/ })).toBeVisible();
   await capture(page, "選んだ差分に指示をストックした状態");
   await keys("Space", "s", "c");
 
-  await expect(diff.locator(".cm-kind-add").filter({ hasText: "holidayHighlight" })).toBeVisible();
+  await expect(
+    diff.locator('[data-kind="add"]').filter({ hasText: "holidayHighlight" }),
+  ).toBeVisible();
   await expect(diff.getByText("merge を許可する", { exact: true })).toBeVisible();
   await keys("1", "Enter");
   const confirm = page.getByLabel("操作の確認");
