@@ -32,7 +32,14 @@ import type { StockApi } from "../stock/api";
 import { conversationSource } from "../stock/quote";
 import { createStockWorkspace } from "../stock/workspace";
 import type { InboxStore } from "../inbox-store";
-import { MonitorPane, WorkingActivity, WorkMonitor, type WorkMonitorOptions } from "./work-monitor";
+import {
+  MonitorPane,
+  WaitingActivity,
+  WorkMonitor,
+  type ShownWork,
+  type ShownWorkSource,
+  type WorkMonitorOptions,
+} from "./work-monitor";
 import { timelineActions } from "../work-actions";
 import { createSubagentWorkspace } from "../subagent/workspace";
 
@@ -121,6 +128,7 @@ export function createConversationWorkspace(
       if (!value) fileRealtime?.connected();
       for (const session of new Set([...active, ...rightTimelines, ...reviewDrafts]))
         session.connection(connected);
+      if (!value) for (const session of active) session.expectReplay();
       listeners.forEach((listener) => listener());
     },
     reload,
@@ -280,7 +288,9 @@ export function createConversationWorkspace(
   const subscribe = (session: ConversationSession) => {
     active.add(session);
     session.connection(connected);
+    session.expectReplay();
     const unsubscribe = realtime.subscribe(`conversation:${session.id}`, session.receivedThrough());
+    void session.settleReplay().catch(() => {});
     const unshow = showConversation(session.id);
     return () => {
       active.delete(session);
@@ -429,7 +439,7 @@ export function createConversationWorkspace(
           positionKey={`${screenKey(route)}:main`}
           activity={
             session.monitor ? (
-              <WorkingActivity monitor={session.monitor} session={session} />
+              <WaitingActivity monitor={session.monitor} session={session} />
             ) : undefined
           }
         />
@@ -542,6 +552,12 @@ export function createConversationWorkspace(
       };
     }
   };
+  const shownSession = (route: Route) =>
+    route.kind === "issue"
+      ? issueSession
+      : route.kind === "conversation" && !route.view && currentSession?.id === route.id
+        ? currentSession
+        : null;
   const statusLine = {
     subscribe(this: void, listener: () => void) {
       statusListeners.add(listener);
@@ -552,18 +568,27 @@ export function createConversationWorkspace(
       };
     },
     snapshot(this: void): PublicStatusLine | null {
+      return (
+        shownSession(parseRoute(controller.options.url ?? "/"))?.snapshot().data?.statusLine ?? null
+      );
+    },
+  };
+  let shownWork: ShownWork | null = null;
+  const working: ShownWorkSource = {
+    subscribe: statusLine.subscribe,
+    snapshot() {
       const route = parseRoute(controller.options.url ?? "/");
-      const session =
-        route.kind === "issue"
-          ? issueSession
-          : route.kind === "conversation" && !route.view && currentSession?.id === route.id
-            ? currentSession
-            : null;
-      return session?.snapshot().data?.statusLine ?? null;
+      const session = shownSession(route);
+      const monitor = route.kind === "issue" ? currentIssueMonitor : session?.monitor;
+      if (!session || !monitor) shownWork = null;
+      else if (shownWork?.session !== session || shownWork.monitor !== monitor)
+        shownWork = { session, monitor };
+      return shownWork;
     },
   };
   return {
     statusLine,
+    working,
     loadScreen,
     loadConversation,
     enterIssueStock: stock?.enterIssue,

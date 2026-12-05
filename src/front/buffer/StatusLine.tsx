@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { BufferSnapshot } from "./controller";
 const colors = {
   NORMAL: "bg-muted",
@@ -14,10 +15,12 @@ export function StatusLine({
   state,
   disconnected = false,
   text,
+  working,
 }: {
   state: BufferSnapshot;
   disconnected?: boolean;
   text: string;
+  working?: ReactNode;
 }) {
   return (
     <div
@@ -29,6 +32,7 @@ export function StatusLine({
       >
         {state.mode}
       </span>
+      {working}
       {disconnected ? <span className="shrink-0 font-bold text-wait">つながりません</span> : null}
       {text ? (
         <span className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-ink">{text}</span>

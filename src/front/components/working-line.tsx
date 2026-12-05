@@ -4,11 +4,14 @@ import {
   formatStageElapsed,
   formatTurnElapsed,
 } from "../../shared/activity/stage";
+import { outputRate, type OutputSample } from "../lib/conversation/output-rate";
 
 export type WorkingStatus = {
   action: "考え中" | "ツールを実行中";
   turnStartedAt: number | null;
   outputTokens: number | null;
+  samples: readonly OutputSample[];
+  online: boolean;
   stage: { label: string; startedAt: number } | null;
 };
 export type MotionPreference = {
@@ -55,10 +58,17 @@ export function useTicks(schedule: Schedule, ms: number, running: boolean): numb
   return useSyncExternalStore(subscribe, ticks.snapshot);
 }
 
+function rateText(status: WorkingStatus, now: number): string | null {
+  if (status.action !== "考え中" || !status.outputTokens || !status.online) return null;
+  const rate = outputRate(status.samples, now);
+  return rate === null ? null : `${rate} tok/s`;
+}
+
 function workingText(status: WorkingStatus, now: () => number): string {
   const details = [
     status.turnStartedAt === null ? null : formatTurnElapsed(status.turnStartedAt, { now }),
     status.outputTokens ? `↓ ${formatOutputTokens(status.outputTokens)} トークン` : null,
+    rateText(status, now()),
   ].filter((detail) => detail !== null);
   const stage = status.stage
     ? ` / ${status.stage.label} ${formatStageElapsed(status.stage.startedAt, { now })}`
