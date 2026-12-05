@@ -73,6 +73,7 @@ export const serverMessageSchema = z
                 "timeline",
                 "background_wait",
                 "status_line",
+                "title",
               ]),
             )
             .optional(),

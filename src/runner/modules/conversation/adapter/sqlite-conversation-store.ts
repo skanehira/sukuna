@@ -24,6 +24,7 @@ import {
 } from "../../../../shared/ipc";
 import { readPublicConversation } from "../../../../shared/conversation/sqlite-public-conversation";
 import { wasQuestionSuperseded } from "../../../../shared/conversation/sqlite-question";
+import { provisionalTitle } from "../domain/title";
 import {
   readWorkspaceSwitchReceipt,
   writeWorkspaceSwitchReceipt,
@@ -56,6 +57,8 @@ import type {
   SendResult,
 } from "../domain/conversation-store";
 const acceptedInputPrefix = "runner-accepted-input:";
+const firstUserMessage =
+  "NOT EXISTS (SELECT 1 FROM conversation_events WHERE conversation_id=? AND type='user_message' AND seq<?)";
 const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, session_id AS sessionId, cwd, worktree_id AS worktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
 export class SqliteConversationStore implements ConversationStore {
   private sqlite: Database.Database;
@@ -356,6 +359,21 @@ export class SqliteConversationStore implements ConversationStore {
       createdAt: r.createdAt,
     }));
   }
+  firstInstruction(id: string, seq: number): string | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT json_extract(e.payload, '$.text') AS text FROM conversation_events e JOIN conversations c ON c.id = e.conversation_id WHERE e.conversation_id = ? AND e.seq = ? AND e.type = 'user_message' AND c.kind = 'chat' AND ${firstUserMessage}`,
+      )
+      .get(id, seq, id, seq) as { text: string } | undefined;
+    return row?.text ?? null;
+  }
+  replaceTitle(id: string, from: string, to: string): boolean {
+    return (
+      this.sqlite
+        .prepare("UPDATE conversations SET title=? WHERE id=? AND title=?")
+        .run(to, id, from).changes === 1
+    );
+  }
   latestStopSeq(id: string): number | null {
     const stop = this.sqlite
       .prepare(
@@ -426,9 +444,9 @@ export class SqliteConversationStore implements ConversationStore {
       if (event.type === "user_message" && event.payload.origin !== "flow")
         this.sqlite
           .prepare(
-            "UPDATE conversations SET title=? WHERE id=? AND kind='chat' AND (title IS NULL OR title='新しい会話') AND NOT EXISTS (SELECT 1 FROM conversation_events WHERE conversation_id=? AND type='user_message' AND seq<?)",
+            `UPDATE conversations SET title=? WHERE id=? AND kind='chat' AND (title IS NULL OR title='新しい会話') AND ${firstUserMessage}`,
           )
-          .run(event.payload.text.split("\n")[0]!.slice(0, 40), id, id, seq);
+          .run(provisionalTitle(event.payload.text), id, id, seq);
       if (event.type === "question")
         for (const [index, q] of event.payload.questions.entries())
           this.sqlite
