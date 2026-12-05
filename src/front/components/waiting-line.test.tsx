@@ -1,9 +1,15 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { SWRConfig } from "swr";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { App } from "../App";
 import { BufferController } from "../buffer/controller";
+import { createConversationApi } from "../lib/conversation/api";
 import { ConversationSession } from "../lib/conversation/session";
-import { WorkMonitor, WorkingActivity } from "../lib/conversation/work-monitor";
+import { ShownWorking, WaitingActivity, WorkMonitor } from "../lib/conversation/work-monitor";
+import { createConversationWorkspace } from "../lib/conversation/workspace";
 import type { ConversationApi, Snapshot } from "../lib/conversation/types";
+import type { RealtimeSocket } from "../lib/realtime";
+import { createNavigation } from "../shell/navigation";
 import type { BackgroundWaitView } from "../../shared/conversation/api";
 import type { ServerMessage } from "../../shared/ws";
 
@@ -24,8 +30,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function open(backgroundWait: BackgroundWaitView | null) {
-  const snapshot: Snapshot = {
+function snapshotWith(backgroundWait: BackgroundWaitView | null): Snapshot {
+  return {
     conversation: {
       id: "c",
       projectId: "p",
@@ -50,7 +56,10 @@ async function open(backgroundWait: BackgroundWaitView | null) {
     pendingPermission: null,
     backgroundWait,
   };
-  const current = { snapshot };
+}
+
+async function open(backgroundWait: BackgroundWaitView | null) {
+  const current = { snapshot: snapshotWith(backgroundWait) };
   const controller = new BufferController({ url: "/conversations/c" });
   const env = { clientId: "one", id: () => "one", now: () => Date.now(), schedule };
   const session = new ConversationSession(
@@ -70,7 +79,7 @@ async function open(backgroundWait: BackgroundWaitView | null) {
     storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
   });
   disposals.push(monitor.connect());
-  const view = render(<WorkingActivity monitor={monitor} session={session} />);
+  const view = render(<WaitingActivity monitor={monitor} session={session} />);
   await act(() => vi.advanceTimersByTimeAsync(0));
   return {
     current,
@@ -80,7 +89,69 @@ async function open(backgroundWait: BackgroundWaitView | null) {
         await vi.advanceTimersByTimeAsync(0);
       }),
     strip: () => view.container.querySelector('[aria-label="裏の作業を待っている状況"]'),
-    working: () => view.container.querySelector('[aria-label="作業中の状況"]'),
+  };
+}
+
+async function openInApp(backgroundWait: BackgroundWaitView | null) {
+  vi.useRealTimers();
+  const current = { snapshot: snapshotWith(backgroundWait) };
+  const api = createConversationApi(async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    return Response.json(
+      url.includes("/events")
+        ? { events: [], hasMore: false, lastSeq: 0 }
+        : structuredClone(current.snapshot),
+    );
+  });
+  const realtime: RealtimeSocket = {
+    onopen: null,
+    onclose: null,
+    onmessage: null,
+    onerror: null,
+    send() {},
+    close() {},
+  };
+  const navigation = createNavigation({ kind: "home" }, () => {});
+  const controller = new BufferController({ navigate: navigation.navigate });
+  const workspace = createConversationWorkspace(
+    api,
+    controller,
+    { clientId: "one", id: () => "one", now: () => Date.now(), schedule: () => () => {} },
+    () => realtime,
+    {
+      progress: {
+        api: async () => ({ conversationId: "c", activity: null, timeline: null, readError: null }),
+        storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      },
+    },
+  );
+  disposals.push(workspace.start());
+  render(
+    <SWRConfig value={{ provider: () => new Map(), revalidateOnFocus: false }}>
+      <App
+        controller={controller}
+        navigation={navigation}
+        loadScreen={workspace.loadScreen}
+        connection={workspace.connection}
+        working={<ShownWorking source={workspace.working} />}
+      />
+    </SWRConfig>,
+  );
+  await act(async () => realtime.onopen?.());
+  await act(async () => controller.navigate("/conversations/c"));
+  const conversation = await screen.findByRole("region", { name: "会話: 会話" });
+  return {
+    current,
+    receive: (message: Omit<ServerMessage, "topic">) =>
+      act(() =>
+        realtime.onmessage?.({ data: JSON.stringify({ topic: "conversation:c", ...message }) }),
+      ),
+    strip: () => conversation.querySelector('[aria-label="裏の作業を待っている状況"]'),
+    shown: () => ({
+      statusLine:
+        within(screen.getByRole("status")).queryByLabelText("作業中の状況")?.textContent ?? null,
+      conversation: conversation.querySelector('[aria-label="作業中の状況"]'),
+    }),
   };
 }
 
@@ -175,19 +246,20 @@ it("待っている内訳の変わった知らせを受けると読み直し、�
   expect(strip()).toBeNull();
 });
 
-it("AI が作業中に移ると、待っている内訳の表示を消して作業中の表示を出す", async () => {
-  const { current, receive, strip, working } = await open({ tasks: [command(true, now)] });
+it("AI が作業中に移ると、下端の待っている内訳の表示を消し、作業中の表示を会話の下端ではなくステータス行に出す", async () => {
+  const { current, receive, strip, shown } = await openInApp({ tasks: [command(true, now)] });
+  await waitFor(() => expect(strip()).not.toBeNull());
   current.snapshot = {
     ...current.snapshot,
     conversation: { ...current.snapshot.conversation, runState: "working" },
   };
 
-  await receive({
+  receive({
     seq: 0,
     type: "state",
     payload: { run_state: "working", stop_reason: null, resets_at: null },
   });
 
+  await waitFor(() => expect(shown()).toEqual({ statusLine: "· 考え中…", conversation: null }));
   expect(strip()).toBeNull();
-  expect(working()?.textContent).toBe("· 考え中…");
 });

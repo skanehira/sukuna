@@ -36,7 +36,7 @@ import {
   isSubagentRecord,
   SubagentOwners,
 } from "../../../shared/conversation/subagents";
-import { countsFromEvent } from "../../../shared/activity/last-action";
+import { countsFromEvent, turnProgress } from "../../../shared/activity/last-action";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferHandle } from "../../buffer/Buffer";
 import type {
@@ -59,6 +59,7 @@ import {
   type CancelledDraft,
 } from "./queue-undo";
 import { ConversationApiError } from "./api";
+import { addOutputSample, type OutputSample } from "./output-rate";
 import { bandAfter, type Band } from "../../buffer/band";
 import {
   conversationImageUrl,
@@ -107,7 +108,11 @@ type QuestionEvent = Extract<Event, { type: "question" }>;
 type SkillList = { commands: Commands["commands"] | null; failure: string | null };
 const skillsTimeoutMs = 30_000;
 const skillsRetryMs = 1_000;
-type WorkingSignals = { online: boolean; outputTokens: number | null };
+type WorkingSignals = {
+  online: boolean;
+  outputTokens: number | null;
+  samples: readonly OutputSample[];
+};
 type QuestionDisplay = "pending" | "answered" | "retired";
 type Block = {
   event: Event;
@@ -253,7 +258,8 @@ export class ConversationSession {
   private readonly uploads = new Set<Promise<unknown>>();
   private readonly mainPrompts = new WeakMap<PromptSpec["close"], string[] | undefined>();
   private online = true;
-  private signals: WorkingSignals = { online: true, outputTokens: null };
+  private signals: WorkingSignals = { online: true, outputTokens: null, samples: [] };
+  private replay: { through: number } | null = null;
   private workingListeners = new Set<() => void>();
   private viewConnection: symbol | null = null;
   readonly id: string;
@@ -308,6 +314,7 @@ export class ConversationSession {
     this.listeners.forEach((listener) => listener());
   }
   async load(current?: () => boolean): Promise<string> {
+    const replay = this.replay;
     await this.refresh(false, current);
     if (current && !current()) return this.id;
     let after = this.contiguousSeq;
@@ -321,6 +328,7 @@ export class ConversationSession {
       if (more && next <= after) throw new Error("会話の続きが読み込めませんでした");
       after = next;
     }
+    if (replay?.through === Infinity) replay.through = after;
     this.refreshTail();
     this.recap?.loaded(this.state.data!, this.events);
     (this.activeMonitor ?? this.monitor)?.loaded();
@@ -2399,25 +2407,52 @@ export class ConversationSession {
     if (message.type === "changed" || message.type === "state") this.recap?.changed();
     if (message.type === "delta") this.delta(message.payload.text);
     else if (message.type === "output_tokens")
-      this.updateWorking({ outputTokens: message.payload.tokens });
+      this.updateWorking({
+        outputTokens: message.payload.tokens,
+        samples: addOutputSample(this.signals.samples, {
+          at: this.env.now(),
+          tokens: message.payload.tokens,
+        }),
+      });
     else if (message.type === "event") {
       const value = eventSchema.safeParse(message.payload);
       if (value.success) {
+        const running =
+          value.data.type === "tool_result" &&
+          turnProgress(this.events).action === "ツールを実行中";
         this.receiveEvent({
           ...value.data,
           seq: message.seq,
           createdAt: message.payload.created_at,
         });
-        if (countsFromEvent(value.data.type)) this.updateWorking({ outputTokens: null });
+        if (countsFromEvent(value.data.type))
+          this.updateWorking({
+            outputTokens: null,
+            samples: this.replayed(message.seq) ? [] : [{ at: this.env.now(), tokens: 0 }],
+          });
+        else if (running && turnProgress(this.events).action === "考え中")
+          this.updateWorking({ samples: [] });
       }
     } else if (message.type === "state" || message.type === "changed")
       void this.refresh().catch((error: unknown) =>
         this.controller.notify(this.reason(error), "error"),
       );
   }
+  private replayed(seq: number): boolean {
+    return this.replay !== null && seq <= this.replay.through;
+  }
+  expectReplay(): void {
+    this.replay = { through: Infinity };
+  }
+  async settleReplay(): Promise<void> {
+    const replay = this.replay;
+    if (!replay) return;
+    const page = await this.api.events(this.id, this.receivedThrough());
+    replay.through = page.lastSeq;
+  }
   connection(online: boolean): void {
     this.online = online;
-    this.updateWorking(online ? { online, outputTokens: null } : { online });
+    this.updateWorking(online ? { online, outputTokens: null, samples: [] } : { online });
     if (online) void this.saveDraft();
   }
   private reason(error: unknown): string {

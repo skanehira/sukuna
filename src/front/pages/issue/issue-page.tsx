@@ -13,7 +13,7 @@ import { ListingBuffer } from "../../components/listing-buffer";
 import { ConversationApiError } from "../../lib/conversation/api";
 import type { ConversationSession } from "../../lib/conversation/session";
 import { routeUrl } from "../../lib/routes";
-import { WorkingActivity, type WorkMonitor } from "../../lib/conversation/work-monitor";
+import { WaitingActivity, type WorkMonitor } from "../../lib/conversation/work-monitor";
 import { ConversationPage } from "../conversation/ConversationPage";
 import type { IssueApi } from "./issue-api";
 import { DesignView, type IssueDesign } from "./design-view";
@@ -208,7 +208,7 @@ function IssueTranscript({
       positionKey={positionKey}
       session={session}
       monitor={monitor}
-      activity={monitor ? <WorkingActivity monitor={monitor} session={session} /> : undefined}
+      activity={monitor ? <WaitingActivity monitor={monitor} session={session} /> : undefined}
       subscribe={subscribe}
       openAtTail={openAtTail}
       head={head}

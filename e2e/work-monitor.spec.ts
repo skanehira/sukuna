@@ -17,7 +17,7 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   writeFileSync(join(home, "shop-api", "monitor-notes.md"), "CSV の検証手順");
   await page.goto("/conversations/e2e-work-monitor");
   const conversation = page.getByRole("region", { name: /^会話: / });
-  const working = conversation.getByLabel("作業中の状況");
+  const working = page.getByRole("status").getByLabel("作業中の状況");
   await expect(working).toBeVisible();
   await expect(conversation.getByRole("textbox")).toBeFocused();
   await capture(page, "作業中の会話");

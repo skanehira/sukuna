@@ -124,7 +124,9 @@ AI が裏の作業の終わりを待って番を終えたときは、待って�
 出力の速さの求め方:
 
 - 画面は、`output_tokens` を受けるたびに、受けた時刻 (画面の時計) と値を見本として持つ
-- 起点のイベントを受けたときは、見本の並びを、そのときの時刻と値 0 の 1 件だけにする
+- 起点のイベントを受けたときは、見本の並びを、そのときの時刻と値 0 の 1 件だけにする。ただし、再送された起点のイベントでは、見本を置き換えずに空のままにする
+  - 配信は、つながり直したときと、会話を開いて購読したときに、画面が受け終えた位置より後のイベントを再送する。同じ会話の表示に戻ったときは、画面に残っていた古い会話の位置から購読するので、離れていたあいだのイベントが再送される
+  - 再送とみなすのは、つながり直した時点か購読した時点でサーバーにあった最後のイベントまでである。その位置は、サーバーに問い合わせた会話の最後の seq で知る。つながり直したときは会話を読み直した結果で知り、購読したときは購読の後にイベントの API へ 1 回問い合わせて知る。問い合わせの結果が届く前に受けた起点のイベントも再送とみなす
 - 次のときは見本を空にし、その後に最初に受けた `output_tokens` を最初の見本にする
   - 動きが `ツールを実行中` から `考え中` に移ったとき
   - 会話を開いたときと、配信がつながり直したとき
@@ -499,7 +501,7 @@ issue の担当の会話について、作業の状況とタイムラインを�
 | 出力の速さの求め方の property テスト | テスト | `src/front/lib/conversation/output-rate.prop.test.ts` | 作る |
 | E2E の作業中の表示の確かめ方を、会話の領域からステータス行へ向け直す | テスト | `e2e/work-monitor.spec.ts` | 足す |
 | 続きの依頼、相談の前置き、止める操作 | UI | `src/front/lib/work-actions.ts` | 足す |
-| 作業中の表示へ、サーバーとつながっているかと、トークンの数と、出力の速さの見本 (受けた時刻と値。起点のイベント、`考え中` に戻ったとき、開いたとき、つなぎ直したときに空にする) を渡す | UI | `src/front/lib/conversation/session.ts`, `src/front/lib/conversation/work-monitor.tsx` | 足す |
+| 作業中の表示へ、サーバーとつながっているかと、トークンの数と、出力の速さの見本 (受けた時刻と値。起点のイベント、`考え中` に戻ったとき、開いたとき、つなぎ直したときに空にする) を渡す。配信がつながり直したことと、会話を購読したことを会話に伝え、再送された起点のイベントを見分ける | UI | `src/front/lib/conversation/session.ts`, `src/front/lib/conversation/work-monitor.tsx`, `src/front/lib/conversation/workspace.tsx` | 足す |
 | 作業中の表示を会話のウィンドウの下端から外し、主のウィンドウの会話の作業中の表示をステータス行に渡す。issue の画面では、工程を持つ issue の見守り (`issueMonitor`) を使う。裏の作業を待つ会話の表示は下端に残す | UI | `src/front/lib/conversation/work-monitor.tsx`, `src/front/lib/conversation/workspace.tsx`, `src/front/pages/issue/issue-page.tsx` | 足す |
 | SDK のストリームの写し方 (`message_start`・`thinking_delta`・`input_json_delta`・`message_delta`) | アダプター | `src/runner/modules/conversation/domain/agent-port.ts`, `src/runner/modules/conversation/adapter/sdk-message-mapping.ts` | 足す |
 | 出力トークンの数え方 (受けた出力から数を求める純粋な関数) | ドメイン | `src/runner/modules/conversation/domain/output-tokens.ts` | 作る |

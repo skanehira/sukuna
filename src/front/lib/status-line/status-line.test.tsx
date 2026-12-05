@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import type { PublicStatusLine, UsageWindows } from "../../../shared/status-line";
@@ -7,7 +7,8 @@ import { BufferController } from "../../buffer/controller";
 import { InboxPage } from "../../pages/inbox";
 import { createNavigation } from "../../shell/navigation";
 import { createConversationApi } from "../conversation/api";
-import type { Snapshot } from "../conversation/types";
+import type { Event, Snapshot } from "../conversation/types";
+import { ShownWorking } from "../conversation/work-monitor";
 import { createConversationWorkspace } from "../conversation/workspace";
 import { inboxFixture } from "../inbox.test-support";
 import type { RealtimeSocket } from "../realtime";
@@ -18,6 +19,9 @@ afterEach(() => {
   cleanup();
   stops.splice(0).forEach((stop) => stop());
   served = snapshot;
+  servedEvents = [];
+  eventReads.length = 0;
+  time = now;
 });
 
 const now = Date.parse("2026-12-01T09:00:00+09:00");
@@ -60,19 +64,32 @@ const snapshot: Snapshot = {
   statusLine,
 };
 let served = snapshot;
-const api = createConversationApi(async (input) => {
+let servedEvents: Event[] = [];
+let time = now;
+const eventReads: Promise<unknown>[] = [];
+const conversationApi = createConversationApi(async (input) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   if (!url.includes("/conversations/c"))
     return Response.json({ error: { code: "not_found", message: "ありません" } }, { status: 404 });
   return Response.json(
-    url.includes("/events") ? { events: [], hasMore: false, lastSeq: 0 } : structuredClone(served),
+    url.includes("/events")
+      ? { events: servedEvents, hasMore: false, lastSeq: servedEvents.length }
+      : structuredClone(served),
   );
 });
+const api: typeof conversationApi = {
+  ...conversationApi,
+  events: (id, after) => {
+    const read = conversationApi.events(id, after);
+    eventReads.push(read);
+    return read;
+  },
+};
 const retries: (() => void)[] = [];
 const env = {
   clientId: "tab",
   id: () => "id",
-  now: () => now,
+  now: () => time,
   schedule: (run: () => void, ms: number) => {
     if (ms === 500) retries.push(run);
     return () => {};
@@ -109,11 +126,19 @@ function realtimeStub(): RealtimeSocket {
   return { onopen: null, onclose: null, onmessage: null, onerror: null, send() {}, close() {} };
 }
 
-async function openApp(fetched: (UsageWindows | null)[] = [windows]) {
+const progress = {
+  api: async () => ({ conversationId: "c", activity: null, timeline: null, readError: null }),
+  storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+};
+
+async function openApp(
+  fetched: (UsageWindows | null)[] = [windows],
+  options: Parameters<typeof createConversationWorkspace>[4] = {},
+) {
   const navigation = createNavigation({ kind: "home" }, () => {});
   const controller = new BufferController({ navigate: navigation.navigate });
   const realtime = realtimeStub();
-  const workspace = createConversationWorkspace(api, controller, env, () => realtime, {});
+  const workspace = createConversationWorkspace(api, controller, env, () => realtime, options);
   stops.push(workspace.start());
   let reads = 0;
   const clock = fakeClock(now);
@@ -133,6 +158,7 @@ async function openApp(fetched: (UsageWindows | null)[] = [windows]) {
         loadScreen={workspace.loadScreen}
         connection={workspace.connection}
         statusLine={source}
+        working={<ShownWorking source={workspace.working} />}
       />
     </SWRConfig>,
   );
@@ -176,6 +202,118 @@ describe("ステータス行", () => {
         "NORMAL6m37s | $4.12 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8",
       ),
     );
+  });
+
+  it("（US-078）AI が作業中の会話を開くと、作業中の表示がモードの札のすぐ右に出て会話のウィンドウの下端には出ず、一覧へ移ると消える", async () => {
+    served = { ...snapshot, conversation: { ...snapshot.conversation, runState: "working" } };
+    const { controller } = await openApp([windows], { progress });
+    await act(async () => controller.navigate("/conversations/c"));
+    await waitFor(() =>
+      expect(status()).toBe(
+        "NORMAL· 考え中…6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8",
+      ),
+    );
+    const conversation = screen.getByRole("region", { name: "会話: 決済" });
+    const shown = {
+      statusLine: within(screen.getByRole("status")).getByLabelText("作業中の状況").textContent,
+      conversation: conversation.querySelector('[aria-label="作業中の状況"]'),
+    };
+
+    await act(async () => controller.navigate("/"));
+
+    await waitFor(() => expect(status()).toBe("NORMAL7d:78% →12/6 16:00"));
+    expect(shown).toEqual({ statusLine: "· 考え中…", conversation: null });
+  });
+
+  it("つなぎ直した後に再送された番の始まりでは見本を置き換えず、再送の後に受けたトークンの数から速さを求める", async () => {
+    served = { ...snapshot, conversation: { ...snapshot.conversation, runState: "working" } };
+    const { controller, realtime, message } = await openApp([windows], { progress });
+    await act(async () => controller.navigate("/conversations/c"));
+    const working = () =>
+      within(screen.getByRole("status")).queryByLabelText("作業中の状況")?.textContent;
+    await waitFor(() => expect(working()).toBe("· 考え中…"));
+    const started: Event = {
+      seq: 1,
+      createdAt: now - 2000,
+      type: "user_message",
+      payload: { text: "依頼", images: [], origin: "developer" },
+    };
+    servedEvents = [started];
+    act(() => realtime.onclose?.());
+    act(() => retries.splice(0).forEach((retry) => retry()));
+    await act(async () => realtime.onopen?.());
+
+    message({
+      topic: "conversation:c",
+      seq: 1,
+      type: "event",
+      payload: { ...started, conversation_id: "c", sdk_uuid: null, created_at: started.createdAt },
+    });
+    message({ topic: "conversation:c", seq: 1, type: "output_tokens", payload: { tokens: 1500 } });
+    time += 1000;
+    message({ topic: "conversation:c", seq: 1, type: "output_tokens", payload: { tokens: 1520 } });
+
+    expect(working()).toBe("· 考え中… (3秒 · ↓ 1.5k トークン · 20 tok/s)");
+  });
+
+  it("一覧へ移ってから同じ会話に戻ると、離れていたあいだに始まった番の再送の始まりでは見本を置き換えず、戻った後に新しく始まった番では始まりを最初の見本にする", async () => {
+    served = { ...snapshot, conversation: { ...snapshot.conversation, runState: "working" } };
+    const { controller, message } = await openApp([windows], { progress });
+    await act(async () => controller.navigate("/conversations/c"));
+    const working = () =>
+      within(screen.getByRole("status")).queryByLabelText("作業中の状況")?.textContent;
+    await waitFor(() => expect(working()).toBe("· 考え中…"));
+    await act(async () => controller.navigate("/"));
+    const started: Event = {
+      seq: 1,
+      createdAt: now - 2000,
+      type: "user_message",
+      payload: { text: "依頼", images: [], origin: "developer" },
+    };
+    servedEvents = [started];
+    await act(async () => controller.navigate("/conversations/c"));
+    await act(() => Promise.all(eventReads));
+    const event = (value: Event) =>
+      message({
+        topic: "conversation:c",
+        seq: value.seq,
+        type: "event",
+        payload: { ...value, conversation_id: "c", sdk_uuid: null, created_at: value.createdAt },
+      });
+
+    event(started);
+    message({ topic: "conversation:c", seq: 1, type: "output_tokens", payload: { tokens: 1500 } });
+    time += 1000;
+    message({ topic: "conversation:c", seq: 1, type: "output_tokens", payload: { tokens: 1520 } });
+    const replay = working();
+    event({ ...started, seq: 2, createdAt: time });
+    time += 1000;
+    message({ topic: "conversation:c", seq: 2, type: "output_tokens", payload: { tokens: 100 } });
+
+    expect({ replay, fresh: working() }).toEqual({
+      replay: "· 考え中… (3秒 · ↓ 1.5k トークン · 20 tok/s)",
+      fresh: "· 考え中… (1秒 · ↓ 100 トークン · 100 tok/s)",
+    });
+  });
+
+  it("issue の画面では、会話の表示に出している会話と issue の見守りを作業中の表示に使い、設計の表示へ替えると出さない", async () => {
+    const navigation = createNavigation({ kind: "home" }, () => {});
+    const controller = new BufferController({ navigate: navigation.navigate });
+    const workspace = createConversationWorkspace(api, controller, env, () => realtimeStub(), {
+      progress,
+    });
+    stops.push(workspace.start());
+    const session = await workspace.loadConversation("c");
+    const monitor = workspace.issueMonitor(session, "i1");
+    controller.options.url = "/issues/i1/conversation";
+    const stop = workspace.subscribeIssueConversation(session, monitor);
+    const shown = workspace.working.snapshot();
+    stop();
+    controller.options.url = "/issues/i1/design";
+    expect({ shown, design: workspace.working.snapshot() }).toEqual({
+      shown: { session, monitor },
+      design: null,
+    });
   });
 
   it("会話を出していない画面へ移ると、モードの札と利用枠だけが出る", async () => {

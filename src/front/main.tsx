@@ -46,6 +46,7 @@ import { createWorktreeWorkspace } from "./lib/worktree-workspace";
 import { watchVisibility } from "./lib/visibility";
 import { createUsageWindowsApi } from "./lib/status-line/api";
 import { createStatusLineSource } from "./lib/status-line/use-status-line";
+import { ShownWorking } from "./lib/conversation/work-monitor";
 
 const reload = () => window.location.reload();
 const restoreConnection = createRestoreConnection({
@@ -313,6 +314,7 @@ createRoot(document.getElementById("root")!).render(
             }
             connection={connection}
             statusLine={statusLine}
+            working={<ShownWorking source={conversations.working} />}
           />
         )}
       </ServerConnectionGate>

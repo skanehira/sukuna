@@ -4,7 +4,7 @@ import { BufferController } from "./controller";
 import { Layout } from "./Layout";
 
 describe("ステータス行の並び", () => {
-  it("モードの札、つながらないことの表示、ステータスラインの文字列の順に並べる", () => {
+  it("モードの札、作業中の表示、つながらないことの表示、ステータスラインの文字列の順に並べる", () => {
     const controller = new BufferController();
     controller.update({ mode: "TERMINAL" });
     render(
@@ -13,8 +13,11 @@ describe("ステータス行の並び", () => {
         main={<div>ターミナル</div>}
         disconnected
         statusText="7d:78% →12/6 16:00"
+        working={<span>✻ 考え中…</span>}
       />,
     );
-    expect(screen.getByRole("status").textContent).toBe("TERMINALつながりません7d:78% →12/6 16:00");
+    expect(screen.getByRole("status").textContent).toBe(
+      "TERMINAL✻ 考え中…つながりません7d:78% →12/6 16:00",
+    );
   });
 });

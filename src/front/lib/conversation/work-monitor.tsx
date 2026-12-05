@@ -340,6 +340,26 @@ export function MonitorPane({
   );
 }
 
+export function WaitingActivity({
+  monitor,
+  session,
+}: {
+  monitor: WorkMonitor;
+  session: ConversationSession;
+}) {
+  const { data } = useSyncExternalStore(session.subscribe, session.snapshot);
+  const wait = data?.backgroundWait;
+  if (data?.conversation.runState !== "idle" || !wait) return null;
+  return (
+    <div
+      className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-muted"
+      aria-label="裏の作業を待っている状況"
+    >
+      <WaitingLine tasks={wait.tasks} now={monitor.now} schedule={monitor.schedule} />
+    </div>
+  );
+}
+
 export function WorkingActivity({
   monitor,
   session,
@@ -352,29 +372,22 @@ export function WorkingActivity({
   const signals = useSyncExternalStore(session.subscribeWorking, session.workingSnapshot);
   const { motion } = monitor;
   const reducedMotion = useSyncExternalStore(motion.subscribe, motion.snapshot);
-  const wait = data?.backgroundWait;
-  if (data?.conversation.runState === "idle" && wait)
-    return (
-      <div
-        className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-muted"
-        aria-label="裏の作業を待っている状況"
-      >
-        <WaitingLine tasks={wait.tasks} now={monitor.now} schedule={monitor.schedule} />
-      </div>
-    );
   if (data?.conversation.runState !== "working") return null;
   const turn = turnProgress(session.eventRecords());
   const activity = progress?.activity;
   return (
-    <div
-      className="shrink-0 border-t border-line px-4 py-2 text-[13px] text-doing"
+    <span
+      className="shrink-0 whitespace-nowrap text-doing tabular-nums"
       aria-label="作業中の状況"
+      aria-live="off"
     >
       <WorkingLine
         status={{
           action: turn.action,
           turnStartedAt: turn.startedAt,
           outputTokens: signals.outputTokens,
+          samples: signals.samples,
+          online: signals.online,
           stage:
             activity && activity.stage !== "reply"
               ? { label: activity.stageLabel, startedAt: activity.stageStartedAt }
@@ -384,6 +397,17 @@ export function WorkingActivity({
         now={monitor.now}
         schedule={monitor.schedule}
       />
-    </div>
+    </span>
   );
+}
+
+export type ShownWork = { session: ConversationSession; monitor: WorkMonitor };
+export type ShownWorkSource = {
+  subscribe(this: void, listener: () => void): () => void;
+  snapshot(this: void): ShownWork | null;
+};
+
+export function ShownWorking({ source }: { source: ShownWorkSource }) {
+  const shown = useSyncExternalStore(source.subscribe, source.snapshot);
+  return shown ? <WorkingActivity monitor={shown.monitor} session={shown.session} /> : null;
 }

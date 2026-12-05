@@ -31,6 +31,7 @@ export type LayoutProps = {
   disconnected?: boolean;
   notices?: ReactNode;
   statusText?: string;
+  working?: ReactNode;
 };
 export function Layout({
   tree,
@@ -41,6 +42,7 @@ export function Layout({
   disconnected,
   notices,
   statusText = "",
+  working,
 }: LayoutProps) {
   const [local] = useState(() => new BufferController());
   const controller = supplied ?? local;
@@ -204,7 +206,7 @@ export function Layout({
         ) : null}
         {state.imageModal ? <ImageModal controller={controller} modal={state.imageModal} /> : null}
         {notices}
-        <StatusLine state={state} disconnected={disconnected} text={statusText} />
+        <StatusLine state={state} disconnected={disconnected} text={statusText} working={working} />
       </div>
     </BufferControllerContext>
   );
