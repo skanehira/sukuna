@@ -42,7 +42,7 @@ flowchart LR
 | プロセス | 役割 |
 | --- | --- |
 | 画面のサーバー | SPA の配信、API、WebSocket での配信、接続範囲の制御、ファイルの読み取りと検索、ターミナル、Web Push の送信。開発者の操作で行う `git` と `gh` の実行 (worktree の一覧・作成・削除、設計の差分、PR の取得と投稿、issue の取り込み) |
-| ランナー | 会話ごとの Agent SDK の実行、会話のイベントの保存、自動フローの進行、目次などの更新、利用枠の戻りを待つタイマー |
+| ランナー | 会話ごとの Agent SDK の実行、会話のイベントの保存、自動フローの進行、文章の質問の一覧の更新 (`features/recap.md`「番ごとの更新」)、利用枠の戻りを待つタイマー |
 
 - 2 つのプロセスは同じリポジトリの別の入口から起動する。データは同じ SQLite のファイルを共有する
 - 画面のサーバーからランナーへの操作 (指示の送信、停止、分岐など) は、Unix ドメインソケットの上の HTTP で送る
@@ -101,7 +101,7 @@ flowchart LR
 - 選択式の質問と許可の確認は、ランナーが受け取って保存し、開発者の回答が届くまで待たせる
 - スレッドは、元の会話の分岐として作る。分岐は会話の履歴だけを分け、ファイルは元の会話と共有する
 - 精査・設計・実装の AI も、それぞれ 1 つの会話として動かす。会話の最初の指示で、既存のスキル (`dev-triage`、`dev-feat-spec`、`dev-impl`) の手順を使うことと、issue の読み書きをアプリのツールで行うことを伝える (「横断規約 > 自動フローと既存のスキル」)
-- 目次・決まったこと・質問の一覧は、AI の番が終わるたびに、ツールを持たない小さいモデルの別の実行で更新する。前回の一覧と新しい 1 往復だけを渡し、変更点だけを出させる (PoC `summary-ai-cost`)
+- 文章の質問の一覧は、AI の番が終わるたびに、ツールを持たない小さいモデルの別の実行で更新する。未回答の文章の質問と新しい番だけを渡し、質問の追加と回答済みだけを出させる (PoC `summary-ai-cost`)
 - 開発者が始めた会話の題名は、最初の指示を、同じ小さいモデルの別の実行で要約して付ける (`features/conversation.md`「会話の題名」)
 
 ## 開発・検証コマンド
@@ -167,7 +167,6 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | `queued_instructions` | `id`、`conversation_id`、`text`、`images`、`position`、`stock_item_id`、`client_id`、`created_at`、`timeline_comments`、`timeline_anchors`、`delivery_context` | 届く前の指示。`client_id` は二重の送信を見分ける値。ストックから送った指示は、元のストックを指す。相談の配列の扱いは `features/work-monitor.md`「相談コメントの保存と抽出」に従う |
 | `pending_answers` | `conversation_id`、`question_seq`、`answers`、`updated_at` | 送る前の回答 |
 | `stock_items` | `id`、`conversation_id`、`kind`、`text`、`quote`、`state`、`sent_at`、`sent_seq`、`thread_conversation_id`、`github_comment_url` | 質問と指示のストック。`kind` は `question` / `instruction`、`state` は `stocked` / `sent` / `cancelled` |
-| `toc_entries` | `conversation_id`、`position`、`title`、`start_seq` | 目次の章 |
 | `questions` | `id`、`conversation_id`、`seq`、`kind`、`text`、`answered` | AI が判断を求めている質問の一覧。`kind` は `choice` (選択式) / `text` (文章) |
 | `issues` | `id`、`project_id`、`number`、`title`、`body`、`kind`、`state`、`stop_reason`、`parent_id`、`priority`、`designed`、`confirm_before_merge`、`pr_url`、`github_number`、`created_conversation_id`、`created_at`、`updated_at`、`closed_at` | issue。`state` は BR-039 の 9 つ |
 | `issue_dependencies` | `issue_id`、`depends_on_id` | 依存 |
@@ -180,18 +179,17 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 
 - 会話の記録は、Agent SDK が持つ記録とは別に、`conversation_events` に保存する。画面の表示、未読の位置、引用の位置は `seq` で指す。Agent SDK の記録は、AI の文脈を続けるためだけに使う
 - `conversations.stop_reason` は `user` / `restarted` / `api_error` / `error` / `credits_required` / `usage_limit` とする。`run_state` との対応は `features/conversation.md` が正本である
-- `conversations.last_position` は、前回読んでいた行のイベントの `seq` とする。`recap_seq` は、目次などの更新に反映した最後の `seq` である
+- `conversations.last_position` は、前回読んでいた行のイベントの `seq` とする。`recap_seq` は、番ごとの更新 (`features/recap.md`) に反映した最後の `seq` である
 - 会話の画像 (貼り付けた画像とツールの結果の画像) はデータのディレクトリ (`features/operations.md`「データの置き場所」) の下のファイルで持つ。`drafts.images`、`queued_instructions.images`、`tool_result` の記録の `images` は画像の識別子で指す
 - どの列をどちらのプロセスが書くかは `features/runtime.md`「書くプロセスの分担」が正本である。同じ列を 2 つのプロセスが書くのは、分担の表に挙げた列だけとし、その更新は元の値を条件にして、前の変化を上書きしないようにする
 - `conversations.run_state` は `idle` / `working` / `waiting_answer` / `waiting_permission` / `stopped` / `failed` / `usage_limited` とする。一覧のセクション (判断待ち・指示待ち・作業中) は、この値と `questions`、issue の状態から求める (決まりは `features/inbox.md`)
 - `conversations.background_tasks` は、生きているか、終わってその後の番の終わりをまだ迎えていないバックグラウンドのタスクの数 (0 以上の整数、既定は 0) とする。反応しないタスクは数えない。数え方は `features/runtime.md`「バックグラウンドのタスクの数」が正本である
 - `conversations.background_wait` は、待っているバックグラウンドのタスクの内訳 (JSON の文字列。持っているタスクが無ければ null) とする。形は `features/runtime.md`「待っている内訳」が正本である
-- 決まったことの一覧は、データベースではなく、データのディレクトリ (`features/operations.md`「データの置き場所」) の会話ごとのファイルで持つ (BR-015。形と置き場所は `features/recap.md`)
 - タイムラインは、タイムラインのプラグインが `~/.claude/timeline/sessions/<session_id>.json` に保存するファイルを読む。アプリのデータベースには写さない
 - インデックス: `conversation_events (conversation_id, seq)` を主キーにする。`conversation_events (conversation_id, type, seq)`、`conversations (project_id, closed_at)`、`conversations (issue_id)`、`conversations (parent_conversation_id)`、`issues (project_id, state)`、`stock_items (conversation_id, state)` に付ける。どれも一覧と会話を開くときの絞り込みに使う
 - 一覧は、会話のイベントのうち、種類ごとの最新の 1 件、`stopped` の全件、サブエージェントでない AI の発言 (`parent_tool_use_id` が無い `assistant_text`) の最新の 1 件だけを読む。種類ごとの最新の 1 件は、サブエージェントの記録 (`parent_tool_use_id` がある記録と、`subagent_started`・`subagent_ended`) を除いて選ぶ。会話の本文に出ない記録で、未読と最後にしたことが変わらないようにするためである (`features/subagent.md`「会話の本文での扱い」)。索引で新しい順に読み、サブエージェントの記録を飛ばした最初の 1 件を選ぶ。飛ばす行は、最後の会話の AI の記録より後のサブエージェントの記録だけである。一覧の決まり (`features/inbox.md`) が使うのはこれらだけだからである。全件を読むと、イベントの行数に比例して一覧の取得が遅くなる。`conversation_events (conversation_id, type, seq)` は、種類ごとの最新の 1 件と `stopped` を、会話ごとに索引で引くために使う
 - 一意の制約: `projects (path)`、`issues (project_id, number)`、`issues (project_id, github_number)` (値があるときだけ)、`worktrees (project_id, path)` (`removed_at` が空のときだけ)、`conversation_events (conversation_id, sdk_uuid)` (値があるときだけ。Agent SDK の同じメッセージを二重に保存しない)
-- 外部キー: 親を消すと子も消す関係にだけ張り、`ON DELETE CASCADE` とする。会話とそのイベント・書きかけ・届く前の指示・送る前の回答・ストック・目次・質問、issue とその依存・記録が当たる。残す参照 (`issues.created_conversation_id`、`stock_items.thread_conversation_id`、`conversations.worktree_id`、`conversations.issue_id`、`issues.parent_id`) には張らない。指す先が無いときの表示は、各機能設計書が決める
+- 外部キー: 親を消すと子も消す関係にだけ張り、`ON DELETE CASCADE` とする。会話とそのイベント・書きかけ・届く前の指示・送る前の回答・ストック・質問、issue とその依存・記録が当たる。残す参照 (`issues.created_conversation_id`、`stock_items.thread_conversation_id`、`conversations.worktree_id`、`conversations.issue_id`、`issues.parent_id`) には張らない。指す先が無いときの表示は、各機能設計書が決める
 - マイグレーション: Drizzle Kit で SQL を生成してリポジトリに置き、両方のプロセスが起動時に未適用の分を当てる。当てるあいだだけ排他のロックを取り、動いているあいだはロックを持たない。画面のサーバーの入れ替えを、動いているランナーが待たせないためである (BR-069)
 
 ### トランザクション境界
@@ -239,11 +237,6 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | POST | `/api/conversations/:id/read` | 既読の位置と読んでいた位置を保存する | `features/recap.md` |
 | GET | `/api/conversations/:id/recap` | 直近 (判断待ちの質問の一覧、件数) | `features/recap.md` |
 | POST | `/api/conversations/:id/questions/:questionId/dismiss` | 文章の質問を判断済みにする | `features/recap.md` |
-| GET | `/api/conversations/:id/toc` | 目次 | `features/recap.md` |
-| PATCH | `/api/conversations/:id/toc/:position` | 目次の章を直す | `features/recap.md` |
-| POST | `/api/conversations/:id/recap/rebuild` | 目次などを作り直す | `features/recap.md` |
-| GET | `/api/conversations/:id/decisions` | 決まったことの一覧 | `features/recap.md` |
-| PUT | `/api/conversations/:id/decisions` | 決まったことの一覧を直す | `features/recap.md` |
 | GET | `/api/conversations/:id/stock` | ストックの一覧 | `features/stock-thread.md` |
 | POST | `/api/conversations/:id/stock` | ストックに入れる | `features/stock-thread.md` |
 | PATCH | `/api/stock/:id` | ストックを直す | `features/stock-thread.md` |
@@ -512,7 +505,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - xterm.js は、端末の行の数が変わったとき、代替バッファに出入りしたとき、プログラムがマウスの報告を切り替えたときに、選択を消す。アプリは選んだ範囲を自分で持ち、消されたら描き直すか選択を抜ける
 - 画面のサーバーは `@xterm/headless` と `@xterm/addon-serialize` を Node.js の CommonJS ローダーで読む。端末の出力は非同期に反映される。端末の状態を書き出す前に、それまでの出力が反映されるのを待つ
 - Tailscale のローカル API のポートとトークンは、Tailscale の再起動で変わる。起動時に固定せず、認証か接続に失敗したら読み直す (PoC `tailscale-identity`)
-- 目次などの更新の実行には、題名を必ず渡す。渡さないと、題名を作る別の呼び出しが毎回走る (PoC `summary-ai-cost`)
+- 番ごとの更新 (`features/recap.md`) の実行には、題名を必ず渡す。渡さないと、題名を作る別の呼び出しが毎回走る (PoC `summary-ai-cost`)
 - Agent SDK の実行は、端末の Claude Code と同じ設定では、1 回の呼び出しごとに約 4 万 7 千トークンの固定の入力が乗る
 - Agent SDK の `stream_event` のうち、`message_delta` の `delta` は `type` を持たず、出力トークンの数は `delta` ではなく `event.usage.output_tokens` にある。`delta.type` を必須にした検査では、この見本ごと捨ててしまう。写し方は `features/runtime.md`「Agent SDK のメッセージからの写し方」に従い、`event` と `delta` は知らない項目を許す形で読む (型は Agent SDK 0.3.332 が使う `@anthropic-ai/sdk` 1.14.0 の `BetaRawMessageDeltaEvent`)
 - Agent SDK の `system` の `task_notification` は、`usage` を `total_tokens`・`tool_uses`・`duration_ms` の形で持つ。`result` の `usage` (`input_tokens`・`output_tokens`) と同じ名前で形が違う。`result` の形だけを許す検査では、`usage` を持つ `task_notification` を見本ごと捨て、サブエージェントの終わりを写せない。`usage` は両方の形を許して読み、メッセージの種類ごとに使う形を選ぶ (型は Agent SDK 0.3.332 の `SDKTaskNotificationMessage`)

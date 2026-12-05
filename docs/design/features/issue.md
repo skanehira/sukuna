@@ -374,7 +374,6 @@ issue の項目を直す。送った項目だけを変える。
 - ツールは状態を直接変えない。報告のツールは `flow` に渡し、`flow` が移り変わりの表で決める (`features/issue-flow.md`)
 - 報告のツールは、その会話の issue (`conversations.issue_id`) についてだけ受け付ける。違う番号なら「この会話が扱う issue は #<番号> です」を返す
 - 報告のツールは、状態が合わなければ「#<番号> はいま <状態の名前> なので、この報告を受け付けません」を返す
-- ほかの機能が同じサーバーに載せるツールは、下の「ほかの機能のツール」の表にある。`alwaysLoad` と失敗の返し方の決まりは、それらにも当てはめる
 
 issue を読み書きするツール:
 
@@ -407,20 +406,14 @@ issue を読み書きするツール:
 - `report_design` の `policy` が空白だけなら受け付けない (`features/design-review.md`)
 - 承認のツールは作らない。承認は開発者だけが行う (BR-045)
 
-ほかの機能のツール:
-
-| 名前 | 引数 | 戻り | 正本 |
-| --- | --- | --- | --- |
-| `recap_read` | なし | その会話の目次と、決まったことの一覧の文字列 | `features/recap.md`「会話の AI が一覧を読む」 |
-
 #### 会話の種類ごとに渡すツール
 
 | 会話の種類 (`conversations.kind`) | 渡すツール |
 | --- | --- |
-| `chat` / `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`recap_read` |
-| `triage` | `issue_get`、`issue_list`、`issue_update`、`issue_comment`、`report_triage`、`report_needs_human`、`recap_read` |
-| `design` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_design`、`report_needs_human`、`recap_read` |
-| `impl` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_stage`、`report_ready_for_merge`、`report_ci_failed`、`report_implementation_done`、`report_needs_human`、`recap_read` |
+| `chat` / `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment` |
+| `triage` | `issue_get`、`issue_list`、`issue_update`、`issue_comment`、`report_triage`、`report_needs_human` |
+| `design` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_design`、`report_needs_human` |
+| `impl` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_stage`、`report_ready_for_merge`、`report_ci_failed`、`report_implementation_done`、`report_needs_human` |
 
 - `designed` を付けて作れるのは、`chat`・`thread`・`design` の会話だけである。`/dev-spec` と、設計で分けた子のためである
 - 精査・設計・実装の会話から分岐したスレッドは `thread` として扱い、報告のツールを渡さない。スレッドで尋ねても issue の状態は変わらない

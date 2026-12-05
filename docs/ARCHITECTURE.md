@@ -67,7 +67,7 @@ flowchart LR
 | コンテキスト | 画面 (`src/front`) | 画面のサーバー (`src/server/modules`) | ランナー (`src/runner/modules`) |
 | --- | --- | --- | --- |
 | `conversation` | `lib/conversation/`、`pages/conversation/` | 指示・下書き・回答などの API と記録の読み取り。AI を動かす操作はランナーへ送る | 会話ごとの Agent SDK の実行、記録の保存、届く前の指示、アプリのツールの登録、利用枠の戻りを待つタイマー |
-| `recap` | `lib/recap/`、`components/recap/` | 目次・決まったことの読み取りと、開発者による修正 | AI の番が終わるたびに、小さいモデルで目次などを更新する |
+| `recap` | `lib/recap/`、`components/recap/` | 直近の組み立て、既読と読んでいた位置の保存、文章の質問を判断済みにする操作 | AI の番が終わるたびに、小さいモデルで文章の質問の一覧を更新する |
 | `stock` | `lib/stock/`、`components/stock/` | ストックの追加・編集と、送信の受付 | ストックの送信と、スレッドの分岐 |
 | `issue` | `pages/issue/` | issue の一覧・下書き・GitHub からの取り込み | AI に渡す issue のツール (読み書きと、状態の報告) |
 | `flow` | `pages/issue/` の設計と PR の表示 | 設計と PR の閲覧。承認・差し戻し・merge の許可はランナーへ送る | issue の状態の移り変わり、精査・設計・実装の会話の起動、worktree の用意と片付け、`gh` での PR の確認 |
@@ -177,10 +177,10 @@ API は、`lib/` の下にある `fetch` を呼ぶだけの関数から呼ぶ。
 1. ソケットのロックを取り、ほかのランナーが動いていないことを確かめる
 2. 前回の起動で残った Claude Code の子プロセスを止める
 3. AI の実行の Port に、実物か偽物を選んで渡す
-4. 会話の実行、目次などの更新、アプリのツール、自動フローを組み立てる
+4. 会話の実行、番ごとの更新 (`features/recap.md`「番ごとの更新」)、アプリのツール、自動フローを組み立てる
 5. 再起動で止まった会話と自動フローの状態を直す
 6. ソケットで操作の受け付けを始める
-7. 目次などの未更新の番と、自動フローの進行を再開する
+7. 番ごとの更新に反映していない番と、自動フローの進行を再開する
 
 再起動のときの規則は DESIGN.md「横断規約 > ランナーの再起動」に、その手順は `features/runtime.md`「プロセスと起動」「ランナーの再起動」にある。
 
@@ -200,7 +200,7 @@ API は、`lib/` の下にある `fetch` を呼ぶだけの関数から呼ぶ。
 
 偽物を使うのは、環境変数 `SUKUNA_AGENT=fake` を渡したときである。`gh` も同じ形で、`SUKUNA_GH` を渡すと偽物の実行器になる。本番 (`NODE_ENV=production`) でこれらを渡すと、起動を失敗させる。台本の形は `features/runtime.md`「偽物 (`ScriptedAgent`)」にある。
 
-アプリのツールは、会話ごとに `sukuna` という名前の MCP サーバーとして Agent SDK に渡す。AI からは `mcp__sukuna__<ツールの名前>` に見える。issue のツールは `modules/issue/adapter/app-tools.ts` が、目次を読むツールは `modules/recap/adapter/recap-tool.ts` が登録する。
+アプリのツールは、会話ごとに `sukuna` という名前の MCP サーバーとして Agent SDK に渡す。AI からは `mcp__sukuna__<ツールの名前>` に見える。issue のツールは `modules/issue/adapter/app-tools.ts` が登録する。
 
 ### 自動フロー
 
@@ -226,7 +226,7 @@ CI の待ちと merge は、実装の AI が `gh` で行う。自動フローは
 `app.ts` は、会話の実行が出す合図を受けて、次の 3 つに振り分ける。
 
 - 知らせ: `modules/conversation/adapter/change-feed.ts` が `/changes` に 1 行 1 件の JSON で流す。書いている途中の文字と出力トークンの数は、まとめてから流す
-- 目次などの更新: AI の番が終わると、`modules/recap/usecase/update-recap.ts` の会話ごとの列に積む
+- 番ごとの更新: AI の番が終わると、`modules/recap/usecase/update-recap.ts` の会話ごとの列に積む
 - 自動フロー: 会話が止まったとき、番が終わったとき、入力を記録したときなどに、その issue の判定をやり直す
 
 操作と知らせの形は `src/shared/ipc.ts` が正本で、一覧は `features/runtime.md`「画面のサーバーからランナーへの操作」「ランナーからの知らせ」にある。

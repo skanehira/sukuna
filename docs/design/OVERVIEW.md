@@ -96,7 +96,7 @@ stateDiagram-v2
 | 状況をつかむ | [サブエージェントの表示](features/subagent.md) | 会話の AI が任せたサブエージェントを 1 体ずつ分け、依頼・作業・報告と状況を見せる |
 | 状況をつかむ | [ステータス行](features/status-line.md) | 画面の下に、AI の作業中の様子と、会話の AI の経過時間・料金・コンテキスト・利用枠・モデルを出す |
 | 会話する | [会話](features/conversation.md) | AI に指示を送り、出力を読み、質問に答える |
-| 会話する | [会話の振り返り](features/recap.md) | 未読の先頭、答える質問、目次、決まったことを見せる |
+| 会話する | [会話の振り返り](features/recap.md) | 未読の先頭と、答える質問を見せる |
 | 会話する | [ストックとスレッド](features/stock-thread.md) | 箇所を選んだ質問と指示を書きためて送る |
 | 会話する | [ファイル](features/files.md) | 会話が動いているディレクトリのファイルを探して読む |
 | 会話する | [会話の締めくくり](features/conversation-lifecycle.md) | 成果と残りを確かめて閉じ、あとから探して再開する。issue を作り終えた会話は自動で閉じる |

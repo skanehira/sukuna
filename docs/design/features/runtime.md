@@ -60,8 +60,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 4. 前回の起動で残った Claude Code の子プロセスを止める (「ランナーの再起動」)
 5. 会話の状態を直し、利用枠切れの会話のタイマーを張り直す (「ランナーの再起動」)
 6. ソケットで待ち受けを始める
-7. 目次などの更新に反映していない番が残る会話を探し、更新を積み直す (`features/recap.md`「番ごとの更新」)。続けて自動フローを始める
-8. 決まったことのファイルが以前の置き場所にしかない会話を探し、データのディレクトリへ写す (`features/recap.md`「以前の置き場所からの写し」)。待たずに次の仕事を受ける
+7. 番ごとの更新 (`features/recap.md`「番ごとの更新」) に反映していない番が残る会話を探し、更新を積み直す。続けて自動フローを始める
 
 2 つ目のランナーを起動させないのは、同じ会話を 2 つのプロセスで動かさないためである (DESIGN.md「既知の制約」)。
 
@@ -97,9 +96,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | --- | --- | --- |
 | `conversations` の行の作成、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_activity_at`、`title`、`background_tasks`、`background_wait` | ランナー | 会話を始められないときに行を残さない。状態は AI の出力から決まる。`cwd` と `worktree_id` は、worktree の削除のときだけ画面のサーバーも書く (表の下の、2 つのプロセスが書く列) |
 | `conversations` の `status_line` | ランナー | 会話の実行の知らせから決まる (`features/status-line.md`「値の持ち方」) |
-| `conversations` の `recap_seq`、`recap_failed_at`、`no_question_turn_at` | ランナー | 目次などの更新はランナーで動く (`features/recap.md`、`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
-| `toc_entries` の行の追加 (番ごとの更新) | ランナー | 目次などの更新が章を足す (`features/recap.md`) |
-| `toc_entries` の `title`・`start_seq` の修正 | 画面のサーバー | 開発者が目次を直す (`features/recap.md`) |
+| `conversations` の `recap_seq`、`recap_failed_at`、`no_question_turn_at` | ランナー | 番ごとの更新はランナーで動く (`features/recap.md`「番ごとの更新」、`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | `conversations` の `last_read_seq`、`last_position` | 画面のサーバー | 開発者の操作で決まる |
 | `conversations` の `closed_at` (開発者が閉じる・開き直す) | 画面のサーバー | 開発者の操作で決まる (`features/conversation-lifecycle.md`) |
 | `conversations` の `closed_at` (issue を作った会話を自動で閉じる) | ランナー | 判断待ちの質問が決まる番ごとの更新と同じトランザクションで書く (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
@@ -144,7 +141,6 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - `settings` の `runner-stock-send:` で始まるキー。ランナーが受付結果を、画面のサーバーが残りの受付の取消しを書く
 - 下書きから精査待ちへ移す `issues` (`features/issue.md`)
 - `drafts` の `text`、`images`、`updated_at`、`updated_by`、`timeline_anchors`。ランナーは、差し戻しの受付では、本文・更新時刻・更新元・相談の範囲を送った版と照合し、画像がない下書きだけを空にする。取り消した指示の復帰では、画面から送られた版と保存済みの版が一致する下書きだけを更新する
-- `toc_entries` の `title` と `start_seq`。ランナーが行を足し、画面のサーバーが開発者の修正を書く (`features/recap.md`)
 - `conversations` の `cwd` と `worktree_id`。worktree の削除では、画面のサーバーが `cwd` が消した worktree のパスのときだけ書く。merge のあとの直しなど、自動フローが worktree を用意したときと、開発者が作業場所を切り替えたときはランナーが書く。切り替えでは、読んだときの `cwd` を条件に付ける (`features/worktree-terminal.md`、`features/implementation-flow.md`)
 - `settings` の `runner-workspace-switch:` で始まるキー。ランナーは確定結果を、画面のサーバーは未確定の要求の取消しを書く。どちらも SQLite の書き込みロック内で同じ要求の行が無いことを確かめてから追加する。この名前で始まる期限切れの行だけを掃除する
 - `worktrees` の `removed_at`。どちらのプロセスも、`removed_at` が空のときだけ書く (`features/worktree-terminal.md`「書くプロセス」)
@@ -157,7 +153,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - 拡張子は、保存するときの形式 (`image/png` なら `png`、`image/jpeg` なら `jpg`、`image/gif` なら `gif`、`image/webp` なら `webp`) から決める
 - 識別子からファイルを引くときは、`images/<conversation_id>/` の中で `<ID>.` で始まるファイルを探す。無ければ、画像が見つからないとして扱う (`features/conversation.md`)
 
-この表に無いテーブルと列の書き手は、そのテーブルを持つ機能設計書が決める。ストックとスレッドは `features/stock-thread.md`、目次と質問の一覧と決まったことのファイルは `features/recap.md` の「書く列の分担」の表にある。2 つのプロセスが書くテーブルは、SQLite の WAL と書き込みのロックで直列にする (「マイグレーション」の接続の設定)。
+この表に無いテーブルと列の書き手は、そのテーブルを持つ機能設計書が決める。ストックとスレッドは `features/stock-thread.md`、質問の一覧は `features/recap.md` の「書く列の分担」の表にある。2 つのプロセスが書くテーブルは、SQLite の WAL と書き込みのロックで直列にする (「マイグレーション」の接続の設定)。
 
 ### 画面のサーバーからランナーへの操作
 
@@ -181,7 +177,6 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/conversations/:id/release/complete` | 終了の予約を解除する (同上) | `token` | なし |
 | POST | `/conversations/:id/stock/send` | ストックを送る (`features/stock-thread.md`) | `kinds`、`stockIds?`、`attempt_id?` | stock-thread.md の `POST /api/conversations/:id/stock/send` の 200 と同じ |
 | POST | `/conversations/:id/finish/propose` | スレッドの確定事項の案を求める (`features/stock-thread.md`「スレッドを終える」) | なし | `run_state` (`working`) |
-| POST | `/conversations/:id/recap/rebuild` | 反映していない番から目次などの更新をやり直す (`features/recap.md`) | なし | `state` |
 | POST | `/flow/issues/:id/confirm` | 下書きを確定する (`features/issue.md`) | なし | `issue` |
 | POST | `/flow/issues/:id/withdraw` | 取り下げる (`features/issue.md`) | なし | `issue`、`stopped_dependents` |
 | POST | `/flow/issues/:id/reopen` | 再開する (`features/issue.md`) | なし | `issue` |
@@ -258,10 +253,10 @@ type RunnerNotice =
 - `delta` は、AI の発言の書きかけの文字である。保存しない。会話ごとに 100 ミリ秒の間の分をまとめて 1 件にする
 - `delta` を出すのは、サブエージェントでない AI の発言 (`parent_tool_use_id` が無いもの) だけにする。1 つの会話で同時に書きかけになる発言は 1 つである
 - `output_tokens` は、作業中の表示に出す、AI が出力したトークンの数である。数え方は「番の途中の出力トークンの数」に従う。保存しない。会話ごとに 500 ミリ秒の間に変わった分を、最後の値の 1 件にまとめる
-- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、目次など、ストック、スレッド、ステータスラインの値、待っている内訳、要約した題名)
+- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、待っている内訳、要約した題名)
 - `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げる (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」)
 - `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
-- 目次などの更新が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
+- 番ごとの更新 (`features/recap.md`) が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
 - `issue` は、`issue_events` に記録を足したときに出す (状態の移り変わり、`worktree_kept` など)。`seq` は `issue_events.seq` である
 - `notice` は、画面へ出すお知らせである。例: 利用枠切れで止まった、自動で再開した
 - 知らせには番号を振らない。画面のサーバーは、つなぎ直したときに、購読中の対象を SQLite から読み直す (「配信」)。知らせが欠けても記録は欠けない
@@ -515,7 +510,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 
 | 合図 | 出すとき | 主な受け手 |
 | --- | --- | --- |
-| `turnEnded` (`conversation_id`、番の最初と最後の `seq`、`subtype`) | `turn_end` を保存したあと | `features/recap.md` (目次などの更新)、`features/issue-flow.md` |
+| `turnEnded` (`conversation_id`、番の最初と最後の `seq`、`subtype`) | `turn_end` を保存したあと | `features/recap.md` (番ごとの更新)、`features/issue-flow.md` |
 | `runStateChanged` (`conversation_id`、前と後の `run_state`) | `run_state` が変わったあと | `features/issue-flow.md` |
 | `stopped` (`conversation_id`、`reason`、`previous_run_state?`) | `stopped` を保存したあと | `features/issue-flow.md` |
 | `inputRecorded` (`conversation_id`、記録の `seq` と `type`) | `origin` が `developer`・`stock`・`queued`・`interrupt`・`answer_text` の `user_message` か、`answer` か、`resumed` を保存したあと | `features/issue-flow.md` (停止中から戻す)、`features/conversation.md`「会話の題名」 (最初の指示の要約) |
@@ -703,7 +698,7 @@ type BackgroundWait = {
 
 #### タスクの集合の記録
 
-ランナーは、持っているタスクか、そのどれかの生きているかが変わったときに、会話の記録 `background_tasks` を書く。集合と判定の結果を後から確かめるためである。この記録は会話の本文・未読・目次には使わない (`features/recap.md`)。
+ランナーは、持っているタスクか、そのどれかの生きているかが変わったときに、会話の記録 `background_tasks` を書く。集合と判定の結果を後から確かめるためである。この記録は会話の本文と未読には使わない (`features/recap.md`)。
 
 ```ts
 type BackgroundTasksRecord = {
@@ -754,7 +749,7 @@ type ClientMessage =
 | `queue` | 届く前の指示 | ランナー、画面のサーバー (編集と取り消し) |
 | `answers` | 送る前の回答 | ランナー、画面のサーバー (保存) |
 | `draft` | 書きかけの入力 (`features/conversation.md`) | 画面のサーバー、復帰の書き換えを確定したランナー |
-| `recap` | 直近・目次・決まったこと・質問の一覧 (`features/recap.md`) | ランナー、画面のサーバー (手で直したとき、質問を判断済みにしたとき) |
+| `recap` | 直近と質問の一覧 (`features/recap.md`) | ランナー、画面のサーバー (質問を判断済みにしたとき) |
 | `stock` / `threads` | ストック、スレッド (`features/stock-thread.md`) | ランナー、画面のサーバー |
 | `timeline` | タイムラインのファイル (`features/work-monitor.md`) | 画面のサーバー |
 | `status_line` | ステータスラインの値 (`features/status-line.md`) | ランナー |
@@ -867,8 +862,8 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | --- | --- |
 | 会話の開始 | `query({ prompt: <非同期の入力の流れ>, options })` で開く。`options.sessionId` に UUID を渡す。`conversations.session_id` は `init` を受けるまで空にし、受け取った識別子を保存する。`init` より前に失敗した実行は、新しい会話として開き直す |
 | 再開 | `options.resume` に保存した `session_id`、`cwd` に `conversations.cwd` を渡す。許可の設定・アプリのツールは毎回同じものを渡す |
-| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `features/recap.md`「会話の AI が一覧を読む」の `mcp__sukuna__recap_read` だけ)。`settingSources` は渡さない (端末と同じ設定を読む) |
-| 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い (`features/recap.md`「会話の AI が一覧を読む」)。Port と登録の口は、ほかの機能が使えるように残す |
+| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは該当するツールが無い)。`settingSources` は渡さない (端末と同じ設定を読む) |
+| 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い。Port と登録の口は、ほかの機能が使えるように残す |
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
 | 停止 | `Query.interrupt()` を呼ぶ。続けて、動いているバックグラウンドのタスクごとに `stopTask(taskId)` を呼ぶ |
@@ -881,7 +876,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | 利用量の問い合わせ | `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })` を呼ぶ。関数が無いとき、例外のとき、10 秒で返らないときは失敗にする。`rate_limits_available` を `available` に、`rate_limits.five_hour` / `seven_day` の `utilization` と `resets_at` (ISO 8601 を Unix ミリ秒に直す) を写す |
 | 候補の一覧 | 「候補の一覧の取り方」の表に従う |
 | 一覧だけを取る呼び出し | `query` を、値を出さない入力の流れと、`cwd`、`permissionMode: "bypassPermissions"`、`allowDangerouslySkipPermissions: true` で開く。`supportedCommands()` を待ち、結果が返っても失敗しても `close()` する。指示を送らないので、AI の利用枠を使わず、会話の記録も作らない。30 秒で返らなければ `close()` して失敗にする。子プロセスは会話の実行と同じく `spawnClaudeCodeProcess` で起動し、PID を記録する (「ランナーの再起動」の後始末に入れるため)。PoC `agent-sdk-commands` |
-| 1 回きりの呼び出し | `query` を `tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。目次などの更新 (`features/recap.md`) と会話の題名の要約 (`features/conversation.md`「会話の題名」) が使う |
+| 1 回きりの呼び出し | `query` を `tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。番ごとの更新 (`features/recap.md`「番ごとの更新」) と会話の題名の要約 (`features/conversation.md`「会話の題名」) が使う |
 | 1 回きりの呼び出しの中断 | `CompleteParams.signal` があれば SDK の `options.abortController` と結び付ける。要約の期限は `features/recap.md`「番ごとの更新」に従う |
 
 1 つの会話の実行 (`AgentSession`) は、最初の指示を送るときに開き、番が終わっても閉じない。会話を手放すときか、作業場所が変わったときに閉じる。作業場所が変わったときは、古い出力の消費を終えてから、保存した会話の識別子で現在の作業場所に開き直す。ランナーは会話ごとに操作を 1 列に並べて処理し、同じ会話の実行を 2 つ開かない。
@@ -955,7 +950,7 @@ type AppTool = {
     }
   ],
   "fallback": [{ "text": "了解しました。" }, { "end": "success" }],
-  "completions": [{ "purpose": "recap", "match": "", "text": "{\"toc\":[],\"decisions\":[],\"questions\":[]}" }],
+  "completions": [{ "purpose": "recap", "match": "", "text": "{\"questions\":[],\"answered\":[]}" }],
   "commands": [{ "name": "dev-spec", "description": "設計ループ。..." }]
 }
 ```
@@ -1064,7 +1059,7 @@ interface GhRunner {
 
 | テストのファイル | 別のプロセスで作るもの |
 | --- | --- |
-| `src/shared/db/startup.test.ts`、`src/runner/backup-startup.integration.test.ts`、`src/shared/workspace/sqlite-worktree-activity.test.ts`、`src/shared/recap/decision-file-store.process.test.ts` | 2 つのプロセスが同じデータベースやファイルを同時に扱う場面 |
+| `src/shared/db/startup.test.ts`、`src/runner/backup-startup.integration.test.ts`、`src/shared/workspace/sqlite-worktree-activity.test.ts` | 2 つのプロセスが同じデータベースやファイルを同時に扱う場面 |
 | `src/server/restart-update.test.ts`、`src/server/runtime-process.test.ts`、`src/server/runtime.test.ts`、`src/server/main.test.ts`、`src/server/terminal-hmr.test.ts`、`src/runner/app.test.ts`、`src/runner/modules/conversation/adapter/child-processes.test.ts`、`src/runner/modules/conversation/adapter/ipc-socket.test.ts` | 起動・再起動・終了するプロセスと、そのソケット |
 | `src/runner/dev.test.ts`、`src/server/dev-startup.test.ts` | 開発用のコマンド。`dev.test.ts` は、`vp run dev:runner` が動かす `node src/runner/dev.mjs` を `vp` を通さずに直接起動する (DESIGN.md「既知の制約」の `vp` の同時起動)。`dev-startup.test.ts` は `vp dev` を起動する。確かめる振る舞いが `vp dev` の起動そのものだからである |
 | `src/server/modules/conversation/adapter/http.test.ts` の待ち行列の競合のテスト | 指示を届ける途中に割り込む、別の接続の編集と取り消し。テストのプロセスは `curl` の同期の呼び出しで止まるので、編集を受けるサーバーは別のプロセスに置く。サーバーはテストのファイルで 1 つだけ起動し、データベースのパスと HOME のディレクトリを要求ごとに渡す。テストのケースごとにサーバーを起動し直さない。要求を送る `curl` も、この表の起動に含める |

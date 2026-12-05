@@ -19,7 +19,7 @@
 
 **主な決まり**:
 
-- 閉じても、会話の内容・目次・決まったことの一覧、worktree とファイルは残る (BR-029, BR-032)
+- 閉じても、会話の内容、worktree とファイルは残る (BR-029, BR-032)
 - AI が issue を作った後の応答が質問なしで終わると、自動で閉じる。自動で閉じた会話を再開した後は、新しい issue を作るまで閉じない。作業中か判断待ちか、裏のタスクが残るスレッドがあるときは閉じない (BR-113)
 - 閉じても、未送信のストック、送る前の回答、書きかけ、届く前の指示は残り、再開すると元のまま戻る。動いているスレッドの AI は閉じるときに止める (BR-097)
 - AI が作業中なら、止めて閉じるか、やめるかを選ぶ
@@ -66,7 +66,7 @@
 - 作業ディレクトリが Git の管理外なら、コミット・PR・未コミット・未 push の行に「Git の管理外」と出す
 - 項目ごとに 10 秒で打ち切る。失敗した項目は「取得できませんでした (<理由>)」と出し、ほかの項目と閉じる操作には影響させない
 - 何も無い項目は「なし」と出す
-- 最後に「操作」の見出しと、メニューの行「この会話を閉じる」「やめて会話に戻る」を出す。行から開いたときは、2 つ目のメニューの行を「やめて戻る」にする (戻る先が会話ではないため)。その下に「閉じても、会話の内容・目次・決まったことは残ります。」「worktree とファイルは消しません。」の説明の行を出す
+- 最後に「操作」の見出しと、メニューの行「この会話を閉じる」「やめて会話に戻る」を出す。行から開いたときは、2 つ目のメニューの行を「やめて戻る」にする (戻る先が会話ではないため)。その下に「閉じても、会話の内容は残ります。」「worktree とファイルは消しません。」の説明の行を出す
 - AI が作業中 (`working` / `waiting_answer` / `waiting_permission`) なら、先頭に「AI が作業中です。閉じるには AI を止めます」の行を出し、メニューの行を「AI を止めて、この会話を閉じる」にする (UC-006 E1)
 
 | 操作 | 画面に起きること |
@@ -107,7 +107,7 @@
 7. 取り下げる通知は保存した ID のものに限る (`features/inbox.md`「ほかの端末の通知を消す」)。処理に失敗した場合も閉鎖時刻を返す。再試行では同じ ID を使う
 
 - ランナーにつながらなければ 503 を返し、`closed_at` を書かない
-- ストック、送る前の回答、書きかけ、届く前の指示、目次、質問の一覧、決まったことのファイルには触れない (BR-029、BR-097)
+- ストック、送る前の回答、書きかけ、届く前の指示、質問の一覧には触れない (BR-029、BR-097)
 
 ### 開き直す (再開)
 
@@ -128,7 +128,7 @@
 
 開発者が始めた会話 (`chat`) で AI が issue を作り、その後の番が判断待ちの質問なしで終わると、ランナーがその会話を閉じる (BR-113)。相談して issue を作った会話は、そこで作業が済むためである。閉じた後の扱いは「閉じる」と同じで、会話は一覧から外れ、続きを送ると開き直す。
 
-判定は、番ごとの更新 (`features/recap.md`「番ごとの更新」) が会話の最後の番を反映するときに行う。ランナーは `toc_entries`・`questions`・`recap_seq` を書くトランザクションの中で判定し、閉じるときは同じトランザクションで `closed_at` も書く。更新が失敗した番では判定しない。失敗した番を、作り直し (`features/recap.md`「番ごとの更新」の「失敗したとき」) で後から反映したときは、その番が最後の番なら判定する。
+判定は、番ごとの更新 (`features/recap.md`「番ごとの更新」) が会話の最後の番を反映するときに行う。ランナーは `questions`・`recap_seq` を書くトランザクションの中で判定し、閉じるときは同じトランザクションで `closed_at` も書く。更新が失敗した番では判定しない。失敗した番を、次の番の終わりのやり直し (`features/recap.md`「番ごとの更新」の「失敗したとき」) で後から反映したときは、その番が最後の番なら判定する。
 
 次の条件をすべて満たすときに閉じる。
 
@@ -155,7 +155,7 @@
 閉じるとき、ランナーは次の順に進める。
 
 1. `closed_at` にランナーの時計の時刻を書く。スレッドの `closed_at` は変えない
-2. 同じトランザクションで、会話の記録 `auto_closed` を足す。`payload` の `issues` には、数えた issue の番号を小さい順に入れる (`features/runtime.md`「会話の記録の種類」)。記録は、作業場所の予約と確かめを行わない記録の追加の口で足す。`seq` を振る処理は会話の記録を足す処理と共有し、振る場所を 1 か所に保つ。作業場所を確かめないのは、worktree が消えていても目次などの更新と閉じる書き込みを失敗させないためである。`last_activity_at` は、ほかの記録と同じく、この記録の時刻になる
+2. 同じトランザクションで、会話の記録 `auto_closed` を足す。`payload` の `issues` には、数えた issue の番号を小さい順に入れる (`features/runtime.md`「会話の記録の種類」)。記録は、作業場所の予約と確かめを行わない記録の追加の口で足す。`seq` を振る処理は会話の記録を足す処理と共有し、振る場所を 1 か所に保つ。作業場所を確かめないのは、worktree が消えていても番ごとの更新と閉じる書き込みを失敗させないためである。`last_activity_at` は、ほかの記録と同じく、この記録の時刻になる
 3. コミットのあと、知らせ `conversation_auto_closed` (`conversation_id`、`closed_at`) を画面のサーバーへ送る。画面のサーバーは、会話とスレッドの通知のうち `closed_at` より前に作ったものの ID を、取り下げの印の有無を問わずに集め、端末へ取り下げを送る。送る口は「閉じる」の手順 7 と同じものを使う。印の付いた通知も集めるのは、一覧の読み直しが先に印だけを付け、端末の通知が残ることがあるためである
 4. 続けて、会話の記録を足したときと同じ知らせ (`kind` が `conversation`) を送る。画面のサーバーは `auto_closed` の記録を配信し、配信の `inbox` へこの会話の id を入れた `changed` を送る (`features/runtime.md`「配信 (`/ws`)」)
 5. 会話と、閉じていないスレッドの実行を手放す (`features/runtime.md`「Agent SDK を包む Port」の、会話を手放すとき)。会話ごとの直列の処理の中で行う。手放すのは、元の会話がまだ閉じていて、手放す会話やスレッドがその時点で `idle` か `stopped` (`user`) のときだけである。手放す前に開発者が送っていれば、その会話かスレッドは動いているので、手放さない
@@ -210,12 +210,12 @@ Space b (または :convs) で、主のウィンドウ「会話とスレッド�
 2. ランナーで会話の終了を先に予約し、そのスレッドも 1 件ずつ予約する。動いている AI を止め、実行を手放す。ランナーにつながらなければ 503 にし、何も消さない
 3. 会話とスレッドの、取り下げていない通知を取り下げる。取り下げの push も送る (`features/inbox.md`「ほかの端末の通知を消す」の口を呼ぶ)
 4. トランザクションの中で予約が有効であることを確かめる。同じトランザクションで、対象の会話とスレッドの行と、それらを対象とする `notifications` の行を消す
-5. イベント・書きかけ・届く前の指示・送る前の回答・ストック・目次・質問は、外部キーの `ON DELETE CASCADE` で同時に消える (DESIGN.md「データスキーマ」)
+5. イベント・書きかけ・届く前の指示・送る前の回答・ストック・質問は、外部キーの `ON DELETE CASCADE` で同時に消える (DESIGN.md「データスキーマ」)
 6. スレッドを消したときは、同じトランザクションで、元の会話のストックのうち、そのスレッドを指す件の `thread_conversation_id` を空にする
-7. コミットのあと、会話とスレッドの画像のディレクトリ (`<データのディレクトリ>/images/<conversation_id>/`。貼り付けた画像とツールの結果の画像。`features/runtime.md`「書くプロセスの分担」) と、決まったことのファイル (`<データのディレクトリ>/decisions/<conversation_id>.md`。`features/recap.md`「決まったことのファイル」) を消す。ファイルは、そのファイルの排他を取ってから消す。消せなかったファイルはログに残し、応答は成功にする
+7. コミットのあと、会話とスレッドの画像のディレクトリ (`<データのディレクトリ>/images/<conversation_id>/`。貼り付けた画像とツールの結果の画像。`features/runtime.md`「書くプロセスの分担」) を消す。消せなかったディレクトリはログに残し、応答は成功にする
 8. 配信の `inbox` へ `changed` を送る。元の会話が残る場合は、その会話にもストックとスレッドの `changed` を送る。削除した会話を開いているタブは、次の API 呼び出しで 404 を受ける
 
-- 消さないもの: worktree とそのファイル、以前の置き場所 (プロジェクトの `docs/decisions/`) に残った決まったことのファイル (`features/recap.md`「以前の置き場所からの写し」)、Claude Code の会話の記録、タイムラインのファイル
+- 消さないもの: worktree とそのファイル、Claude Code の会話の記録、タイムラインのファイル、旧版が残した決まったことのファイル (`features/operations.md`「データの置き場所」の `decisions/`)
 - この会話から作った issue も消さない。`issues.created_conversation_id` はそのまま残し、issue の画面が「作った会話は削除されています」と出す (`features/issue.md`)
 - 確認は y / n で挟む (方針 P6、DESIGN.md「画面の共通の作り」)。確認で y 以外を押したら、お知らせ「やめました」を出して何もしない
 
@@ -332,8 +332,8 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | 締めくくりの確認 → conversations、conversation_events、issues、stock_items | ユースケース | `src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
 | 閉じる → conversations (`closed_at`)、notifications | ユースケース | `src/server/modules/conversation/usecase/close.ts` | 足す |
 | 開き直す → conversations (`closed_at`) | ユースケース | `src/server/modules/conversation/usecase/reopen.ts` | 足す |
-| 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`)。コミットのあとに画像のディレクトリと決まったことのファイルを消す | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
-| 削除で消すファイルの口と、その実物の配線 (画像と決まったことのファイル) | ドメイン、インフラ | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
+| 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`)。コミットのあとに画像のディレクトリを消す | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
+| 削除で消す画像のディレクトリの口と、その実物の配線 | ドメイン、インフラ | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
 | 会話とスレッドの一覧 → conversations、issues | ユースケース | `src/server/modules/conversation/usecase/list-conversations.ts` | 足す |
 | issue と会話の検索 → issues、conversations | ユースケース | `src/server/modules/conversation/usecase/search.ts` | 足す |
 | git と gh を実行する口 (GitPort) の実物。`features/runtime.md`「実装の配置」の土台に足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
@@ -388,7 +388,6 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | （US-084）自動で閉じた会話に続きを送って再開すると、新しい issue を作るまでは、質問なしで応答が終わっても閉じない | 結合 |
 | （US-084）閉じていないスレッドの AI が動いているときは、issue を作った応答が質問なしで終わっても、会話は閉じない | 結合 |
 | （US-048）会話の削除を選んで確認に答えると、会話とそのスレッドが削除される | 結合 |
-| （US-048）会話を削除すると、その会話とスレッドの決まったことのファイルも消える | 結合 |
 | （US-062）語を入力して検索すると、一致する issue と会話が並び、選ぶと開く | 結合 |
 | （US-024）会話を閉じる、探す、再開するまでを、Vim と同じ操作感のキーボード操作だけで行える | E2E |
 

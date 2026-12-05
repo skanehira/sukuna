@@ -110,7 +110,7 @@ plist の中身:
 
 | ディレクトリ | パス | 既定のパス (環境変数が無いとき) | 置くもの |
 | --- | --- | --- | --- |
-| データのディレクトリ | `$XDG_DATA_HOME/sukuna` | `~/.local/share/sukuna` | 失うと困るもの (データベース、画像、決まったことのファイル、鍵、バックアップ) |
+| データのディレクトリ | `$XDG_DATA_HOME/sukuna` | `~/.local/share/sukuna` | 失うと困るもの (データベース、画像、鍵、バックアップ) |
 | 状態のディレクトリ | `$XDG_STATE_HOME/sukuna` | `~/.local/state/sukuna` | 再起動のあとも残すが、失っても作り直せるもの (ログ、ロック、子プロセスの記録、復元の受け渡し) |
 | 実行時のディレクトリ | `$XDG_RUNTIME_DIR/sukuna` | 状態のディレクトリ | プロセスが動いているあいだだけ要るもの (ランナーのソケット) |
 
@@ -129,12 +129,12 @@ plist の中身:
 | --- | --- | --- |
 | `sukuna.db` (と `-wal`・`-shm`) | SQLite のデータベース | 両方 |
 | `images/<conversation_id>/` | 貼り付けた画像とツールの結果の画像。名前と記録の形は `features/runtime.md`「書くプロセスの分担」 | 画面のサーバー (貼り付けた画像)、ランナー (ツールの結果の画像) |
-| `decisions/<conversation_id>.md` | 会話ごとの決まったことの一覧。形と書き方は `features/recap.md`「決まったことのファイル」 | ランナー (番ごとの更新、以前の置き場所からの写し)、画面のサーバー (開発者が直す、読み出しのときの写し、会話の削除) |
 | `vapid.json` | Web Push の VAPID の鍵 (権限 0600) | 導入のコマンド |
 | `backups/` | バックアップ (下の「バックアップ」) | ランナー、復元の処理 |
 | `restore-db.tmp` (と `-journal`・`-wal`・`-shm`) | 復元で置き換える前のデータベースの写し (復元のあいだだけある) | 復元の処理 |
 
 - `restore-db.tmp` は、`sukuna.db` と同じディレクトリに置く。名前の付け替えでデータベースと置き換えるので、別のボリュームに置くと失敗するためである
+- `decisions/` が残っていても、アプリは読み書きしない。要らなければ消してよい。状態のディレクトリの `runner/recap/` も同じである
 
 状態のディレクトリの中身:
 
@@ -142,7 +142,6 @@ plist の中身:
 | --- | --- | --- |
 | `logs/` | 3 つのプロセスのログ | launchd |
 | `runner/children` | ランナーが起動した Claude Code の子プロセスの PID (`features/runtime.md`「ランナーの再起動」) | ランナー |
-| `runner/recap/` | 決定ファイルの置換前に一時保存する差分とハッシュ (`features/recap.md`「番ごとの更新」) | ランナー |
 | `runner-build.sha` | 前回入れ替えたランナーの成果物のハッシュ (下の「更新」) | 導入のコマンド |
 | `worktree-leases/` | worktree の共有排他に使うファイル (`features/worktree-terminal.md`「実装の配置」) | 両方 |
 | `project-run-leases/` | プロジェクトの実行の共有排他に使うファイル | 両方 |
@@ -195,7 +194,6 @@ node dist/server/install.js update
 - バックアップの id は、ファイル名から先頭の `sukuna-` と末尾の `.db` を外したものとする。`sukuna-2026-11-26.db` は `2026-11-26`、`before-restore-20261125-101500.db` は `before-restore-20261125-101500` になる
 - 結果は `settings` の `backup_status` (`{ "lastAt": <時刻>, "lastError": <文か null> }`) に書く。失敗しても、次の 03:00 まで取り直さない
 - 会話の画像 (`images/`) は含めない。復元したあとに無い画像は、会話の表示で見つからないと出す (`features/conversation.md`)
-- 決まったことのファイル (`decisions/`) も含めない。復元しても、ファイルは復元の前のまま残る (`features/recap.md`「決まったことのファイル」)
 
 ### 復元
 
