@@ -1242,7 +1242,7 @@ function PC() {
   useEffect(() => { const el = windowRow.current; if (!el) return; const ro = new ResizeObserver(() => setRowRem(el.getBoundingClientRect().width / parseFloat(getComputedStyle(document.documentElement).fontSize))); ro.observe(el); return () => ro.disconnect(); }, []);
   const shownW = rowRem === null ? rightW : fitRight(rightW, rowRem);
   const [rstack, setRstack] = useKept("pc.rstack", []);
-  const [mode, setMode] = useState(() => (load("once.pc.fieldEdit", null) ? "INSERT" : load("pc.hist", [{}]).slice(-1)[0].s === "terminal" ? "TERMINAL" : "NORMAL"));
+  const [mode, setMode] = useState(() => (load("once.pc.fieldEdit", null) ? "INSERT" : load("pc.hist", [{}]).slice(-1)[0].s === "terminal" && !load("pc.termDemo", false) ? "TERMINAL" : "NORMAL"));
   const [stock, setStock] = useKept("pc.stock", []);
   const [threads, setThreads] = useKept("pc.threads", []);
   const [queue, setQueue] = useKept("pc.queue", []);
@@ -1263,7 +1263,7 @@ function PC() {
   const [sent, setSent] = useKept("pc.sent", []);
   const [input, setInput] = useState(() => once("pc.input"));
   const [cmd, setCmd] = useState("");
-  const [term, setTerm] = useState(["$ "]);
+  const [term, setTerm] = useState(() => (load("pc.termDemo", false) ? TERM_DEMO : ["$ "]));
   const [msg, setMsg] = useState(null);
   /* AI の質問への回答。選んだだけ・書いただけでは送らず、「回答をまとめて送る」で 1 通にして送る */
   const [answers, setAnswers] = useKept("pc.answers", {});
@@ -2261,6 +2261,8 @@ const STOCK_DEMO = [
   { id: 1, kind: "指示", text: "期限は設定値から読むようにして", quote: [CONV[at("limit")].t], key: "conv-shop-api--0--0-", line: at("limit"), line2: at("limit"), ckey: "shop-api--0-conv-" },
   { id: 2, kind: "質問", text: "定期処理の負荷は問題ない?", quote: [CONV[at("q1") + 1].t], key: "conv-shop-api--0--0-", line: at("q1") + 1, line2: at("q1") + 1, ckey: "shop-api--0-conv-" },
 ];
+/* ターミナルの Normal モードの画面に出す出力の見本 */
+const TERM_DEMO = ["$ vp test", "", " RUN  v3.2.4 /Users/dev/booking-web", "", " ✓ src/calendar/holiday.test.ts (6 tests) 12ms", " ✗ src/calendar/month.test.ts > 祝日を赤く表示する", "   AssertionError: expected 'black' to be 'red'", "", " Test Files  1 failed | 1 passed (2)", "      Tests  1 failed | 6 passed (7)", "$ "];
 const QUEUE_DEMO = [{ id: 1, text: "BOM 付きのときも確かめて" }, { id: 2, text: "終わったらテストの件数を教えて" }];
 const SKETCH_VIEWS = {
   "pc-home": pc({ s: "home" }),
@@ -2317,6 +2319,7 @@ const SKETCH_VIEWS = {
   "pc-grep": pc({ s: "grep", tab: 0 }, null, { keep: { "pc.query": "reserve" } }),
   "pc-search": pc({ s: "search", tab: 0 }, null, { keep: { "pc.query": "在庫" } }),
   "pc-terminal": pc({ s: "terminal", tab: 0 }),
+  "pc-terminal--normal": pc({ s: "terminal", tab: 0 }, null, { keep: { "pc.termDemo": true } }),
   "pc-help": pc({ s: "help", tab: 0 }),
   "pc-settings": pc({ s: "settings", tab: 0 }),
   "pc-settings--number": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldAt": "実装の同時実行" } }),
