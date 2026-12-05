@@ -153,6 +153,20 @@ describe("replaceAllLines", () => {
     expect(contentText(after)).toBe("並べ替えた行\n届く前の指示");
     expect(applySpecs(contentText(before), specs)).toBe(contentText(after));
   });
+
+  it("4 行目の書き換えと最後の行の手前への 3 行の追記を同時に渡すと、変わった 2 か所だけの変更になる", () => {
+    const before = createContent(["一", "二", "三", "四", "五", "六"].map(text));
+
+    const { specs } = replaceAllLines(
+      before,
+      ["一", "二", "三", "四改", "五", "追1", "追2", "追3", "六"].map(text),
+    );
+
+    expect(specs).toEqual([
+      { from: 6, to: 7, insert: "四改" },
+      { from: 10, to: 10, insert: "追1\n追2\n追3\n" },
+    ]);
+  });
 });
 
 describe("複数区画を同時に確定する", () => {

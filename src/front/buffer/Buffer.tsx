@@ -679,7 +679,7 @@ export function Buffer({
       replaceAll(allLines, { ready = true, missingCursorTarget, position } = {}) {
         enqueue(
           { kind: "replaceAll", missingCursorTarget, position },
-          (base) => replaceAllLines(base, allLines),
+          (base) => replaceAllLines(base, numberMenus(allLines)),
           ready,
         );
       },

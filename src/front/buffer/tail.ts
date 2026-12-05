@@ -1,4 +1,5 @@
 import type { LineInfo } from "./line";
+import { diffLines } from "./line-diff";
 
 export const BUFFER_LINE_SEPARATOR = "\n";
 
@@ -48,14 +49,6 @@ function tailLineCount(content: BufferContent): number {
   return TAIL_ORDER.reduce((count, part) => count + content.tail[part].length, 0);
 }
 
-export function lineOffset(content: BufferContent, line: number): number {
-  const lines = contentLines(content);
-  if (line >= lines.length) return contentText(content).length;
-  let offset = 0;
-  for (let index = 0; index < line; index += 1) offset += lines[index].text.length + 1;
-  return offset;
-}
-
 export function tailPartRange(content: BufferContent, part: TailPart): LineRange {
   let from = content.committed.length;
   for (const name of TAIL_ORDER) {
@@ -65,22 +58,29 @@ export function tailPartRange(content: BufferContent, part: TailPart): LineRange
   return { from, to: from };
 }
 
-function lineRangeChange(
-  content: BufferContent,
-  from: number,
-  to: number,
-  newLines: LineInfo[],
-): ChangeSpec {
-  const total = contentLines(content).length;
-  const fromOffset = lineOffset(content, from);
-  const toOffset = lineOffset(content, to);
-  const insert = newLines.map((line) => line.text).join(BUFFER_LINE_SEPARATOR);
+function lineStarts(content: BufferContent): number[] {
+  const starts: number[] = [];
+  let offset = 0;
+  for (const line of contentLines(content)) {
+    starts.push(offset);
+    offset += line.text.length + 1;
+  }
+  starts.push(Math.max(0, offset - 1));
+  return starts;
+}
 
-  if (newLines.length === 0) {
+function rangeChange(starts: number[], from: number, to: number, texts: string[]): ChangeSpec {
+  const total = starts.length - 1;
+  const end = starts[total];
+  const fromOffset = starts[from];
+  const toOffset = starts[to];
+  const insert = texts.join(BUFFER_LINE_SEPARATOR);
+
+  if (texts.length === 0) {
     if (from === to) return { from: fromOffset, to: fromOffset, insert: "" };
     if (to < total) return { from: fromOffset, to: toOffset, insert: "" };
-    if (from === 0) return { from: 0, to: contentText(content).length, insert: "" };
-    return { from: fromOffset - 1, to: contentText(content).length, insert: "" };
+    if (from === 0) return { from: 0, to: end, insert: "" };
+    return { from: fromOffset - 1, to: end, insert: "" };
   }
 
   if (from === to) {
@@ -99,6 +99,20 @@ function lineRangeChange(
     to: toOffset,
     insert: insert + (to < total ? BUFFER_LINE_SEPARATOR : ""),
   };
+}
+
+function lineRangeChange(
+  content: BufferContent,
+  from: number,
+  to: number,
+  newLines: LineInfo[],
+): ChangeSpec {
+  return rangeChange(
+    lineStarts(content),
+    from,
+    to,
+    newLines.map((line) => line.text),
+  );
 }
 
 function usedSpecs(specs: ChangeSpec[]): ChangeSpec[] {
@@ -186,9 +200,23 @@ export function replaceLines(
 export function replaceAllLines(content: BufferContent, lines: LineInfo[]): BufferOp {
   const next: BufferContent = { committed: [...lines], tail: content.tail };
   const total = next.committed.length + tailLineCount(next);
+  const before = content.committed.map((line) => line.text);
+  const starts = lineStarts(content);
+  const specs = diffLines(
+    before,
+    lines.map((line) => line.text),
+  ).map((edit) =>
+    edit.to - edit.from === 1 && edit.lines.length === 1
+      ? {
+          from: starts[edit.from],
+          to: starts[edit.from] + before[edit.from].length,
+          insert: edit.lines[0],
+        }
+      : rangeChange(starts, edit.from, edit.to, edit.lines),
+  );
   return {
     content: next,
-    specs: usedSpecs([lineRangeChange(content, 0, content.committed.length, lines)]),
+    specs: usedSpecs(specs),
     rebuild: { from: 0, to: total },
   };
 }
