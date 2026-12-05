@@ -71,6 +71,10 @@ input, textarea, select { color:var(--ink); }
 .iw-line.app-skel { background-image:linear-gradient(var(--raised), var(--raised)); background-size:60% 12px; background-repeat:no-repeat; background-position:8px center; animation:pulse 2s cubic-bezier(0.4,0,0.6,1) infinite; }
 /* カーソルの行は行全体の地を raised にする。メニューの行は行に地を付けず、ボタンで示す。操作中でないウィンドウでは地を付けない */
 .iw:focus-within .iw-cur { background-color:var(--raised); }
+/* ツリーとファイルツリーの行は折り返さずに「…」で切る。切れた行のうち、操作中のカーソルの行とマウスを乗せた行は、全文を行の上に重ねて出す (buffer-ui.md「ツリーの行の省略」) */
+.iw-line.iw-clip { white-space:pre !important; overflow:hidden; text-overflow:ellipsis; overflow-wrap:normal; }
+.iw-full { position:fixed; z-index:30; white-space:pre; overflow:hidden; text-overflow:ellipsis; border:1px solid var(--line); border-radius:6px; box-sizing:border-box; }
+.iw-tree .iw-full { padding:0 8px 0 4px; } .iw-right .iw-full { padding:0 12px 0 4px; }
 .iw .iw-vis, .iw:focus-within .iw-vis { background-color:var(--sel); }
 </style>
 <script>
@@ -84,7 +88,7 @@ tailwind.config = { theme: { extend: {
 <body>
 <div id="root"></div>
 <script type="text/babel" data-type="module" data-presets="react">
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { EditorState, RangeSetBuilder, Prec } from "@codemirror/state";
 import { EditorView, Decoration, WidgetType, drawSelection, highlightActiveLine, gutter, GutterMarker } from "@codemirror/view";
@@ -884,6 +888,19 @@ function ItemBody({ l, cur, onFieldText, onFieldSave, onFieldCancel }) {
   });
   return l.t || " ";
 }
+/* 切れた行の全文の表示。行と同じ位置から出し、画面の右端から 8px 内側を越えるなら左へ寄せる。画面に収まらなければ左端 8px から出して切る */
+function FullLine({ row, text, cls, bg, onEnter, onLeave, onPick, onOpen }) {
+  const [pos, setPos] = useState(null);
+  useLayoutEffect(() => {
+    const line = row?.querySelector(".iw-line");
+    if (!line || line.scrollWidth <= line.clientWidth) { setPos(null); return; }
+    const r = line.getBoundingClientRect(), vw = document.documentElement.clientWidth, w = line.scrollWidth + 2;
+    setPos({ left: w > vw - 16 ? 8 : Math.min(r.left - 1, vw - 8 - w), top: r.top - 1, height: r.height + 2, maxWidth: vw - 16 });
+  }, [row, text]);
+  if (!pos) return null;
+  return <div className={`iw-full ${cls}`} data-sketch-change="tree-clip:全文の表示" style={{ left: pos.left, top: pos.top, minHeight: pos.height, maxWidth: pos.maxWidth, background: bg }}
+    onMouseEnter={onEnter} onMouseLeave={onLeave} onMouseDown={onPick} onDoubleClick={onOpen}>{text}</div>;
+}
 function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, range, change, act, onKeys, onMode, onView, onFocus, onLine, onFieldText, onFieldSave, onFieldCancel }) {
   if (crash) throw new Error("demo");
   const host = useRef(null), rows = useRef([]), seq = useRef(""), count = useRef(""), latest = useRef({}), lines = linesProp;
@@ -899,6 +916,8 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
     return place(startLine ?? POS["iw:" + posKey] ?? top);
   });
   const [vis, setVis] = useState(null);
+  const [hover, setHover] = useState(-1), [focused, setFocused] = useState(false);
+  const clips = (l) => !!l && (side === "tree" || (side === "right" && (l.k === "file" || l.k === "dir")));
   latest.current = { act, onKeys, onMode, onFocus, onLine, lines, cur, vis, range };
   /* 行の並びが変わっても、カーソルは同じ番目の行に残す (置けない行なら次の置ける行へ) */
   useEffect(() => { setCur((c) => place(c)); }, [lines.length]);
@@ -953,7 +972,7 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
   const lo = vis === null ? -1 : Math.min(cur, vis), hi = vis === null ? -1 : Math.max(cur, vis);
   return (
     <div ref={host} tabIndex={0} role="listbox" aria-label="部品のウィンドウ" {...(change ? { "data-sketch-change": change } : {})} className={`iw iw-${side === "tree" ? "tree" : side === "right" ? "right" : "main"}`}
-      style={{ fontSize: SIZE[side][0], lineHeight: SIZE[side][1] + "px" }} onKeyDown={onKeyDown} onFocus={() => latest.current.onFocus?.()}>
+      style={{ fontSize: SIZE[side][0], lineHeight: SIZE[side][1] + "px" }} onKeyDown={onKeyDown} onFocus={() => { setFocused(true); latest.current.onFocus?.(); }} onBlur={(e) => { if (!host.current?.contains(e.relatedTarget)) setFocused(false); }}>
       <div style={side === "list" || side === "table" ? { maxWidth: `calc(64rem + ${SIGN_W[side]}px)` } : undefined}>
         {lines.map((l, i) => {
           if (isBtn(l) && sameRow(lines[i - 1], l)) return null;
@@ -973,9 +992,10 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
             );
           }
           const top = padTop(lines, i), gapT = top - (PAD[l.k] || 0), gapB = padBottom(lines, i);
-          const cls = (LINE[l.k] || "") + (l.opt ? " app-opt" : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
+          const cls = (LINE[l.k] || "") + (l.opt ? " app-opt" : "") + (clips(l) ? " iw-clip" : "") + (i === cur && vis === null ? " iw-cur" : "") + (i >= lo && i <= hi ? " iw-vis" : "");
           return (
-            <div key={i} ref={(el) => { rows.current[i] = el; }} className="iw-row" onMouseDown={() => { if (!NOCUR(l) && (!range || (i >= range[0] && i <= range[1]))) setCur(i); }} onDoubleClick={() => latest.current.act?.("enter")}>
+            <div key={i} ref={(el) => { rows.current[i] = el; }} className="iw-row" onMouseDown={() => { if (!NOCUR(l) && (!range || (i >= range[0] && i <= range[1]))) setCur(i); }} onDoubleClick={() => latest.current.act?.("enter")}
+              onMouseEnter={() => setHover(i)} onMouseLeave={(e) => { if (!e.relatedTarget?.closest?.(".iw-full")) setHover((h) => (h === i ? -1 : h)); }}>
               <span className="iw-sign" style={{ width: SIGN_W[side], fontSize: side === "list" ? 8 : 12, paddingTop: top || undefined }}>{marks?.[i] || ""}</span>
               <div className={`iw-line ${cls}`} {...(l.change || l.k === "shot" ? { "data-sketch-change": l.change || "153:ツールの結果の画像" } : {})}
                 style={{ paddingTop: PAD[l.k] || undefined, ...(gapT || gapB ? { borderTop: `${gapT}px solid transparent`, borderBottom: `${gapB}px solid transparent`, backgroundClip: "padding-box" } : {}) }}>
@@ -985,6 +1005,12 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
           );
         })}
       </div>
+      {[...new Set([...(focused ? [cur] : []), hover])].filter((i) => i >= 0 && clips(lines[i])).map((i) => (
+        <FullLine key={i} row={rows.current[i]} text={lines[i].t} cls={LINE[lines[i].k] || ""}
+          bg={i >= lo && i <= hi ? "var(--sel)" : focused && i === cur ? "var(--raised)" : "var(--surface)"}
+          onEnter={() => setHover(i)} onLeave={(e) => { if (!rows.current[i]?.contains(e.relatedTarget)) setHover(-1); }}
+          onPick={() => setCur(i)} onOpen={() => latest.current.act?.("enter")} />
+      ))}
     </div>
   );
 }
