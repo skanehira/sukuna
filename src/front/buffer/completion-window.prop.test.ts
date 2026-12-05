@@ -70,6 +70,18 @@ test.prop([text, text, plain, plain])(
   },
 );
 
+test.prop([text, text, plain, plain])(
+  "語を続ける候補を入れた本文は、語の前の文、入れる文、カーソルの後ろの文を空白を置かずにつなぎ、カーソルを入れる文の直後に置く",
+  (before, after, typed, insert) => {
+    const value = `${before}${typed}${after}`;
+    const word = { from: before.length, to: before.length + typed.length };
+    expect(acceptCompletion(value, word, insert, true)).toEqual({
+      text: `${before}${insert}${after}`,
+      cursor: before.length + insert.length,
+    });
+  },
+);
+
 it.each([
   { value: "/dev 設計して", cursor: 4, word: { index: 0, from: 0, to: 4, query: "dev" } },
   { value: "直して。@src/or", cursor: 11, word: { index: 1, from: 4, to: 11, query: "src/or" } },

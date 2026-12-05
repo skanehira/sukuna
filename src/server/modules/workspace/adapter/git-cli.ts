@@ -23,6 +23,7 @@ import {
   type WorktreeError,
   type WorktreeGitPort,
 } from "../domain/worktree-ports";
+import type { IgnorePort } from "../domain/ports";
 
 export interface GitRunner {
   run(args: string[], opts: CommandOptions): Promise<CommandResult>;
@@ -377,6 +378,20 @@ export function createProjectGit(git: GitRunner): import("../domain/project-sett
       );
     },
     origin: (cwd) => read(cwd, "remote", "get-url", "origin"),
+  };
+}
+
+export function createIgnoreCheck(git: GitRunner = createGitCli()): IgnorePort {
+  return {
+    async ignored(cwd, paths, signal) {
+      const result = await git.run(["check-ignore", "-z", "--stdin"], {
+        cwd,
+        stdin: `${paths.join("\0")}\0`,
+        signal,
+      });
+      if (result.exitCode > 1) return new Set();
+      return new Set(result.stdout.split("\0").filter(Boolean));
+    },
   };
 }
 

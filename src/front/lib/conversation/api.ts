@@ -1,5 +1,8 @@
 import type { ConversationApi } from "./types";
-import { conversationCommandsSchema } from "../../../shared/conversation/api";
+import {
+  conversationCommandsSchema,
+  conversationDirectorySchema,
+} from "../../../shared/conversation/api";
 import { filesResponseSchema } from "../../../shared/files";
 
 export class ConversationApiError extends Error {
@@ -79,5 +82,9 @@ export function createConversationApi(fetcher: typeof fetch): ConversationApi {
       );
       return { files, truncated };
     },
+    directory: async (id, directory) =>
+      conversationDirectorySchema.parse(
+        await request<unknown>(`${path(id)}/directory?path=${encodeURIComponent(directory)}`),
+      ),
   };
 }

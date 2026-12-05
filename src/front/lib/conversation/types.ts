@@ -2,6 +2,7 @@ import type { PublicStatusLine } from "../../../shared/status-line";
 import type { Answers, ConversationEvent, RunState, StopReason } from "../../../shared/events";
 import type {
   ConversationContent,
+  ConversationDirectory,
   ConversationDraft,
   ConversationDraftRequest,
   ConversationMessage,
@@ -45,6 +46,7 @@ export type Snapshot = {
 };
 export type Commands = { commands: { name: string; description: string }[]; loading: boolean };
 export type FileList = { files: string[]; truncated: boolean };
+export type DirectoryListing = ConversationDirectory;
 export type Project = {
   id: string;
   name: string;
@@ -85,4 +87,5 @@ export type ConversationApi = {
   upload(this: void, id: string, file: File): Promise<{ image: { id: string } }>;
   commands(this: void, id: string): Promise<Commands>;
   files(this: void, id: string): Promise<FileList>;
+  directory(this: void, id: string, path: string): Promise<DirectoryListing>;
 };

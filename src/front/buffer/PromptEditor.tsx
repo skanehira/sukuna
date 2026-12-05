@@ -210,7 +210,7 @@ export function PromptEditor({
       if (!item) return;
       const { word } = shown;
       const doc = view.state.doc.toString();
-      const next = acceptCompletion(doc, word, item.insert);
+      const next = acceptCompletion(doc, word, item.insert, item.continues);
       view.dispatch({
         changes: {
           from: word.from,

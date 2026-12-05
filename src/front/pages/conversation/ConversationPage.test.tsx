@@ -106,6 +106,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     upload: async () => ({ image: { id: "image-1" } }),
     commands: async () => ({ commands: skillList, loading: false }),
     files: async () => ({ files: [], truncated: false }),
+    directory: async () => ({ entries: [], truncated: false, status: "listed" }),
     ...overrides,
   };
 }
@@ -1430,6 +1431,129 @@ describe("会話の画面", () => {
       notice: null,
     });
   });
+  it("（US-082）@~/ のようにパスで書き始めると、そのディレクトリの直下が並び、ディレクトリを Enter で入れると空白を置かずに中が並び、ファイルは @<パス> で、空白を含むディレクトリは引用符で囲んで入れる", async () => {
+    const listings: Record<string, Awaited<ReturnType<ConversationApi["directory"]>>> = {
+      "~/": {
+        entries: [
+          { name: "srv.log", directory: false },
+          { name: "src", directory: true },
+          { name: "docs", directory: true },
+        ],
+        truncated: false,
+        status: "listed",
+      },
+      "~/src/": {
+        entries: [
+          { name: "shop-web", directory: true },
+          { name: "my notes", directory: true },
+          { name: "app.ts", directory: false },
+        ],
+        truncated: false,
+        status: "listed",
+      },
+    };
+    const directory = vi.fn<ConversationApi["directory"]>(async (_id, path) => listings[path]!);
+    const files = vi.fn<ConversationApi["files"]>(async () => ({ files: [], truncated: false }));
+    await mount(fakeApi({ directory, files }));
+    key(main(), "i");
+    type(prompt(), "直して @~/sr");
+    await flush();
+    const listed = completionRows();
+    key(prompt(), "Enter");
+    const entered = prompt().state.doc.toString();
+    await flush();
+    const inside = completionRows();
+    key(prompt(), "Enter");
+    type(prompt(), "と @~/src/my");
+    key(prompt(), "Enter");
+    expect({
+      listed,
+      entered,
+      inside,
+      text: prompt().state.doc.toString(),
+      loaded: directory.mock.calls,
+      files: files.mock.calls,
+    }).toEqual({
+      listed: [">~/src/ ", " ~/srv.log "],
+      entered: "直して @~/src/",
+      inside: [">~/src/app.ts ", " ~/src/my notes/ ", " ~/src/shop-web/ "],
+      text: '直して @~/src/app.ts と @"~/src/my notes/" ',
+      loaded: [
+        ["c1", "~/"],
+        ["c1", "~/src/"],
+      ],
+      files: [],
+    });
+  });
+  it.each([
+    {
+      name: "読めないと失敗の案内を出し、覚えずに次に打ったときに読み直す",
+      responses: [
+        new ConversationApiError(503, "runner_unavailable", "サーバーにつながりません"),
+        { entries: [{ name: "a.ts", directory: false }], truncated: false, status: "listed" },
+      ],
+      settled: "ファイルの一覧を読み込めませんでした: サーバーにつながりません",
+      after: [">~/src/a.ts "],
+      calls: ["~/src/", "~/src/"],
+    },
+    {
+      name: "5,000 件で切れた中身では、下の段に先頭から探していると出す",
+      responses: [
+        { entries: [{ name: "a.ts", directory: false }], truncated: true, status: "listed" },
+      ],
+      settled: "1 件　項目が多いため、名前の順の先頭 5,000 件から探しています",
+      after: [">~/src/a.ts "],
+      calls: ["~/src/"],
+    },
+    {
+      name: "読む権限が無いか読み切れないディレクトリでは、読めない案内を出す",
+      responses: [{ entries: [], truncated: false, status: "unreadable" }],
+      settled: "ディレクトリを読めません: ~/src/",
+      after: "ディレクトリを読めません: ~/src/",
+      calls: ["~/src/"],
+    },
+    {
+      name: "無いディレクトリでは、ウィンドウを出さない",
+      responses: [{ entries: [], truncated: false, status: "missing" }],
+      settled: null,
+      after: null,
+      calls: ["~/src/"],
+    },
+  ] as const)(
+    "@ の語のパスのディレクトリの中: $name",
+    async ({ responses, settled, after, calls }) => {
+      const queue = [...responses];
+      let release = () => {};
+      const directory = vi.fn<ConversationApi["directory"]>(async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const next = queue.shift()!;
+        if (next instanceof Error) throw next;
+        return { ...next, entries: [...next.entries] };
+      });
+      const { controller } = await mount(fakeApi({ directory }));
+      key(main(), "i");
+      type(prompt(), "@~/src/");
+      const loading = completionRows();
+      await act(async () => release());
+      const rows = completionRows();
+      const shown = Array.isArray(rows)
+        ? screen.getByLabelText("補完の候補").lastElementChild!.firstElementChild!.textContent
+        : rows;
+      type(prompt(), "a");
+      await act(async () => release());
+      expect({
+        rows: [loading, shown, completionRows()],
+        calls: directory.mock.calls.map(([, path]) => path),
+        notice: controller.snapshot().notice,
+      }).toEqual({
+        rows: ["ファイルを読み込んでいます…", settled, after],
+        calls,
+        notice: null,
+      });
+    },
+  );
   it("@ の語を打ち終えたあいだにファイルの一覧の失敗が届くと、次に @ を打ったときに読み直して候補を並べる", async () => {
     const responses: (Error | { files: string[]; truncated: boolean })[] = [
       new ConversationApiError(503, "runner_unavailable", "サーバーにつながりません"),
