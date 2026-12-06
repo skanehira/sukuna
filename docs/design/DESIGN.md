@@ -124,6 +124,9 @@ flowchart LR
 
 - コマンドは `vp` に揃え、`pnpm`・`vite`・`vitest` を直接実行しない
 - `vp dev` は画面サーバーとランナーを起動する。ランナーのソケットに接続できれば、そのランナーを使う。`vp dev` の終了や全体の再起動では、自分が起動したランナーを止める
+- `vp dev` は、Vite の依存の事前変換 (dependency pre-bundling) の結果を `node_modules/.vite-dev` に置く。`vite.config.ts` のルートの `cacheDir` で決める
+  - 理由: 一部のテストは、設定ファイルを使わない Vite のサーバーを作る (`configFile: false`)。そのサーバーは、既定の置き場所 `node_modules/.vite` を自分の設定で作り直す。開発サーバーが同じ場所を使うと、動いている間に事前変換したファイルが消える。消えたファイルを初めて読むと、開発サーバーは 504 (Outdated Optimize Dep) を返し、Mermaid の図などが描けなくなる
+  - 採らなかった案: Vite のサーバーを作るテストごとに、別の `cacheDir` を渡す。テストを足すときに渡し忘れると、同じことが起きる
 - 入出力を持たない関数で入力の組み合わせが多いものは、fast-check の property テストで性質を確かめる。ファイルは対象の隣に `<対象>.prop.test.ts` の名前で置く。性質には、対象を何もしない処理に置き換えると落ちる正の性質を 1 つ以上入れる。不変条件だけでは、何もしない処理でも通るためである
 - property テストの seed は、いつものテストでは実行のたびに変わり、落ちたテストの名前に出る。Stryker が流すときだけ、`src/test/fast-check.ts` が seed を固定する。変異ごとに入力が変わると、同じ変異でも、捕まえたかどうかが実行のたびに変わるためである
 - 変異テストの設定は `stryker.config.json` に置き、レポートは `reports/mutation/mutation.html` に出る。`mutation:changed` は `scripts/mutation-changed.sh` を呼び、基準から変えた `src` のソース (テスト・`.d.ts`・`src/test/` を除く) の、変えた行だけを対象にする。行の範囲は、Stryker の `--mutate` に `<パス>:<開始行>-<終了行>` の形で渡す。数行だけ変えたファイルでも、変えていない行は変異させない。対象の行が無ければ流さずに終わる
