@@ -92,6 +92,11 @@ test("（US-065）一覧で Space n を押し、プロジェクトの欄に名�
 });
 
 test("キーだけで会話を始め、指示を送り、2 問に答えると AI が続きを返す", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
+  });
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
   await expect(inbox.getByRole("listbox")).toBeFocused();
@@ -125,6 +130,7 @@ test("キーだけで会話を始め、指示を送り、2 問に答えると AI
     conversation.getByText("選んだ方針で設計を進めます。", { exact: true }),
   ).toBeVisible();
   await capture(page, "回答を送り、AI の続きが表示された状態");
+  expect(errors).toEqual([]);
 });
 
 test("（US-046）指示をまだ送っていない会話でも、入力欄の先頭で / を打つとスキルが候補のウィンドウに並び、Ctrl+n で選んで Enter を押すと /<スキルの名前> が入力欄に入る", async ({
