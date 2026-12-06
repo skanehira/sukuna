@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { capture } from "./evidence";
+import { startInProjectDirectory } from "./start-conversation";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
@@ -28,12 +29,7 @@ async function openConversationPrompt(page: Page) {
   await expect(
     page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
   ).toBeFocused();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("n");
-  const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
-  await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
+  await startInProjectDirectory(page, "shop-api");
   await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
   const conversation = page.getByRole("region", { name: /^会話: / });
   await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();
