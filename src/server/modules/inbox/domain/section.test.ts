@@ -13,6 +13,7 @@ const idle: ConversationFacts = {
   pendingRecap: false,
   unansweredQuestions: 0,
   developerTurn: false,
+  backgroundAlive: false,
   backgroundWaiting: false,
 };
 const row = (section: string, reason: string) => ({ section, reason });
@@ -60,7 +61,10 @@ describe("一覧のセクション", () => {
       row("decision", "design_review"),
     );
   });
-  it.each(["triage", "design", "implementing"] as const)("%s の担当会話を判定する", (state) => {
+  it.each(["triage", "design"] as const)("%s の担当会話も実装中と同じ判定で載る", (state) => {
+    expect(issueSection(state, null, idle, false)).toEqual(row("working", "flow_waiting"));
+  });
+  it.each(["implementing"] as const)("%s の担当会話を判定する", (state) => {
     expect([
       issueSection(state, null, { ...idle, runState: "waiting_permission" }, false),
       ...(["waiting_answer", "failed", "usage_limited", "working"] as const).map((runState) =>
@@ -73,6 +77,12 @@ describe("一覧のセクション", () => {
       issueSection(state, null, { ...idle, backgroundWaiting: true }, false),
       issueSection(state, null, { ...idle, backgroundWaiting: true, pendingRecap: true }, false),
       issueSection(state, null, { ...idle, backgroundWaiting: true, developerTurn: true }, false),
+      issueSection(
+        state,
+        null,
+        { ...idle, backgroundAlive: true, backgroundWaiting: true, developerTurn: true },
+        false,
+      ),
       issueSection(state, null, { ...idle, runState: "stopped", stopReason: "restarted" }, false),
       issueSection(state, null, null, false),
       issueSection(state, null, idle, true),
@@ -89,6 +99,7 @@ describe("一覧のセクション", () => {
       row("working", "background_waiting"),
       row("working", "summarizing"),
       row("instruction", "turn_ended"),
+      row("working", "background_waiting"),
       row("working", "flow_waiting"),
       row("working", "flow_waiting"),
       row("decision", "thread"),

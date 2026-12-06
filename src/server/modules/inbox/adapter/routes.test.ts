@@ -995,6 +995,236 @@ describe("裏の作業を待つ issue の行", () => {
       }),
     ]);
   });
+
+  const task = (counted: "alive" | "child") => ({
+    task_id: counted === "alive" ? "impl" : "build",
+    task_type: counted === "alive" ? "local_agent" : "local_bash",
+    subagent_type: null,
+    parent_task_id: counted === "alive" ? null : "impl",
+    description: "",
+    counted,
+    started_at: 10,
+    last_activity_at: 10,
+  });
+  const tasks = (...counted: ("alive" | "child")[]) => ({
+    type: "background_tasks",
+    payload: { tasks: counted.map(task) },
+  });
+  const message = (origin: "flow" | "developer") => ({
+    type: "user_message",
+    payload: {
+      text: origin === "flow" ? "実装して" : "この wasm はリポジトリに入れるの？",
+      images: [],
+      origin,
+    },
+  });
+  const reply = (parent: string | null = null) => ({
+    type: "assistant_text",
+    payload: { text: "答え", parent_tool_use_id: parent },
+  });
+  const end = {
+    type: "turn_end",
+    payload: {
+      subtype: "success",
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+      cost_usd: 0,
+      duration_ms: 0,
+      permission_denials: 0,
+    },
+  };
+  const subagentEnded = {
+    type: "subagent_ended",
+    payload: {
+      task_id: "agent",
+      run_id: null,
+      agent_tool_use_id: "agent",
+      status: "completed",
+      summary: "",
+      truncated: false,
+      usage: null,
+    },
+  };
+  const subagentStarted = {
+    type: "subagent_started",
+    payload: {
+      task_id: "agent",
+      run_id: null,
+      agent_tool_use_id: "agent",
+      tool_use_id: null,
+      background: true,
+      description: "",
+      subagent_type: null,
+      prompt: null,
+      prompt_truncated: false,
+    },
+  };
+  const subagentToolUse = {
+    type: "tool_use",
+    payload: { tool_use_id: "t", name: "Bash", input: {}, parent_tool_use_id: "agent" },
+  };
+  const subagentToolResult = {
+    type: "tool_result",
+    payload: {
+      tool_use_id: "t",
+      is_error: false,
+      content: "",
+      truncated: false,
+      bytes: 0,
+      parent_tool_use_id: "agent",
+    },
+  };
+  const subagentDiff = {
+    type: "diff",
+    payload: {
+      tool_use_id: "t",
+      path: "a.ts",
+      change: "edit",
+      hunks: [],
+      truncated: false,
+      parent_tool_use_id: "agent",
+    },
+  };
+  type Stage = {
+    kind: "triage" | "design" | "impl";
+    state: "triage" | "design" | "implementing";
+    column: "prepare" | "implementing";
+  };
+  const implementingStage: Stage = { kind: "impl", state: "implementing", column: "implementing" };
+  const issueAt = (stage: Stage, events: unknown[], backgroundWait: string | null) => {
+    f.issue("i", 43, { state: stage.state });
+    f.conversation("c", {
+      kind: stage.kind,
+      issueId: "i",
+      runState: "idle",
+      lastSeq: events.length,
+      recapSeq: events.lastIndexOf(end) + 1,
+      backgroundWait,
+    });
+    events.forEach((event, index) => record(f, "c", index + 1, event));
+  };
+  const implementing = (events: unknown[], backgroundWait: string | null) =>
+    issueAt(implementingStage, events, backgroundWait);
+  const board = async () =>
+    boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()));
+
+  it("（US-078）裏の作業を待っている issue の AI に開発者が話しかけ、AI が答えて番を終えても、裏の作業が生きているあいだは、issue は一覧の作業中に出る", async () => {
+    implementing(
+      [
+        message("flow"),
+        tasks("alive"),
+        end,
+        message("developer"),
+        reply(),
+        end,
+        reply("agent"),
+        tasks("alive", "child"),
+      ],
+      JSON.stringify({
+        tasks: [{ kind: "subagent", alive: true, started_at: 10, last_activity_at: 100 }],
+      }),
+    );
+
+    expect((await board()).implementing).toEqual([
+      expectedCard({
+        key: "issue:i",
+        kind: "issue",
+        id: "i",
+        title: "#43 i",
+        ...working,
+        section: "working",
+        reason: "background_waiting",
+        status: "裏の作業を待っています: サブエージェント 1 体",
+        issue: { number: 43, state: "implementing", stopReason: null },
+      }),
+    ]);
+  });
+
+  it("反応しない裏の作業だけが残る issue は、開発者の発言で始まった番が終わると指示待ちに出る", async () => {
+    implementing(
+      [message("flow"), tasks("alive"), end, message("developer"), reply(), end],
+      JSON.stringify({
+        tasks: [{ kind: "subagent", alive: false, started_at: 10, last_activity_at: 10 }],
+      }),
+    );
+
+    const { urgent, implementing: implementingCards } = await board();
+
+    expect({ urgent, implementing: implementingCards }).toEqual({
+      urgent: [
+        expectedCard({
+          key: "issue:i",
+          kind: "issue",
+          id: "i",
+          title: "#43 i",
+          sign: "instruction",
+          stage: "実装中",
+          section: "instruction",
+          reason: "turn_ended",
+          status: "答え",
+          notice: "答え",
+          unread: true,
+          issue: { number: 43, state: "implementing", stopReason: null },
+        }),
+      ],
+      implementing: [],
+    });
+  });
+
+  it.each([
+    implementingStage,
+    { kind: "triage", state: "triage", column: "prepare" },
+    { kind: "design", state: "design", column: "prepare" },
+  ] satisfies Stage[])(
+    "自動フローの番が起動した裏の作業の終わりで始まった番が終わった $state の issue は、そのまえに開発者が話しかけていても指示待ちに出ない",
+    async (stage) => {
+      issueAt(
+        stage,
+        [
+          message("flow"),
+          tasks("alive"),
+          end,
+          message("developer"),
+          reply(),
+          end,
+          subagentStarted,
+          subagentToolUse,
+          subagentToolResult,
+          subagentDiff,
+          subagentEnded,
+          reply("agent"),
+          tasks(),
+          reply(),
+          tasks("alive"),
+          reply(),
+          end,
+          tasks(),
+          reply(),
+          end,
+        ],
+        null,
+      );
+
+      expect((await board())[stage.column]).toEqual([
+        expectedCard({
+          key: "issue:i",
+          kind: "issue",
+          id: "i",
+          title: "#43 i",
+          sign: "waiting",
+          stage: null,
+          section: "working",
+          reason: "flow_waiting",
+          status: "開始を待っています",
+          issue: { number: 43, state: stage.state, stopReason: null },
+        }),
+      ]);
+    },
+  );
 });
 
 describe("プロジェクトのボード", () => {
