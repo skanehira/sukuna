@@ -114,6 +114,8 @@ const testCpuShare = 0.5;
 const expectedConcurrentTestRuns = 5;
 
 export default defineConfig({
+  cacheDir: "node_modules/.vite-dev",
+
   define: {
     __SUKUNA_BUILD_ID__: JSON.stringify(buildId),
   },
