@@ -166,7 +166,7 @@ describe("データベースのスキーマ", () => {
     removeTempHome(home);
   });
 
-  it("空のデータベースに当てると、DESIGN.md の 16 テーブルと主な列ができ、目次のテーブル toc_entries は無い", () => {
+  it("空のデータベースに当てると、DESIGN.md の 16 テーブルと主な列ができる", () => {
     expect(tableNames(opened.sqlite)).toEqual(Object.keys(expectedColumns).sort());
     for (const [table, columns] of Object.entries(expectedColumns)) {
       expect(columnNames(opened.sqlite, table)).toEqual(columns);
