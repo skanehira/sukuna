@@ -32,11 +32,11 @@ export function StatusLine({
       >
         {state.mode}
       </span>
-      {working}
       {disconnected ? <span className="shrink-0 font-bold text-wait">つながりません</span> : null}
       {text ? (
-        <span className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-ink">{text}</span>
+        <span className="min-w-0 truncate whitespace-nowrap font-mono text-ink">{text}</span>
       ) : null}
+      {working}
     </div>
   );
 }

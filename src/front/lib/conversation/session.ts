@@ -59,7 +59,7 @@ import {
   type CancelledDraft,
 } from "./queue-undo";
 import { ConversationApiError } from "./api";
-import { addOutputSample, type OutputSample } from "./output-rate";
+import { addOutputSample, outputRate, type OutputSample } from "./output-rate";
 import { bandAfter, type Band } from "../../buffer/band";
 import {
   conversationImageUrl,
@@ -112,6 +112,7 @@ type WorkingSignals = {
   online: boolean;
   outputTokens: number | null;
   samples: readonly OutputSample[];
+  heldRate: number | null;
 };
 type QuestionDisplay = "pending" | "answered" | "retired";
 type Block = {
@@ -258,7 +259,12 @@ export class ConversationSession {
   private readonly uploads = new Set<Promise<unknown>>();
   private readonly mainPrompts = new WeakMap<PromptSpec["close"], string[] | undefined>();
   private online = true;
-  private signals: WorkingSignals = { online: true, outputTokens: null, samples: [] };
+  private signals: WorkingSignals = {
+    online: true,
+    outputTokens: null,
+    samples: [],
+    heldRate: null,
+  };
   private replay: { through: number } | null = null;
   private workingListeners = new Set<() => void>();
   private viewConnection: symbol | null = null;
@@ -2415,6 +2421,8 @@ export class ConversationSession {
         const running =
           value.data.type === "tool_result" &&
           turnProgress(this.events).action === "ツールを実行中";
+        const thinking =
+          value.data.type === "tool_use" && turnProgress(this.events).action === "考え中";
         this.receiveEvent({
           ...value.data,
           seq: message.seq,
@@ -2424,9 +2432,14 @@ export class ConversationSession {
           this.updateWorking({
             outputTokens: null,
             samples: this.replayed(message.seq) ? [] : [{ at: this.env.now(), tokens: 0 }],
+            heldRate: null,
           });
         else if (running && turnProgress(this.events).action === "考え中")
           this.updateWorking({ samples: [] });
+        else if (thinking && turnProgress(this.events).action === "ツールを実行中")
+          this.updateWorking({
+            heldRate: outputRate(this.signals.samples, this.env.now()) ?? this.signals.heldRate,
+          });
       }
     } else if (message.type === "state" || message.type === "changed")
       void this.refresh().catch((error: unknown) =>
@@ -2447,7 +2460,9 @@ export class ConversationSession {
   }
   connection(online: boolean): void {
     this.online = online;
-    this.updateWorking(online ? { online, outputTokens: null, samples: [] } : { online });
+    this.updateWorking(
+      online ? { online, outputTokens: null, samples: [], heldRate: null } : { online },
+    );
     if (online) void this.saveDraft();
   }
   private reason(error: unknown): string {

@@ -387,6 +387,7 @@ export function WorkingActivity({
           turnStartedAt: turn.startedAt,
           outputTokens: signals.outputTokens,
           samples: signals.samples,
+          heldRate: signals.heldRate,
           online: signals.online,
           stage:
             activity && activity.stage !== "reply"
