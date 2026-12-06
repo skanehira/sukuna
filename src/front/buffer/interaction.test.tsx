@@ -13,9 +13,8 @@ import {
 import { Tree } from "../components/tree";
 import { createConversationApi } from "../lib/conversation/api";
 import { createBrowserController } from "../lib/browser";
-import { inboxFixture } from "../lib/inbox.test-support";
+import { inboxFixture, pageOptions } from "../lib/inbox.test-support";
 import { InboxPage } from "../pages/inbox";
-import { worktreeSelection } from "../lib/worktree-location";
 import { ProjectPage } from "../pages/project";
 import { createNavigation } from "../shell/navigation";
 import { Layout } from "./Layout";
@@ -1288,7 +1287,7 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
                   kind: "ready",
                   title: "一覧",
                   fullWindow: true,
-                  content: <InboxPage store={store} controller={controller} />,
+                  content: <InboxPage {...pageOptions(store, controller)} />,
                 }
               : {
                   kind: "ready",
@@ -1296,22 +1295,11 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
                   fullWindow: true,
                   content: (
                     <ProjectPage
-                      store={store}
+                      {...pageOptions(store, controller)}
                       id="p"
-                      controller={controller}
-                      withdraw={async () => {
-                        throw Error("not used");
-                      }}
                       startConversation={async () => {
                         throw Error("not used");
                       }}
-                      openClosing={() => {
-                        throw Error("not used");
-                      }}
-                      removeWorktree={async () => {
-                        throw Error("not used");
-                      }}
-                      worktreeSelection={worktreeSelection(window.sessionStorage)}
                     />
                   ),
                 }
@@ -1326,45 +1314,42 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
     await act(async () => {});
     expect(screen.getByRole("region", { name: "一覧" })).toBeVisible();
     const tree = screen.getByRole("region", { name: "sukuna" });
-    await within(tree).findByText("shop-api", {
-      exact: true,
-      selector: '[data-kind="heading"] .item-text',
-    });
+    await within(tree).findByText("shop-api", { exact: true });
     const view = lineView(tree);
     const key = async (value: string, ctrlKey = false) => {
       await act(async () => fireEvent.keyDown(view.contentDOM, { key: value, ctrlKey }));
     };
     act(() => {
       view.focus();
-      const line = view.state.doc.line(2);
+      const line = view.state.doc.line(4);
       view.dispatch({ selection: { anchor: line.from } });
     });
-    expect(currentLine(view)).toBe("shop-api");
+    expect(currentLine(view)).toBe("shop-api?1");
     await key("Enter");
     expect(window.location.pathname).toBe("/projects/p");
     expect(screen.getByRole("region", { name: "shop-api" })).toBeVisible();
     act(() => {
       view.focus();
-      const line = view.state.doc.line(3);
+      const line = view.state.doc.line(5);
       view.dispatch({ selection: { anchor: line.from } });
     });
-    expect(currentLine(view)).toBe("  会話: 予約 API の壁打ち");
+    expect(currentLine(view)).toBe("?会話: 予約 API の壁打ち");
     await key("o", true);
     expect(window.location.pathname).toBe("/");
     expect(screen.getByRole("region", { name: "一覧" })).toBeVisible();
-    expect(currentLine(view)).toBe("shop-api");
+    expect(currentLine(view)).toBe("shop-api?1");
     await key("Enter");
     expect(screen.getByRole("region", { name: "shop-api" })).toBeVisible();
     act(() => {
       view.focus();
-      view.dispatch({ selection: { anchor: view.state.doc.line(3).from } });
+      view.dispatch({ selection: { anchor: view.state.doc.line(5).from } });
     });
     await key("Enter");
     expect(window.location.pathname).toBe("/conversations/c");
-    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(2).from } }));
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(4).from } }));
     await key("o", true);
     expect(window.location.pathname).toBe("/projects/p");
-    expect(currentLine(view)).toBe("  会話: 予約 API の壁打ち");
+    expect(currentLine(view)).toBe("?会話: 予約 API の壁打ち");
   } finally {
     await act(async () => {
       mounted.unmount();

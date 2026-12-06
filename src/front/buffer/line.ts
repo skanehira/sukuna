@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export type LineKind =
   | "heading"
   | "section"
@@ -39,6 +41,8 @@ export type FieldDef = {
   note?: string;
 };
 
+export type PartMarker = (part: string, at: number) => ReactNode;
+
 export type LineInfo = {
   kind: LineKind;
   text: string;
@@ -55,6 +59,9 @@ export type LineInfo = {
   done?: boolean;
   group?: string;
   mark?: string;
+  markNode?: ReactNode;
+  node?: (mark: PartMarker) => ReactNode;
+  current?: true;
   progress?: number[];
   tone?: "wait" | "doing" | "done" | "muted";
   strong?: boolean;

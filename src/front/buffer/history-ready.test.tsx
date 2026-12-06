@@ -22,19 +22,22 @@ import { createNavigation } from "../shell/navigation";
 import type { ProjectsResponse } from "../../shared/inbox/schema";
 import { lineView } from "../items/item-window.test-support";
 
+const counts = { decision: 0, instruction: 0, working: 0 };
 const projects: ProjectsResponse = {
+  urgent: [],
   projects: [
     {
       id: "p",
       name: "shop-api",
       flowPaused: false,
+      counts,
       conversations: [
-        { id: "c1", title: "最初の会話" },
-        { id: "c2", title: "別の会話" },
+        { id: "c1", title: "最初の会話", sign: "working", unread: false },
+        { id: "c2", title: "別の会話", sign: "working", unread: false },
       ],
       issues: [],
     },
-    { id: "q", name: "docs-site", flowPaused: false, conversations: [], issues: [] },
+    { id: "q", name: "docs-site", flowPaused: false, counts, conversations: [], issues: [] },
   ],
 };
 const editor = (region: HTMLElement) => lineView(region);
@@ -158,7 +161,7 @@ it.each([
       expect(window.location.pathname).toBe(destination);
       expect(editor(mainRegion()).state.doc.toString()).toBe(destinationText);
       await act(async () => current.cleanup());
-      let incoming = empty ? { projects: [] } : projects;
+      let incoming: ProjectsResponse = empty ? { urgent: [], projects: [] } : projects;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });
@@ -176,7 +179,7 @@ it.each([
       ).toBeVisible();
       const reopened = editor(region());
       expect(reopened.state.doc.toString()).toBe(
-        side === "tree" ? "一覧\nアプリ\n設定\nヘルプ" : "読み込み中",
+        side === "tree" ? "一覧\n要対応0\n要対応はありません\nアプリ\n設定\nヘルプ" : "読み込み中",
       );
       const initiator =
         newer === "main" || newer === "default" || newer === "search"

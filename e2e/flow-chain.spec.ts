@@ -104,22 +104,21 @@ async function notifyRunner({ id, socketPath }: { id: string; socketPath: string
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("一覧を開いたまま精査と設計が終わると設計の承認が判断待ちに出る", async ({
+test("一覧を開いたまま精査と設計が終わると設計の承認が要対応のカラムに出る", async ({
   page,
   confirmedIssue,
 }) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
-  const row = inbox.locator('[data-kind="row"]').filter({ hasText: title });
-  const section = row.locator("xpath=preceding-sibling::*[@data-kind='section'][1]");
+  const card = inbox.getByRole("option").filter({ hasText: title });
+  const column = (name: string) => inbox.getByRole("group", { name, exact: true });
 
-  await expect(row).toBeVisible();
-  await expect(section).toHaveText(/^作業中/);
-  await capture(page, "一覧の作業中にある精査待ちの issue");
+  await expect(column("精査・設計").getByRole("option").filter({ hasText: title })).toBeVisible();
+  await capture(page, "一覧の精査・設計のカラムにある精査待ちの issue");
 
   await notifyRunner(confirmedIssue);
-  await expect(row.getByText("設計の承認", { exact: true })).toBeVisible();
-  await expect(section).toHaveText(/^判断待ち/);
+  await expect(card.getByText("設計の承認", { exact: true })).toBeVisible();
+  await expect(column("要対応").getByRole("option").filter({ hasText: title })).toBeVisible();
   await expect(page).toHaveURL("/");
-  await capture(page, "一覧の判断待ちに移った設計の承認");
+  await capture(page, "一覧の要対応に移った設計の承認");
 });

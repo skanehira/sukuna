@@ -61,3 +61,13 @@ export async function assembleProgress(
     readError: read.readError,
   };
 }
+
+export async function treeProgress(id: string, deps: ProgressDependencies): Promise<number | null> {
+  const conversation = deps.repository.findConversation(id);
+  if (conversation.isErr() || conversation.value?.sessionId == null) return null;
+  const read = await deps.timeline.read(conversation.value.sessionId);
+  if (read.readError !== null || read.file === null) return null;
+  const timeline = replayTimeline(read.file);
+  const tree = timeline.trees.find((t) => t.id === timeline.defaultTreeId);
+  return tree === undefined ? null : tree.completed * 100;
+}

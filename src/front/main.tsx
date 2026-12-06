@@ -25,7 +25,8 @@ import { createProjectUsageApi } from "./lib/project-usage-api";
 import { loadProjectUsageScreen, registerUsageCommand } from "./lib/project-usage-workspace";
 import { ulid } from "ulid";
 import { createInboxApi, InboxStore } from "./lib/inbox-store";
-import { InboxPage, registerInboxActions } from "./pages/inbox";
+import { InboxPage } from "./pages/inbox";
+import { registerBoardActions } from "./components/board/Board";
 import { ProjectPage } from "./pages/project";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./components/tree";
 import type { ScreenLoader } from "./App";
@@ -159,7 +160,8 @@ const conversations = createConversationWorkspace(
   },
 );
 const rowActions = { openClosing: conversations.openClosing, withdraw: inboxApi.withdraw };
-const stopInboxActions = registerInboxActions(controller, inbox, rowActions);
+const stopBoardActions = registerBoardActions(controller, ["inbox", "project"]);
+const motion = reducedMotionPreference(window);
 const stopTreeActions = registerTreeActions(controller, inbox, rowActions);
 const worktreeApi = createWorktreeApi(request);
 const worktrees = createWorktreeWorkspace({
@@ -206,7 +208,7 @@ const issues = createIssueWorkspace({
   stopConversation: conversations.stopConversation,
   projectForConversation: conversations.projectForConversation,
   refreshListings: (id) => {
-    void inbox.overview(id).refresh();
+    void inbox.board(id).refresh();
   },
 });
 const stopIssues = issues.start();
@@ -216,7 +218,17 @@ const loadScreen: ScreenLoader = async (route) => {
       kind: "ready",
       title: "一覧",
       fullWindow: true,
-      content: <InboxPage store={inbox} controller={controller} />,
+      content: (
+        <InboxPage
+          store={inbox}
+          controller={controller}
+          rows={rowActions}
+          removeWorktree={worktreeApi.remove}
+          worktreeSelection={worktrees.selection}
+          motion={motion}
+          schedule={timer.schedule}
+        />
+      ),
     };
   if (route.kind === "project" && route.id && !route.view) {
     return {
@@ -229,11 +241,12 @@ const loadScreen: ScreenLoader = async (route) => {
           store={inbox}
           id={route.id}
           controller={controller}
-          withdraw={inboxApi.withdraw}
+          rows={rowActions}
           startConversation={conversationApi.start}
-          openClosing={conversations.openClosing}
           removeWorktree={worktreeApi.remove}
           worktreeSelection={worktrees.selection}
+          motion={motion}
+          schedule={timer.schedule}
           onProjectShown={issues.rememberProject}
         />
       ),
@@ -279,7 +292,7 @@ import.meta.hot?.dispose(() => {
   stopStatusLine();
   stopWorktrees();
   stopInboxNavigation();
-  stopInboxActions();
+  stopBoardActions();
   stopTreeActions();
   inbox.dispose();
   stopVisibility();

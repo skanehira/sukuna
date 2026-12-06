@@ -13,7 +13,7 @@ import { inboxFixture } from "../test-support";
 
 describe("一覧のHTTP・SQLite・WebSocketの接続", () => {
   const f = inboxFixture();
-  it("開いたままrun_stateが変わると、changedを購読して行が新しいセクションへ移る", async () => {
+  it("（US-002）開いたままrun_stateが変わると、changedを購読してカードが新しいカラムへ移る", async () => {
     f.conversation("c", { runState: "working" });
     const server = serve({
       hostname: "127.0.0.1",
@@ -84,11 +84,14 @@ describe("一覧のHTTP・SQLite・WebSocketの接続", () => {
         expect(
           store.inbox
             .snapshot()
-            .data?.sections.map((section) => [section.name, section.rows.map((row) => row.key)]),
+            .data?.columns.map((column) => [column.name, column.cards.map((card) => card.key)]),
         ).toEqual([
-          ["decision", []],
-          ["instruction", []],
-          ["working", ["conversation:c"]],
+          ["urgent", []],
+          ["chat", ["conversation:c"]],
+          ["prepare", []],
+          ["waiting", []],
+          ["implementing", []],
+          ["done", []],
         ]),
       );
       await vi.waitFor(() => expect(inboxSubscribed).toBe(true));
@@ -115,11 +118,14 @@ describe("一覧のHTTP・SQLite・WebSocketの接続", () => {
         expect(
           store.inbox
             .snapshot()
-            .data?.sections.map((section) => [section.name, section.rows.map((row) => row.key)]),
+            .data?.columns.map((column) => [column.name, column.cards.map((card) => card.key)]),
         ).toEqual([
-          ["decision", ["conversation:c"]],
-          ["instruction", []],
-          ["working", []],
+          ["urgent", ["conversation:c"]],
+          ["chat", []],
+          ["prepare", []],
+          ["waiting", []],
+          ["implementing", []],
+          ["done", []],
         ]),
       );
     } finally {

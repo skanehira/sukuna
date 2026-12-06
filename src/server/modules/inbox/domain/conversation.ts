@@ -72,6 +72,10 @@ export function childThreads(
     ? []
     : project.conversations.filter((t) => t.kind === "thread" && t.parentConversationId === c.id);
 }
+export function threadAnswerCount(c: InboxConversation | null, project: InboxProject): number {
+  return childThreads(c, project).filter((t) => t.runState === "idle" && unreadConversation(t))
+    .length;
+}
 export function lastActivity(c: InboxConversation, project: InboxProject): number {
   return Math.max(
     c.lastActivityAt ?? 0,

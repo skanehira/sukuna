@@ -17,6 +17,9 @@ export type StatusContext = {
   threadAnswers?: number;
   backgroundWait?: BackgroundWait | null;
 };
+export function threadAnswersPrefix(count: number, reason: string): string {
+  return count > 0 && reason !== "working" ? `スレッドの回答 ${count} 件 · ` : "";
+}
 export function firstLine(text: string): string {
   return text.split(/\r?\n/)[0] ?? "";
 }
@@ -100,8 +103,7 @@ export function statusText(
     case "working":
       break;
   }
-  if ((input.threadAnswers ?? 0) > 0 && reason !== "working")
-    status = `スレッドの回答 ${input.threadAnswers} 件 · ${status}`;
+  status = threadAnswersPrefix(input.threadAnswers ?? 0, reason) + status;
   const chars = Array.from(notice);
   return { status, notice: chars.length > 120 ? `${chars.slice(0, 120).join("")}…` : notice };
 }

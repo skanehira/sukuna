@@ -168,7 +168,7 @@ const events = async (id: string) =>
 const inboxRow = async (id: string) =>
   inboxResponseSchema
     .parse(await request("GET", "/inbox"))
-    .sections.flatMap(({ rows }) => rows)
+    .columns.flatMap(({ cards }) => cards)
     .find((row) => row.id === id);
 async function reflected(id: string) {
   await expect

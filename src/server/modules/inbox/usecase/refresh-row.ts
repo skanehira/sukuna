@@ -14,6 +14,7 @@ import {
   issueActiveState,
   issueLastActivity,
   lastActivity,
+  threadAnswerCount,
   unreadConversation,
 } from "../domain/conversation";
 import { conversationSection, issueSection, threadNeedsDecision } from "../domain/section";
@@ -40,9 +41,7 @@ export function refreshRow(
           attention !== undefined,
         );
   if (placement === null) return null;
-  const threadAnswers = threads.filter(
-    (t) => t.runState === "idle" && unreadConversation(t),
-  ).length;
+  const threadAnswers = threadAnswerCount(conversation, project);
   const context = conversation === null ? {} : conversationStatus(conversation, deps);
   const stopped = issue?.events.findLast(
     (e) => e.type === "state_changed" && objectOf(e.payload).to === "stopped",

@@ -2,7 +2,6 @@ import { Hono } from "hono";
 import type { InboxDependencies } from "../domain/ports";
 import { buildInbox } from "../usecase/build-inbox";
 import { buildTree } from "../usecase/build-tree";
-import { buildOverview } from "../usecase/build-overview";
 export function createInboxRoutes(deps: InboxDependencies) {
   const app = new Hono();
   app.onError((_error, c) =>
@@ -11,21 +10,11 @@ export function createInboxRoutes(deps: InboxDependencies) {
       500,
     ),
   );
-  app.get("/inbox", (c) => {
-    const snapshot = deps.repository.load();
+  app.get("/inbox", async (c) => {
+    const projectId = c.req.query("project");
+    const snapshot = deps.repository.load(projectId);
     if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
-    return c.json(buildInbox(snapshot.value, deps));
-  });
-  app.get("/projects", (c) => {
-    const snapshot = deps.repository.load();
-    if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
-    return c.json(buildTree(snapshot.value));
-  });
-  app.get("/projects/:id/overview", (c) => {
-    const snapshot = deps.repository.load();
-    if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
-    const project = snapshot.value.projects.find((p) => p.id === c.req.param("id"));
-    if (project === undefined)
+    if (projectId !== undefined && !snapshot.value.projects.some((p) => p.id === projectId))
       return c.json(
         {
           error: {
@@ -36,8 +25,16 @@ export function createInboxRoutes(deps: InboxDependencies) {
         404,
       );
     return c.json(
-      buildOverview(project, deps, snapshot.value.flowPaused, c.req.query("closed") === "all"),
+      await buildInbox(snapshot.value, deps, {
+        ...(projectId === undefined ? {} : { projectId }),
+        allClosed: c.req.query("closed") === "all",
+      }),
     );
+  });
+  app.get("/projects", (c) => {
+    const snapshot = deps.repository.load();
+    if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
+    return c.json(buildTree(snapshot.value, deps));
   });
   return app;
 }

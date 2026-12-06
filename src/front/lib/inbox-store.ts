@@ -3,17 +3,15 @@ import { errorResponseSchema } from "../../shared/api";
 import {
   inboxResponseSchema,
   projectsResponseSchema,
-  overviewResponseSchema,
   type InboxResponse,
   type ProjectsResponse,
-  type OverviewResponse,
 } from "../../shared/inbox/schema";
 import type { ServerMessage } from "../../shared/ws";
 
+export type BoardQuery = { project?: string; closed: boolean };
 export type InboxApi = {
-  inbox: () => Promise<InboxResponse>;
+  inbox: (query: BoardQuery) => Promise<InboxResponse>;
   projects: () => Promise<ProjectsResponse>;
-  overview: (id: string, closed: boolean) => Promise<OverviewResponse>;
 };
 type Failure = { code: string; message: string };
 type QueuedRefresh = { after: Promise<void>; promise: Promise<void> };
@@ -44,13 +42,14 @@ export function createInboxApi(
     return schema.parse(await response.json());
   }
   return {
-    inbox: () => request("/api/inbox", inboxResponseSchema),
+    inbox: ({ project, closed }) => {
+      const query = new URLSearchParams({
+        ...(project === undefined ? {} : { project }),
+        ...(closed ? { closed: "all" } : {}),
+      }).toString();
+      return request(`/api/inbox${query ? `?${query}` : ""}`, inboxResponseSchema);
+    },
     projects: () => request("/api/projects", projectsResponseSchema),
-    overview: (id, closed) =>
-      request(
-        `/api/projects/${encodeURIComponent(id)}/overview${closed ? "?closed=all" : ""}`,
-        overviewResponseSchema,
-      ),
     withdraw: (id) =>
       request(
         `/api/issues/${encodeURIComponent(id)}/withdraw`,
@@ -221,74 +220,72 @@ export class ListingResource<T> {
   }
 }
 
+const HOME = "home";
 export class InboxStore {
   readonly inbox: ListingResource<InboxResponse>;
   readonly projects: ListingResource<ProjectsResponse>;
-  private overviews = new Map<string, ListingResource<OverviewResponse>>();
-  private expanded = new Map<string, Set<string>>();
+  private boards = new Map<string, ListingResource<InboxResponse>>();
+  private expanded = new Map<string, boolean>();
   private api: InboxApi;
   private env: InboxEnvironment;
   constructor(api: InboxApi, env: InboxEnvironment, onInboxData?: (data: InboxResponse) => void) {
     this.api = api;
     this.env = env;
-    this.inbox = new ListingResource(api.inbox, env, onInboxData);
+    this.inbox = new ListingResource(
+      () => api.inbox({ closed: this.isExpanded(HOME) }),
+      env,
+      onInboxData,
+    );
     this.projects = new ListingResource(api.projects, env);
   }
-  overview(id: string) {
-    let resource = this.overviews.get(id);
+  board(id: string) {
+    let resource = this.boards.get(id);
     if (!resource) {
       resource = new ListingResource(
-        () => this.api.overview(id, this.expandedStates(id).size > 0),
+        () => this.api.inbox({ project: id, closed: this.isExpanded(id) }),
         this.env,
       );
-      this.overviews.set(id, resource);
+      this.boards.set(id, resource);
     }
     return resource;
   }
-  private expandedStates(id: string): Set<string> {
-    let states = this.expanded.get(id);
-    if (!states) {
-      let value: unknown;
+  private storageKey(id: string) {
+    return `sukuna:board:${id}:expanded`;
+  }
+  private isExpanded(id: string): boolean {
+    let value = this.expanded.get(id);
+    if (value === undefined) {
       try {
-        value = JSON.parse(this.env.storage.getItem(`sukuna:overview:${id}:expanded`) ?? "[]");
+        value = this.env.storage.getItem(this.storageKey(id)) === "true";
       } catch {
-        value = [];
+        value = false;
       }
-      states = new Set(
-        Array.isArray(value)
-          ? value.filter((state) => state === "done" || state === "withdrawn")
-          : [],
-      );
-      this.expanded.set(id, states);
+      this.expanded.set(id, value);
     }
-    return states;
+    return value;
   }
-  isExpanded(id: string, state: string) {
-    return this.expandedStates(id).has(state);
-  }
-  async expandClosed(id: string, state = "done") {
-    const states = this.expandedStates(id);
-    states.add(state);
+  async expandClosed(id?: string) {
+    const key = id ?? HOME;
+    this.expanded.set(key, true);
     try {
-      this.env.storage.setItem(`sukuna:overview:${id}:expanded`, JSON.stringify([...states]));
+      this.env.storage.setItem(this.storageKey(key), "true");
     } catch {}
-    await this.overview(id).refresh();
+    await (id === undefined ? this.inbox : this.board(id)).refresh();
   }
   receive = (message: ServerMessage) => {
     if (message.topic !== "inbox" || message.type !== "changed") return;
     this.inbox.invalidate();
     this.projects.invalidate();
-    for (const id of message.payload.project_ids ?? []) this.overviews.get(id)?.invalidate();
+    for (const id of message.payload.project_ids ?? []) this.boards.get(id)?.invalidate();
   };
   reload = async () => {
     await Promise.all(
-      [this.inbox, this.projects, ...this.overviews.values()]
+      [this.inbox, this.projects, ...this.boards.values()]
         .filter((resource) => resource.active())
         .map((resource) => resource.refresh()),
     );
   };
   dispose() {
-    for (const resource of [this.inbox, this.projects, ...this.overviews.values()])
-      resource.dispose();
+    for (const resource of [this.inbox, this.projects, ...this.boards.values()]) resource.dispose();
   }
 }

@@ -20,6 +20,7 @@ import type { PrDependencies } from "./modules/flow/domain/pr-ports";
 import { createConversationProgressHandler } from "./modules/conversation/adapter/progress-routes";
 import { createIssueProgressHandler } from "./modules/flow/adapter/progress-routes";
 import type { ProgressDependencies } from "./modules/conversation/domain/progress-port";
+import { treeProgress } from "./modules/conversation/usecase/conversation-progress";
 import type { MessageDependencies } from "./modules/conversation/domain/message-port";
 import { createMessageHandler } from "./modules/conversation/adapter/message-routes";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -132,7 +133,17 @@ export function createApp(options: AppOptions): Hono {
   });
 
   if (options.settings) app.route("/api", createSettingsRoutes(options.settings));
-  if (options.inbox) app.route("/api", createInboxRoutes(options.inbox));
+  if (options.inbox) {
+    const progress = options.progress;
+    app.route(
+      "/api",
+      createInboxRoutes(
+        progress
+          ? { ...options.inbox, progress: (id) => treeProgress(id, progress) }
+          : options.inbox,
+      ),
+    );
+  }
   if (options.projects) app.route("/api", createProjectRoutes(options.projects));
 
   if (options.pr) app.route("/api", createPrRoutes(options.pr));

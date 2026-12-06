@@ -224,8 +224,8 @@ describe("一覧の通知と配信", () => {
     if (parent) {
       const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
       expect(
-        body.sections.flatMap((section) =>
-          section.rows.map(({ id, threadAnswers }) => ({ id, threadAnswers })),
+        body.columns.flatMap((column) =>
+          column.cards.map(({ id, threadAnswers }) => ({ id, threadAnswers })),
         ),
       ).toEqual([{ id: parent, threadAnswers: 1 }]);
     }

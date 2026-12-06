@@ -15,6 +15,7 @@ export type ActionContext = {
   view: string;
   window: string;
   line: number;
+  count?: number;
   text?: string;
   quote?: SelectedQuote;
   selectedLines?: readonly LineInfo[];

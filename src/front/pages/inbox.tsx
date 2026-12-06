@@ -1,114 +1,102 @@
 import { useSyncExternalStore } from "react";
-import { formatStageElapsed } from "../../shared/activity/stage";
-import { formatElapsed } from "../../shared/inbox/elapsed";
-import { compareInboxRows } from "../../shared/inbox/order";
-import { sectionNames, type InboxResponse, type InboxRow } from "../../shared/inbox/schema";
+import { useSWRConfig } from "swr";
+// oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: 一覧のカードの操作を画面の土台に登録し、画面を離れたら外す
+import { useEffect } from "react";
 import type { BufferController } from "../buffer/controller";
-import type { ActionContext } from "../buffer/keymap/registry";
 import { Frame } from "../buffer/Frame";
-import type { ColumnDef, LineInfo } from "../buffer/line";
-import { ListingBuffer } from "../components/listing-buffer";
+import { Board } from "../components/board/Board";
+import { registerCardActions, type CardActions } from "../components/board/board-actions";
+import { boardColumns } from "../components/board/inbox-board";
+import type { MotionPreference, Schedule } from "../components/working-line";
+import { isWorktreeListOf } from "../components/worktree-window";
 import type { InboxStore } from "../lib/inbox-store";
+import { projectColor } from "../lib/project-color";
+import type { WorktreeSelection } from "../lib/worktree-location";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 
-export type RowActions = {
-  openClosing(id: string, title: string, origin: string): void;
-  withdraw(id: string): Promise<{ stoppedDependents: number[] }>;
+export type RowActions = Pick<CardActions, "openClosing" | "withdraw">;
+export type BoardPageOptions = {
+  store: InboxStore;
+  controller: BufferController;
+  rows: RowActions;
+  removeWorktree: (id: string) => Promise<unknown>;
+  worktreeSelection: WorktreeSelection;
+  motion: MotionPreference;
+  schedule: Schedule;
 };
-const sectionLabels = { decision: "判断待ち", instruction: "指示待ち", working: "作業中" };
-const columns: ColumnDef[] = [
-  {
-    name: "inbox",
-    widths: [22, 22, 8, 5],
-    heads: ["題名", "状況", "プロジェクト", "経過"],
-    classes: ["", "text-muted text-[13px]", "text-muted text-[13px]", "text-muted text-[12px]"],
-    align: ["left", "left", "left", "right"],
-  },
-];
-export function activityStatus(row: Pick<InboxRow, "activity" | "status">, now: number) {
-  const activity = row.activity;
-  return activity
-    ? `${activity.stageLabel} ${formatStageElapsed(activity.stageStartedAt, { now: () => now })} · ${activity.lastAction}`
-    : row.status;
-}
-export function listingRow(
-  key: string,
-  title: string,
-  status: string,
-  lastActivityAt: number,
-  unread: boolean,
-  now: number,
-  url: string,
-  project?: string,
-): LineInfo {
-  const cols = [
-    title,
-    status,
-    ...(project === undefined ? [] : [project]),
-    formatElapsed(lastActivityAt, { now: () => now }),
-  ];
-  return {
-    kind: "row",
-    id: key,
-    text: cols.join("  "),
-    cols,
-    colDef: project === undefined ? "project" : "inbox",
-    target: { url },
-    ...(unread ? { mark: "●", strong: true } : {}),
+
+export function worktreeForgetter(
+  selection: WorktreeSelection,
+  mutate: ReturnType<typeof useSWRConfig>["mutate"],
+) {
+  return (projectId: string, worktreeId: string) => {
+    if (selection.read(projectId) === worktreeId) selection.write(projectId, null);
+    void mutate(isWorktreeListOf(projectId));
   };
 }
-function inboxLines(data: InboxResponse, now: number): LineInfo[] {
-  return sectionNames.flatMap((name) => {
-    const rows = (data.sections.find((section) => section.name === name)?.rows ?? []).toSorted(
-      compareInboxRows,
-    );
-    return [
-      { kind: "section" as const, text: `${sectionLabels[name]}  ${rows.length}` },
-      ...(rows.length
-        ? rows.map((row) =>
-            listingRow(
-              row.key,
-              row.title,
-              activityStatus(row, now),
-              row.lastActivityAt,
-              row.unread,
-              now,
-              `/${row.kind === "issue" ? "issues" : "conversations"}/${encodeURIComponent(row.id)}${name === "working" ? "?tail=1" : ""}`,
-              row.project.name,
-            ),
-          )
-        : [{ kind: "note" as const, text: `${sectionLabels[name]}はありません` }]),
-    ];
-  });
+
+export function useProjectColors(store: InboxStore) {
+  const projects = useSyncExternalStore(store.projects.subscribe, store.projects.snapshot);
+  const order = projects.data?.projects.map((project) => project.id) ?? [];
+  return (id: string) => projectColor(Math.max(0, order.indexOf(id)));
 }
+
 export function InboxPage({
   store,
   controller,
-}: {
-  store: InboxStore;
-  controller: BufferController;
-}) {
+  rows,
+  removeWorktree,
+  worktreeSelection,
+  motion,
+  schedule,
+}: BoardPageOptions) {
   const state = useSyncExternalStore(store.inbox.subscribe, store.inbox.snapshot);
   const projects = useSyncExternalStore(store.projects.subscribe, store.projects.snapshot);
+  const colorOf = useProjectColors(store);
+  const { mutate } = useSWRConfig();
+  useEffect(
+    () =>
+      registerCardActions(controller, {
+        view: "inbox",
+        data: () => store.inbox.snapshot().data,
+        actions: {
+          ...rows,
+          removeWorktree,
+          forgetWorktree: worktreeForgetter(worktreeSelection, mutate),
+        },
+        refresh: () => store.inbox.refresh(),
+        reload: store.reload,
+        expand: () => store.expandClosed(),
+      }),
+    [controller, store, rows, removeWorktree, worktreeSelection, mutate],
+  );
   const noProjects = projects.data?.projects.length === 0;
-  const lines: LineInfo[] = noProjects
-    ? [{ kind: "note", text: "プロジェクトがありません。:set からプロジェクトを登録します。" }]
-    : state.data
-      ? inboxLines(state.data, state.now)
-      : [];
   const failure = state.error ?? projects.error;
   return (
-    <Frame title="一覧" side="list" active columns={columns}>
+    <Frame title="一覧" side="list" active>
       {state.loading && !state.data ? (
         <Skeleton side="main" />
+      ) : noProjects ? (
+        <p className="px-4 py-2 text-[13px] text-muted">
+          プロジェクトがありません。:set からプロジェクトを登録します。
+        </p>
       ) : (
-        <ListingBuffer
-          lines={lines}
-          columns={columns}
-          side="list"
+        <Board
+          label="一覧のボード"
           viewName="inbox"
           posKey="/:main:inbox"
+          columns={
+            state.data
+              ? boardColumns(state.data, {
+                  now: state.now,
+                  showProject: true,
+                  colorOf,
+                  motion,
+                  schedule,
+                })
+              : []
+          }
         />
       )}
       {failure ? (
@@ -124,48 +112,4 @@ export function InboxPage({
       ) : null}
     </Frame>
   );
-}
-export function withdrawnNotice(stoppedDependents: number[]) {
-  return `issue を取り下げて閉じました${stoppedDependents.length ? `。依存する ${stoppedDependents.map((number) => `#${number}`).join("、")} を停止中にしました` : ""}`;
-}
-export function confirmWithdraw(
-  controller: BufferController,
-  store: InboxStore,
-  rows: RowActions,
-  context: ActionContext,
-  issue: { id: string; label: string },
-) {
-  controller.confirm(`${issue.label} を取り下げて閉じますか?`, context, async () => {
-    const result = await rows.withdraw(issue.id);
-    controller.notify(withdrawnNotice(result.stoppedDependents));
-    await store.reload();
-  });
-}
-export function registerInboxActions(
-  controller: BufferController,
-  store: InboxStore,
-  rows: RowActions,
-) {
-  const remove = controller.registerActionInterceptor("item.delete", {
-    views: ["inbox"],
-    run(context) {
-      const key = controller.windowLines(context.window)[context.line]?.id;
-      const row = store.inbox
-        .snapshot()
-        .data?.sections.flatMap((section) => section.rows)
-        .find((value) => value.key === key);
-      if (row?.kind === "conversation")
-        rows.openClosing(row.id, row.title.replace(/^会話: /, ""), context.window);
-      else if (row?.issue?.state === "done" || row?.issue?.state === "withdrawn")
-        controller.notify(
-          `#${row.issue.number} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`,
-        );
-      else if (row)
-        confirmWithdraw(controller, store, rows, context, { id: row.id, label: row.title });
-      return true;
-    },
-  });
-  return () => {
-    remove();
-  };
 }

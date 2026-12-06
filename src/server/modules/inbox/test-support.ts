@@ -15,8 +15,9 @@ import {
 import { createApp } from "../../app";
 import { incomingWith } from "../identity/test-support";
 import { createInboxRepository } from "./adapter/inbox-repository";
-import type { InboxRow } from "../../../shared/inbox/schema";
-export function inboxFixture() {
+import type { InboxDependencies } from "./domain/ports";
+import type { InboxCard, InboxResponse, InboxRow } from "../../../shared/inbox/schema";
+export function inboxFixture(inbox: Partial<InboxDependencies> = {}) {
   let opened: OpenedDatabase;
   let home: string;
   let app: ReturnType<typeof createApp>;
@@ -32,7 +33,11 @@ export function inboxFixture() {
       .run();
     app = createApp({
       build: "test",
-      inbox: { repository: createInboxRepository(() => opened.db), resetTime: () => "12:34" },
+      inbox: {
+        repository: createInboxRepository(() => opened.db),
+        resetTime: () => "12:34",
+        ...inbox,
+      },
     });
   });
   afterEach(() => {
@@ -115,3 +120,26 @@ export function expectedRow(values: Partial<InboxRow>): InboxRow {
     ...values,
   };
 }
+export function expectedCard(values: Partial<InboxCard>): InboxCard {
+  return {
+    ...expectedRow({}),
+    sign: "instruction",
+    stage: "会話",
+    closedAt: null,
+    progress: null,
+    children: null,
+    keptWorktree: null,
+    ...values,
+  };
+}
+export function boardOf(body: InboxResponse): Record<string, InboxCard[]> {
+  return Object.fromEntries(body.columns.map((column) => [column.name, column.cards]));
+}
+export const emptyBoard = {
+  urgent: [],
+  chat: [],
+  prepare: [],
+  waiting: [],
+  implementing: [],
+  done: [],
+};

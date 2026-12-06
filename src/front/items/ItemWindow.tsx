@@ -30,7 +30,7 @@ import type { BufferSide } from "../buffer/theme";
 import { FieldRow } from "./FieldRow";
 import { ItemModel } from "./item-model";
 import { MarkdownBlock } from "./MarkdownBlock";
-import { highlighted } from "./highlighted";
+import { highlighted, partMarker } from "./highlighted";
 import { menuRun } from "../buffer/menu";
 import { settleLine, unitEnd } from "./motions";
 import { clipsLine, fullLineRows, placeFullLine, type FullLineSpot } from "./truncated-line";
@@ -67,6 +67,13 @@ const FULL_PAD_LEFT = 4;
 // scrollWidth は整数に丸めた値で、文字の幅の端数を切り捨てることがある
 const SCROLL_WIDTH_ROUNDING = 1;
 const TONE = { wait: "text-wait", doing: "text-doing", done: "text-done", muted: "text-muted" };
+const CURRENT_GROUND = "bg-[color-mix(in_srgb,var(--color-sel)_55%,white)]";
+
+function lineGround(line: LineInfo, selected: boolean, cursor: boolean): string {
+  if (selected) return "bg-sel";
+  if (cursor) return "bg-raised";
+  return line.current ? CURRENT_GROUND : "";
+}
 const noSubscribe = () => () => {};
 const noSnapshot = () => null;
 
@@ -152,7 +159,7 @@ function rowClass(line: LineInfo, side: BufferSide): string {
     default:
       break;
   }
-  if (line.strong) classes.push("font-bold");
+  if (line.strong || line.current) classes.push("font-bold");
   if (line.tone) classes.push(TONE[line.tone]);
   return classes.join(" ");
 }
@@ -219,7 +226,7 @@ const Row = memo(function Row({
     model.refresh();
   }, [model, index]);
   const pad = side === "tree" || side === "right" ? "4px" : "8px";
-  const background = selected ? "bg-sel" : cursor && active ? "bg-raised" : "";
+  const background = lineGround(line, selected, cursor && active);
   const hang = line.kind === "pair" && (def?.widths[0] ?? 0) > 0 ? def!.widths[0] : 0;
   let content: ReactNode;
   if (line.field)
@@ -255,7 +262,9 @@ const Row = memo(function Row({
             : undefined
         }
       >
-        {line.cols ? (
+        {line.node ? (
+          line.node(partMarker(line.text, query))
+        ) : line.cols ? (
           <Columns line={line} def={def} query={query} />
         ) : (
           highlighted(line.text, query)
@@ -298,7 +307,7 @@ const Row = memo(function Row({
         className={`item-mark shrink-0 text-center font-bold text-accent ${side === "list" ? "text-[8px]" : "text-[12px]"}`}
         style={{ width: `${metrics.markWidth}px` }}
       >
-        {mark ?? line.mark ?? ""}
+        {mark ?? line.markNode ?? line.mark ?? ""}
       </span>
       {numbered ? (
         <span
@@ -506,9 +515,14 @@ function measureFullLines(
     scroller.querySelector<HTMLElement>(`[data-line="${index}"] .item-text`);
   const box = scroller.getBoundingClientRect();
   const screenWidth = document.documentElement.clientWidth;
+  const clipped = (text: HTMLElement) =>
+    [...text.querySelectorAll<HTMLElement>("[data-clip]")].reduce(
+      (total, element) => total + Math.max(0, element.scrollWidth - element.clientWidth),
+      0,
+    );
   const truncated = (index: number) => {
     const text = textOf(index);
-    return text !== null && text.scrollWidth > text.clientWidth;
+    return text !== null && (text.scrollWidth > text.clientWidth || clipped(text) > 0);
   };
   return fullLineRows({ cursor, hovered, truncated }).flatMap((index) => {
     const text = textOf(index)!;
@@ -516,7 +530,12 @@ function measureFullLines(
     if (row.top < box.top - 0.5 || row.bottom > box.bottom + 0.5) return [];
     const lineLeft = text.getBoundingClientRect().left - FULL_PAD_LEFT - 1;
     const fullWidth =
-      text.scrollWidth + SCROLL_WIDTH_ROUNDING + FULL_PAD_LEFT + PAD_RIGHT[side] + 2;
+      text.scrollWidth +
+      clipped(text) +
+      SCROLL_WIDTH_ROUNDING +
+      FULL_PAD_LEFT +
+      PAD_RIGHT[side] +
+      2;
     const inPlace = placeFullLine({ lineLeft, fullWidth, screenWidth });
     const markWidth = inPlace.left === lineLeft ? 0 : METRICS[side].markWidth;
     const spot = markWidth
@@ -918,11 +937,11 @@ export function ItemWindow({
           const line = model.lines[full.index];
           if (!line) return null;
           const ground =
-            selection !== undefined && full.index >= selection[0] && full.index <= selection[1]
-              ? "bg-sel"
-              : active && model.cursor === full.index
-                ? "bg-raised"
-                : "bg-surface";
+            lineGround(
+              line,
+              selection !== undefined && full.index >= selection[0] && full.index <= selection[1],
+              active && model.cursor === full.index,
+            ) || "bg-surface";
           return (
             <div
               key={full.key}
@@ -947,11 +966,13 @@ export function ItemWindow({
                   className={`item-mark shrink-0 text-center font-bold text-accent ${side === "list" ? "text-[8px]" : "text-[12px]"}`}
                   style={{ width: `${full.markWidth}px` }}
                 >
-                  {markMap?.get(full.index) ?? line.mark ?? ""}
+                  {markMap?.get(full.index) ?? line.markNode ?? line.mark ?? ""}
                 </span>
               ) : null}
               <div className="item-text min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-pre">
-                {highlighted(line.text, model.highlight)}
+                {line.node
+                  ? line.node(partMarker(line.text, model.highlight))
+                  : highlighted(line.text, model.highlight)}
               </div>
             </div>
           );

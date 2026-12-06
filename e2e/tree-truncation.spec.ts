@@ -46,7 +46,7 @@ test("ツリーで題名が幅に収まらない会話の行は 1 行のまま�
   const rowText = row.locator(".item-text");
   expect(await row.evaluate((element) => element.getBoundingClientRect().height)).toBe(26);
   expect(
-    await rowText.evaluate((element) => ({
+    await rowText.locator("[data-clip]").evaluate((element) => ({
       truncated: element.scrollWidth > element.clientWidth,
       overflow: getComputedStyle(element).textOverflow,
     })),

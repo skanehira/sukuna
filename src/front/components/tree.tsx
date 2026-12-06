@@ -1,54 +1,205 @@
-import { useSyncExternalStore } from "react";
-import type { ProjectsResponse } from "../../shared/inbox/schema";
+import { useSyncExternalStore, type ReactNode } from "react";
+import type { CardSign, ProjectsResponse } from "../../shared/inbox/schema";
 import type { BufferController } from "../buffer/controller";
 import { Frame } from "../buffer/Frame";
-import type { LineInfo } from "../buffer/line";
+import type { LineInfo, PartMarker } from "../buffer/line";
 import type { InboxStore } from "../lib/inbox-store";
-import { confirmWithdraw, type RowActions } from "../pages/inbox";
+import { projectColor } from "../lib/project-color";
 import { routeUrl, type Route } from "../lib/routes";
+import type { RowActions } from "../pages/inbox";
+import { closedIssueNotice, confirmWithdraw } from "./board/board-actions";
+import { signWords } from "./board/inbox-board";
 import { ListingBuffer } from "./listing-buffer";
+
+const treeSigns: Record<CardSign, { mark: string; tone: string }> = {
+  decision: { mark: "?", tone: "text-wait" },
+  instruction: { mark: "›", tone: "text-accent" },
+  working: { mark: "✻", tone: "text-doing" },
+  waiting: { mark: "○", tone: "text-muted" },
+  done: { mark: "✓", tone: "text-done" },
+  withdrawn: { mark: "✕", tone: "text-muted" },
+  draft: { mark: "~", tone: "text-muted" },
+};
+const counted = [
+  ["decision", "判断待ち"],
+  ["instruction", "指示待ち"],
+  ["working", "作業中"],
+] as const;
+
+function Sign({ sign, children }: { sign: CardSign; children: ReactNode }) {
+  return (
+    <span
+      role="img"
+      aria-label={signWords[sign]}
+      className={`mr-1.5 inline-block w-[1em] text-center font-mono font-bold ${treeSigns[sign].tone}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function joined(parts: string[]): { text: string; at: number[] } {
+  const at: number[] = [];
+  let text = "";
+  for (const part of parts) {
+    at.push(text.length);
+    text += part;
+  }
+  return { text, at };
+}
+
+function Heading({ label, right }: { label: ReactNode; right: ReactNode }) {
+  return (
+    <span className="flex items-center gap-2 text-[13px] font-bold text-ink">
+      <span data-clip="" className="min-w-0 flex-1 overflow-hidden text-ellipsis">
+        {label}
+      </span>
+      <span className="flex flex-none gap-[7px] font-mono text-[11.5px] leading-none font-bold">
+        {right}
+      </span>
+    </span>
+  );
+}
 
 function treeLines(data: ProjectsResponse | null, route: Route): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
-  const line = (
+  const urgentKeys = new Set(data?.urgent.map((row) => row.key));
+  const row = (
     id: string,
-    text: string,
+    title: string,
     url: string,
-    kind: "tree" | "heading" = "tree",
-  ): LineInfo => ({
-    kind,
-    id,
-    text,
-    target: { url },
-    ...(url === current ? { mark: "›" } : {}),
-  });
+    state?: { sign: CardSign; unread: boolean; project?: string },
+  ): LineInfo => {
+    const sign = state ? treeSigns[state.sign].mark : "";
+    const project = state?.project ?? "";
+    const { text, at } = joined(["  ", sign, sign ? " " : "", title, project ? "  " : "", project]);
+    return {
+      kind: "tree",
+      id,
+      text,
+      target: { url },
+      node: (mark) => (
+        <span className="flex items-center gap-2 pl-3.5">
+          <span data-clip="" className="min-w-0 flex-1 overflow-hidden text-ellipsis">
+            {state ? <Sign sign={state.sign}>{mark(sign, at[1]!)}</Sign> : null}
+            {mark(title, at[3]!)}
+          </span>
+          {project ? (
+            <span className="flex-none text-[11px] leading-none font-normal text-muted">
+              {mark(project, at[5]!)}
+            </span>
+          ) : null}
+        </span>
+      ),
+      ...(url === current ? { current: true as const } : {}),
+      ...(state?.unread ? { strong: true } : {}),
+    };
+  };
+  const urgent = data?.urgent ?? [];
+  const urgentHeading = joined(["要対応", "  ", String(urgent.length)]);
+  const none = joined(["  ", "要対応はありません"]);
   return [
-    line("home", "一覧", "/"),
-    ...(data?.projects.flatMap((project) => [
-      line(
-        `project:${project.id}`,
-        `${project.name}${project.flowPaused ? " (自動フロー停止中)" : ""}`,
-        `/projects/${encodeURIComponent(project.id)}`,
-        "heading",
+    {
+      kind: "tree",
+      id: "home",
+      text: "一覧",
+      target: { url: "/" },
+      ...("/" === current ? { current: true as const } : {}),
+    },
+    {
+      kind: "heading",
+      id: "urgent",
+      text: urgentHeading.text,
+      node: (mark) => (
+        <Heading
+          label={mark("要対応", urgentHeading.at[0]!)}
+          right={
+            <span className="text-wait">{mark(String(urgent.length), urgentHeading.at[2]!)}</span>
+          }
+        />
       ),
-      ...project.conversations.map((conversation) =>
-        line(
-          `conversation:${conversation.id}`,
-          `  会話: ${conversation.title || "(題名なし)"}`,
-          `/conversations/${encodeURIComponent(conversation.id)}`,
-        ),
-      ),
-      ...project.issues.map((issue) =>
-        line(
-          `issue:${issue.id}`,
-          `  #${issue.number} ${issue.title}`,
-          `/issues/${encodeURIComponent(issue.id)}`,
-        ),
-      ),
-    ]) ?? []),
+    },
+    ...(urgent.length
+      ? urgent.map((value) =>
+          row(
+            value.key,
+            value.title,
+            `/${value.kind === "issue" ? "issues" : "conversations"}/${encodeURIComponent(value.id)}`,
+            { sign: value.sign, unread: value.unread, project: value.project.name },
+          ),
+        )
+      : [
+          {
+            kind: "note" as const,
+            text: none.text,
+            node: (mark: PartMarker) => (
+              <span className="pl-3.5">{mark("要対応はありません", none.at[1]!)}</span>
+            ),
+          },
+        ]),
+    ...(data?.projects.flatMap((project, order) => {
+      const name = `${project.name}${project.flowPaused ? " (自動フロー停止中)" : ""}`;
+      const url = `/projects/${encodeURIComponent(project.id)}`;
+      const counts = counted.filter(([sign]) => project.counts[sign] > 0);
+      const heading = joined([
+        name,
+        ...counts.flatMap(([sign]) => ["  ", treeSigns[sign].mark, String(project.counts[sign])]),
+      ]);
+      return [
+        {
+          kind: "heading" as const,
+          id: `project:${project.id}`,
+          text: heading.text,
+          target: { url },
+          markNode: (
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 rounded-[2px] align-[-1px]"
+              style={{ background: projectColor(order) }}
+            />
+          ),
+          node: (mark: PartMarker) => (
+            <Heading
+              label={mark(name, heading.at[0]!)}
+              right={counts.map(([sign, word], i) => (
+                <span
+                  key={sign}
+                  className={treeSigns[sign].tone}
+                  title={`${word} ${project.counts[sign]} 件`}
+                >
+                  {mark(treeSigns[sign].mark, heading.at[2 + i * 3]!)}
+                  {mark(String(project.counts[sign]), heading.at[3 + i * 3]!)}
+                </span>
+              ))}
+            />
+          ),
+          ...(url === current ? { current: true as const } : {}),
+        },
+        ...project.conversations
+          .filter((conversation) => !urgentKeys.has(`conversation:${conversation.id}`))
+          .map((conversation) =>
+            row(
+              `conversation:${conversation.id}`,
+              `会話: ${conversation.title || "(題名なし)"}`,
+              `/conversations/${encodeURIComponent(conversation.id)}`,
+              conversation,
+            ),
+          ),
+        ...project.issues
+          .filter((issue) => !urgentKeys.has(`issue:${issue.id}`))
+          .map((issue) =>
+            row(
+              `issue:${issue.id}`,
+              `#${issue.number} ${issue.title}`,
+              `/issues/${encodeURIComponent(issue.id)}`,
+              issue,
+            ),
+          ),
+      ];
+    }) ?? []),
     { kind: "heading", text: "アプリ" },
-    line("settings", "設定", "/settings"),
-    line("help", "ヘルプ", "/help"),
+    row("settings", "設定", "/settings"),
+    row("help", "ヘルプ", "/help"),
   ];
 }
 export function Tree({ store, route }: { store: InboxStore; route: Route }) {
@@ -119,20 +270,26 @@ export function registerTreeActions(
     views: ["tree"],
     run(context) {
       const id = controller.windowLines(context.window)[context.line]?.id;
-      const projects = store.projects.snapshot().data?.projects ?? [];
-      const conversation = projects
+      const data = store.projects.snapshot().data;
+      const urgent = data?.urgent.find((value) => value.key === id);
+      const conversation = data?.projects
         .flatMap((project) => project.conversations)
         .find((value) => `conversation:${value.id}` === id);
-      const issue = projects
+      const issue = data?.projects
         .flatMap((project) => project.issues)
         .find((value) => `issue:${value.id}` === id);
-      if (conversation)
+      if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
+        controller.notify(closedIssueNotice(urgent.issue.number));
+      else if (conversation)
         rows.openClosing(conversation.id, conversation.title || "(題名なし)", context.window);
       else if (issue)
-        confirmWithdraw(controller, store, rows, context, {
-          id: issue.id,
-          label: `#${issue.number} ${issue.title}`,
-        });
+        confirmWithdraw(
+          controller,
+          context,
+          { id: issue.id, label: `#${issue.number} ${issue.title}` },
+          rows.withdraw,
+          store.reload,
+        );
       return true;
     },
   });

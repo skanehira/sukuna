@@ -1,0 +1,127 @@
+import type { ColumnName, InboxCard, InboxResponse } from "../../../shared/inbox/schema";
+import type { BufferController } from "../../buffer/controller";
+import type { ActionContext } from "../../buffer/keymap/registry";
+import { ConversationApiError } from "../../lib/conversation/api";
+
+export type CardActions = {
+  openClosing: (id: string, title: string, origin: string) => void;
+  withdraw: (id: string) => Promise<{ stoppedDependents: number[] }>;
+  removeWorktree: (id: string) => Promise<unknown>;
+  forgetWorktree: (projectId: string, worktreeId: string) => void;
+};
+
+export function withdrawnNotice(stoppedDependents: number[]) {
+  return `issue を取り下げて閉じました${stoppedDependents.length ? `。依存する ${stoppedDependents.map((number) => `#${number}`).join("、")} を停止中にしました` : ""}`;
+}
+
+export function confirmWithdraw(
+  controller: BufferController,
+  context: ActionContext,
+  issue: { id: string; label: string },
+  withdraw: CardActions["withdraw"],
+  reload: () => Promise<void>,
+) {
+  controller.confirm(`${issue.label} を取り下げて閉じますか?`, context, async () => {
+    const result = await withdraw(issue.id);
+    controller.notify(withdrawnNotice(result.stoppedDependents));
+    await reload();
+  });
+}
+
+export const closedIssueNotice = (number: number) =>
+  `#${number} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`;
+
+function findCard(
+  data: InboxResponse | null,
+  key: string | undefined,
+): { card: InboxCard; column: ColumnName } | undefined {
+  for (const column of data?.columns ?? []) {
+    const card = column.cards.find((value) => value.key === key);
+    if (card) return { card, column: column.name };
+  }
+  return undefined;
+}
+
+export function registerCardActions(
+  controller: BufferController,
+  options: {
+    view: string;
+    data: () => InboxResponse | null;
+    actions: CardActions;
+    refresh: () => Promise<void>;
+    reload: () => Promise<void>;
+    expand: () => Promise<void>;
+  },
+) {
+  const { view, actions } = options;
+  const current = (context: ActionContext) =>
+    findCard(options.data(), controller.windowLines(context.window)[context.line]?.id);
+  const removeKept = async (projectId: string, worktree: { id: string; path: string }) => {
+    try {
+      await actions.removeWorktree(worktree.id);
+    } catch (error) {
+      if (error instanceof ConversationApiError && error.status === 404)
+        actions.forgetWorktree(projectId, worktree.id);
+      await options.refresh();
+      throw error;
+    }
+    actions.forgetWorktree(projectId, worktree.id);
+    controller.notify(`worktree ${worktree.path.split("/").at(-1)} を消しました`);
+    await options.refresh();
+  };
+  const removers = [
+    controller.registerActionInterceptor("item.delete", {
+      views: [view],
+      run(context) {
+        const found = current(context);
+        if (!found) return true;
+        const { card, column } = found;
+        const issue = card.issue;
+        if (issue === null) {
+          actions.openClosing(card.id, card.title.replace(/^会話: /, ""), context.window);
+          return true;
+        }
+        if (issue.state !== "done" && issue.state !== "withdrawn") {
+          confirmWithdraw(
+            controller,
+            context,
+            { id: card.id, label: card.title },
+            actions.withdraw,
+            options.reload,
+          );
+          return true;
+        }
+        if (column !== "done") {
+          controller.notify(closedIssueNotice(issue.number));
+          return true;
+        }
+        const kept = card.keptWorktree;
+        if (kept === null) controller.notify(`#${issue.number} に残した worktree はありません`);
+        else
+          controller.confirm(
+            `#${issue.number} に残した worktree ${kept.path} を消しますか?`,
+            context,
+            () => removeKept(card.project.id, kept),
+          );
+        return true;
+      },
+    }),
+    controller.registerActionInterceptor("item.edit", {
+      views: [view],
+      run(context) {
+        const issue = current(context)?.card;
+        if (issue?.issue && issue.issue.state !== "done" && issue.issue.state !== "withdrawn")
+          void controller.navigate(`/issues/${encodeURIComponent(issue.id)}/edit`);
+        return true;
+      },
+    }),
+    controller.registerActionInterceptor("board.expand", {
+      views: [view],
+      async run() {
+        await options.expand();
+        return true;
+      },
+    }),
+  ];
+  return () => removers.forEach((remove) => remove());
+}

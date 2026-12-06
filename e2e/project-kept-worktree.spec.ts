@@ -69,30 +69,35 @@ const test = base.extend<{ keptProject: string }>({
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("完了の issue の行の dd から残した worktree を消すと、行の状況が「—」になる", async ({
+test("（US-065）プロジェクトの画面で、worktree を残した完了の issue のカードから worktree を消すと、worktree が消え、そのカードの補足から worktree の表示が消える", async ({
   page,
   keptProject,
 }) => {
   await page.goto(`/projects/${keptProject}`);
   const project = page.getByRole("region", { name: "kept-worktree", exact: true });
-  const buffer = project.getByRole("listbox");
-  const row = project.locator('[role="option"]').filter({ hasText: `#8 ${title}` });
-  await expect(buffer).toBeFocused();
-  await expect(row.getByText("worktree を残しました", { exact: false })).toBeVisible();
-  await capture(page, "worktree を残した完了の行があるプロジェクトの画面");
+  const board = project.getByRole("listbox");
+  const card = project
+    .getByRole("group", { name: "完了", exact: true })
+    .getByRole("option")
+    .filter({ hasText: `#8 ${title}` });
+  const kept = card.getByText(/^worktree を残しました: /);
+  await expect(board).toBeFocused();
+  await expect(kept).toBeVisible();
+  await capture(page, "worktree を残した完了のカードがあるプロジェクトのボード");
 
   await page.keyboard.press("/");
   await expect(project.page().getByRole("textbox", { name: "検索" })).toBeFocused();
   await page.keyboard.insertText(title);
   await page.keyboard.press("Enter");
-  await expect(buffer).toBeFocused();
+  await expect(board).toBeFocused();
+  await expect(card).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("d");
   await page.keyboard.press("d");
   await expect(page.getByLabel("操作の確認")).toBeVisible();
   await capture(page, "残した worktree を消すかの確認");
 
   await page.keyboard.press("y");
-  await expect(row.getByText("worktree を残しました", { exact: false })).toHaveCount(0);
-  await expect(row).toContainText("—");
-  await capture(page, "worktree を消したあとの完了の行");
+  await expect(kept).toHaveCount(0);
+  await expect(card).toBeVisible();
+  await capture(page, "worktree を消したあとの完了のカード");
 });

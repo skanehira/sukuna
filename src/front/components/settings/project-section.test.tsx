@@ -109,16 +109,19 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
     replace: async (entries) => ({ version: 1, entries }),
   });
   const projectIndex = async (): Promise<ProjectsResponse> => ({
+    urgent: [],
     projects: [...details.values()].map(({ id, name, flowPaused }) => ({
       id,
       name,
       flowPaused,
-      conversations: id === second.id ? [{ id: "c2", title: "web work" }] : [],
+      counts: { decision: 0, instruction: 0, working: 0 },
+      conversations:
+        id === second.id ? [{ id: "c2", title: "web work", sign: "working", unread: false }] : [],
       issues: [],
     })),
   });
   const inbox = new InboxStore(
-    { projects: projectIndex, inbox: async () => ({ sections: [] }), overview: vi.fn() },
+    { projects: projectIndex, inbox: async () => ({ columns: [] }) },
     { now: Date.now, schedule: () => () => {}, storage: window.sessionStorage },
   );
   const navigate = vi.fn();

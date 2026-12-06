@@ -1,60 +1,71 @@
 import { vi } from "vite-plus/test";
+import type { BufferController } from "../buffer/controller";
+import { fullMotion } from "../components/working-line";
+import type { BoardPageOptions } from "../pages/inbox";
+import { worktreeSelection } from "./worktree-location";
 import { InboxStore, type InboxApi } from "./inbox-store";
 import type {
+  ColumnName,
+  InboxCard,
   InboxResponse,
-  InboxRow,
-  OverviewResponse,
   ProjectsResponse,
 } from "../../shared/inbox/schema";
-export function row(patch: Partial<InboxRow> = {}): InboxRow {
+export function card(patch: Partial<InboxCard> = {}): InboxCard {
   return {
     key: "conversation:c",
     kind: "conversation",
     id: "c",
     project: { id: "p", name: "shop-api" },
     title: "会話: 予約 API の壁打ち",
+    sign: "decision",
     section: "decision",
     reason: "question",
     status: "質問 1 件: 期限は?",
     notice: "期限は?",
+    stage: "会話",
     unread: true,
     priority: null,
     lastActivityAt: 60000,
+    closedAt: null,
     threadAnswers: 0,
     activity: null,
+    progress: null,
+    children: null,
+    keptWorktree: null,
     issue: null,
     ...patch,
   };
 }
-export function response(...rows: InboxRow[]): InboxResponse {
+const homeColumns: ColumnName[] = ["urgent", "chat", "prepare", "waiting", "implementing", "done"];
+export function board(
+  columns: Partial<Record<ColumnName, InboxCard[]>>,
+  options: { draft?: boolean; totals?: Partial<Record<ColumnName, number>> } = {},
+): InboxResponse {
   return {
-    sections: (["decision", "instruction", "working"] as const).map((name) => ({
+    columns: [...(options.draft ? (["draft"] as const) : []), ...homeColumns].map((name) => ({
       name,
-      rows: rows.filter((r) => r.section === name),
+      total: options.totals?.[name] ?? columns[name]?.length ?? 0,
+      cards: columns[name] ?? [],
     })),
   };
 }
-export function inboxFixture(data = response(row())) {
+export function inboxFixture(data = board({ urgent: [card()] })) {
   const projects: ProjectsResponse = {
+    urgent: [],
     projects: [
       {
         id: "p",
         name: "shop-api",
         flowPaused: false,
-        conversations: [{ id: "c", title: "予約 API の壁打ち" }],
+        counts: { decision: 1, instruction: 0, working: 0 },
+        conversations: [{ id: "c", title: "予約 API の壁打ち", sign: "decision", unread: true }],
         issues: [],
       },
     ],
   };
-  const overview: OverviewResponse = {
-    project: projects.projects[0],
-    issueSections: [],
-    conversations: [],
-  };
   const api = {
-    inbox: vi.fn(async () => data),
+    inbox: vi.fn(async (_query: Parameters<InboxApi["inbox"]>[0]) => data),
     projects: vi.fn(async () => projects),
-    overview: vi.fn(async () => overview),
   } satisfies InboxApi;
   const values = new Map<string, string>();
   const store = new InboxStore(api, {
@@ -71,4 +82,24 @@ export function inboxFixture(data = response(row())) {
     },
   });
   return { store, api };
+}
+export function pageOptions(store: InboxStore, controller: BufferController): BoardPageOptions {
+  return {
+    store,
+    controller,
+    rows: {
+      openClosing: () => {
+        throw Error("not used");
+      },
+      withdraw: async () => {
+        throw Error("not used");
+      },
+    },
+    removeWorktree: async () => {
+      throw Error("not used");
+    },
+    worktreeSelection: worktreeSelection(window.sessionStorage),
+    motion: fullMotion,
+    schedule: () => () => {},
+  };
 }
