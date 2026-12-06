@@ -29,6 +29,7 @@ import {
   getWsHub,
   initializeRuntime,
   getPtySessions,
+  getImeDependencies,
 } from "./runtime";
 import { ulid } from "ulid";
 import { createStockDependencies } from "./modules/stock/adapter/dependencies";
@@ -161,6 +162,7 @@ const server = serve(
         (id) =>
           getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
       ),
+      ime: getImeDependencies(env.anthyDictionary),
     }).fetch,
     port: env.port,
     hostname: "0.0.0.0",

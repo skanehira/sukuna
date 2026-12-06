@@ -37,6 +37,7 @@ function createDevApp({
   getConversationDependencies,
   getPtySessions,
   getLifecycleDependencies,
+  getImeDependencies,
 }: Runtime) {
   const workspace = createWorkspaceDependencies(() => getDatabase().db);
 
@@ -105,5 +106,6 @@ function createDevApp({
       (id) =>
         getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
     ),
+    ime: getImeDependencies(process.env.SUKUNA_ANTHY_DIC || null),
   });
 }

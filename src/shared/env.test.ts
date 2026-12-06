@@ -66,6 +66,7 @@ describe("起動の環境変数", () => {
           SUKUNA_AGENT: "fake",
           SUKUNA_AGENT_SCRIPT: "/script",
           SUKUNA_RUNNER_SOCKET: "a".repeat(103),
+          SUKUNA_ANTHY_DIC: "/dic/anthy.dic",
         },
         "/home/test",
         () => true,
@@ -81,6 +82,7 @@ describe("起動の環境変数", () => {
       agent: "fake",
       agentScript: "/script",
       ghScript: null,
+      anthyDictionary: "/dic/anthy.dic",
       logLevel: "info",
     });
     expect(
@@ -101,6 +103,7 @@ describe("起動の環境変数", () => {
       agent: "real",
       agentScript: null,
       ghScript: null,
+      anthyDictionary: null,
       logLevel: "info",
     });
   });

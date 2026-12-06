@@ -21,6 +21,7 @@ import type { ClipboardPort } from "./clipboard";
 import type { CompletionResult } from "./completion";
 import type { CompletionSpec } from "./completion-window";
 import { eventKey, parseKeys } from "./keymap/notation";
+import type { ImeEngine } from "../ime/engine";
 
 export function windowId(side: string): string {
   return side === "list" || side === "table" ? "main" : side;
@@ -131,6 +132,7 @@ export type BufferSnapshot = {
   imageModal: ImageModal | null;
   modal: FeatureModal | null;
   modalInsert: boolean;
+  ime: "off" | "on" | "ascii";
 };
 export type ImageModal = { urls: readonly string[]; index: number };
 export type FeatureModal = {
@@ -154,6 +156,7 @@ export type ControllerOptions = {
   clipboard?: ClipboardPort;
   openMarked?(this: void, context: ActionContext): boolean;
   notify?(message: string, kind: "error" | "info"): void;
+  ime?: ImeEngine;
 };
 type ActionInterceptor = {
   views: readonly string[];
@@ -161,6 +164,39 @@ type ActionInterceptor = {
 };
 type WindowRegistration = { handle: WindowHandle; initialized: boolean };
 type PendingJump = { opening: number; jump: Jump; target?: object; interaction: number };
+
+const composing = "入力欄の日本語入力 (読みの入力中、変換中)";
+const converting = "入力欄の日本語入力 (変換中)";
+const imeActions: [string, string, string][] = [
+  ["prompt.ime.toggle", "日本語入力のオンとオフを切り替える", "入力欄 (Insert)"],
+  ["prompt.ime.ascii", "ASCII モードに入る・出る", "入力欄の日本語入力 (日本語入力がオン)"],
+  ["prompt.ime.convert", "変換を始める。変換中は次の候補を選ぶ", composing],
+  ["prompt.ime.commit", "確定する", composing],
+  ["prompt.ime.cancel", "変換中は読みに戻す。読みの入力中は未確定の文字を捨てる", composing],
+  ...(
+    [
+      ["prompt.ime.next", "次の候補を選ぶ"],
+      ["prompt.ime.prev", "前の候補を選ぶ"],
+    ] as const
+  ).map(([name, label]): [string, string, string] => [
+    name,
+    label,
+    "入力欄の日本語入力 (変換中、自動の候補が出ている読みの入力中)",
+  ]),
+  [
+    "prompt.ime.completion.cancel",
+    "未確定の文字を捨て、Insert モードに残る",
+    "入力欄の日本語入力 (自動の候補を選んでいる読みの入力中)",
+  ],
+  ["prompt.ime.segment.next", "注目する文節を右へ移す", converting],
+  ["prompt.ime.segment.prev", "注目する文節を左へ移す", converting],
+  ["prompt.ime.expand", "注目する文節を伸ばす", converting],
+  ["prompt.ime.shrink", "注目する文節を縮める", converting],
+  ["prompt.ime.katakana", "カタカナで確定する", composing],
+  ["prompt.ime.alphabet", "打ったローマ字を英字のまま確定する", composing],
+  ["prompt.ime.backspace", "読みの末尾を 1 文字消す", composing],
+  ["prompt.ime.clear", "未確定の文字をすべて捨てる", composing],
+];
 
 export class BufferController {
   readonly actions = new ActionRegistry();
@@ -187,6 +223,7 @@ export class BufferController {
   private promptFocus: ((insert: boolean) => void) | null = null;
   private promptImagesFocus: (() => void) | null = null;
   private promptLabel: (() => void) | null = null;
+  private promptFlush: (() => void) | null = null;
   private commandRevision = 0;
   private commandRetry: { input: string; run: () => Promise<void> } | null = null;
   private itemSearch: { side: string; direction: 1 | -1 } | null = null;
@@ -222,6 +259,7 @@ export class BufferController {
       imageModal: null,
       modal: null,
       modalInsert: false,
+      ime: "off",
     };
     const builtins: [string, string, string, () => void][] = [
       ["open", "開く・実行する", "開く・戻る", () => this.open()],
@@ -351,6 +389,12 @@ export class BufferController {
         "入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
         undefined,
       ]),
+      ...imeActions.map(([name, label, where]): [string, string, string, undefined] => [
+        name,
+        label,
+        where,
+        undefined,
+      ]),
     ];
     for (const [name, label, where, run] of promptActions)
       this.actions.register({
@@ -456,8 +500,14 @@ export class BufferController {
   }
   bindingSnapshot = (): KeymapEntry[] => this.bindings;
   completionAction(keys: string): string | undefined {
+    return this.contextAction("prompt-completion", keys);
+  }
+  imeAction(keys: string): string | undefined {
+    return this.contextAction("prompt-ime", keys);
+  }
+  private contextAction(context: KeymapEntry["context"], keys: string): string | undefined {
     const entry = this.bindings.find(
-      (binding) => binding.context === "prompt-completion" && binding.keys === keys,
+      (binding) => binding.context === context && binding.keys === keys,
     );
     return entry?.to && "action" in entry.to ? entry.to.action : undefined;
   }
@@ -1198,6 +1248,15 @@ export class BufferController {
     this.promptDraft = text;
     this.promptUpdate?.(text, true);
   }
+  flushPrompt(): void {
+    this.promptFlush?.();
+  }
+  registerPromptFlush(flush: () => void): () => void {
+    this.promptFlush = flush;
+    return () => {
+      if (this.promptFlush === flush) this.promptFlush = null;
+    };
+  }
   registerPromptLabel(changed: () => void): () => void {
     this.promptLabel = changed;
     return () => {
@@ -1226,6 +1285,7 @@ export class BufferController {
     this.promptDraft = text;
   }
   openPrompt(spec: PromptSpec): void {
+    this.promptFlush?.();
     const origin = this.state.active === "prompt" ? this.promptOrigin : this.state.active;
     this.closePrompt();
     this.promptOrigin = origin;
@@ -1247,9 +1307,12 @@ export class BufferController {
       for (const restore of restores) restore();
     };
   }
-  closePrompt(text = this.promptDraft): void {
+  closePrompt(given?: string): void {
     const spec = this.state.prompt;
     if (!spec) return;
+    const before = this.promptDraft;
+    this.flushPrompt();
+    const text = given === undefined || this.promptDraft !== before ? this.promptDraft : given;
     this.update({ prompt: null, promptImage: null, mode: "NORMAL" });
     spec.close(text);
     this.restoreInputFocus(this.promptOrigin);
@@ -1265,13 +1328,9 @@ export class BufferController {
     try {
       const close =
         interrupt && spec.interrupt ? await spec.interrupt(text) : await spec.submit(text);
-      if (
-        close === false ||
-        !this.state.prompt ||
-        this.state.promptId !== promptId ||
-        this.promptDraft !== text
-      )
-        return true;
+      if (close === false || !this.state.prompt || this.state.promptId !== promptId) return true;
+      this.flushPrompt();
+      if (this.promptDraft !== text) return true;
       this.update({ prompt: null, promptImage: null, mode: "NORMAL" });
       this.restoreInputFocus(this.promptOrigin);
       return true;

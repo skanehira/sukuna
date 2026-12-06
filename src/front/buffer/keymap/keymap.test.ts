@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { displayKeys, parseKeys } from "./notation";
+import { displayKeys, eventKey, parseKeys } from "./notation";
 import { ActionRegistry, type ActionDef, type KeymapEntry } from "./registry";
 import { resolveKeymap } from "./resolve";
 import { findConflicts } from "./conflicts";
@@ -27,7 +27,12 @@ describe("キーの記法", () => {
     ["<Up>", "↑"],
     ["<Down>", "↓"],
     ["<Esc>", "Esc"],
+    ["<F7>", "F7"],
   ])("%s を %s として表示する", (vim, label) => expect(displayKeys(vim)).toBe(label));
+  it("ファンクションキーの押下を記法の 1 キーとして読む", () =>
+    expect(
+      eventKey({ key: "F10", ctrlKey: false, altKey: false, metaKey: false, shiftKey: false }),
+    ).toBe("<F10>"));
   it.each(["<broken>", "<C->", "<Space", ""])("読めない記法 %s を拒む", (keys) =>
     expect(parseKeys(keys)).toBeNull(),
   );
@@ -369,6 +374,22 @@ describe("入力欄の動作", () => {
       "Ctrl+n  次の画像を出す  image.next  画像のモーダル",
       "Ctrl+p  前の画像を出す  image.prev  画像のモーダル",
       "Esc、q  画像のモーダルを閉じる  image.close  画像のモーダル",
+      "Ctrl+j  日本語入力のオンとオフを切り替える  prompt.ime.toggle  入力欄 (Insert)",
+      ";  ASCII モードに入る・出る  prompt.ime.ascii  入力欄の日本語入力 (日本語入力がオン)",
+      "Space  変換を始める。変換中は次の候補を選ぶ  prompt.ime.convert  入力欄の日本語入力 (読みの入力中、変換中)",
+      "Enter  確定する  prompt.ime.commit  入力欄の日本語入力 (読みの入力中、変換中)",
+      "Ctrl+g  変換中は読みに戻す。読みの入力中は未確定の文字を捨てる  prompt.ime.cancel  入力欄の日本語入力 (読みの入力中、変換中)",
+      "Ctrl+n  次の候補を選ぶ  prompt.ime.next  入力欄の日本語入力 (変換中、自動の候補が出ている読みの入力中)",
+      "Ctrl+p  前の候補を選ぶ  prompt.ime.prev  入力欄の日本語入力 (変換中、自動の候補が出ている読みの入力中)",
+      "Esc  未確定の文字を捨て、Insert モードに残る  prompt.ime.completion.cancel  入力欄の日本語入力 (自動の候補を選んでいる読みの入力中)",
+      "Ctrl+f  注目する文節を右へ移す  prompt.ime.segment.next  入力欄の日本語入力 (変換中)",
+      "Ctrl+b  注目する文節を左へ移す  prompt.ime.segment.prev  入力欄の日本語入力 (変換中)",
+      "Ctrl+o  注目する文節を伸ばす  prompt.ime.expand  入力欄の日本語入力 (変換中)",
+      "Ctrl+i  注目する文節を縮める  prompt.ime.shrink  入力欄の日本語入力 (変換中)",
+      "F7  カタカナで確定する  prompt.ime.katakana  入力欄の日本語入力 (読みの入力中、変換中)",
+      "F10  打ったローマ字を英字のまま確定する  prompt.ime.alphabet  入力欄の日本語入力 (読みの入力中、変換中)",
+      "Backspace、Ctrl+h  読みの末尾を 1 文字消す  prompt.ime.backspace  入力欄の日本語入力 (読みの入力中、変換中)",
+      "Ctrl+w、Ctrl+u  未確定の文字をすべて捨てる  prompt.ime.clear  入力欄の日本語入力 (読みの入力中、変換中)",
     ]);
   });
 
@@ -393,6 +414,7 @@ describe("入力欄の動作", () => {
       action: "prompt.completion.accept",
       open: true,
     },
+    { name: "入力欄の外では動かない prompt.ime.toggle", action: "prompt.ime.toggle", open: true },
     { name: "入力欄が閉じているときの prompt.submit", action: "prompt.submit", open: false },
   ])("$name は、入力欄で使うキーだとお知らせに出す", async ({ action, open }) => {
     const { controller, calls } = openFromMain();

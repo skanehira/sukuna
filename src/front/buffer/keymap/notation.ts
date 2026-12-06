@@ -24,7 +24,13 @@ export function parseKeys(keys: string): string[] | null {
       const body = keys.slice(index + 1, end);
       const match = /^(?:(?:C|A|S|M)-)*(.+)$/.exec(body);
       const base = match?.[1];
-      if (!base || (!(base in special) && !/^(?:(?:C|A|S|M)-)+.$/.test(body))) return null;
+      if (
+        !base ||
+        (!(base in special) &&
+          !/^F(?:[1-9]|1[0-2])$/.test(base) &&
+          !/^(?:(?:C|A|S|M)-)+.$/.test(body))
+      )
+        return null;
       tokens.push(keys.slice(index, end + 1));
       index = end + 1;
     } else {

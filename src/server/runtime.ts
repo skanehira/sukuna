@@ -31,6 +31,8 @@ import { err, ok, type Result } from "neverthrow";
 import type { OpenedDatabase } from "../shared/db/open";
 import { startDatabase, type StartupError, type StartupOptions } from "../shared/db/startup";
 import { resolveDirectories } from "../shared/env";
+import { dictionaryCandidates } from "./modules/ime/adapter/dictionary";
+import type { ImeDependencies } from "./modules/ime/adapter/routes";
 import { createPtySessions, type PtySessions } from "./modules/workspace/adapter/pty-session";
 import { connectTerminal } from "./modules/workspace/adapter/terminal-ws";
 
@@ -245,6 +247,13 @@ export async function initializeRuntime(
 export function getDatabase(): OpenedDatabase {
   if (database === undefined) throw new Error("データベースがまだ開かれていません");
   return database;
+}
+
+export function getImeDependencies(anthyDictionary: string | null): ImeDependencies {
+  return {
+    dictionary: { configured: anthyDictionary, candidates: dictionaryCandidates(homedir()) },
+    learningDir: join(getDatabase().directories.data, "ime"),
+  };
 }
 
 let progressDependencies: ProgressDependencies | undefined;

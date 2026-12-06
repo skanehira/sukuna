@@ -49,6 +49,8 @@ import { watchVisibility } from "./lib/visibility";
 import { createUsageWindowsApi } from "./lib/status-line/api";
 import { createStatusLineSource } from "./lib/status-line/use-status-line";
 import { ShownWorking } from "./lib/conversation/work-monitor";
+import { createImeEngine } from "./ime/engine";
+import { loadAnthyWasm } from "./ime/anthy-wasm";
 
 const reload = () => window.location.reload();
 const restoreConnection = createRestoreConnection({
@@ -80,6 +82,13 @@ const buildCheck = createBuildCheck({
 });
 const stopWatchingChunks = buildCheck.watchChunks(window);
 controller.options.notify = notices.notify;
+const ime = createImeEngine({
+  request,
+  load: loadAnthyWasm,
+  notify: (message, kind) => controller.notify(message, kind),
+  schedule: timer.schedule,
+});
+controller.options.ime = ime;
 const notifications = createBrowserNotifications({
   notify: notices.notify,
   title: (value) => {
@@ -278,6 +287,7 @@ const stopStatusLine = statusLine.start();
 const stopConversations = conversations.start();
 const pagehide = () => {
   if (!restoreConnection.reloading()) conversations.pagehide();
+  ime.pagehide();
 };
 window.addEventListener("pagehide", pagehide);
 const stopVisibility = watchVisibility(document, { conversations, notices });

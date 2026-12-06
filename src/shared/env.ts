@@ -16,6 +16,7 @@ export type Environment = {
   agent: "fake" | "real";
   agentScript: string | null;
   ghScript: string | null;
+  anthyDictionary: string | null;
   logLevel: "debug" | "info" | "warn" | "error";
 };
 
@@ -79,6 +80,7 @@ export function readEnvironment(
     agent: env.SUKUNA_AGENT === "fake" ? "fake" : "real",
     agentScript: env.SUKUNA_AGENT_SCRIPT ?? null,
     ghScript: env.SUKUNA_GH ?? null,
+    anthyDictionary: env.SUKUNA_ANTHY_DIC || null,
     logLevel:
       logLevel === "debug" || logLevel === "warn" || logLevel === "error" ? logLevel : "info",
   });

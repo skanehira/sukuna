@@ -10,6 +10,8 @@ import { IssueForm } from "./issue-form";
 import { createIssueDraft, type IssueDraft, type IssueTabStorage } from "./issue-draft";
 import { issueApi, issueView, tabStorage } from "./issue.test-support";
 import { itemTexts, lineView } from "../../items/item-window.test-support";
+import { fakeAnthy } from "../../ime/anthy.test-support";
+import { createImeEngine, type ImeEngine } from "../../ime/engine";
 
 const noFeed = () => () => {};
 
@@ -18,6 +20,7 @@ function mount(
   overrides: Partial<IssueApi> = {},
   subscribe: LifecycleFeed = noFeed,
   shared?: { draft: IssueDraft; storage: IssueTabStorage },
+  ime?: ImeEngine,
 ) {
   const api = { ...issueApi(issue ?? issueView()), ...overrides };
   const storage = shared?.storage ?? tabStorage();
@@ -29,7 +32,7 @@ function mount(
   let version = 0;
   const notify = vi.fn();
   const navigate = vi.fn();
-  const controller = new BufferController({ notify, navigate, url: "/issues/i/edit" });
+  const controller = new BufferController({ notify, navigate, url: "/issues/i/edit", ime });
   const ui = render(
     <SWRConfig value={{ provider: () => new Map() }}>
       <Layout
@@ -52,7 +55,11 @@ function mount(
     </SWRConfig>,
   );
   const editor = () => lineView(ui.container);
-  return { controller, notify, navigate, editor, draft, unmount: ui.unmount };
+  const press = (key: string, init: Partial<KeyboardEventInit> = {}) =>
+    act(async () => {
+      fireEvent.keyDown(ui.container.querySelector<HTMLElement>(".cm-content")!, { key, ...init });
+    });
+  return { controller, notify, navigate, editor, draft, press, unmount: ui.unmount };
 }
 
 it("空の下書きに対する title_required を示して題名へ移る", async () => {
@@ -283,6 +290,44 @@ it("最初の保存の応答を待つあいだの編集を残し、続けて保�
   await act(() => controller.submitPrompt("あとで続き"));
   expect(create).toHaveBeenCalledExactlyOnceWith("p", { body: "先に保存" });
   expect(update).toHaveBeenCalledExactlyOnceWith("i", { body: "あとで続き" });
+});
+
+it("保存の応答を待つあいだに日本語入力で打った未確定の文字は、応答の後に確定し、入力欄を開いたまま残す", async () => {
+  let finishCreate!: (issue: IssueView) => void;
+  const created = new Promise<IssueView>((resolve) => {
+    finishCreate = resolve;
+  });
+  const ime = createImeEngine({
+    request: async (input) =>
+      (input instanceof Request ? input.url : input.toString()) === "/api/ime/dictionary"
+        ? new Response(new Uint8Array([1]))
+        : Response.json({ files: [] }),
+    load: async () => ({ port: fakeAnthy({}).port, learningFiles: () => [] }),
+    notify: () => {},
+    schedule: () => () => {},
+  });
+  const { controller, navigate, press } = mount(
+    null,
+    { create: () => created },
+    noFeed,
+    undefined,
+    ime,
+  );
+  act(() => controller.place("main", 2, 0));
+  await act(() => controller.run("prompt.open"));
+  await press("j", { ctrlKey: true });
+  for (const key of ["k", "a", "Enter"]) await press(key);
+  let saving: Promise<boolean> | undefined;
+  act(() => {
+    saving = controller.submitPrompt(controller.promptText());
+  });
+  for (const key of ["k", "i"]) await press(key);
+  await act(async () => {
+    finishCreate(issueView({ body: "か", state: "draft" }));
+    await saving;
+  });
+  expect(navigate).not.toHaveBeenCalled();
+  expect([controller.snapshot().prompt?.label, controller.promptText()]).toEqual(["本文", "かき"]);
 });
 
 it("最初の保存を待つ間に入力欄を閉じても、その下書きの編集 URL を使う", async () => {
