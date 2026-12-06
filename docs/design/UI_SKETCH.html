@@ -41,7 +41,7 @@ body { background:var(--ground); color:var(--ink); font-family:"Zen Kaku Gothic 
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 input, textarea, select { color:var(--ink); }
 @media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; scroll-behavior:auto !important; } }
-/* 部品のウィンドウ (ItemWindow)。行の見た目はバッファのウィンドウ (THEME) と同じにし、行番号と文字の上のカーソルは出さない */
+/* 部品のウィンドウ (ItemWindow)。行の見た目はバッファのウィンドウ (THEME) と同じにし、文字の上のカーソルは出さない */
 .iw { position:relative; flex:1; min-height:0; overflow:auto; padding:4px 0 24px; outline:none; }
 .iw-row { display:flex; align-items:flex-start; }
 .iw-sign { flex:none; text-align:center; color:var(--accent); font-weight:700; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; }
@@ -637,7 +637,7 @@ const titleOf = (v) => ({
 /* 画像の見本。スクリーンショットの代わりに、ブラウザの画面らしい SVG を描く */
 const SHOT = (accent, title) => "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='320' height='180' viewBox='0 0 320 180'><rect width='320' height='180' fill='#f6f7f9'/><rect width='320' height='18' fill='#e3e5ea'/><circle cx='10' cy='9' r='3' fill='#f87171'/><circle cx='20' cy='9' r='3' fill='#fbbf24'/><circle cx='30' cy='9' r='3' fill='#34d399'/><rect x='44' y='5' width='200' height='8' rx='4' fill='#fff'/><rect x='0' y='18' width='320' height='26' fill='${accent}'/><text x='12' y='36' font-size='12' font-family='sans-serif' fill='#fff'>${title}</text><rect x='12' y='56' width='140' height='10' rx='3' fill='#cfd3da'/><rect x='12' y='74' width='296' height='40' rx='4' fill='#fff' stroke='#d7dbe2'/><rect x='20' y='84' width='180' height='8' rx='3' fill='#e3e5ea'/><rect x='20' y='98' width='120' height='8' rx='3' fill='#e3e5ea'/><rect x='12' y='124' width='296' height='40' rx='4' fill='#fff' stroke='#d7dbe2'/><rect x='20' y='134' width='200' height='8' rx='3' fill='#e3e5ea'/><rect x='236' y='134' width='60' height='18' rx='4' fill='${accent}'/></svg>`);
 const SHOTS = [SHOT("#4f46e5", "予約の一覧"), SHOT("#dc2626", "予約の確認 (エラー)"), SHOT("#059669", "空き枠の検索")];
-/* 行の種類ごとの見た目。上の余白は PAD で持ち、行番号も同じだけ下げて揃える */
+/* 行の種類ごとの見た目。上の余白は PAD で持ち、印も同じだけ下げて揃える */
 const LINE = {
   head: "text-[13px] font-bold text-ink app-head", you: "!leading-5", ai: "!leading-5", text: "", ask: "font-bold", tool: "font-mono text-[12px] text-muted", note: "text-[13px] text-muted",
   choice: "", action: "", item: "", wait: "text-wait", add: "font-mono text-[12px] bg-add", del: "font-mono text-[12px] bg-del", code: "font-mono text-[13px] whitespace-pre", tree: "font-mono text-[13px] whitespace-pre",
@@ -707,13 +707,7 @@ const WHICH = {
   " s": [["a", "全部送る"], ["q", "質問だけ送る"], ["c", "指示だけ送る"]],
 };
 
-class Num extends GutterMarker { constructor(t, cur, pad) { super(); this.t = t; this.cur = cur; this.pad = pad; } eq(o) { return o.t === this.t && o.cur === this.cur && o.pad === this.pad; } toDOM() { const e = document.createElement("span"); e.textContent = this.t; e.style.display = "block"; if (this.pad) e.style.paddingTop = this.pad + "px"; if (this.cur) e.className = "cur"; return e; } }
 class Sign extends GutterMarker { constructor(t, pad) { super(); this.t = t; this.pad = pad; } eq(o) { return o.t === this.t && o.pad === this.pad; } toDOM() { const e = document.createElement("span"); e.textContent = this.t; e.style.display = "block"; if (this.pad) e.style.paddingTop = this.pad + "px"; return e; } }
-const numGutter = (lines) => gutter({ class: "app-num", lineMarkerChange: (u) => u.selectionSet || u.docChanged, lineMarker(view, b) {
-  const n = view.state.doc.lineAt(b.from).number, c = view.state.doc.lineAt(view.state.selection.main.head).number;
-  if (lines[n - 1]?.k === "gone") return null; /* 消えた区切りの行には番号を出さない */
-  return new Num(String(n), n === c, padTop(lines, n - 1));
-} });
 /* 印の桁は、印が無くても同じ幅を取る (印が付いたときに本文が横へずれないようにする) */
 const signGutter = (lines, marks) => gutter({ class: "app-sign", renderEmptyElements: true, lineMarker: (v, b) => { const n = v.state.doc.lineAt(b.from).number - 1, m = marks?.[n]; return m ? new Sign(m, padTop(lines, n)) : null; } });
 const BAR = ["text-done", "text-doing", "text-wait", "text-line"];
@@ -820,7 +814,6 @@ function decorate(lines, doc, demo) {
 const SANS = '"Zen Kaku Gothic New","Hiragino Sans",sans-serif', MONO = '"Cica","JetBrains Mono",ui-monospace,monospace';
 /* ウィンドウの種類ごとの文字の大きさと行の高さ (px)。list = 一覧、table = 表の形の画面、無印 = 会話や文書 */
 const SIZE = { tree: [13, 26], list: [14, 26], table: [14, 26], right: [13, 22], prompt: [15, 24], main: [15, 24] };
-const NUMS = new Set(["main", "table", "list"]);
 const SIGN_W = { list: 24, tree: 16, right: 16, main: 20, table: 20 };
 const THEME = (side) => EditorView.theme({
   "&": { flex: "1", minHeight: "0", color: "var(--ink)", backgroundColor: "transparent", fontSize: SIZE[side][0] + "px" },
@@ -852,7 +845,6 @@ const THEME = (side) => EditorView.theme({
   ".app-shot-num": { position: "absolute", left: "0", top: "0", backgroundColor: "var(--raised)", fontFamily: MONO, fontSize: "11px", lineHeight: "16px", padding: "0 4px", borderBottomRightRadius: "4px" },
   ".cm-line.app-skel": { backgroundImage: "linear-gradient(var(--raised), var(--raised))", backgroundSize: "60% 12px", backgroundRepeat: "no-repeat", backgroundPosition: "8px center", animation: "pulse 2s cubic-bezier(0.4,0,0.6,1) infinite" },
   ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--muted)", fontFamily: MONO, fontSize: "12px" },
-  ".app-num .cm-gutterElement": { width: "2.5rem", textAlign: "right", paddingRight: "8px" }, ".app-num .cur": { color: "var(--ink)" },
   ".app-sign .cm-gutterElement": { width: SIGN_W[side] + "px", textAlign: "center", color: "var(--accent)", fontWeight: "700", fontSize: side === "list" ? "8px" : "12px" },
   ".cm-activeLine": { backgroundColor: "transparent" }, ":not(.app-buffer-character-visual) > &.cm-focused .cm-activeLine": { backgroundColor: "var(--raised)" },
   ".cm-activeLine.bg-add": { backgroundColor: "var(--add)" }, ".cm-activeLine.bg-del": { backgroundColor: "var(--del)" },
@@ -885,7 +877,7 @@ function Buffer({ lines, marks, side, crash, posKey, startLine, demo, act, onKey
     const doc = EditorState.create({ doc: lines.map(textOf).join("\n") }).doc;
     return EditorState.create({
       doc, selection: { anchor: Math.min(head, doc.length) },
-      extensions: [vim(), ...(NUMS.has(side) ? [numGutter(lines)] : []), signGutter(lines, marks),
+      extensions: [vim(), signGutter(lines, marks),
         drawSelection(), highlightActiveLine(), EditorView.lineWrapping, EditorState.allowMultipleSelections.of(true),
         EditorState.readOnly.of(true), EditorView.editable.of(false), EditorState.changeFilter.of(() => false),
         EditorView.contentAttributes.of({ tabindex: "0", "aria-label": "バッファ" }), EditorView.decorations.of(decorate(lines, doc, demo)), THEME(side),
@@ -1441,7 +1433,7 @@ function WidthHandle({ setWidth }) {
     </div>
   );
 }
-/* 列の見出し。部品のウィンドウの行と同じ幅 (W) と同じ文字の大きさで並べ、桁を合わせる。部品のウィンドウには行番号が無いので、印の桁の分だけ空ける */
+/* 列の見出し。部品のウィンドウの行と同じ幅 (W) と同じ文字の大きさで並べ、桁を合わせる。印の桁の分だけ空ける */
 function ColHead({ kind, side }) {
   const left = SIGN_W[side] + (side === "right" || side === "tree" ? 4 : 8);
   return (
@@ -2626,7 +2618,7 @@ const POLICY = [
   ["影", "2 段だけ。入力欄と通知の領域は float、スマホの外枠は overlay"],
   ["操作の一覧", "操作と選択肢は、番号付きのボタンとして横に並べる。主の操作は強調色で塗り、カーソルのあるボタンには選択の地と輪郭を付けて、並びの下に実行すると起きることを出す。h / l でボタンを選び、Enter か番号を押してから Enter で実行する"],
   ["形", "外枠は角丸 12px、入力欄は 8px、行とボタンは 6px。影は浮いている部品 (入力欄・通知の領域) にだけ付ける"],
-  ["バッファと部品", "文字の位置で選んで引用するウィンドウ (会話・スレッド・ファイル・設計・差分・ターミナルの出力) と入力欄だけを Vim のバッファにする。ほかのウィンドウは React の部品で同じ見た目の行を並べ、行番号と文字の上のカーソルを出さず、カーソルの行の地で位置を示す。設定の値と issue の項目は、その行の値の欄で書く"],
+  ["バッファと部品", "文字の位置で選んで引用するウィンドウ (会話・スレッド・ファイル・設計・差分・ターミナルの出力) と入力欄だけを Vim のバッファにする。ほかのウィンドウは React の部品で同じ見た目の行を並べ、文字の上のカーソルを出さず、カーソルの行の地で位置を示す。設定の値と issue の項目は、その行の値の欄で書く"],
   ["一覧の行", "題名・状況・プロジェクト・経過の 4 桁を 1 行 (26px) に収め、ウィンドウの見出しに列の見出しを置く。未読は左端の点と題名の太字で示す"],
   ["組の書き方", "キーと動作、項目と値は、1 行に 1 組だけ書いて列を揃える (ヘルプ、設定、issue の作成・編集、タスク)"],
   ["発言の区別", "発言者の小さな札 (あなたは強調色の地、AI は灰色の地) を発言の先頭に置く。発言の全行の左に帯を引き、あなたの発言は強調色の帯と地の色、AI の発言は灰色の帯で示す"],
