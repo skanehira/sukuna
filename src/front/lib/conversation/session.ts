@@ -159,6 +159,10 @@ function splitLines(line: LineInfo): LineInfo[] {
     })),
   ];
 }
+/** 質問には画面が Q 番号を付けるので、AI が質問文の先頭に書いた「Q1:」などの番号は外す */
+function withoutNumber(question: string): string {
+  return question.replace(/^\s*Q\d+(?:\s*[.:：．)）]\s*|\s+)/i, "");
+}
 function authoredRange(item: QueueItem): { from: number; to: number } | null {
   const context = item.deliveryContext;
   if (context) {
@@ -897,7 +901,11 @@ export class ConversationSession {
         };
       });
       return [
-        ...splitLines({ kind: "ask", text: `Q${index + 1}. ${item.question}`, seq: question.seq }),
+        ...splitLines({
+          kind: "ask",
+          text: `Q${index + 1}. ${withoutNumber(item.question)}`,
+          seq: question.seq,
+        }),
         ...choices,
         ...(pending
           ? [

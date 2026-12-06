@@ -1506,6 +1506,39 @@ it("改行を含む質問文と回答は 1 行ずつに分けて表示し、選�
   }
 });
 
+it.each([
+  ["Q1: 最初の質問", "Q2. 新しい質問"],
+  ["Q1. 最初の質問", "Q2：新しい質問"],
+  ["Q1 最初の質問", "q2) 新しい質問"],
+])("AI が質問文の先頭に書いた Q 番号 (%s) は外し、番号を重ねて出さない", async (first, second) => {
+  const { f, disconnect } = await answeringFixture([
+    { ...firstQuestion, question: first },
+    { ...anotherQuestion, question: second },
+  ]);
+  try {
+    expect(
+      f
+        .lines()
+        .filter((line) => line.kind === "ask")
+        .map(({ text }) => text),
+    ).toEqual(["Q1. 最初の質問", "Q2. 新しい質問"]);
+  } finally {
+    disconnect();
+  }
+});
+
+it.each(["Q&A の形式にしますか?", "QR コードを出しますか?", "Q3K のモデルにしますか?"])(
+  "Q 番号ではない先頭の Q (%s) は残す",
+  async (question) => {
+    const { f, disconnect } = await answeringFixture([{ ...firstQuestion, question }]);
+    try {
+      expect(f.lines().find((line) => line.kind === "ask")?.text).toBe(`Q1. ${question}`);
+    } finally {
+      disconnect();
+    }
+  },
+);
+
 it("改行を含む許可の確認は 1 行ずつに分けて表示し、許可と拒否の行をずらさない", async () => {
   const f = fixture();
   f.data.pendingPermission = {
