@@ -7,11 +7,13 @@ export type WorkspaceError = {
   code: "invalid_input" | "not_found" | "conflict" | "internal";
   message: string;
 };
+export type FileInfo = { size: number; directory: boolean; file: boolean; modified: number };
 export interface FileSystemPort {
+  readonly home: string;
   realpath(path: string): Promise<Result<string, WorkspaceError>>;
   lstat(path: string): Promise<Result<{ symbolicLink: boolean }, WorkspaceError>>;
   readlink(path: string): Promise<Result<string, WorkspaceError>>;
-  stat(path: string): Promise<Result<{ size: number; directory: boolean }, WorkspaceError>>;
+  stat(path: string): Promise<Result<FileInfo, WorkspaceError>>;
   read(path: string): Promise<Result<Uint8Array, WorkspaceError>>;
 }
 export interface SearchPort {
