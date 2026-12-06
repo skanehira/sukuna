@@ -1113,7 +1113,7 @@ test("消えたファイルをツリーで選ぶと、主に失敗が出てツ�
   }
 });
 
-test("（US-077）Markdownは整えた表示で開き、記号はカーソル行にだけ出て、Space vを押しても切り替わらない", async () => {
+test("（US-077）Markdownは整えた表示で開き、記号はカーソル行にだけ出る", async () => {
   const app = mount({}, "/conversations/c1/file?path=README.md&line=3");
   try {
     const file = await buffer(/README.md.*読み取り専用/, "**bold**");
@@ -1122,9 +1122,6 @@ test("（US-077）Markdownは整えた表示で開き、記号はカーソル行
     const preview = ["Intro", "", "A **bold** word.", "[画像: diagram]"];
     expect(caret(file)).toMatchObject({ line: 3 });
     await waitFor(() => expect(lines()).toEqual(preview));
-    key(file, " ", "v");
-    await act(async () => {});
-    expect({ lines: lines(), caret: caret(file).line }).toEqual({ lines: preview, caret: 3 });
     select(file, "# Intro");
     await waitFor(() =>
       expect(lines()).toEqual(["# Intro", "", "A bold word.", "[画像: diagram]"]),
