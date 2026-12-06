@@ -177,6 +177,18 @@ export function createRunnerRecapRepository(
         )
         .orderBy(asc(questions.seq), sql`${questions}.rowid`)
         .all(),
+    pendingChoices: (id) =>
+      db
+        .select({ count: sql<number>`count(*)` })
+        .from(questions)
+        .where(
+          and(
+            eq(questions.conversationId, id),
+            eq(questions.kind, "choice"),
+            eq(questions.answered, false),
+          ),
+        )
+        .get()?.count ?? 0,
     fail: (id, reflectedSeq, time) =>
       db
         .update(conversations)
@@ -192,9 +204,29 @@ export function createRunnerRecapRepository(
             .where(and(eq(conversations.id, id), eq(conversations.recapSeq, reflectedSeq)))
             .run();
           if (advanced.changes !== 1) throw new Error("会話の反映位置が変わりました。");
-          for (const question of summary.questions)
+          const { requested } = summary;
+          const dismissed =
+            requested.length > 0 &&
+            tx
+              .select({ count: sql<number>`count(*)` })
+              .from(questions)
+              .where(
+                and(
+                  eq(questions.conversationId, id),
+                  inArray(questions.id, requested),
+                  eq(questions.answered, true),
+                ),
+              )
+              .get()?.count === requested.length;
+          const added = dismissed ? [] : summary.questions;
+          for (const question of added)
             tx.insert(questions)
               .values({ ...question, conversationId: id, kind: "text" })
+              .run();
+          if (requested.length && added.length >= requested.length)
+            tx.update(questions)
+              .set({ answered: true })
+              .where(and(eq(questions.conversationId, id), inArray(questions.id, requested)))
               .run();
           if (summary.answered.length) {
             tx.update(questions)

@@ -80,7 +80,7 @@ const agent: AgentPort = {
 function summarize(input: SummaryInput) {
   const asked = input.entries.flatMap((entry) =>
     "speaker" in entry && entry.speaker === "assistant" && entry.text.endsWith("？")
-      ? [entry.number]
+      ? [{ start: entry.number, end: entry.number, sufficient: true }]
       : [],
   );
   return Promise.resolve({ questions: asked, answered: [] });

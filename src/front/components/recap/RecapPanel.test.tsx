@@ -294,6 +294,31 @@ it("質問を原文で部品のウィンドウに並べ、質問から本文へ�
   await act(() => controller.jumpBack());
   expect(selected(editor("会話: 再開"))).toBe("APIを使います。");
 });
+it("US-073: 直近の複数行の質問から、本文のその質問の最初の行へ移る", async () => {
+  const question = "Q1. 表の書式をどれにしますか?\n- A (推奨): Markdown の表\n- B: YAML";
+  await mount({
+    events: [
+      ...events.slice(0, 3),
+      {
+        seq: 4,
+        createdAt: 4,
+        type: "assistant_text",
+        payload: { text: `経過を確認した。\n${question}`, parent_tool_use_id: null },
+      },
+    ],
+    api: {
+      recent: async () => ({
+        ...recent,
+        questions: [{ id: "q", seq: 4, kind: "text", text: question }],
+      }),
+    },
+  });
+  const right = editor("直近");
+  select(right, right.state.doc.line(2).text);
+  key(right, "Enter");
+  await flush();
+  expect(selected(editor("会話: 再開"))).toBe("Q1. 表の書式をどれにしますか?");
+});
 it("直近の / は部品のウィンドウの中の行を探す", async () => {
   await mount();
   const view = editor("直近");

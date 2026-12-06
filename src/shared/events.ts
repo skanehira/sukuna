@@ -29,6 +29,7 @@ export const originSchema = z.enum([
   "flow",
   "answer_text",
   "finish_proposal",
+  "question_rewrite",
 ]);
 export type Origin = z.infer<typeof originSchema>;
 export const questionsSchema = z.array(
@@ -81,6 +82,7 @@ export const eventSchema = z.discriminatedUnion("type", [
       timeline_legacy_texts: z.array(z.string()).optional(),
       client_ids: z.array(z.string()).optional(),
       queued_ids: z.array(z.string()).optional(),
+      question_ids: z.array(z.string()).optional(),
       client_receipts: z
         .array(
           z.discriminatedUnion("result", [

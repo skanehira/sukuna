@@ -7,11 +7,13 @@ import type {
   RecapTurn,
 } from "../domain/repository";
 import type { SummarizerPort } from "../domain/summarizer-port";
-import { applySummary, turnLines } from "../domain/turn-summary";
+import type { RewritePort } from "../domain/rewrite-port";
+import { applySummary, requestedRewrite, turnLines } from "../domain/turn-summary";
 
 type Dependencies = {
   repository: RecapRepository;
   summarizer: SummarizerPort;
+  rewrite: RewritePort;
   clock: Clock;
   id: () => string;
   changed: (id: string) => void;
@@ -154,7 +156,23 @@ export class RecapUpdates {
   private async update(conversation: RecapConversation, turn: RecapTurn): Promise<void> {
     const summary = await this.summarize(conversation, turn);
     this.shutdown.signal.throwIfAborted();
-    saveRecap(this.deps, conversation, turn, summary);
+    const questions = summary.questions.map(({ sufficient, ...question }) => ({
+      question: { ...question, id: this.deps.id() },
+      sufficient,
+    }));
+    const requested = requestedRewrite(turn.events);
+    const unclear = questions.filter(({ sufficient }) => !sufficient);
+    if (requested === null && unclear.length)
+      await this.deps.rewrite.request(
+        conversation.id,
+        turn.endSeq,
+        unclear.map(({ question }) => question),
+      );
+    saveRecap(this.deps, conversation, turn, {
+      questions: questions.map(({ question }) => question),
+      answered: summary.answered,
+      requested: requested ?? [],
+    });
   }
 
   private async summarize(conversation: RecapConversation, turn: RecapTurn) {

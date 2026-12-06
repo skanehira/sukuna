@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { err, ok } from "neverthrow";
 import { issueInstructions } from "../../../../runner/modules/issue/domain/issue-instructions";
+import { questionGuidance } from "../../../../runner/modules/recap/domain/question-guidance";
 import {
   createTempHome,
   openMigratedDatabase,
@@ -395,7 +396,7 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions()}`,
+        instructions: `${issueInstructions()}\n\n${questionGuidance()}`,
         tools: ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"],
       },
     });
@@ -1155,7 +1156,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions()}\n\n追加の指示`,
+    instructions: `${issueInstructions()}\n\n${questionGuidance()}\n\n追加の指示`,
     tools: ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"],
     resume: false,
     sent: ["/dev-spec 要件を整理\n次の行"],
