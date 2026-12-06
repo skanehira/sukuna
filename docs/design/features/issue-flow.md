@@ -511,7 +511,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | 催促を送るときに、段階の会話の `conversations.background_wait` を読み、反応しない作業の文を足す。実装の段階の催促の文も `instructions.ts` の関数に寄せる → conversations (`background_wait`) | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts`、`src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
 | 状態を移す → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/move-state.ts` | 足す |
 | 評価と段階の AI の開始 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
-| 報告の判定で、最後の番が開発者の発言で始まったかを、一覧と共有の判定 (`src/shared/activity/turn-origin.ts`) で決める → conversation_events | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
+| 報告の判定で、最後の番が開発者の発言で始まったかを、一覧と共有の判定 (`src/shared/activity/turn-origin.ts`) で決める。精査と設計の段階と、実装の段階の両方で使う → conversation_events | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts`、`src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
 | 精査の結果と人の判断の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` | 足す |
 | 会話の合図を受ける (番の終わり、状態の変化、止まった、指示と再開の記録、バックグラウンドのタスクの数の変化) → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
 | 依存先の取り下げと解消 → issues, issue_events, issue_dependencies | ユースケース | `src/runner/modules/flow/usecase/dependency-withdrawn.ts` | 足す |

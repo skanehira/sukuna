@@ -686,6 +686,7 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | 最後の番が開発者の発言で始まったかの判定 (「SDK が始めた番の決め方」)。一覧と `flow` の報告の判定の両方が使う | 共有 | `src/shared/activity/turn-origin.ts` | 作る |
 | カードのカラムと記号の判定 (「ボードのカラム」の表)、要対応の止まっている段階 (`stage`) | ドメイン | `src/server/modules/inbox/domain/board.ts` | 作る |
 | 一覧の行の材料に `conversations.background_wait` を読む → conversations | インフラ (Repository) | `src/server/modules/inbox/domain/ports.ts`, `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
+| 「SDK が始めた番の決め方」に要る記録を読む。精査待ち・設計待ち・実装中の issue の段階の会話について、`user_message`・`turn_end`・タスクの集合の記録をすべて読む。`turn_end` ごとに、その後の最初の記録 (サブエージェントの記録とタスクの集合の記録を除く) も読む → conversation_events | インフラ (Repository) | `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
 | カードの進捗の割合を読む Port (担当の会話のタイムラインの木の割合)。実物は、`src/server/app.ts` で conversation のモジュールの `conversation-progress.ts` を渡す | ドメイン / 配線 | `src/server/modules/inbox/domain/ports.ts`, `src/server/app.ts` | 足す |
 | 状況の文と通知の本文 | ドメイン | `src/server/modules/inbox/domain/status-text.ts` | 足す |
 | 並びの決まり (要対応の判断待ちを先にする比較と、完了の閉じた順の比較を含む)、経過の書き方 | 共有 | `src/shared/inbox/order.ts`, `src/shared/inbox/elapsed.ts` | 足す |
