@@ -212,6 +212,16 @@ const TOOL_RESULTS = mk([
   ["ai", "AI"],
   ["text", "テストはすべて通りました。Issue #42 は承認待ちです。"],
 ]);
+/* AI の発言に Markdown の画像の記法がある会話。画像の行は「[画像: <代わりの文>]」の文字で出す */
+const MD_IMAGES = mk([
+  ["you", "あなた"],
+  ["text", "差し戻しの指摘に沿って、予約の一覧の画面を撮り直して報告して。"],
+  ["ai", "AI"],
+  ["text", "予約の一覧の画面を撮り、設計レビューに報告しました。"],
+  ["text", "変更後: 予約の一覧の上に、空き枠の検索の欄が出ます。"],
+  ["text", "[画像: 変更後 (予約の一覧)] [画像: 変更前]", { mdImage: true }],
+  ["text", "空き枠が無い日は、欄に「空き枠はありません」と出ます。変更前の画像は消してあります。"],
+]);
 const CONV = mk([
   ["you", "あなた"],
   ["text", "予約 API を作りたい。まず必要な機能を整理して。"],
@@ -813,6 +823,7 @@ function decorate(lines, doc, demo) {
     }
     b.add(line.from, line.from, Decoration.line({ class: (LINE[l.k] || "") + own, ...(Object.keys(attrs).length ? { attributes: attrs } : {}) }));
     if (demo === "normal" && l.id === "d1") b.add(line.from + 4, line.from + 5, Decoration.mark({ attributes: { "data-sketch-change": "165:カーソル" } }));
+    if (l.mdImage && line.length) b.add(line.from, line.to, Decoration.mark({ class: "text-accent" }));
     if ((l.k === "you" || l.k === "ai") && line.length) b.add(line.from, line.to, Decoration.mark({ class: "inline-block rounded px-1.5 leading-4 text-[12px] font-bold " + (l.k === "you" ? "bg-accent text-surface" : "bg-raised text-ink") }));
     if (l.k === "bar") { let p = line.from; l.parts.forEach((w, m) => { if (w) b.add(p, p + w, Decoration.mark({ class: BAR[m] })); p += w; }); }
     else if (l.k === "flow") { let p = line.from; l.parts.forEach(([st, t]) => { b.add(p, p + t.length + 2, Decoration.mark({ class: st === "doing" ? "text-ink font-bold" : st === "done" ? "text-ink" : "" })); b.add(p, p + 1, Decoration.mark({ class: ST[st][1] })); p += t.length + 2 + 5; }); }
@@ -1546,6 +1557,7 @@ function PC() {
   const [queue, setQueue] = useKept("pc.queue", []);
   const [thinking] = useState(() => once("pc.thinking") ?? false);
   const [showToolResults] = useState(() => once("pc.toolResults") ?? false);
+  const [showMdImages] = useState(() => once("pc.mdImages") ?? false);
   const [openResults, setOpenResults] = useState(() => once("pc.openResults") ?? {});
   const resultOpen = (l) => Boolean(openResults[l.resultKey]);
   const [bufferDemo] = useState(() => once("pc.bufferDemo"));
@@ -1638,7 +1650,8 @@ function PC() {
   /* 見本の会話 (判断することを持つ) を開いているか */
   const stopped = v.s === "issue" && (v.tab || 0) === 0 && issueOf(v)?.why === "利用枠切れで停止";
   const toolResultsDemo = showToolResults && v.s === "conv";
-  const rich = chat && !toolResultsDemo && !working && !waitingShown && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
+  const mdImagesDemo = showMdImages && v.s === "conv";
+  const rich = chat && !toolResultsDemo && !mdImagesDemo && !working && !waitingShown && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
   /* 質問と指示の送り先。会話か issue を開いていればそれ、ファイルなどを開いていれば、開く前の会話 */
   const chatV = [...hist].reverse().find((x) => x.s === "conv" || x.s === "issue");
   const dest = chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") ? (chatV.s === "conv" ? `会話: ${convName(chatV)}` : issueName(chatV)) : "";
@@ -1663,6 +1676,7 @@ function PC() {
     : waitingShown ? WAITING
     : working ? [...(chatWorking && v.s === "conv" ? WORKING_CHAT : thinking ? WORKING_THINKING : WORKING), ...queue.map((q) => ({ k: "queued", t: `届く前の指示: ${q.text}`, queued: q.id }))]
     : toolResultsDemo ? TOOL_RESULTS
+    : mdImagesDemo ? MD_IMAGES
     : rich ? [...CONV.flatMap((l) => (l.id === "q2" ? [l, ...(answers.q2 ? [{ k: "text", t: `→ あなたの回答${ansSent ? "" : " (まだ送っていない)"}: ${answers.q2}` }] : [])]
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
@@ -2186,7 +2200,7 @@ function PC() {
                   range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
                   startLine={fieldStart ?? (v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined)}
                   onFieldText={(t) => setFieldEdit((e) => (e ? { ...e, text: t } : e))} onFieldSave={saveEdit} onFieldCancel={cancelEdit} {...bufProps("main")} />
-              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
+              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo || mdImagesDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
           {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
@@ -2699,6 +2713,7 @@ const SKETCH_VIEWS = {
   "pc-conv--cursor": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal" } }),
   "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { convtools: true, screenshot: true } } }),
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
+  "pc-conv--markdown-image": pc(CONV_V, null, { once: { "pc.mdImages": true } }),
   "pc-conv--tool-group-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true } } }),
   "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true, bash: true } } }),
   "pc-conv--visual": pc(CONV_V, null, { once: { "pc.bufferDemo": "visual" } }),
