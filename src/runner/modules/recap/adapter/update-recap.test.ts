@@ -32,6 +32,12 @@ function deferredSummary() {
   return { promise, resolve };
 }
 
+function recapLogs(logs: LogEntry[], id: string) {
+  return logs.filter(
+    ({ component, conversation_id }) => component === "runner.recap" && conversation_id === id,
+  );
+}
+
 async function fixture(responses: unknown[], clock?: Clock) {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
@@ -214,6 +220,30 @@ it("形の合わない応答が 2 回続くと失敗の時刻を書き、反映�
     expect(f.summarize).toHaveBeenCalledTimes(3);
     const [first, retry] = f.summarize.mock.calls.slice(1).map(([input]) => input);
     expect(retry).toEqual(first);
+    expect(recapLogs(f.logs, id)).toEqual([
+      {
+        level: "warn",
+        component: "runner.recap",
+        message: "会話の質問の一覧を更新できませんでした。",
+        conversation_id: id,
+        error: expect.any(Error),
+      },
+    ]);
+  } finally {
+    await f.close();
+  }
+});
+
+it("要約の応答を待つあいだに会話が削除されると、質問の一覧の更新の失敗をログに出さない", async () => {
+  const pending = deferredSummary();
+  const f = await fixture([() => pending.promise]);
+  try {
+    const id = await f.start("削除する会話");
+    await vi.waitFor(() => expect(f.summarize).toHaveBeenCalledTimes(1));
+    f.database.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id);
+    pending.resolve(none);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(recapLogs(f.logs, id)).toEqual([]);
   } finally {
     await f.close();
   }
