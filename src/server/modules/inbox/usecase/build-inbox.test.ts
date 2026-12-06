@@ -1,0 +1,322 @@
+import { err } from "neverthrow";
+import { describe, expect, it } from "vite-plus/test";
+import type { InboxCard, InboxResponse } from "../../../../shared/inbox/schema";
+import type {
+  InboxConversation,
+  InboxDependencies,
+  InboxIssue,
+  InboxProject,
+} from "../domain/ports";
+import { buildInbox } from "./build-inbox";
+
+const deps: InboxDependencies = {
+  repository: { load: () => err({ code: "internal", message: "使わない" }) },
+  resetTime: () => "12:34",
+};
+function issue(
+  number: number,
+  state: InboxIssue["state"],
+  values: Partial<InboxIssue> = {},
+): InboxIssue {
+  return {
+    id: `i${number}`,
+    projectId: "p",
+    number,
+    title: `項目 ${number}`,
+    state,
+    stopReason: null,
+    parentId: null,
+    priority: null,
+    createdAt: 10,
+    closedAt: null,
+    events: [],
+    ...values,
+  };
+}
+function kept(...worktreeIds: string[]): InboxIssue["events"] {
+  return worktreeIds.map((worktreeId, index) => ({
+    seq: index + 1,
+    type: "worktree_kept",
+    payload: { worktreeId },
+    createdAt: 0,
+  }));
+}
+function implConversation(values: Partial<InboxConversation> = {}): InboxConversation {
+  return {
+    id: "impl",
+    projectId: "p",
+    kind: "impl",
+    issueId: "i1",
+    parentConversationId: null,
+    title: null,
+    cwd: "/p",
+    runState: "working",
+    stopReason: null,
+    resetsAt: null,
+    lastSeq: 0,
+    lastReadSeq: 0,
+    recapSeq: 0,
+    recapFailedAt: null,
+    lastActivityAt: 10,
+    closedAt: null,
+    backgroundWait: null,
+    events: [],
+    questions: [],
+    ...values,
+  };
+}
+function project(values: Partial<InboxProject>): InboxProject {
+  return {
+    id: "p",
+    name: "shop-api",
+    flowPaused: false,
+    autoStages: ["triage", "design", "impl"],
+    conversations: [],
+    issues: [],
+    dependencies: [],
+    worktrees: [],
+    ...values,
+  };
+}
+function card(number: number, values: Partial<InboxCard>): InboxCard {
+  return {
+    key: `issue:i${number}`,
+    kind: "issue",
+    id: `i${number}`,
+    project: { id: "p", name: "shop-api" },
+    title: `#${number} 項目 ${number}`,
+    sign: "done",
+    section: null,
+    reason: null,
+    status: "",
+    notice: "",
+    stage: null,
+    unread: false,
+    priority: null,
+    lastActivityAt: 10,
+    closedAt: null,
+    threadAnswers: 0,
+    activity: null,
+    progress: null,
+    children: null,
+    keptWorktree: null,
+    issue: { number, state: "done", stopReason: null },
+    ...values,
+  };
+}
+const columnOf = (board: InboxResponse, name: string) =>
+  board.columns.find((column) => column.name === name);
+
+describe("ボードの組み立て", () => {
+  it("（US-002）一覧のボードは、実装待ちの issue を実装待ちに、完了を完了に出し、下書きと取り下げを出さない", async () => {
+    const board = await buildInbox(
+      {
+        flowPaused: false,
+        projects: [
+          project({
+            issues: [
+              issue(1, "ready"),
+              issue(2, "done", { closedAt: 5 }),
+              issue(3, "draft"),
+              issue(4, "withdrawn", { closedAt: 6 }),
+            ],
+          }),
+        ],
+      },
+      deps,
+      { allClosed: false },
+    );
+    expect(
+      board.columns.map(({ name, total, cards }) => [name, total, cards.map((c) => c.key)]),
+    ).toEqual([
+      ["urgent", 0, []],
+      ["chat", 0, []],
+      ["prepare", 0, []],
+      ["waiting", 1, ["issue:i1"]],
+      ["implementing", 0, []],
+      ["done", 1, ["issue:i2"]],
+    ]);
+  });
+  it("（US-003）プロジェクトのボードは、左端に下書きのカラムを足し、取り下げのカードを完了に混ぜて閉じた順に並べる", async () => {
+    const board = await buildInbox(
+      {
+        flowPaused: false,
+        projects: [
+          project({
+            issues: [
+              issue(2, "done", { closedAt: 5 }),
+              issue(3, "draft"),
+              issue(4, "withdrawn", { closedAt: 6 }),
+            ],
+          }),
+        ],
+      },
+      deps,
+      { projectId: "p", allClosed: false },
+    );
+    expect(
+      board.columns.map(({ name, cards }) => [name, cards.map((c) => [c.key, c.sign])]),
+    ).toEqual([
+      ["draft", [["issue:i3", "draft"]]],
+      ["urgent", []],
+      ["chat", []],
+      ["prepare", []],
+      ["waiting", []],
+      ["implementing", []],
+      [
+        "done",
+        [
+          ["issue:i4", "withdrawn"],
+          ["issue:i2", "done"],
+        ],
+      ],
+    ]);
+  });
+  it("完了と取り下げのカードは、閉じた時刻と、残した worktree のうち消していないものの id とパスを持ち、ほかの状態のカードは持たない", async () => {
+    const board = await buildInbox(
+      {
+        flowPaused: false,
+        projects: [
+          project({
+            issues: [
+              issue(1, "done", { closedAt: 2, events: kept("w1") }),
+              issue(3, "done", { closedAt: 1, events: kept("w2", "w3") }),
+              issue(5, "withdrawn", { closedAt: 3, events: kept("w5") }),
+              issue(6, "withdrawn", { closedAt: 0 }),
+              issue(4, "draft", { events: kept("w4") }),
+            ],
+            worktrees: [
+              { id: "w4", path: "/p/w4", removedAt: null },
+              { id: "w1", path: "/p/w1", removedAt: null },
+              { id: "w2", path: "/p/w2", removedAt: null },
+              { id: "w3", path: "/p/w3", removedAt: 5 },
+              { id: "w5", path: "/p/w5", removedAt: null },
+            ],
+          }),
+        ],
+      },
+      deps,
+      { projectId: "p", allClosed: false },
+    );
+    expect([columnOf(board, "draft"), columnOf(board, "done")]).toEqual([
+      {
+        name: "draft",
+        total: 1,
+        cards: [
+          card(4, {
+            sign: "draft",
+            lastActivityAt: 10,
+            issue: { number: 4, state: "draft", stopReason: null },
+          }),
+        ],
+      },
+      {
+        name: "done",
+        total: 4,
+        cards: [
+          card(5, {
+            sign: "withdrawn",
+            closedAt: 3,
+            keptWorktree: { id: "w5", path: "/p/w5" },
+            issue: { number: 5, state: "withdrawn", stopReason: null },
+          }),
+          card(1, { closedAt: 2, keptWorktree: { id: "w1", path: "/p/w1" } }),
+          card(3, { closedAt: 1, keptWorktree: { id: "w2", path: "/p/w2" } }),
+          card(6, {
+            sign: "withdrawn",
+            closedAt: 0,
+            issue: { number: 6, state: "withdrawn", stopReason: null },
+          }),
+        ],
+      },
+    ]);
+  });
+  it.each([
+    [10, false, 10],
+    [11, false, 10],
+    [11, true, 11],
+  ])(
+    "完了が %i 件のとき、全件の指定 %s では %i 枚を返し、枚数は全件を数える",
+    async (count, allClosed, shown) => {
+      const board = await buildInbox(
+        {
+          flowPaused: false,
+          projects: [
+            project({
+              issues: Array.from({ length: count }, (_, i) =>
+                issue(i + 1, "done", { closedAt: i + 1 }),
+              ),
+            }),
+          ],
+        },
+        deps,
+        { allClosed },
+      );
+      const done = columnOf(board, "done");
+      expect([done?.total, done?.cards.length, done?.cards[0]?.id]).toEqual([
+        count,
+        shown,
+        `i${count}`,
+      ]);
+    },
+  );
+  it("（US-078）実装中のカードは、担当の会話のタイムラインの木の進捗の割合を持ち、読めなければ持たない", async () => {
+    const read: string[] = [];
+    const snapshot = {
+      flowPaused: false,
+      projects: [
+        project({
+          issues: [issue(1, "implementing")],
+          conversations: [implConversation()],
+        }),
+      ],
+    };
+    const progressOf = async (value: number | null) =>
+      columnOf(
+        await buildInbox(
+          snapshot,
+          {
+            ...deps,
+            progress: async (id) => {
+              read.push(id);
+              return value;
+            },
+          },
+          { allClosed: false },
+        ),
+        "implementing",
+      )?.cards.map((c) => c.progress);
+    expect([await progressOf(37.5), await progressOf(null), read]).toEqual([
+      [37.5],
+      [null],
+      ["impl", "impl"],
+    ]);
+  });
+  it("子のある実装待ちのカードは、閉じた子と子の数を持つ", async () => {
+    const board = await buildInbox(
+      {
+        flowPaused: false,
+        projects: [
+          project({
+            issues: [
+              issue(1, "ready"),
+              issue(2, "done", { parentId: "i1" }),
+              issue(3, "withdrawn", { parentId: "i1" }),
+              issue(4, "triage", { parentId: "i1" }),
+            ],
+          }),
+        ],
+      },
+      deps,
+      { projectId: "p", allClosed: false },
+    );
+    expect(columnOf(board, "waiting")?.cards).toEqual([
+      card(1, {
+        sign: "waiting",
+        status: "子の完了を待つ",
+        children: { closed: 2, total: 3 },
+        issue: { number: 1, state: "ready", stopReason: null },
+      }),
+    ]);
+  });
+});

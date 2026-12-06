@@ -179,7 +179,7 @@ async function fixture() {
         conversation: conversation.conversation.title,
         tree: tree.projects.flatMap(({ conversations }) => conversations).find((c) => c.id === id)
           ?.title,
-        list: list.sections.flatMap(({ rows }) => rows).find((row) => row.id === id)?.title,
+        list: list.columns.flatMap(({ cards }) => cards).find((row) => row.id === id)?.title,
       };
     },
   };

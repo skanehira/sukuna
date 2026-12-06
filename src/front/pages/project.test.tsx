@@ -1,50 +1,59 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SWRConfig } from "swr";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import type { OverviewResponse } from "../../shared/inbox/schema";
+import type { InboxCard, InboxResponse } from "../../shared/inbox/schema";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
 import { WorktreeWindow } from "../components/worktree-window";
+import { fullMotion } from "../components/working-line";
 import { ConversationApiError } from "../lib/conversation/api";
-import { inboxFixture } from "../lib/inbox.test-support";
+import { board, card, inboxFixture } from "../lib/inbox.test-support";
 import { worktreeSelection } from "../lib/worktree-location";
+import { press } from "../items/item-window.test-support";
 import { ProjectPage } from "./project";
-import { itemTexts, lineView } from "../items/item-window.test-support";
-import type { EditorView } from "@codemirror/view";
 
-function issue(id: string, number: number) {
-  return {
+function issueCard(id: string, number: number, patch: Partial<InboxCard> = {}): InboxCard {
+  return card({
     key: `issue:${id}`,
+    kind: "issue",
     id,
-    number,
-    title: `項目 ${number}`,
-    status: "—",
-    lastActivityAt: 60000,
+    title: `#${number} 項目 ${number}`,
+    sign: "waiting",
+    section: "working",
+    reason: "flow_waiting",
+    status: "開始を待っています",
+    stage: null,
     unread: false,
-    activity: null,
-    keptWorktree: null,
-  };
+    issue: { number, state: "triage", stopReason: null },
+    ...patch,
+  });
 }
-function closedIssue(id: string, number: number, kept: { id: string; path: string } | null) {
-  return {
-    ...issue(id, number),
-    status: kept ? `worktree を残しました: ${kept.path}` : "—",
+function closedCard(
+  id: string,
+  number: number,
+  kept: { id: string; path: string } | null,
+  state: "done" | "withdrawn" = "done",
+): InboxCard {
+  return issueCard(id, number, {
+    sign: state,
+    section: null,
+    reason: null,
+    status: "",
+    closedAt: 60000,
     keptWorktree: kept,
-  };
+    issue: { number, state, stopReason: null },
+  });
 }
 const kept8 = { id: "w8", path: "/p/.claude/worktrees/issue-8" };
-function fixture(
-  data?: Partial<OverviewResponse>,
-  right?: (controller: BufferController) => ReactNode,
-) {
+const projectBoard = (
+  columns: Parameters<typeof board>[0] = {},
+  totals?: NonNullable<Parameters<typeof board>[1]>["totals"],
+) => board(columns, { draft: true, ...(totals ? { totals } : {}) });
+
+function fixture(data: InboxResponse = projectBoard(), right?: (c: BufferController) => ReactNode) {
   const f = inboxFixture();
-  f.api.overview.mockResolvedValue({
-    project: { id: "p", name: "shop-api", flowPaused: false },
-    issueSections: [],
-    conversations: [],
-    ...data,
-  });
+  f.api.inbox.mockResolvedValue(data);
   const navigate = vi.fn();
   const notify = vi.fn();
   const controller = new BufferController({ navigate, notify });
@@ -66,25 +75,29 @@ function fixture(
             store={f.store}
             id="p"
             controller={controller}
-            withdraw={withdraw}
-            startConversation={startConversation}
-            openClosing={() => {
-              throw Error("not used");
+            rows={{
+              withdraw,
+              openClosing: () => {
+                throw Error("not used");
+              },
             }}
+            startConversation={startConversation}
             removeWorktree={removeWorktree}
             worktreeSelection={selection}
+            motion={fullMotion}
+            schedule={() => () => {}}
           />
         }
         right={right?.(controller)}
       />
     </SWRConfig>,
   );
-  const view = () => lineView(result.container);
+  const boardElement = () => screen.getByRole("listbox", { name: "shop-apiのボード" });
   return {
     ...f,
     ...result,
-    view,
-    mainLines: () => controller.windowLines("main"),
+    boardElement,
+    cardKeys: () => controller.windowLines("main").map((line) => line.id),
     controller,
     navigate,
     notify,
@@ -94,86 +107,84 @@ function fixture(
     selection,
   };
 }
-function statusOf(view: EditorView, title: string) {
-  return itemTexts(view.contentDOM)
-    .find((text) => text.startsWith(title))
-    ?.split("  ")[1];
+function cardOf(title: string): HTMLElement {
+  return screen.getByText(title, { exact: true }).closest<HTMLElement>('[role="option"]')!;
 }
-function placeCursor(view: EditorView, text: string) {
-  act(() => {
-    const index = itemTexts(view.contentDOM).findIndex((line) => line.includes(text));
-    view.dispatch({ selection: { anchor: view.state.doc.line(index + 1).from } });
-  });
+function placeCursor(title: string) {
+  fireEvent.mouseDown(cardOf(title));
+}
+function columnOf(name: string) {
+  return screen.getByRole("group", { name });
 }
 beforeEach(() => window.sessionStorage.clear());
-describe("プロジェクト", () => {
-  it("issueを状態順に、会話を最後に表示し、列に題名・状況・経過を出す", async () => {
-    const { mainLines } = fixture({
-      issueSections: [
-        { state: "draft", total: 1, rows: [issue("d", 9)] },
-        { state: "stopped", total: 1, rows: [issue("s", 2)] },
-      ],
-      conversations: [{ ...issue("c", 0), key: "conversation:c", title: "" }],
-    });
-    await screen.findByRole("heading", { name: "shop-api" });
+describe("プロジェクトのボード", () => {
+  it("（US-003）左端に下書きを足した 7 つのカラムを出し、カードにプロジェクト名を出さない", async () => {
+    fixture(
+      projectBoard({
+        draft: [issueCard("d", 9, { sign: "draft", section: null, reason: null, status: "" })],
+        urgent: [
+          issueCard("s", 2, {
+            sign: "decision",
+            section: "decision",
+            reason: "design_review",
+            status: "設計の承認",
+            stage: "設計レビュー",
+          }),
+        ],
+      }),
+    );
     await screen.findByText("#2 項目 2", { exact: true });
-    expect(mainLines().map((line) => line.text)).toEqual([
-      "停止中  1",
-      "#2 項目 2  —  1分前",
-      "下書き  1",
-      "#9 項目 9  —  1分前",
-      "会話  1",
-      "会話: (題名なし)  —  1分前",
-      "1  会話を始める  プロジェクトのディレクトリで始める",
-    ]);
-    expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
+    expect({
+      columns: screen
+        .getAllByRole("group")
+        .map((column) => within(column).getAllByText(/./)[0]?.textContent),
+      urgent: within(columnOf("要対応")).getByRole("option").textContent,
+      draft: within(columnOf("下書き")).getByRole("option").textContent,
+    }).toEqual({
+      columns: ["下書き", "要対応", "会話", "精査・設計", "実装待ち", "実装中", "完了"],
+      urgent: "#2 項目 2?設計の承認判断待ち 設計レビュー1分前",
+      draft: "#9 項目 9~下書き · 1分前",
+    });
   });
 
-  it("完了の残りをEnterで展開し、取り下げの畳みは維持する", async () => {
-    const done = Array.from({ length: 11 }, (_, i) => issue(`d${i}`, i + 1));
-    const withdrawn = Array.from({ length: 12 }, (_, i) => issue(`w${i}`, i + 20));
-    const { store, api, controller, view, mainLines } = fixture({
-      issueSections: [
-        { state: "done", total: 11, rows: done.slice(0, 10) },
-        { state: "withdrawn", total: 12, rows: withdrawn.slice(0, 10) },
-      ],
-    });
+  it("完了の残りを「ほか N 件を表示する」の Enter で読み込んで展開する", async () => {
+    const done = Array.from({ length: 11 }, (_, i) => closedCard(`d${i}`, i + 1, null));
+    const { api, controller, boardElement, cardKeys } = fixture(
+      projectBoard({ done: done.slice(0, 10) }, { done: 11 }),
+    );
     await screen.findByText("ほか 1 件を表示する", { exact: true });
-    api.overview.mockResolvedValue({
-      project: { id: "p", name: "shop-api", flowPaused: false },
-      issueSections: [
-        { state: "done", total: 11, rows: done },
-        { state: "withdrawn", total: 12, rows: withdrawn },
-      ],
-      conversations: [],
-    });
-    act(() => {
-      const index = mainLines().findIndex((line) => line.action === "project.expand.done");
-      view().dispatch({ selection: { anchor: view().state.doc.line(index + 1).from } });
-    });
-    fireEvent.keyDown(view().contentDOM, { key: "Enter" });
+    expect(within(columnOf("完了")).getByText("11")).toBeInTheDocument();
+    api.inbox.mockResolvedValue(projectBoard({ done }));
+    placeCursor("ほか 1 件を表示する");
+    press(boardElement(), "<CR>");
     await screen.findByText("#11 項目 11", { exact: true });
-    expect(mainLines().filter((line) => line.kind === "row")).toHaveLength(21);
-    expect(store.isExpanded("p", "done")).toBe(true);
-    expect(store.isExpanded("p", "withdrawn")).toBe(false);
-    expect(controller.currentLine()?.id).toBe("issue:d10");
+    expect({
+      cards: cardKeys().filter((key) => key?.startsWith("issue:")).length,
+      query: api.inbox.mock.calls.at(-1),
+      cursor: controller.currentLine()?.id,
+    }).toEqual({
+      cards: 11,
+      query: [{ project: "p", closed: true }],
+      cursor: "issue:d10",
+    });
   });
 
-  it("ccで編集へ移り、ddは確認し、nでは送らずyで取り下げる", async () => {
-    const { controller, view, navigate, withdraw, notify } = fixture({
-      issueSections: [{ state: "triage", total: 1, rows: [issue("i", 42)] }],
-    });
+  it("cc で編集へ移り、dd は確認し、n では送らず y で取り下げる", async () => {
+    const { boardElement, navigate, withdraw, notify } = fixture(
+      projectBoard({ prepare: [issueCard("i", 42)] }),
+    );
     await screen.findByText("#42 項目 42", { exact: true });
-    await act(() => controller.run("item.edit"));
-    expect(navigate.mock.calls).toEqual([["/issues/i/edit"]]);
-    await act(() => controller.run("item.delete"));
+    placeCursor("#42 項目 42");
+    press(boardElement(), "cc");
+    await waitFor(() => expect(navigate.mock.calls).toEqual([["/issues/i/edit"]]));
+    press(boardElement(), "dd");
     expect(screen.getByLabelText("操作の確認").textContent).toBe(
       "#42 項目 42 を取り下げて閉じますか? (y / n)",
     );
-    fireEvent.keyDown(view().contentDOM, { key: "n" });
+    press(boardElement(), "n");
     expect(withdraw.mock.calls).toEqual([]);
-    await act(() => controller.run("item.delete"));
-    fireEvent.keyDown(view().contentDOM, { key: "y" });
+    press(boardElement(), "dd");
+    press(boardElement(), "y");
     await waitFor(() => expect(withdraw.mock.calls).toEqual([["i"]]));
     expect(notify.mock.calls).toEqual([
       ["やめました", "info"],
@@ -181,15 +192,17 @@ describe("プロジェクト", () => {
     ]);
   });
 
-  it("何も無いときは作成を案内してその下に「会話を始める」を出し、404では一覧に戻れる", async () => {
-    const { store, api, mainLines } = fixture();
-    await screen.findByText("issue はまだありません。Space o で作ります。", { exact: true });
-    expect(mainLines().map((line) => line.text)).toEqual([
-      "issue はまだありません。Space o で作ります。",
-      "1  会話を始める  プロジェクトのディレクトリで始める",
-    ]);
+  it("何も無いときは、どのカラムも空のまま会話のカラムに「会話を始める」だけを出し、404 では一覧に戻れる", async () => {
+    const { store, api } = fixture();
+    await screen.findByText("＋ 会話を始める", { exact: true });
+    expect({
+      chat: within(columnOf("会話"))
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+      empty: within(columnOf("精査・設計")).getByText("精査・設計はありません").textContent,
+    }).toEqual({ chat: ["＋ 会話を始める"], empty: "精査・設計はありません" });
     const { InboxApiError } = await import("../lib/inbox-store");
-    api.overview.mockRejectedValue(
+    api.inbox.mockRejectedValue(
       new InboxApiError("not_found", "プロジェクトが見つかりません。読み直してください。"),
     );
     await act(() => store.reload());
@@ -199,11 +212,18 @@ describe("プロジェクト", () => {
     expect(screen.getByRole("button", { name: "一覧へ戻る" })).toBeEnabled();
   });
 
-  it("「会話を始める」の行の Enter で、プロジェクトのディレクトリの会話を始めて開き、お知らせを出す", async () => {
-    const { view, navigate, notify, startConversation } = fixture();
-    await screen.findByText("会話を始める", { exact: true });
-    placeCursor(view(), "会話を始める");
-    fireEvent.keyDown(view().contentDOM, { key: "Enter" });
+  it("会話のカラムの最後の「会話を始める」の Enter で、プロジェクトのディレクトリの会話を始めて開き、お知らせを出す", async () => {
+    const { boardElement, navigate, notify, startConversation } = fixture(
+      projectBoard({
+        chat: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
+      }),
+    );
+    await screen.findByText("＋ 会話を始める", { exact: true });
+    expect(within(columnOf("会話")).getAllByRole("option").at(-1)?.textContent).toBe(
+      "＋ 会話を始める",
+    );
+    placeCursor("＋ 会話を始める");
+    press(boardElement(), "<CR>");
     await waitFor(() => expect(notify.mock.calls).toHaveLength(1));
     expect({
       start: startConversation.mock.calls,
@@ -217,11 +237,11 @@ describe("プロジェクト", () => {
   });
 
   it("会話を始められなかったときは、画面を移らずにエラーのお知らせを出す", async () => {
-    const { view, navigate, notify, startConversation } = fixture();
+    const { boardElement, navigate, notify, startConversation } = fixture();
     startConversation.mockRejectedValue(new Error("プロジェクトのディレクトリが見つかりません"));
-    await screen.findByText("会話を始める", { exact: true });
-    placeCursor(view(), "会話を始める");
-    fireEvent.keyDown(view().contentDOM, { key: "Enter" });
+    await screen.findByText("＋ 会話を始める", { exact: true });
+    placeCursor("＋ 会話を始める");
+    press(boardElement(), "<CR>");
     await waitFor(() => expect(notify.mock.calls).toHaveLength(1));
     expect({ navigate: navigate.mock.calls, notify: notify.mock.calls }).toEqual({
       navigate: [],
@@ -229,49 +249,59 @@ describe("プロジェクト", () => {
     });
   });
 
-  it("カーソルを「会話を始める」の行に置いたまま、issue が増えた内容で読み直しても、カーソルはその行に残る", async () => {
-    const { view, api, store, controller } = fixture({
-      issueSections: [{ state: "triage", total: 1, rows: [issue("i", 42)] }],
-    });
-    await screen.findByText("会話を始める", { exact: true });
-    placeCursor(view(), "会話を始める");
-    api.overview.mockResolvedValue({
-      project: { id: "p", name: "shop-api", flowPaused: false },
-      issueSections: [{ state: "triage", total: 2, rows: [issue("i", 42), issue("j", 43)] }],
-      conversations: [],
-    });
-    await act(() => store.reload());
-    await screen.findByText("#43 項目 43", { exact: true });
-    expect(controller.currentLine()?.text).toBe(
-      "1  会話を始める  プロジェクトのディレクトリで始める",
+  it("カーソルを「会話を始める」のカードに置いたまま、会話が増えた内容で読み直しても、カーソルはそのカードに残る", async () => {
+    const { api, store, controller } = fixture(projectBoard({ prepare: [issueCard("i", 42)] }));
+    await screen.findByText("＋ 会話を始める", { exact: true });
+    placeCursor("＋ 会話を始める");
+    api.inbox.mockResolvedValue(
+      projectBoard({
+        prepare: [issueCard("i", 42)],
+        chat: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
+      }),
     );
+    await act(() => store.reload());
+    await screen.findByText("会話: 作業", { exact: true });
+    expect(controller.currentLine()?.id).toBe("start");
+  });
+
+  it("「ほか N 件を表示する」と「会話を始める」のカードの dd は何もしない", async () => {
+    const done = Array.from({ length: 10 }, (_, i) => closedCard(`d${i}`, i + 1, null));
+    const { boardElement, notify, withdraw } = fixture(projectBoard({ done }, { done: 11 }));
+    await screen.findByText("ほか 1 件を表示する", { exact: true });
+    for (const title of ["ほか 1 件を表示する", "＋ 会話を始める"]) {
+      placeCursor(title);
+      press(boardElement(), "dd");
+    }
+    expect({
+      confirm: screen.queryByLabelText("操作の確認"),
+      notify: notify.mock.calls,
+      withdraw: withdraw.mock.calls,
+      cursor: screen.getByRole("option", { selected: true }).textContent,
+    }).toEqual({ confirm: null, notify: [], withdraw: [], cursor: "＋ 会話を始める" });
   });
 });
 
-describe("プロジェクトの画面の完了と取り下げの行の dd", () => {
-  const overview = (
-    rows: ReturnType<typeof closedIssue>[],
-    state: "done" | "withdrawn" = "done",
-  ) => ({
-    project: { id: "p", name: "shop-api", flowPaused: false },
-    issueSections: [{ state, total: rows.length, rows }],
-    conversations: [],
-  });
+describe("（US-065）プロジェクトのボードの完了と取り下げのカードの dd", () => {
+  const closedBoard = (cards: InboxCard[]) => projectBoard({ done: cards });
+  const footOf = (title: string) =>
+    within(cardOf(title)).queryByText(/^worktree を残しました/)?.textContent ?? null;
+  const ddOn = (f: ReturnType<typeof fixture>, title: string) => {
+    placeCursor(title);
+    press(f.boardElement(), "dd");
+  };
 
-  it("完了の行で dd を押すと確認を出し、y でその行の worktree を消して読み直し、選んでいた worktree を解除する", async () => {
-    const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+  it("完了のカードで dd を押すと確認を出し、y でその worktree を消して読み直し、選んでいた worktree を解除する", async () => {
+    const f = fixture(closedBoard([closedCard("i8", 8, kept8)]));
     f.selection.write("p", "w8");
     f.removeWorktree.mockImplementation(async () => {
-      f.api.overview.mockResolvedValue(overview([closedIssue("i8", 8, null)]));
+      f.api.inbox.mockResolvedValue(closedBoard([closedCard("i8", 8, null)]));
       return { removedBranch: false, movedConversationIds: [] };
     });
     await screen.findByText("#8 項目 8", { exact: true });
-    placeCursor(f.view(), "#8 項目 8");
-
-    await act(() => f.controller.run("item.delete"));
+    ddOn(f, "#8 項目 8");
     const question = screen.getByLabelText("操作の確認").textContent;
-    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
-    await waitFor(() => expect(statusOf(f.view(), "#8 項目 8")).toBe("—"));
+    press(f.boardElement(), "y");
+    await waitFor(() => expect(footOf("#8 項目 8")).toBeNull());
 
     expect({
       question,
@@ -286,15 +316,13 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
     });
   });
 
-  it("取り下げの行でも確認のあと y で消し、別の worktree を選んでいれば選んだままにする", async () => {
-    const f = fixture(overview([closedIssue("i8", 8, kept8)], "withdrawn"));
+  it("取り下げのカードでも確認のあと y で消し、別の worktree を選んでいれば選んだままにする", async () => {
+    const f = fixture(closedBoard([closedCard("i8", 8, kept8, "withdrawn")]));
     f.selection.write("p", "w-other");
     await screen.findByText("#8 項目 8", { exact: true });
-    placeCursor(f.view(), "#8 項目 8");
-
-    await act(() => f.controller.run("item.delete"));
+    ddOn(f, "#8 項目 8");
     const question = screen.getByLabelText("操作の確認").textContent;
-    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+    press(f.boardElement(), "y");
     await waitFor(() => expect(f.notify.mock.calls).toHaveLength(1));
 
     expect({
@@ -310,22 +338,19 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
     });
   });
 
-  it("確認を出したあとに読み直して行の worktree が替わっても、y では dd を押した時点の worktree を消す", async () => {
-    const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+  it("確認を出したあとに読み直してカードの worktree が替わっても、y では dd を押した時点の worktree を消す", async () => {
+    const f = fixture(closedBoard([closedCard("i8", 8, kept8)]));
     await screen.findByText("#8 項目 8", { exact: true });
-    placeCursor(f.view(), "#8 項目 8");
-    await act(() => f.controller.run("item.delete"));
-    f.api.overview.mockResolvedValue(
-      overview([closedIssue("i8", 8, { id: "w9", path: "/p/.claude/worktrees/design-8" })]),
+    ddOn(f, "#8 項目 8");
+    f.api.inbox.mockResolvedValue(
+      closedBoard([closedCard("i8", 8, { id: "w9", path: "/p/.claude/worktrees/design-8" })]),
     );
     await act(() => f.store.reload());
     await waitFor(() =>
-      expect(statusOf(f.view(), "#8 項目 8")).toBe(
-        "worktree を残しました: /p/.claude/worktrees/design-8",
-      ),
+      expect(footOf("#8 項目 8")).toBe("worktree を残しました: /p/.claude/worktrees/design-8"),
     );
 
-    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+    press(f.boardElement(), "y");
     await waitFor(() => expect(f.notify.mock.calls).toHaveLength(1));
 
     expect({ removed: f.removeWorktree.mock.calls, notices: f.notify.mock.calls }).toEqual({
@@ -370,7 +395,7 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
   it("消せたとき、同じプロジェクトの右のウィンドウ「worktree」の一覧も取り直す", async () => {
     let worktrees = [worktreeItem("w8", "issue-8")];
     const f = fixture(
-      overview([closedIssue("i8", 8, kept8)]),
+      closedBoard([closedCard("i8", 8, kept8)]),
       withWorktreeWindow(async () => worktrees, null),
     );
     f.removeWorktree.mockImplementation(async () => {
@@ -381,10 +406,8 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
       expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(true),
     );
     await screen.findByText("#8 項目 8", { exact: true });
-    placeCursor(f.view(), "#8 項目 8");
-
-    await act(() => f.controller.run("item.delete"));
-    fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+    ddOn(f, "#8 項目 8");
+    press(f.boardElement(), "y");
 
     await waitFor(() =>
       expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(false),
@@ -400,11 +423,11 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
       ["worktree がありません", "error"],
     ],
   ] as const)(
-    "右のウィンドウ「worktree」で印を付けていた worktree を閉じた行の dd で消そうとして%sとき、一覧を取り直して印が main に移る",
+    "右のウィンドウ「worktree」で印を付けていた worktree を閉じたカードの dd で消そうとして%sとき、一覧を取り直して印が main に移る",
     async (_case, failure, notice) => {
       let worktrees = [worktreeItem(null, "main"), worktreeItem("w8", "issue-8")];
       const f = fixture(
-        overview([closedIssue("i8", 8, kept8)]),
+        closedBoard([closedCard("i8", 8, kept8)]),
         withWorktreeWindow(async () => worktrees, "w8"),
       );
       f.selection.write("p", "w8");
@@ -417,10 +440,8 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
         f.controller.windowLines("right").find((line) => line.id === id)?.mark;
       await waitFor(() => expect(markOf("w8")).toBe("●"));
       await screen.findByText("#8 項目 8", { exact: true });
-      placeCursor(f.view(), "#8 項目 8");
-
-      await act(() => f.controller.run("item.delete"));
-      fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+      ddOn(f, "#8 項目 8");
+      press(f.boardElement(), "y");
 
       await waitFor(() =>
         expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(false),
@@ -431,16 +452,32 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
   );
 
   it("確認で n を押すと消さずに「やめました」を出す", async () => {
-    const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+    const f = fixture(closedBoard([closedCard("i8", 8, kept8)]));
     await screen.findByText("#8 項目 8", { exact: true });
-    placeCursor(f.view(), "#8 項目 8");
-
-    await act(() => f.controller.run("item.delete"));
-    fireEvent.keyDown(f.view().contentDOM, { key: "n" });
+    ddOn(f, "#8 項目 8");
+    press(f.boardElement(), "n");
 
     expect({ removed: f.removeWorktree.mock.calls, notices: f.notify.mock.calls }).toEqual({
       removed: [],
       notices: [["やめました", "info"]],
+    });
+  });
+
+  it("残した worktree の無いカードで dd を押すと、確認を出さずにお知らせを出す", async () => {
+    const f = fixture(closedBoard([closedCard("i8", 8, null)]));
+    await screen.findByText("#8 項目 8", { exact: true });
+    ddOn(f, "#8 項目 8");
+
+    expect({
+      confirm: screen.queryByLabelText("操作の確認"),
+      removed: f.removeWorktree.mock.calls,
+      notices: f.notify.mock.calls,
+      cursor: f.controller.currentLine()?.id,
+    }).toEqual({
+      confirm: null,
+      removed: [],
+      notices: [["#8 に残した worktree はありません", "info"]],
+      cursor: "issue:i8",
     });
   });
 
@@ -452,32 +489,30 @@ describe("プロジェクトの画面の完了と取り下げの行の dd", () =
       "worktree を残しました: /p/.claude/worktrees/issue-8",
       "w8",
     ],
-    [404, "worktree がありません", null, "—", null],
+    [404, "worktree がありません", null, null, null],
   ] as const)(
     "API が %s を返すと message をエラーのお知らせに出して読み直し、選んだ worktree は 404 のときだけ解除する",
-    async (status, message, keptAfter, statusAfter, selected) => {
-      const f = fixture(overview([closedIssue("i8", 8, kept8)]));
+    async (status, message, keptAfter, footAfter, selected) => {
+      const f = fixture(closedBoard([closedCard("i8", 8, kept8)]));
       f.selection.write("p", "w8");
       f.removeWorktree.mockImplementation(async () => {
-        f.api.overview.mockResolvedValue(
-          overview([closedIssue("i8", 8, keptAfter), closedIssue("i9", 9, null)]),
+        f.api.inbox.mockResolvedValue(
+          closedBoard([closedCard("i8", 8, keptAfter), closedCard("i9", 9, null)]),
         );
         throw new ConversationApiError(status, status === 409 ? "conflict" : "not_found", message);
       });
       await screen.findByText("#8 項目 8", { exact: true });
-      placeCursor(f.view(), "#8 項目 8");
-
-      await act(() => f.controller.run("item.delete"));
-      fireEvent.keyDown(f.view().contentDOM, { key: "y" });
+      ddOn(f, "#8 項目 8");
+      press(f.boardElement(), "y");
       await screen.findByText("#9 項目 9", { exact: true });
       await waitFor(() => expect(f.notify.mock.calls).toHaveLength(1));
 
       expect({
-        status: statusOf(f.view(), "#8 項目 8"),
+        foot: footOf("#8 項目 8"),
         notices: f.notify.mock.calls,
         selection: f.selection.read("p"),
       }).toEqual({
-        status: statusAfter,
+        foot: footAfter,
         notices: [[message, "error"]],
         selection: selected,
       });

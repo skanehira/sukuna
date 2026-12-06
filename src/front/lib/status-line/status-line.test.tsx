@@ -10,7 +10,7 @@ import { createConversationApi } from "../conversation/api";
 import type { Event, Snapshot } from "../conversation/types";
 import { ShownWorking } from "../conversation/work-monitor";
 import { createConversationWorkspace } from "../conversation/workspace";
-import { inboxFixture } from "../inbox.test-support";
+import { inboxFixture, pageOptions } from "../inbox.test-support";
 import type { RealtimeSocket } from "../realtime";
 import { createStatusLineSource } from "./use-status-line";
 
@@ -429,7 +429,7 @@ describe("ステータス行", () => {
           kind: "ready",
           title: "一覧",
           fullWindow: true,
-          content: <InboxPage store={store} controller={controller} />,
+          content: <InboxPage {...pageOptions(store, controller)} />,
         })}
       />,
     );

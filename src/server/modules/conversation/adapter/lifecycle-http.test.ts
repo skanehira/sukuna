@@ -453,7 +453,7 @@ it("閉じた会話を一覧とツリーから外し、開いて読んだあと�
     f.sqlite.prepare("SELECT closed_at,last_read_seq FROM conversations WHERE id='chat'").get(),
   ).toEqual({ closed_at: closedAt, last_read_seq: 1 });
   for (const path of ["/inbox", "/projects"]) {
-    expect(JSON.stringify((await f.request("GET", path)).body)).not.toContain('"chat"');
+    expect(JSON.stringify((await f.request("GET", path)).body)).not.toContain('"id":"chat"');
   }
   expect(await f.request("GET", "/projects/p/conversations")).toMatchObject({
     status: 200,
@@ -466,7 +466,7 @@ it("閉じた会話を一覧とツリーから外し、開いて読んだあと�
     status: 200,
     body: { conversation: { closedAt: null } },
   });
-  expect(JSON.stringify((await f.request("GET", "/inbox")).body)).toContain('"chat"');
+  expect(JSON.stringify((await f.request("GET", "/inbox")).body)).toContain('"id":"chat"');
   expect(f.sqlite.prepare("SELECT state FROM stock_items WHERE id='stock'").get()).toEqual({
     state: "stocked",
   });

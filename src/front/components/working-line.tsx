@@ -89,14 +89,18 @@ export function WorkingLine({
   now: () => number;
   schedule: Schedule;
 }) {
-  const frame = useTicks(schedule, 120, !still);
   useTicks(schedule, 1000, true);
   return (
     <>
       <span aria-hidden="true" className="inline-block w-[1em] text-center">
-        {still ? stillMark : marks[frame % marks.length]}
+        <WorkingMark still={still} schedule={schedule} />
       </span>{" "}
       {workingText(status, now)}
     </>
   );
+}
+
+export function WorkingMark({ still, schedule }: { still: boolean; schedule: Schedule }) {
+  const frame = useTicks(schedule, 120, !still);
+  return still ? stillMark : marks[frame % marks.length];
 }

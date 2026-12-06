@@ -7,9 +7,9 @@ export function createBrowserNotifications(deps: {
 }) {
   return {
     updateTitle: (snapshot: InboxResponse) => {
-      const count = snapshot.sections
-        .filter(({ name }) => name === "decision" || name === "instruction")
-        .reduce((total, { rows }) => total + rows.filter(({ unread }) => unread).length, 0);
+      const count = snapshot.columns
+        .filter(({ name }) => name === "urgent")
+        .reduce((total, { cards }) => total + cards.filter(({ unread }) => unread).length, 0);
       deps.title(count === 0 ? "sukuna" : "(" + count + ") sukuna");
     },
     receive(message: ServerMessage) {

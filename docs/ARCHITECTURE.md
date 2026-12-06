@@ -72,7 +72,7 @@ flowchart LR
 | `issue` | `pages/issue/` | issue の一覧・下書き・GitHub からの取り込み | AI に渡す issue のツール (読み書きと、状態の報告) |
 | `flow` | `pages/issue/` の設計と PR の表示 | 設計と PR の閲覧。承認・差し戻し・merge の許可はランナーへ送る | issue の状態の移り変わり、精査・設計・実装の会話の起動、worktree の用意と片付け、`gh` での PR の確認 |
 | `workspace` | `lib/files/`、`lib/worktree-*`、`pages/terminal/` | プロジェクト、worktree、ファイルの読み取りと `rg` での検索、`node-pty` のターミナル | 自動フローが使う worktree の `git` 操作 |
-| `inbox` | `lib/inbox-store.ts`、`pages/inbox.tsx`、`components/tree.tsx` | 一覧、ツリー、通知を出すかの判定 | なし |
+| `inbox` | `lib/inbox-store.ts`、`pages/inbox.tsx`、`pages/project.tsx`、`components/board/`、`components/tree.tsx` | 一覧とプロジェクトの画面のボード、ツリー、通知を出すかの判定 | なし |
 | `settings` | `lib/settings-store.ts`、`pages/settings.tsx` | 設定、キー割り当て、復元、launchd のサービスの操作 | SQLite のバックアップ |
 
 ### 共有のモジュール (`src/shared`)
@@ -103,9 +103,11 @@ URL と画面の対応は `lib/routes.ts` が解析する。今の画面は `she
 
 ### ウィンドウ (バッファと部品のウィンドウ)
 
-ウィンドウは 2 つの作りに分かれる。文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル、設計の表示、差分の表示、ターミナルの出力) と入力欄は、CodeMirror 6 と `@replit/codemirror-vim` で作ったバッファである。ほかのウィンドウ (ツリー、一覧、プロジェクトの画面、設定、ヘルプ、issue の作成・編集、右のウィンドウの一覧など) は、React の部品で行を並べる部品のウィンドウである。
+ウィンドウは 2 つの作りに分かれる。文字の位置で選んで引用するウィンドウ (会話、スレッド、ファイル、設計の表示、差分の表示、ターミナルの出力) と入力欄は、CodeMirror 6 と `@replit/codemirror-vim` で作ったバッファである。ほかのウィンドウ (ツリー、設定、ヘルプ、issue の作成・編集、右のウィンドウの一覧など) は、React の部品で行を並べる部品のウィンドウである。
 
 どちらの作りも、同じ行の情報 (`buffer/line.ts` の `LineInfo`) を受け取り、同じ操作 (`BufferHandle`) で行を書き換え、同じ口で `buffer/controller.ts` に登録する。そのため、キーの割り当て、ステータス行、位置の記憶、ジャンプの履歴は、ウィンドウの作りによらず同じに働く。部品のウィンドウは、渡し直した行でも書き換わる。
+
+一覧とプロジェクトの画面は、カードをカラムに並べるボード (`components/board/Board.tsx`) で描く。ボードは、カード 1 枚を 1 行の `LineInfo` にして、部品のウィンドウと同じ口で `buffer/controller.ts` に登録する。そのため、Enter・`dd`・`cc`・検索・位置の記憶は部品のウィンドウと同じに働く。カラムの間の移動 (`h` / `l` / `0` / `$`) は、`board.left` などの名前の付いた動作にしている。
 
 どちらの作りを使うかは、画面の部品が包みか `items/ItemWindow.tsx` を選んで決める。
 
@@ -128,6 +130,9 @@ URL と画面の対応は `lib/routes.ts` が解析する。今の画面は `she
 | `items/item-model.ts` | 部品のウィンドウのカーソル、行単位の選択、検索、キーの読み替え、渡された行の反映、値の欄の書き換えと保存 |
 | `items/motions.ts` | j / k、gg / G、`{ }`、検索の一致の移動先を、置ける行の単位で求める |
 | `items/FieldRow.tsx`、`items/field-value.ts` | 値の欄 (文字・数・選択肢・複数の選択肢・切り替え) の描画と、書いた値の読み取り |
+| `components/board/Board.tsx` | ボードのカラムとカードの描画、カードの単位のカーソル、カーソルのカードを見せるスクロール |
+| `components/board/board-cursor.ts` | カラムの中と間の移動先と、読み直したあとのカーソルの置き場所を求める |
+| `components/board/inbox-board.tsx`、`components/board/board-actions.ts` | 一覧とプロジェクトの画面のカードの中身と、カードの `dd`・`cc`・完了の展開 |
 | `items/MarkdownBlock.tsx` | Markdown の行を `@lezer/markdown` の構文木から React の要素にして描く |
 
 ウィンドウの作り分けと、両方の作りの正本は `features/buffer-ui.md` である。

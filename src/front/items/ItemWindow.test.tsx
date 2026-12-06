@@ -433,6 +433,7 @@ describe("部品のウィンドウの検索", () => {
       fieldLine(textField),
       { kind: "text", text: "**太字** の shop", markdown: true, seq: 1 },
       text("shop text"),
+      { ...text("shop node"), node: (mark) => <span>{mark("shop node", 0)}</span> },
     ]);
 
     press(window, "/");
@@ -447,6 +448,7 @@ describe("部品のウィンドウの検索", () => {
       ["1", "shop"],
       ["2", "shop"],
       ["3", "shop"],
+      ["4", "shop"],
     ]);
   });
 });
@@ -1041,6 +1043,44 @@ describe("ツリーの行の省略", () => {
       onFull: [LONG],
       leftFull: [],
       leftRow: [],
+    });
+  });
+
+  it("node で描く行の全文の表示にも、/ で打った語に一致した文字を sel の地で示す", () => {
+    measure({ screenWidth: 1440, textLeft: 20, widths: { [LONG]: { shown: 200, full: 420 } } });
+    const { window } = tree(
+      [
+        treeLine("一覧", "home"),
+        { ...treeLine(LONG, "long"), node: (mark) => <span>{mark(LONG, 0)}</span> },
+      ],
+      "tree",
+    );
+
+    press(window, "/");
+    fireEvent.change(screen.getByRole("textbox", { name: "検索" }), {
+      target: { value: "二重受信" },
+    });
+
+    expect(
+      [...screen.getByRole("tooltip").querySelectorAll("mark")].map((mark) => mark.textContent),
+    ).toEqual(["二重受信"]);
+  });
+
+  it("いま開いている行にマウスを乗せると、全文の表示の地は元の行と同じ地になる", () => {
+    measure({ screenWidth: 1440, textLeft: 20, widths: { [LONG]: { shown: 200, full: 420 } } });
+    const { window } = tree(
+      [treeLine("一覧", "home"), { ...treeLine(LONG, "long"), current: true }],
+      "main",
+    );
+    const row = itemRows(window)[1];
+    const ground = (element: Element) =>
+      element.className.split(" ").filter((name) => name.startsWith("bg-"));
+
+    fireEvent.mouseEnter(row);
+
+    expect({ full: ground(screen.getByRole("tooltip")), row: ground(row) }).toEqual({
+      full: ground(row),
+      row: [expect.stringContaining("color-mix")],
     });
   });
 

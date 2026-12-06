@@ -2,34 +2,23 @@ import { expect, it, vi } from "vite-plus/test";
 import { createBrowserNotifications } from "./notifications";
 import { InboxApiError, InboxStore, createInboxApi } from "./inbox-store";
 import { createNotices } from "../shell/notices";
-import type { InboxResponse, InboxRow } from "../../shared/inbox/schema";
+import type { InboxCard, InboxResponse } from "../../shared/inbox/schema";
+import { board, card } from "./inbox.test-support";
 
-function row(section: InboxRow["section"], unread: boolean): InboxRow {
-  return {
-    key: "conversation:c",
-    kind: "conversation",
-    id: "c",
-    project: { id: "p", name: "project-p" },
-    title: "会話: c",
+function row(section: InboxCard["section"], unread: boolean): InboxCard {
+  return card({
+    sign: section === "working" ? "working" : (section ?? "waiting"),
     section,
     reason: "turn_ended",
-    status: "",
-    notice: "",
     unread,
-    priority: null,
     lastActivityAt: 0,
-    threadAnswers: 0,
-    activity: null,
-    issue: null,
-  };
+  });
 }
-function data(rows: InboxRow[]): InboxResponse {
-  return {
-    sections: (["decision", "instruction", "working"] as const).map((name) => ({
-      name,
-      rows: rows.filter((r) => r.section === name),
-    })),
-  };
+function data(rows: InboxCard[]): InboxResponse {
+  return board({
+    urgent: rows.filter((r) => r.section === "decision" || r.section === "instruction"),
+    chat: rows.filter((r) => r.section === "working"),
+  });
 }
 function timers() {
   return {
@@ -45,7 +34,7 @@ function fixture({
   title = () => {},
   notify = () => {},
 }: {
-  inbox: () => Promise<InboxResponse>;
+  inbox: (query: { project?: string; closed: boolean }) => Promise<InboxResponse>;
   title?: (value: string) => void;
   notify?: ReturnType<typeof createNotices>["notify"];
 }) {
@@ -54,10 +43,7 @@ function fixture({
   const store = new InboxStore(
     {
       inbox,
-      projects: async () => ({ projects: [] }),
-      overview: async () => {
-        throw new Error("このテストではプロジェクトを開かない");
-      },
+      projects: async () => ({ urgent: [], projects: [] }),
     },
     {
       ...timers(),

@@ -927,9 +927,13 @@ export class BufferController {
       const ranged = visual && inVisual.exact !== undefined && this.actions.describe(action)?.range;
       const selected = { ...this.context(side), view };
       const quoting = action === "stock.question" || action === "stock.instruct";
+      const count = this.state.number ? { count: Number(this.state.number) } : {};
       if (visual && (!ranged || quoting)) target.exitVisual();
       if (!action.startsWith("field.")) this.update({ number: "" });
-      void this.run(action, ranged || quoting ? selected : { ...this.context(side), view });
+      void this.run(
+        action,
+        ranged || quoting ? selected : { ...this.context(side), view, ...count },
+      );
       if (visual && token === "<CR>") target.exitVisual();
       return;
     }

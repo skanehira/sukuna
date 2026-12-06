@@ -2,33 +2,20 @@ import { describe, expect, it, vi, afterEach } from "vite-plus/test";
 import {
   inboxResponseSchema,
   projectsResponseSchema,
-  overviewResponseSchema,
   type InboxResponse,
   type ProjectsResponse,
-  type OverviewResponse,
 } from "../../shared/inbox/schema";
-import { InboxStore, createInboxApi, type InboxApi } from "./inbox-store";
-import { response, row } from "./inbox.test-support";
+import { InboxStore, createInboxApi, type BoardQuery, type InboxApi } from "./inbox-store";
+import { board, card } from "./inbox.test-support";
 
-const empty: InboxResponse = {
-  sections: [
-    { name: "decision", rows: [] },
-    { name: "instruction", rows: [] },
-    { name: "working", rows: [] },
-  ],
-};
-const projects: ProjectsResponse = { projects: [] };
-const overview: OverviewResponse = {
-  project: { id: "p", name: "project-p", flowPaused: false },
-  issueSections: [],
-  conversations: [],
-};
+const empty: InboxResponse = board({});
+const projects: ProjectsResponse = { urgent: [], projects: [] };
+const projectBoard: InboxResponse = board({}, { draft: true });
 function fixture() {
   vi.useFakeTimers();
   const api = {
-    inbox: vi.fn(async () => empty),
+    inbox: vi.fn(async (query: BoardQuery) => (query.project === undefined ? empty : projectBoard)),
     projects: vi.fn(async () => projects),
-    overview: vi.fn(async () => overview),
   } satisfies InboxApi;
   const store = new InboxStore(api, {
     now: () => Date.now(),
@@ -51,20 +38,27 @@ class MapStorage {
 }
 afterEach(() => vi.useRealTimers());
 
-type ResourceKind = "inbox" | "projects" | "overview";
-const resourceKinds: ResourceKind[] = ["inbox", "projects", "overview"];
+type ResourceKind = "inbox" | "projects" | "board";
+const resourceKinds: ResourceKind[] = ["inbox", "projects", "board"];
 function listingData(version: number) {
   return {
-    inbox: inboxResponseSchema.parse(response(row({ title: `会話: 予約-${version}` }))),
+    inbox: inboxResponseSchema.parse(board({ urgent: [card({ title: `会話: 予約-${version}` })] })),
     projects: projectsResponseSchema.parse({
+      urgent: [],
       projects: [
-        { id: "p", name: `project-${version}`, flowPaused: false, conversations: [], issues: [] },
+        {
+          id: "p",
+          name: `project-${version}`,
+          flowPaused: false,
+          counts: { decision: 0, instruction: 0, working: 0 },
+          conversations: [],
+          issues: [],
+        },
       ],
     }),
-    overview: overviewResponseSchema.parse({
-      ...overview,
-      project: { ...overview.project, name: `project-${version}` },
-    }),
+    board: inboxResponseSchema.parse(
+      board({ chat: [card({ title: `会話: 作業-${version}` })] }, { draft: true }),
+    ),
   };
 }
 function delayedFixture(kind: ResourceKind, delayedRequest = 1) {
@@ -84,9 +78,11 @@ function delayedFixture(kind: ResourceKind, delayedRequest = 1) {
     return data;
   };
   const api: InboxApi = {
-    inbox: () => get("inbox", listingData(version).inbox),
+    inbox: (query) =>
+      query.project === undefined
+        ? get("inbox", listingData(version).inbox)
+        : get("board", listingData(version).board),
     projects: () => get("projects", listingData(version).projects),
-    overview: () => get("overview", listingData(version).overview),
   };
   const store = new InboxStore(api, {
     now: () => Date.now(),
@@ -96,7 +92,7 @@ function delayedFixture(kind: ResourceKind, delayedRequest = 1) {
     },
     storage: new MapStorage(),
   });
-  const resource = kind === "overview" ? store.overview("p") : store[kind];
+  const resource = kind === "board" ? store.board("p") : store[kind];
   return {
     store,
     resource,
@@ -271,20 +267,20 @@ describe("一覧のchangedの間隔", () => {
 describe("一覧の読み直し", () => {
   it("読み直しの途中で完了を展開しても、そのあと全件を取得する", async () => {
     const { api, store } = fixture();
-    const stop = store.overview("p").subscribe(() => {});
-    await store.overview("p").load();
-    const resolvers: ((value: OverviewResponse) => void)[] = [];
-    const pending = new Promise<OverviewResponse>((resolve) => resolvers.push(resolve));
-    api.overview.mockImplementationOnce(() => pending);
+    const stop = store.board("p").subscribe(() => {});
+    await store.board("p").load();
+    const resolvers: ((value: InboxResponse) => void)[] = [];
+    const pending = new Promise<InboxResponse>((resolve) => resolvers.push(resolve));
+    api.inbox.mockImplementationOnce(() => pending);
     const refreshing = store.reload();
     const expanded = store.expandClosed("p");
-    resolvers[0](overview);
+    resolvers[0](projectBoard);
     await refreshing;
     await expanded;
-    expect(api.overview.mock.calls).toEqual([
-      ["p", false],
-      ["p", false],
-      ["p", true],
+    expect(api.inbox.mock.calls).toEqual([
+      [{ project: "p", closed: false }],
+      [{ project: "p", closed: false }],
+      [{ project: "p", closed: true }],
     ]);
     stop();
   });
@@ -323,30 +319,30 @@ describe("一覧の読み直し", () => {
   });
   it("changedが続いても1秒に1回読み、対象projectだけを入れ替える", async () => {
     const { api, store } = fixture();
-    const view = store.overview("p");
+    const view = store.board("p");
     const stop = [
       store.inbox.subscribe(() => {}),
       store.projects.subscribe(() => {}),
       view.subscribe(() => {}),
     ];
     await Promise.all([store.inbox.load(), store.projects.load(), view.load()]);
-    const next = response(row());
-    api.inbox.mockResolvedValue(next);
+    const next = board({ urgent: [card()] });
+    const nextBoard = board({ chat: [card({ title: "会話: 更新後" })] }, { draft: true });
+    api.inbox.mockImplementation(async (query) => (query.project === undefined ? next : nextBoard));
+    const boardCalls = () => api.inbox.mock.calls.filter(([query]) => query.project === "p");
     store.receive({ topic: "inbox", seq: 0, type: "changed", payload: { project_ids: ["q"] } });
     await vi.advanceTimersByTimeAsync(500);
     store.receive({ topic: "inbox", seq: 0, type: "changed", payload: { project_ids: ["q"] } });
     expect(store.inbox.snapshot().data).toEqual(empty);
     await vi.advanceTimersByTimeAsync(500);
     expect(store.inbox.snapshot().data).toEqual(next);
-    expect(api.inbox).toHaveBeenCalledTimes(2);
+    expect(api.inbox.mock.calls.length - boardCalls().length).toBe(2);
     expect(api.projects).toHaveBeenCalledTimes(2);
-    expect(api.overview).toHaveBeenCalledTimes(1);
-    const nextOverview = { ...overview, project: { ...overview.project, name: "更新後" } };
-    api.overview.mockResolvedValue(nextOverview);
+    expect(boardCalls()).toHaveLength(1);
     store.receive({ topic: "inbox", seq: 0, type: "changed", payload: { project_ids: ["p"] } });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(view.snapshot().data).toEqual(nextOverview);
-    expect(api.overview).toHaveBeenCalledTimes(2);
+    expect(view.snapshot().data).toEqual(nextBoard);
+    expect(boardCalls()).toHaveLength(2);
     stop.forEach((fn) => fn());
   });
 
@@ -362,7 +358,7 @@ describe("一覧の読み直し", () => {
       loading: false,
       now: Date.now(),
     });
-    const next = { sections: [] };
+    const next = { columns: [] };
     api.inbox.mockResolvedValue(next);
     await store.reload();
     expect(store.inbox.snapshot()).toEqual({
@@ -374,24 +370,31 @@ describe("一覧の読み直し", () => {
     stop();
   });
 
-  it("完了の展開をタブに残し、再表示でも全件を要求する", async () => {
+  it.each([
+    ["プロジェクトのボード", "p" as const],
+    ["一覧のボード", undefined],
+  ])("%sの完了の展開をタブに残し、再表示でも全件を要求する", async (_, id) => {
     const { api, store } = fixture();
-    const view = store.overview("p");
+    const view = id === undefined ? store.inbox : store.board(id);
+    const query = (closed: boolean) => [{ ...(id === undefined ? {} : { project: id }), closed }];
     const stop = view.subscribe(() => {});
     await view.load();
-    await store.expandClosed("p");
-    expect(api.overview.mock.calls).toEqual([
-      ["p", false],
-      ["p", true],
-    ]);
+    await store.expandClosed(id);
+    expect(api.inbox.mock.calls).toEqual([query(false), query(true)]);
     stop();
     const stopAgain = view.subscribe(() => {});
     await view.load();
-    expect(api.overview.mock.calls).toEqual([
-      ["p", false],
-      ["p", true],
-      ["p", true],
-    ]);
+    expect(api.inbox.mock.calls).toEqual([query(false), query(true), query(true)]);
     stopAgain();
+  });
+  it("ボードの取得は project と closed を問い合わせに付ける", async () => {
+    const paths: string[] = [];
+    const api = createInboxApi(async (input) => {
+      paths.push(input instanceof Request ? input.url : input.toString());
+      return Response.json(empty);
+    });
+    await api.inbox({ closed: false });
+    await api.inbox({ project: "a b", closed: true });
+    expect(paths).toEqual(["/api/inbox", "/api/inbox?project=a+b&closed=all"]);
   });
 });

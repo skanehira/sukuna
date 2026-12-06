@@ -1,169 +1,280 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vite-plus/test";
-import { BufferController, BufferControllerContext } from "../buffer/controller";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { SWRConfig } from "swr";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type { InboxCard } from "../../shared/inbox/schema";
+import { BufferController } from "../buffer/controller";
+import { Layout } from "../buffer/Layout";
+import { registerBoardActions } from "../components/board/Board";
+import { fullMotion } from "../components/working-line";
+import { board, card, inboxFixture } from "../lib/inbox.test-support";
+import { worktreeSelection } from "../lib/worktree-location";
+import { press } from "../items/item-window.test-support";
 import { InboxPage } from "./inbox";
-import { inboxFixture, response, row } from "../lib/inbox.test-support";
-import { lineView } from "../items/item-window.test-support";
 
-function mount(fixture = inboxFixture()) {
-  const navigate = vi.fn();
-  const controller = new BufferController({ navigate });
+const disposals: (() => void)[] = [];
+afterEach(() => {
+  cleanup();
+  disposals.splice(0).forEach((dispose) => dispose());
+});
+
+function mount(
+  fixture = inboxFixture(),
+  spies = { navigate: vi.fn(), notify: vi.fn() },
+  controller = new BufferController(spies),
+) {
+  const { navigate, notify } = spies;
+  disposals.push(registerBoardActions(controller, ["inbox"]));
+  const openClosing = vi.fn();
+  const withdraw = vi.fn(async () => ({ stoppedDependents: [] }));
+  const removeWorktree = vi.fn(async (_id: string) => ({}));
   const result = render(
-    <BufferControllerContext value={controller}>
-      <InboxPage store={fixture.store} controller={controller} />
-    </BufferControllerContext>,
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <Layout
+        controller={controller}
+        main={
+          <InboxPage
+            store={fixture.store}
+            controller={controller}
+            rows={{ openClosing, withdraw }}
+            removeWorktree={removeWorktree}
+            worktreeSelection={worktreeSelection(window.sessionStorage)}
+            motion={fullMotion}
+            schedule={() => () => {}}
+          />
+        }
+      />
+    </SWRConfig>,
   );
-  const view = () => lineView(result.container);
-  return { ...fixture, ...result, controller, navigate, view };
+  const boardElement = () => screen.getByRole("listbox", { name: "一覧のボード" });
+  return {
+    ...fixture,
+    ...result,
+    spies,
+    controller,
+    navigate,
+    notify,
+    openClosing,
+    removeWorktree,
+    boardElement,
+  };
 }
-
-describe("一覧", () => {
-  it("jで空のセクションの見出しを飛ばして案内の行へ移り、もう一度 j で次の会話へ移る", async () => {
-    const { controller, view } = mount(
-      inboxFixture(
-        response(
-          row(),
-          row({
-            key: "conversation:work",
-            id: "work",
-            title: "会話: 作業",
-            section: "working",
-            reason: "working",
-            unread: false,
-          }),
-        ),
-      ),
-    );
-    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
-    act(() => {
-      controller.focus("main");
-      view().dispatch({ selection: { anchor: view().state.doc.line(2).from } });
-    });
-    expect(controller.currentLine()?.id).toBe("conversation:c");
-    fireEvent.keyDown(view().contentDOM, { key: "j" });
-    expect(controller.currentLine()?.text).toBe("指示待ちはありません");
-    fireEvent.keyDown(view().contentDOM, { key: "j" });
-    expect(controller.currentLine()?.id).toBe("conversation:work");
-    expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
+const cardOf = (title: string) =>
+  screen.getByText(title, { exact: true }).closest<HTMLElement>('[role="option"]')!;
+const working = (patch: Partial<InboxCard>) =>
+  card({
+    key: "conversation:work",
+    id: "work",
+    title: "会話: 作業",
+    sign: "working",
+    section: "working",
+    reason: "working",
+    status: "",
+    stage: null,
+    unread: false,
+    activity: {
+      stage: "reply",
+      stageLabel: "応答",
+      stageStartedAt: 0,
+      lastAction: "Read(src/app.ts)",
+      lastActionAt: 60000,
+    },
+    ...patch,
   });
-  it("列の幅を超える状況は折り返さず末尾を…にし、元の文は検索できる", async () => {
+const implementing = working({
+  key: "issue:i",
+  kind: "issue",
+  id: "i",
+  title: "#43 注文 CSV",
+  progress: 37.5,
+  activity: {
+    stage: "implement",
+    stageLabel: "実装",
+    stageStartedAt: 0,
+    lastAction: "Bash(npm test)",
+    lastActionAt: 60000,
+  },
+  issue: { number: 43, state: "implementing", stopReason: null },
+});
+
+describe("一覧のボード", () => {
+  it("（US-002）どのカードにも題名とプロジェクト名を出し、要対応のカードには記号と段階と最後の更新からの経過を出す", async () => {
+    mount(inboxFixture(board({ urgent: [card()], chat: [working({})] })));
+    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
+    expect({
+      urgent: cardOf("会話: 予約 API の壁打ち").textContent,
+      chat: cardOf("会話: 作業").textContent,
+      unread: within(cardOf("会話: 予約 API の壁打ち")).getByLabelText("未読").textContent,
+      sign: within(cardOf("会話: 予約 API の壁打ち")).getByRole("img").getAttribute("aria-label"),
+    }).toEqual({
+      urgent: "●会話: 予約 API の壁打ちshop-api?質問 1 件: 期限は?判断待ち 会話1分前",
+      chat: "会話: 作業shop-api·応答 2分 · Read(src/app.ts)",
+      unread: "●",
+      sign: "判断待ち",
+    });
+  });
+
+  it("（US-002）要対応が 1 件も無いときは、要対応のカラムに「要対応はありません」を出す", async () => {
+    mount(inboxFixture(board({ chat: [working({})] })));
+    await screen.findByText("会話: 作業", { exact: true });
+    expect(
+      within(screen.getByRole("group", { name: "要対応" })).getByText(/はありません$/).textContent,
+    ).toBe("要対応はありません");
+  });
+
+  it("（US-078）実装中のカードに工程・その経過・進捗の割合と、最後にしたことと進捗の棒を出す", async () => {
+    mount(inboxFixture(board({ implementing: [implementing] })));
+    await screen.findByText("#43 注文 CSV", { exact: true });
+    const value = cardOf("#43 注文 CSV");
+    expect({
+      text: value.textContent,
+      bar: within(value).getByRole("progressbar").getAttribute("aria-valuenow"),
+    }).toEqual({
+      text: "#43 注文 CSVshop-api·実装 2分 · 37.50%Bash(npm test)",
+      bar: "37.5",
+    });
+  });
+
+  it("スレッドの回答があるカードは、状況の前に件数を付ける", async () => {
+    mount(inboxFixture(board({ urgent: [card({ threadAnswers: 2 })] })));
+    await screen.findByText("スレッドの回答 2 件 · 質問 1 件: 期限は?", { exact: true });
+  });
+
+  it("状況の文は折り返さず、カードの幅を超える分を…で切る", async () => {
     const status = "長い状況の文".repeat(30);
-    mount(inboxFixture(response(row({ status }))));
+    mount(inboxFixture(board({ urgent: [card({ status })] })));
     const cell = await screen.findByText(status, { exact: true });
     const style = getComputedStyle(cell);
     expect({
       whiteSpace: style.whiteSpace,
       overflow: style.overflow,
       textOverflow: style.textOverflow,
-    }).toEqual({ whiteSpace: "pre", overflow: "hidden", textOverflow: "ellipsis" });
-  });
-  it("全行の題名・状況・プロジェクト・経過と、作業中の工程・工程の経過・最後にしたことを表示する", async () => {
-    const working = row({
-      key: "issue:i",
-      kind: "issue",
-      id: "i",
-      title: "#42 決済を追加",
-      section: "working",
-      reason: "working",
-      status: "",
-      unread: false,
-      activity: {
-        stage: "review",
-        stageLabel: "レビュー",
-        stageStartedAt: 0,
-        lastAction: "Read(src/app.ts)",
-        lastActionAt: 60000,
-      },
-      issue: { number: 42, state: "implementing", stopReason: null },
-    });
-    const { controller } = mount(inboxFixture(response(row(), working)));
-    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
-    expect(controller.windowLines("main").map(({ text }) => text)).toEqual([
-      "判断待ち  1",
-      "会話: 予約 API の壁打ち  質問 1 件: 期限は?  shop-api  1分前",
-      "指示待ち  0",
-      "指示待ちはありません",
-      "作業中  1",
-      "#42 決済を追加  レビュー 2分 · Read(src/app.ts)  shop-api  1分前",
-    ]);
-    expect(
-      controller
-        .windowLines("main")
-        .filter((line) => line.mark === "●")
-        .map((line) => line.id),
-    ).toEqual(["conversation:c"]);
+    }).toEqual({ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" });
   });
 
   it.each([
-    [row(), "/conversations/c"],
-    [row({ key: "issue:i", kind: "issue", id: "i" }), "/issues/i"],
-    [row({ section: "working", reason: "working", unread: false }), "/conversations/c?tail=1"],
+    ["（US-002）要対応の会話のカード", "urgent", card(), "/conversations/c"],
     [
-      row({ key: "issue:i", kind: "issue", id: "i", section: "working", reason: "flow_waiting" }),
-      "/issues/i?tail=1",
+      "（US-002）要対応の issue のカード",
+      "urgent",
+      card({ key: "issue:i", kind: "issue", id: "i", title: "#42 決済" }),
+      "/issues/i",
     ],
-  ])("行でEnterを押すと対応する画面へ移る %#", async (value, url) => {
-    const { view, navigate, controller } = mount(inboxFixture(response(value)));
+    ["（US-078）作業中の会話のカード", "chat", working({}), "/conversations/work?tail=1"],
+    ["（US-078）作業中の issue のカード", "implementing", implementing, "/issues/i?tail=1"],
+  ] as const)("%s で Enter を押すと、その画面を開く", async (_, column, value, url) => {
+    const { navigate, boardElement } = mount(inboxFixture(board({ [column]: [value] })));
     await screen.findByText(value.title, { exact: true });
-    act(() => {
-      controller.focus("main");
-      view().dispatch({
-        selection: {
-          anchor: view().state.doc.line(
-            controller.windowLines("main").findIndex((line) => line.id === value.key) + 1,
-          ).from,
-        },
-      });
-    });
-    fireEvent.keyDown(view().contentDOM, { key: "Enter" });
+    fireEvent.mouseDown(cardOf(value.title));
+    press(boardElement(), "<CR>");
     expect(navigate.mock.calls).toEqual([[url]]);
   });
 
-  it("読み直しでセクションが変わっても同じ行へ追従し、消えたら同じ行番号へ置く", async () => {
-    const initial = response(
-      row(),
-      row({ key: "conversation:next", id: "next", title: "会話: 次", section: "instruction" }),
-    );
-    const { store, api, view, controller } = mount(inboxFixture(initial));
-    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
-    act(() => {
-      view().dispatch({ selection: { anchor: view().state.doc.line(2).from } });
-    });
-    const editor = view();
-    api.inbox.mockResolvedValue(
-      response(row({ section: "working", reason: "working" }), initial.sections[1].rows[0]),
-    );
-    await act(() => store.reload());
-    await waitFor(() => {
-      expect(controller.currentLine()?.id).toBe("conversation:c");
-      expect(view().state.doc.lineAt(view().state.selection.main.head).number).toBe(6);
-    });
-    expect(view().contentDOM).toBe(editor.contentDOM);
-    expect(view().state.doc.lineAt(view().state.selection.main.head).number).toBe(6);
-    api.inbox.mockResolvedValue(
-      response(
-        initial.sections[1].rows[0],
-        row({ key: "conversation:last", id: "last", title: "会話: 末尾", section: "working" }),
+  it("h・l と回数と 0 で、カードの無いカラムを飛ばしてカラムを移る", async () => {
+    const { boardElement, controller } = mount(
+      inboxFixture(
+        board({
+          urgent: [card(), card({ key: "conversation:d", id: "d", title: "会話: 二枚目" })],
+          prepare: [working({ key: "issue:p", id: "p", title: "#1 精査" })],
+          done: [working({ key: "issue:x", id: "x", title: "#2 完了" })],
+        }),
       ),
     );
-    await act(() => store.reload());
-    await waitFor(() => expect(controller.currentLine()?.id).toBe("conversation:last"));
-    expect(view().state.doc.lineAt(view().state.selection.main.head).number).toBe(6);
+    await screen.findByText("会話: 二枚目", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 二枚目"));
+    const visited: (string | undefined)[] = [];
+    for (const keys of ["l", "h", "9l", "0"]) {
+      press(boardElement(), keys);
+      await waitFor(() => expect(controller.snapshot().number).toBe(""));
+      visited.push(controller.currentLine()?.id);
+    }
+    expect(visited).toEqual(["issue:p", "conversation:c", "issue:x", "conversation:c"]);
   });
 
-  it("判断待ちが無いときの案内を表示し、プロジェクトが無いときは登録を案内する", async () => {
-    const { api, store, view } = mount(inboxFixture(response()));
-    await screen.findByText("判断待ちはありません", { exact: true });
-    api.projects.mockResolvedValue({ projects: [] });
+  it("（US-002）読み直しでカーソルのカードが別のカラムへ移ると、ボードを開き直さずに、カーソルがそのカードについて行く", async () => {
+    const next = card({ key: "conversation:next", id: "next", title: "会話: 次" });
+    const { store, api, controller, boardElement } = mount(
+      inboxFixture(board({ urgent: [next, card()] })),
+    );
+    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
+    const before = boardElement();
+    api.inbox.mockResolvedValue(
+      board({ urgent: [next], chat: [working({ key: "conversation:c" })] }),
+    );
     await act(() => store.reload());
     await waitFor(() =>
-      expect(view().state.doc.toString()).toBe(
-        "プロジェクトがありません。:set からプロジェクトを登録します。",
-      ),
+      expect(
+        screen
+          .getByRole("option", { selected: true })
+          .closest("[data-column]")
+          ?.getAttribute("data-column"),
+      ).toBe("chat"),
+    );
+    expect({ cursor: controller.currentLine()?.id, same: boardElement() === before }).toEqual({
+      cursor: "conversation:c",
+      same: true,
+    });
+  });
+
+  it("V・v・Ctrl+v は範囲を選ばず、カーソルはカードの単位で動く", async () => {
+    const next = card({ key: "conversation:next", id: "next", title: "会話: 次" });
+    const { boardElement, controller } = mount(inboxFixture(board({ urgent: [card(), next] })));
+    await screen.findByText("会話: 次", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
+    press(boardElement(), "V");
+    press(boardElement(), "v");
+    press(boardElement(), "<C-v>");
+    press(boardElement(), "j");
+    expect({
+      mode: controller.snapshot().mode,
+      cursor: controller.currentLine()?.id,
+      range: controller.context().selectedLines,
+    }).toEqual({ mode: "NORMAL", cursor: "conversation:next", range: undefined });
+  });
+
+  const next = card({ key: "conversation:next", id: "next", title: "会話: 次" });
+  const added = card({ key: "conversation:new", id: "new", title: "会話: 新" });
+  it.each([
+    ["前に置いていたカードの識別子へカーソルを戻す", [added, card(), next], "conversation:next"],
+    [
+      "前に置いていたカードが無くなっていれば、同じ位置に詰めたカードへ置く",
+      [added, card()],
+      "conversation:c",
+    ],
+  ] as const)("別の画面から戻ると、%s", async (_, after, expected) => {
+    const fixture = inboxFixture(board({ urgent: [card(), next] }));
+    const first = mount(fixture);
+    await screen.findByText("会話: 次", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 次"));
+    disposals.push(fixture.store.inbox.subscribe(() => {}));
+    first.unmount();
+    fixture.api.inbox.mockResolvedValue(board({ urgent: [...after] }));
+    await act(() => fixture.store.reload());
+    const again = mount(fixture, first.spies, first.controller);
+    await screen.findByText("会話: 新", { exact: true });
+    expect(again.controller.currentLine()?.id).toBe(expected);
+  });
+
+  it("yy でカーソルのカードの題名・状況の文・補足を改行でつないでコピーする", async () => {
+    const { boardElement, controller } = mount();
+    const copied: string[] = [];
+    controller.options.clipboard = {
+      secure: true,
+      write: async (text) => {
+        copied.push(text);
+      },
+      fallback: () => false,
+      notify: () => {},
+    };
+    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
+    press(boardElement(), "yy");
+    await waitFor(() =>
+      expect(copied).toEqual(["会話: 予約 API の壁打ち\n質問 1 件: 期限は?\n判断待ち 会話 1分前"]),
     );
   });
 
-  it("取得失敗時も最後の一覧と再読み込みを表示し、再接続後は新しい一覧へ入れ替える", async () => {
+  it("（US-002）取得に失敗しても最後のボードと再読み込みを出し、つながると新しいボードへ入れ替える", async () => {
     const { api, store } = mount();
     await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
     api.inbox.mockRejectedValueOnce(new Error("サーバーにつながりません。"));
@@ -171,9 +282,118 @@ describe("一覧", () => {
     expect(screen.getByRole("alert").textContent).toBe("サーバーにつながりません。");
     expect(screen.getByText("会話: 予約 API の壁打ち", { exact: true })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "再読み込み" })).toBeEnabled();
-    api.inbox.mockResolvedValue(response(row({ title: "会話: 再接続後" })));
+    api.inbox.mockResolvedValue(board({ urgent: [card({ title: "会話: 再接続後" })] }));
     await act(() => store.reload());
     await screen.findByText("会話: 再接続後", { exact: true });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("プロジェクトが無いときは、ボードを出さずに登録を案内する", async () => {
+    const { api, store } = mount();
+    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
+    api.projects.mockResolvedValue({ urgent: [], projects: [] });
+    await act(() => store.reload());
+    await screen.findByText("プロジェクトがありません。:set からプロジェクトを登録します。", {
+      exact: true,
+    });
+    expect(screen.queryByRole("listbox", { name: "一覧のボード" })).toBeNull();
+  });
+});
+
+describe("一覧のボードの dd", () => {
+  const closed = (patch: Partial<InboxCard>) =>
+    card({
+      key: "issue:i8",
+      kind: "issue",
+      id: "i8",
+      title: "#8 通知メール",
+      issue: { number: 8, state: "done", stopReason: null },
+      ...patch,
+    });
+
+  it("会話のカードの dd は、会話を開かずに締めくくりの確認を開く", async () => {
+    const { boardElement, openClosing, navigate } = mount();
+    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
+    press(boardElement(), "dd");
+    await waitFor(() =>
+      expect(openClosing.mock.calls).toEqual([["c", "予約 API の壁打ち", "main"]]),
+    );
+    expect(navigate.mock.calls).toEqual([]);
+  });
+
+  it("スレッドが判断を待つ完了の issue のカードの dd は、確認を出さずに閉じていることを知らせる", async () => {
+    const { boardElement, notify } = mount(inboxFixture(board({ urgent: [closed({})] })));
+    await screen.findByText("#8 通知メール", { exact: true });
+    fireEvent.mouseDown(cardOf("#8 通知メール"));
+    press(boardElement(), "dd");
+    await waitFor(() =>
+      expect(notify.mock.calls).toEqual([
+        ["#8 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "info"],
+      ]),
+    );
+    expect(screen.queryByLabelText("操作の確認")).toBeNull();
+  });
+
+  it("（US-065）完了のカラムのカードの dd は、確認のあと y で残した worktree を消す", async () => {
+    const kept = { id: "w8", path: "/p/.claude/worktrees/issue-8" };
+    const selection = worktreeSelection(window.sessionStorage);
+    selection.write("p", "w8");
+    const { boardElement, removeWorktree, notify } = mount(
+      inboxFixture(
+        board({
+          done: [
+            closed({
+              sign: "done",
+              section: null,
+              reason: null,
+              status: "",
+              closedAt: 1,
+              keptWorktree: kept,
+            }),
+          ],
+        }),
+      ),
+    );
+    await screen.findByText("worktree を残しました: /p/.claude/worktrees/issue-8", { exact: true });
+    fireEvent.mouseDown(cardOf("#8 通知メール"));
+    press(boardElement(), "dd");
+    const question = screen.getByLabelText("操作の確認").textContent;
+    press(boardElement(), "y");
+    await waitFor(() => expect(notify.mock.calls).toHaveLength(1));
+    expect({
+      question,
+      removed: removeWorktree.mock.calls,
+      notices: notify.mock.calls,
+      selection: selection.read("p"),
+    }).toEqual({
+      question: "#8 に残した worktree /p/.claude/worktrees/issue-8 を消しますか? (y / n)",
+      removed: [["w8"]],
+      notices: [["worktree issue-8 を消しました", "info"]],
+      selection: null,
+    });
+  });
+
+  it("完了の残りを「ほか N 件を表示する」の Enter で読み込んで展開する", async () => {
+    const done = Array.from({ length: 11 }, (_, i) =>
+      closed({
+        key: `issue:d${i}`,
+        id: `d${i}`,
+        title: `#${i + 1} 項目 ${i + 1}`,
+        sign: "done",
+        section: null,
+        reason: null,
+        status: "",
+        closedAt: 100 - i,
+      }),
+    );
+    const fixture = inboxFixture(board({ done: done.slice(0, 10) }, { totals: { done: 11 } }));
+    const { boardElement, api } = mount(fixture);
+    await screen.findByText("ほか 1 件を表示する", { exact: true });
+    api.inbox.mockResolvedValue(board({ done }));
+    fireEvent.mouseDown(cardOf("ほか 1 件を表示する"));
+    press(boardElement(), "<CR>");
+    await screen.findByText("#11 項目 11", { exact: true });
+    expect(api.inbox.mock.calls.at(-1)).toEqual([{ closed: true }]);
   });
 });

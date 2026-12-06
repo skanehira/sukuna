@@ -46,11 +46,11 @@ test("別の画面で待っている会話のお知らせを受け、お知ら�
   );
   await page.goto("/");
   const existing = (await (await loaded).json()) as {
-    sections: { name: string; rows: { unread: boolean }[] }[];
+    columns: { name: string; cards: { unread: boolean }[] }[];
   };
-  const before = existing.sections
-    .filter(({ name }) => name === "decision" || name === "instruction")
-    .flatMap(({ rows }) => rows)
+  const before = existing.columns
+    .filter(({ name }) => name === "urgent")
+    .flatMap(({ cards }) => cards)
     .filter(({ unread }) => unread).length;
 
   const author = await context.newPage();

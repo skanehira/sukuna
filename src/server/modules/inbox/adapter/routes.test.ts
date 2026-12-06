@@ -10,16 +10,15 @@ import {
   worktrees,
   settings,
 } from "../../../../shared/db/schema";
-import { inboxFixture, expectedRow } from "../test-support";
-import {
-  inboxResponseSchema,
-  overviewResponseSchema,
-  projectsResponseSchema,
-} from "../../../../shared/inbox/schema";
+import { boardOf, emptyBoard, expectedCard, inboxFixture } from "../test-support";
+import { inboxResponseSchema, projectsResponseSchema } from "../../../../shared/inbox/schema";
+
+const working = { sign: "working" as const, stage: null };
+const unreadInstruction = { unread: true };
 
 describe("一覧のHTTP APIとSQLite", () => {
   const f = inboxFixture();
-  it("複数プロジェクトの会話とissueを判断待ち、指示待ち、作業中で返す", async () => {
+  it("（US-002）複数プロジェクトの会話と issue を、要対応を左端に置いたカラムに分けて返す", async () => {
     f.conversation("c", { lastSeq: 2, recapSeq: 2 });
     f.event("c", 1, "assistant_text", { text: "応答\n二行目" });
     f.event("c", 2, "turn_end");
@@ -34,59 +33,93 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.conversation("closed", { closedAt: 1 });
     const response = await f.request("/api/inbox");
     const body = await response.json();
-    expect({ status: response.status, body: inboxResponseSchema.parse(body) }).toEqual({
+    const parsed = inboxResponseSchema.parse(body);
+    expect({
+      status: response.status,
+      columns: parsed.columns.map(({ name, total }) => [name, total]),
+      board: boardOf(parsed),
+    }).toEqual({
       status: 200,
-      body: {
-        sections: [
-          {
-            name: "decision",
-            rows: [
-              expectedRow({
-                key: "issue:i",
-                kind: "issue",
-                id: "i",
-                project: { id: "q", name: "project-q" },
-                title: "#1 i",
-                section: "decision",
-                reason: "design_review",
-                status: "設計の承認",
-                notice: "設計の承認を待っています",
-                priority: "high",
-                issue: { number: 1, state: "design_review", stopReason: null },
-              }),
-            ],
-          },
-          {
-            name: "instruction",
-            rows: [expectedRow({ unread: true, status: "応答", notice: "応答" })],
-          },
-          {
-            name: "working",
-            rows: [
-              expectedRow({
-                key: "conversation:work",
-                id: "work",
-                title: "会話: work",
-                section: "working",
-                reason: "working",
-                activity: {
-                  stage: "reply",
-                  stageLabel: "応答",
-                  stageStartedAt: 20,
-                  lastAction: "Bash(vp test)",
-                  lastActionAt: 30,
-                },
-              }),
-            ],
-          },
+      columns: [
+        ["urgent", 2],
+        ["chat", 1],
+        ["prepare", 0],
+        ["waiting", 1],
+        ["implementing", 0],
+        ["done", 1],
+      ],
+      board: {
+        ...emptyBoard,
+        urgent: [
+          expectedCard({
+            key: "issue:i",
+            kind: "issue",
+            id: "i",
+            project: { id: "q", name: "project-q" },
+            title: "#1 i",
+            sign: "decision",
+            section: "decision",
+            reason: "design_review",
+            status: "設計の承認",
+            notice: "設計の承認を待っています",
+            stage: "設計レビュー",
+            priority: "high",
+            issue: { number: 1, state: "design_review", stopReason: null },
+          }),
+          expectedCard({ unread: true, status: "応答", notice: "応答" }),
+        ],
+        chat: [
+          expectedCard({
+            key: "conversation:work",
+            id: "work",
+            title: "会話: work",
+            ...working,
+            section: "working",
+            reason: "working",
+            activity: {
+              stage: "reply",
+              stageLabel: "応答",
+              stageStartedAt: 20,
+              lastAction: "Bash(vp test)",
+              lastActionAt: 30,
+            },
+          }),
+        ],
+        waiting: [
+          expectedCard({
+            key: "issue:ready",
+            kind: "issue",
+            id: "ready",
+            title: "#3 ready",
+            sign: "waiting",
+            section: null,
+            reason: null,
+            status: "実装の空きを待つ",
+            stage: null,
+            lastActivityAt: 10,
+            issue: { number: 3, state: "ready", stopReason: null },
+          }),
+        ],
+        done: [
+          expectedCard({
+            key: "issue:done",
+            kind: "issue",
+            id: "done",
+            title: "#4 done",
+            sign: "done",
+            section: null,
+            reason: null,
+            stage: null,
+            lastActivityAt: 10,
+            closedAt: 200,
+            issue: { number: 4, state: "done", stopReason: null },
+          }),
         ],
       },
     });
     f.db.update(conversations).set({ lastReadSeq: 2 }).where(eq(conversations.id, "c")).run();
     const read = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
-    expect(read.sections.find((s) => s.name === "instruction")?.rows).toEqual([
-      expectedRow({ status: "応答", notice: "応答" }),
-    ]);
+    expect(boardOf(read).urgent?.[1]).toEqual(expectedCard({ status: "応答", notice: "応答" }));
   });
   it("ツールの結果・差分・サブエージェントの応答が後に続いても、最後のツールの実行と応答と未読を出す", async () => {
     f.conversation("c", { lastSeq: 4, recapSeq: 4, lastReadSeq: 2 });
@@ -101,31 +134,27 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.event("work", 4, "diff", { path: "/p/a.ts" }, 50);
     f.event("work", 5, "assistant_text", { text: "作業中の応答" }, 60);
     const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
-    expect(body.sections.slice(1)).toEqual([
-      {
-        name: "instruction",
-        rows: [expectedRow({ unread: true, status: "応答", notice: "応答" })],
-      },
-      {
-        name: "working",
-        rows: [
-          expectedRow({
-            key: "conversation:work",
-            id: "work",
-            title: "会話: work",
-            section: "working",
-            reason: "working",
-            activity: {
-              stage: "reply",
-              stageLabel: "応答",
-              stageStartedAt: 20,
-              lastAction: "Bash(vp test)",
-              lastActionAt: 30,
-            },
-          }),
-        ],
-      },
-    ]);
+    expect(boardOf(body)).toEqual({
+      ...emptyBoard,
+      urgent: [expectedCard({ ...unreadInstruction, status: "応答", notice: "応答" })],
+      chat: [
+        expectedCard({
+          key: "conversation:work",
+          id: "work",
+          title: "会話: work",
+          ...working,
+          section: "working",
+          reason: "working",
+          activity: {
+            stage: "reply",
+            stageLabel: "応答",
+            stageStartedAt: 20,
+            lastAction: "Bash(vp test)",
+            lastActionAt: 30,
+          },
+        }),
+      ],
+    });
   });
   it("（US-082）裏で動くサブエージェントの記録だけが既読の位置より後に届いても未読にせず、最後にしたことは会話の AI のツールの実行にする", async () => {
     const subagentRecords = (id: string, from: number) => {
@@ -145,28 +174,27 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.event("work", 2, "tool_use", { name: "Agent", input: { description: "調査" } }, 30);
     subagentRecords("work", 3);
     const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
-    expect(body.sections.slice(1)).toEqual([
-      { name: "instruction", rows: [expectedRow({ status: "応答", notice: "応答" })] },
-      {
-        name: "working",
-        rows: [
-          expectedRow({
-            key: "conversation:work",
-            id: "work",
-            title: "会話: work",
-            section: "working",
-            reason: "working",
-            activity: {
-              stage: "reply",
-              stageLabel: "応答",
-              stageStartedAt: 20,
-              lastAction: "Agent(調査)",
-              lastActionAt: 30,
-            },
-          }),
-        ],
-      },
-    ]);
+    expect(boardOf(body)).toEqual({
+      ...emptyBoard,
+      urgent: [expectedCard({ status: "応答", notice: "応答" })],
+      chat: [
+        expectedCard({
+          key: "conversation:work",
+          id: "work",
+          title: "会話: work",
+          ...working,
+          section: "working",
+          reason: "working",
+          activity: {
+            stage: "reply",
+            stageLabel: "応答",
+            stageStartedAt: 20,
+            lastAction: "Agent(調査)",
+            lastActionAt: 30,
+          },
+        }),
+      ],
+    });
   });
   it("番末の反映・失敗を待ち、文章の質問と開発者発言以外の未読だけを数える", async () => {
     f.conversation("c", { lastSeq: 3, recapSeq: 0, recapFailedAt: 99 });
@@ -177,27 +205,23 @@ describe("一覧のHTTP APIとSQLite", () => {
       .insert(questions)
       .values({ id: "question", conversationId: "c", seq: 2, kind: "text", text: "方針は?\n次" })
       .run();
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections,
-    ).toEqual([
-      { name: "decision", rows: [] },
-      { name: "instruction", rows: [] },
-      {
-        name: "working",
-        rows: [
-          expectedRow({
-            section: "working",
-            reason: "summarizing",
-            status: "応答をまとめています",
-          }),
-        ],
-      },
-    ]);
+    const board = async () =>
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()));
+    expect(await board()).toEqual({
+      ...emptyBoard,
+      chat: [
+        expectedCard({
+          ...working,
+          section: "working",
+          reason: "summarizing",
+          status: "応答をまとめています",
+        }),
+      ],
+    });
     f.db.update(conversations).set({ recapFailedAt: 100 }).where(eq(conversations.id, "c")).run();
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[0]?.rows,
-    ).toEqual([
-      expectedRow({
+    expect((await board()).urgent).toEqual([
+      expectedCard({
+        sign: "decision",
         section: "decision",
         reason: "question",
         status: "質問 1 件: 方針は?",
@@ -208,9 +232,9 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.db.update(questions).set({ answered: true }).run();
     f.db.update(conversations).set({ lastReadSeq: 3 }).run();
     f.event("c", 4, "user_message", { origin: "developer", text: "次" });
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[1]?.rows,
-    ).toEqual([expectedRow({ status: "方針は?", notice: "方針は?" })]);
+    expect((await board()).urgent).toEqual([
+      expectedCard({ status: "方針は?", notice: "方針は?" }),
+    ]);
   });
   it("US-073: 文章の質問の後に開発者が発言した会話は、判断待ちでなく指示待ちに置く", async () => {
     f.conversation("c", { lastSeq: 6, recapSeq: 6, lastReadSeq: 6 });
@@ -225,15 +249,11 @@ describe("一覧のHTTP APIとSQLite", () => {
       .values({ id: "question", conversationId: "c", seq: 2, kind: "text", text: "方針は?" })
       .run();
     expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections,
-    ).toEqual([
-      { name: "decision", rows: [] },
-      {
-        name: "instruction",
-        rows: [expectedRow({ status: "済みました", notice: "済みました" })],
-      },
-      { name: "working", rows: [] },
-    ]);
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())),
+    ).toEqual({
+      ...emptyBoard,
+      urgent: [expectedCard({ status: "済みました", notice: "済みました" })],
+    });
   });
   it("スレッドの判断待ちを畳み、未読のidleスレッドを数え、最新活動を全会話から取る", async () => {
     f.issue("i", 1, { state: "ready" });
@@ -257,42 +277,38 @@ describe("一覧のHTTP APIとSQLite", () => {
     });
     f.issueEvent("i", 1, "comment", { text: "更新" }, 800);
     expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections,
-    ).toEqual([
-      {
-        name: "decision",
-        rows: [
-          expectedRow({
-            key: "issue:i",
-            kind: "issue",
-            id: "i",
-            title: "#1 i",
-            section: "decision",
-            reason: "thread",
-            status: "スレッドの回答 1 件 · スレッド: 失敗: 失敗",
-            notice: "失敗: 失敗",
-            unread: true,
-            threadAnswers: 1,
-            lastActivityAt: 800,
-            issue: { number: 1, state: "ready", stopReason: null },
-          }),
-        ],
-      },
-      { name: "instruction", rows: [] },
-      { name: "working", rows: [] },
-    ]);
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())),
+    ).toEqual({
+      ...emptyBoard,
+      urgent: [
+        expectedCard({
+          key: "issue:i",
+          kind: "issue",
+          id: "i",
+          title: "#1 i",
+          sign: "decision",
+          section: "decision",
+          reason: "thread",
+          status: "スレッド: 失敗: 失敗",
+          notice: "失敗: 失敗",
+          stage: "実装待ち",
+          unread: true,
+          threadAnswers: 1,
+          lastActivityAt: 800,
+          issue: { number: 1, state: "ready", stopReason: null },
+        }),
+      ],
+    });
   });
   it("idleスレッドの未読回答は既読の位置を進めると件数と印が消える", async () => {
     f.conversation("c");
     f.conversation("t", { kind: "thread", parentConversationId: "c", closedAt: 1 });
     f.event("t", 1, "assistant_text", { text: "回答" });
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[1]?.rows,
-    ).toEqual([expectedRow({ status: "スレッドの回答 1 件 · ", threadAnswers: 1, unread: true })]);
+    const urgent = async () =>
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())).urgent;
+    expect(await urgent()).toEqual([expectedCard({ threadAnswers: 1, unread: true })]);
     f.db.update(conversations).set({ lastReadSeq: 1 }).where(eq(conversations.id, "t")).run();
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[1]?.rows,
-    ).toEqual([expectedRow({})]);
+    expect(await urgent()).toEqual([expectedCard({})]);
   });
   it("実装中のactivityは最新段階と今の番の最後のツールを使い未読にしない", async () => {
     f.issue("i", 1, { state: "implementing" });
@@ -303,13 +319,14 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.event("impl", 1, "user_message", { origin: "flow" }, 50);
     f.event("impl", 2, "tool_use", { name: "Read", input: { file_path: "/p/src/app.ts" } }, 70);
     expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[2]?.rows,
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())).implementing,
     ).toEqual([
-      expectedRow({
+      expectedCard({
         key: "issue:i",
         kind: "issue",
         id: "i",
         title: "#1 i",
+        ...working,
         section: "working",
         reason: "working",
         issue: { number: 1, state: "implementing", stopReason: null },
@@ -343,61 +360,79 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.issue("first", 1, { state: "draft" });
     f.issue("done", 3, { state: "done" });
     f.conversation("q-chat", { projectId: "q" });
+    const urgentRow = (id: string, project: string) => ({
+      key: `conversation:${id}`,
+      kind: "conversation",
+      id,
+      project: { id: project, name: `project-${project}` },
+      title: `会話: ${id}`,
+      sign: "instruction",
+      unread: false,
+      issue: null,
+    });
+    const instruction = { sign: "instruction", unread: false };
+    const qProject = {
+      id: "q",
+      name: "project-q",
+      flowPaused: false,
+      counts: { decision: 0, instruction: 1, working: 0 },
+      conversations: [{ id: "q-chat", title: "q-chat", ...instruction }],
+      issues: [],
+    };
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
+      urgent: [urgentRow("z", "p"), urgentRow("q-chat", "q"), urgentRow("a", "p")],
       projects: [
         {
           id: "p",
           name: "project-p",
           flowPaused: false,
+          counts: { decision: 0, instruction: 2, working: 0 },
           conversations: [
-            { id: "z", title: "z" },
-            { id: "a", title: "a" },
+            { id: "z", title: "z", ...instruction },
+            { id: "a", title: "a", ...instruction },
           ],
           issues: [
-            { id: "first", number: 1, title: "first", state: "draft" },
-            { id: "second", number: 2, title: "second", state: "triage" },
+            {
+              id: "first",
+              number: 1,
+              title: "first",
+              state: "draft",
+              sign: "draft",
+              unread: false,
+            },
+            {
+              id: "second",
+              number: 2,
+              title: "second",
+              state: "triage",
+              sign: "waiting",
+              unread: false,
+            },
           ],
         },
-        {
-          id: "q",
-          name: "project-q",
-          flowPaused: false,
-          conversations: [{ id: "q-chat", title: "q-chat" }],
-          issues: [],
-        },
+        qProject,
       ],
     });
     f.db.update(projects).set({ removedAt: 1 }).where(eq(projects.id, "p")).run();
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
-      projects: [
-        {
-          id: "q",
-          name: "project-q",
-          flowPaused: false,
-          conversations: [{ id: "q-chat", title: "q-chat" }],
-          issues: [],
-        },
-      ],
+      urgent: [urgentRow("q-chat", "q")],
+      projects: [qProject],
     });
     expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections,
-    ).toEqual([
-      { name: "decision", rows: [] },
-      {
-        name: "instruction",
-        rows: [
-          expectedRow({
-            key: "conversation:q-chat",
-            id: "q-chat",
-            title: "会話: q-chat",
-            project: { id: "q", name: "project-q" },
-          }),
-        ],
-      },
-      { name: "working", rows: [] },
-    ]);
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())),
+    ).toEqual({
+      ...emptyBoard,
+      urgent: [
+        expectedCard({
+          key: "conversation:q-chat",
+          id: "q-chat",
+          title: "会話: q-chat",
+          project: { id: "q", name: "project-q" },
+        }),
+      ],
+    });
     for (const id of ["p", "missing"]) {
-      const response = await f.request(`/api/projects/${id}/overview`);
+      const response = await f.request(`/api/inbox?project=${id}`);
       expect({ status: response.status, body: await response.json() }).toEqual({
         status: 404,
         body: {
@@ -414,11 +449,13 @@ describe("一覧のHTTP APIとSQLite", () => {
       .insert(projects)
       .values({ id: "a", name: "last", path: "/a", defaultBranch: "main" })
       .run();
+    const empty = { flowPaused: false, counts: { decision: 0, instruction: 0, working: 0 } };
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
+      urgent: [],
       projects: [
-        { id: "p", name: "project-p", flowPaused: false, conversations: [], issues: [] },
-        { id: "q", name: "project-q", flowPaused: false, conversations: [], issues: [] },
-        { id: "a", name: "last", flowPaused: false, conversations: [], issues: [] },
+        { id: "p", name: "project-p", ...empty, conversations: [], issues: [] },
+        { id: "q", name: "project-q", ...empty, conversations: [], issues: [] },
+        { id: "a", name: "last", ...empty, conversations: [], issues: [] },
       ],
     });
   });
@@ -436,7 +473,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     ["design", "design", "idle", "design", "設計", "回答"],
     ["impl", "implementing", "idle", "implement", "実装", "回答"],
   ] as const)(
-    "概要の %s/%s/%s/%s は既存のactivityと状況の文を返す",
+    "プロジェクトのボードの %s/%s/%s/%s のカードは activity と状況の文を返す",
     async (kind, state, runState, stage, stageLabel, status) => {
       if (state !== null) {
         f.issue("i", 1, { state });
@@ -534,92 +571,61 @@ describe("一覧のHTTP APIとSQLite", () => {
               lastActionAt: 70,
             }
           : null;
-      const common = { status, lastActivityAt: 100, unread: runState !== "working", activity };
-      const response = await f.request("/api/projects/p/overview");
-      const body = await response.json();
-      expect({ status: response.status, body: overviewResponseSchema.parse(body) }).toEqual({
+      const placement =
+        runState === "working"
+          ? { sign: "working" as const, section: "working" as const, reason: "working" as const }
+          : runState === "stopped"
+            ? {
+                sign: "instruction" as const,
+                section: "instruction" as const,
+                reason: "stopped_by_user" as const,
+              }
+            : {
+                sign: "instruction" as const,
+                section: "instruction" as const,
+                reason: "turn_ended" as const,
+              };
+      const stageNames = { triage: "精査", design: "設計", implementing: "実装中" };
+      const response = await f.request("/api/inbox?project=p");
+      const body = inboxResponseSchema.parse(await response.json());
+      expect({
+        status: response.status,
+        cards: body.columns.flatMap(({ name, cards }) => cards.map((card) => ({ name, card }))),
+      }).toEqual({
         status: 200,
-        body: {
-          project: { id: "p", name: "project-p", flowPaused: false },
-          issueSections:
-            state === null
-              ? []
-              : [
-                  {
-                    state,
-                    total: 1,
-                    rows: [
-                      {
-                        key: "issue:i",
-                        id: "i",
-                        number: 1,
-                        title: "i",
-                        ...common,
-                        keptWorktree: null,
-                      },
-                    ],
-                  },
-                ],
-          conversations:
-            state === null ? [{ key: "conversation:c", id: "c", title: "c", ...common }] : [],
-        },
+        cards: [
+          {
+            name:
+              runState !== "working"
+                ? "urgent"
+                : state === null
+                  ? "chat"
+                  : state === "implementing"
+                    ? "implementing"
+                    : "prepare",
+            card: expectedCard({
+              ...placement,
+              ...(state === null
+                ? { key: "conversation:c", title: "会話: c" }
+                : {
+                    key: "issue:i",
+                    kind: "issue",
+                    id: "i",
+                    title: "#1 i",
+                    issue: { number: 1, state, stopReason: null },
+                  }),
+              status,
+              notice: runState === "working" || runState === "stopped" ? "" : status,
+              stage: runState === "working" ? null : state === null ? "会話" : stageNames[state],
+              unread: runState !== "working",
+              lastActivityAt: 100,
+              activity,
+            }),
+          },
+        ],
       });
     },
   );
-  it("プロジェクトのissueを状態順・優先度順で返し完了と取り下げは10件に畳む", async () => {
-    f.issue("draft", 1, { state: "draft" });
-    f.issue("low", 2, { state: "triage", priority: "low" });
-    f.issue("high", 3, { state: "triage", priority: "high" });
-    for (const state of ["done", "withdrawn"] as const)
-      for (let n = 1; n <= 11; n++)
-        f.issue(`${state}-${n}`, (state === "done" ? 10 : 30) + n, { state, closedAt: n });
-    const summary = (id: string, number: number, status = "—") => ({
-      key: `issue:${id}`,
-      id,
-      number,
-      title: id,
-      status,
-      lastActivityAt: 10,
-      unread: false,
-      activity: null,
-      keptWorktree: null,
-    });
-    const sections = [
-      {
-        state: "triage",
-        total: 2,
-        rows: [summary("high", 3, "開始を待っています"), summary("low", 2, "開始を待っています")],
-      },
-      { state: "draft", total: 1, rows: [summary("draft", 1)] },
-      ...(["done", "withdrawn"] as const).map((state) => ({
-        state,
-        total: 11,
-        rows: Array.from({ length: 10 }, (_, i) =>
-          summary(`${state}-${11 - i}`, (state === "done" ? 10 : 30) + 11 - i),
-        ),
-      })),
-    ];
-    expect(
-      overviewResponseSchema.parse(await (await f.request("/api/projects/p/overview")).json()),
-    ).toEqual({
-      project: { id: "p", name: "project-p", flowPaused: false },
-      issueSections: sections,
-      conversations: [],
-    });
-    expect(
-      overviewResponseSchema.parse(
-        await (await f.request("/api/projects/p/overview?closed=all")).json(),
-      ),
-    ).toEqual({
-      project: { id: "p", name: "project-p", flowPaused: false },
-      issueSections: sections.map((s) =>
-        s.state === "done" || s.state === "withdrawn"
-          ? { ...s, rows: [...s.rows, summary(`${s.state}-1`, s.state === "done" ? 11 : 31)] }
-          : s,
-      ),
-      conversations: [],
-    });
-  });
   it("最後の発言を使い、閉じたスレッドの更新も経過に反映する", async () => {
     f.conversation("c", { lastSeq: 5, recapSeq: 5 });
     f.event("c", 1, "assistant_text", { text: "前の番" });
@@ -634,9 +640,9 @@ describe("一覧のHTTP APIとSQLite", () => {
       lastActivityAt: 300,
     });
     expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[1]?.rows,
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())).urgent,
     ).toEqual([
-      expectedRow({
+      expectedCard({
         status: "最新の発言",
         notice: "最新の発言",
         unread: true,
@@ -649,24 +655,24 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.issueEvent("i", 1, "state_changed", { from: "design", to: "stopped" });
     f.conversation("design", { issueId: "i", kind: "design", resetsAt: 1000 });
     f.conversation("impl", { issueId: "i", kind: "impl", resetsAt: 2000 });
-    const expected = expectedRow({
+    const expected = expectedCard({
       key: "issue:i",
       kind: "issue",
       id: "i",
       title: "#1 i",
+      sign: "decision",
       section: "decision",
       reason: "usage_limit",
       status: "利用枠切れで停止 (12:34 に再開)",
       notice: "利用枠を使い切りました。12:34 に自動で再開します",
+      stage: "設計で停止",
       issue: { number: 1, state: "stopped", stopReason: "usage_limit" },
     });
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[0]?.rows,
-    ).toEqual([expected]);
+    const urgent = async () =>
+      boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())).urgent;
+    expect(await urgent()).toEqual([expected]);
     f.db.update(conversations).set({ resetsAt: null }).where(eq(conversations.id, "design")).run();
-    expect(
-      inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()).sections[0]?.rows,
-    ).toEqual([
+    expect(await urgent()).toEqual([
       {
         ...expected,
         status: "利用枠切れで停止 (15 分ごとに再開を試みる)",
@@ -691,46 +697,49 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.issue("parent-wait", 7, { state: "ready", parentId: "parent" });
     f.issue("slot", 8, { state: "ready" });
     const ready = async () =>
-      overviewResponseSchema
-        .parse(await (await f.request("/api/projects/p/overview")).json())
-        .issueSections.find((s) => s.state === "ready");
-    const summary = (id: string, number: number, status: string) => ({
-      key: `issue:${id}`,
-      id,
-      number,
-      title: id,
-      status,
-      lastActivityAt: 10,
-      unread: false,
-      activity: null,
-      keptWorktree: null,
-    });
+      inboxResponseSchema
+        .parse(await (await f.request("/api/inbox?project=p")).json())
+        .columns.find((c) => c.name === "waiting")?.cards;
+    const summary = (
+      id: string,
+      number: number,
+      status: string,
+      children: { closed: number; total: number } | null = null,
+    ) =>
+      expectedCard({
+        key: `issue:${id}`,
+        kind: "issue",
+        id,
+        title: `#${number} ${id}`,
+        sign: "waiting",
+        section: null,
+        reason: null,
+        status,
+        stage: null,
+        lastActivityAt: 10,
+        children,
+        issue: { number, state: "ready", stopReason: null },
+      });
     const expected = [
-      summary("child", 4, "子の完了を待つ"),
-      summary("dependency", 6, "#2 の完了を待つ"),
-      summary("parent-wait", 7, "親 #1 の設計を待つ"),
       summary("slot", 8, "実装の空きを待つ"),
+      summary("parent-wait", 7, "親 #1 の設計を待つ"),
+      summary("dependency", 6, "#2 の完了を待つ"),
+      summary("child", 4, "子の完了を待つ", { closed: 0, total: 1 }),
     ];
-    expect(await ready()).toEqual({ state: "ready", total: 4, rows: expected });
+    expect(await ready()).toEqual(expected);
     f.db.insert(settings).values({ key: "flow_paused", value: true }).run();
-    expect(await ready()).toEqual({
-      state: "ready",
-      total: 4,
-      rows: expected.map((r) =>
+    expect(await ready()).toEqual(
+      expected.map((r) =>
         r.id === "slot" ? { ...r, status: "自動フローを一時停止しています" } : r,
       ),
-    });
+    );
     f.db.delete(settings).run();
     f.db.update(projects).set({ autoStages: [] }).where(eq(projects.id, "p")).run();
-    expect(await ready()).toEqual({
-      state: "ready",
-      total: 4,
-      rows: expected.map((r) =>
-        r.id === "slot" ? { ...r, status: "自動で処理しない段階です" } : r,
-      ),
-    });
+    expect(await ready()).toEqual(
+      expected.map((r) => (r.id === "slot" ? { ...r, status: "自動で処理しない段階です" } : r)),
+    );
   });
-  it("完了・取り下げの残したworktreeは未削除だけ表示し、会話は更新順に返す", async () => {
+  it("完了・取り下げのカードは消していない残した worktree だけを持ち、会話は更新順に返す", async () => {
     f.issue("done", 1, { state: "done" });
     f.issue("withdrawn", 2, { state: "withdrawn" });
     f.db
@@ -751,65 +760,39 @@ describe("一覧のHTTP APIとSQLite", () => {
     f.issueEvent("withdrawn", 1, "worktree_kept", { worktreeId: "removed" });
     f.conversation("old", { lastActivityAt: 20 });
     f.conversation("new", { lastActivityAt: 30 });
-    expect(
-      overviewResponseSchema.parse(await (await f.request("/api/projects/p/overview")).json()),
-    ).toEqual({
-      project: { id: "p", name: "project-p", flowPaused: false },
-      issueSections: [
-        {
-          state: "done",
-          total: 1,
-          rows: [
-            {
-              key: "issue:done",
-              id: "done",
-              number: 1,
-              title: "done",
-              status: "worktree を残しました: /p/w",
-              lastActivityAt: 100,
-              unread: false,
-              activity: null,
-              keptWorktree: { id: "w", path: "/p/w" },
-            },
-          ],
-        },
-        {
-          state: "withdrawn",
-          total: 1,
-          rows: [
-            {
-              key: "issue:withdrawn",
-              id: "withdrawn",
-              number: 2,
-              title: "withdrawn",
-              status: "—",
-              lastActivityAt: 100,
-              unread: false,
-              activity: null,
-              keptWorktree: null,
-            },
-          ],
-        },
-      ],
-      conversations: [
-        {
+    const board = boardOf(
+      inboxResponseSchema.parse(await (await f.request("/api/inbox?project=p")).json()),
+    );
+    const closed = (id: string, number: number, state: "done" | "withdrawn") =>
+      expectedCard({
+        key: `issue:${id}`,
+        kind: "issue",
+        id,
+        title: `#${number} ${id}`,
+        sign: state,
+        section: null,
+        reason: null,
+        stage: null,
+        issue: { number, state, stopReason: null },
+      });
+    expect({ urgent: board.urgent, done: board.done }).toEqual({
+      urgent: [
+        expectedCard({
           key: "conversation:new",
           id: "new",
-          title: "new",
-          status: "",
+          title: "会話: new",
           lastActivityAt: 30,
-          unread: false,
-          activity: null,
-        },
-        {
+        }),
+        expectedCard({
           key: "conversation:old",
           id: "old",
-          title: "old",
-          status: "",
+          title: "会話: old",
           lastActivityAt: 20,
-          unread: false,
-          activity: null,
-        },
+        }),
+      ],
+      done: [
+        closed("withdrawn", 2, "withdrawn"),
+        { ...closed("done", 1, "done"), keptWorktree: { id: "w", path: "/p/w" } },
       ],
     });
   });
@@ -945,43 +928,37 @@ describe("一覧のHTTP APIとSQLite", () => {
       const response = await f.request("/api/inbox");
       expect({
         status: response.status,
-        body: inboxResponseSchema.parse(await response.json()),
+        body: boardOf(inboxResponseSchema.parse(await response.json())),
       }).toEqual({
         status: 200,
         body: {
-          sections: [
-            {
-              name: "decision",
-              rows: [
-                expectedRow({
-                  section: "decision",
-                  reason: "permission",
-                  status: `許可の確認: ${tool}`,
-                  notice: notice.length > 120 ? `${notice.slice(0, 120)}…` : notice,
-                  unread: true,
-                }),
-              ],
-            },
-            { name: "instruction", rows: [] },
-            {
-              name: "working",
-              rows: [
-                expectedRow({
-                  key: "conversation:w",
-                  id: "w",
-                  title: "会話: w",
-                  section: "working",
-                  reason: "working",
-                  activity: {
-                    stage: "reply",
-                    stageLabel: "応答",
-                    stageStartedAt: 20,
-                    lastAction: action.length > 60 ? `${action.slice(0, 60)}…` : action,
-                    lastActionAt: 30,
-                  },
-                }),
-              ],
-            },
+          ...emptyBoard,
+          urgent: [
+            expectedCard({
+              sign: "decision",
+              section: "decision",
+              reason: "permission",
+              status: `許可の確認: ${tool}`,
+              notice: notice.length > 120 ? `${notice.slice(0, 120)}…` : notice,
+              unread: true,
+            }),
+          ],
+          chat: [
+            expectedCard({
+              key: "conversation:w",
+              id: "w",
+              title: "会話: w",
+              ...working,
+              section: "working",
+              reason: "working",
+              activity: {
+                stage: "reply",
+                stageLabel: "応答",
+                stageStartedAt: 20,
+                lastAction: action.length > 60 ? `${action.slice(0, 60)}…` : action,
+                lastActionAt: 30,
+              },
+            }),
           ],
         },
       });
@@ -1012,40 +989,36 @@ describe("一覧のHTTP APIとSQLite", () => {
         },
         30,
       );
-      expect(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())).toEqual({
-        sections: [
-          {
-            name: "decision",
-            rows: [
-              expectedRow({
-                section: "decision",
-                reason: "permission",
-                status: `許可の確認: ${tool}`,
-                notice: `許可の確認: ${tool}`,
-                unread: true,
-              }),
-            ],
-          },
-          { name: "instruction", rows: [] },
-          {
-            name: "working",
-            rows: [
-              expectedRow({
-                key: "conversation:w",
-                id: "w",
-                title: "会話: w",
-                section: "working",
-                reason: "working",
-                activity: {
-                  stage: "reply",
-                  stageLabel: "応答",
-                  stageStartedAt: 0,
-                  lastAction: tool === "List" ? "List" : "list",
-                  lastActionAt: 30,
-                },
-              }),
-            ],
-          },
+      expect(
+        boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json())),
+      ).toEqual({
+        ...emptyBoard,
+        urgent: [
+          expectedCard({
+            sign: "decision",
+            section: "decision",
+            reason: "permission",
+            status: `許可の確認: ${tool}`,
+            notice: `許可の確認: ${tool}`,
+            unread: true,
+          }),
+        ],
+        chat: [
+          expectedCard({
+            key: "conversation:w",
+            id: "w",
+            title: "会話: w",
+            ...working,
+            section: "working",
+            reason: "working",
+            activity: {
+              stage: "reply",
+              stageLabel: "応答",
+              stageStartedAt: 0,
+              lastAction: tool === "List" ? "List" : "list",
+              lastActionAt: 30,
+            },
+          }),
         ],
       });
     },
@@ -1082,20 +1055,80 @@ describe("裏の作業を待つ issue の行", () => {
 
     const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
 
-    expect(body.sections[2]).toEqual({
-      name: "working",
-      rows: [
-        expectedRow({
-          key: "issue:i",
-          kind: "issue",
-          id: "i",
-          title: "#43 i",
-          section: "working",
-          reason: "background_waiting",
-          status: "裏の作業を待っています: コマンド 1 件",
-          issue: { number: 43, state: "implementing", stopReason: null },
-        }),
+    expect(boardOf(body).implementing).toEqual([
+      expectedCard({
+        key: "issue:i",
+        kind: "issue",
+        id: "i",
+        title: "#43 i",
+        ...working,
+        section: "working",
+        reason: "background_waiting",
+        status: "裏の作業を待っています: コマンド 1 件",
+        issue: { number: 43, state: "implementing", stopReason: null },
+      }),
+    ]);
+  });
+});
+
+describe("プロジェクトのボード", () => {
+  const f = inboxFixture({ closedShown: 1 });
+  it("（US-003）プロジェクトのボードは下書きを左端に足し、優先度順に並べ、完了と取り下げを閉じた順に混ぜて上限の枚数に畳む", async () => {
+    f.issue("draft", 1, { state: "draft" });
+    f.issue("low", 2, { state: "triage", priority: "low" });
+    f.issue("high", 3, { state: "triage", priority: "high" });
+    f.issue("done", 4, { state: "done", closedAt: 1 });
+    f.issue("withdrawn", 5, { state: "withdrawn", closedAt: 2 });
+    f.issue("other", 1, { projectId: "q", state: "ready" });
+    const issueCard = (
+      id: string,
+      number: number,
+      state: "draft" | "triage" | "done" | "withdrawn",
+      patch: Parameters<typeof expectedCard>[0] = {},
+    ) =>
+      expectedCard({
+        key: `issue:${id}`,
+        kind: "issue",
+        id,
+        title: `#${number} ${id}`,
+        sign: state === "triage" ? "waiting" : state,
+        section: null,
+        reason: null,
+        stage: null,
+        lastActivityAt: 10,
+        issue: { number, state, stopReason: null },
+        ...patch,
+      });
+    const waiting = {
+      section: "working" as const,
+      reason: "flow_waiting" as const,
+      status: "開始を待っています",
+    };
+    const closed = [
+      issueCard("withdrawn", 5, "withdrawn", { closedAt: 2 }),
+      issueCard("done", 4, "done", { closedAt: 1 }),
+    ];
+    const board = async (query: string) =>
+      inboxResponseSchema
+        .parse(await (await f.request(`/api/inbox?project=p${query}`)).json())
+        .columns.map(({ name, total, cards }) => [name, total, cards]);
+    const expected = (shown: number) => [
+      ["draft", 1, [issueCard("draft", 1, "draft")]],
+      ["urgent", 0, []],
+      ["chat", 0, []],
+      [
+        "prepare",
+        2,
+        [
+          issueCard("high", 3, "triage", { ...waiting, priority: "high" }),
+          issueCard("low", 2, "triage", { ...waiting, priority: "low" }),
+        ],
       ],
-    });
+      ["waiting", 0, []],
+      ["implementing", 0, []],
+      ["done", 2, closed.slice(0, shown)],
+    ];
+    expect(await board("")).toEqual(expected(1));
+    expect(await board("&closed=all")).toEqual(expected(2));
   });
 });

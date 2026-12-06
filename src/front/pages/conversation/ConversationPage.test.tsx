@@ -12,7 +12,7 @@ import { createNavigation } from "../../shell/navigation";
 import type { RealtimeSocket } from "../../lib/realtime";
 import { BufferController } from "../../buffer/controller";
 import { createBrowserController } from "../../lib/browser";
-import { inboxFixture, response, row } from "../../lib/inbox.test-support";
+import { board, card, inboxFixture, pageOptions } from "../../lib/inbox.test-support";
 import { InboxPage } from "../inbox";
 import { Tree } from "../../components/tree";
 import { Layout } from "../../buffer/Layout";
@@ -555,15 +555,18 @@ it.each([
     const { controller, dispose } = createBrowserController(window, navigation.open);
     const inboxTitle = "会話: 作業中の予約 API";
     const { store } = inboxFixture(
-      response(
-        row({
-          id: "c1",
-          key: "conversation:c1",
-          title: inboxTitle,
-          section: "working",
-          reason: "working",
-        }),
-      ),
+      board({
+        chat: [
+          card({
+            id: "c1",
+            key: "conversation:c1",
+            title: inboxTitle,
+            sign: "working",
+            section: "working",
+            reason: "working",
+          }),
+        ],
+      }),
     );
     let releaseOldGet = () => {};
     const oldGet = new Promise<void>((resolve) => {
@@ -610,7 +613,7 @@ it.each([
                     kind: "ready",
                     title: "一覧",
                     fullWindow: true,
-                    content: <InboxPage store={store} controller={controller} />,
+                    content: <InboxPage {...pageOptions(store, controller)} />,
                   }
                 : workspace.loadScreen(route)
             }

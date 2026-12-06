@@ -283,12 +283,12 @@ describe("通知の再起動対照", () => {
           .run();
       }
       const inbox = await f.request("/api/inbox");
-      const { sections } = inboxResponseSchema.parse(await inbox.json());
+      const { columns } = inboxResponseSchema.parse(await inbox.json());
       expect(
-        sections
-          .find(({ name }) => name === "instruction")
-          ?.rows.map(({ key, reason }) => ({ key, reason })),
-      ).toEqual([{ key: tag, reason: "turn_ended" }]);
+        columns
+          .find(({ name }) => name === "urgent")
+          ?.cards.map(({ key, section, reason }) => ({ key, section, reason })),
+      ).toEqual([{ key: tag, section: "instruction", reason: "turn_ended" }]);
 
       let received: string[];
       if (restart) {

@@ -1,18 +1,54 @@
-import type { ProjectsResponse } from "../../../../shared/inbox/schema";
-import type { InboxSnapshot } from "../domain/ports";
-export function buildTree(snapshot: InboxSnapshot): ProjectsResponse {
+import { compareUrgentCards } from "../../../../shared/inbox/order";
+import type { CardSign, InboxCard, ProjectsResponse } from "../../../../shared/inbox/schema";
+import type { InboxDependencies, InboxSnapshot } from "../domain/ports";
+import { projectCards } from "./build-inbox";
+
+const counted = ["decision", "instruction", "working"] as const;
+
+export function buildTree(snapshot: InboxSnapshot, deps: InboxDependencies): ProjectsResponse {
+  const boards = snapshot.projects.map((project) => ({
+    project,
+    cards: projectCards(project, deps, snapshot.flowPaused),
+  }));
+  const signOf = (cards: { card: InboxCard }[], key: string) => {
+    const card = cards.find((entry) => entry.card.key === key)?.card;
+    return { sign: card?.sign ?? ("waiting" as CardSign), unread: card?.unread ?? false };
+  };
   return {
-    projects: snapshot.projects.map((p) => ({
+    urgent: boards
+      .flatMap(({ cards }) => cards.filter(({ column }) => column === "urgent"))
+      .map(({ card }) => card)
+      .sort(compareUrgentCards)
+      .map((card) => ({
+        key: card.key,
+        kind: card.kind,
+        id: card.id,
+        project: card.project,
+        title: card.title,
+        sign: card.sign,
+        unread: card.unread,
+        issue: card.issue === null ? null : { number: card.issue.number, state: card.issue.state },
+      })),
+    projects: boards.map(({ project: p, cards }) => ({
       id: p.id,
       name: p.name,
       flowPaused: p.flowPaused || snapshot.flowPaused,
+      counts: Object.fromEntries(
+        counted.map((sign) => [sign, cards.filter(({ card }) => card.sign === sign).length]),
+      ) as Record<(typeof counted)[number], number>,
       conversations: p.conversations
         .filter((c) => c.kind === "chat" && c.closedAt === null)
-        .map((c) => ({ id: c.id, title: c.title ?? "" })),
+        .map((c) => ({ id: c.id, title: c.title ?? "", ...signOf(cards, `conversation:${c.id}`) })),
       issues: p.issues
         .filter((i) => i.state !== "done" && i.state !== "withdrawn")
         .sort((a, b) => a.number - b.number)
-        .map((i) => ({ id: i.id, number: i.number, title: i.title, state: i.state })),
+        .map((i) => ({
+          id: i.id,
+          number: i.number,
+          title: i.title,
+          state: i.state,
+          ...signOf(cards, `issue:${i.id}`),
+        })),
     })),
   };
 }

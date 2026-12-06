@@ -4,7 +4,7 @@ import { App } from "../App";
 import { BufferController } from "../buffer/controller";
 import { createConversationApi } from "./conversation/api";
 import { createConversationWorkspace } from "./conversation/workspace";
-import { inboxFixture, response, row } from "./inbox.test-support";
+import { board, card, inboxFixture, pageOptions } from "./inbox.test-support";
 import { InboxPage } from "../pages/inbox";
 import type { RealtimeSocket } from "./realtime";
 import type { InboxResponse } from "../../shared/inbox/schema";
@@ -50,7 +50,7 @@ it.each([false, true])(
       <App
         controller={controller}
         connection={workspace.connection}
-        main={<InboxPage store={store} controller={controller} />}
+        main={<InboxPage {...pageOptions(store, controller)} />}
       />,
     );
     await act(async () => {
@@ -72,10 +72,10 @@ it.each([false, true])(
     await act(() => vi.advanceTimersByTimeAsync(1));
     expect(screen.getByText("つながりません", { exact: true })).toBeInTheDocument();
     expect(screen.getByText("会話: 予約 API の壁打ち", { exact: true })).toBeInTheDocument();
-    api.inbox.mockResolvedValue(response(row({ title: "会話: 再接続後" })));
+    api.inbox.mockResolvedValue(board({ urgent: [card({ title: "会話: 再接続後" })] }));
     await act(async () => {
       sockets.at(-1)!.onopen?.();
-      if (pending) resolvers[0](response(row()));
+      if (pending) resolvers[0](board({ urgent: [card()] }));
       await vi.advanceTimersByTimeAsync(50);
     });
     expect(screen.queryByText("つながりません", { exact: true })).toBeNull();
