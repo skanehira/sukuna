@@ -109,3 +109,30 @@ test("（US-085）変換で 2 番目の候補を選んで確定し、画面を�
   await expect(preedit(page)).toHaveText(chosen);
   await capture(page, "読み込み直した後、学習した候補が先頭に出た状態");
 });
+
+test("（US-085）入力欄に 3 行書き、3 行目の末尾で日本語入力をオンにして hontou と打つと、候補のウィンドウが 3 行目のすぐ上に出て、ウィンドウの下端が 3 行目の上端にそろい、1 行目と 2 行目に重なる", async ({
+  page,
+}) => {
+  await openConversationPrompt(page);
+  await page.keyboard.type("first line");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("second line");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+j");
+  await page.keyboard.type("hontou");
+  await expect(candidates(page)).toBeVisible();
+  const window = page.getByLabel("日本語入力の候補のウィンドウ", { exact: true });
+  await expect
+    .poll(() =>
+      window.evaluate((element) => {
+        const bottom = element.getBoundingClientRect().bottom;
+        const preedit = document.querySelector(".cm-ime-preedit")!.getBoundingClientRect();
+        return {
+          gap: Math.abs(bottom - preedit.top) <= 1,
+          belowFrameTop: bottom > element.parentElement!.getBoundingClientRect().top,
+        };
+      }),
+    )
+    .toEqual({ gap: true, belowFrameTop: true });
+  await capture(page, "3 行目で hontou と打ち、候補のウィンドウが 3 行目のすぐ上に出た状態");
+});

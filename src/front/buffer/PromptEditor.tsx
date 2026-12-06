@@ -22,13 +22,19 @@ import { resolveHints } from "./hints";
 import { applyVim, vimMode } from "./keymap/apply-vim";
 import { pasteClipboard } from "./clipboard";
 import { displayKeys, eventKey } from "./keymap/notation";
-import { CompletionWindow } from "./CompletionWindow";
+import {
+  CompletionWindow,
+  candidateWindowMaxHeight,
+  drawCandidateWindow,
+} from "./CompletionWindow";
 import {
   acceptCompletion,
   completionShown,
   findCompletionWord,
+  placeCandidateWindow,
   shownCompletionItems,
   stepSelection,
+  type CandidateWindowPlacement,
   type CompletionAnswer,
   type CompletionWord,
 } from "./completion-window";
@@ -127,6 +133,28 @@ function imeWindowHints(entries: KeymapEntry[], model: CandidateWindowModel): st
     .map(([key, label]) => `${key} ${label}`)
     .join("　");
 }
+type Placed = {
+  placement: CandidateWindowPlacement;
+  frameBorder: { top: number; left: number };
+};
+function windowPlacer() {
+  let element: HTMLDivElement | null = null;
+  let placed: Placed | null = null;
+  const draw = () => {
+    if (element && placed) drawCandidateWindow(element, placed.placement, placed.frameBorder);
+  };
+  return {
+    attach: (next: HTMLDivElement | null) => {
+      element = next;
+      if (!next) placed = null;
+      draw();
+    },
+    write: (next: Placed | null) => {
+      placed = next;
+      draw();
+    },
+  };
+}
 const promptImageHints: [string, string][] = [
   ["h l", "選ぶ"],
   ["prompt.image.delete", "外す"],
@@ -181,37 +209,38 @@ export function PromptEditor({
     const sources = spec.completion?.sources ?? [];
     let shown: { word: CompletionWord; answer: CompletionAnswer; selected: number } | null = null;
     let closedFrom: number | null = null;
-    let windowElement: HTMLDivElement | null = null;
-    let placement: { anchor: number; frameLeft: number; frameWidth: number } | null = null;
     let ime: PromptIme | null = null;
-    const place = () => {
-      if (!windowElement || !placement) return;
-      const width = Math.min(640, placement.frameWidth);
-      const left = Math.max(
-        0,
-        Math.min(placement.anchor - placement.frameLeft, placement.frameWidth - width),
-      );
-      windowElement.style.width = `${width}px`;
-      windowElement.style.left = `${left}px`;
+    const completionWindowPlace = windowPlacer();
+    placer.current = completionWindowPlace.attach;
+    const placeNear = (line: { top: number; bottom: number }, anchor: number): Placed | null => {
+      const element = frame.current;
+      if (!element) return null;
+      const box = element.getBoundingClientRect();
+      const visible = view.scrollDOM.getBoundingClientRect();
+      return {
+        placement: placeCandidateWindow({
+          line,
+          visible: { top: visible.top, bottom: visible.bottom },
+          anchor,
+          frame: { left: box.left, width: box.width, top: box.top, bottom: box.bottom },
+          maxHeight: candidateWindowMaxHeight,
+          viewportBottom: window.innerHeight,
+        }),
+        frameBorder: { top: element.clientTop, left: element.clientLeft },
+      };
     };
-    placer.current = (element) => {
-      windowElement = element;
-      place();
-    };
-    const measure = (from: number) =>
+    const measure = () =>
       view.requestMeasure({
         key: placer,
         read: () => {
-          const box = frame.current?.getBoundingClientRect();
-          const coords = view.coordsAtPos(from);
-          return box && coords
-            ? { anchor: coords.left, frameLeft: box.left, frameWidth: box.width }
+          if (!shown) return null;
+          const start = view.coordsAtPos(shown.word.from, 1);
+          const end = view.coordsAtPos(shown.word.to, -1);
+          return start && end
+            ? placeNear({ top: start.top, bottom: end.bottom }, start.left)
             : null;
         },
-        write: (measured) => {
-          placement = measured;
-          place();
-        },
+        write: completionWindowPlace.write,
       });
     const showCompletion = (next: typeof shown) => {
       const previous = shown;
@@ -251,7 +280,7 @@ export function PromptEditor({
           ? { word, answer, selected: keptSelection(word, answer) }
           : null,
       );
-      if (word && shown) measure(word.from);
+      if (shown) measure();
     };
     const acceptItem = (index: number) => {
       if (shown?.answer.kind !== "items") return;
@@ -366,33 +395,19 @@ export function PromptEditor({
       }),
     });
     const cm = getCM(view)!;
-    let imeElement: HTMLDivElement | null = null;
-    const placeIme = (measured: { left: number; width: number } | null) => {
-      if (!imeElement || !measured) return;
-      imeElement.style.width = `${measured.width}px`;
-      imeElement.style.left = `${measured.left}px`;
-    };
-    let imePlacement: { left: number; width: number } | null = null;
-    imePlacer.current = (element) => {
-      imeElement = element;
-      placeIme(imePlacement);
-    };
+    const imeWindowPlace = windowPlacer();
+    imePlacer.current = imeWindowPlace.attach;
     const measureIme = () =>
       view.requestMeasure({
         key: imePlacer,
         read: () => {
-          const box = frame.current?.getBoundingClientRect();
-          const anchor =
-            view.dom.querySelector(".cm-ime-focus") ?? view.dom.querySelector(".cm-ime-preedit");
-          if (!box || !anchor) return null;
-          const width = Math.min(640, box.width);
-          const left = anchor.getBoundingClientRect().left - box.left;
-          return { width, left: Math.max(0, Math.min(left, box.width - width)) };
+          const preedit = view.dom.querySelector(".cm-ime-preedit");
+          if (!preedit) return null;
+          const anchor = view.dom.querySelector(".cm-ime-focus") ?? preedit;
+          const { top, bottom } = preedit.getBoundingClientRect();
+          return placeNear({ top, bottom }, anchor.getBoundingClientRect().left);
         },
-        write: (measured) => {
-          imePlacement = measured;
-          placeIme(measured);
-        },
+        write: imeWindowPlace.write,
       });
     const engine = controller.options.ime;
     ime = engine
@@ -514,6 +529,14 @@ export function PromptEditor({
         spec.paste(images);
       }
     };
+    const replace = () => {
+      measure();
+      measureIme();
+    };
+    view.scrollDOM.addEventListener("scroll", replace);
+    window.addEventListener("resize", replace);
+    const frameResizes = new ResizeObserver(replace);
+    if (frame.current) frameResizes.observe(frame.current);
     view.dom.addEventListener("keydown", receive, true);
     view.dom.addEventListener("paste", paste, true);
     view.contentDOM.addEventListener("compositionstart", refreshCompletion);
@@ -546,6 +569,9 @@ export function PromptEditor({
       removeImagesFocus();
       removeKeys();
       cm.off("vim-mode-change", syncMode);
+      view.scrollDOM.removeEventListener("scroll", replace);
+      window.removeEventListener("resize", replace);
+      frameResizes.disconnect();
       view.dom.removeEventListener("keydown", receive, true);
       view.dom.removeEventListener("paste", paste, true);
       view.dom.removeEventListener("focusin", focus);

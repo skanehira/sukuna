@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
 import { Layout } from "./Layout";
@@ -513,6 +513,180 @@ describe("補完のウィンドウ", () => {
     expect({ text: view.state.doc.toString(), after: shown() }).toEqual({
       text: "/dev-b ",
       after: null,
+    });
+  });
+});
+
+describe("補完のウィンドウの置き場所", () => {
+  type Span = { top: number; bottom: number };
+  const nextFrame = () =>
+    act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  const observed: [Element, ResizeObserverCallback][] = [];
+  function observeResizes() {
+    observed.length = 0;
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        readonly callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) {
+          this.callback = callback;
+        }
+        observe(target: Element) {
+          observed.push([target, this.callback]);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+  }
+  function mountWithSkill() {
+    return mount("", {
+      completion: {
+        sources: [
+          {
+            char: "/",
+            anywhere: false,
+            name: "スキル",
+            query: () => ({
+              kind: "items",
+              items: [{ insert: "/dev", label: "/dev", description: "" }],
+            }),
+          },
+        ],
+        subscribe: () => () => {},
+      },
+    });
+  }
+  function stubPromptLayout(
+    view: EditorView,
+    layout: { frame: DOMRect; scroller: DOMRect; start: Span; end: Span },
+  ) {
+    const frame = view.dom.parentElement!.parentElement!;
+    const border = (element: HTMLElement) => (element === frame ? 1 : 0);
+    vi.stubGlobal("innerHeight", 768);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const spies = [
+      vi.spyOn(EditorView.prototype, "coordsAtPos").mockImplementation((_pos, side) => ({
+        left: 130,
+        right: 138,
+        ...(side === -1 ? layout.end : layout.start),
+      })),
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        if (this === frame) return layout.frame;
+        if (this === view.scrollDOM) return layout.scroller;
+        return new DOMRect(0, 0, 0, 0);
+      }),
+      vi.spyOn(HTMLElement.prototype, "clientTop", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return border(this);
+      }),
+      vi.spyOn(HTMLElement.prototype, "clientLeft", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return border(this);
+      }),
+    ];
+    onTestFinished(() => spies.forEach((spy) => spy.mockRestore()));
+    return frame;
+  }
+  const placed = () => {
+    const { top, bottom, left, width, visibility } = screen.getByLabelText("補完の候補").style;
+    return { top, bottom, left, width, visibility };
+  };
+  const nearBottom = {
+    frame: new DOMRect(100, 600, 800, 200),
+    scroller: new DOMRect(100, 640, 800, 140),
+  };
+  it.each([
+    { name: "本文をスクロールした", move: (view: EditorView) => fireEvent.scroll(view.scrollDOM) },
+    {
+      name: "ブラウザの窓の大きさが変わった",
+      move: () => fireEvent(window, new Event("resize")),
+    },
+    {
+      name: "入力欄の枠の大きさが変わった",
+      move: (_view: EditorView, frame: HTMLElement) =>
+        act(() =>
+          observed
+            .filter(([target]) => target === frame)
+            .forEach(([, callback]) => callback([], {} as ResizeObserver)),
+        ),
+    },
+  ])(
+    "ウィンドウは語の行のすぐ上に枠線の幅を引いた位置で出て、$name ときは動いた行に合わせて置き直す",
+    async ({ move }) => {
+      observeResizes();
+      const { view } = mountWithSkill();
+      const line = { top: 700, bottom: 718 };
+      const frame = stubPromptLayout(view, { ...nearBottom, start: line, end: line });
+      type(view, "/de");
+      await nextFrame();
+      const first = placed();
+      Object.assign(line, { top: 660, bottom: 678 });
+      move(view, frame);
+      await nextFrame();
+      expect({ first, moved: placed() }).toEqual({
+        first: { top: "", bottom: "99px", left: "29px", width: "640px", visibility: "visible" },
+        moved: { top: "", bottom: "139px", left: "29px", width: "640px", visibility: "visible" },
+      });
+    },
+  );
+  const middle = {
+    frame: new DOMRect(100, 400, 800, 200),
+    scroller: new DOMRect(100, 440, 800, 140),
+  };
+  it.each([
+    {
+      name: "ちょうど収まる",
+      start: { top: 460, bottom: 478 },
+      end: { top: 484, bottom: 502 },
+      vertical: { top: "101px", bottom: "" },
+    },
+    {
+      name: "1px 収まらない",
+      start: { top: 461, bottom: 479 },
+      end: { top: 485, bottom: 503 },
+      vertical: { top: "", bottom: "138px" },
+    },
+  ])(
+    "語が折り返して 2 行にまたがるときは 2 行を語の行とみなし、候補 10 行と下の段の高さが行の下から画面の下端までに$nameときは、そのすぐ下か上に出す",
+    async ({ start, end, vertical }) => {
+      const { view } = mountWithSkill();
+      stubPromptLayout(view, { ...middle, start, end });
+      type(view, "/de");
+      await nextFrame();
+      expect(placed()).toEqual({
+        ...vertical,
+        left: "29px",
+        width: "640px",
+        visibility: "visible",
+      });
+    },
+  );
+  it("閉じたウィンドウを別の語で出し直すと、新しい語の行を測るまでは前の語の置き場所で見せない", async () => {
+    const { view } = mountWithSkill();
+    const line = { top: 700, bottom: 718 };
+    stubPromptLayout(view, { ...nearBottom, start: line, end: line });
+    type(view, "/de");
+    await nextFrame();
+    act(() => {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "" } });
+    });
+    Object.assign(line, { top: 660, bottom: 678 });
+    type(view, "/d");
+    const reopened = placed();
+    await nextFrame();
+    expect({ reopened, measured: placed() }).toEqual({
+      reopened: { top: "", bottom: "", left: "", width: "", visibility: "" },
+      measured: { top: "", bottom: "139px", left: "29px", width: "640px", visibility: "visible" },
     });
   });
 });
