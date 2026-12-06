@@ -474,7 +474,7 @@ const TASK_DETAIL = [
 ];
 /* ヘルプの名前の桁 (buffer-ui.md「ヘルプの中身」)。:map <キー> <名前> で使う動作の名前。組み込みのキーとコマンドは — */
 const HELP_NAME_BY_DESC = { "開く・選ぶ": "open", "その番号の操作を実行する (例: 2 Enter)": "open", "送る": "prompt.submit", "その選択肢で答える": "open" };
-const HELP_NAME_BY_KEY = { "-": "back", "Ctrl+l / Ctrl+h": "view.next / view.prev", "Ctrl+o": "jump.back", "Ctrl+h": "view.prev", "Space h": "home", "Space p": "tree.focus", "Space n": "conversation.switch", "Space b": "conversation.list", "Space z": "conversation.close",
+const HELP_NAME_BY_KEY = { "-": "back", "Ctrl+l / Ctrl+h": "view.next / view.prev", "Ctrl+o": "jump.back", "Ctrl+h": "view.prev", "Space h": "home", "Space n": "conversation.switch", "Space b": "conversation.list", "Space z": "conversation.close",
   "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Tab": "prompt.complete", "Space x": "agent.stop",
   "Space q": "stock.question", "Space c": "stock.instruct", "Space l": "stock.list", "cc / dd": "item.edit / item.delete", "u": "item.undo", "]c / [c": "mark.next / mark.prev", "Space s a": "stock.send.all", "Space s q / Space s c": "stock.send.questions / stock.send.instructions",
   "Space r": "thread.list", "Space a": "subagent.list", "Space i": "recap.recent", "Space o": "issue.new", "Space t": "timeline.open", "Space e": "files.tree", "Space /": "files.grep", "Space f": "search.open",
@@ -487,7 +487,7 @@ const HELP = [
   { k: "note", t: "名前の列の値を :map <キー> <動作> の <動作> に書くと、キーを割り当てられます。" },
   { k: "head", t: "開く・戻る" },
   hk("Enter", "開く・選ぶ"), hk("番号 + Enter", "その番号の操作を実行する (例: 2 Enter)", "操作の一覧がある画面"), hk("-", "1 つ前の画面へ戻る"), hk("Ctrl+l / Ctrl+h", "issue の中の次 / 前の表示へ", "issue (主のウィンドウ)"),
-  hk("Ctrl+o", "飛ぶ前の位置へ戻る", "会話"), hk("Space h", "一覧を開く"), hk("Space p", "ツリーへ移る"), hk("Space n", "会話を始める・切り替える"), hk("Space b", "会話とスレッドの一覧 (閉じたものを含む)"), hk("Space z", "会話を締めくくる", "会話"),
+  hk("Ctrl+o", "飛ぶ前の位置へ戻る", "会話"), hk("Space h", "一覧を開く"), hk("Space n", "会話を始める・切り替える"), hk("Space b", "会話とスレッドの一覧 (閉じたものを含む)"), hk("Space z", "会話を締めくくる", "会話"),
   { k: "head", t: "ウィンドウ" },
   hk("Ctrl+w h / l", "左 / 右のウィンドウへ"), hk("Ctrl+w j / k", "入力欄へ / 会話へ", "入力欄を開いているとき"), hk("Ctrl+h", "1 つ前の表示へ戻る", "右のウィンドウ"), hk("q", "閉じる", "右のウィンドウ"),
   { k: "head", t: "会話" },
@@ -690,11 +690,10 @@ const KEYS = [
   ["<CR>", "enter", "normal"], ["-", "back", "normal"], [":", "cmd"], ["<C-l>", "tabNext", "normal"],
   ["]c", "nextMark", "normal"], ["[c", "prevMark", "normal"], ["q", "closeRight", "normal"], ["<C-o>", "jumpBack", "normal"], ["<C-h>", "rback", "normal"],
   ["<C-w>h", "winLeft"], ["<C-w>l", "winRight"], ["<C-w>k", "winUp"], ["<C-w>j", "winDown"], ["<C-w><C-h>", "winLeft"], ["<C-w><C-l>", "winRight"],
-  ["<Space>wh", "winLeft"], ["<Space>wl", "winRight"], ["<Space>wk", "winUp"], ["<Space>wj", "winDown"],
   ["<Space>q", "question"], ["<Space>c", "instruct"], ["<Space>sq", "sendq"], ["<Space>sc", "sendc"], ["<Space>sa", "senda"],
   ["<Space>i", "recent"],
   ["<Space>l", "stock"], ["<Space>r", "thread"], ["<Space>a", "subagents"], ["<Space>t", "timeline"], ["<Space>e", "files"], ["<Space>b", "convs"], ["<Space>z", "closeconv"], ["<Space>k", "worktree"],
-  ["<Space>h", "home"], ["<Space>p", "tree"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "switch"], ["<Space>x", "stop"],
+  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "switch"], ["<Space>x", "stop"],
 ];
 Vim.unmap("<Space>");
 Vim.unmap("<C-w>", "normal");
@@ -702,9 +701,8 @@ KEYS.forEach(([k, name, ctx]) => { Vim.defineAction("app_" + name, (cm, args) =>
 /* Space に続けて押せるキー。Space を押すと、ステータス行の上に候補として出す */
 const WHICH = {
   " ": [["q", "質問"], ["c", "指示"], ["l", "ストック"], ["s", "+送る"], ["r", "スレッド"], ["a", "サブエージェント"], ["i", "直近"], ["t", "タイムライン"], ["e", "ファイル"], ["/", "中身を検索"], ["f", "issue と会話を検索"],
-    ["n", "会話を始める・切り替える"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["p", "ツリー"], ["x", "AI を止める"], ["w", "+ウィンドウ"]],
+    ["n", "会話を始める・切り替える"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["x", "AI を止める"]],
   " s": [["a", "全部送る"], ["q", "質問だけ送る"], ["c", "指示だけ送る"]],
-  " w": [["h", "左へ"], ["l", "右へ"], ["j", "入力欄へ"], ["k", "会話へ"]],
 };
 
 class Num extends GutterMarker { constructor(t, cur, pad) { super(); this.t = t; this.cur = cur; this.pad = pad; } eq(o) { return o.t === this.t && o.cur === this.cur && o.pad === this.pad; } toDOM() { const e = document.createElement("span"); e.textContent = this.t; e.style.display = "block"; if (this.pad) e.style.paddingTop = this.pad + "px"; if (this.cur) e.className = "cur"; return e; } }

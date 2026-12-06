@@ -581,15 +581,14 @@ type KeymapEntry = {
 | `Ctrl+h` | `view.prev` | 右のウィンドウでは 1 つ前の表示へ。issue の主のウィンドウでは前の表示へ | Normal | `buffer-ui`、`issue` |
 | `Ctrl+l` | `view.next` | issue の主のウィンドウで次の表示へ | Normal | `issue` |
 | `Ctrl+o` | `jump.back` | ジャンプの履歴を 1 つ戻る (「ジャンプの履歴」) | Normal | `buffer-ui` |
-| `Ctrl+w h` / `Ctrl+w l` (`Ctrl+w Ctrl+h` / `Ctrl+w Ctrl+l`、`Space w h` / `Space w l`) | `win.left` / `win.right` | 左 / 右のウィンドウへ | Normal、入力欄 (Normal) | `buffer-ui` |
-| `Ctrl+w j` / `Ctrl+w k` (`Space w j` / `Space w k`) | `win.down` / `win.up` | 入力欄へ / 主のウィンドウへ。入力欄の本文では `win.down` で画像の段へ、画像の段では `win.up` で本文へ | Normal、入力欄 (Normal)、入力欄の画像の段 | `buffer-ui` |
+| `Ctrl+w h` / `Ctrl+w l` (`Ctrl+w Ctrl+h` / `Ctrl+w Ctrl+l`) | `win.left` / `win.right` | 左 / 右のウィンドウへ | Normal、入力欄 (Normal) | `buffer-ui` |
+| `Ctrl+w j` / `Ctrl+w k` | `win.down` / `win.up` | 入力欄へ / 主のウィンドウへ。入力欄の本文では `win.down` で画像の段へ、画像の段では `win.up` で本文へ | Normal、入力欄 (Normal)、入力欄の画像の段 | `buffer-ui` |
 | `h` / `l` | `prompt.image.prev` / `prompt.image.next` | 左 / 右の画像を選ぶ | 入力欄の画像の段 | `conversation` |
 | `d` | `prompt.image.delete` | 選んだ画像を外す | 入力欄の画像の段 | `conversation` |
 | Enter | `prompt.image.open` | 選んだ画像を画像のモーダルに出す。並びは入力欄の画像 | 入力欄の画像の段 | `buffer-ui` |
 | Esc、Ctrl+[ / `i` | `prompt.image.leave` / `prompt.image.insert` | 本文の Normal へ / 本文の Insert へ戻る | 入力欄の画像の段 | `buffer-ui` |
 | `Ctrl+n` / `Ctrl+p` | `image.next` / `image.prev` | 次 / 前の画像を出す | 画像のモーダル | `buffer-ui` |
 | Esc、Ctrl+[、`q` | `image.close` | 画像のモーダルを閉じる | 画像のモーダル | `buffer-ui` |
-| `Space p` | `tree.focus` | ツリーへ移る | Normal | `buffer-ui` |
 | `i` / `a` | `prompt.open` | 入力欄を開く。値の欄では、入力欄を開かずに値を書く | Normal | `buffer-ui` (開く)、各機能 (送り先) |
 | `Ctrl+a` / `Ctrl+x` | `field.increment` / `field.decrement` | 値の欄の数を増やす / 減らす。選択肢の欄では次 / 前の選択肢に替える | Normal (部品のウィンドウの値の欄) | `buffer-ui` |
 | `dd` | `item.delete` | 行の対象を取り消す・消す | Normal | 各機能 |
@@ -638,13 +637,12 @@ type KeymapEntry = {
 
 #### Space のあとのキー
 
-Space を押すと、ステータス行の上に、続けて押せるキーの候補を出す。候補は今の割り当てのうち、`<Space>` で始まるものから作る。
+Space を押すと、ステータス行の上に、続けて押せるキーの候補を出す。候補は、`<Space>` で始まる今の割り当てのうち、今のウィンドウの表示とカーソルの行で押して動くものだけにする。候補に出すかどうかは、そのキーを押したときに動作を呼ぶかどうかと同じ判定で決める。押しても何も起きないキーを候補に並べると、使えるキーを探す手がかりにならないからである。
 
-| Space のあと | 候補 |
+| Space のあと | 割り当て (このうち今の画面で動くものだけを候補に出す) |
 | --- | --- |
-| (Space だけ) | q 質問、c 指示、l ストック、s +送る、r スレッド、a サブエージェント、i 直近、t タイムライン、e ファイル、/ 中身を検索、f issue と会話を検索、n 会話を始める・切り替える、b 会話とスレッドの一覧、z 会話を締めくくる、o issue を作る、k worktree、g ターミナル、h 一覧、p ツリー、x AI を止める、w +ウィンドウ |
+| (Space だけ) | q 質問、c 指示、l ストック、s +送る、r スレッド、a サブエージェント、i 直近、t タイムライン、e ファイル、/ 中身を検索、f issue と会話を検索、n 会話を始める・切り替える、b 会話とスレッドの一覧、z 会話を締めくくる、o issue を作る、k worktree、g ターミナル、h 一覧、x AI を止める |
 | `s` | a 全部送る、q 質問だけ送る、c 指示だけ送る、g GitHub に投稿する |
-| `w` | h 左へ、l 右へ、j 入力欄へ、k 会話へ |
 
 - 候補の並びは、既定の割り当ての順に、設定で足したものを後ろに続ける。続けて押せるキーの組は「+」を付けた名前で出す
 - 候補の欄の先頭に、押したキー (例: 「Space s」) を accent の等幅の太字で出す。キーは等幅の ink、説明は muted の 12px で、1 つの幅 11rem 以上で詰めて並べる
@@ -702,7 +700,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 
 | 節 | 動作の名前 |
 | --- | --- |
-| 開く・戻る | `open`、`back`、`view.prev`、`view.next`、`jump.back`、`home`、`tree.focus`、`conversation.switch`、`conversation.list`、`conversation.close`、`files.open-path` |
+| 開く・戻る | `open`、`back`、`view.prev`、`view.next`、`jump.back`、`home`、`conversation.switch`、`conversation.list`、`conversation.close`、`files.open-path` |
 | ウィンドウ | `win.left`、`win.right`、`win.down`、`win.up`、`right.close` |
 | 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.row.prev`、`image.row.next`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
 | 質問と指示 | `stock.question`、`stock.instruct`、`stock.list`、`item.edit`、`item.delete`、`item.undo`、`mark.next`、`mark.prev`、`stock.send.all`、`stock.send.questions`、`stock.send.instructions`、`stock.publish`、`thread.list`、`subagent.list` |
@@ -1363,4 +1361,4 @@ E2E 対象動線: 会話を締めくくる右のウィンドウで、メニュ�
 
 E2E 対象動線: ツリーで題名が幅に収まらない会話の行は、1 行のまま末尾が「…」で切れる。ツリーを操作中にカーソルをその行へ動かすと、全文が主のウィンドウの上に重なって出て、マウスを乗せていなければ、カーソルを別の行へ動かすか主のウィンドウへ移ると消える
 
-`e2e/tree-truncation.spec.ts` で確かめる。前提データで、題名がツリーの幅に収まらない会話を 1 つ用意し、その次の行は幅に収まる行にする。幅 1440px の窓で一覧を開く。`Space p` でツリーへ移り、その会話の行へ j で動かす。行の高さが 1 行分であること、全文の表示の文字が行の文字の全文 (`会話: <題名>`) と同じであること、全文の表示の右端がツリーの右端より右にあることを確かめる。j で次の行へ動かすと全文の表示が消え、k で戻すとまた出ることを確かめる。`Ctrl+w l` で主のウィンドウへ移ると、全文の表示が消えることを確かめる。全文を出した画面を撮影する。
+`e2e/tree-truncation.spec.ts` で確かめる。前提データで、題名がツリーの幅に収まらない会話を 1 つ用意し、その次の行は幅に収まる行にする。幅 1440px の窓で一覧を開く。`Ctrl+w h` でツリーへ移り、その会話の行へ j で動かす。行の高さが 1 行分であること、全文の表示の文字が行の文字の全文 (`会話: <題名>`) と同じであること、全文の表示の右端がツリーの右端より右にあることを確かめる。j で次の行へ動かすと全文の表示が消え、k で戻すとまた出ることを確かめる。`Ctrl+w l` で主のウィンドウへ移ると、全文の表示が消えることを確かめる。全文を出した画面を撮影する。
