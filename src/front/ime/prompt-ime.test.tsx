@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { EditorView } from "@codemirror/view";
 import { Layout } from "../buffer/Layout";
 import { BufferController, type PromptSpec } from "../buffer/controller";
@@ -173,6 +173,56 @@ describe("未確定の文字", () => {
     expect(screen.getByText("1 / 2").parentElement?.textContent).toBe(
       "1 / 2Ctrl+n Ctrl+p 選ぶ　Enter 確定",
     );
+  });
+
+  it("候補のウィンドウは未確定の文字の行のすぐ上に枠線の幅を引いた位置で出て、本文をスクロールすると動いた行に合わせて置き直す", async () => {
+    const { view, press, typeKeys } = await mount();
+    const frame = view.dom.parentElement!.parentElement!;
+    const line = { top: 700 };
+    vi.stubGlobal("innerHeight", 768);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const spies = [
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        if (this === frame) return new DOMRect(100, 600, 800, 200);
+        if (this === view.scrollDOM) return new DOMRect(100, 640, 800, 140);
+        if (this.classList.contains("cm-ime-preedit")) return new DOMRect(130, line.top, 40, 18);
+        return new DOMRect(0, 0, 0, 0);
+      }),
+      vi.spyOn(HTMLElement.prototype, "clientTop", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this === frame ? 1 : 0;
+      }),
+      vi.spyOn(HTMLElement.prototype, "clientLeft", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return this === frame ? 1 : 0;
+      }),
+    ];
+    onTestFinished(() => spies.forEach((spy) => spy.mockRestore()));
+    const nextFrame = () =>
+      act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    const placed = () => {
+      const { top, bottom, left, width, visibility } = screen.getByLabelText(
+        "日本語入力の候補のウィンドウ",
+      ).style;
+      return { top, bottom, left, width, visibility };
+    };
+    await press("j", { ctrlKey: true });
+    await typeKeys("kanji");
+    await nextFrame();
+    const first = placed();
+    line.top = 660;
+    fireEvent.scroll(view.scrollDOM);
+    await nextFrame();
+    expect({ first, moved: placed() }).toEqual({
+      first: { top: "", bottom: "99px", left: "29px", width: "640px", visibility: "visible" },
+      moved: { top: "", bottom: "139px", left: "29px", width: "640px", visibility: "visible" },
+    });
   });
 });
 

@@ -1,8 +1,24 @@
-import type { CompletionAnswer } from "./completion-window";
+import type { CandidateWindowPlacement, CompletionAnswer } from "./completion-window";
 import { shownCompletionItems } from "./completion-window";
 
 const rowHeight = 24;
 const visibleRows = 10;
+const footerHeight = 24;
+const borders = 2;
+export const candidateWindowMaxHeight = rowHeight * visibleRows + footerHeight + borders;
+
+export function drawCandidateWindow(
+  element: HTMLElement,
+  placement: CandidateWindowPlacement,
+  frameBorder: { top: number; left: number },
+): void {
+  const { style } = element;
+  style.top = placement.side === "below" ? `${placement.top - frameBorder.top}px` : "";
+  style.bottom = placement.side === "above" ? `${placement.bottom - frameBorder.top}px` : "";
+  style.left = `${placement.left - frameBorder.left}px`;
+  style.width = `${placement.width}px`;
+  style.visibility = "visible";
+}
 
 function reveal(row: HTMLElement, index: number): void {
   const list = row.parentElement;
@@ -31,7 +47,7 @@ export function CompletionWindow({
     <div
       ref={place}
       aria-label="補完の候補"
-      className="absolute bottom-full z-20 mb-px rounded-lg border border-line bg-raised shadow-lg"
+      className="invisible absolute z-40 rounded-lg border border-line bg-raised shadow-lg"
     >
       {answer.kind === "message" || !shown ? (
         <div className="px-3 py-1 text-[13px] text-muted">

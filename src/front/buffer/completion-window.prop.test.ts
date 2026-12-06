@@ -1,6 +1,11 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect, it } from "vite-plus/test";
-import { acceptCompletion, findCompletionWord, type CompletionTrigger } from "./completion-window";
+import {
+  acceptCompletion,
+  findCompletionWord,
+  placeCandidateWindow,
+  type CompletionTrigger,
+} from "./completion-window";
 
 const triggers: CompletionTrigger[] = [
   { char: "/", anywhere: false },
@@ -90,4 +95,102 @@ it.each([
   { value: "＠src", cursor: 4, word: null },
 ])("本文 $value のカーソル $cursor の語を取り出す", ({ value, cursor, word }) => {
   expect(findCompletionWord(value, cursor, triggers)).toEqual(word);
+});
+
+const coordinate = fc.integer({ min: -2000, max: 4000 });
+const span = (min: number) =>
+  fc.tuple(coordinate, fc.integer({ min, max: 2000 })).map(([top, size]) => ({
+    top,
+    bottom: top + size,
+  }));
+const placementInput = fc.record({
+  line: span(0),
+  visible: span(1),
+  anchor: coordinate,
+  frame: fc
+    .record({ left: coordinate, width: fc.integer({ min: 1, max: 2000 }), box: span(1) })
+    .map(({ left, width, box }) => ({ left, width, top: box.top, bottom: box.bottom })),
+  maxHeight: fc.integer({ min: 1, max: 600 }),
+  viewportBottom: coordinate,
+});
+type Span = { top: number; bottom: number };
+const clampLine = ({ line, visible }: { line: Span; visible: Span }) => ({
+  top: Math.min(Math.max(line.top, visible.top), visible.bottom),
+  bottom: Math.min(Math.max(line.bottom, visible.top), visible.bottom),
+});
+
+test.prop([placementInput])(
+  "下に出すときは、ウィンドウの上端が見える範囲に寄せた語の行の下端にあり、最大の高さを足しても画面の下端を越えない",
+  (input) => {
+    const placed = placeCandidateWindow(input);
+    if (placed.side !== "below") return;
+    const line = clampLine(input);
+    const top = input.frame.top + placed.top;
+    expect({ top, fits: top + input.maxHeight <= input.viewportBottom }).toEqual({
+      top: line.bottom,
+      fits: true,
+    });
+  },
+);
+
+test.prop([placementInput])(
+  "上に出すのは下に出すと画面の下端を越えるときだけで、ウィンドウの下端が見える範囲に寄せた語の行の上端にある",
+  (input) => {
+    const placed = placeCandidateWindow(input);
+    const line = clampLine(input);
+    const overflows = line.bottom + input.maxHeight > input.viewportBottom;
+    expect({
+      side: placed.side,
+      bottom: placed.side === "above" ? input.frame.bottom - placed.bottom : null,
+    }).toEqual({ side: overflows ? "above" : "below", bottom: overflows ? line.top : null });
+  },
+);
+
+test.prop([placementInput])(
+  "ウィンドウの左端と右端は入力欄の枠の中に収まり、収まるなら左端は語の書き出しの文字の位置にある",
+  (input) => {
+    const { left, width } = placeCandidateWindow(input);
+    const wanted = input.anchor - input.frame.left;
+    const fits = wanted >= 0 && wanted + width <= input.frame.width;
+    expect({
+      inside: left >= 0 && left + width <= input.frame.width,
+      aligned: !fits || left === wanted,
+    }).toEqual({ inside: true, aligned: true });
+  },
+);
+
+const frame = { left: 100, width: 800, top: 600, bottom: 800 };
+it.each([
+  {
+    name: "最大の高さがちょうど行の下に収まるので、行のすぐ下",
+    line: { top: 700, bottom: 724 },
+    visible: { top: 640, bottom: 780 },
+    viewportBottom: 990,
+    placed: { side: "below", top: 124, left: 20, width: 640 },
+  },
+  {
+    name: "最大の高さが行の下に 1px 収まらないので、行のすぐ上",
+    line: { top: 700, bottom: 724 },
+    visible: { top: 640, bottom: 780 },
+    viewportBottom: 989,
+    placed: { side: "above", bottom: 100, left: 20, width: 640 },
+  },
+  {
+    name: "行が見える範囲より上にあるので、見える範囲の上端を行とみなす",
+    line: { top: 580, bottom: 604 },
+    visible: { top: 640, bottom: 780 },
+    viewportBottom: 900,
+    placed: { side: "above", bottom: 160, left: 20, width: 640 },
+  },
+  {
+    name: "行が見える範囲より下にあるので、見える範囲の下端を行とみなす",
+    line: { top: 800, bottom: 824 },
+    visible: { top: 640, bottom: 780 },
+    viewportBottom: 900,
+    placed: { side: "above", bottom: 20, left: 20, width: 640 },
+  },
+])("置き場所の計算: $name", ({ line, visible, viewportBottom, placed }) => {
+  expect(
+    placeCandidateWindow({ line, visible, anchor: 120, frame, maxHeight: 266, viewportBottom }),
+  ).toEqual(placed);
 });

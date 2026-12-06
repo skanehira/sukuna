@@ -79,3 +79,33 @@ export function shownCompletionItems(items: CompletionItem[]): {
 export function completionShown(answer: CompletionAnswer): boolean {
   return answer.kind === "message" || answer.items.length > 0;
 }
+
+type Span = { top: number; bottom: number };
+export type CandidateWindowPlacement = { left: number; width: number } & (
+  | { side: "below"; top: number }
+  | { side: "above"; bottom: number }
+);
+export function placeCandidateWindow({
+  line,
+  visible,
+  anchor,
+  frame,
+  maxHeight,
+  viewportBottom,
+}: {
+  line: Span;
+  visible: Span;
+  anchor: number;
+  frame: { left: number; width: number } & Span;
+  maxHeight: number;
+  viewportBottom: number;
+}): CandidateWindowPlacement {
+  const clamp = (at: number) => Math.min(Math.max(at, visible.top), visible.bottom);
+  const top = clamp(line.top);
+  const bottom = clamp(line.bottom);
+  const width = Math.min(640, frame.width);
+  const left = Math.max(0, Math.min(anchor - frame.left, frame.width - width));
+  return bottom + maxHeight <= viewportBottom
+    ? { side: "below", top: bottom - frame.top, left, width }
+    : { side: "above", bottom: frame.bottom - top, left, width };
+}

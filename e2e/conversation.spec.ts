@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { databasePath } from "./database-path";
 import { capture } from "./evidence";
@@ -158,6 +158,52 @@ test("（US-046）指示をまだ送っていない会話でも、入力欄の�
   await expect(page.getByLabel("補完の候補", { exact: true })).toBeHidden();
   await expect.poll(() => prompt.evaluate((element) => element.textContent)).toBe("/dev-spec ");
   await capture(page, "選んだスキルが入力欄に入った状態");
+});
+
+test("会話の入力欄に 3 行書き、3 行目で @ に続けてファイルの名前の一部を打つと、補完のウィンドウが 3 行目のすぐ上に出て、ウィンドウの下端が 3 行目の上端にそろい、1 行目と 2 行目に重なる", async ({
+  page,
+}) => {
+  const home = process.env.SUKUNA_E2E_HOME;
+  if (!home) throw new Error("E2E のデータディレクトリがありません。");
+  const file = join(home, "shop-api", "placement-notes.md");
+  writeFileSync(file, "置き場所の確認");
+  try {
+    await page.goto("/");
+    await expect(
+      page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
+    ).toBeFocused();
+    await startInProjectDirectory(page, "shop-api");
+    await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+    const conversation = page.getByRole("region", { name: /^会話: / });
+    await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();
+    await page.keyboard.press("i");
+    const prompt = page.getByRole("textbox", { name: "指示", exact: true });
+    await expect(prompt).toBeFocused();
+    await page.keyboard.type("一行目");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("二行目");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("@placement");
+    const completion = page.getByLabel("補完の候補", { exact: true });
+    await expect(completion.getByRole("option")).toHaveCount(1);
+    await expect
+      .poll(() =>
+        completion.evaluate((element) => {
+          const third = document.querySelectorAll('[aria-label="指示"] .cm-line')[2]!;
+          const range = document.createRange();
+          range.selectNodeContents(third);
+          const bottom = element.getBoundingClientRect().bottom;
+          return {
+            gap: Math.abs(bottom - range.getBoundingClientRect().top) <= 1,
+            belowFrameTop: bottom > element.parentElement!.getBoundingClientRect().top,
+          };
+        }),
+      )
+      .toEqual({ gap: true, belowFrameTop: true });
+    await capture(page, "3 行目で @ を打ち、補完のウィンドウが 3 行目のすぐ上に出た状態");
+  } finally {
+    unlinkSync(file);
+  }
 });
 
 test("（US-014）開発者の発言の直後に AI がツールを続けて実行すると、「AI」の札の下に「▸ ツールの実行を表示 (n 件)」の 1 行だけが並び、その行の Enter でツールの実行が並び、結果の行の Enter で開閉できる", async ({

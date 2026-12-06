@@ -28,7 +28,7 @@ export function CandidateWindow({
     <div
       ref={place}
       aria-label="日本語入力の候補のウィンドウ"
-      className="absolute bottom-full z-20 mb-px rounded-lg border border-line bg-raised shadow-lg"
+      className="invisible absolute z-40 rounded-lg border border-line bg-raised shadow-lg"
     >
       <div
         role="listbox"
