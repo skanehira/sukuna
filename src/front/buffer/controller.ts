@@ -118,6 +118,7 @@ export type BufferSnapshot = {
   active: string;
   mode: Mode;
   prefix: string;
+  prefixChoices: readonly KeymapEntry[];
   number: string;
   command: string | null;
   commandPrefix?: ":" | "/" | "?";
@@ -203,6 +204,7 @@ export class BufferController {
       active: active === "right" && !this.right.current ? "main" : active,
       mode: "NORMAL",
       prefix: "",
+      prefixChoices: [],
       number: "",
       command: null,
       prompt: null,
@@ -234,7 +236,6 @@ export class BufferController {
       ],
       ["right.close", "右を閉じる", "ウィンドウ", () => this.closeRight()],
       ["cmdline", "コマンド", "そのほか", () => this.openCommand()],
-      ["tree.focus", "ツリー", "開く・戻る", () => this.focus("tree")],
       [
         "prompt.open",
         "入力欄を開く",
@@ -619,8 +620,10 @@ export class BufferController {
     if (exact?.to && "action" in exact.to) {
       this.update({ prefix: "" });
       void this.run(exact.to.action);
-    } else
-      this.update({ prefix: entries.some((entry) => entry.keys.startsWith(keys)) ? keys : "" });
+      return;
+    }
+    const choices = entries.filter((entry) => entry.keys.startsWith(keys));
+    this.update({ prefix: choices.length ? keys : "", prefixChoices: choices });
   }
   move(direction: number): void {
     const order = ["tree", "main", "right"].filter((side) => this.windows.has(side));
@@ -936,7 +939,12 @@ export class BufferController {
       full === "<C-w>"
     ) {
       consume();
-      this.update({ prefix: full });
+      this.update({
+        prefix: full,
+        prefixChoices: this.bindings.filter(
+          (entry) => inVisual.matches.includes(entry) || inNormal.matches.includes(entry),
+        ),
+      });
       return;
     }
     this.update({ prefix: "" });

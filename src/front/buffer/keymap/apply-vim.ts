@@ -186,7 +186,7 @@ export function applyVim(
     if (matches.length > 0 || full === "<Space>" || full === "<C-w>") {
       consume();
       prefix = full;
-      controller.update({ prefix });
+      controller.update({ prefix, prefixChoices: matches });
       return;
     }
     const previous = prefix;

@@ -154,7 +154,7 @@ describe("ヘルプとキーの設定", () => {
     const newConflict = {
       keys: "<Space>Pq",
       context: "normal",
-      to: { action: "tree.focus" },
+      to: { action: "jump.back" },
     } as const;
     const unrelated = { keys: "<Space>U", context: "normal", to: { action: "open" } } as const;
     await act(async () => f.remote([first]));
@@ -184,7 +184,7 @@ describe("ヘルプとキーの設定", () => {
     });
     const f = mountHelp(() => blocked);
     await act(async () => {
-      void f.controller.command(":map <Space>T tree.focus");
+      void f.controller.command(":map <Space>T jump.back");
     });
     expect(f.put).toHaveBeenCalledTimes(1);
     await act(async () => {
@@ -192,12 +192,14 @@ describe("ヘルプとキーの設定", () => {
       release();
     });
     expect(f.put).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("操作の確認").textContent).toContain("Space T は「ツリー」");
+    expect(screen.getByLabelText("操作の確認").textContent).toContain(
+      "Space T は「ジャンプを戻る」",
+    );
     await act(async () => answer(f.controller, "n"));
     expect(f.controller.entries()).toContainEqual({
       keys: "<Space>T",
       context: "normal",
-      to: { action: "tree.focus" },
+      to: { action: "jump.back" },
     });
     act(() => f.unregister());
   });

@@ -53,8 +53,8 @@ test("ツリーで題名が幅に収まらない会話の行は 1 行のまま�
   ).toEqual({ truncated: true, overflow: "ellipsis" });
   await capture(page, "ツリーで長い題名の会話の行が 1 行のまま切れている");
 
-  await page.keyboard.press("Space");
-  await page.keyboard.press("p");
+  await page.keyboard.press("Control+w");
+  await page.keyboard.press("h");
   for (let moves = 0; moves < 100; moves += 1) {
     if ((await row.getAttribute("aria-selected")) === "true") break;
     await page.keyboard.press("j");

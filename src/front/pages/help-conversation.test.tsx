@@ -473,7 +473,7 @@ describe("設定の通常操作", () => {
     const overlapping = {
       keys: "<Space>Pq",
       context: "normal",
-      to: { action: "tree.focus" },
+      to: { action: "jump.back" },
     } as const;
     const unrelated = { keys: "<Space>U", context: "normal", to: { action: "open" } } as const;
     const remote = [first, overlapping, unrelated];
@@ -498,13 +498,13 @@ describe("設定の通常操作", () => {
 
   it("共通の割り当てはヘルプへ移動しても調べられる", async () => {
     const f = await start();
-    await f.command(":map Q tree.focus");
+    await f.command(":map Q jump.back");
     await f.command(":h");
     const help = await screen.findByRole("region", { name: "ヘルプ" });
-    expect(help.textContent).toContain("Space p、Q  ツリー  tree.focus  共通");
+    expect(help.textContent).toContain("Ctrl+o、Q  ジャンプを戻る  jump.back  共通");
   });
 
-  it.each(["agent.stop", "tree.focus"])(
+  it.each(["agent.stop", "jump.back"])(
     "ヘルプに出る動作をその場で Q に割り当てる (%s)",
     async (action) => {
       const f = await start({ screen: "help" });

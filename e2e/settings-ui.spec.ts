@@ -37,13 +37,13 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
 
   await page.goto("/");
   await expect(page.getByRole("region", { name: "一覧" })).toBeVisible();
-  await command(page, "map <Space>T tree.focus");
-  await expect(help.getByText("Space p、Space T", { exact: true })).toBeVisible();
+  await command(page, "map <Space>T home");
+  await expect(help.getByText("Space h、Space T", { exact: true })).toBeVisible();
 
-  const actionRow = help.getByText("Space p、Space T", { exact: true });
+  const actionRow = help.getByText("Space h、Space T", { exact: true });
   await actionRow.click();
-  await expect(help.getByRole("option").filter({ hasText: "Space p、Space T" })).toContainText(
-    "tree.focus",
+  await expect(help.getByRole("option").filter({ hasText: "Space h、Space T" })).toContainText(
+    "home",
   );
   await capture(another, "新しいキーを反映したヘルプと動作の名前");
 
@@ -100,7 +100,7 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   await expect(page.getByLabel("操作の確認")).toBeVisible();
   await capture(page, "既定の割り当てに戻す前の確認");
   await page.keyboard.press("y");
-  await expect(help.getByText("Space p", { exact: true })).toBeVisible();
+  await expect(help.getByText("Space h", { exact: true })).toBeVisible();
   await expect(help.getByText("Space i", { exact: true })).toBeVisible();
   await expect(help.getByText("Space b", { exact: true })).toBeVisible();
   await expect(settings.getByText("既定のまま", { exact: true })).toBeVisible();
