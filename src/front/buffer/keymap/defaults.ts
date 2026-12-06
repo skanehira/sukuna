@@ -34,7 +34,6 @@ const normal: [string, string][] = [
   ["<Space>k", "worktree.list"],
   ["<Space>g", "terminal.open"],
   ["<Space>h", "home"],
-  ["<Space>p", "tree.focus"],
   ["<Space>x", "agent.stop"],
   ["i", "prompt.open"],
   ["a", "prompt.open"],
@@ -62,10 +61,6 @@ const windows: [string, string][] = [
   ["<C-w><C-l>", "win.right"],
   ["<C-w>j", "win.down"],
   ["<C-w>k", "win.up"],
-  ["<Space>wh", "win.left"],
-  ["<Space>wl", "win.right"],
-  ["<Space>wj", "win.down"],
-  ["<Space>wk", "win.up"],
 ];
 const promptImages: [string, string][] = [
   ["h", "prompt.image.prev"],

@@ -338,7 +338,7 @@ describe("キーとコマンド", () => {
     const view = views[1];
     key(view, " ");
     expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
-      "Spaceq stock.questions +送るp ツリーw +ウィンドウ",
+      "Spaceq stock.questions +送る",
     );
     key(view, "s");
     expect(screen.getByLabelText("続けて押せるキー").textContent).toBe("Space sa stock.send.all");
@@ -348,6 +348,26 @@ describe("キーとコマンド", () => {
     key(view, " ");
     key(view, "Escape");
     expect(controller.snapshot().prefix).toBe("");
+  });
+  it("Space の候補には、今の画面で押しても動かない動作のキーを出さない", () => {
+    const controller = new BufferController();
+    register(controller, "stock.send.all", vi.fn(), { views: ["conversation"] });
+    register(controller, "stock.list", vi.fn(), { views: ["conversation"] });
+    register(controller, "search.open");
+    const { views } = mount(controller, lines, { view: "inbox" });
+    key(views[1], " ");
+    expect(screen.getByLabelText("続けて押せるキー").textContent).toBe("Spacef search.open");
+  });
+  it("Space の候補には、今の画面で動く動作のキーを出す", () => {
+    const controller = new BufferController();
+    register(controller, "stock.send.all", vi.fn(), { views: ["conversation"] });
+    register(controller, "stock.list", vi.fn(), { views: ["conversation"] });
+    register(controller, "search.open");
+    const { views } = mount(controller, lines, { view: "conversation" });
+    key(views[1], " ");
+    expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+      "Spacel stock.lists +送るf search.open",
+    );
   });
   it("設定の割り当てが無い動作を指すあいだは、そのキーが既定の動作を呼び、動作ができると設定の割り当てが効く", async () => {
     const save = vi.fn();

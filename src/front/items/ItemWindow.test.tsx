@@ -365,6 +365,39 @@ describe("部品のウィンドウのメニューの行", () => {
   });
 });
 
+describe("部品のウィンドウの Space の候補", () => {
+  const register = (controller: BufferController, name: string, views?: string[]) =>
+    controller.actions.register({
+      name,
+      label: name,
+      group: "そのほか",
+      where: "共通",
+      ...(views ? { views } : {}),
+      run: vi.fn(),
+    });
+  const choices = () => screen.getByLabelText("続けて押せるキー").textContent;
+
+  it("Space を押すと、今の表示で動く動作のキーだけを候補に出す", () => {
+    const { controller, window } = setup([text("一行目"), text("二行目")]);
+    act(() => {
+      register(controller, "stock.send.all", ["conversation"]);
+      register(controller, "stock.list");
+      register(controller, "search.open", ["list"]);
+    });
+    press(window, "<Space>");
+    expect(choices()).toBe("Spacel stock.listf search.open");
+  });
+  it("行を選んで Space を押すと、選択の割り当ても既定の割り当ての順に候補に出す", () => {
+    const { controller, window } = setup([text("一行目"), text("二行目")]);
+    act(() => {
+      register(controller, "stock.list");
+      register(controller, "stock.publish", ["list"]);
+    });
+    press(window, "V<Space>");
+    expect(choices()).toBe("Spacel stock.lists +送る");
+  });
+});
+
 describe("部品のウィンドウの検索", () => {
   it("/ で一致した行へ移り、n / N で次と前の一致へ移り、Esc で始めた行へ戻る。語に大文字があるときだけ大文字と小文字を区別する", () => {
     const { window } = setup([

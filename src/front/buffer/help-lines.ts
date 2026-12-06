@@ -75,7 +75,6 @@ const actionOrder = new Map(
     "view.next",
     "jump.back",
     "home",
-    "tree.focus",
     "conversation.switch",
     "conversation.list",
     "conversation.close",

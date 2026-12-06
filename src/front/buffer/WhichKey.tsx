@@ -3,29 +3,14 @@ import { displayKeys, parseKeys } from "./keymap/notation";
 export function WhichKey({ controller, prefix }: { controller: BufferController; prefix: string }) {
   if (!prefix.startsWith("<Space>")) return null;
   const choices = new Map<string, string>();
-  for (const entry of controller.entries()) {
-    if (
-      entry.context !== (controller.snapshot().mode.startsWith("VISUAL") ? "visual" : "normal") ||
-      !entry.keys.startsWith(prefix) ||
-      !entry.to ||
-      !("action" in entry.to)
-    )
-      continue;
-    const action = controller.actions.get(entry.to.action);
+  for (const entry of controller.snapshot().prefixChoices) {
+    if (!entry.keys.startsWith(prefix) || !entry.to || !("action" in entry.to)) continue;
+    const action = controller.actions.describe(entry.to.action);
     if (!action) continue;
     const rest = parseKeys(entry.keys.slice(prefix.length));
     if (!rest?.length) continue;
     const key = rest[0];
-    choices.set(
-      key,
-      rest.length > 1
-        ? key === "s"
-          ? "+送る"
-          : key === "w"
-            ? "+ウィンドウ"
-            : "+操作"
-        : action.label,
-    );
+    choices.set(key, rest.length > 1 ? (key === "s" ? "+送る" : "+操作") : action.label);
   }
   return (
     <div
