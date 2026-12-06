@@ -1843,6 +1843,99 @@ describe("会話の画面", () => {
       opened: [],
     });
   });
+  it("（US-077）画像の記法がある行で Enter を押すと、その画像が画面に重ねたモーダルに大きく出て、Ctrl+n / Ctrl+p で同じ発言かファイルのほかの画像に替わる", async () => {
+    const local = (path: string) => `/api/local-images?path=${encodeURIComponent(path)}`;
+    const text = (seq: number, body: string): Event => ({
+      seq,
+      createdAt: 0,
+      type: "assistant_text",
+      payload: { text: body, parent_tool_use_id: null },
+    });
+    const { controller } = await mount(
+      fakeApi({
+        events: async () => ({
+          events: [
+            text(
+              1,
+              "変更前 ![前](/tmp/before.png)\n\n| 画面 |\n| --- |\n| ![表](docs/cell.png) |\n\n変更後 ![後](/tmp/after.png)",
+            ),
+            text(2, "別の発言 ![別](/tmp/other.png)"),
+          ],
+          lastSeq: 2,
+          hasMore: false,
+        }),
+      }),
+    );
+    const urls = [
+      local("/tmp/before.png"),
+      "/api/conversations/c1/files/image?path=docs%2Fcell.png",
+      local("/tmp/after.png"),
+    ];
+    const view = main();
+    const lineOf = (start: string) =>
+      Array.from({ length: view.state.doc.lines }, (_, i) => view.state.doc.line(i + 1)).find(
+        (line) => line.text.startsWith(start),
+      )!;
+    const frame = (alt: string) =>
+      view.contentDOM.querySelector(`.cm-md-images img[alt="${alt}"]`)!.parentElement!;
+
+    await openLine(lineOf("変更後").text);
+    const entered = controller.snapshot().imageModal;
+    key(view, "p", { ctrlKey: true });
+    const previous = controller.snapshot().imageModal?.index;
+    key(view, "n", { ctrlKey: true });
+    expect({ entered, previous, next: controller.snapshot().imageModal?.index }).toEqual({
+      entered: { urls, index: 2 },
+      previous: 1,
+      next: 2,
+    });
+    act(() => controller.closeImageModal());
+
+    const cellImage = () =>
+      view.contentDOM.querySelector<HTMLImageElement>('.cm-md-cell-image img[alt="表"]')!;
+    Object.defineProperty(cellImage(), "naturalWidth", { value: 64 });
+    Object.defineProperty(cellImage(), "naturalHeight", { value: 32 });
+    act(() => {
+      fireEvent.load(cellImage());
+    });
+    await flush();
+    act(() => {
+      fireEvent.doubleClick(cellImage());
+    });
+    expect(controller.snapshot().imageModal).toEqual({ urls, index: 1 });
+    act(() => controller.closeImageModal());
+    act(() => {
+      fireEvent.click(cellImage());
+    });
+    expect(view.state.doc.lineAt(view.state.selection.main.head).text).toBe(
+      "| ![表](docs/cell.png) |",
+    );
+
+    act(() => {
+      fireEvent.click(frame("前"));
+    });
+    expect({
+      line: view.state.doc.lineAt(view.state.selection.main.head).text,
+      modal: controller.snapshot().imageModal,
+    }).toEqual({ line: lineOf("変更前").text, modal: null });
+
+    act(() => {
+      fireEvent.doubleClick(frame("前"));
+    });
+    expect(controller.snapshot().imageModal).toEqual({ urls, index: 0 });
+    act(() => controller.closeImageModal());
+
+    act(() => {
+      fireEvent.error(frame("前").querySelector("img")!);
+    });
+    await openLine(lineOf("変更前").text);
+    const failedLine = controller.snapshot().imageModal;
+    await openLine(lineOf("変更後").text);
+    expect({ failedLine, after: controller.snapshot().imageModal }).toEqual({
+      failedLine: null,
+      after: { urls: urls.slice(1), index: 1 },
+    });
+  });
   it("（US-047）発言の画像の並びにもあなたの帯を付けて並びの下で角を丸め、ツールの結果の画像の並びには付けない", async () => {
     await mount(
       fakeApi({

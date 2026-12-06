@@ -1126,7 +1126,75 @@ test("（US-077）Markdownは整えた表示で開き、記号はカーソル行
     await waitFor(() =>
       expect(lines()).toEqual(["# Intro", "", "A bold word.", "[画像: diagram]"]),
     );
-    expect(file.contentDOM.querySelector("img[src]")).toBeNull();
+    expect(
+      Array.from(file.contentDOM.querySelectorAll("img[src]"), (image) => [
+        image.getAttribute("src"),
+        image.getAttribute("referrerpolicy"),
+      ]),
+    ).toEqual([["https://fixture.test/p.png", "no-referrer"]]);
+  } finally {
+    app.close();
+  }
+});
+
+test("（US-077）画像の記法を含む Markdown のファイルを開くと、その行の下に画像が表示される。相対パスの画像は、そのファイルのフォルダから読み込まれる", async () => {
+  const source =
+    "# 手順\n![変更前](images/before.png) ![変更後](/Users/me/.cache/after.png)\n次の行\n\n| 画面 |\n| --- |\n| ![表](table.png) |";
+  const app = mount(
+    {
+      content: async (_id, path) => ({ path, kind: "text", size: 64, content: source }),
+    },
+    "/conversations/c1/file?path=docs/guide/README.md",
+  );
+  try {
+    const file = await buffer(/README.md.*読み取り専用/, "次の行");
+    const row = await waitFor(() => {
+      const found = file.contentDOM.querySelector(".cm-md-images");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const lineTexts = () =>
+      Array.from(file.contentDOM.querySelectorAll(".cm-line"), (line) => line.textContent);
+
+    expect(row.previousElementSibling?.textContent).toBe("[画像: 変更前] [画像: 変更後]");
+    expect(
+      Array.from(row.querySelectorAll("img"), (image) => [
+        image.alt,
+        image.getAttribute("src"),
+        image.getAttribute("referrerpolicy"),
+      ]),
+    ).toEqual([
+      ["変更前", "/api/conversations/c1/files/image?path=docs%2Fguide%2Fimages%2Fbefore.png", null],
+      ["変更後", "/api/local-images?path=%2FUsers%2Fme%2F.cache%2Fafter.png", null],
+    ]);
+    expect(lineTexts().slice(0, 3)).toEqual(["# 手順", "[画像: 変更前] [画像: 変更後]", "次の行"]);
+    const cellImage = file.contentDOM.querySelector<HTMLImageElement>(
+      '.cm-md-cell-image img[alt="表"]',
+    )!;
+    expect(cellImage.getAttribute("src")).toBe(
+      "/api/conversations/c1/files/image?path=docs%2Fguide%2Ftable.png",
+    );
+    expect(lineTexts()).toHaveLength(file.state.doc.lines);
+
+    Object.defineProperty(cellImage, "naturalWidth", { value: 1024 });
+    Object.defineProperty(cellImage, "naturalHeight", { value: 512 });
+    act(() => {
+      fireEvent.load(cellImage);
+    });
+    await waitFor(() => {
+      const cell = file.contentDOM.querySelector<HTMLElement>(".cm-file-table-cell:has(img)")!;
+      const lineSize = Number.parseFloat(getComputedStyle(cell.closest(".cm-line")!).fontSize);
+      const style = cell.getAttribute("style") ?? "";
+      expect(Number(/--cell-width: *([\d.]+)em/.exec(style)?.[1])).toBeCloseTo(
+        512 / lineSize + 1.1,
+        6,
+      );
+    });
+
+    act(() => {
+      fireEvent.error(row.querySelector('img[alt="変更前"]')!);
+    });
+    expect(row.querySelector(".cm-image-missing")?.textContent).toBe("画像が見つかりません");
   } finally {
     app.close();
   }

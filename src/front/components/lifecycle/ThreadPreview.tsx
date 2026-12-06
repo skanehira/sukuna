@@ -16,7 +16,7 @@ import {
 } from "../../lib/conversation/lines";
 import type { ConversationApi, Event } from "../../lib/conversation/types";
 import { singleLine } from "../../lib/lifecycle/rows";
-import { toolImageDisplay } from "../../pages/conversation/tool-images";
+import { conversationDisplay } from "../../pages/conversation/tool-images";
 import { LifecycleBuffer } from "./LifecycleBuffer";
 import { useLifecycleData, type LifecycleFeed } from "./use-lifecycle";
 
@@ -147,7 +147,7 @@ export function ThreadPreview({
         side="right"
         viewName={threadView}
         lines={lines}
-        display={toolImageDisplay}
+        display={conversationDisplay(id)}
         temporary={!displayed}
       />
     </Frame>

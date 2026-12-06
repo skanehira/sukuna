@@ -9,6 +9,7 @@ import { ConversationApiError } from "../../lib/conversation/api";
 import type { FileScope, FileViewContext } from "../../lib/files/context";
 import { fileSyntax, isMarkdown, singleLine, sizeLabel } from "../../lib/files/display";
 import { markdownPreview } from "../../lib/files/markdown-decorations";
+import { markdownImageBase } from "../../lib/files/markdown-images";
 import { relativeFilePath } from "../../lib/files/path-at-cursor";
 import { fileDiff } from "../../lib/files/realtime";
 import { fileSource } from "../../lib/stock/quote";
@@ -135,6 +136,10 @@ export function FileView({
     shouldRetryOnError: false,
   });
   const lines = useMemo(() => contentLines(data, error), [data, error]);
+  const preview = useMemo(
+    () => [markdownPreview, markdownImageBase.of({ conversation: id, file: watchedPath })],
+    [id, watchedPath],
+  );
   const available = error ? false : data !== undefined ? true : undefined;
   useEffect(() => {
     if (available !== undefined) onResolved?.(available);
@@ -201,7 +206,7 @@ export function FileView({
           lines={lines}
           viewName={view}
           startLine={initial}
-          display={markdown ? markdownPreview : syntax}
+          display={markdown ? preview : syntax}
           marks={stock?.bufferMarks((lines) => fileSource(watchedPath, lines))}
         />
       ) : (

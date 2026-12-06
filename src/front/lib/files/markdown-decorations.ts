@@ -9,17 +9,28 @@ import {
 } from "@codemirror/view";
 import {
   estimateWidth,
-  imageLabel,
+  relayoutTables,
   TableLayout,
   tableRanges,
   tableTheme,
   type TextWidth,
 } from "./markdown-table";
 import { blockRanges, blockTheme } from "./markdown-blocks";
+import {
+  CellImage,
+  imageLabel,
+  imageOf,
+  inCell,
+  markdownImageBase,
+  markdownImageField,
+  markdownImageTheme,
+  type ImageBase,
+} from "./markdown-images";
 import { mermaidPreview, mermaidTheme } from "./markdown-mermaid";
 import { markdown } from "./markdown-syntax";
 
 type MarkdownTree = ReturnType<typeof markdown.parse>;
+type SyntaxNode = MarkdownTree["topNode"];
 const format: Record<string, string> = {
   StrongEmphasis: "cm-file-strong",
   Emphasis: "cm-file-emphasis",
@@ -55,9 +66,22 @@ export function markdownRanges(
     tree = markdown.parse(doc.sliceString(from, to)),
     width = estimateWidth,
     available = Number.POSITIVE_INFINITY,
-  }: { tree?: MarkdownTree; width?: TextWidth; available?: number } = {},
+    base = null,
+    imageWidth = () => null,
+  }: {
+    tree?: MarkdownTree;
+    width?: TextWidth;
+    available?: number;
+    base?: ImageBase | null;
+    imageWidth?: (url: string) => number | null;
+  } = {},
 ): Range<Decoration>[] {
   const ranges: Range<Decoration>[] = [];
+  const slice = (start: number, end: number) => doc.sliceString(start + from, end + from);
+  const cellWidth = (node: SyntaxNode) => {
+    const { url } = imageOf(node, slice, base);
+    return url === null ? null : imageWidth(url);
+  };
   const hide = (from: number, to: number, widget?: WidgetType) => {
     for (let number = doc.lineAt(from).number; number <= doc.lineAt(to).number; number++) {
       const line = doc.line(number);
@@ -82,7 +106,7 @@ export function markdownRanges(
       const to = ref.to + offset;
       if (name === "HTMLBlock" || name === "HTMLTag") return false;
       if (name === "Table")
-        ranges.push(...tableRanges(doc, ref.node, offset, active, width, available));
+        ranges.push(...tableRanges(doc, ref.node, offset, active, width, available, cellWidth));
       if (/^(ATX|Setext)Heading[1-6]$/.test(name)) {
         ranges.push(
           Decoration.line({ class: `cm-file-heading cm-file-heading-${name.at(-1)}` }).range(
@@ -107,7 +131,14 @@ export function markdownRanges(
           .map((marker) => ({ from: marker.from + offset, to: marker.to + offset }));
         if (opening && closing) {
           if (name === "Image") {
-            hide(from, to, new ImageLabel(doc.sliceString(opening.to, closing.from)));
+            const { alt, url } = imageOf(ref.node, slice, base);
+            hide(
+              from,
+              to,
+              url !== null && inCell(ref.node)
+                ? new CellImage(url, alt, relayoutTables)
+                : new ImageLabel(alt),
+            );
             return false;
           }
           hide(from, opening.to);
@@ -142,6 +173,8 @@ function decorations(view: EditorView, tree: MarkdownTree, layout: TableLayout):
       tree,
       width: layout.width,
       available: layout.available,
+      base: view.state.facet(markdownImageBase),
+      imageWidth: layout.imageWidth,
     }),
     true,
   );
@@ -166,6 +199,7 @@ export const markdownTheme: Extension = EditorView.theme({
   ...tableTheme,
   ...blockTheme,
   ...mermaidTheme,
+  ...markdownImageTheme,
 });
 
 export const markdownPreview: Extension = [
@@ -193,5 +227,9 @@ export const markdownPreview: Extension = [
     { decorations: (plugin) => plugin.decorations },
   ),
   mermaidPreview,
+  markdownImageField(
+    (state) => [{ from: 0, to: state.doc.length }],
+    (tr) => tr.docChanged,
+  ),
   markdownTheme,
 ];

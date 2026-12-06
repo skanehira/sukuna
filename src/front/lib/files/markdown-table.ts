@@ -1,6 +1,7 @@
 import { StateEffect, type Range, type Text } from "@codemirror/state";
 import { Decoration, type EditorView, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { parser } from "@lezer/markdown";
+import { cellImageWidth, imageLabel } from "./markdown-images";
 
 type SyntaxNode = ReturnType<typeof parser.parse>["topNode"];
 export type Font = { bold: boolean; mono: boolean };
@@ -9,7 +10,8 @@ export type TextWidth = (text: string, font: Font) => number;
 type Align = "left" | "center" | "right" | undefined;
 type Cell = { node: SyntaxNode; column: number };
 type Row = { line: number; head: boolean; cells: Cell[] };
-type Segment = { text: string; font: Font };
+type Segment = { text: string; font: Font } | { em: number };
+export type ImageWidth = (image: SyntaxNode) => number | null;
 
 const CELL = "cm-file-table-cell";
 const HEAD = "cm-file-table-head";
@@ -80,26 +82,44 @@ function kebab(name: string): string {
   return name.replace(/[A-Z]/g, (char) => `-${char.toLowerCase()}`);
 }
 
-function availableWidth(view: EditorView): number {
-  const width = view.contentDOM.clientWidth;
-  if (width === 0) return Number.POSITIVE_INFINITY;
+type Measured = { available: number; line: number; root: number };
+
+function fontSizes(view: EditorView, line: Element): { line: number; root: number } {
   const styleOf = (element: Element) =>
     view.dom.ownerDocument.defaultView?.getComputedStyle(element);
+  return {
+    line: Number.parseFloat(styleOf(line)?.fontSize ?? "") || 16,
+    root: Number.parseFloat(styleOf(view.dom.ownerDocument.documentElement)?.fontSize ?? "") || 16,
+  };
+}
+
+function measureLayout(view: EditorView): Measured {
+  const styleOf = (element: Element) =>
+    view.dom.ownerDocument.defaultView?.getComputedStyle(element);
+  const width = view.contentDOM.clientWidth;
   const line =
     view.contentDOM.querySelector(`.${CELL}`)?.closest(".cm-line") ??
     view.contentDOM.querySelector(".cm-line") ??
     view.contentDOM;
   const lineStyle = styleOf(line);
+  const { line: fontSize, root } = fontSizes(view, line);
+  if (width === 0) return { available: Number.POSITIVE_INFINITY, line: fontSize, root };
   const inner =
     width -
     sidesWidth(styleOf(view.contentDOM), CONTENT_SIDES) -
     (line === view.contentDOM ? 0 : sidesWidth(lineStyle, LINE_SIDES));
-  return inner / (Number.parseFloat(lineStyle?.fontSize ?? "") || 16) - AVAILABLE_MARGIN;
+  return { available: inner / fontSize - AVAILABLE_MARGIN, line: fontSize, root };
+}
+
+export function relayoutTables(view: EditorView): void {
+  view.dispatch({ effects: relayout.of(null) });
 }
 
 export class TableLayout {
   readonly width: TextWidth;
   available = Number.POSITIVE_INFINITY;
+  private fonts: { line: number; root: number } = { line: 16, root: 16 };
+  private fontsUsed = false;
   private destroyed = false;
   private readonly stopFonts: () => void;
 
@@ -111,6 +131,11 @@ export class TableLayout {
     this.stopFonts = () => fonts?.removeEventListener("loadingdone", reload);
     this.measure(view);
   }
+  readonly imageWidth = (url: string): number | null => {
+    const width = cellImageWidth(url, this.fonts);
+    if (width !== null) this.fontsUsed = true;
+    return width;
+  };
   changed(update: ViewUpdate): boolean {
     if (update.geometryChanged) this.measure(update.view);
     return update.transactions.some((tr) => tr.effects.some((effect) => effect.is(relayout)));
@@ -122,9 +147,12 @@ export class TableLayout {
   private measure(view: EditorView): void {
     view.requestMeasure({
       key: this,
-      read: availableWidth,
-      write: (available) => {
-        if (available === this.available || Math.abs(available - this.available) < 0.5) return;
+      read: measureLayout,
+      write: ({ available, line, root }) => {
+        const fonts = this.fontsUsed && (line !== this.fonts.line || root !== this.fonts.root);
+        this.fonts = { line, root };
+        if (!fonts && (available === this.available || Math.abs(available - this.available) < 0.5))
+          return;
         this.available = available;
         queueMicrotask(() => this.dispatch(view));
       },
@@ -152,11 +180,13 @@ export function fitColumns(needs: number[], available: number): number[] {
   }
 }
 
-export function imageLabel(alt: string): string {
-  return `[画像: ${alt.replace(/\s+/g, " ")}]`;
-}
-
-function shownSegments(doc: Text, node: SyntaxNode, offset: number, font: Font): Segment[] {
+function shownSegments(
+  doc: Text,
+  node: SyntaxNode,
+  offset: number,
+  font: Font,
+  imageWidth: ImageWidth,
+): Segment[] {
   const segments: Segment[] = [];
   let cursor = node.from;
   const text = (to: number) => {
@@ -168,6 +198,11 @@ function shownSegments(doc: Text, node: SyntaxNode, offset: number, font: Font):
     if (SKIPPED.has(child.name)) continue;
     if (child.name === "URL" && LINK_TARGETS.has(node.name)) continue;
     if (child.name === "Image") {
+      const em = imageWidth(child);
+      if (em !== null) {
+        segments.push({ em });
+        continue;
+      }
       const [opening, closing] = child.getChildren("LinkMark");
       const alt =
         opening && closing ? doc.sliceString(opening.to + offset, closing.from + offset) : "";
@@ -180,7 +215,7 @@ function shownSegments(doc: Text, node: SyntaxNode, offset: number, font: Font):
         : child.name === "InlineCode"
           ? { ...font, mono: true }
           : font;
-    segments.push(...shownSegments(doc, child, offset, inner));
+    segments.push(...shownSegments(doc, child, offset, inner, imageWidth));
   }
   text(node.to);
   return segments;
@@ -253,6 +288,7 @@ export function tableRanges(
   active: number,
   width: TextWidth,
   available: number,
+  imageWidth: ImageWidth = () => null,
 ): Range<Decoration>[] {
   const rows: Row[] = [];
   const widths: number[] = [];
@@ -269,8 +305,14 @@ export function tableRanges(
     const cells = rowCells(child);
     rows.push({ line, head, cells });
     for (const cell of cells) {
-      const shown = shownSegments(doc, cell.node, offset, { bold: head, mono: false }).reduce(
-        (sum, segment) => sum + width(segment.text, segment.font),
+      const shown = shownSegments(
+        doc,
+        cell.node,
+        offset,
+        { bold: head, mono: false },
+        imageWidth,
+      ).reduce(
+        (sum, segment) => sum + ("em" in segment ? segment.em : width(segment.text, segment.font)),
         0,
       );
       widths[cell.column] = Math.max(widths[cell.column] ?? 0, shown);

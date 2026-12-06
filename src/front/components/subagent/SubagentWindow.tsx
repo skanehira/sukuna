@@ -8,7 +8,7 @@ import type { LineInfo } from "../../buffer/line";
 import type { ConversationSession } from "../../lib/conversation/session";
 import { subagentColumns, subagentWindowLines } from "../../lib/subagent/lines";
 import type { SubagentViewState } from "../../lib/subagent/view-state";
-import { toolImageDisplay } from "../../pages/conversation/tool-images";
+import { conversationDisplay } from "../../pages/conversation/tool-images";
 
 export const subagentView = "subagent";
 
@@ -93,7 +93,7 @@ export function SubagentWindow({
         viewName={subagentView}
         lines={lines}
         columns={subagentColumns}
-        display={toolImageDisplay}
+        display={conversationDisplay(session.id)}
         restorePosition={false}
         ready={snapshot.data !== null}
         onReady={(value) => {

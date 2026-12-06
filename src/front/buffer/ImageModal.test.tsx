@@ -241,3 +241,14 @@ it("確認を出しているあいだは、画像の行をダブルクリック�
     confirmation: screen.getByLabelText("操作の確認").textContent,
   }).toEqual({ dialog: null, confirmation: "消しますか? (y / n)" });
 });
+
+it("（US-077）URL の画像はリファラーを送らずに読み、ローカルの画像は既定のまま読む", async () => {
+  const local = `/api/local-images?path=${encodeURIComponent("/tmp/a.png")}`;
+  const { press } = await mount(["https://example.test/a.png", local], 0);
+  const policy = () =>
+    within(screen.getByRole("dialog")).getByRole("img").getAttribute("referrerpolicy");
+  const first = policy();
+  press("n", { ctrlKey: true });
+
+  expect([first, policy()]).toEqual(["no-referrer", null]);
+});

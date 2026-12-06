@@ -3,19 +3,20 @@ import {
   StateField,
   Transaction,
   type EditorState,
+  type Extension,
   type Range,
 } from "@codemirror/state";
 import { getCM } from "@replit/codemirror-vim";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type ViewUpdate } from "@codemirror/view";
 import type { ConversationLine } from "../../lib/conversation/lines";
+import { markdownImageBase } from "../../lib/files/markdown-images";
 import { revealTailAfterResize } from "../../buffer/Buffer";
 import { runVisualMotion } from "../../buffer/keymap/apply-vim";
+import { imageFrame, imageFrameTheme } from "../../buffer/image-item";
 import { imageRun, type ImageRun } from "../../buffer/line";
 import { bufferChangeAnnotation, bufferField } from "../../buffer/state";
 
 const IMAGE_ITEM = "cm-image-item";
-const IMAGE_LOADING = "cm-image-loading";
-const IMAGE_MISSING = "cm-image-missing";
 const IMAGE_NUMBER = "cm-image-number";
 const IMAGE_CURSOR = "cm-image-cursor";
 const IMAGE_SELECTED = "cm-image-selected";
@@ -41,33 +42,16 @@ class RowImage extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const item = document.createElement("span");
-    item.className = `${IMAGE_ITEM} ${IMAGE_LOADING}`;
-    const image = document.createElement("img");
-    image.alt = this.image.alt;
-    const settled = () => {
-      item.classList.remove(IMAGE_LOADING);
+    const item = imageFrame(document, this.image, () => {
       view.requestMeasure();
       revealTailAfterResize(view);
       view.plugin(imageRows)?.resized(item);
-    };
-    image.addEventListener("load", settled, { once: true });
-    image.addEventListener(
-      "error",
-      () => {
-        const missing = document.createElement("span");
-        missing.textContent = "画像が見つかりません";
-        image.replaceWith(missing);
-        item.classList.add(IMAGE_MISSING);
-        settled();
-      },
-      { once: true },
-    );
-    image.src = this.image.url;
+    });
+    item.classList.add(IMAGE_ITEM);
     const number = document.createElement("span");
     number.className = IMAGE_NUMBER;
     number.textContent = String(this.number);
-    item.append(image, number);
+    item.append(number);
     item.addEventListener("click", () => {
       const line = view.state.doc.lineAt(view.posAtDOM(item));
       view.focus();
@@ -272,37 +256,7 @@ export const toolImageDisplay = [
   imageRows,
   EditorView.updateListener.of((update) => update.view.plugin(imageRows)?.sync(update)),
   EditorView.theme({
-    [`.${IMAGE_ITEM}`]: {
-      display: "inline-block",
-      position: "relative",
-      verticalAlign: "top",
-      marginRight: "8px",
-      border: "1px solid var(--color-line)",
-      borderRadius: "6px",
-      overflow: "hidden",
-      lineHeight: "0",
-      cursor: "pointer",
-    },
-    [`.${IMAGE_ITEM}:last-of-type`]: { marginRight: "16px" },
-    [`.${IMAGE_ITEM} > img`]: {
-      display: "block",
-      maxWidth: "calc(100cqw - 18px)",
-      maxHeight: "16rem",
-      objectFit: "contain",
-    },
-    [`.${IMAGE_LOADING}`]: { width: "6rem", height: "4rem", boxSizing: "border-box" },
-    [`.${IMAGE_LOADING} > img`]: { position: "absolute" },
-    [`.${IMAGE_MISSING}`]: {
-      display: "inline-flex",
-      alignItems: "center",
-      boxSizing: "border-box",
-      height: "4rem",
-      minWidth: "6rem",
-      padding: "0 12px",
-      fontSize: "13px",
-      lineHeight: "normal",
-      color: "var(--color-muted)",
-    },
+    ...imageFrameTheme,
     [`.${IMAGE_NUMBER}`]: {
       position: "absolute",
       top: "0",
@@ -322,3 +276,14 @@ export const toolImageDisplay = [
     },
   }),
 ];
+
+const displays = new Map<string, Extension>();
+
+export function conversationDisplay(conversation: string): Extension {
+  let display = displays.get(conversation);
+  if (!display) {
+    display = [toolImageDisplay, markdownImageBase.of({ conversation })];
+    displays.set(conversation, display);
+  }
+  return display;
+}

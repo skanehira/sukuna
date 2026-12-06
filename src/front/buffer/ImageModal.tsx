@@ -65,6 +65,7 @@ function ModalImage({ url, alt }: { url: string; alt: string }) {
       <img
         src={url}
         alt={alt}
+        referrerPolicy={/^https?:\/\//i.test(url) ? "no-referrer" : undefined}
         onLoad={() => setState("loaded")}
         onError={() => setState("missing")}
         className={`min-h-0 max-w-full rounded border border-line object-contain ${state === "loading" ? "invisible absolute" : ""}`}

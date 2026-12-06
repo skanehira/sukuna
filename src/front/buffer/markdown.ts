@@ -1,4 +1,4 @@
-import type { EditorState, Range } from "@codemirror/state";
+import type { EditorState, Range, Transaction } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -7,6 +7,13 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { markdownRanges, markdownTheme } from "../lib/files/markdown-decorations";
+import {
+  hasImageSyntax,
+  markdownImageBase,
+  markdownImageField,
+  type ImageSpan,
+} from "../lib/files/markdown-images";
+import { bandOf } from "./band";
 import { findMermaid, mermaidField, mermaidWidget } from "../lib/files/markdown-mermaid";
 import { TableLayout } from "../lib/files/markdown-table";
 import type { LineInfo } from "./line";
@@ -39,6 +46,8 @@ function build(view: EditorView, layout: TableLayout): DecorationSet {
         ...markdownRanges(doc, active, doc.line(start + 1).from, doc.line(end + 1).to, {
           width: layout.width,
           available: layout.available,
+          base: view.state.facet(markdownImageBase),
+          imageWidth: layout.imageWidth,
         }),
       );
       done = end;
@@ -65,11 +74,32 @@ function messageMermaid(state: EditorState): Range<Decoration>[] {
   return ranges;
 }
 
+function messageImageSpans(state: EditorState): ImageSpan[] {
+  const { doc } = state;
+  const lines = state.field(bufferField).lines;
+  const limit = Math.min(lines.length, doc.lines);
+  const spans: ImageSpan[] = [];
+  for (let index = 0; index < limit;) {
+    const line = lines[index];
+    let end = index;
+    if (line.markdown === true) {
+      while (end + 1 < limit && sameMessage(lines[end + 1], line)) end += 1;
+      const from = doc.line(index + 1).from;
+      const to = doc.line(end + 1).to;
+      if (hasImageSyntax(doc.sliceString(from, to)))
+        spans.push({ from, to, band: bandOf(lines, index) });
+    }
+    index = end + 1;
+  }
+  return spans;
+}
+
+const bufferChanged = (tr: Transaction) =>
+  tr.docChanged || tr.startState.field(bufferField) !== tr.state.field(bufferField);
+
 export const messageMarkdown = [
-  mermaidField(
-    messageMermaid,
-    (tr) => tr.docChanged || tr.startState.field(bufferField) !== tr.state.field(bufferField),
-  ),
+  mermaidField(messageMermaid, bufferChanged),
+  markdownImageField(messageImageSpans, bufferChanged),
   ViewPlugin.fromClass(
     class {
       layout: TableLayout;
