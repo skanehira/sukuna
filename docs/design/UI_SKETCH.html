@@ -730,7 +730,7 @@ const ACT_DESC = { approve: "設計書を反映して、実装を始める", rej
   newworktree: "名前を付けて作る", continue: "残りのタスクを進める", answer: "入力欄が開く", reload: "もう一度読み込む" };
 const DANGER = new Set(["halt", "unregister"]);
 /* 値の欄の選択肢を開いているあいだ (open) は、選択肢にだけ 1 から番号を振り、ほかのメニューの行の番号は出さない */
-function menuize(lines, sent, open) {
+function menuize(lines, open) {
   let n = 0;
   return lines.map((l, i) => {
     if (l.k !== "action" && l.k !== "choice") return l;
@@ -739,7 +739,7 @@ function menuize(lines, sent, open) {
     const nonum = !!open && !l.opt;
     if (!nonum) n += 1;
     return { ...l, k: "act", num: nonum ? undefined : n, nonum, ...(nonum && !l.change && !is(lines[i - 1]) ? { change: "15:番号を出さない" } : {}), first: !is(lines[i - 1]), last: !is(lines[i + 1]), main: MAIN_ACT.has(l.act), danger: DANGER.has(name), done,
-      cols: [nonum ? " " : String(n), label, l.d || (l.k === "choice" ? (done ? (sent ? "✓ 送った回答" : "✓ 選んだ (まだ送っていない)") : "この選択肢を選ぶ") : ACT_DESC[name] || (l.go ? "開く" : ""))] };
+      cols: [nonum ? " " : String(n), label, l.d || (l.k === "choice" ? "" : ACT_DESC[name] || (l.go ? "開く" : ""))] };
   });
 }
 /* メニューの行のボタン。番号と名前を置き、説明はカーソルのあるボタンの分だけ並びの下に出す。続く行のうち group が同じものを 1 つの並びにする (値の欄の選択肢 opt は並びにしない) */
@@ -1660,7 +1660,7 @@ function PC() {
     : [];
   const wtNow = v.s === "issue" && v.issue ? `issue-${v.issue}` : wt;
   const rightMarks = right === "worktree" ? Object.fromEntries(proj.worktrees.map(([w], n) => [n, w === wtNow ? "●" : ""]).filter((x) => x[1])) : undefined;
-  const mainMenu = menuize(mainLines, ansSent, fieldOpen), rightMenu = menuize(rightLines, ansSent);
+  const mainMenu = menuize(mainLines, fieldOpen), rightMenu = menuize(rightLines);
   const linesFor = { tree: treeLines, main: mainMenu, right: rightMenu };
   /* 主のウィンドウを部品で作るか。issue の設計と差分の表示も部品で作る。会話・issue の会話・ファイルはバッファのまま。ターミナルは端末の表示 */
   const itemMain = side === "list" || side === "table" || (v.s === "issue" && (v.tab === 1 || v.tab === 2));

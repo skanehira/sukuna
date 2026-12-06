@@ -839,7 +839,7 @@ it("欠番回復後もツールの行先、質問の回答と展開済みの差�
     "  ▸ 結果を表示 (1 行)",
     ...Array.from({ length: 26 }, (_, index) => `${index + 1} +line${index + 1}`),
     "Q1. 続ける?",
-    "はい  ✓ 送った回答",
+    "はい",
     "あなた",
     "Q1: はい",
     "AI",
@@ -1424,8 +1424,8 @@ it("履歴では未送信のまま片づけた選択肢を表示だけにし、�
       { kind: "text", text: "方式A", action: undefined },
       { kind: "text", text: "方式B", action: undefined },
       { kind: "ask", text: "Q1. 新しい質問", action: undefined },
-      { kind: "menu", text: "方式A  この選択肢を選ぶ", action: "conversation.answered" },
-      { kind: "menu", text: "方式B  ✓ 送った回答", action: "conversation.answered" },
+      { kind: "menu", text: "方式A", action: "conversation.answered" },
+      { kind: "menu", text: "方式B", action: "conversation.answered" },
       { kind: "text", text: "→ あなたの回答: 続けてください", action: undefined },
     ]);
   } finally {
@@ -1444,8 +1444,8 @@ it("選択式の質問のメニューの行は、問いごとのボタンの並�
     }
 
     expect(runs).toEqual([
-      ["方式A  この選択肢を選ぶ", "方式B  この選択肢を選ぶ", "Q1 に文章で答える"],
-      ["方式A  この選択肢を選ぶ", "方式B  この選択肢を選ぶ", "Q2 に文章で答える"],
+      ["方式A", "方式B", "Q1 に文章で答える"],
+      ["方式A", "方式B", "Q2 に文章で答える"],
       ["回答をまとめて送る (0 / 2 件)  答えていない質問が 2 件ある"],
     ]);
   } finally {
@@ -1476,13 +1476,13 @@ it("改行を含む質問文と回答は 1 行ずつに分けて表示し、選�
       { kind: "text", text: "いっぽう", action: undefined, seqLine: 3 },
       {
         kind: "menu",
-        text: "方式A  この選択肢を選ぶ",
+        text: "方式A",
         action: "conversation.choice.0.0",
         seqLine: 4,
       },
       {
         kind: "menu",
-        text: "方式B  この選択肢を選ぶ",
+        text: "方式B",
         action: "conversation.choice.0.1",
         seqLine: 5,
       },

@@ -880,15 +880,10 @@ export class ConversationSession {
       const choices = item.options.map((option, choice): LineInfo => {
         if (display === "retired") return { kind: "text", text: option.label, seq: question.seq };
         const selected = answer?.choices.includes(option.label) ?? false;
-        const description = selected
-          ? pending
-            ? "✓ 選んだ (まだ送っていない)"
-            : "✓ 送った回答"
-          : "この選択肢を選ぶ";
         return {
           kind: "menu",
-          text: `${option.label}  ${description}`,
-          cols: [option.label, description],
+          text: option.label,
+          cols: [option.label],
           action: pending ? `conversation.choice.${index}.${choice}` : "conversation.answered",
           done: selected,
           group: `question:${index}`,
