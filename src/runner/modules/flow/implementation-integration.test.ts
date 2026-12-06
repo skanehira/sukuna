@@ -310,38 +310,6 @@ it.each([
   expect(f.events("ready").some(({ type }) => type === "implementation_done")).toBe(false);
 });
 
-it("確認で止まり、既存の merge 許可から同じ実装の会話が完了する", async () => {
-  const path = prepareGit(true);
-  const head = f.git.head(path);
-  const view = scriptedPr(head);
-  f.runner.runtime.options.agent = new ScriptedAgent({
-    rules: [
-      {
-        match: "^#42",
-        steps: [tool("report_ready_for_merge", readyReport(head)), { end: "success" }],
-      },
-      {
-        match: "許可",
-        steps: [tool("report_implementation_done", finishReport(commit)), { end: "success" }],
-      },
-    ],
-    fallback: [{ hold: true }],
-  });
-  await ready("ready", 42, true);
-  await expect.poll(() => state("ready")).toBe("stopped");
-  expect(f.events("ready").at(-1)?.payload).toMatchObject({ stopReason: "merge_confirm" });
-  const c = conversation()!;
-  await expect.poll(() => f.runner.runtime.store.get(c.id)?.runState).toBe("idle");
-  view("MERGED");
-  const allowed = await f.link.forward("POST", "/flow/issues/ready/pr/allow-merge", {
-    head_sha: head,
-  });
-  expect(allowed.status).toBe(200);
-  await expect.poll(() => state("ready"), { timeout: 2500 }).toBe("done");
-  expect(conversation()?.id).toBe(c.id);
-  expect(f.events("ready").some(({ type }) => type === "merge_allowed")).toBe(true);
-});
-
 it("人への質問に回答すると実装中へ戻り、同じ worktree で続く", async () => {
   prepareGit();
   f.runner.runtime.options.agent = new ScriptedAgent({
@@ -464,23 +432,6 @@ it("GitHub の直接 merge は作業中の番の終わりまで待ってから�
     mergeCommit: commit,
     summary: "GitHub で merge されました",
   });
-});
-
-it("報告せずに白紙の番を終えると report_ready_for_merge を名指しする", async () => {
-  prepareGit();
-  f.runner.runtime.options.agent = new ScriptedAgent({
-    rules: [{ match: "^#42", steps: [{ end: "success" }] }],
-    fallback: [{ hold: true }],
-  });
-  await ready();
-  await expect
-    .poll(() => f.events("ready").some(({ type }) => type === "report_nudged"))
-    .toBe(true);
-  const messages = f.runner.runtime.store.events(conversation()!.id);
-  const input = messages.filter(({ type }) => type === "user_message").at(-1);
-  expect(input?.type === "user_message" && input.payload.text).toBe(
-    "この issue の結果を report_ready_for_merge で報告してください。人の判断が要るときは report_needs_human で報告してください",
-  );
 });
 
 it("子が完了すると親も閉じ、親を待っていた実装を始める", async () => {

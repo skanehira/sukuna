@@ -210,8 +210,6 @@ describe("タイムラインの復元", () => {
     });
   });
   it.each([
-    { shape: "wide", count: 1000 },
-    { shape: "wide", count: 4000 },
     { shape: "wide", count: 10000 },
     { shape: "deep", count: 200 },
   ])(

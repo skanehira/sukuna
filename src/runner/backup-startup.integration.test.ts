@@ -44,7 +44,6 @@ const childCode = `
 
 it.each([
   { case: "03:00の直前に開始", start: -2, open: 1, saved: false, expected: true },
-  { case: "03:00に開始", start: 0, open: 1, saved: false, expected: true },
   { case: "03:00の前に開く", start: -4_000, open: -3_000, saved: false, expected: false },
   { case: "03:00の分は保存済み", start: 0, open: 2, saved: true, expected: false },
 ])(

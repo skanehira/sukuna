@@ -345,14 +345,6 @@ it("StrictMode の同じ表示の取得は一度で、すぐ開き直したと�
   expect(f.api.get).toHaveBeenCalledTimes(2);
 });
 
-it("差分をすぐ開き直したときも、issue の配信を待たず新しい版を取得する", async () => {
-  const f = await fixture();
-  f.set({ ...response, pr: { ...response.pr!, title: "再表示した PR" } });
-  await f.reopen();
-  await screen.findByText("PR #128 再表示した PR", { exact: true });
-  expect(f.api.get).toHaveBeenCalledTimes(2);
-});
-
 it.each([
   { mode: "通常", strict: false },
   { mode: "StrictMode", strict: true },

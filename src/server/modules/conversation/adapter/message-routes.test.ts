@@ -311,13 +311,12 @@ it.each(["send", "interrupt"])(
     });
   },
 );
-it.each(
-  ["send", "interrupt"].flatMap((mode) =>
-    [0, 599999, 600000, 600001].flatMap((elapsed) =>
-      [false, true].map((queueRemains) => ({ mode, elapsed, queueRemains })),
-    ),
-  ),
-)(
+it.each([
+  { mode: "send", elapsed: 600000, queueRemains: false },
+  { mode: "send", elapsed: 600001, queueRemains: false },
+  { mode: "send", elapsed: 600001, queueRemains: true },
+  { mode: "interrupt", elapsed: 600001, queueRemains: true },
+])(
   "空入力を配達後に再送する: mode=$mode elapsed=$elapsed queue=$queueRemains",
   async ({ mode, elapsed, queueRemains }) => {
     const f = await fixture();

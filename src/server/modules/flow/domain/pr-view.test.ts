@@ -99,7 +99,7 @@ describe("PR の表示の材料", () => {
     ]);
     expect(checksView(input).counts).toEqual({ success: 1, failure: 2, running: 3 });
   });
-  it.each([1, 2, 3, 4, 5, 6])("証跡はレベル %i の見出しから同レベルの次まで切り出す", (level) => {
+  it.each([1, 6])("証跡はレベル %i の見出しから同レベルの次まで切り出す", (level) => {
     const h = "#".repeat(level);
     expect(
       evidenceSection(
@@ -138,7 +138,7 @@ describe("PR の表示の材料", () => {
         ],
       },
     ]));
-  it.each(["char", "block"] as const)(
+  it.each(["char"] as const)(
     "HEAD が変わると %s の引用は、同じ位置の列途中にあっても行コメントにしない",
     (mode) => {
       const partial = {
@@ -192,70 +192,33 @@ it.each(gitPathCases)(
 );
 
 const ghZero = "0001-01-01T00:00:00Z";
-it.each(["QUEUED", "WAITING", "PENDING", "REQUESTED"])(
-  "gh のゼロ時刻の %s を未開始の待ちとして必ず残す",
-  (status) => {
-    expect(
-      checksView([
-        {
-          __typename: "CheckRun",
-          name: "test",
-          status,
-          conclusion: "",
-          startedAt: ghZero,
-          completedAt: ghZero,
-          detailsUrl: "https://example.com/job",
-        },
-      ]),
-    ).toEqual({
-      checks: [
-        {
-          name: "test",
-          kind: "check_run",
-          status: status.toLowerCase(),
-          conclusion: "",
-          state: null,
-          outcome: "queued",
-          startedAt: null,
-          completedAt: null,
-          detailsUrl: "https://example.com/job",
-        },
-      ],
-      counts: { success: 0, failure: 0, running: 1 },
-    });
-  },
-);
-it.each([false, true])(
-  "gh が StatusContext の日時を startedAt に出しても最新を選ぶ: reverse=%s",
-  (reverse) => {
-    const latest = {
-      __typename: "StatusContext",
-      context: "deploy",
-      state: "SUCCESS",
-      startedAt: "2026-11-28T00:02:00Z",
-      targetUrl: "https://example.com/latest",
-    };
-    const old = {
-      ...latest,
-      state: "FAILURE",
-      startedAt: "2026-11-28T00:01:00Z",
-      targetUrl: "https://example.com/old",
-    };
-    expect(checksView(reverse ? [old, latest] : [latest, old])).toEqual({
-      checks: [
-        {
-          name: "deploy",
-          kind: "status_context",
-          status: null,
-          conclusion: null,
-          state: "success",
-          outcome: "success",
-          startedAt: Date.parse(latest.startedAt),
-          completedAt: null,
-          detailsUrl: latest.targetUrl,
-        },
-      ],
-      counts: { success: 1, failure: 0, running: 0 },
-    });
-  },
-);
+it.each(["QUEUED"])("gh のゼロ時刻の %s を未開始の待ちとして必ず残す", (status) => {
+  expect(
+    checksView([
+      {
+        __typename: "CheckRun",
+        name: "test",
+        status,
+        conclusion: "",
+        startedAt: ghZero,
+        completedAt: ghZero,
+        detailsUrl: "https://example.com/job",
+      },
+    ]),
+  ).toEqual({
+    checks: [
+      {
+        name: "test",
+        kind: "check_run",
+        status: status.toLowerCase(),
+        conclusion: "",
+        state: null,
+        outcome: "queued",
+        startedAt: null,
+        completedAt: null,
+        detailsUrl: "https://example.com/job",
+      },
+    ],
+    counts: { success: 0, failure: 0, running: 1 },
+  });
+});

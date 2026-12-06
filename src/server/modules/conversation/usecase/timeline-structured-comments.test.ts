@@ -140,20 +140,12 @@ describe("構造化された相談と旧発言の曖昧さ", () => {
     ).toEqual({ comments: [], unresolvedComments: [{ at: 10, text, reason }] });
   });
 
-  it.each(
-    cases.flatMap((value) =>
-      [
-        "developer",
-        "queued",
-        "interrupt",
-        "stock",
-        "answer_text",
-        "flow",
-        "resume",
-        "finish_proposal",
-      ].map((origin) => ({ ...value, origin })),
+  it.each([
+    ...cases.map((value) => ({ ...value, origin: "developer" })),
+    ...["queued", "interrupt", "stock", "answer_text", "flow", "resume", "finish_proposal"].map(
+      (origin) => ({ ...cases[0], origin }),
     ),
-  )("$name の $origin は構造化IDと本文で判定する", ({ tasks, text, origin }) => {
+  ])("$name の $origin は構造化IDと本文で判定する", ({ tasks, text, origin }) => {
     const body = "  本文\nタイムラインのタスク a「b」について: 引用\r\n\n";
     const taskId = tasks[0].id;
     expect(

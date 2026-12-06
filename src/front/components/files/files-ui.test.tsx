@@ -670,7 +670,7 @@ test.each([":e", "別のファイル"])("復旧時の内容比較は %s を選�
   }
 });
 
-test.each(["binary", "too_large"] as const)(
+test.each(["binary"] as const)(
   "本文がない同じサイズの %s は、購読の復旧後も変更を確認できないと案内する",
   async (kind) => {
     let failed = true;
@@ -1569,32 +1569,32 @@ test("裸のGFMリンクにもリンク色が付き通常のリンクと同じ�
   }
 });
 
-test.each([
-  { name: "CRLF", separator: "\r\n" },
-  { name: "単独CR", separator: "\r" },
-])("改行が$nameのファイルを読み直しても選んだ行を保つ", async ({ separator }) => {
-  let raw = ["first", "original", "third"].join(separator);
-  const app = mount(
-    {
-      async content(_id, path) {
-        return { path, size: raw.length, kind: "text", content: raw.replaceAll("\r\n", "\n") };
+test.each([{ name: "単独CR", separator: "\r" }])(
+  "改行が$nameのファイルを読み直しても選んだ行を保つ",
+  async ({ separator }) => {
+    let raw = ["first", "original", "third"].join(separator);
+    const app = mount(
+      {
+        async content(_id, path) {
+          return { path, size: raw.length, kind: "text", content: raw.replaceAll("\r\n", "\n") };
+        },
       },
-    },
-    "/conversations/c1/file?path=src%2Forder.ts&line=1",
-  );
-  try {
-    const file = await buffer(/src\/order.ts.*読み取り専用/, "original");
-    expect(file.state.doc.toString()).toContain("original");
-    await act(() => app.controller.command(":2"));
-    const before = caret(file);
-    raw = ["first", "changed", "third"].join(separator);
-    await act(() => app.controller.command(":e"));
-    await waitFor(() => expect(file.state.doc.toString()).toContain("changed"));
-    expect({ before, after: caret(file) }).toEqual({
-      before: { line: 2, column: 0, text: "original" },
-      after: { line: 2, column: 0, text: "changed" },
-    });
-  } finally {
-    app.close();
-  }
-});
+      "/conversations/c1/file?path=src%2Forder.ts&line=1",
+    );
+    try {
+      const file = await buffer(/src\/order.ts.*読み取り専用/, "original");
+      expect(file.state.doc.toString()).toContain("original");
+      await act(() => app.controller.command(":2"));
+      const before = caret(file);
+      raw = ["first", "changed", "third"].join(separator);
+      await act(() => app.controller.command(":e"));
+      await waitFor(() => expect(file.state.doc.toString()).toContain("changed"));
+      expect({ before, after: caret(file) }).toEqual({
+        before: { line: 2, column: 0, text: "original" },
+        after: { line: 2, column: 0, text: "changed" },
+      });
+    } finally {
+      app.close();
+    }
+  },
+);

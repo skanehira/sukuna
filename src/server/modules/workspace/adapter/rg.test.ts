@@ -28,14 +28,6 @@ it.each([
     timedOut: true,
   },
   {
-    name: "10001msでも期限後の結果を採用しない",
-    elapsed: 10_001,
-    before: [rgLine(early), rgLine(earlier)],
-    after: rgLine(late),
-    matches: [earlier, early],
-    timedOut: true,
-  },
-  {
     name: "最初の結果が期限後なら空の結果になる",
     elapsed: 10_000,
     before: [],

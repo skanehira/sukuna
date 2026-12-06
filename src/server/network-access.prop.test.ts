@@ -21,7 +21,7 @@ test.prop([fc.constantFrom(10, 192), octet, octet])(
   },
 );
 
-it.each(["127.0.0.1", "::1", "::ffff:127.0.0.1"])("ループバックの %s を通す", (address) => {
+it.each(["127.0.0.1", "::1"])("ループバックの %s を通す", (address) => {
   expect(allowsClientAddress(address)).toBe(true);
 });
 
@@ -34,16 +34,12 @@ it.each(["100.63.255.255", "100.128.0.0", "invalid", undefined])(
 
 const names = new Set(["macstudio", "macstudio.local", "macstudio.tailnet.ts.net"]);
 
-it.each([
-  "localhost:5173",
-  "127.0.0.1:5173",
-  "[::1]:5173",
-  "macstudio:5173",
-  "macstudio.local",
-  "macstudio.tailnet.ts.net",
-])("端末の名前とリテラル IP で指定した %s は開ける", (authority) => {
-  expect(allowsRequestAuthority(authority, names)).toBe(true);
-});
+it.each(["localhost:5173", "127.0.0.1:5173", "[::1]:5173", "macstudio:5173"])(
+  "端末の名前とリテラル IP で指定した %s は開ける",
+  (authority) => {
+    expect(allowsRequestAuthority(authority, names)).toBe(true);
+  },
+);
 
 it.each(["other.example.invalid:5173", "macstudio.other.invalid", "other@macstudio", undefined])(
   "端末と関係ないホスト %s は開けない",

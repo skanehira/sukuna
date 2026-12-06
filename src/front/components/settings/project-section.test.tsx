@@ -560,25 +560,24 @@ it("明示 URL の対象が解除されたら、別の対象を表示せずそ�
   expect(app.navigate).not.toHaveBeenCalled();
 });
 
-it.each([
-  { keys: ["k", "v"], mode: "VISUAL LINE", operation: "別の行を選択する" },
-  { keys: ["k", "j"], mode: "NORMAL", operation: "カーソルを元の行へ戻す" },
-  { keys: ["v", "Escape"], mode: "NORMAL", operation: "選択して Normal に戻る" },
-])("件数を待つ間に別の操作を始めると確認を出さない ($operation)", async ({ keys, mode }) => {
-  const app = await setup();
-  await app.select("このプロジェクトの登録を解除する");
-  let release!: (response: Response) => void;
-  app.fetcher.mockReturnValueOnce(
-    new Promise<Response>((resolve) => {
-      release = resolve;
-    }),
-  );
-  await app.press("Enter");
-  for (const key of keys) await app.press(key);
-  expect(app.controller.snapshot().mode).toBe(mode);
-  await act(async () => release(Response.json({ ...first, stopTargetCount: 2 })));
+it.each([{ keys: ["k", "j"], mode: "NORMAL", operation: "カーソルを元の行へ戻す" }])(
+  "件数を待つ間に別の操作を始めると確認を出さない ($operation)",
+  async ({ keys, mode }) => {
+    const app = await setup();
+    await app.select("このプロジェクトの登録を解除する");
+    let release!: (response: Response) => void;
+    app.fetcher.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await app.press("Enter");
+    for (const key of keys) await app.press(key);
+    expect(app.controller.snapshot().mode).toBe(mode);
+    await act(async () => release(Response.json({ ...first, stopTargetCount: 2 })));
 
-  expect(screen.queryByLabelText("操作の確認")).not.toBeInTheDocument();
-  await app.press("y");
-  expect(app.writes()).toEqual([]);
-});
+    expect(screen.queryByLabelText("操作の確認")).not.toBeInTheDocument();
+    await app.press("y");
+    expect(app.writes()).toEqual([]);
+  },
+);

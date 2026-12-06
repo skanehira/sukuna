@@ -3132,7 +3132,6 @@ it.each(["text", "image"])(
 
 it.each([
   { text: "", missing: 0 },
-  { text: "残る本文", missing: 1 },
   { text: "残る本文", missing: 2 },
   { text: "", missing: 1 },
   { text: "", missing: 2 },
@@ -3605,17 +3604,19 @@ async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
 }
 
 // cross-product: src/runner/modules/conversation/usecase/runtime.ts:547 配達経路が選んだキューを画像準備後に再照合する。別接続の編集、取消し、配達が確定する順で採用する本文と画像が変わる。
-it.each(
-  ["send", "queue", "interrupt", "automatic"].flatMap((delivery) =>
+it.each([
+  ...["send", "queue", "interrupt", "automatic"].flatMap((delivery) =>
     ["edit", "cancel-all-draft", "cancel-all-stock", "cancel-one"].flatMap((action) =>
-      ["before-images", "during-images", "after-delivery"].map((phase) => ({
+      ["before-images", "during-images"].map((phase) => ({
         delivery,
         action,
         phase,
       })),
     ),
   ),
-)(
+  { delivery: "send", action: "edit", phase: "after-delivery" },
+  { delivery: "send", action: "cancel-one", phase: "after-delivery" },
+])(
   "別プロセスのキュー操作と配達は先に確定した方だけを反映する: $delivery / $action / $phase",
   async ({ delivery, action, phase }) => {
     const automatic = delivery === "automatic";

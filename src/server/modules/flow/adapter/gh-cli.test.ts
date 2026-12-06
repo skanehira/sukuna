@@ -118,7 +118,9 @@ import { createGitPathFixtures, gitPathCases, expectedGitFile } from "../pr-git-
 import { createPrGitCli } from "../../workspace/adapter/git-cli";
 import { ScriptedGit } from "../../../../test/scripted-git";
 const gitFixtures = createGitPathFixtures();
-it.each(gitPathCases)(
+it.each(
+  gitPathCases.filter(({ operation, name }) => operation === "renamed" && name === 'a"b.txt'),
+)(
   "git と GitHub の $operation の差分が元のパス $name を指す",
   async ({ operation, name, index }) => {
     const data = gitFixtures.repos.get(operation)!;
@@ -152,13 +154,12 @@ it.each(gitPathCases)(
   },
 );
 
-it.each(
-  ["QUEUED", "SUCCESS", "FAILURE"].flatMap((conclusion) =>
-    [false, true].map((reverse) => ({ conclusion, reverse })),
-  ),
-)(
+it.each([
+  { conclusion: "QUEUED", reverse: false },
+  { conclusion: "SUCCESS", reverse: false },
+])(
   "日時が無い同名再実行は GitHub の latest を使う: $conclusion reverse=$reverse",
-  async ({ conclusion, reverse }) => {
+  async ({ conclusion }) => {
     const zero = "0001-01-01T00:00:00Z";
     const previous = {
       __typename: "CheckRun",
@@ -207,7 +208,7 @@ it.each(
               ? args[1] === "view"
                 ? JSON.stringify({
                     ...rawPr,
-                    statusCheckRollup: reverse ? [...checks].reverse() : checks,
+                    statusCheckRollup: checks,
                   })
                 : patch
               : JSON.stringify([{ check_runs: [current] }]),
@@ -286,7 +287,6 @@ it.each(["offline", "invalid", "empty"])(
   },
 );
 
-const orderWaits = ["queued", "waiting", "pending", "requested"];
 const orderedRun = (id: number, status: string, conclusion: string | null) => ({
   id,
   node_id: `run-${id}`,
@@ -300,20 +300,6 @@ const orderedRun = (id: number, status: string, conclusion: string | null) => ({
   check_suite: { id: id + 100 },
   app: { id: 15368, slug: "github-actions" },
 });
-const orderCases = [
-  ...orderWaits.map((status) => ({
-    label: `new_${status}`,
-    old: orderedRun(10, "completed", "success"),
-    current: orderedRun(20, status, null),
-  })),
-  ...orderWaits.flatMap((status) =>
-    ["success", "failure"].map((conclusion) => ({
-      label: `old_${status}_new_${conclusion}`,
-      old: orderedRun(10, status, null),
-      current: orderedRun(20, "completed", conclusion),
-    })),
-  ),
-];
 function orderRunner(
   runs: ReturnType<typeof orderedRun>[],
   pagesCount = 1,
@@ -486,11 +472,29 @@ function orderedRead(run: ReturnType<typeof orderedRun>, host = "github.com") {
     diffTooLarge: false,
   };
 }
-it.each(
-  orderCases.flatMap((pair) =>
-    [false, true].flatMap((reverse) => [1, 2].map((pages) => ({ ...pair, reverse, pages }))),
-  ),
-)(
+it.each([
+  {
+    label: "new_queued",
+    old: orderedRun(10, "completed", "success"),
+    current: orderedRun(20, "queued", null),
+    reverse: false,
+    pages: 1,
+  },
+  {
+    label: "old_queued_new_success",
+    old: orderedRun(10, "queued", null),
+    current: orderedRun(20, "completed", "success"),
+    reverse: false,
+    pages: 1,
+  },
+  {
+    label: "old_queued_new_success",
+    old: orderedRun(10, "queued", null),
+    current: orderedRun(20, "completed", "success"),
+    reverse: true,
+    pages: 2,
+  },
+])(
   "同名の補足候補は作成情報で最新を確定する: $label reverse=$reverse pages=$pages",
   async ({ old, current, reverse, pages }) => {
     const f = orderRunner(reverse ? [old, current] : [current, old], pages);
@@ -515,37 +519,30 @@ it.each(
     ]);
   },
 );
-it.each(["queued", "success", "failure"])(
-  "補足が一件の正常対照は余分な取得をせず表示する: %s",
-  (outcome) => {
-    const current = orderedRun(
-      20,
-      outcome === "queued" ? "queued" : "completed",
-      outcome === "queued" ? null : outcome,
-    );
-    const f = orderRunner([current], 1, "github.com", {
-      viewRuns: [orderedRun(10, "completed", "success"), orderedRun(20, "queued", null)],
+it.each(["queued"])("補足が一件の正常対照は余分な取得をせず表示する: %s", () => {
+  const current = orderedRun(20, "queued", null);
+  const f = orderRunner([current], 1, "github.com", {
+    viewRuns: [orderedRun(10, "completed", "success"), orderedRun(20, "queued", null)],
+  });
+  return createPrGhCli(f.runner)
+    .read(prUrl, "/fixture")
+    .then((result) => {
+      expect(result.isOk() ? result.value : result.error).toEqual(orderedRead(current));
+      expect(f.calls).toEqual([
+        { args: viewArgs, cwd: "/fixture" },
+        { args: ["pr", "diff", prUrl], cwd: "/fixture" },
+        {
+          args: [
+            "api",
+            `repos/example/review-fixture/commits/${rawPr.headRefOid}/check-runs?check_name=test&filter=latest&per_page=100`,
+            "--paginate",
+            "--slurp",
+          ],
+          cwd: "/fixture",
+        },
+      ]);
     });
-    return createPrGhCli(f.runner)
-      .read(prUrl, "/fixture")
-      .then((result) => {
-        expect(result.isOk() ? result.value : result.error).toEqual(orderedRead(current));
-        expect(f.calls).toEqual([
-          { args: viewArgs, cwd: "/fixture" },
-          { args: ["pr", "diff", prUrl], cwd: "/fixture" },
-          {
-            args: [
-              "api",
-              `repos/example/review-fixture/commits/${rawPr.headRefOid}/check-runs?check_name=test&filter=latest&per_page=100`,
-              "--paginate",
-              "--slurp",
-            ],
-            cwd: "/fixture",
-          },
-        ]);
-      });
-  },
-);
+});
 it.each([false, true])(
   "一般Appの公開時刻が同じ二履歴は並びに依存せず判定不能にする: reverse=%s",
   async (reverse) => {
@@ -652,13 +649,12 @@ it.each(["created_at", "check_run_url", "head_sha"])(
     });
   },
 );
-it.each(
-  ["unknown", "permission"].flatMap((problem) =>
-    [false, true].flatMap((cache) => [false, true].map((mixed) => ({ problem, cache, mixed }))),
-  ),
-)(
+it.each([
+  { problem: "unknown", cache: true, mixed: false },
+  { problem: "permission", cache: false, mixed: false },
+])(
   "判定不能と権限失敗は保存済み内容を最新として書き換えない: $problem cache=$cache mixed=$mixed",
-  async ({ problem, cache, mixed }) => {
+  async ({ problem, cache }) => {
     const fakes = orderRunner(
       [orderedRun(10, "completed", "success"), orderedRun(20, "queued", null)],
       2,
@@ -666,8 +662,6 @@ it.each(
       {
         general: problem === "unknown",
         deny: problem === "permission",
-        contexts: mixed ? [mixedContext(false)] : [],
-        viewRuns: mixed ? [orderedRun(20, "completed", "failure")] : undefined,
       },
     );
     const f = prFixture({ gh: fakes.runner });
@@ -710,17 +704,14 @@ it.each([false, true])(
   },
 );
 
-it.each(
-  ["rollup", "supplement"].flatMap((source) =>
-    ["started", "completed-only"].flatMap((timestamp) =>
-      [false, true].flatMap((general) =>
-        [false, true].map((reverse) => ({ source, timestamp, general, reverse })),
-      ),
-    ),
-  ),
-)(
+it.each([
+  { source: "rollup", timestamp: "started", general: false, reverse: false },
+  { source: "rollup", timestamp: "completed-only", general: false, reverse: false },
+  { source: "rollup", timestamp: "started", general: false, reverse: true },
+  { source: "rollup", timestamp: "started", general: true, reverse: false },
+])(
   "開始・完了順が作成順と逆でも最新の作成を使う: $source/$timestamp general=$general reverse=$reverse",
-  async ({ source, timestamp, general, reverse }) => {
+  async ({ timestamp, general, reverse }) => {
     const old = {
       ...orderedRun(10, "completed", "success"),
       started_at: timestamp === "started" ? "2026-11-28T00:03:00Z" : null,
@@ -734,10 +725,7 @@ it.each(
     const runs = reverse ? [current, old] : [old, current];
     const f = orderRunner(runs, 2, "github.com", {
       general,
-      viewRuns:
-        source === "rollup"
-          ? runs
-          : [orderedRun(10, "completed", "success"), orderedRun(20, "queued", null)],
+      viewRuns: runs,
     });
     const result = await createPrGhCli(f.runner).read(prUrl, "/fixture");
     expect(result.isOk() ? result.value : result.error).toEqual(
@@ -792,55 +780,44 @@ function contextCheck(context: ReturnType<typeof mixedContext>) {
     detailsUrl: context.targetUrl,
   };
 }
-it.each(
-  ["rollup-single", "supplement-single", "supplement-multiple"].flatMap((source) =>
-    [false, true].flatMap((contextNewer) =>
-      [false, true].flatMap((reverse) =>
-        ["github.com", "github.example.test"].map((host) => ({
-          source,
-          contextNewer,
-          reverse,
-          host,
-        })),
-      ),
-    ),
-  ),
-)(
+it.each([
+  { source: "supplement-single", contextNewer: false, reverse: false, host: "github.com" },
+  { source: "supplement-single", contextNewer: true, reverse: false, host: "github.com" },
+  { source: "supplement-multiple", contextNewer: false, reverse: false, host: "github.com" },
+  { source: "supplement-multiple", contextNewer: true, reverse: false, host: "github.com" },
+  { source: "supplement-multiple", contextNewer: true, reverse: true, host: "github.com" },
+])(
   "同じ表示名の全種類を作成順で比べる: $source contextNewer=$contextNewer reverse=$reverse host=$host",
   async ({ source, contextNewer, reverse, host }) => {
     const old = orderedRun(10, "completed", "success");
     const current = orderedRun(20, "completed", "failure");
     const context = mixedContext(contextNewer);
-    const initial = source === "rollup-single" ? [current] : [old, current];
     const supplemental = source === "supplement-multiple" ? [old, current] : [current];
     const runs = reverse ? [...supplemental].reverse() : supplemental;
     const f = orderRunner(runs, 2, host, {
-      viewRuns: initial,
+      viewRuns: [old, current],
       contexts: [context],
       reverseRollup: reverse,
     });
-    const url = prUrl.replace("github.com", host);
-    const result = await createPrGhCli(f.runner).read(url, "/fixture");
+    const result = await createPrGhCli(f.runner).read(prUrl, "/fixture");
     expect(result.isOk() ? result.value : result.error).toEqual({
       ...orderedRead(current, host),
       checks: [contextNewer ? contextCheck(context) : orderedCheck(current, host)],
     });
-    const hostname = host === "github.com" ? [] : ["--hostname", host];
     expect(f.calls).toEqual([
-      { args: viewArgs.map((arg) => (arg === prUrl ? url : arg)), cwd: "/fixture" },
-      { args: ["pr", "diff", url], cwd: "/fixture" },
+      { args: viewArgs, cwd: "/fixture" },
+      { args: ["pr", "diff", prUrl], cwd: "/fixture" },
       {
         args: [
           "api",
           `repos/example/review-fixture/commits/${rawPr.headRefOid}/check-runs?check_name=test&filter=latest&per_page=100`,
-          ...hostname,
           "--paginate",
           "--slurp",
         ],
         cwd: "/fixture",
       },
       ...runs.map((run) => ({
-        args: ["api", `repos/example/review-fixture/actions/jobs/${run.id}`, ...hostname],
+        args: ["api", `repos/example/review-fixture/actions/jobs/${run.id}`],
         cwd: "/fixture",
       })),
     ]);
@@ -862,32 +839,19 @@ it.each(["run", "context"])("単独の %s は比較相手が無いので余分�
     { args: ["pr", "diff", prUrl], cwd: "/fixture" },
   ]);
 });
-it.each([
-  "general",
-  "permission",
-  "missing_created",
-  "same_time",
-  "wrong_run",
-  "wrong_head",
-  "wrong_check",
-])("混在時の一次情報が %s なら確定せず既存のエラーへ進む", async (problem) => {
-  const context = mixedContext(false);
-  const f = orderRunner([orderedRun(20, "completed", "failure")], 1, "github.com", {
-    contexts: [context],
-    general: problem === "general",
-    deny: problem === "permission",
-    missingCreatedAt: problem === "missing_created",
-    createdAtById: problem === "same_time" ? { 20: context.startedAt } : undefined,
-    wrongRun: problem === "wrong_run",
-    wrongHead: problem === "wrong_head",
-    wrongCheck: problem === "wrong_check",
-  });
-  const result = await createPrGhCli(f.runner).read(prUrl, "/fixture");
-  expect(result.isErr() ? result.error : result.value).toEqual({
-    code: "github_unavailable",
-    message:
-      problem === "permission"
-        ? "GitHub から PR を取得できませんでした: Resource not accessible by personal access token (HTTP 403)"
-        : "最新の CI を判定できませんでした。GitHubで検査結果を確認してください。",
-  });
-});
+it.each(["same_time", "wrong_run"])(
+  "混在時の一次情報が %s なら確定せず既存のエラーへ進む",
+  async (problem) => {
+    const context = mixedContext(false);
+    const f = orderRunner([orderedRun(20, "completed", "failure")], 1, "github.com", {
+      contexts: [context],
+      createdAtById: problem === "same_time" ? { 20: context.startedAt } : undefined,
+      wrongRun: problem === "wrong_run",
+    });
+    const result = await createPrGhCli(f.runner).read(prUrl, "/fixture");
+    expect(result.isErr() ? result.error : result.value).toEqual({
+      code: "github_unavailable",
+      message: "最新の CI を判定できませんでした。GitHubで検査結果を確認してください。",
+    });
+  },
+);

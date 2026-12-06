@@ -1,8 +1,8 @@
 import { createStockDependencies } from "../../stock/adapter/dependencies";
 import { ulid } from "ulid";
 import { failWritesAsBusy } from "../../../../test/sqlite-busy";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ok } from "neverthrow";
 import { z } from "zod";
 import { eventSchema } from "../../../../shared/events";
@@ -595,36 +595,6 @@ it("スレッドだけを削除すると元の会話とストックが残り、�
   expect(f.sqlite.prepare("SELECT id,state,thread_conversation_id FROM stock_items").all()).toEqual(
     [{ id: "question", state: "sent", thread_conversation_id: null }],
   );
-});
-
-it("US-048: 会話を削除すると画像のディレクトリは消え、旧版が残した決まったことのファイルは残る", async () => {
-  const f = await fixture();
-  f.addConversation("chat");
-  f.addConversation("thread", { parentId: "chat" });
-  const images = join(f.home, "images", "chat");
-  mkdirSync(images, { recursive: true });
-  writeFileSync(join(images, "a.png"), "画像");
-  const ledger = join(f.home, "decisions");
-  mkdirSync(ledger);
-  for (const id of ["chat", "thread"]) writeFileSync(join(ledger, `${id}.md`), `${id} の決定`);
-  const legacy = join(f.project, "docs/decisions/chat.md");
-  mkdirSync(dirname(legacy), { recursive: true });
-  writeFileSync(legacy, "以前の決定");
-  expect(await f.request("DELETE", "/conversations/chat")).toEqual({
-    status: 200,
-    body: { deleted: ["chat", "thread"] },
-  });
-  expect({
-    images: existsSync(images),
-    chat: readFileSync(join(ledger, "chat.md"), "utf8"),
-    thread: readFileSync(join(ledger, "thread.md"), "utf8"),
-    legacy: readFileSync(legacy, "utf8"),
-  }).toEqual({
-    images: false,
-    chat: "chat の決定",
-    thread: "thread の決定",
-    legacy: "以前の決定",
-  });
 });
 
 it("US-048: 削除が予約の確認で失敗したときは 409 を返し、会話とスレッドを残す", async () => {

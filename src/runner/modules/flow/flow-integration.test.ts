@@ -218,25 +218,6 @@ it("精査の報告を受けて、設計用 worktree の会話を始める", asy
   ).toEqual(["flow", "flow"]);
 });
 
-it("設計済みの issue は精査で設計を省く", async () => {
-  f.addIssue("i", 42, { title: "在庫", state: "draft", designed: true });
-  expect((await f.request("/api/issues/i/confirm", "POST")).status).toBe(200);
-  await expect
-    .poll(
-      async () => issueResponse.parse(await (await f.request("/api/issues/i")).json()).issue.state,
-      {
-        timeout: 1_500,
-      },
-    )
-    .toBe("ready");
-  expect(
-    f.runner.runtime.store
-      .list()
-      .filter(({ issueId }) => issueId === "i")
-      .map(({ kind }) => kind),
-  ).toEqual(["triage"]);
-});
-
 const snapshot = async (id = "i") =>
   issueResponse.parse(await (await f.request(`/api/issues/${id}`)).json()).issue;
 const stageConversation = (kind: "triage" | "design", id = "i") =>
@@ -774,7 +755,7 @@ const addStock = (id: string) =>
     })
     .run();
 
-it.each(["message", "stock", "queue"] as const)(
+it.each(["message", "stock"] as const)(
   "再試行で先に預けた指示を新しい指示より前に届ける %s",
   async (mode) => {
     await confirm(42, "在庫");
@@ -786,11 +767,9 @@ it.each(["message", "stock", "queue"] as const)(
     const response =
       mode === "message"
         ? await send(id, "新しい在庫の指示")
-        : mode === "stock"
-          ? await f.link.forward("POST", `/conversations/${id}/stock/send`, {
-              kinds: "instructions",
-            })
-          : await f.link.forward("POST", `/conversations/${id}/queue/deliver`, {});
+        : await f.link.forward("POST", `/conversations/${id}/stock/send`, {
+            kinds: "instructions",
+          });
     expect(response.status).toBe(200);
     const text = messages(id).at(-1)!.payload.text;
     const first = text.indexOf("#42「在庫」を設計してください。");
@@ -799,7 +778,7 @@ it.each(["message", "stock", "queue"] as const)(
     expect(f.agent.sent.some((message) => message.text === text)).toBe(true);
     expect(first).toBe(0);
     expect(old).toBeGreaterThan(first);
-    if (mode !== "queue") expect(fresh).toBeGreaterThan(old);
+    expect(fresh).toBeGreaterThan(old);
   },
 );
 

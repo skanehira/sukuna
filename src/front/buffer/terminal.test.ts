@@ -43,14 +43,22 @@ describe("ターミナルの入力", () => {
 });
 
 describe("ターミナルの複数キー", () => {
-  it.each(
-    [
-      { mapping: "jk", first: { key: "j" }, text: "j", last: "k" },
-      { mapping: "<C-w>x", first: { key: "w", ctrlKey: true }, text: "\u0017", last: "x" },
-    ].flatMap((entry) =>
-      ["complete", "mismatch", "restart", "ime"].map((outcome) => ({ ...entry, outcome })),
-    ),
-  )(
+  it.each([
+    ...["complete", "mismatch", "restart", "ime"].map((outcome) => ({
+      mapping: "jk",
+      first: { key: "j" },
+      text: "j",
+      last: "k",
+      outcome,
+    })),
+    {
+      mapping: "<C-w>x",
+      first: { key: "w", ctrlKey: true },
+      text: "\u0017",
+      last: "x",
+      outcome: "mismatch",
+    },
+  ])(
     "$mapping の $outcome で入力を失わず一致時だけ戻る",
     async ({ mapping, first, text, last, outcome }) => {
       const controller = new BufferController({

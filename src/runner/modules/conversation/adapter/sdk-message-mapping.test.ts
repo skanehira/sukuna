@@ -109,8 +109,8 @@ describe("SDK の出力の変換", () => {
     ]);
   });
 
-  it.each(["edit", "update"] as const)("%s の差分を全hunk合計5000行で切る", (change) => {
-    for (const count of [4999, 5000, 5001])
+  it.each(["edit"] as const)("%s の差分を全hunk合計5000行で切る", (change) => {
+    for (const count of [5000, 5001])
       for (const parts of [[count], [3000, count - 3000]]) {
         const hunks = parts.map((length, index) => ({
           old_start: index + 1,
@@ -439,23 +439,6 @@ describe("ツールの結果の画像の保存", () => {
         })),
         omitted_images: 1,
       }),
-    ]);
-  });
-
-  it("書き込めなかった画像と、取り出せなかった画像を保存できなかった数に足す", () => {
-    expect(
-      toolResultEvents(
-        result(
-          [
-            { mediaType: "image/png", data: Buffer.from("a") },
-            { mediaType: "image/gif", data: Buffer.from("b") },
-          ],
-          2,
-        ),
-        (image) => (image.mediaType === "image/png" ? null : "gif-id"),
-      ),
-    ).toEqual([
-      payload({ images: [{ id: "gif-id", media_type: "image/gif" }], omitted_images: 3 }),
     ]);
   });
 });

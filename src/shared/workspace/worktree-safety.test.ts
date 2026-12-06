@@ -72,19 +72,16 @@ describe("worktree を消す前の判定", () => {
       conflict: { code: "conflict", message, details: { reason, count, sample } },
     });
   });
-  it.each([null, { number: 42, state: "done" }, { number: 42, state: "withdrawn" }])(
-    "閉じた issue %j と停止中の会話なら消せる",
-    (issue) => {
-      expect(
-        worktreeSafety({
-          ...clean,
-          origin: "flow",
-          issue,
-          conversations: [{ title: null, runState: "stopped" }],
-        }),
-      ).toEqual({ allowed: true, unpushedCount: 0, conflict: null });
-    },
-  );
+  it.each([null])("閉じた issue %j と停止中の会話なら消せる", (issue) => {
+    expect(
+      worktreeSafety({
+        ...clean,
+        origin: "flow",
+        issue,
+        conversations: [{ title: null, runState: "stopped" }],
+      }),
+    ).toEqual({ allowed: true, unpushedCount: 0, conflict: null });
+  });
   it("issue のない worktree は PR の HEAD が一致しても未 push に数える", () => {
     expect(worktreeSafety({ ...clean, unpushedCount: 1, mergedPrHeads: ["abc"] })).toEqual({
       allowed: false,

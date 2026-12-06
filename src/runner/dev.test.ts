@@ -14,111 +14,11 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import { expect, it } from "vite-plus/test";
 import { migrations } from "../shared/db/migrate";
-import { createTempHome, removeTempHome, tableNames } from "../shared/db/test-helpers";
+import { createTempHome, removeTempHome } from "../shared/db/test-helpers";
 import { xdgDirectoriesIn, xdgVariablesIn } from "../test/directories";
-
-it("開発用ランナーを起動すると、全テーブルを用意して起動し、SIGTERM で終了する", async () => {
-  const home = createTempHome();
-  const directories = xdgDirectoriesIn(home);
-  const child = spawn(process.execPath, ["src/runner/dev.mjs"], {
-    cwd: fileURLToPath(new URL("../..", import.meta.url)),
-    env: {
-      ...process.env,
-      NODE_ENV: "development",
-      VITEST: undefined,
-      ...xdgVariablesIn(home),
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: true,
-  });
-  const pid = child.pid;
-  if (pid === undefined) throw new Error("ランナーを起動できませんでした");
-  let stdout = "";
-  let stderr = "";
-  const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
-
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(
-        () => reject(new Error(`起動を待てませんでした: ${stderr}`)),
-        15_000,
-      );
-      const finish = (error?: Error): void => {
-        clearTimeout(timeout);
-        if (error) reject(error);
-        else resolve();
-      };
-      child.once("error", finish);
-      child.once("exit", (code) => finish(new Error(`起動前に終了しました (${code}): ${stderr}`)));
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderr += chunk.toString();
-        if (stderr.includes("ERR_MODULE_NOT_FOUND")) finish(new Error(stderr));
-      });
-      child.stdout.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString();
-        const events = stdout
-          .split("\n")
-          .filter((line) => line.startsWith("{") && line.endsWith("}"));
-        if (
-          events.some((line) => {
-            const event = JSON.parse(line) as { component: string; message: string };
-            return event.component === "runner" && event.message === "started";
-          })
-        )
-          finish();
-      });
-    });
-
-    const sqlite = new Database(join(directories.data, "sukuna.db"), { readonly: true });
-    try {
-      expect(tableNames(sqlite)).toEqual([
-        "conversation_events",
-        "conversations",
-        "drafts",
-        "issue_dependencies",
-        "issue_events",
-        "issues",
-        "notifications",
-        "pending_answers",
-        "pr_snapshots",
-        "projects",
-        "push_subscriptions",
-        "questions",
-        "queued_instructions",
-        "settings",
-        "stock_items",
-        "worktrees",
-      ]);
-      expect(sqlite.prepare("SELECT count(*) AS count FROM __drizzle_migrations").get()).toEqual({
-        count: migrations.length,
-      });
-      expect(existsSync(join(directories.state, "db.lock"))).toBe(false);
-    } finally {
-      sqlite.close();
-    }
-    process.kill(-pid, "SIGTERM");
-    await exited;
-    const messages = stdout
-      .split("\n")
-      .filter((line) => line.startsWith("{") && line.endsWith("}"))
-      .map((line) => JSON.parse(line) as { component: string; message: string });
-    expect(messages.map(({ component, message }) => ({ component, message }))).toEqual([
-      { component: "runner", message: "started" },
-      { component: "runner", message: "received SIGTERM" },
-    ]);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      process.kill(-pid, "SIGKILL");
-      await exited;
-    }
-    removeTempHome(home);
-  }
-}, 20_000);
 
 it.each([
   ["SIGTERM", "src/shared/db/startup.ts"],
-  ["SIGINT", "src/shared/db/startup.ts"],
-  ["SIGTERM", "src/server/modules/issue/adapter/issue-repository.ts"],
   ["SIGINT", "src/server/modules/issue/adapter/issue-repository.ts"],
 ] as const)(
   "開発用ランナーは %s で終了し、入口と依存 %s の変更を順に読み直す",

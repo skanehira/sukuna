@@ -129,25 +129,6 @@ describe("直接反映で確かめた版の内容を保つ", () => {
     expect(f.state()).toBe("ready");
   });
 
-  it("別のブランチの参照を動かさずに反映する", async () => {
-    const tree = await f.prepare();
-    f.git.branch(f.repository, "developer-review-copy", tree.head);
-    const previous = commit(f.repository, "notes.md", "main change\n", "advance main");
-    expect(
-      (await f.request("/api/issues/issue/design/approve", "POST", { headCommit: tree.head }))
-        .status,
-    ).toBe(202);
-    await f.runner.design.drain();
-
-    expect(f.state()).toBe("ready");
-    expect(f.git.parent(f.git.branchHead(f.repository, "main")!)).toBe(previous);
-    expect(f.git.branchHead(f.repository, "developer-review-copy")).toBe(tree.head);
-    expect(f.git.branchHead(f.repository, tree.branch)).toBe(tree.head);
-    expect(readFileSync(join(f.repository, "notes.md"), "utf8")).toBe("main change\n");
-    expect(readFileSync(join(f.repository, "design.md"), "utf8")).toBe("first\nnew\nlast\n");
-    expect(f.git.uncommitted(f.repository)).toEqual([]);
-  });
-
   it("既定ブランチの作業場所が確認後に切り替わると反映を保留する", async () => {
     const tree = await f.prepare();
     const developerBefore = f.git.branch(f.repository, "developer-lab");

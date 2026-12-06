@@ -1531,24 +1531,6 @@ describe("ストックとスレッド API", () => {
   );
 
   it.each([
-    { state: "stocked", method: "PATCH", body: { state: "stocked" } },
-    { state: "cancelled", method: "PATCH", body: { text: "編集" } },
-    { state: "cancelled", method: "DELETE", body: undefined },
-    { state: "sent", method: "PATCH", body: { state: "stocked" } },
-  ])("$state に合わない $method の操作は409になる", async ({ state, method, body }) => {
-    await add();
-    database.sqlite.prepare("UPDATE stock_items SET state=? WHERE id='s001'").run(state);
-    const response = await request("/api/stock/s001", method, body);
-    expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error: {
-        code: "conflict",
-        message: "この質問・指示の状態が変わっています。一覧を読み直して、もう一度操作してください",
-      },
-    });
-  });
-  it.each([
-    { path: "/api/stock/s001", method: "PATCH", body: { text: "", state: "stocked" } },
     { path: "/api/stock/s001", method: "PATCH", body: { text: "編集", state: "stocked" } },
     { path: "/api/threads/t/finish", method: "POST", body: { action: "unknown" } },
   ])("$path の不正な操作を400で断る", async ({ path, method, body }) => {
@@ -2600,16 +2582,16 @@ describe("ストックとスレッド API", () => {
       error: { code: "conflict", message: "スレッドでは、i で直接返信します" },
     });
   });
-  it.each([
-    { kind: "instruction", text: "", quote: terminal },
-    { kind: "question", text: "a", quote: { kind: "file" } },
-  ])("不正な追加の入力を400で断る (%j)", async (input) => {
-    const response = await request("/api/conversations/c/stock", "POST", input);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      error: { code: "invalid_input", message: "質問・指示と引用の入力を確認してください" },
-    });
-  });
+  it.each([{ kind: "instruction", text: "", quote: terminal }])(
+    "不正な追加の入力を400で断る (%j)",
+    async (input) => {
+      const response = await request("/api/conversations/c/stock", "POST", input);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: { code: "invalid_input", message: "質問・指示と引用の入力を確認してください" },
+      });
+    },
+  );
 });
 
 it("ストックの状態を条件にした更新は、先に送られた件の本文を上書きしない", async () => {

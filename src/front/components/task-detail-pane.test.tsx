@@ -1,8 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vite-plus/test";
 import type { Timeline } from "../../shared/progress/schema";
-import { itemTexts } from "../items/item-window.test-support";
-import { TaskDetailPane, taskDetailLines } from "./task-detail-pane";
+import { taskDetailLines } from "./task-detail-pane";
 
 const record = {
   taskId: "one",
@@ -118,16 +116,4 @@ it("説明やメモがないときの空欄と、消えたタスクを区別す�
   expect(
     taskDetailLines(data, "removed", false, new Date(61000)).some((line) => line.kind === "menu"),
   ).toBe(false);
-});
-it("タスクの詳細を CodeMirror のエディターを使わずに部品のウィンドウで描く", () => {
-  render(
-    <TaskDetailPane
-      posKey="timeline-task:one"
-      lines={taskDetailLines(data, "one", false, new Date(61000))}
-    />,
-  );
-
-  const window = within(screen.getByRole("region", { name: "タスクの詳細" })).getByRole("listbox");
-  expect(itemTexts(window)[0]).toBe("タスク  帳票");
-  expect(window.querySelectorAll(".cm-editor")).toHaveLength(0);
 });

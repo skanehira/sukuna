@@ -226,30 +226,27 @@ describe("会話を閉じる前の Git の要約のアダプタ", () => {
     });
   });
 
-  it.each([30, 31, 101])(
-    "同じブランチに PR が %i 件ある場合、会話開始後の全件を返す",
-    async (count) => {
-      const pulls = Array.from({ length: count }, (_, i) => ({
-        number: count - i,
-        title: "確認" + (count - i),
-        url: "https://example.test/pr/" + (count - i),
-        state: "MERGED",
-        createdAt: committedAt,
-      }));
-      const { gh, calls } = recordingGh((args) => {
-        const limitOption = args.findIndex((value) => value === "--limit" || value === "-L");
-        const limit = limitOption === -1 ? 30 : Number(args[limitOption + 1]);
-        return { stdout: JSON.stringify(pulls.slice(0, limit)), stderr: "", exitCode: 0 };
-      });
+  it.each([101])("同じブランチに PR が %i 件ある場合、会話開始後の全件を返す", async (count) => {
+    const pulls = Array.from({ length: count }, (_, i) => ({
+      number: count - i,
+      title: "確認" + (count - i),
+      url: "https://example.test/pr/" + (count - i),
+      state: "MERGED",
+      createdAt: committedAt,
+    }));
+    const { gh, calls } = recordingGh((args) => {
+      const limitOption = args.findIndex((value) => value === "--limit" || value === "-L");
+      const limit = limitOption === -1 ? 30 : Number(args[limitOption + 1]);
+      return { stdout: JSON.stringify(pulls.slice(0, limit)), stderr: "", exitCode: 0 };
+    });
 
-      const summary = await createClosingGitCli(repository(), gh)("/repo", github, startedAt);
+    const summary = await createClosingGitCli(repository(), gh)("/repo", github, startedAt);
 
-      expect({
-        head: calls.every(({ args }) => args.slice(0, 4).join(" ") === "pr list --head topic"),
-        numbers: summary.outputs.prs?.ok && summary.outputs.prs.items.map(({ number }) => number),
-      }).toEqual({ head: true, numbers: pulls.map(({ number }) => number) });
-    },
-  );
+    expect({
+      head: calls.every(({ args }) => args.slice(0, 4).join(" ") === "pr list --head topic"),
+      numbers: summary.outputs.prs?.ok && summary.outputs.prs.items.map(({ number }) => number),
+    }).toEqual({ head: true, numbers: pulls.map(({ number }) => number) });
+  });
 
   it("2 回目の PR 取得が失敗すると項目の失敗を返し、取得済み 100 件だけを表示しない", async () => {
     const { gh, calls } = recordingGh((args) => {

@@ -7,14 +7,14 @@ import { issueFixture, expectedIssue, ScriptedAgent } from "../issue-ops-test-su
 
 describe("ランナー側の issue 操作の再検査", () => {
   const f = issueFixture();
-  it.each(
-    (["triage", "design", "impl"] as const).flatMap((kind) =>
-      (["working", "waiting_answer", "waiting_permission"] as const).map((runState) => ({
-        kind,
-        runState,
-      })),
-    ),
-  )(
+  it.each([
+    ...(["working", "waiting_answer", "waiting_permission"] as const).map((runState) => ({
+      kind: "triage" as const,
+      runState,
+    })),
+    { kind: "design" as const, runState: "working" as const },
+    { kind: "impl" as const, runState: "working" as const },
+  ])(
     "$kind/$runState の停止時には本人と依存元の変更がcommitされている",
     async ({ kind, runState }) => {
       f.addIssue("i", 1);

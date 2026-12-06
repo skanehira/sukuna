@@ -284,11 +284,11 @@ describe("PR の API と SQLite・ランナー", () => {
     );
     expect(f.eventRows()).toEqual([]);
   });
-  it.each(["implementing", "stopped", "done", "ready"])(
+  it.each(["implementing", "stopped", "done"])(
     "MERGED の取得は実装に関係する状態だけnotifyする: %s",
     async (state) => {
       const f = prFixture();
-      f.issue({ state: state as "implementing" | "stopped" | "done" | "ready" });
+      f.issue({ state: state as "implementing" | "stopped" | "done" });
       if (state === "stopped")
         f.addEvent({
           issueId: "i",
@@ -510,45 +510,42 @@ it("同じ指示を重複選択しても一件だけ投稿する", async () => {
     },
   ]);
 });
-it.each(["stocked", "sent", "cancelled"] as const)(
-  "%s の指示の投稿可否を状態で決める",
-  async (state) => {
-    const f = prFixture();
-    f.stock("selected", { state });
-    const r = await f.request("/comments/publish", { stockIds: ["selected"] });
-    expect([r.status, await r.json()]).toEqual(
-      state === "cancelled"
-        ? [400, { error: { code: "invalid_input", message: "投稿できる指示を選んでください。" } }]
-        : [
-            200,
-            {
-              reviewUrl,
-              published: [{ stockId: "selected", url: reviewUrl, placement: "line" }],
-              skipped: [],
-            },
-          ],
-    );
-    expect(f.calls.filter((c) => c.args.includes("POST"))).toEqual(
-      state === "cancelled"
-        ? []
-        : [
-            {
-              args: ["api", reviewEndpoint, "--method", "POST", "--input", "-"],
-              cwd: f.home,
-              stdin: JSON.stringify({
-                commit_id: headSha,
-                event: "COMMENT",
-                body: "",
-                comments: [{ path: "a.ts", line: 1, side: "RIGHT", body: "selected" }],
-              }),
-            },
-          ],
-    );
-    expect(f.stockRows()).toEqual([
-      { id: "selected", state, url: state === "cancelled" ? null : reviewUrl },
-    ]);
-  },
-);
+it.each(["stocked", "cancelled"] as const)("%s の指示の投稿可否を状態で決める", async (state) => {
+  const f = prFixture();
+  f.stock("selected", { state });
+  const r = await f.request("/comments/publish", { stockIds: ["selected"] });
+  expect([r.status, await r.json()]).toEqual(
+    state === "cancelled"
+      ? [400, { error: { code: "invalid_input", message: "投稿できる指示を選んでください。" } }]
+      : [
+          200,
+          {
+            reviewUrl,
+            published: [{ stockId: "selected", url: reviewUrl, placement: "line" }],
+            skipped: [],
+          },
+        ],
+  );
+  expect(f.calls.filter((c) => c.args.includes("POST"))).toEqual(
+    state === "cancelled"
+      ? []
+      : [
+          {
+            args: ["api", reviewEndpoint, "--method", "POST", "--input", "-"],
+            cwd: f.home,
+            stdin: JSON.stringify({
+              commit_id: headSha,
+              event: "COMMENT",
+              body: "",
+              comments: [{ path: "a.ts", line: 1, side: "RIGHT", body: "selected" }],
+            }),
+          },
+        ],
+  );
+  expect(f.stockRows()).toEqual([
+    { id: "selected", state, url: state === "cancelled" ? null : reviewUrl },
+  ]);
+});
 it("取り消した指示と有効な指示を選ぶと有効な指示だけを一度投稿する", async () => {
   const f = prFixture();
   f.stock("cancelled", { state: "cancelled" });

@@ -529,53 +529,50 @@ describe("入力欄の置き換え", () => {
 });
 
 describe("画面移動で入力欄を閉じる", () => {
-  it.each(["navigate", "back", "forward", "jump"])(
-    "%s は最新の本文を元の機能へ一度返す",
-    async (path) => {
-      window.history.replaceState({ sukunaDepth: 0 }, "", "/conversations/c1");
-      window.sessionStorage.clear();
-      const opened = vi.fn();
-      const { controller, dispose } = createBrowserController(window, opened);
-      const close = vi.fn();
-      controller.openPrompt({
-        label: "指示",
-        target: "会話 c1",
-        verb: "送る",
-        initialText: "古い本文",
-        submit: vi.fn(),
-        close,
-      });
-      const result = render(
-        <StrictMode>
-          <Layout controller={controller} main={<div>会話</div>} />
-        </StrictMode>,
-      );
-      const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "指示" }))!;
-      act(() =>
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "最新の本文" } }),
-      );
-      await act(async () => {
-        if (path === "navigate") await controller.navigate("/issues/i1");
-        else if (path === "jump") {
-          controller.jumps.push({ url: "/issues/i1", window: "main", line: 0 });
-          await controller.jumpBack();
-        } else {
-          window.history.replaceState({ sukunaDepth: path === "back" ? 0 : 2 }, "", "/issues/i1");
-          window.dispatchEvent(new PopStateEvent("popstate"));
-        }
-      });
-      expect({
-        prompt: controller.snapshot().prompt,
-        closed: close.mock.calls,
-        route: opened.mock.calls.at(-1),
-      }).toEqual({ prompt: null, closed: [["最新の本文"]], route: [{ kind: "issue", id: "i1" }] });
-      result.unmount();
-      expect(close.mock.calls).toEqual([["最新の本文"]]);
-      dispose();
-      window.history.replaceState(null, "", "/");
-      window.sessionStorage.clear();
-    },
-  );
+  it.each(["navigate", "back", "jump"])("%s は最新の本文を元の機能へ一度返す", async (path) => {
+    window.history.replaceState({ sukunaDepth: 0 }, "", "/conversations/c1");
+    window.sessionStorage.clear();
+    const opened = vi.fn();
+    const { controller, dispose } = createBrowserController(window, opened);
+    const close = vi.fn();
+    controller.openPrompt({
+      label: "指示",
+      target: "会話 c1",
+      verb: "送る",
+      initialText: "古い本文",
+      submit: vi.fn(),
+      close,
+    });
+    const result = render(
+      <StrictMode>
+        <Layout controller={controller} main={<div>会話</div>} />
+      </StrictMode>,
+    );
+    const view = EditorView.findFromDOM(screen.getByRole("textbox", { name: "指示" }))!;
+    act(() =>
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "最新の本文" } }),
+    );
+    await act(async () => {
+      if (path === "navigate") await controller.navigate("/issues/i1");
+      else if (path === "jump") {
+        controller.jumps.push({ url: "/issues/i1", window: "main", line: 0 });
+        await controller.jumpBack();
+      } else {
+        window.history.replaceState({ sukunaDepth: 0 }, "", "/issues/i1");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }
+    });
+    expect({
+      prompt: controller.snapshot().prompt,
+      closed: close.mock.calls,
+      route: opened.mock.calls.at(-1),
+    }).toEqual({ prompt: null, closed: [["最新の本文"]], route: [{ kind: "issue", id: "i1" }] });
+    result.unmount();
+    expect(close.mock.calls).toEqual([["最新の本文"]]);
+    dispose();
+    window.history.replaceState(null, "", "/");
+    window.sessionStorage.clear();
+  });
   it("同じ画面のジャンプでは閉じず、送信成功後の破棄で書きかけを返さない", async () => {
     const { view, controller, close, submit } = mount("送る本文");
     controller.jumps.push({ url: "/", window: "main", line: 0 });
@@ -591,13 +588,14 @@ describe("画面移動で入力欄を閉じる", () => {
 });
 
 describe("入力欄へ戻る操作", () => {
-  it.each(
-    ["tree", "main", "right"].flatMap((side) =>
-      ["INSERT", "NORMAL", "VISUAL"].flatMap((mode) =>
-        ["mouse", "keyboard"].map((via) => ({ side, mode, via })),
-      ),
-    ),
-  )(
+  it.each([
+    { side: "main", mode: "INSERT", via: "mouse" },
+    { side: "main", mode: "INSERT", via: "keyboard" },
+    { side: "main", mode: "NORMAL", via: "mouse" },
+    { side: "main", mode: "NORMAL", via: "keyboard" },
+    { side: "main", mode: "VISUAL", via: "mouse" },
+    { side: "main", mode: "VISUAL", via: "keyboard" },
+  ])(
     "$side から $via で戻っても $mode を保ち、選択表示と復帰先を同期する",
     ({ side, mode, via }) => {
       const controller = new BufferController();

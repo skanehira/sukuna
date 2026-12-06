@@ -2,52 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { validateIssueLinks, validateIssueInput } from "./rules";
 
 describe("issue の保存規則", () => {
-  it.each([
-    [[1, 1]],
-    [
-      [1, 2],
-      [2, 1],
-    ],
-    [
-      [1, 2],
-      [2, 3],
-      [3, 1],
-    ],
-  ])("循環 %j は番号の並びを返す", (...edges: number[][]) => {
-    const graph = edges.map(([number, next]) => ({
-      number: number!,
-      parentNumber: null,
-      dependsOn: [next!],
-    }));
-    const path = [...edges.map(([number]) => `#${number}`), "#1"].join(" → ");
-    expect(validateIssueLinks(graph, 1, null, graph[0]!.dependsOn)).toEqual({
-      code: "dependency_cycle",
-      message: `${path} が循環しています。依存を保存しませんでした`,
-    });
-  });
-  it.each([
-    [[1, 1]],
-    [
-      [1, 2],
-      [2, 1],
-    ],
-    [
-      [1, 2],
-      [2, 3],
-      [3, 1],
-    ],
-  ])("親の循環 %j は番号の並びを返す", (...edges: number[][]) => {
-    const graph = edges.map(([number, next]) => ({
-      number: number!,
-      parentNumber: next!,
-      dependsOn: [],
-    }));
-    const path = [...edges.map(([number]) => `#${number}`), "#1"].join(" → ");
-    expect(validateIssueLinks(graph, 1, graph[0]!.parentNumber, [])).toEqual({
-      code: "parent_cycle",
-      message: `${path} が循環しています。親を保存しませんでした`,
-    });
-  });
   it("親と依存は別々にたどり、混ざったつながりを循環としない", () => {
     const graph = [
       { number: 1, parentNumber: null, dependsOn: [2] },

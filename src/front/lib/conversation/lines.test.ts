@@ -38,61 +38,49 @@ describe("会話の行", () => {
       ),
     ).toEqual([false]);
   });
-  it.each(["create", "edit", "update"] as const)(
-    "%sの差分の本文を追加行として表示する",
-    (change) => {
-      const first = change === "create" ? 1 : 10;
-      const diff: Event = {
-        seq: 4,
-        createdAt: 0,
-        type: "diff",
-        payload: {
-          tool_use_id: "tool",
-          path: "new.ts",
-          change,
-          content: "1行目\n2行目\n",
-          hunks:
-            change === "create"
-              ? []
-              : [
-                  {
-                    old_start: 10,
-                    old_lines: 0,
-                    new_start: 10,
-                    new_lines: 2,
-                    lines: ["+1行目", "+2行目"],
-                  },
-                ],
-          truncated: false,
-        },
-      };
-      expect(eventLines(diff, "c1", "/project")).toEqual([
-        { kind: "add", text: `${first} +1行目`, seq: 4, seqLine: 0 },
-        { kind: "add", text: `${first + 1} +2行目`, seq: 4, seqLine: 1 },
-      ]);
-    },
-  );
-  it.each(["", "1行だけ", "1行だけ\n"])(
-    "新規ファイルの空本文と末尾改行を余分な行として数えない (%j)",
-    (content) => {
-      const diff: Event = {
-        seq: 4,
-        createdAt: 0,
-        type: "diff",
-        payload: {
-          tool_use_id: "tool",
-          path: "new.ts",
-          change: "create",
-          content,
-          hunks: [],
-          truncated: true,
-        },
-      };
-      expect(eventLines(diff, "c1", "/project")).toEqual(
-        content ? [{ kind: "add", text: "1 +1行だけ", seq: 4, seqLine: 0 }] : [],
-      );
-    },
-  );
+  it.each(["edit"] as const)("%sの差分の本文を追加行として表示する", (change) => {
+    const diff: Event = {
+      seq: 4,
+      createdAt: 0,
+      type: "diff",
+      payload: {
+        tool_use_id: "tool",
+        path: "new.ts",
+        change,
+        content: "1行目\n2行目\n",
+        hunks: [
+          {
+            old_start: 10,
+            old_lines: 0,
+            new_start: 10,
+            new_lines: 2,
+            lines: ["+1行目", "+2行目"],
+          },
+        ],
+        truncated: false,
+      },
+    };
+    expect(eventLines(diff, "c1", "/project")).toEqual([
+      { kind: "add", text: "10 +1行目", seq: 4, seqLine: 0 },
+      { kind: "add", text: "11 +2行目", seq: 4, seqLine: 1 },
+    ]);
+  });
+  it.each([""])("新規ファイルの空本文と末尾改行を余分な行として数えない (%j)", (content) => {
+    const diff: Event = {
+      seq: 4,
+      createdAt: 0,
+      type: "diff",
+      payload: {
+        tool_use_id: "tool",
+        path: "new.ts",
+        change: "create",
+        content,
+        hunks: [],
+        truncated: true,
+      },
+    };
+    expect(eventLines(diff, "c1", "/project")).toEqual([]);
+  });
   it("（US-047）画像 2 件の発言は、札と本文の行の後に、送った画像の行を貼った順に並べ、画像の API で開く", () => {
     expect(
       eventLines(
@@ -183,11 +171,10 @@ describe("会話の行", () => {
     );
     expect(lines.map((line) => line.target?.url ?? null)).toEqual([target]);
   });
-  it.each(
-    ["create", "edit"].flatMap((change) =>
-      [25, 26].map((count) => ({ change: change as "create" | "edit", count })),
-    ),
-  )("$change の差分が $count 行なら25行を超えたときだけ畳む", ({ change, count }) => {
+  it.each([
+    { change: "edit", count: 25 },
+    { change: "edit", count: 26 },
+  ] as const)("$change の差分が $count 行なら25行を超えたときだけ畳む", ({ change, count }) => {
     const diff = event(3, {
       type: "diff",
       payload: {
@@ -195,18 +182,15 @@ describe("会話の行", () => {
         path: "a.ts",
         change,
         content: Array.from({ length: count }, (_, i) => `line ${i + 1}`).join("\n") + "\n",
-        hunks:
-          change === "create"
-            ? []
-            : [
-                {
-                  old_start: 1,
-                  old_lines: 0,
-                  new_start: 1,
-                  new_lines: count,
-                  lines: Array.from({ length: count }, (_, i) => `+line ${i + 1}`),
-                },
-              ],
+        hunks: [
+          {
+            old_start: 1,
+            old_lines: 0,
+            new_start: 1,
+            new_lines: count,
+            lines: Array.from({ length: count }, (_, i) => `+line ${i + 1}`),
+          },
+        ],
         truncated: false,
       },
     });

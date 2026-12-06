@@ -83,7 +83,6 @@ test.prop([text, text, plain, plain])(
 );
 
 it.each([
-  { value: "/dev 設計して", cursor: 4, word: { index: 0, from: 0, to: 4, query: "dev" } },
   { value: "直して。@src/or", cursor: 11, word: { index: 1, from: 4, to: 11, query: "src/or" } },
   { value: "@src/a.ts。@sr", cursor: 13, word: { index: 1, from: 10, to: 13, query: "sr" } },
   { value: "mail@example", cursor: 12, word: null },

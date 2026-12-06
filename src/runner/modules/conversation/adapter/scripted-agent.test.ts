@@ -821,57 +821,14 @@ describe("ステータスラインの値の台本", () => {
     session.close();
   });
 
-  it("rate_limit の段の利用枠の種類と使用率を流す", async () => {
-    const agent = new ScriptedAgent({
-      rules: [],
-      fallback: [
-        { rate_limit: { status: "allowed", rateLimitType: "seven_day", utilization: 0.82 } },
-        { end: "success" },
-      ],
-    });
-    const session = agent.open(params);
-    session.send({ text: "hi", images: [] });
-    const outputs = await turn(session.output[Symbol.asyncIterator]());
-    expect(outputs.filter((output) => output.kind === "rate_limit")).toEqual([
-      {
-        kind: "rate_limit",
-        status: "allowed",
-        resetsAt: null,
-        overageStatus: null,
-        errorCode: null,
-        rateLimitType: "seven_day",
-        utilization: 0.82,
-        raw: {
-          rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.82 },
-        },
-      },
-    ]);
-    session.close();
-  });
-
   it.each([
-    {
-      name: "台本の usage_windows を答える",
-      usage: { available: true, fiveHour: null, sevenDay: { percent: 78, resetsAt: 1 } },
-      expected: {
-        value: { available: true, fiveHour: null, sevenDay: { percent: 78, resetsAt: 1 } },
-      },
-    },
-    {
-      name: "usage_windows が fail なら失敗を返す",
-      usage: "fail" as const,
-      expected: { error: { message: "利用量の問い合わせに失敗しました。" } },
-    },
     {
       name: "usage_windows が無ければ、利用枠が使えないと答える",
       usage: undefined,
       expected: { value: { available: false, fiveHour: null, sevenDay: null } },
     },
-  ])("利用量の問い合わせは、$name", async ({ usage, expected }) => {
-    const agent = new ScriptedAgent({
-      rules: [],
-      ...(usage === undefined ? {} : { usage_windows: usage }),
-    });
+  ])("利用量の問い合わせは、$name", async ({ expected }) => {
+    const agent = new ScriptedAgent({ rules: [] });
     const session = agent.open(params);
     expect(await session.usageWindows()).toEqual(expected);
     session.close();

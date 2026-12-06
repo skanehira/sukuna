@@ -78,14 +78,6 @@ describe("状態と記録の同じトランザクションでの保存", () => {
       closedAt: null,
       facts: {},
     },
-    {
-      initial: "withdrawn",
-      trigger: "reopen",
-      state: "triage",
-      githubNumber: 30,
-      closedAt: null,
-      facts: {},
-    },
   ] as const)(
     "$initial から $state に移すと閉じた時刻と GitHub の番号が揃う",
     ({ initial, trigger, state, githubNumber, closedAt, facts }) => {

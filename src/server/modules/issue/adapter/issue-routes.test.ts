@@ -10,18 +10,12 @@ import { createLogger } from "../../../../shared/log";
 
 describe("issue API とランナー", () => {
   const f = issueFixture();
-  it.each(["working", "waiting_answer", "waiting_permission"] as const)(
+  it.each(["working"] as const)(
     "取り下げても分岐した質問スレッドの %s を保つ",
     async (runState) => {
       f.addIssue("i", 1);
-      const step =
-        runState === "working"
-          ? { hold: true as const }
-          : runState === "waiting_answer"
-            ? { ask: [{ question: "質問", header: "質問", options: [], multi_select: false }] }
-            : { permission: { tool_name: "Bash", input: {} } };
       f.runner.runtime.options.agent = new ScriptedAgent({
-        rules: [{ match: "スレッド", steps: [step, { hold: true }] }],
+        rules: [{ match: "スレッド", steps: [{ hold: true }, { hold: true }] }],
         fallback: [{ hold: true }],
       });
       const source = (

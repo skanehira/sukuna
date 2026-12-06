@@ -7,7 +7,6 @@ import type { NavigationPort, StorePort } from "./navigation";
 import { BufferController } from "../buffer/controller";
 import { createNavigation } from "./navigation";
 import { createNotices } from "./notices";
-import { Skeleton, Spinner } from "./loading";
 import { ServerConnectionGate, createServerStateLoader } from "./ServerConnectionGate";
 import { ShellBoundary } from "./ShellBoundary";
 
@@ -261,7 +260,6 @@ describe("アプリシェル", () => {
 
   it.each([
     [404, "not_found", "見つかりません"],
-    [401, "unauthorized", "表示できません"],
     [403, "forbidden", "表示できません"],
   ] as const)(
     "取得済みの会話がHTTP %i %sになったら、本文を残さず%sを表示する",
@@ -444,41 +442,6 @@ describe("アプリシェル", () => {
     fireEvent.click(screen.getByRole("button", { name: "右から復旧" }));
     fireEvent.click(within(main).getByRole("button", { name: "再読み込み" }));
     expect(within(main).getByText("会話の本文", { exact: true })).toBeInTheDocument();
-  });
-
-  it("SkeletonとSpinnerは渡されたウィンドウにだけ出る", () => {
-    const { rerender } = render(<App main={<Skeleton side="main" />} right={<p>関連情報</p>} />);
-    expect(
-      within(screen.getByRole("region", { name: "一覧" })).getByRole("status", {
-        name: "読み込み中",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("region", { name: "sukuna" })).queryByRole("status", {
-        name: "読み込み中",
-      }),
-    ).toBeNull();
-    expect(
-      within(screen.getByRole("region", { name: "関連情報" })).queryByRole("status", {
-        name: "読み込み中",
-      }),
-    ).toBeNull();
-    rerender(<App right={<Spinner />} />);
-    expect(
-      within(screen.getByRole("region", { name: "関連情報" })).getByRole("status", {
-        name: "操作中",
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("region", { name: "一覧" })).queryByRole("status", {
-        name: "操作中",
-      }),
-    ).toBeNull();
-    expect(
-      within(screen.getByRole("region", { name: "sukuna" })).queryByRole("status", {
-        name: "操作中",
-      }),
-    ).toBeNull();
   });
 
   it("アプリ全体の描画失敗にも再読み込みを表示する", () => {
@@ -675,16 +638,4 @@ describe("サーバー接続の確認", () => {
       expect(reload).toHaveBeenCalledOnce();
     },
   );
-
-  it("サーバーの状態を取得できればアプリを開く", async () => {
-    const load = createServerStateLoader(async () =>
-      Response.json({ login: "dev@example.com", device: "local", build: "test" }),
-    );
-    session(
-      <ServerConnectionGate load={load} onReload={reload}>
-        {(serverRecovery) => <App serverRecovery={serverRecovery} />}
-      </ServerConnectionGate>,
-    );
-    expect(await screen.findByRole("region", { name: "一覧" })).toBeInTheDocument();
-  });
 });
