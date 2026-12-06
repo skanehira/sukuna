@@ -502,11 +502,11 @@ const HELP = [
   { k: "head", t: "状況を思い出す" },
   hk("Space i", "直近 (判断すること、書きかけ)", "会話"),
   { k: "head", t: "そのほか" },
-  hk("Space o", "issue を作る"), hk("Space t", "タイムライン"), hk("Space e", "ファイルツリー"), hk("Space /", "ファイルの中身を検索"), hk("Space f", "issue と会話を検索"),
+  hk("Space o", "issue を作る"), hk("Space t", "タイムライン"), hk("Space e", "ファイルツリー"), hk("Space /", "ファイルの中身を検索"), hk("Space f", "issue と会話を検索"), hk("Space u", "通知の領域へ移る"),
   hk("Space k", "worktree"), hk("Space g", "ターミナル"), hk("Ctrl+]", "Normal へ戻る", "ターミナル"),
   { k: "head", t: "コマンド" },
   hk(":h", "このヘルプ"), hk(":home", "一覧"), hk(":set", "設定"), hk(":issue 43", "番号の issue を開く"), hk(":project shop-api", "プロジェクトを開く"),
-  hk(":pause / :resume", "自動フローを止める / 再開する"), hk(":stop", "AI を止める", "会話"), hk(":q", "右のウィンドウを閉じる。無ければ戻る"), hk(":map <キー> <コマンド>", "キーの割り当てを変える (すべてのキーを変えられる)"),
+  hk(":pause / :resume", "自動フローを止める / 再開する"), hk(":stop", "AI を止める", "会話"), hk(":q", "右のウィンドウを閉じる。無ければ戻る"), hk(":messages", "このタブで出したメッセージの一覧"), hk(":map <キー> <コマンド>", "キーの割り当てを変える (すべてのキーを変えられる)"),
   { k: "head", t: "移動と選択 (Vim と同じ)" },
   hk("h j k l", "1 文字・1 行"), hk("w b e", "単語"), hk("0 ^ $", "行頭・行末"), hk("gg / G", "先頭・末尾"), hk("{ }", "段落"), hk("Ctrl+d / Ctrl+u", "半画面"),
   hk("/ ? n N *", "検索"), hk("f t ; ,", "行の中の文字へ"), hk("v / V / Ctrl+v", "文字・行・矩形の選択"), hk("iw ap など", "テキストオブジェクト", "選択中"), hk("y", "コピー"),
@@ -695,7 +695,7 @@ const KEYS = [
   ["<Space>q", "question"], ["<Space>c", "instruct"], ["<Space>sq", "sendq"], ["<Space>sc", "sendc"], ["<Space>sa", "senda"],
   ["<Space>i", "recent"],
   ["<Space>l", "stock"], ["<Space>r", "thread"], ["<Space>a", "subagents"], ["<Space>t", "timeline"], ["<Space>e", "files"], ["<Space>b", "convs"], ["<Space>z", "closeconv"], ["<Space>k", "worktree"],
-  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "starter"], ["<Space>x", "stop"],
+  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "starter"], ["<Space>u", "notifications"], ["<Space>x", "stop"],
 ];
 Vim.unmap("<Space>");
 Vim.unmap("<C-w>", "normal");
@@ -703,7 +703,7 @@ KEYS.forEach(([k, name, ctx]) => { Vim.defineAction("app_" + name, (cm, args) =>
 /* Space に続けて押せるキー。Space を押すと、ステータス行の上に候補として出す */
 const WHICH = {
   " ": [["q", "質問"], ["c", "指示"], ["l", "ストック"], ["s", "+送る"], ["r", "スレッド"], ["a", "サブエージェント"], ["i", "直近"], ["t", "タイムライン"], ["e", "ファイル"], ["/", "中身を検索"], ["f", "issue と会話を検索"],
-    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["x", "AI を止める"]],
+    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["u", "通知", "0:通知を開くキー"], ["x", "AI を止める"]],
   " s": [["a", "全部送る"], ["q", "質問だけ送る"], ["c", "指示だけ送る"]],
 };
 
@@ -1460,6 +1460,55 @@ const CONFIRM = { approve: "設計を承認して、実装へ進めますか?", 
 const KIND = { プロンプト: "会話に送る", 質問: "質問", 指示: "指示", 確定事項: "確定事項", 差し戻し: "差し戻しの指摘", 預けた指示の編集: "預けた指示を直す", スレッドへの返信: "スレッドへの返信", 項目: "項目を書く", 回答: "Q2 への回答", パス: "プロジェクトのパス" };
 const TABLES = new Set(["convs", "project", "help", "settings", "issueForm", "search", "grep", "404", "offline", "loading"]);
 const issueOf = (v) => (v.s === "issue" ? ISSUES.find((i) => i.id === v.issue && i.project === v.project) : null);
+/* 通知の見本 (notices.md「通知の領域」「通知の中身」)。新しい順に並べる。
+   kind: decision 判断待ち / instruction 指示待ち / alert AI 側の知らせ。level は AI 側の知らせのエラーで error */
+const NOTES0 = [
+  { id: "n3", kind: "decision", level: "info", title: "#42 在庫の引き当てを追加する (shop-api)", body: "設計の承認を待っています", time: "15:56", go: { s: "issue", project: "shop-api", issue: 42, tab: 1 } },
+  { id: "n2", kind: "instruction", level: "info", title: "README の見直し (notes-cli)", body: "構成の案を 3 つ出しました", time: "15:48", go: { s: "conv", project: "notes-cli", conv: 0 } },
+  { id: "n1", kind: "alert", level: "error", title: "#43 注文 CSV の文字化けを直す (shop-api)", body: "設計書を反映できませんでした", time: "昨日、18:20", go: { s: "issue", project: "shop-api", issue: 43, tab: 0 } },
+];
+const hhmmss = (ms) => new Date(ms).toTimeString().slice(0, 8);
+/* カードの印。判断待ち ? (wait)、指示待ち › (accent)、AI 側の知らせのエラー ! (wait)、それ以外 i (muted) */
+const noteSign = (n) => (n.kind === "decision" ? ["?", "var(--wait)", "判断待ち"] : n.kind === "instruction" ? ["›", "var(--accent)", "指示待ち"] : n.level === "error" ? ["!", "var(--wait)", "エラー"] : ["i", "var(--muted)", "知らせ"]);
+function NoteCard({ n, cur, onPick, onDismiss }) {
+  const [sign, tone, word] = noteSign(n);
+  return (
+    <div role="button" tabIndex={-1} aria-label={`${word}: ${n.title}`} onMouseDown={(e) => e.preventDefault()} onClick={() => onPick(n)}
+      className="group relative flex gap-3 rounded-xl border border-line bg-surface px-3 py-2.5 shadow-float cursor-pointer" style={cur ? { outline: "2px solid var(--accent)", outlineOffset: "1px" } : undefined}>
+      <button tabIndex={-1} aria-label="この通知を消す" onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); onDismiss(n.id); }}
+        className={`absolute -left-2 -top-2 z-10 w-5 h-5 rounded-full border border-line bg-surface text-muted text-[13px] leading-none flex items-center justify-center shadow-float hover:text-ink ${cur ? "" : "opacity-0 group-hover:opacity-100"}`}>×</button>
+      <span className="w-7 h-7 shrink-0 rounded-md flex items-center justify-center font-mono font-bold text-[14px]" style={{ color: tone, background: `color-mix(in srgb, ${tone} 10%, white)` }} title={word}>{sign}</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-baseline gap-2 leading-5"><span className="flex-1 min-w-0 truncate text-[13px] font-bold">{n.title}</span><span className="shrink-0 text-[12px] text-muted">{n.time}</span></div>
+        <p className="text-[13px] leading-5 line-clamp-2">{n.body}</p>
+      </div>
+    </div>
+  );
+}
+/* 通知の領域。主のウィンドウ (右のウィンドウがあれば右のウィンドウ) の右上に、上と右から 8px 離して重ねる。幅 360px */
+function Notices({ view, notes, cur, btn, boxRef, onKey, onPick, onDismiss, onAct, onOpen }) {
+  if (view === "hidden" || (view === "banner" && !notes.length)) return null;
+  const wrap = "absolute top-[44px] right-2 z-20 w-[360px] max-w-[calc(100%-16px)]";
+  if (view === "banner") {
+    const back = Math.min(2, notes.length - 1);
+    return (
+      <div className={wrap} data-sketch-change="0:通知のバナー" style={{ paddingBottom: back * 6 }}>
+        <div className="relative">
+          {back >= 2 && <div aria-hidden="true" onClick={onOpen} className="absolute inset-x-4 top-3 -bottom-3 rounded-xl border border-line bg-surface shadow-float cursor-pointer" />}
+          {back >= 1 && <div aria-hidden="true" onClick={onOpen} className="absolute inset-x-2 top-1.5 -bottom-1.5 rounded-xl border border-line bg-surface shadow-float cursor-pointer" />}
+          <NoteCard n={notes[0]} onPick={onPick} onDismiss={onDismiss} />
+        </div>
+      </div>
+    );
+  }
+  const hb = (n, label) => <button key={n} tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => onAct(n)} className="app-btn" style={cur < 0 && btn === n ? { outline: "2px solid var(--accent)", outlineOffset: "2px", borderColor: "var(--accent)", background: "var(--sel)" } : undefined}><span className="app-cap border border-line rounded leading-4 bg-surface">{n + 1}</span>{label}</button>;
+  return (
+    <div ref={boxRef} tabIndex={-1} role="region" aria-label="通知" onKeyDown={onKey} data-sketch-change="0:通知の一覧" className={`${wrap} flex flex-col gap-2 overflow-auto rounded-xl border border-line bg-ground p-2 shadow-float outline-none`} style={{ maxHeight: "calc(100% - 16px)" }}>
+      <div className="flex items-center gap-2 pl-1"><span className="flex-1 text-[13px] font-bold">通知</span>{hb(0, "表示を減らす")}{notes.length > 0 && hb(1, "すべて消す")}</div>
+      {notes.length ? notes.map((n, i) => <NoteCard key={n.id} n={n} cur={i === cur} onPick={onPick} onDismiss={onDismiss} />) : <p className="px-1 pb-1 text-[13px] text-muted">通知はありません</p>}
+    </div>
+  );
+}
 function PC() {
   const [hist, setHist] = useKept("pc.hist", [{ s: "home" }]);
   const v = hist[hist.length - 1];
@@ -1496,7 +1545,7 @@ function PC() {
   /* ターミナルの Normal モードのカーソル [行, 桁] と、選択の始まり。見本の画面は、出力の 7 行目の語を選んだ状態から始める */
   const [termCur, setTermCur] = useState(() => (load("pc.termDemo", false) === "visual" ? [6, 16] : load("pc.termDemo", false) ? [TERM_DEMO.length - 1, 1] : [0, 1]));
   const [termAnchor, setTermAnchor] = useState(() => (load("pc.termDemo", false) === "visual" ? [6, 3] : null));
-  const [msg, setMsg] = useState(null);
+  const [msg, setMsg] = useState(() => { const m = once("pc.msg"); return m ? { id: 0, ...m, at: Date.now() } : null; });
   /* AI の質問への回答。選んだだけ・書いただけでは送らず、「回答をまとめて送る」で 1 通にして送る */
   const [answers, setAnswers] = useKept("pc.answers", {});
   const [ansSent, setAnsSent] = useKept("pc.ansSent", false);
@@ -1525,15 +1574,23 @@ function PC() {
   const [fieldOpen, setFieldOpen] = useState(() => once("pc.fieldOpen"));
   const [fieldAt] = useState(() => once("pc.fieldAt"));
   const incTimer = useRef(null);
-  const box = useRef(null), views = useRef({}), prev = useRef(null), uid = useRef(0), removed = useRef(null), lead = useRef("");
+  const box = useRef(null), notesBox = useRef(null), views = useRef({}), prev = useRef(null), uid = useRef(0), removed = useRef(null), lead = useRef("");
   const [at2, setAt2] = useState({});
 
-  /* 通知は最新の 1 件だけを、ステータス行のすぐ上に出す。成功・情報は 4 秒、エラーは 10 秒で消える。押すと消え、エラーは Esc でも消える。押してもフォーカスは移さない */
-  const toast = useCallback((t, kind = "info") => {
-    const id = Math.random();
-    setMsg({ id, t, kind, at: Date.now() });
-    setTimeout(() => setMsg((m) => (m && m.id === id ? null : m)), kind === "error" ? 10000 : 4000);
+  /* メッセージは押したキーへの応答で、最新の 1 件だけをステータス行のすぐ上のメッセージ行に出す。時間では消さず、次に操作のキーを押すと消える。
+     出したメッセージは :messages の一覧にも古い順に 100 件まで残す (notices.md「メッセージ行」) */
+  const [msgLog, setMsgLog] = useState(() => once("pc.msgLog") ?? []);
+  const showMessage = useCallback((t, kind = "info") => {
+    const at = Date.now();
+    setMsg({ id: Math.random(), t, kind, at });
+    setMsgLog((xs) => [...xs, { t, kind, at: hhmmss(at) }].slice(-100));
   }, []);
+  /* 通知の領域 (notices.md「通知の領域」)。noteView は hidden (隠れている) / banner (バナー) / open (開いた一覧)。
+     noteCur は開いた一覧のカーソルで、-1 は見出しの行、0 からはカード。見出しの行ではボタンの番号を noteBtn に持つ */
+  const [notes, setNotes] = useKept("pc.notes", NOTES0);
+  const [noteView, setNoteView] = useState(() => once("pc.noteView") ?? "hidden");
+  const [noteCur, setNoteCur] = useState(0), [noteBtn, setNoteBtn] = useState(0);
+  const noteFrom = useRef("main"), noteKey = useRef("");
   const isChat = (x) => x.s === "conv" || (x.s === "issue" && (x.tab || 0) === 0);
   const isWorking = (x) => x.s === "issue" && x.issue === 43 && (x.tab || 0) === 0;
   const hasUnread = (x) => isChat(x) && !isWorking(x) && !seen.has(goKey(x)) && (x.s === "issue" || (x.s === "conv" && x.project === "shop-api" && !x.conv));
@@ -1548,7 +1605,7 @@ function PC() {
     if (["home", "help", "settings", "terminal", "project", "issueForm", "search", "grep"].includes(g.s)) { setRight(null); setRstack([]); }
     setFocus("main"); setMode(g.s === "terminal" ? "TERMINAL" : "NORMAL"); setInput(null);
   }, []);
-  const back = () => { if (hist.length < 2) return toast("これより前の画面はありません"); setOpenResults({}); setHist((h) => h.slice(0, -1)); setMode("NORMAL"); setInput(null); };
+  const back = () => { if (hist.length < 2) return showMessage("これより前の画面はありません"); setOpenResults({}); setHist((h) => h.slice(0, -1)); setMode("NORMAL"); setInput(null); };
   /* 右のウィンドウは、開いた順を覚えておき、Ctrl+h で 1 つ前の表示へ戻れる */
   const openRight = (r) => { if (right && right !== r) setRstack((x) => [...x.filter((y) => y !== r), right]); setRight(r); setFocus("right"); };
   const closeRight = () => { setRight(null); setRstack([]); setFocus(closeFrom?.from || "main"); setCloseFrom(null); };
@@ -1657,6 +1714,7 @@ function PC() {
     : right === "timeline" ? TASK_TREE
     : right === "task" ? TASK_DETAIL
     : right === "files" ? (longTitle ? [...FILES.slice(0, 6), LONG_FILE, ...FILES.slice(6)] : FILES)
+    : right === "messages" ? (msgLog.length ? msgLog.map((m) => ({ k: m.kind === "error" ? "wait" : "text", t: `${m.at}  ${m.kind === "error" ? "! " : ""}${m.t}` })) : [{ k: "note", t: "メッセージはありません" }])
     : right === "worktree" ? [...proj.worktrees.map(([w, br, use]) => ({ k: "wt", cols: [w, br, use], act: "worktree:" + w, wt: w })), { k: "text", t: "" }, { k: "action", t: "worktree を作る", act: "newworktree" }, { k: "note", t: "● は、いま開いている会話か issue が動いている場所です。" }, { k: "note", t: "main はプロジェクトのディレクトリで、worktree を作らない会話はここで動きます。" }]
     : [];
   const wtNow = v.s === "issue" && v.issue ? `issue-${v.issue}` : wt;
@@ -1675,7 +1733,7 @@ function PC() {
     return j >= 0 ? j : i + 1;
   })();
   const setFieldValue = (l, value) => (l.store === "conf" ? setConf : setForm)((f) => ({ ...f, [l.field]: value }));
-  const saveField = (l, value) => { setFieldValue(l, value); toast(`${l.field}を書き換えました`, "ok"); };
+  const saveField = (l, value) => { setFieldValue(l, value); };
   const cursorTo = (n) => setTimeout(() => views.current.main?.setLine?.(n), 0);
   /* 値の欄の行で Enter か i: 文字と数はその場の文字の欄に替え、選択肢は行のすぐ下に開き、切り替えは Enter で切り替える */
   const startField = (l, how) => {
@@ -1700,9 +1758,9 @@ function PC() {
     let value = e.text;
     if (f.type === "number") {
       const t = e.text.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).trim();
-      if (!/^-?\d+$/.test(t) || Number(t) < f.min || Number(t) > f.max) return toast(`${e.field}に書ける値: ${f.min}〜${f.max} の整数`, "error");
+      if (!/^-?\d+$/.test(t) || Number(t) < f.min || Number(t) > f.max) return showMessage(`${e.field}に書ける値: ${f.min}〜${f.max} の整数`, "error");
       value = Number(t);
-    } else if (!e.text.trim() && !f.allowEmpty) return toast(`${e.field}は空にできません`, "error");
+    } else if (!e.text.trim() && !f.allowEmpty) return showMessage(`${e.field}は空にできません`, "error");
     saveField(row, value); setFieldEdit(null); setMode("NORMAL");
   };
   const cancelEdit = () => { if (!fieldEdit) return; setFieldEdit(null); setMode("NORMAL"); };
@@ -1717,13 +1775,12 @@ function PC() {
   };
   const send = (what) => {
     const q = stockHere.filter((s) => s.kind === "質問"), c = stockHere.filter((s) => s.kind === "指示");
-    if (what === "q" && !q.length) return toast("送る質問がありません");
-    if (what === "c" && !c.length) return toast("送る指示がありません");
-    if (!q.length && !c.length) return toast(dest ? "この会話のストックはありません" : "会話か issue を開いてから送ってください");
+    if (what === "q" && !q.length) return showMessage("送る質問がありません");
+    if (what === "c" && !c.length) return showMessage("送る指示がありません");
+    if (!q.length && !c.length) return showMessage(...(dest ? ["この会話のストックはありません"] : ["会話か issue を開いてから送ってください", "error"]));
     const said = [];
     if (what !== "c" && q.length) { setThreads((t) => [...t, ...q.map((x) => ({ ...x, done: false }))]); openRight("thread"); said.push(`質問 ${q.length} 件 (質問ごとにスレッドが始まります)`); }
     if (what !== "q" && c.length) said.push(working ? `指示 ${c.length} 件 (今の作業が終わると届きます)` : `指示 ${c.length} 件 (1 通にまとめて)`);
-    toast(`${dest} に送りました: ${said.join("、")}`, "ok");
     setStock((s) => s.filter((x) => x.ckey !== ckey || (what === "q" ? x.kind !== "質問" : what === "c" ? x.kind !== "指示" : false)));
   };
   const act = (a, sure) => {
@@ -1732,39 +1789,37 @@ function PC() {
     if (CONFIRM[a] && !sure) return setConfirm({ a, t: CONFIRM[a] });
     if (a === "sendanswers") {
       const n = (answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0);
-      if (!n) return toast("回答がまだありません。選択肢を選ぶか、文章で答えてください");
+      if (!n) return showMessage("回答がまだありません。選択肢を選ぶか、文章で答えてください");
       if (n < 2 && !sure) return setConfirm({ a, t: `答えていない質問が ${2 - n} 件あります。このまま送りますか?` });
       setSent((x) => [...x, { key, text: [answers.q1 && `Q1: ${answers.q1}`, answers.q2 && `Q2: ${answers.q2}`].filter(Boolean).join("\n"), images: 0 }]);
-      setAnsSent(true); return toast(`回答 ${n} 件を 1 通にまとめて送りました`, "ok");
+      setAnsSent(true); return;
     }
-    if (a === "approve") { toast("承認しました。設計書を反映し、実装を始めます", "ok"); open({ tab: 0 }, true); }
+    /* 結果が画面に見えるので、メッセージを出さない (notices.md「出さない知らせ」) */
+    if (a === "approve") open({ tab: 0 }, true);
     else if (a === "reject") ask("差し戻し");
     else if (a === "project") ask("パス");
-    else if (a === "merge") toast("merge を許可しました", "ok");
-    else if (a === "stop") toast(working ? `${dest} の AI を止めました。作業は保存され、指示待ちになります` : "止める AI がありません");
-    else if (a === "resume") toast("再開しました", "ok");
-    else if (a === "continue") toast("続きを依頼しました", "ok");
-    else if (a === "draft") toast("下書きを保存しました", "ok");
-    else if (a === "submit") { toast("確定しました。AI が精査を始めます", "ok"); open({ s: "project", project }); }
-    else if (a === "close") toast("issue を取り下げて閉じました");
+    else if (["merge", "resume", "continue", "close"].includes(a)) { /* 何もしない (プロトタイプ) */ }
+    else if (a === "stop") { if (!working) showMessage("止める AI がありません"); }
+    else if (a === "draft") { /* 結果は画面に見えるので出さない */ }
+    else if (a === "submit") open({ s: "project", project });
     else if (a === "sendq") send("q"); else if (a === "sendc") send("c"); else if (a === "senda") send("a");
     else if (["stock", "thread", "recent"].includes(a)) openRight(a);
     else if (name === "finish") ask("確定事項", { text: "期限は決済と同じ 30 分とし、設定値から読む", thread: Number(arg) });
-    else if (name === "close" && arg) { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: true } : x))); toast("スレッドを閉じました。元の箇所の印から開けます"); }
-    else if (name === "halt") toast("スレッドの AI を止めました");
-    else if (name === "reopen") { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: false } : x))); toast("スレッドを再開しました"); }
-    else if (a === "pause") { setPaused((p) => !p); toast(paused ? "自動フローを再開しました" : "自動フローを一時停止しました"); }
-    else if (name === "newconv") { open({ s: "conv", project: arg || project, conv: 0 }); if (!a.endsWith(":main")) setRight(null); toast(`${arg || project} で会話を始めました (プロジェクトのディレクトリ)`); }
-    else if (name === "worktree") { setWt(arg); toast(`worktree ${arg} に切り替えました`); }
-    else if (a === "newworktree") toast("worktree try-2 を作りました", "ok");
-    else if (a === "rmworktree") toast("未 push のコミットがあるため消していません", "error");
-    else if (a === "closeconv" && closeFrom) { const k = goKey(closeFrom.go); setClosed((c) => [...c.filter((x) => x !== k), k]); closeRight(); toast(`会話: ${closeFrom.title} を閉じました。Space b の一覧から開き直せます`, "ok"); }
-    else if (a === "closeconv") { setClosed((c) => [...c.filter((x) => x !== goKey(v)), goKey(v)]); setRight(null); setRstack([]); open({ s: "home" }); toast(`会話: ${convName(v)} を閉じました。Space b の一覧から開き直せます`, "ok"); }
+    else if (name === "close" && arg) { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: true } : x))); showMessage("スレッドを閉じました。元の箇所の印から開けます"); }
+    else if (name === "halt") { /* 何もしない (プロトタイプ) */ }
+    else if (name === "reopen") { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: false } : x))); }
+    else if (a === "pause") { setPaused((p) => !p); }
+    else if (name === "newconv") { open({ s: "conv", project: arg || project, conv: 0 }); if (!a.endsWith(":main")) setRight(null); }
+    else if (name === "worktree") setWt(arg);
+    else if (a === "newworktree") { /* 何もしない (プロトタイプ) */ }
+    else if (a === "rmworktree") showMessage("未 push のコミットがあるため消していません", "error");
+    else if (a === "closeconv" && closeFrom) { const k = goKey(closeFrom.go); setClosed((c) => [...c.filter((x) => x !== k), k]); closeRight(); showMessage(`会話: ${closeFrom.title} を閉じました。Space b の一覧から開き直せます`); }
+    else if (a === "closeconv") { setClosed((c) => [...c.filter((x) => x !== goKey(v)), goKey(v)]); setRight(null); setRstack([]); open({ s: "home" }); showMessage(`会話: ${convName(v)} を閉じました。Space b の一覧から開き直せます`); }
     else if (a === "backconv") closeRight();
-    else if (name === "rmconv") { setGone((g) => [...g, arg]); toast("会話とそのスレッドを削除しました"); }
-    else if (name === "rmkept") { setKeptGone((g) => [...g, Number(arg)]); toast(`worktree ${a.split("/").pop()} を消しました`, "ok"); }
+    else if (name === "rmconv") { setGone((g) => [...g, arg]); }
+    else if (name === "rmkept") { setKeptGone((g) => [...g, Number(arg)]); }
     else if (a === "reload") setHist([{ s: "home" }]);
-    else toast("プロトタイプでは動きを省略しています");
+    else showMessage("プロトタイプでは動きを省略しています");
   };
   const lineNo = (where) => { const w = views.current[where]; return !w ? 0 : w.item ? w.getLine() : w.state.doc.lineAt(w.state.selection.main.head).number - 1; };
   /* 選択中なら選択した範囲、選択していなければカーソルの行を、引用として取り出す */
@@ -1780,7 +1835,7 @@ function PC() {
   };
   /* 引用 1 つごとに文を書いてストックする。印の付いた行で押すと、その件を直す */
   const startStock = (where, kind) => {
-    if (!dest) return toast("送り先の会話がありません。会話か issue を開いてから押してください");
+    if (!dest) return showMessage("送り先の会話がありません。会話か issue を開いてから押してください", "error");
     const old = where === "main" && !views.current.main?.item && !getCM(views.current.main).state.vim.visualMode ? stockAt(lineNo("main")) : null;
     if (old) return ask(old.kind, { ...old });
     ask(kind, { ...picked(where), key: where === "main" ? key : "right", ckey, from: where });
@@ -1788,32 +1843,28 @@ function PC() {
   const submit = (text, images, now) => {
     const i = input; if (!i) return;
     const body = text.trim();
-    if (!body && i.kind !== "差し戻し") { toast("内容が空です。書いてから送ってください", "error"); return; }
+    if (!body && i.kind !== "差し戻し") { showMessage("内容が空です。書いてから送ってください", "error"); return; }
     if (i.kind === "指示" || i.kind === "質問") {
       setStock((s) => (i.id ? s.map((x) => (x.id === i.id ? { ...x, text: body } : x)) : [...s, { id: Date.now(), kind: i.kind, text: body, quote: i.quote, key: i.key, line: i.line, line2: i.line2, ckey: i.ckey }]));
-      toast(i.id ? `${i.kind}を直しました` : `${i.kind}をストックしました。続けて別の箇所にも書けます`, "ok");
     } else if (i.kind === "確定事項") {
       const t = threads.find((x) => x.id === i.thread);
       setStock((s) => [...s, { id: Date.now(), kind: "指示", text: body, quote: ["スレッドの確定事項"], key: t?.key ?? key, line: t?.line ?? 0, line2: t?.line ?? 0, ckey }]);
-      setThreads((ts) => ts.map((x) => (x.id === i.thread ? { ...x, done: true } : x))); setRight("stock"); toast("確定事項を指示としてストックに入れ、スレッドを終えました", "ok");
+      setThreads((ts) => ts.map((x) => (x.id === i.thread ? { ...x, done: true } : x))); setRight("stock");
     } else if (i.kind === "預けた指示の編集") {
       /* Ctrl+Enter では、直した内容を保存してから、届く前の指示をすべて書いた順に 1 通にしてすぐ届ける。書きかけは残る */
       const qs = queue.map((x) => (x.id === i.id ? { ...x, text: body } : x));
-      if (now) { setSent((x) => [...x, { key, text: qs.map((q) => q.text).join("\n"), images }]); setQueue([]); toast(working ? `AI を止めて、届く前の指示 ${qs.length} 件をすぐに送りました` : `届く前の指示 ${qs.length} 件を送りました`, "ok"); }
-      else { setQueue(qs); toast("預けた指示を直しました", "ok"); }
+      if (now) { setSent((x) => [...x, { key, text: qs.map((q) => q.text).join("\n"), images }]); setQueue([]); }
+      else setQueue(qs);
     }
-    else if (i.kind === "回答") { setAnswers((a) => ({ ...a, [i.q]: body })); toast("回答を書きました。「回答をまとめて送る」で送ります", "ok"); }
-    else if (i.kind === "項目") { (i.store === "conf" ? setConf : setForm)((f) => ({ ...f, [i.field]: body })); toast(`${i.field}を書き換えました`, "ok"); }
-    else if (i.kind === "差し戻し") toast("差し戻しました。設計した会話の続きで直します", "ok");
-    else if (i.kind === "スレッドへの返信") toast("スレッドに送りました", "ok");
-    else if (i.kind === "パス") toast("プロジェクトを登録しました", "ok");
-    else if (working && !now) { setQueue((q) => [...q, { id: Date.now(), text: body }]); toast("預けました。今の作業が終わると届きます", "ok"); }
+    else if (i.kind === "回答") setAnswers((a) => ({ ...a, [i.q]: body }));
+    else if (i.kind === "項目") (i.store === "conf" ? setConf : setForm)((f) => ({ ...f, [i.field]: body }));
+    else if (["差し戻し", "スレッドへの返信", "パス"].includes(i.kind)) { /* 何もしない (プロトタイプ) */ }
+    else if (working && !now) setQueue((q) => [...q, { id: Date.now(), text: body }]);
     else {
       /* 割り込みでは、届く前の指示を新しい指示の前に付けて一緒に届ける。閉じた会話は、続きを送ると再開する */
       const held = now ? queue.map((q) => q.text) : [], back = closed.includes(goKey(v));
       setSent((x) => [...x, { key, text: [...held, body].join("\n"), images }]);
       if (back) setClosed((c) => c.filter((x) => x !== goKey(v)));
-      toast(now ? (held.length ? `AI を止めて、届く前の指示 ${held.length} 件と一緒にすぐに送りました` : "AI を止めて、すぐに送りました") : back ? "送りました。会話を再開し、一覧に戻します" : images ? `画像 ${images} 件と一緒に送りました` : "送りました", "ok");
       if (now) setQueue([]);
     }
     if (i.kind === "プロンプト") delete DRAFT[key];
@@ -1825,7 +1876,7 @@ function PC() {
     if (i.kind === "プロンプト") { if (dir > 0) return false; if (text.trim()) DRAFT[key] = text; const q = queue[queue.length - 1]; ask("預けた指示の編集", { text: q.text, id: q.id }); return true; }
     const at = queue.findIndex((x) => x.id === i.id), next = at + dir;
     /* 本文を空にしたまま移ろうとしたら、保存せずに留まる */
-    if (!text.trim()) { toast("内容が空です。取り消すときは、届く前の指示の行で dd を押してください", "error"); return true; }
+    if (!text.trim()) { showMessage("内容が空です。取り消すときは、届く前の指示の行で dd を押してください", "error"); return true; }
     setQueue((qs) => qs.map((x) => (x.id === i.id ? { ...x, text: text.trim() } : x)));
     if (next < 0) return true;
     if (next >= queue.length) ask("プロンプト", { text: DRAFT[key] || "" });
@@ -1833,9 +1884,8 @@ function PC() {
     return true;
   };
   const closeInput = (text) => {
-    if (input?.kind === "預けた指示の編集") { if (!text.trim()) { toast("内容が空です。取り消すときは、届く前の指示の行で dd を押してください", "error"); return; } setQueue((q) => q.map((x) => (x.id === input.id ? { ...x, text: text.trim() } : x))); }
-    else if (input?.kind === "プロンプト") { if (text.trim()) { DRAFT[key] = text; toast("書きかけを残しました。i で続きを書けます"); } else delete DRAFT[key]; }
-    else if (text.trim()) toast(`${KIND[input.kind]}の入力をやめました`);
+    if (input?.kind === "預けた指示の編集") { if (!text.trim()) { showMessage("内容が空です。取り消すときは、届く前の指示の行で dd を押してください", "error"); return; } setQueue((q) => q.map((x) => (x.id === input.id ? { ...x, text: text.trim() } : x))); }
+    else if (input?.kind === "プロンプト") { if (text.trim()) { DRAFT[key] = text; showMessage("書きかけを残しました。i で続きを書けます"); } else delete DRAFT[key]; }
     setFocus(input?.from || "main"); setInput(null); setMode("NORMAL");
   };
   const enter = (where, args) => {
@@ -1843,14 +1893,14 @@ function PC() {
     /* 番号 + Enter は、その番号の操作を実行する (Vim の回数指定と同じ形) */
     if (args?.repeatIsExplicit) {
       at = linesFor[where].findIndex((x) => x.num === args.repeat);
-      if (at < 0) return toast(`${args.repeat} 番の操作は、この画面にありません`);
+      if (at < 0) return showMessage(`${args.repeat} 番の操作は、この画面にありません`);
       const w = views.current[where]; if (w.item) w.setLine(at); else w.dispatch({ selection: { anchor: w.state.doc.line(at + 1).from }, scrollIntoView: true });
     }
     const l = linesFor[where][at]; if (!l) return;
     if (l.groupKey) return setOpenResults((r) => ({ ...r, [l.groupKey]: !r[l.groupKey] }));
     if (l.resultKey) return setOpenResults((r) => ({ ...r, [l.resultKey]: !r[l.resultKey] }));
     if (l.act === "answer") return ask("回答", { q: "q2", text: answers.q2 || "" });
-    if (l.choice) { if (ansSent) return toast("この質問には、回答を送ってあります"); setAnswers((a) => ({ ...a, q1: a.q1 === l.choice ? undefined : l.choice })); return; }
+    if (l.choice) { if (ansSent) return showMessage("この質問には、回答を送ってあります"); setAnswers((a) => ({ ...a, q1: a.q1 === l.choice ? undefined : l.choice })); return; }
     if (l.jump !== undefined) return jump(l.jump);
     if (l.detail !== undefined) { setRight("task"); return; }
     if (l.stock) { const s = stock.find((x) => x.id === l.stock); if (s && s.key === key) jump(s.line); return; }
@@ -1858,7 +1908,7 @@ function PC() {
     if (l.sub) { openRight("subagent"); return; }
     if (l.opt) return pickOption(l);
     if (l.field) return startField(l, "enter");
-    if (l.conv && closed.includes(l.conv)) toast("閉じた会話です。続きを書いて送ると再開します");
+    if (l.conv && closed.includes(l.conv)) showMessage("閉じた会話です。続きを書いて送ると再開します");
     if (l.go) open(l.go); else act(l.act);
   };
   const move = (d) => { const order = ["tree", "main", ...(right ? ["right"] : [])]; setFocus((f) => order[Math.max(0, Math.min(order.length - 1, order.indexOf(f === "prompt" ? "main" : f) + d))]); };
@@ -1866,19 +1916,19 @@ function PC() {
     /* 印から印へは、1 件の先頭の行どうしで移る */
     const ms = [...new Set([...stockHere, ...threadsHere].filter((x) => x.key === key).map((x) => x.line))].sort((a, b) => a - b), c = lineNo("main");
     const t = d > 0 ? ms.find((x) => x > c) : ms.filter((x) => x < c).pop();
-    if (t !== undefined) jump(t); else toast(ms.length ? "これより先に印はありません" : "この画面に質問・指示の印はありません");
+    if (t !== undefined) jump(t); else showMessage(ms.length ? "これより先に印はありません" : "この画面に質問・指示の印はありません");
   };
-  const tabTo = (n) => { if (v.s === "issue") open({ tab: ((n % TABS.length) + TABS.length) % TABS.length }, true); else toast("表示の切り替えは、issue を開いているときに使えます"); };
+  const tabTo = (n) => { if (v.s === "issue") open({ tab: ((n % TABS.length) + TABS.length) % TABS.length }, true); else showMessage("表示の切り替えは、issue を開いているときに使えます"); };
   const onAct = (where) => (name, args) => {
     const cur = () => rightLines[lineNo("right")];
     const M = {
       prompt: () => {
         if (v.s === "terminal" && where === "main") return setMode("TERMINAL");
         if (where === "right" && right === "thread" && live.length) return ask("スレッドへの返信", { from: "right" });
-        if (where === "right" && right === "subagent") return toast("サブエージェントへは送れません。会話の AI に指示を送ってください");
+        if (where === "right" && right === "subagent") return showMessage("サブエージェントへは送れません。会話の AI に指示を送ってください");
         const l = linesFor[where]?.[lineNo(where)];
         if (where === "main" && l?.field) return startField(l, "i");
-        if (!chat) return toast("ここには送り先の会話がありません。会話を開いてから i を押してください");
+        if (!chat) return showMessage("ここには送り先の会話がありません。会話を開いてから i を押してください", "error");
         ask("プロンプト", { text: DRAFT[key] || "" });
       },
       enter: () => enter(where, args),
@@ -1898,7 +1948,7 @@ function PC() {
         if (l.type === "number") setFieldValue(l, Math.max(f.min, Math.min(f.max, Number(l.value) + n)));
         else if (l.type === "choice") { const k = f.options.length, i = f.options.findIndex((o) => o.value === l.value); setFieldValue(l, f.options[(((i + n) % k) + k) % k].value); }
         else return;
-        clearTimeout(incTimer.current); incTimer.current = setTimeout(() => toast(`${l.field}を書き換えました`, "ok"), 500);
+        /* 保存は最後に押してから 500 ミリ秒後に 1 回だけ。欄に新しい値が出るので、メッセージは出さない */
       },
       winLeft: () => move(-1), winRight: () => move(1), winUp: () => setFocus("main"), winDown: () => { if (input) setFocus("prompt"); },
       drop: () => {
@@ -1910,33 +1960,55 @@ function PC() {
           const g = rowLine.go, name = where === "tree" ? rowLine.t.trim() : rowLine.cols?.[0] || "";
           if (g?.s === "conv") { setCloseFrom({ go: g, title: convName(g), from: where }); if (right && right !== "close") setRstack((x) => [...x, right]); setRight("close"); setFocus("right"); }
           else if (g?.s === "issue" && ["完了", "取り下げ"].includes(ISSUES.find((i) => goKey(issueGo(i)) === goKey(g))?.state)) {
-            if (where === "main" && v.s === "home") toast(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`);
+            if (where === "main" && v.s === "home") showMessage(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`);
             /* プロジェクトの画面の完了と取り下げの行の dd: 残した worktree を消す確認を出す (inbox.md「閉じた issue の行の dd」) */
-            else if (where === "main" && v.s === "project") { const keptText = rowLine.kept ?? rowLine.cols?.[1], kept = keptText?.startsWith("worktree を残しました: ") && !keptGone.includes(g.issue) ? keptText.slice("worktree を残しました: ".length) : null; if (kept) setConfirm({ a: `rmkept:${g.issue}:${kept}`, t: `#${g.issue} に残した worktree ${kept} を消しますか?` }); else toast(`#${g.issue} に残した worktree はありません`); }
+            else if (where === "main" && v.s === "project") { const keptText = rowLine.kept ?? rowLine.cols?.[1], kept = keptText?.startsWith("worktree を残しました: ") && !keptGone.includes(g.issue) ? keptText.slice("worktree を残しました: ".length) : null; if (kept) setConfirm({ a: `rmkept:${g.issue}:${kept}`, t: `#${g.issue} に残した worktree ${kept} を消しますか?` }); else showMessage(`#${g.issue} に残した worktree はありません`); }
           }
           else if (g?.s === "issue") setConfirm({ a: "close", t: `${name} を取り下げて閉じますか?` });
           return;
         }
         if (where === "main" && v.s === "convs") { const l = mainLines[lineNo("main")]; if (l?.conv) setConfirm({ a: "rmconv:" + l.conv, t: `「${l.cols[0]}」とそのスレッドを削除しますか? 取り消せません` }); return; }
-        if (q) { removed.current = { queue: queue.find((y) => y.id === q) }; setQueue((x) => x.filter((y) => y.id !== q)); toast("預けた指示を取り消しました。u で戻せます"); }
-        else if (s) { removed.current = { stock: s }; setStock((x) => x.filter((y) => y.id !== s.id)); toast(`${s.kind}を取り消しました。u で戻せます`); }
+        if (q) { removed.current = { queue: queue.find((y) => y.id === q) }; setQueue((x) => x.filter((y) => y.id !== q)); showMessage("預けた指示を取り消しました。u で戻せます"); }
+        else if (s) { removed.current = { stock: s }; setStock((x) => x.filter((y) => y.id !== s.id)); showMessage(`${s.kind}を取り消しました。u で戻せます`); }
       },
       edit: () => {
         const q = where === "main" ? queue.find((x) => x.id === mainLines[lineNo("main")]?.queued) : null, s = where === "right" && right === "stock" ? stock.find((y) => y.id === cur()?.stock) : where === "main" ? stockAt(lineNo("main")) : null;
         if (q) ask("預けた指示の編集", { text: q.text, id: q.id }); else if (s) ask(s.kind, { ...s, from: where });
       },
-      undo: () => { const r = removed.current; if (!r) return; removed.current = null; if (r.stock) setStock((s) => [...s, r.stock]); if (r.queue) setQueue((q) => [...q, r.queue]); toast("取り消しを戻しました", "ok"); },
-      question: () => (where === "tree" ? toast("ツリーには質問を付けられません") : startStock(where, "質問")),
-      instruct: () => (where === "tree" ? toast("ツリーには指示を付けられません") : startStock(where, "指示")),
+      undo: () => { const r = removed.current; if (!r) return; removed.current = null; if (r.stock) setStock((s) => [...s, r.stock]); if (r.queue) setQueue((q) => [...q, r.queue]); },
+      question: () => (where === "tree" ? showMessage("ツリーには質問を付けられません") : startStock(where, "質問")),
+      instruct: () => (where === "tree" ? showMessage("ツリーには指示を付けられません") : startStock(where, "指示")),
       sendq: () => send("q"), sendc: () => send("c"), senda: () => send("a"),
-      recent: () => (rich ? openRight("recent") : toast(chat ? "プロトタイプでは、この会話の直近を用意していません" : "直近は、会話の表示で使えます")),
-      convs: () => open({ s: "convs" }), closeconv: () => (v.s === "conv" ? (setCloseFrom(null), openRight("close")) : toast("締めくくれるのは会話です。issue は、一覧かプロジェクトの画面で dd を押して取り下げます")),
+      recent: () => (rich ? openRight("recent") : showMessage(chat ? "プロトタイプでは、この会話の直近を用意していません" : "直近は、会話の表示で使えます")),
+      convs: () => open({ s: "convs" }), closeconv: () => (v.s === "conv" ? (setCloseFrom(null), openRight("close")) : showMessage("締めくくれるのは会話です。issue は、一覧かプロジェクトの画面で dd を押して取り下げます")),
       home: () => open({ s: "home" }), tree: () => setFocus("tree"), issueForm: () => open({ s: "issueForm" }), terminal: () => open({ s: "terminal" }),
       grep: () => { setCmd("rg "); setMode("COMMAND"); }, search: () => { setCmd("find "); setMode("COMMAND"); }, stop: () => act("stop"),
       starter: () => { const own = ["conv", "issue", "project", "issueForm", "terminal"].includes(v.s); setStarter({ text: own ? project : "", focus: own ? "btn" : "field", btn: 0, sel: 0, note: null }); },
+      notifications: () => openNotes(),
     };
     if (where === "prompt" && !["cmd", "winUp", "winLeft", "winRight", "stock", "thread", "recent"].includes(name)) return;
     (M[name] || (() => openRight(name)))();
+  };
+  /* 通知の領域を開く・閉じる・選ぶ・消す (notices.md「操作」) */
+  const openNotes = () => { if (focus !== "notes") noteFrom.current = focus; setNoteView("open"); setNoteCur(notes.length ? 0 : -1); setNoteBtn(0); setFocus("notes"); };
+  const closeNotes = () => { setNoteView("hidden"); setFocus(noteFrom.current || "main"); };
+  const dismissNote = (id) => { const at = notes.findIndex((x) => x.id === id), rest = notes.filter((x) => x.id !== id); setNotes(rest); setNoteCur((c) => (rest.length ? Math.min(c < 0 ? c : at, rest.length - 1) : -1)); };
+  const pickNote = (n) => { setNotes((xs) => xs.filter((x) => x.id !== n.id)); if (n.go) { setNoteView("hidden"); open(n.go); } else dismissNote(n.id); };
+  const noteAct = (b) => { if (b === 0) closeNotes(); else { setNotes([]); setNoteCur(-1); setNoteBtn(0); } };
+  const onNotesKey = (e) => {
+    if (e.nativeEvent.isComposing || e.metaKey) return;
+    const k = e.key, last = notes.length - 1, prevKey = noteKey.current; noteKey.current = "";
+    if (isEsc(e) || k === "q") closeNotes();
+    else if (k === "j" || k === "ArrowDown") setNoteCur((c) => Math.min(last, c + 1));
+    else if (k === "k" || k === "ArrowUp") setNoteCur((c) => Math.max(-1, c - 1));
+    else if (k === "G") setNoteCur(last);
+    else if (k === "g") { if (prevKey === "g") setNoteCur(-1); else noteKey.current = "g"; }
+    else if (k === "d") { if (prevKey === "d" && noteCur >= 0) dismissNote(notes[noteCur].id); else noteKey.current = "d"; }
+    else if ((k === "h" || k === "l") && noteCur < 0) setNoteBtn((b) => (notes.length ? (k === "h" ? 0 : 1) : 0));
+    else if (k === "Enter") { if (noteCur < 0) noteAct(noteBtn); else pickNote(notes[noteCur]); }
+    else if (k === ":") { setCmd(""); setMode("COMMAND"); }
+    else return;
+    e.preventDefault(); e.stopPropagation();
   };
   const runCmd = (c) => {
     const [name, ...rest] = c.trim().split(/\s+/), arg = rest.join(" ");
@@ -1948,14 +2020,15 @@ function PC() {
     else if (name === "q") { if (right) closeRight(); else back(); }
     else if (name === "issue") { const i = ISSUES.find((x) => String(x.id) === arg); open(i ? issueGo(i) : { s: "404" }); }
     else if (name === "project") open(PROJECTS.some((p) => p.id === arg) ? { s: "project", project: arg } : { s: "404" });
-    else if (name === "rg" || name === "find") { if (!arg) return toast("検索する語を入れてください", "error"); setQuery(arg); open({ s: name === "rg" ? "grep" : "search" }); }
+    else if (name === "rg" || name === "find") { if (!arg) return showMessage("検索する語を入れてください", "error"); setQuery(arg); open({ s: name === "rg" ? "grep" : "search" }); }
     else if (name === "pause" || name === "resume") act("pause");
     else if (name === "stop") act("stop");
     else if (name === "404" || name === "loading") open({ s: name });
-    else if (name === "offline") { setOffline((o) => !o); toast(offline ? "サーバーにつながりました" : "サーバーにつながりません。最後に取得した表示のまま読めます"); }
+    else if (name === "offline") setOffline((o) => !o);
     else if (name === "crash") setCrash(true);
-    else if (name === "map") toast("キーの割り当てを変更しました", "ok");
-    else if (name) toast(`コマンド :${name} はありません。:h で一覧を見られます`, "error");
+    else if (name === "messages") { if (arg === "clear") setMsgLog([]); else openRight("messages"); }
+    else if (name === "map") showMessage("キーの割り当てを変更しました");
+    else if (name) showMessage(`コマンド :${name} はありません。:h で一覧を見られます`, "error");
   };
   /* ターミナルの入力中だけ、キーを中のプログラムへ送る。Ctrl+] で Normal に戻る */
   const onTerm = (e) => {
@@ -1981,11 +2054,12 @@ function PC() {
     eat();
   };
   /* 会話を始めるモーダルのボタンの操作。worktree を作るか、プロジェクトのディレクトリで始める */
-  const startConv = (name, worktree) => { if (worktree) setWt("chat-20261206-1530"); open({ s: "conv", project: name, conv: 0 }); toast(worktree ? "worktree chat-20261206-1530 を作り、その中で会話を始めました" : `${name} で会話を始めました (プロジェクトのディレクトリ)`, worktree ? "ok" : "info"); };
-  /* 確認を出している間は、y で実行し、それ以外のキーでやめる。エラーの通知は Esc で消す */
+  const startConv = (name, worktree) => { if (worktree) setWt("chat-20261206-1530"); open({ s: "conv", project: name, conv: 0 }); };
+  /* メッセージは次に操作のキーを押すと消える。かな漢字変換の途中のキーは数えない。確認を出している間は、y で実行し、それ以外のキーでやめる */
   const onGuard = (e) => {
     if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
-    if (confirm) { e.preventDefault(); e.stopPropagation(); const c = confirm; setConfirm(null); if (e.key === "y") act(c.a, true); else toast("やめました"); return; }
+    if (msg && !e.nativeEvent?.isComposing) setMsg(null);
+    if (confirm) { e.preventDefault(); e.stopPropagation(); const c = confirm; setConfirm(null); if (e.key === "y") act(c.a, true); return; }
     if (starter) {
       if (e.nativeEvent?.isComposing || e.metaKey) return;
       const c = starterCands(starter.text), stop = (p) => { e.preventDefault(); e.stopPropagation(); if (p === null) setStarter(null); else if (p) setStarter((x) => ({ ...x, ...p })); };
@@ -2005,21 +2079,19 @@ function PC() {
       return stop({});
     }
     if (viewer) { e.preventDefault(); e.stopPropagation(); if (e.nativeEvent?.isComposing) return; if (e.ctrlKey && e.key === "n") setViewer((x) => ({ ...x, k: Math.min(x.k + 1, x.n) })); else if (e.ctrlKey && e.key === "p") setViewer((x) => ({ ...x, k: Math.max(x.k - 1, 1) })); else if (isEsc(e) || e.key === "q") setViewer(null); return; }
-    if (msg?.kind === "error" && isEsc(e)) setMsg(null);
   };
   /* Space に続くキーの候補を出すために、押されたキーを見る */
   const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === " " && idle ? " " : "") : lead.current === " " && (k === "s" || k === "w") ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
   /* 入力欄とコマンド欄は自分でフォーカスを取る。それ以外は、操作中のウィンドウへ戻す */
   useEffect(() => {
     if (mode === "COMMAND") return;
-    if (mode === "TERMINAL" || (v.s === "terminal" && focus === "main")) box.current?.focus(); else views.current[focus]?.focus();
+    if (mode === "TERMINAL" || (v.s === "terminal" && focus === "main")) box.current?.focus(); else if (focus === "notes") notesBox.current?.focus(); else views.current[focus]?.focus();
   }, [mode, key, focus, right, input?.uid]);
   useEffect(() => { syncScreen(); }, [hist, right]);
   /* 入力欄が開いて主のウィンドウが縮んでも、カーソルの行が隠れないようにする */
   useEffect(() => { if (!input) return; const t = setTimeout(() => { const w = views.current.main; if (w && !w.item) w.dispatch({ effects: EditorView.scrollIntoView(w.state.selection.main.head, { y: "nearest" }) }); }, 50); return () => clearTimeout(t); }, [input?.uid]);
   /* 会話を開いたら未読を既読にし、直近を右に出す */
   useEffect(() => {
-    setMsg((m) => (m && Date.now() - m.at < 600 ? m : null));
     setFresh((f) => (chat && !working && (!seen.has(goKey(v)) || f === goKey(v)) ? goKey(v) : null));
     if (!rich) { if (right === "recent") setRight(null); if (chat && !working) setSeen((s) => new Set(s).add(goKey(v))); return; }
     prev.current = views.current.main && !views.current.main.item ? views.current.main.state.doc.line(at("lastread") + 1).from : null;
@@ -2080,7 +2152,7 @@ function PC() {
 
   return (
     <div ref={box} tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
-      <div ref={windowRow} data-window-row className="flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
+      <div ref={windowRow} data-window-row className="relative flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
         <Frame title="プロジェクト" focused={focus === "tree"}>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
         </Frame>
@@ -2099,19 +2171,20 @@ function PC() {
           {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
         {right && (
-          <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
+          <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : right === "messages" ? "0:メッセージの一覧" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
             <Boundary scope="ウィンドウ">{right === "thread" || right === "subagent"
               ? <Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} />
-              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : longTitle && right === "files" ? rightMenu.findIndex((l) => l.long) : undefined} {...bufProps("right")} />}</Boundary>
+              : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={right === "messages" ? rightMenu.length - 1 : rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : longTitle && right === "files" ? rightMenu.findIndex((l) => l.long) : undefined} {...bufProps("right")} />}</Boundary>
           </Frame>
         )}
+        <Notices view={noteView} notes={notes} cur={noteCur} btn={noteBtn} boxRef={notesBox} onKey={onNotesKey} onPick={pickNote} onDismiss={dismissNote} onAct={noteAct} onOpen={openNotes} />
       </div>
       {input && (
         <div className={`relative mx-2 mb-2 rounded-lg border bg-raised px-3 py-2 shadow-float ${focus === "prompt" ? "border-accent" : "border-line"}`}>
           <div className="text-[12px] mb-1"><span className="text-ink font-bold">{input.kind === "項目" ? `${input.field}を書く` : input.id && (input.kind === "質問" || input.kind === "指示") ? `${input.kind}を直す` : input.kind === "預けた指示の編集" ? <span data-sketch-change="148:直している指示">{`預けた指示を直す (${queue.findIndex((x) => x.id === input.id) + 1} / ${queue.length} 件目)`}</span> : KIND[input.kind]}</span>
             <span className="text-muted ml-3">{input.kind === "プロンプト" || input.kind === "預けた指示の編集" ? `送り先: ${dest}${working ? " (AI が作業中)" : ""}` : input.kind === "質問" ? `送り先: ${dest}。送るとスレッドが始まる。送るまではストックに置く` : input.kind === "指示" ? `送り先: ${dest}。ほかの指示とまとめて送る。送るまではストックに置く` : input.kind === "確定事項" ? "AI の案です。直してから指示としてストックに入れる" : input.kind === "パス" ? "Git リポジトリ" : ""}</span>
             {input.quote && <div className="mt-1 font-mono text-muted border-l-2 border-line pl-2">{input.quote.slice(0, 5).map((q, n) => <div key={n} className="truncate"><span className="inline-block w-6 text-right mr-2">{input.line + 1 + n}</span>{q}</div>)}{input.quote.length > 5 && <div>…ほか {input.quote.length - 5} 行</div>}</div>}</div>
-          <PromptEditor key={input.uid} label={KIND[input.kind]} initial={input.text} initialImages={input.images} imageSel={input.sel} working={working && input.kind === "プロンプト"} stocking={["質問", "指示", "確定事項"].includes(input.kind)} plain={input.kind !== "プロンプト"} plainVerb={input.kind === "パス" ? "登録する" : null} pathComplete={input.kind === "パス"} initialPathList={input.listed} onPathError={(m) => toast(m, "error")}
+          <PromptEditor key={input.uid} label={KIND[input.kind]} initial={input.text} initialImages={input.images} imageSel={input.sel} working={working && input.kind === "プロンプト"} stocking={["質問", "指示", "確定事項"].includes(input.kind)} plain={input.kind !== "プロンプト"} plainVerb={input.kind === "パス" ? "登録する" : null} pathComplete={input.kind === "パス"} initialPathList={input.listed} onPathError={(m) => showMessage(m, "error")}
             recall={input.kind === "プロンプト" && queue.length ? "届く前の指示を直す" : input.kind === "預けた指示の編集" && queue.findIndex((x) => x.id === input.id) > 0 ? "前の指示へ" : null}
             onRecall={input.kind === "プロンプト" || input.kind === "預けた指示の編集" ? recallQueue : null}
             nowVerb={input.kind === "預けた指示の編集" ? (working ? "AI を止めて届く前の指示をすぐ送る" : "届く前の指示をすぐ送る") : null} verbOverride={input.kind === "預けた指示の編集" ? "直す" : null}
@@ -2121,15 +2194,11 @@ function PC() {
       {leader && (
         <div className="border-t border-line bg-raised px-3 py-1 text-[12px] grid gap-x-4 gap-y-0.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(11rem, 1fr))" }} role="status">
           <span className="col-span-full font-mono font-bold text-accent">{leader === " " ? "Space" : "Space " + leader.trim()}</span>
-          {WHICH[leader].map(([k, d]) => <span key={k}><span className="font-mono text-ink">{k}</span><span className="text-muted ml-1">{d}</span></span>)}
+          {WHICH[leader].map(([k, d, c]) => <span key={k} {...(c ? { "data-sketch-change": c } : {})}><span className="font-mono text-ink">{k}</span><span className="text-muted ml-1">{d}</span></span>)}
         </div>
       )}
-      {mode === "COMMAND" && (
-        <div className="border-t border-line bg-ground flex items-center text-[13px] font-mono px-3 h-7">:<input autoFocus aria-label="コマンド" value={cmd} onChange={(e) => setCmd(e.target.value)} className="flex-1 outline-none px-1 bg-transparent border-0"
-          onKeyDown={(e) => { e.stopPropagation(); if (e.nativeEvent.isComposing) return; if (isEsc(e)) { e.preventDefault(); setMode("NORMAL"); } if (e.key === "Enter") { setMode("NORMAL"); runCmd(cmd); } }} /><span className="text-[12px]"><Hint items={[["Enter", "実行"], ["Esc", "やめる"], [":h", "ヘルプ"]]} /></span></div>
-      )}
       {viewer && (
-        <div role="dialog" aria-label={`画像 ${viewer.k} / ${viewer.n}`} data-sketch-change="image-modal:画像のモーダル" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewer(null); }} className="absolute inset-x-0 top-0 bottom-7 z-20 flex flex-col items-center justify-center gap-2 p-8" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
+        <div role="dialog" aria-label={`画像 ${viewer.k} / ${viewer.n}`} data-sketch-change="image-modal:画像のモーダル" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewer(null); }} className="absolute inset-x-0 top-0 bottom-14 z-20 flex flex-col items-center justify-center gap-2 p-8" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
           <p className="text-[13px] font-bold text-ground flex items-baseline gap-4">画像 {viewer.k} / {viewer.n}<span data-sketch-change="statusline:キーの案内" className="text-[12px] font-normal">{(viewer.n > 1 ? [["Ctrl+n", "次の画像"], ["Ctrl+p", "前の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]]).map(([k, d]) => <span key={k} className="mr-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
           <img src={SHOTS[(viewer.k - 1) % SHOTS.length].replace("width%3D'320'%20height%3D'180'", "width%3D'1280'%20height%3D'720'")} alt={`画像 ${viewer.k} / ${viewer.n}`} className="min-h-0 max-w-full rounded border border-line" style={{ maxHeight: "calc(100% - 2rem)" }} />
         </div>
@@ -2172,22 +2241,24 @@ function PC() {
           </div>
         );
       })()}
-      {confirm && <div className="border-t border-line bg-ground flex items-center text-[13px] px-3 h-7 font-bold" role="alertdialog" aria-label="確認">{confirm.t}<span className="font-mono font-normal ml-3">(y / n)</span></div>}
+      {/* メッセージ行。確認・コマンド行・メッセージのどれか 1 つを出し、出すものが無いときは場所を取らない (notices.md「メッセージ行」) */}
+      {(confirm || mode === "COMMAND" || msg) && <div data-sketch-change="0:メッセージ行" className="h-7 shrink-0 border-t border-line bg-ground flex items-center gap-3 px-3 text-[13px] whitespace-nowrap">
+        {confirm ? <span className="flex-1 min-w-0 truncate font-bold" role="alertdialog" aria-label="確認">{confirm.t}<span className="font-mono font-normal ml-3">(y / n)</span></span>
+          : mode === "COMMAND" ? <span className="flex-1 min-w-0 flex items-center font-mono">:<input autoFocus aria-label="コマンド" value={cmd} onChange={(e) => setCmd(e.target.value)} className="flex-1 outline-none px-1 bg-transparent border-0"
+              onKeyDown={(e) => { e.stopPropagation(); if (e.nativeEvent.isComposing) return; if (isEsc(e)) { e.preventDefault(); setMode("NORMAL"); } if (e.key === "Enter") { setMode("NORMAL"); runCmd(cmd); } }} /><span className="text-[12px] font-sans"><Hint items={[["Enter", "実行"], ["Esc", "やめる"], [":h", "ヘルプ"]]} /></span></span>
+          : msg ? <span role={msg.kind === "error" ? "alert" : "status"} className={`flex-1 min-w-0 truncate ${msg.kind === "error" ? "text-wait" : "text-ink"}`}>{msg.kind === "error" ? "! " : ""}{msg.t}</span>
+          : <span className="flex-1" />}
+      </div>}
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
         {(() => { const shownMode = starter?.focus === "field" ? "INSERT" : mode; return <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(shownMode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[shownMode] || "bg-muted"}`}>{shownMode}</span>; })()}
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
         <span data-sketch-change="statusline:Claude Code の値" className="font-mono text-ink truncate min-w-0">{v.s === "conv" || (v.s === "issue" && v.tab === 0) ? STATUSLINE_DEMO.conv : STATUSLINE_DEMO.usage}</span>
         {working && (v.s === "conv" || (v.s === "issue" && v.tab === 0)) && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
       </div>
-      {msg && (
-        <div role="status" aria-live="polite" onMouseDown={(e) => e.preventDefault()} onClick={() => setMsg(null)} className={`absolute right-2 z-10 max-w-[40rem] cursor-pointer rounded-lg border border-line bg-raised px-3 py-1.5 text-[13px] flex gap-2 items-center shadow-float ${input ? "top-10" : "bottom-9"}`}>
-          <span className={`w-2 h-2 rounded-full shrink-0 ${msg.kind === "error" ? "bg-wait" : msg.kind === "ok" ? "bg-done" : "bg-accent"}`} aria-hidden="true" /><span className="flex-1">{msg.kind === "error" ? "エラー: " : ""}{msg.t}</span>
-        </div>
-      )}
     </div>
   );
 }
-const RIGHT = { close: "会話を締めくくる", recent: "直近", stock: "ストック", thread: "スレッド", subagents: "サブエージェント", subagent: "サブエージェント", timeline: "タイムライン", task: "タスクの詳細", files: "ファイル", worktree: "worktree" };
+const RIGHT = { messages: "メッセージ", close: "会話を締めくくる", recent: "直近", stock: "ストック", thread: "スレッド", subagents: "サブエージェント", subagent: "サブエージェント", timeline: "タイムライン", task: "タスクの詳細", files: "ファイル", worktree: "worktree" };
 
 
 /* ------------------------------------------------------------------ *
@@ -2497,6 +2568,7 @@ const SCREENS = [
   ["PC", "ファイル / 検索結果 / ターミナル", "ファイルツリー、rg の結果、コマンドの実行", "US-066〜068"],
   ["PC", "検索 / ヘルプ / 設定 / 会話とスレッドの一覧", "issue と会話の検索、:h、プロジェクトの設定", "US-026, 027"],
   ["PC", "エラー", "404、接続切れ、ウィンドウの例外", "US-030"],
+  ["PC", "通知 / メッセージ", "右上の通知の領域 (バナーと開いた一覧)、ステータス行のすぐ上のメッセージ行、:messages の一覧 (右のウィンドウ)", "US-024, 034"],
   ["スマホ", "一覧 / プロジェクト / 検索", "判断待ち・指示待ち・作業中の一覧、プロジェクトごとの会話と issue、issue と会話の検索", "US-028"],
   ["スマホ", "会話", "判断することの帯、会話、選択肢で答える、文を押して質問・指示をストックする", "US-029"],
   ["スマホ", "PR の確認 / 止まった issue", "merge の許可、再開", "US-029"],
@@ -2514,7 +2586,8 @@ const SHELL = [
   ["グローバルレイアウト", "ヘッダーなし。左にツリー、中央に主のウィンドウ、右は必要なときだけ。下にステータス行。プロンプトは i を押したときだけ出す"],
   ["初回接続", "サーバーの状態と復元世代を確認してからメイン画面を開く"],
   ["404 / 権限なし / ネットワークエラー", "主のウィンドウの中に出し「一覧へ戻る」「再読み込み」を置く。ツリーは使えるまま残す"],
-  ["通知", "ステータス行のすぐ上の右端に、最新の 1 件だけを出す。成功・情報は 4 秒で、エラーは 10 秒で消える。押すと消え、エラーは Esc でも消える"],
+  ["通知", "裏で起きた対応の要る出来事 (判断待ち・指示待ち、AI 側の失敗、アプリの更新) を、主のウィンドウの右上に重ねて出す。届くとバナーで 6 秒出し、開くか消すまで残す。Space u で一覧を開く"],
+  ["メッセージ", "押したキーへの応答を、ステータス行のすぐ上のメッセージ行に 1 行で出し、次のキーで消す。エラーは wait の色で先頭に ! を付ける。:messages で、このタブで出したものを読み返せる。結果が画面に見える操作には出さない"],
   ["ErrorBoundary", "アプリ全体とウィンドウごとの 2 段"],
   ["読み込み中", "一覧は Skeleton、操作中は Spinner。ウィンドウごとに表示する"],
 ];
@@ -2550,9 +2623,9 @@ const POLICY = [
   ["配色", "ground #f4f5f7 / surface #ffffff / raised #eceef2 / line #e1e4ea / ink #1a1d24 / muted #646c7c"],
   ["状態の色", "強調と選択は accent (青紫)、完了は done (緑)、作業中は doing (黄)、判断待ちと失敗は wait (赤)。差分は add と del。それ以外は ink と muted だけ"],
   ["寸法の段", "詰めた配置にする。文字は 12 / 13 / 14 / 15px、余白は 4 / 8 / 12 / 16px だけを使う。会話の本文は 15px・行の高さ 24px で、幅は主のウィンドウいっぱいまで使う (右のウィンドウを開くと、その分だけ狭くなる)。一覧と表の形の画面は 14px・26px、右のウィンドウは 13px・22px、ツリーは 13px・26px"],
-  ["影", "2 段だけ。入力欄とトーストは float、スマホの外枠は overlay"],
+  ["影", "2 段だけ。入力欄と通知の領域は float、スマホの外枠は overlay"],
   ["操作の一覧", "操作と選択肢は、番号付きのボタンとして横に並べる。主の操作は強調色で塗り、カーソルのあるボタンには選択の地と輪郭を付けて、並びの下に実行すると起きることを出す。h / l でボタンを選び、Enter か番号を押してから Enter で実行する"],
-  ["形", "外枠は角丸 12px、入力欄は 8px、行とボタンは 6px。影は浮いている部品 (入力欄・トースト) にだけ付ける"],
+  ["形", "外枠は角丸 12px、入力欄は 8px、行とボタンは 6px。影は浮いている部品 (入力欄・通知の領域) にだけ付ける"],
   ["バッファと部品", "文字の位置で選んで引用するウィンドウ (会話・スレッド・ファイル・設計・差分・ターミナルの出力) と入力欄だけを Vim のバッファにする。ほかのウィンドウは React の部品で同じ見た目の行を並べ、行番号と文字の上のカーソルを出さず、カーソルの行の地で位置を示す。設定の値と issue の項目は、その行の値の欄で書く"],
   ["一覧の行", "題名・状況・プロジェクト・経過の 4 桁を 1 行 (26px) に収め、ウィンドウの見出しに列の見出しを置く。未読は左端の点と題名の太字で示す"],
   ["組の書き方", "キーと動作、項目と値は、1 行に 1 組だけ書いて列を揃える (ヘルプ、設定、issue の作成・編集、タスク)"],
@@ -2584,12 +2657,22 @@ const STOCK_DEMO = [
 ];
 /* ターミナルの Normal モードの画面に出す出力の見本 */
 const TERM_DEMO = ["$ vp test", "", " RUN  v3.2.4 /Users/dev/booking-web", "", " ✓ src/calendar/holiday.test.ts (6 tests) 12ms", " ✗ src/calendar/month.test.ts > 祝日を赤く表示する", "   AssertionError: expected 'black' to be 'red'", "", " Test Files  1 failed | 1 passed (2)", "      Tests  1 failed | 6 passed (7)", "$ "];
+/* :messages の見本。古い順 */
+const MSG_LOG_DEMO = [
+  { at: "15:41:07", t: "これより先に印はありません" },
+  { at: "15:43:22", kind: "error", t: "内容が空です。書いてから送ってください" },
+  { at: "15:44:05", t: "預けた指示を取り消しました。u で戻せます" },
+  { at: "15:52:30", t: "会話: エラー処理の調査 を閉じました。Space b の一覧から開き直せます" },
+  { at: "15:55:48", kind: "error", t: "コマンド :mesages はありません。:h で一覧を見られます" },
+];
 const QUEUE_DEMO = [{ id: 1, text: "BOM 付きのときも確かめて" }, { id: 2, text: "終わったらテストの件数を教えて" }];
 const SKETCH_VIEWS = {
   "pc-home": pc({ s: "home" }),
   "pc-home--whichkey": pc({ s: "home" }, null, { once: { "pc.leader": " " } }),
   "pc-home--new-conv": pc({ s: "home" }, null, { once: { "pc.starter": { text: "", focus: "field", btn: 0, sel: 0, note: null } } }),
   "pc-conv--new-conv": pc(CONV_V, null, { once: { "pc.starter": { text: "shop-api", focus: "btn", btn: 0, sel: 0, note: null } } }),
+  "pc-home--notification-banner": pc({ s: "home" }, null, { once: { "pc.noteView": "banner" } }),
+  "pc-notifications": pc({ s: "home" }, null, { once: { "pc.noteView": "open", "pc.focus": "notes" } }),
   "pc-home--close": pc({ s: "home" }, "close", { keep: { "pc.closeFrom": { go: { s: "conv", project: "shop-api", conv: 1 }, title: "エラー処理の調査", from: "main" } }, once: { "pc.focus": "right" } }),
   "pc-home--closed": pc({ s: "home" }, null, { keep: { "pc.closed": [...CLOSED0, convKey("shop-api", 1)] } }),
   "pc-home--tree-long": pc({ s: "home" }, null, { keep: { "pc.longTitle": true }, once: { "pc.focus": "tree" } }),
@@ -2600,6 +2683,8 @@ const SKETCH_VIEWS = {
   "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true, bash: true } } }),
   "pc-conv--visual": pc(CONV_V, null, { once: { "pc.bufferDemo": "visual" } }),
   "pc-conv--recent": pc(CONV_V, "recent"),
+  "pc-conv--message": pc(CONV_V, null, { once: { "pc.msg": { t: "内容が空です。書いてから送ってください", kind: "error" } } }),
+  "pc-conv--messages": pc(CONV_V, "messages", { once: { "pc.msgLog": MSG_LOG_DEMO, "pc.focus": "right" } }),
   "pc-conv--working": pc({ ...CONV_V, conv: 1 }, null, { once: { "pc.chatWorking": true } }),
   "pc-conv--answers": pc(CONV_V, null, { keep: { "pc.answers": { q1: "A", q2: "変えられるようにして。既定は 30 分" } } }),
   "pc-conv--stock": pc(CONV_V, "stock", { keep: { "pc.stock": STOCK_DEMO } }),

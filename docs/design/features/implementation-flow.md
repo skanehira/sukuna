@@ -87,7 +87,7 @@
 | 記録 | `worktrees` に `origin = flow`、`issue_id`、`port_slot` を入れ、`branch_created` を真にする |
 | 使い直し | その issue の実装の worktree (`origin = flow`、名前が `issue-` で始まる) で片付けていないもののうち、最後の `implementation_done` と `reopened_for_fix` より後に作ったものがあれば、新しく作らずに使う。作った時刻は `worktrees.id` (ULID) の時刻で比べる。作成時の Git 登録とフォルダを照合する |
 
-- 取得に失敗して手元から作っても、お知らせは出さない。merge の前の rebase (「merge の手順」の 7) で既定ブランチの最新を取り込むためである
+- 取得に失敗して手元から作っても、通知もメッセージも出さない。merge の前の rebase (「merge の手順」の 7) で既定ブランチの最新を取り込むためである
 - 作った直後に、リポジトリの直下の `.worktreeinclude` に当たるファイルのうち、git が無視するものだけを複製する。手順は `dev-impl` の SKILL.md「2.0 並列実行の可否と枠組み」と同じにする
 - 依存の導入などのセットアップは、アプリは行わない。対象のリポジトリの `docs/design/DESIGN.md` の手順に沿って、実装の AI が行う
 - `port_slot` は、そのプロジェクトの片付けていない実装の worktree が使っていない最小の数 (0 から) とする。AI は、対象のリポジトリの基準のポートに `port_slot` × 10 を足したポートで、検証のサーバーを起動する
