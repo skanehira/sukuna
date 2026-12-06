@@ -254,7 +254,7 @@ type RunnerNotice =
 - `delta` を出すのは、サブエージェントでない AI の発言 (`parent_tool_use_id` が無いもの) だけにする。1 つの会話で同時に書きかけになる発言は 1 つである
 - `output_tokens` は、作業中の表示に出す、AI が出力したトークンの数である。数え方は「番の途中の出力トークンの数」に従う。保存しない。会話ごとに 500 ミリ秒の間に変わった分を、最後の値の 1 件にまとめる
 - `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、バックグラウンドのタスクの数、待っている内訳、要約した題名)
-- `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げる (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」)
+- `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げ、続けて会話の worktree を消す (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」「閉じた会話の worktree を消す」)
 - `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
 - 番ごとの更新 (`features/recap.md`) が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
 - `issue` は、`issue_events` に記録を足したときに出す (状態の移り変わり、`worktree_kept` など)。`seq` は `issue_events.seq` である
@@ -1188,11 +1188,12 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
 - ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
 
-いまの対象は次の 31 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
+いまの対象は次の 32 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
 
 | アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
 | `src/server/modules/workspace/adapter/git-cli.ts` | `fetch`、`worktree prune`、会話を閉じる前の要約の `log` と `rev-list --count @{u}..HEAD` (同じ関数が呼ぶ `symbolic-ref --short`、`status --untracked-files=all`、`rev-parse --verify --quiet`、`rev-list --count HEAD --not --remotes` も一緒に通る)、PR の手元の差分の `diff <既定ブランチ>...<HEAD>`、プロジェクトのブランチの有無を確かめる `rev-parse --verify --quiet <参照>^{commit}` | `src/server/modules/workspace/adapter/git-cli.test.ts` |
+| `src/server/modules/workspace/adapter/git-cli.ts` | 未 push の数え方 (`features/worktree-terminal.md`「消す」の 1〜4) の `cherry` と `merge-tree --write-tree`。merge は利用者の merge driver・`merge=union` の属性・`merge.default` の設定を使わない | `src/server/modules/workspace/adapter/git-cli.test.ts` |
 | `src/server/modules/workspace/adapter/rg.ts` | `check-ignore --no-index` | `src/server/modules/workspace/adapter/rg.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 入力欄の `@` の候補のディレクトリの API が、作業ディレクトリの中で .gitignore で除く名前を判定する `check-ignore -z --stdin` | `src/server/modules/workspace/adapter/directory-routes.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`.worktreeinclude` の複製の `ls-files --others --ignored --exclude-from` と `check-ignore --quiet`、実装の worktree を元の場所へ戻す `worktree move`、許可した差分の照合 (`sameChange`) の、オブジェクトを一時の置き場に書く `merge-tree`、実装のブランチの先頭を守る (`protectTip`) `symbolic-ref --quiet refs/heads/<ブランチ>` と `rev-parse --path-format=absolute --git-path <参照>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |

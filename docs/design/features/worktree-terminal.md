@@ -19,7 +19,7 @@
 
 **主な決まり**:
 
-- 開発者が作った worktree は、開発者が消すまで残す (BR-059)
+- 開発者が作った worktree は、開発者が消すまで残す。ただし、使う会話がすべて閉じたときに、変更が残っていなければ消える。消す条件は、会話の締めくくりの機能が決める (BR-059、BR-032)
 - 未コミットの変更か、未 push のコミットがある worktree は消さない。何が残っているかを表示する
 - 自動フローが issue のために作った worktree は、その issue が閉じるまで開発者も消せない
 - ターミナルは、会話が動いているディレクトリか、選んだ worktree で開く (BR-060)
@@ -72,12 +72,27 @@
 | 5 | 未コミットの変更がある (追跡していないファイルを含む。無視するファイルは数えない) | 「未コミットの変更があるため消していません (src/a.ts ほか 2 件)」 |
 | 6 | 未 push のコミットがある | 「未 push のコミットがあるため消していません」 |
 
-- 未 push のコミットは、worktree の HEAD から辿れて、どのリモートのブランチにも、手元の既定ブランチにも含まれないコミットとする (`git rev-list --count HEAD --not --remotes refs/heads/<既定ブランチ>`)。リモートの無いプロジェクトでは、既定ブランチに入っていないコミットになる
-- ただし、issue の worktree で、HEAD がその issue のどれかの merge 済みの PR の先頭のコミットと同じなら、未 push のコミットは無いとする。squash で merge してリモートのブランチを消すと、手元のコミットがどのリモートのブランチにも含まれなくなるためである
+未 push のコミットは、worktree の HEAD から辿れるコミットのうち、変更がまだ既定ブランチにもリモートのブランチにも入っていないものとする。次の順に数える。
+
+1. HEAD から辿れて、どのリモートのブランチにも、手元の既定ブランチにも含まれないコミットを集める (`git rev-list HEAD --not --remotes refs/heads/<既定ブランチ>`)。リモートの無いプロジェクトでは、既定ブランチに入っていないコミットになる
+2. 1 のうち、同じ変更のコミットが既定ブランチにあるものを除く (`git cherry <既定ブランチ> HEAD` で先頭が `-` の行)。rebase してから push したときと、設計を直接入れる反映で既定ブランチが先に進んでいたときに当たる
+3. 2 で残ったコミットがあっても、HEAD を既定ブランチへ merge した結果の tree が既定ブランチの tree と同じなら、0 とする (`git merge-tree --write-tree <既定ブランチ> HEAD`)。複数のコミットを squash で merge したときに当たる
+4. 3 で 0 にならなければ、2 で残ったコミットの数を未 push の数とする
+
+- 2 と 3 で比べる既定ブランチは、手元の `refs/heads/<既定ブランチ>` と、GitHub を使うプロジェクトではあわせて `refs/remotes/origin/<既定ブランチ>` とする。どちらかに入っていれば、入ったとみなす
+- 比べる前に fetch はしない。取得していない変更は入っていないとみなすので、消さない側に倒れる
+- 3 の merge は、承認した版の合成と同じく、利用者の merge driver・属性・merge の設定を使わずに行う (DESIGN.md「既知の制約」の `git merge-tree`)。衝突したら、入っていないとみなす
+
+決定: 変更が既定ブランチに入ったコミットは、ハッシュが違っても未 push と数えない
+理由: rebase してからの push、設計を直接入れる反映、squash の merge は、同じ変更を別のコミットとして既定ブランチに入れる。ハッシュだけで数えると、作業を終えた worktree を、開発者の `dd` も自動の片付けも消せない
+採らなかった案: 消すときに強制の指定を使う (本当に入っていない変更も消える)
+
+- issue の worktree で、HEAD がその issue のどれかの merge 済みの PR の先頭のコミットと同じなら、上の 1〜4 によらず、未 push のコミットは無いとする。squash で merge したあとに既定ブランチが同じ行を変えると、3 の merge が衝突して入ったと分からないためである
 - 照合する PR は、その issue の全部の PR とする。`issues.pr_url` と、`issue_events` の `design_pr_created` の `prUrl`、`reopened_for_fix` の `previousPrUrl` が当たる
 - PR ごとに `gh pr view <URL> --json state,headRefOid` で状態と先頭を取り、`state` が `MERGED` のものだけを使う
-- 表の 1〜6 の判定と未 push の数え方 (上の例外を含む) は、`src/shared` の 1 つの関数に置き、画面のサーバーとランナーの `flow` の両方が使う (`features/implementation-flow.md`「worktree の片付け」)
+- 表の 1〜6 の判定と、merge 済みの PR の先頭の例外は、`src/shared` の 1 つの関数に置き、画面のサーバーとランナーの `flow` の両方が使う (`features/implementation-flow.md`「worktree の片付け」)
 - この関数は入出力を持たず、表の 1〜6 の材料と、HEAD がその issue のどれかの merge 済みの PR の先頭と同じかを受け取る。返すのは、消してよいかと理由である。git と `gh` で材料を集めるのは、それぞれのプロセスの Port である
+- 未 push の数 (上の 1〜4) は、画面のサーバーの git の Port が数える。ランナーの `flow` も、作業場所の状態を同じ Port で読む (`src/runner/modules/flow/adapter/runner-git.ts`)
 - 消せるときは、その worktree で開いているターミナルを終わらせ、`git worktree remove <パス>` で消す。強制の指定は使わない
 - 画面のサーバーが消すのは、worktree のフォルダと Git の worktree 登録である。アプリが作ったブランチも、既存のブランチも残す。ランナーの自動フローによる片付けは `features/implementation-flow.md` に従う
 - 画面のサーバーは、worktree 単位の共有排他を取得してから、会話と issue の状態を最終検査する。物理削除と会話の移動が終わるまで排他を保ち、会話の開始・再開・作業場所の切替と flow の状態更新も同じ排他を使う
@@ -322,7 +337,8 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 | 一覧 → worktrees, conversations, issues | ユースケース | `src/server/modules/workspace/usecase/list-worktrees.ts` | 足す |
 | 作る → worktrees | ユースケース | `src/server/modules/workspace/usecase/create-worktree.ts` | 足す |
 | 消す → worktrees, conversations, issues, issue_events。消し終えたあとの `inbox` の `changed` | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` | 足す |
-| git の実行 (`worktree list / add / remove / prune`、`status`、`rev-list`、`fetch`、現在の HEAD と参照のロック) と、merge 済みの PR の先頭を取る `gh pr view` | インフラ (git と GitHub の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
+| git の実行 (`worktree list / add / remove / prune`、`status`、`rev-list`、`cherry`、`merge-tree`、`fetch`、現在の HEAD と参照のロック) と、merge 済みの PR の先頭を取る `gh pr view`。未 push の数え方 (「消す」の 1〜4) | インフラ (git と GitHub の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
+| 利用者の merge driver・属性・merge の設定を使わない `merge-tree` (承認した版の合成と未 push の数え方が使う)。ランナーの `src/runner/modules/workspace/adapter/git-cli.ts` の `isolatedMergeTree` をここへ移し、両方の git の Port が使う | インフラ | `src/shared/workspace/isolated-merge-tree.ts` | 作る |
 | 消し終えたことを `inbox` に知らせる口 (`src/server/ws-hub.ts` の `inbox`) を、組み立てで渡す | 組み立て | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/main.ts`、`src/server/dev.ts` | 足す |
 | 画面のサーバーの worktree 削除の途中経過と、Git の管理ディレクトリの識別情報 | インフラ | `src/server/modules/workspace/adapter/worktree-removal-storage.ts` | 足す |
 | ターミナルを開く、作業ディレクトリと送り先を決める、数の上限 | ユースケース | `src/server/modules/workspace/usecase/open-terminal.ts` | 足す |
@@ -351,10 +367,10 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 5. **再表示時の整合**: worktree の一覧は、右のウィンドウを開くたびと、消せたとき、消す worktree がもう無かったとき、作ったあとに取り直す。取り直した行はウィンドウの行を丸ごと置き換え、カーソルは同じ worktree の行へ移す (BR-083、`features/buffer-ui.md`「追記と行の書き換え」の `replaceAll`)。作ったあとだけは、作った worktree の行にカーソルを置く。git の状態はアプリの外でも変わるので、一覧の数は取り直した時点のものとし、消すときは必ず検査し直す
 6. **表示の寿命**: 「未コミット 3」などの添え書きは、一覧を取り直したときに入れ替える。「[終了しました]」の案内の行は、同じ場所で新しいシェルを開くまで残す
 7. **送る前のデータ**: 作る名前の入力欄は、作るのに失敗しても書いた名前を残す。この入力は会話の書きかけの入力ではないので、サーバーには置かず、閉じると消える。ターミナルに打った文字は、中のプログラムが持つ
-8. **状態の移り変わり**: worktree は 作った → (消す) → 消した の 2 つだけを持つ。ターミナルは 動いている → 終わった の 2 つを持つ。開発者が作った worktree は、自動では消さない (BR-059)
-9. **自動で進むこと**: アプリは、開発者の worktree を自動で消さない。終わったシェルを自動で開き直さない。git の記録だけが残った worktree の片付け (`git worktree prune`) も、開発者が消すときだけ行う
+8. **状態の移り変わり**: worktree は 作った → (消す) → 消した の 2 つだけを持つ。ターミナルは 動いている → 終わった の 2 つを持つ。開発者が作った worktree は、使う会話を閉じたときに消えることがある (BR-059)
+9. **自動で進むこと**: アプリが開発者の worktree を自動で消すのは、会話を閉じたときと削除したときだけである (`features/conversation-lifecycle.md`「閉じた会話の worktree を消す」)。終わったシェルを自動で開き直さない。git の記録だけが残った worktree の片付け (`git worktree prune`) も、開発者が消すときだけ行う
 10. **端末と画面をまたぐこと**: worktree の記録は、どの端末でも同じである。ターミナルは画面のサーバーに 1 つあり、どの端末からつないでも同じ出力と入力を共有する。大きさは最後に送った画面のものになる。開いていたターミナルの id とモード、会話を開いていない画面で選んだ worktree は、ブラウザのタブごとに持つ。会話の作業場所はサーバーに置き、どの端末でも同じにする
-11. **並びと数え方**: API は main を先頭に、`git worktree list` の出力順で返す。画面の表示順は「worktree の一覧の画面」に従う。未コミットの変更は `git status --porcelain` の 1 行を 1 件と数える。未 push のコミットは「消す」の節の式で数える
+11. **並びと数え方**: API は main を先頭に、`git worktree list` の出力順で返す。画面の表示順は「worktree の一覧の画面」に従う。未コミットの変更は `git status --porcelain` の 1 行を 1 件と数える。未 push のコミットは「消す」の節の 1〜4 で数える
 
 ## テスト方針
 
@@ -364,6 +380,7 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 | （US-065）名前を付けて worktree を作ると、新しい worktree ができ、そこで会話かターミナルを始められる | E2E |
 | （US-065）未コミットの変更と未 push のコミットが無い worktree を消すと、worktree が消える | 結合 |
 | （US-065）未コミットの変更か未 push のコミットがある worktree を消そうとすると、あることが表示され、消されない | 結合 |
+| （US-065）コミットが rebase や squash の merge で別のコミットとして既定ブランチに入った worktree は、未 push のコミットがあるとされずに消せる | 結合 |
 | （US-065）ほかのタブで消し終えた worktree を一覧で消そうとすると、もう無いことが表示され、そのタブで選んだ worktree が解除される | 単体 |
 | （US-068）worktree でターミナルを開いてコマンドを実行すると、出力が表示される | 結合 |
 | （US-065）worktree を作れないと、失敗した理由が表示される | 結合 |
@@ -374,6 +391,7 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 
 - 結合: 画面のサーバーを、本物の SQLite と、git の Port の偽物 (リモートのブランチを状態に持つ。`features/runtime.md`「git の偽物」) で動かす。worktree の一覧・作成・削除は API から確かめる。消せない場合は、未コミットのファイルを持つもの、未 push のコミットを持つもの (どちらも偽物の状態で作る)、自動フローの issue が開いているものの 3 つで、応答の `error.details` 全体を比べる
 - 結合 (削除): アプリが作ったブランチも、既存のブランチも、worktree の削除後に残ることを確かめる。配信の `inbox` は購読を偽物にして、消せたときだけ `changed` が `project_ids` 付きで出ることを確かめる。別のブランチや detached HEAD に切り替えていた場合は、現在の HEAD の安全性で判定する。保存してあるブランチの未 push、ロック、ほかの worktree での利用は削除を妨げない
+- 結合 (未 push の数え方): git の Port の実物 (`src/server/modules/workspace/adapter/git-cli.ts`) を、本物の git で作った一時のリポジトリで確かめる。場合は 4 つ用意する。HEAD のコミットを rebase して既定ブランチに入れた場合と、2 つのコミットを squash して入れた場合は、未 push の数が 0 になる。既定ブランチが同じ行を後から変えた squash の場合は 1 になり、入れていない場合は入れていないコミットの数になる。利用者の設定に `merge=union` の属性があっても、3 つ目が 0 にならないことも確かめる。この呼び出しは E2E が通らないので、`features/runtime.md`「本物の git で確かめる呼び出し」の表に足す
 - 結合 (ターミナル): シェルの中のプロセスを止めることを確かめないテストは、擬似端末と、ターミナルのジョブを止める処理を偽物にする (`features/runtime.md`「外界を使うテスト」)。`/ws/terminals/:id` に `pwd` を送ると、偽物の擬似端末がその入力を受け、テストが流した出力が出力のフレームに出ることを確かめる。画面を閉じる行は、WebSocket を切ったあとに偽物の擬似端末から出力を流し、つなぎ直した `snapshot` にその出力があることを確かめる。worktree の削除や片付けでシェルとジョブが終わるテストは、本物の `node-pty` と `ps` を使う。worktree のパスと環境でシェルが開き、`pwd` の出力が届くことは、本物の `node-pty` で 1 件だけ確かめる
 - 単体: 入力のモードのキーの扱い (Ctrl+] でモードが変わり、プログラムへは送らない。Ctrl+[ は `\x1b` を送る) を、xterm.js を偽物に替えて確かめる。Normal モードの出力の受け取りを確かめる。末尾の行にいるときだけついて行くことと、古い行が消えたときにカーソルが付いて行くことである。選んだ範囲と、選ばないときのカーソルの行からストックに入る引用の文も確かめる。折り返しの境目の空白が残ることを含める。ほかに次を確かめる。案内の行の 3 つの場面で Normal に移り、Enter とボタンでつなぎ直し、`i` で新しいシェルを開くこと。Normal のあいだプログラムへ何も送らないこと (`disableStdin` とフォーカス)。つなぎ直したときに選択を抜けること。選択のあいだは出力が届いてもカーソルが末尾へついて行かないこと。xterm.js 自身のカーソルを隠し、入力のモードで戻すこと
 - 単体 (一覧の `dd`): 右のウィンドウ「worktree」を、API を偽物に替えて描画する。プロジェクトの画面から開いた一覧で、選んだ worktree を `dd` で消し、削除が 404 を返すようにする。偽の一覧は、取り直したあともその worktree を返す (取り直しの結果ではなく `dd` の後の解除で外れることを確かめるため)。エラーのメッセージ「worktree がありません」が出ること、選んだ worktree が解除されて印 ● が main に移ること、一覧を取り直すことを確かめる。409 を返したときは、選んだ worktree と印 ● が変わらないことを確かめる

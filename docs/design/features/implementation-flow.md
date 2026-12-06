@@ -310,7 +310,12 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 
 ### worktree の片付け
 
-完了した issue と、取り下げの issue の worktree (`origin = flow`) を片付ける。設計の worktree とブランチの扱いは `features/design-review.md`「設計の作業場所」に従う。開発者が作った worktree (`origin = user`) は片付けない (BR-050)。
+完了した issue と、取り下げの issue の worktree (`origin = flow`) を片付ける。実装の worktree と設計の worktree の両方が対象である。開発者が作った worktree (`origin = user`) は片付けない (BR-050)。
+
+- 片付けるのは、merge で完了したとき、子がすべて閉じて親が完了したとき、取り下げたとき、ランナーを起動したとき (閉じた issue を見直す) である
+- 設計の worktree は、その issue の設計の worktree (`origin = flow`、名前が `design-` で始まる) で片付けていないものを選ぶ。設計を反映した時点では片付けない (`features/design-review.md`「設計の作業場所」)
+- 設計を直接入れる反映をした issue で、設計の worktree の HEAD が承認した版の `headCommit` と同じなら、未 push のコミットは無いとする。承認した版の変更は既定ブランチに入ったからである。反映の後に既定ブランチが同じ行を変えると、`features/worktree-terminal.md`「消す」の 3 の merge が衝突して、入ったと分からないためである
+- 設計の worktree で端末の終了を確かめる接続が無いときは、取り下げのときと同じく `awaitingTerminal: true` を付けて保留し、接続が戻ったら確かめ直す
 
 消してよいかは、`features/worktree-terminal.md`「消す」の表の 3〜6 で決める。どれかに当てはまれば消さない (BR-051)。表の 1 と 2 は、自動フローの片付けでは当てはまらない。判定は、同書の `src/shared` の関数を画面のサーバーと同じに使う。未 push のコミットの数え方と、`HEAD` が merge を確かめた PR の先頭と同じときの例外も、同書に従う。
 

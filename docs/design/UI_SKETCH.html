@@ -1767,9 +1767,9 @@ function PC() {
     : right === "close" ? [
         ...(mine.length ? [{ k: "wait", t: "AI が応答を作成中です。閉じるには、AI を止めます。" }] : []),
         { k: "head", t: "できたもの" }, rkv("issue", "#47 引き当ての期限を設定値にする"), rkv("ファイル", "docs/design/features/stock.md"), rkv("コミット", "1 件"), rkv("PR", "なし"),
-        { k: "head", t: "残っているもの" }, rkv("未コミット", "なし"), rkv("未 push", "コミット 1 件"), rkv("ストック", `未送信 ${stockHere.length} 件`), rkv("スレッド", `動いているもの ${live.length} 件`),
+        { k: "head", t: "残っているもの" }, rkv("未コミット", "なし"), rkv("未 push", "なし"), rkv("ストック", `未送信 ${stockHere.length} 件`), rkv("スレッド", `動いているもの ${live.length} 件`),
         { k: "head", t: "操作" }, { k: "action", t: mine.length ? "AI を止めて、この会話を閉じる" : "この会話を閉じる", act: "closeconv" }, { k: "action", t: closeFrom ? "やめて戻る" : "やめて会話に戻る", act: "backconv" },
-        { k: "note", t: "閉じても、会話の内容は残ります。" }, { k: "note", t: "worktree とファイルは消しません。" }]
+        { k: "note", t: "閉じても、会話の内容は残ります。" }, ...(wt === "main" ? [] : [{ k: "note", t: `閉じると、worktree ${wt} を消します。ブランチ ${wt} は残ります。`, change: "wt:worktree の行" }])]
     : right === "timeline" ? TASK_TREE
     : right === "task" ? TASK_DETAIL
     : right === "files" ? (longTitle ? [...FILES.slice(0, 6), LONG_FILE, ...FILES.slice(6)] : FILES)
@@ -2761,7 +2761,7 @@ const SKETCH_VIEWS = {
   "pc-conv--images-select": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 } } }),
   "pc-conv--image-modal": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 }, "pc.viewer": { k: 2, n: 3 } } }),
   "pc-conv--worktree": pc(CONV_V, "worktree"),
-  "pc-conv--close": pc(CONV_V, "close"),
+  "pc-conv--close": pc(CONV_V, "close", { keep: { "pc.wt": "chat-20261206-1530" } }),
   "pc-conv--close-button": pc(CONV_V, "close", { once: { "pc.focus": "right", "pc.rightAct": 2 } }),
   "pc-convs": pc({ s: "convs", tab: 0 }),
   "pc-conv-other": pc({ s: "conv", project: "shop-api", conv: 1, tab: 0 }),
