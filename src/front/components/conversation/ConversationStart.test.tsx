@@ -164,6 +164,25 @@ it("worktree を作れないと、会話は始めずにモーダルを開いた�
   );
 });
 
+it("始められなかったあとにもう一度押して始めると、エラーのメッセージは消えて会話へ移る", async () => {
+  let fail = true;
+  const { controller, navigate } = open({
+    initial: { id: "p2", name: "shop-api" },
+    start: async (_, worktree) => {
+      if (fail) throw new ConversationApiError(500, "worktree_failed", "fatal: invalid reference");
+      return started(worktree);
+    },
+  });
+  await press("Enter");
+  expect(controller.snapshot().notice?.kind).toBe("error");
+
+  fail = false;
+  await press("Enter");
+
+  expect(navigate).toHaveBeenCalledWith("/conversations/c2");
+  expect(controller.snapshot().notice).toBeNull();
+});
+
 it("欄から押したボタンへカーソルが移り、始められなかったときもそのボタンに残る", async () => {
   open({
     start: async () => {
@@ -183,7 +202,11 @@ it("欄から押したボタンへカーソルが移り、始められなかっ�
   expect(dialog()).toHaveFocus();
 });
 
-it("始められずにモーダルを Esc で閉じても、エラーのメッセージは残る", async () => {
+it.each([
+  { label: "Esc", key: "Escape", init: {} },
+  { label: "Ctrl+[", key: "[", init: { ctrlKey: true } },
+  { label: "q", key: "q", init: {} },
+])("始められずにモーダルを $label で閉じても、エラーのメッセージは残る", async ({ key, init }) => {
   const controller = new BufferController();
   disposals.push(
     registerConversationStart(
@@ -206,7 +229,7 @@ it("始められずにモーダルを Esc で閉じても、エラーのメッ�
   await act(async () => controller.run("conversation.new"));
   await press("Enter");
 
-  await press("Escape");
+  await press(key, init);
 
   expect(screen.queryByRole("dialog", { name: "会話を始める" })).toBeNull();
   expect(screen.getByRole("alert").textContent).toBe("! fatal: invalid reference: main");
@@ -249,26 +272,36 @@ it("始める応答を待つあいだは、ボタンをもう一度クリック�
   expect(api.start.mock.calls).toEqual([["p2", true]]);
 });
 
-it("始める応答を待つあいだに画面を移ると、始めた会話へは移らずにお知らせだけを出す", async () => {
-  let finish = () => {};
-  const { controller, navigate } = open({
-    initial: { id: "p2", name: "shop-api" },
-    start: (_, worktree) =>
-      new Promise((resolve) => {
-        finish = () => resolve(started(worktree));
-      }),
-  });
-  await press("Enter");
+it.each([
+  { notice: null, messages: ["worktree chat-20261206-1530 を作り、その中で会話を始めました"] },
+  {
+    notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
+    messages: [
+      "worktree chat-20261206-1530 を作り、その中で会話を始めました",
+      "GitHub から取得できなかったので、手元の既定ブランチから作りました",
+    ],
+  },
+])(
+  "始める応答を待つあいだに画面を移ると、始めた会話へは移らずに、始めた知らせと応答の注意 $notice をメッセージに出す",
+  async ({ notice, messages }) => {
+    let finish = () => {};
+    const { controller, navigate } = open({
+      initial: { id: "p2", name: "shop-api" },
+      start: (_, worktree) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...started(worktree), notice });
+        }),
+    });
+    await press("Enter");
+    const notify = vi.spyOn(controller, "notify");
 
-  await act(async () => controller.navigate("/projects/p1"));
-  await act(async () => finish());
+    await act(async () => controller.navigate("/projects/p1"));
+    await act(async () => finish());
 
-  expect(navigate.mock.calls).toEqual([["/projects/p1"]]);
-  expect(controller.snapshot().notice).toEqual({
-    message: "worktree chat-20261206-1530 を作り、その中で会話を始めました",
-    kind: "info",
-  });
-});
+    expect(navigate.mock.calls).toEqual([["/projects/p1"]]);
+    expect(notify.mock.calls).toEqual(messages.map((message) => [message]));
+  },
+);
 
 it.each([
   {

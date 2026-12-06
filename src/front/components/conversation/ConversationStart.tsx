@@ -171,6 +171,7 @@ class Starter {
             ? `worktree ${conversation.worktree?.name ?? ""} を作り、その中で会話を始めました`
             : `${project.name} で会話を始めました`,
         );
+        if (notice) this.controller.notify(notice);
       }
     } catch (error) {
       this.set({ pending: false });

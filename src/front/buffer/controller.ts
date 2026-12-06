@@ -680,8 +680,12 @@ export class BufferController {
     return true;
   };
   receiveModalKey = (event: KeyboardEvent): boolean => {
-    if (!this.state.modal || event.metaKey) return false;
-    this.state.modal.receiveKey(event);
+    const { modal, notice } = this.state;
+    if (!modal || event.metaKey) return false;
+    modal.receiveKey(event);
+    const closed = this.state.modal !== modal;
+    const replaced = this.state.notice !== notice;
+    if (notice && !closed && !replaced && clearsMessage(event)) this.update({ notice: null });
     return true;
   };
   private receiveContextKey(context: KeymapEntry["context"], event: KeyboardEvent): void {
