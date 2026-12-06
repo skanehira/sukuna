@@ -27,6 +27,7 @@ export interface RecapRepository {
   unfinished(): { id: string; endSeq: number }[];
   nextTurn(id: string, after: number): RecapTurn | undefined;
   questions(id: string): { id: string; text: string }[];
+  pendingChoices(id: string): number;
   fail(id: string, reflectedSeq: number, time: number | null): boolean;
   save(
     id: string,
@@ -35,6 +36,7 @@ export interface RecapRepository {
     summary: {
       questions: { id: string; seq: number; text: string }[];
       answered: string[];
+      requested: string[];
     },
     now: number,
   ): AutoClosed | null;

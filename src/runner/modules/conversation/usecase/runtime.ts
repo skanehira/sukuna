@@ -151,6 +151,7 @@ export type SendInput = {
   restoreDraft?: RestoreConversationDraft;
   stockIds?: string[];
   deliveryContext?: QueueDeliveryContext;
+  questionIds?: string[];
 };
 type DeliveryOptions = {
   includeQueued?: boolean;
@@ -860,6 +861,7 @@ export class ConversationRuntime {
                   ]
                 : []),
             ],
+            ...(input.questionIds ? { question_ids: input.questionIds } : {}),
           },
         };
         let execution: Execution | undefined;

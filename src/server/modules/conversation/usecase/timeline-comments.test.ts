@@ -59,6 +59,7 @@ describe("タスクの相談コメント", () => {
       "flow",
       "resume",
       "finish_proposal",
+      "question_rewrite",
     ].map((origin) => ({ ...representativeTask, origin })),
   )("候補が一意な $taskId「$title」の旧発言を $origin に従って取り込む", importsLegacyComment);
   it.each(otherTaskCases.map((task) => ({ ...task, origin: "developer" })))(

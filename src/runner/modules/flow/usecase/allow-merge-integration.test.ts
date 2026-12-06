@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { fixture, flowText, pauseOld, scenarios } from "../merge-integration-test-support";
 import { issueInstructions } from "../../issue/domain/issue-instructions";
+import { questionGuidance } from "../../recap/domain/question-guidance";
 it.each(scenarios)(
   "公開許可は古いSDKの$boundary完了後に$modeの現作業場所へ一度送り、queueを分離する",
   async ({ mode, boundary }) => {
@@ -43,7 +44,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions()}`,
+        appendSystemPrompt: `${issueInstructions()}\n\n${questionGuidance()}`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",

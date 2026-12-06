@@ -42,8 +42,10 @@ import type { IssueReportsPort } from "./modules/issue/domain/ports";
 import { createIssueOpsHandler } from "./modules/flow/adapter/issue-ops-handler";
 import { createRunnerRecapRepository } from "./modules/recap/adapter/repository";
 import { createSummarizer } from "./modules/recap/adapter/summarizer";
+import { createRewriteRequest } from "./modules/recap/adapter/rewrite-request";
 import type { SummarizerPort } from "./modules/recap/domain/summarizer-port";
 import { RecapUpdates } from "./modules/recap/usecase/update-recap";
+import { questionGuidance } from "./modules/recap/domain/question-guidance";
 import { TitleSummaries } from "./modules/conversation/usecase/summarize-title";
 
 export async function startRunnerApp(options: {
@@ -155,6 +157,7 @@ export async function startRunnerApp(options: {
     const recap = new RecapUpdates({
       repository: recapRepository,
       summarizer: options.summarizer ?? createSummarizer(agent),
+      rewrite: createRewriteRequest(runtime, (id) => recapRepository.pendingChoices(id)),
       clock,
       id: ulid,
       changed: (id) =>
@@ -208,6 +211,7 @@ export async function startRunnerApp(options: {
         }),
     });
     runtime.runOptions.registerInstructions(issueInstructions);
+    runtime.runOptions.registerInstructions(questionGuidance);
     runtime.subscribe((signal) => {
       const conversation = runtime.store.get(signal.conversationId);
       if (signal.type === "parts")

@@ -488,4 +488,18 @@ describe("会話の行", () => {
       eventLines(event(9, { type: "auto_closed", payload: { issues } }), "c1", "/project"),
     ).toEqual([{ kind: "separator", text, seq: 9 }]);
   });
+  it("US-073: 質問の書き直しを頼んだ文は、開発者の発言として出さずに区切りの行で出す", () => {
+    const request = event(9, {
+      type: "user_message",
+      payload: {
+        text: "次の質問は…\n\n- 表の書式",
+        images: [],
+        origin: "question_rewrite",
+        question_ids: ["q1"],
+      },
+    });
+    expect(eventLines(request, "c1", "/project")).toEqual([
+      { kind: "separator", text: "質問の書き直しを頼みました", seq: 9 },
+    ]);
+  });
 });

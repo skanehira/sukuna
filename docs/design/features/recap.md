@@ -313,10 +313,10 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | API の入出力のスキーマとエラーの形 | ドメイン | `src/shared/recap/api.ts`、`src/shared/recap/ports.ts`、`src/server/modules/recap/domain/ports.ts` | 足す |
 | テーブルの読み書き | インフラ (Repository) | `src/server/modules/recap/adapter/repository.ts` | 足す |
 | 更新に渡す文の組み立て (書き直しを頼んだ文を除く)、返された行の範囲と足りているかの検査、範囲の文の写し方、書き直しを頼んで始まった番と頼んだ質問の `id` の取り出し | ドメイン | `src/runner/modules/recap/domain/turn-summary.ts` | 足す |
-| 番ごとの更新とやり直し → questions、conversations。書き直しを頼むかの判定 (会話の種類、足りない質問、書き直しで始まった番か)、足す質問の `id` を送る前に決めること、送ってから反映を書く順、頼んだ質問の入れ替え | ユースケース | `src/runner/modules/recap/usecase/update-recap.ts`、`src/runner/modules/recap/usecase/save-recap.ts` | 足す |
+| 番ごとの更新とやり直し → questions、conversations。書き直しを頼むかの判定のうち、反映する番で決まるもの (足りない質問があるか、書き直しで始まった番か)、足す質問の `id` を送る前に決めること、送ってから反映を書く順、頼んだ質問の入れ替え | ユースケース | `src/runner/modules/recap/usecase/update-recap.ts`、`src/runner/modules/recap/usecase/save-recap.ts` | 足す |
 | 書き直しを頼んだ質問の `answered` を、新しい質問の追加と同じトランザクションで立てる → questions | インフラ (Repository) | `src/runner/modules/recap/adapter/repository.ts` | 足す |
 | 判断の求め方の指示の文と、書き直しを頼む文の組み立て | ドメイン | `src/runner/modules/recap/domain/question-guidance.ts` | 作る |
-| 書き直しを頼む口 (Port) と、会話の実行の直列の区間で条件を確かめ直して `question_rewrite` の指示を送る実装。送り方は `src/runner/modules/stock/usecase/propose-thread-finish.ts` を手本にする | インフラ | `src/runner/modules/recap/domain/rewrite-port.ts`、`src/runner/modules/recap/adapter/rewrite-request.ts` | 作る |
+| 書き直しを頼む口 (Port) と、`question_rewrite` の指示を送る実装。会話の状態で決まる条件 (会話の種類と `closed_at`、最後の番か、`run_state`、届く前の指示、選択式の質問、裏の作業) は、会話の実行の直列の区間で、記録する直前に確かめる。送り方は `src/runner/modules/stock/usecase/propose-thread-finish.ts` を手本にする | インフラ | `src/runner/modules/recap/domain/rewrite-port.ts`、`src/runner/modules/recap/adapter/rewrite-request.ts` | 作る |
 | 発言の出どころに `question_rewrite` を足し、`user_message` に `question_ids` を足す | ドメイン | `src/shared/events.ts` | 足す |
 | 送る入力から `user_message` の `question_ids` を書く | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts` | 足す |
 | 会話の本文の「質問の書き直しを頼みました」の区切りの行 | UI | `src/front/lib/conversation/lines.ts` | 足す |

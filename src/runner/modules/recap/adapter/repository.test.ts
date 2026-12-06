@@ -43,6 +43,36 @@ it("US-073: 開発者の発言の後に前の番の文章の質問を足して�
   ]);
 });
 
+it("書き直しを頼んだ質問が保存されていないときは、書き直した番の質問を足す", () => {
+  database.sqlite
+    .prepare(
+      "INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES ('c',1,'turn_end','{}',1)",
+    )
+    .run();
+  const repository = createRunnerRecapRepository(
+    database.db,
+    new SqliteConversationStore(database.sqlite, database.directories.state),
+  );
+
+  repository.save(
+    "c",
+    0,
+    { startSeq: 1, endSeq: 1, events: [] },
+    {
+      questions: [{ id: "rewritten", seq: 1, text: "Q1. 表の書式をどれにしますか?" }],
+      answered: [],
+      requested: ["lost"],
+    },
+    2,
+  );
+
+  expect(
+    database.sqlite
+      .prepare("SELECT id, text, answered FROM questions WHERE conversation_id='c'")
+      .all(),
+  ).toEqual([{ id: "rewritten", text: "Q1. 表の書式をどれにしますか?", answered: 0 }]);
+});
+
 function closableConversation() {
   database.sqlite
     .prepare(
@@ -73,7 +103,7 @@ function closableConversation() {
           endSeq,
           events: [{ seq: endSeq, type: "turn_end", payload: {}, createdAt }],
         },
-        { questions: [], answered: [] },
+        { questions: [], answered: [], requested: [] },
         now,
       ),
     columns: () => columns.get(),

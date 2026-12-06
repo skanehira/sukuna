@@ -305,6 +305,7 @@ export function eventLines(
       if (origin === "answer_text" || origin === "resume") return [];
       if (origin === "flow") return [line("separator", "自動フローが指示を送りました")];
       if (origin === "finish_proposal") return [line("separator", "確定事項の案を求めました")];
+      if (origin === "question_rewrite") return [line("separator", "質問の書き直しを頼みました")];
       return [
         line("speaker", "あなた"),
         ...(text === "" ? [] : body(text)),
