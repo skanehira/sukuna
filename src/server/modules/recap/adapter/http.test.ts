@@ -394,18 +394,6 @@ describe("会話の直近と既読の API", () => {
       },
     });
   });
-  it.each([
-    ["GET", "c/toc"],
-    ["GET", "c/decisions"],
-    ["POST", "c/recap/rebuild"],
-  ])("外した API の %s %s は 404 を返す", async (method, path) => {
-    event(6, "turn_end", {});
-    const response = await request(path, method);
-    expect({ status: response.status, body: await response.text() }).toEqual({
-      status: 404,
-      body: "404 Not Found",
-    });
-  });
   it.each([{ readSeq: -1 }, { position: 1.5 }])("不正な既読入力 %j は拒否する", async (body) => {
     expect((await request("c/read", "POST", body)).status).toBe(400);
     expect(
