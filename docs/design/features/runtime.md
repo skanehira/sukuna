@@ -1060,7 +1060,7 @@ interface GhRunner {
 | テストのファイル | 別のプロセスで作るもの |
 | --- | --- |
 | `src/shared/db/startup.test.ts`、`src/runner/backup-startup.integration.test.ts`、`src/shared/workspace/sqlite-worktree-activity.test.ts` | 2 つのプロセスが同じデータベースやファイルを同時に扱う場面 |
-| `src/server/restart-update.test.ts`、`src/server/runtime-process.test.ts`、`src/server/runtime.test.ts`、`src/server/main.test.ts`、`src/server/terminal-hmr.test.ts`、`src/runner/app.test.ts`、`src/runner/modules/conversation/adapter/child-processes.test.ts`、`src/runner/modules/conversation/adapter/ipc-socket.test.ts` | 起動・再起動・終了するプロセスと、そのソケット |
+| `src/server/restart-update.test.ts`、`src/server/runtime-process.test.ts`、`src/server/runtime.test.ts`、`src/server/terminal-hmr.test.ts`、`src/runner/app.test.ts`、`src/runner/modules/conversation/adapter/child-processes.test.ts`、`src/runner/modules/conversation/adapter/ipc-socket.test.ts` | 起動・再起動・終了するプロセスと、そのソケット |
 | `src/runner/dev.test.ts`、`src/server/dev-startup.test.ts` | 開発用のコマンド。`dev.test.ts` は、`vp run dev:runner` が動かす `node src/runner/dev.mjs` を `vp` を通さずに直接起動する (DESIGN.md「既知の制約」の `vp` の同時起動)。`dev-startup.test.ts` は `vp dev` を起動する。確かめる振る舞いが `vp dev` の起動そのものだからである |
 | `src/server/modules/conversation/adapter/http.test.ts` の待ち行列の競合のテスト | 指示を届ける途中に割り込む、別の接続の編集と取り消し。テストのプロセスは `curl` の同期の呼び出しで止まるので、編集を受けるサーバーは別のプロセスに置く。サーバーはテストのファイルで 1 つだけ起動し、データベースのパスと HOME のディレクトリを要求ごとに渡す。テストのケースごとにサーバーを起動し直さない。要求を送る `curl` も、この表の起動に含める |
 | `scripts/mutation-changed.test.ts` | 確かめる対象のシェルのスクリプト。スクリプトが呼ぶ `git` は、`git diff` の見本を出す偽の実行ファイルを `PATH` の先頭に置いて差し替える |
