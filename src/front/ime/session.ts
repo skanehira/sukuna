@@ -298,7 +298,7 @@ export class ImeSession {
   }
 
   private reading(): string {
-    return toKana(this.pieces.map((piece) => (piece.kind === "kana" ? piece.romaji : "")).join(""));
+    return this.pieces.map((piece) => (piece.kind === "kana" ? toKana(piece.romaji) : "")).join("");
   }
 
   private input(char: string): string {
