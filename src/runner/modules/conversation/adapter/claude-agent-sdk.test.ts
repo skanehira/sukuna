@@ -238,6 +238,67 @@ it("確認なしで使わせるアプリのツールだけを options.allowedToo
   session.close();
 });
 
+it("canUseTool に agentID があると、質問と許可の確認の要求の fromSubagent が真になる", async () => {
+  let options: Options | undefined;
+  const messages = new AsyncQueue<unknown>();
+  const requests: unknown[] = [];
+  const sdk = new ClaudeAgentSdk({
+    query: (args) => {
+      options = args.options;
+      return {
+        [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+        interrupt: () => Promise.resolve(),
+        stopTask: () => Promise.resolve(),
+        supportedCommands: () => Promise.resolve([]),
+        close: () => messages.close(),
+      };
+    },
+    forkSession: () => Promise.resolve({ sessionId: "fork" }),
+  });
+  const session = sdk.open({
+    sessionId: "session",
+    resume: false,
+    cwd: "/repo",
+    model: null,
+    permissionMode: "default",
+    appendSystemPrompt: "",
+    appTools: [],
+    context: { conversationId: "c", projectId: "p", issueId: null },
+    onQuestion: (request) => {
+      requests.push(request);
+      return Promise.resolve({});
+    },
+    onPermission: (request) => {
+      requests.push(request);
+      return Promise.resolve({ behavior: "allow" });
+    },
+  });
+  const canUseTool = options?.canUseTool;
+  if (!canUseTool) throw new Error("許可の受け口なし");
+  const fromAgent = {
+    signal: new AbortController().signal,
+    toolUseID: "tool",
+    agentID: "agent-1",
+  };
+
+  await canUseTool(
+    "AskUserQuestion",
+    { questions: [{ question: "方針", header: "方針", options: [], multiSelect: false }] },
+    { ...fromAgent, requestId: "question" },
+  );
+  await canUseTool("Bash", { command: "ls" }, { ...fromAgent, requestId: "permission" });
+
+  expect(requests).toEqual([
+    {
+      requestId: "question",
+      questions: [{ question: "方針", header: "方針", options: [], multi_select: false }],
+      fromSubagent: true,
+    },
+    { requestId: "permission", toolName: "Bash", input: { command: "ls" }, fromSubagent: true },
+  ]);
+  session.close();
+});
+
 it("バックグラウンドのタスクだけを止める操作は、番を止めずに活動のタスクごとに stopTask を呼ぶ", async () => {
   const messages = new AsyncQueue<unknown>();
   const actions: string[] = [];

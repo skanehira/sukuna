@@ -181,6 +181,40 @@ it("shell の段は、登録したコマンドでは登録した処理の戻り�
   }
 });
 
+it("ask の段で質問を断られると、断りの文を覚えて次の段へ進む", async () => {
+  const agent = new ScriptedAgent(
+    {
+      rules: [],
+      fallback: [
+        { ask: [{ question: "方針", header: "方針", options: [], multi_select: false }] },
+        { text: "文で聞き直します" },
+        { end: "success" },
+      ],
+    },
+    counter(),
+  );
+  const session = agent.open({
+    ...params,
+    onQuestion: () => Promise.reject(new Error("この番は終了しました。")),
+  });
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    session.send({ text: "run", images: [] });
+    const outputs = await turn(output);
+    expect({
+      refused: agent.refusedQuestions,
+      texts: outputs.flatMap((event) => (event.kind === "assistant_text" ? [event.text] : [])),
+      end: outputs.at(-1),
+    }).toEqual({
+      refused: [{ requestId: "u1", message: "この番は終了しました。" }],
+      texts: ["文で聞き直します"],
+      end: turnEnd("success"),
+    });
+  } finally {
+    session.close();
+  }
+});
+
 it("台本の連続出力を指定回数だけ送り、停止した場合は残りを送らない", async () => {
   const agent = new ScriptedAgent({
     rules: [],

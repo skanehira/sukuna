@@ -58,6 +58,7 @@ export function initOutput(sessionId: string): Extract<AgentOutput, { kind: "ini
 export class ScriptedAgent implements AgentPort {
   readonly opened: OpenParams[] = [];
   readonly receivedAnswers: { requestId: string; answers: Record<string, string> }[] = [];
+  readonly refusedQuestions: { requestId: string; message: string }[] = [];
   readonly permissionDecisions: {
     requestId: string;
     decision: import("../domain/agent-port").PermissionDecision;
@@ -121,6 +122,7 @@ export class ScriptedAgent implements AgentPort {
     let release: (() => void) | null = null;
     let running = Promise.resolve();
     let playing = false;
+    let turnOpen = false;
     let playingSteps: AgentScriptSteps = [];
     const afterTurn: AgentScriptSteps[] = [];
     let turnAbort = new AbortController();
@@ -390,10 +392,17 @@ export class ScriptedAgent implements AgentPort {
         }
         if ("ask" in step) {
           const requestId = this.uuid();
-          this.receivedAnswers.push({
-            requestId,
-            answers: await params.onQuestion({ requestId, questions: step.ask }),
-          });
+          try {
+            this.receivedAnswers.push({
+              requestId,
+              answers: await params.onQuestion({ requestId, questions: step.ask }),
+            });
+          } catch (error) {
+            this.refusedQuestions.push({
+              requestId,
+              message: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
         if ("permission" in step) {
           const requestId = this.uuid();
@@ -449,21 +458,25 @@ export class ScriptedAgent implements AgentPort {
               : {}),
             terminalReason: step.terminal_reason ?? null,
           });
+          turnOpen = false;
           ended = true;
           break;
         }
       }
-      if (cancelled && !ended) output.push(turnEnd("error_during_execution"));
+      if (cancelled && !ended) endTurnWithError();
+    };
+    const endTurnWithError = () => {
+      output.push(turnEnd("error_during_execution"));
+      turnOpen = false;
     };
     const startTurn = (steps: Steps, after: Steps | undefined) => {
       cancelled = false;
+      turnOpen = true;
       turnAbort = new AbortController();
       playing = true;
       playingSteps = [...steps];
       running = play(playingSteps, after)
-        .catch(() => {
-          output.push(turnEnd("error_during_execution"));
-        })
+        .catch(endTurnWithError)
         .finally(() => {
           playing = false;
           if (cancelled) afterTurn.length = 0;
@@ -511,6 +524,7 @@ export class ScriptedAgent implements AgentPort {
         turnAbort.abort();
         release?.();
         await running;
+        if (turnOpen) endTurnWithError();
         stopTasks();
       },
       stopBackgroundTasks: () => {

@@ -1937,6 +1937,388 @@ it("タスクの終わりで SDK が始めた番は始まりを知った時点�
   expect(f.runtime.activeTurnSeq(id)).toBeUndefined();
 });
 
+describe("タスクの終わりで SDK が始めた番の質問と許可の確認", () => {
+  const questions = [
+    {
+      question: "方針",
+      header: "方針",
+      options: [{ label: "A", description: "" }],
+      multi_select: false,
+    },
+  ];
+  const ask = { ask: questions };
+  const permission = { permission: { tool_name: "Bash", input: { command: "ls" } } };
+  const sdkTurnScript = (
+    request: typeof ask | typeof permission,
+    firstEnd = "success",
+  ): AgentScript => ({
+    rules: [
+      {
+        match: "^裏で調べる",
+        steps: [{ text: "結果待ちです" }, { background: "t1" }, { end: firstEnd }],
+        after_background: [
+          { text: "結果を読みました" },
+          request,
+          { text: "続けます" },
+          { end: "success" },
+        ],
+      },
+    ],
+    fallback: [{ text: "了解しました" }, { end: "success" }],
+  });
+  const turnEnds = (f: ReturnType<typeof fixture>, id: string) =>
+    f.store.events(id).filter((event) => event.type === "turn_end").length;
+  const lastText = (f: ReturnType<typeof fixture>, id: string) => {
+    const text = f.store.events(id).findLast((event) => event.type === "assistant_text");
+    return text?.type === "assistant_text" ? text.payload.text : null;
+  };
+  const finishInSdkTurn = async (f: ReturnType<typeof fixture>, waiting: string) => {
+    const id = await f.start("chat", "裏で調べる");
+    await f.until(id, () => turnEnds(f, id) === 1);
+    f.agent.finishBackground("t1");
+    await f.until(id, () => f.store.get(id)?.runState === waiting);
+    return id;
+  };
+  const questionOf = (f: ReturnType<typeof fixture>, id: string) => {
+    const question = f.store.events(id).findLast((event) => event.type === "question");
+    if (question?.type !== "question") throw new Error("質問がありません");
+    return question;
+  };
+  const answerA = { "0": { choices: ["A"], text: null } };
+
+  it("選択式の質問が記録されて回答待ちになり、回答が AI に届いて続きが動き、番が終わると idle に戻る", async () => {
+    const f = fixture(sdkTurnScript(ask));
+    const id = await finishInSdkTurn(f, "waiting_answer");
+    const question = questionOf(f, id);
+    expect(question.payload).toEqual({ request_id: expect.any(String), questions });
+
+    (await f.runtime.answer(id, question.payload.request_id, answerA))._unsafeUnwrap();
+    await f.until(id, () => turnEnds(f, id) === 2);
+
+    expect({
+      state: f.store.get(id)?.runState,
+      answers: f.agent.receivedAnswers.map((received) => received.answers),
+      last: lastText(f, id),
+    }).toEqual({ state: "idle", answers: [{ 方針: "A" }], last: "続けます" });
+  });
+
+  it("許可の確認が要るツールを呼ぶと許可待ちになり、許可で答えると AI はその答えで続ける", async () => {
+    const f = fixture(sdkTurnScript(permission));
+    const id = await finishInSdkTurn(f, "waiting_permission");
+    const request = f.store.events(id).findLast((event) => event.type === "permission_request");
+    if (request?.type !== "permission_request") throw new Error("許可の確認がありません");
+
+    (
+      await f.runtime.permission(id, request.payload.request_id, { behavior: "allow" })
+    )._unsafeUnwrap();
+    await f.until(id, () => turnEnds(f, id) === 2);
+
+    expect({
+      state: f.store.get(id)?.runState,
+      decisions: f.agent.permissionDecisions.map((answer) => answer.decision),
+      last: lastText(f, id),
+    }).toEqual({ state: "idle", decisions: [{ behavior: "allow" }], last: "続けます" });
+  });
+
+  it.each([
+    {
+      request: ask,
+      waiting: "waiting_answer",
+      withdrawn: (f: ReturnType<typeof fixture>) =>
+        f.agent.refusedQuestions.map((refused) => refused.message),
+    },
+    {
+      request: permission,
+      waiting: "waiting_permission",
+      withdrawn: (f: ReturnType<typeof fixture>) =>
+        f.agent.permissionDecisions.map((answer) => answer.decision),
+    },
+  ])(
+    "$waiting のあいだに止めると、開発者が割り込んだで取り下げられ、AI が止まって stopped (user) が記録される",
+    async ({ request, waiting, withdrawn }) => {
+      const f = fixture(sdkTurnScript(request));
+      const id = await finishInSdkTurn(f, waiting);
+
+      expect((await f.runtime.stop(id))._unsafeUnwrap()).toEqual({ runState: "stopped" });
+
+      const end = f.store.events(id).findLast((event) => event.type === "turn_end");
+      expect({
+        withdrawn: withdrawn(f),
+        stopped: f.store.events(id).findLast((event) => event.type === "stopped")?.payload,
+        end: end?.type === "turn_end" ? end.payload.subtype : null,
+      }).toEqual({
+        withdrawn: [
+          waiting === "waiting_answer"
+            ? "開発者が割り込んだ"
+            : { behavior: "deny", message: "開発者が割り込んだ" },
+        ],
+        stopped: { reason: "user", tasks_stopped: true },
+        end: "error_during_execution",
+      });
+    },
+  );
+
+  it("回答待ちのあいだに普通に送った指示は預けられ、回答してその番が正常に終わると届く", async () => {
+    const f = fixture(sdkTurnScript(ask));
+    const id = await finishInSdkTurn(f, "waiting_answer");
+
+    const queued = (await f.runtime.send(id, send("次の指示")))._unsafeUnwrap();
+    expect({ result: queued.result, sent: f.agent.sent.map((m) => m.text) }).toEqual({
+      result: "queued",
+      sent: ["裏で調べる"],
+    });
+    (await f.runtime.answer(id, questionOf(f, id).payload.request_id, answerA))._unsafeUnwrap();
+
+    await f.until(id, () => f.agent.sent.length === 2 && f.store.get(id)?.runState === "idle");
+    expect(f.agent.sent.map((m) => m.text)).toEqual(["裏で調べる", "次の指示"]);
+  });
+
+  it("回答待ちのあいだに割り込みで送ると、質問が取り下げられて AI が止まり、新しい指示が届く", async () => {
+    const f = fixture(sdkTurnScript(ask));
+    const id = await finishInSdkTurn(f, "waiting_answer");
+
+    const delivered = (
+      await f.runtime.send(id, send("やり直して", "やり直して", true))
+    )._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+
+    const instruction = f.store.events(id).findLast((event) => event.type === "user_message");
+    expect({
+      delivered,
+      withdrawn: f.agent.refusedQuestions.map((refused) => refused.message),
+      sent: f.agent.sent.map((m) => m.text),
+      stopped: f.store.events(id).filter((event) => event.type === "stopped"),
+    }).toEqual({
+      delivered: { result: "delivered", seq: instruction?.seq },
+      withdrawn: ["開発者が割り込んだ"],
+      sent: ["裏で調べる", "やり直して"],
+      stopped: [],
+    });
+  });
+
+  it("失敗で止まった開発者の会話でも、SDK が始めた番から選択式の質問を出すと回答待ちになり、回答が AI に届く", async () => {
+    const f = fixture(sdkTurnScript(ask, "error_during_execution"));
+    const id = await f.start("chat", "裏で調べる");
+    await f.until(id, () => f.store.get(id)?.runState === "failed");
+    f.agent.finishBackground("t1");
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+
+    (await f.runtime.answer(id, questionOf(f, id).payload.request_id, answerA))._unsafeUnwrap();
+    await f.until(id, () => turnEnds(f, id) === 2);
+
+    expect({
+      state: f.store.get(id)?.runState,
+      answers: f.agent.receivedAnswers.map((received) => received.answers),
+    }).toEqual({ state: "idle", answers: [{ 方針: "A" }] });
+  });
+});
+
+describe("出力と要求の順を決めた質問と許可の確認", () => {
+  const questions = [{ question: "方針", header: "方針", options: [], multi_select: false }];
+  const outputsHandled = () => new Promise((resolve) => setImmediate(resolve));
+  const questionEvents = (f: ReturnType<typeof fixture>, id: string) =>
+    f.store.events(id).filter((event) => event.type === "question");
+  const afterTurn = async (agent: ControlledAgent) => {
+    const f = fixture(holdScript);
+    f.runtime.options.agent = agent;
+    const id = await f.start();
+    await f.runtime.send(id, send("run"));
+    agent.outputs[0].push(turnEnd("success"));
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    return { f, id };
+  };
+  const settle = <T>(promise: Promise<T>) =>
+    promise.then(
+      (value) => ({ value }),
+      (error: Error) => ({ error: error.message }),
+    );
+
+  it("番が動いていないときにサブエージェントの許可の確認が届くと、記録されずに「この番は終了しました。」の拒否が返る", async () => {
+    const agent = new ControlledAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    let decision: unknown;
+
+    void agent.opened[0]
+      .onPermission({ requestId: "sub", toolName: "Bash", input: {}, fromSubagent: true })
+      .then((value) => {
+        decision = value;
+      });
+    await outputsHandled();
+
+    expect({
+      decision,
+      requests: f.store.events(id).filter((event) => event.type === "permission_request"),
+    }).toEqual({
+      decision: { behavior: "deny", message: "この番は終了しました。" },
+      requests: [],
+    });
+  });
+
+  it("番が動いていないときに届いた会話の AI の質問は、番の始まりを読むまで記録されず、読むと回答待ちになる", async () => {
+    const agent = new ControlledAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    void settle(agent.opened[0].onQuestion({ requestId: "q", questions }));
+    await outputsHandled();
+    expect({ state: f.store.get(id)?.runState, questions: questionEvents(f, id) }).toEqual({
+      state: "idle",
+      questions: [],
+    });
+
+    agent.outputs[0].push({ kind: "message_start", parentToolUseId: null });
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+
+    expect(questionEvents(f, id).map((event) => event.payload)).toEqual([
+      { request_id: "q", questions },
+    ]);
+  });
+
+  it("番が動いていないときに届いた会話の AI の質問は、番の始まりを読む前に出力の流れが終わると断られる", async () => {
+    const agent = new ControlledAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    const asked = settle(agent.opened[0].onQuestion({ requestId: "q", questions }));
+
+    agent.outputs[0].close();
+
+    expect({ asked: await asked, questions: questionEvents(f, id) }).toEqual({
+      asked: { error: "この番は終了しました。" },
+      questions: [],
+    });
+  });
+
+  it("番が動いていないときに届いた会話の AI の質問は、番の始まりを読む前にランナーが指示を届けると、指示を送った番の質問として受け付けられる", async () => {
+    const agent = new ControlledAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    void settle(agent.opened[0].onQuestion({ requestId: "q", questions }));
+    await outputsHandled();
+
+    const delivered = (await f.runtime.send(id, send("次の指示")))._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+
+    expect({
+      turn: f.runtime.activeTurnSeq(id),
+      questions: questionEvents(f, id).map((event) => event.payload),
+    }).toEqual({
+      turn: delivered.result === "delivered" ? delivered.seq : null,
+      questions: [{ request_id: "q", questions }],
+    });
+  });
+
+  it("SDK が始めた番で止める操作を受けたあとに届いた質問は、記録されずに断られる", async () => {
+    let finishInterrupt = () => {};
+    class SlowInterruptAgent extends ControlledAgent {
+      override open(params: OpenParams): AgentSession {
+        const session = super.open(params);
+        return {
+          ...session,
+          interrupt: () =>
+            new Promise<void>((resolve) => {
+              finishInterrupt = () => {
+                void session.interrupt().then(resolve);
+              };
+            }),
+        };
+      }
+    }
+    const agent = new SlowInterruptAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    agent.outputs[0].push({ kind: "message_start", parentToolUseId: null });
+    const first = settle(agent.opened[0].onQuestion({ requestId: "q1", questions }));
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+    const stopping = f.runtime.stop(id);
+    expect(await first).toEqual({ error: "開発者が割り込んだ" });
+    let second: unknown;
+
+    void settle(agent.opened[0].onQuestion({ requestId: "q2", questions })).then((settled) => {
+      second = settled;
+    });
+    await outputsHandled();
+    finishInterrupt();
+
+    expect((await stopping)._unsafeUnwrap()).toEqual({ runState: "stopped" });
+    expect({
+      second,
+      questions: questionEvents(f, id).map((event) => event.payload.request_id),
+    }).toEqual({ second: { error: "この番は終了しました。" }, questions: ["q1"] });
+  });
+
+  it("SDK が始めた番を割り込みで止めたあとに指示を受理できないと、止まった記録が書かれる", async () => {
+    class InterruptRecordingAgent extends ControlledAgent {
+      interrupted = false;
+      override open(params: OpenParams): AgentSession {
+        const session = super.open(params);
+        return {
+          ...session,
+          interrupt: () => {
+            this.interrupted = true;
+            return session.interrupt();
+          },
+        };
+      }
+    }
+    const agent = new InterruptRecordingAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    const refusal = { code: "conflict" as const, message: "この会話には送れません" };
+    f.runtime.runOptions.registerStartGuard(() => (agent.interrupted ? refusal : null));
+    agent.outputs[0].push({ kind: "message_start", parentToolUseId: null });
+    const asked = settle(agent.opened[0].onQuestion({ requestId: "q", questions }));
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+
+    const interrupted = await f.runtime.send(id, send("割り込む", "割り込む", true));
+
+    expect({
+      interrupted: interrupted.isErr() ? interrupted.error : null,
+      asked: await asked,
+      state: f.store.get(id)?.runState,
+      stopped: f.store
+        .events(id)
+        .flatMap((event) => (event.type === "stopped" ? [event.payload] : [])),
+    }).toEqual({
+      interrupted: refusal,
+      asked: { error: "開発者が割り込んだ" },
+      state: "failed",
+      stopped: [{ reason: "error", detail: refusal.message, tasks_stopped: true }],
+    });
+  });
+
+  it("SDK が始めた番で割り込みに失敗すると、止まった記録を書かずに番が続き、預けた指示はその番が正常に終わると届く", async () => {
+    class InterruptFailingAgent extends ControlledAgent {
+      override open(params: OpenParams): AgentSession {
+        return {
+          ...super.open(params),
+          interrupt: () => Promise.reject(new Error("AI を止められませんでした")),
+        };
+      }
+    }
+    const agent = new InterruptFailingAgent({ rules: [] });
+    const { f, id } = await afterTurn(agent);
+    agent.outputs[0].push({ kind: "message_start", parentToolUseId: null });
+    const asked = settle(agent.opened[0].onQuestion({ requestId: "q", questions }));
+    await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+    (await f.runtime.send(id, send("預ける")))._unsafeUnwrap();
+
+    const interrupted = await f.runtime.send(id, send("割り込む", "割り込む", true));
+    agent.outputs[0].push(turnEnd("success"));
+
+    await expect.poll(() => agent.sent.length).toBe(2);
+    agent.outputs[0].push(turnEnd("success"));
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    expect({
+      interrupted: interrupted.isErr() ? interrupted.error : null,
+      asked: await asked,
+      sent: agent.sent.map((m) => m.text),
+      stopped: f.store.events(id).filter((event) => event.type === "stopped"),
+    }).toEqual({
+      interrupted: {
+        code: "internal",
+        message: "会話の操作に失敗しました。もう一度操作してください。",
+      },
+      asked: { error: "開発者が割り込んだ" },
+      sent: ["run", "預ける"],
+      stopped: [],
+    });
+  });
+});
+
 describe("裏の作業の生きているかと待っている内訳", () => {
   const minute = 60_000;
   const waitingScript: AgentScript = {

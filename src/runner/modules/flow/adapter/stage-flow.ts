@@ -24,6 +24,7 @@ import type { ImplementationTerminalCleanup } from "../domain/impl-ports";
 import type { ImplementationGit } from "../domain/impl-ports";
 
 const stages = { triage: "精査", design: "設計", impl: "実装" };
+const stageStates = { triage: "triage", design: "design", impl: "implementing" } as const;
 const stateNames = {
   draft: "下書き",
   triage: "精査待ち",
@@ -204,6 +205,16 @@ export function createStageFlow(
     return otherActive
       ? { code: "conflict", message: "この issue の別の段階で AI が動いています。" }
       : null;
+  });
+  runtime.runOptions.registerSdkTurnRequestGuard((conversation) => {
+    if (
+      !conversation.issueId ||
+      (conversation.kind !== "triage" &&
+        conversation.kind !== "design" &&
+        conversation.kind !== "impl")
+    )
+      return true;
+    return repo.read(conversation.issueId)?.issue.state === stageStates[conversation.kind];
   });
   const instruction = createImplementationInstructionDelivery(
     repo,

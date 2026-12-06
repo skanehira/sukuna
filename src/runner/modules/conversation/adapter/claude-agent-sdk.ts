@@ -185,6 +185,7 @@ export class ClaudeAgentSdk implements AgentPort {
           .map((appTool) => `mcp__sukuna__${appTool.name}`),
         spawnClaudeCodeProcess: this.spawnProcess,
         canUseTool: async (name, value, options) => {
+          const agent = options.agentID === undefined ? {} : { fromSubagent: true };
           if (name === "AskUserQuestion") {
             const raw = questions.parse(value.questions);
             try {
@@ -196,6 +197,7 @@ export class ClaudeAgentSdk implements AgentPort {
                   options: q.options,
                   multi_select: q.multiSelect,
                 })),
+                ...agent,
               });
               return { behavior: "allow", updatedInput: { ...value, answers } };
             } catch (error) {
@@ -212,6 +214,7 @@ export class ClaudeAgentSdk implements AgentPort {
             ...(options.title === undefined ? {} : { title: options.title }),
             ...(options.decisionReason === undefined ? {} : { reason: options.decisionReason }),
             ...(options.blockedPath === undefined ? {} : { blockedPath: options.blockedPath }),
+            ...agent,
           });
           return result.behavior === "allow" ? { behavior: "allow", updatedInput: value } : result;
         },
