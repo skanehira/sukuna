@@ -343,6 +343,21 @@ describe("末尾について行く", () => {
   });
 });
 
+describe("印の桁と行番号", () => {
+  it.each(["main", "list", "table"] as const)(
+    "主のウィンドウのバッファ (%s) は印の桁だけを出し、行番号の桁を出さない",
+    (side) => {
+      const { view } = mount({ side, lines: [text("一", { mark: "!" }), text("二")] });
+
+      expect(
+        [...view.dom.querySelectorAll(".cm-gutter")].map((gutter) =>
+          [...gutter.classList].filter((name) => name !== "cm-gutter"),
+        ),
+      ).toEqual([["cm-mark-gutter"]]);
+    },
+  );
+});
+
 describe("ツールの行", () => {
   it("結果の行の ⎿ だけを 1 マス幅の印で囲み、続きの行と字の頭を揃える", () => {
     const { view } = mount({
@@ -654,7 +669,6 @@ describe("バッファのウィンドウのメニューの行", () => {
         (button) => button.textContent,
       ),
       description: view.contentDOM.querySelector(".cm-menu-description")?.textContent ?? null,
-      number: view.dom.querySelector(".cm-cursor-number")?.textContent,
       selected: [...view.contentDOM.querySelectorAll(".cm-menu-selected")].map(
         (button) => button.textContent,
       ),
@@ -677,7 +691,6 @@ describe("バッファのウィンドウのメニューの行", () => {
       rows: [[], ["1  送る", "2  下書き", "3  止める"], []],
       cursor: ["2  下書き"],
       description: "下書き: AI は動かない",
-      number: "2",
       selected: [],
       blockCursorHidden: true,
     });
@@ -686,7 +699,6 @@ describe("バッファのウィンドウのメニューの行", () => {
       rows: [[], ["1  送る", "2  下書き", "3  止める"], []],
       cursor: [],
       description: null,
-      number: "5",
       selected: [],
       blockCursorHidden: false,
     });

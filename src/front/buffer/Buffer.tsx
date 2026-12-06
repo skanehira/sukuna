@@ -429,7 +429,7 @@ export function Buffer({
       bufferCursorFilter,
       bufferColumns.of(config.columns),
       bufferField.init((state) => initialBufferView(state, content, config.columns)),
-      gutters.of(bufferGutters(config.side)),
+      gutters.of(bufferGutters()),
       bufferTheme(config.side),
       messageMarkdown,
       display.of(config.display ?? []),
@@ -757,9 +757,9 @@ export function Buffer({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    view.dispatch({ effects: gutters.reconfigure(bufferGutters(side, marks)) });
+    view.dispatch({ effects: gutters.reconfigure(bufferGutters(marks)) });
     return marks?.subscribe(() => view.dispatch({ effects: refreshMarks.of(null) }));
-  }, [gutters, marks, side]);
+  }, [gutters, marks]);
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">

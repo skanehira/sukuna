@@ -7,15 +7,14 @@ export type SideMetrics = {
   fontSize: number;
   lineHeight: number;
   markWidth: number;
-  numbers: boolean;
 };
 
 const METRICS: Record<BufferSide, SideMetrics> = {
-  tree: { fontSize: 13, lineHeight: 26, markWidth: 16, numbers: false },
-  list: { fontSize: 14, lineHeight: 26, markWidth: 24, numbers: true },
-  table: { fontSize: 14, lineHeight: 26, markWidth: 20, numbers: true },
-  main: { fontSize: 15, lineHeight: 24, markWidth: 20, numbers: true },
-  right: { fontSize: 13, lineHeight: 22, markWidth: 16, numbers: false },
+  tree: { fontSize: 13, lineHeight: 26, markWidth: 16 },
+  list: { fontSize: 14, lineHeight: 26, markWidth: 24 },
+  table: { fontSize: 14, lineHeight: 26, markWidth: 20 },
+  main: { fontSize: 15, lineHeight: 24, markWidth: 20 },
+  right: { fontSize: 13, lineHeight: 22, markWidth: 16 },
 };
 
 export function sideMetrics(side: BufferSide): SideMetrics {
@@ -51,8 +50,6 @@ export const TOOL_ELBOW = "cm-tool-elbow";
 export const TONE_CLASS = "cm-tone-";
 export const STRONG = "cm-strong";
 export const MARK_GUTTER = "cm-mark-gutter";
-export const NUM_GUTTER = "cm-num-gutter";
-export const CURSOR_NUMBER = "cm-cursor-number";
 export const VISUAL_CHAR = "cm-buffer-visual-char";
 export const STEADY_CURSOR = "cm-buffer-steady-cursor";
 export const VISUAL_SELECTION = "cm-buffer-visual-selection";
@@ -312,12 +309,6 @@ function createBufferTheme(side: BufferSide): Extension {
       fontWeight: "700",
       fontSize: side === "list" ? "8px" : "12px",
     },
-    [`.${NUM_GUTTER} .cm-gutterElement`]: {
-      minWidth: "2.5rem",
-      textAlign: "right",
-      paddingRight: "8px",
-    },
-    [`.${NUM_GUTTER} .cm-gutterElement .${CURSOR_NUMBER}`]: { color: "var(--color-ink)" },
     ".cm-activeLine": { backgroundColor: "transparent" },
     [activeLine]: { backgroundColor: "var(--color-raised)" },
     "&:not(.cm-focused) .cm-cursorLayer": { display: "none" },
