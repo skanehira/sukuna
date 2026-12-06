@@ -11,6 +11,7 @@ const words = {
   にほ: ["二保"],
   んご: ["ンご"],
   かんじ: ["漢字", "感じ"],
+  こんや: ["今夜", "コンヤ"],
 };
 const splits = { きょうは: [3, 1], にほんご: [2, 2] };
 
@@ -395,6 +396,26 @@ describe("カタカナと英字で確定", () => {
     session.toggleAscii();
     type("kanji");
     expect(session.katakana()).toBe("カンジ");
+  });
+
+  it("英字を打たずに ASCII モードを出入りした後の読みは、F7 で読みごとにかなにしてからカタカナにし、候補に同じカタカナがあれば学習させる", () => {
+    const { anthy, session, type, shown } = setup();
+    type("kon");
+    session.toggleAscii();
+    session.toggleAscii();
+    type("ya");
+    expect(shown()).toBe("こnや");
+    expect(session.katakana()).toBe("コンヤ");
+    expect(anthy.commits.at(-1)).toEqual(["コンヤ"]);
+  });
+
+  it("前の読みが打ちかけの子音で終わると、F7 はその子音を英字のまま残してカタカナにする", () => {
+    const { session, type } = setup();
+    type("kat");
+    session.toggleAscii();
+    session.toggleAscii();
+    type("te");
+    expect(session.katakana()).toBe("カtテ");
   });
 
   it("英字を含む未確定の文字では、F7 も F10 も何もしない", () => {
