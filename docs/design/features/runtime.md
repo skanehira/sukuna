@@ -275,7 +275,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 
 | `type` | いつ書くか | 主な `payload` |
 | --- | --- | --- |
-| `user_message` | ランナーが AI に指示を送る直前 | `text`、`images`、`origin`、`client_ids?`、`queued_ids?`、`client_receipts?` |
+| `user_message` | ランナーが AI に指示を送る直前 | `text`、`images`、`origin`、`client_ids?`、`queued_ids?`、`client_receipts?`、`question_ids?` |
 | `assistant_text` | AI の発言が 1 つ終わったとき | `text`、`parent_tool_use_id` |
 | `tool_use` | AI がツールを呼んだとき | `tool_use_id`、`name`、`input`、`parent_tool_use_id` |
 | `tool_result` | ツールの結果が届いたとき | `tool_use_id`、`is_error`、`content`、`truncated`、`bytes`、`images?`、`omitted_images?`、`parent_tool_use_id?` |
@@ -296,10 +296,11 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 type UserMessage = {
   text: string;
   images: { path: string; media_type: string }[]; // path はデータのディレクトリからの相対
-  origin: "developer" | "queued" | "interrupt" | "stock" | "resume" | "flow" | "answer_text" | "finish_proposal";
+  origin: "developer" | "queued" | "interrupt" | "stock" | "resume" | "flow" | "answer_text" | "finish_proposal" | "question_rewrite";
   client_receipts?: ({ client_id: string; received_at: number } & ({ result: "queued"; queued_id: string } | { result: "delivered" }))[];
   client_ids?: string[]; // 1 通にまとめた指示の client_id (届く前の指示の分を含む)
   queued_ids?: string[]; // まとめて届けた届く前の指示の id
+  question_ids?: string[]; // 書き直しを頼んだ質問の id (origin が question_rewrite のときだけ)
 };
 type ToolResult = {
   tool_use_id: string;
@@ -374,6 +375,7 @@ type SubagentEnded = {
 | `flow` | 開発者が文を書かずに、自動フローが文を作って送った。段階の最初の指示、報告の催促、依存先の取り下げが解けたときの続きの指示、再起動のあとの続きの指示、設計書の PR の merge を頼む指示と既定ブランチとの衝突を解くよう頼む指示 (`features/issue-flow.md`)、merge の許可の指示 (`features/pr-review.md`)、worktree を作り直したときの最初の指示 (`features/issue-flow.md`「停止中から戻る」)。会話には「自動フローが指示を送りました」の区切りの行で出す |
 | `answer_text` | 停止か再起動で待ちが消えた質問への回答を、指示として送った |
 | `finish_proposal` | スレッドを終えるときに、確定事項の案を求める決まった文を送った (`features/stock-thread.md`) |
+| `question_rewrite` | 番ごとの更新が足りないと判定した質問の書き直しを、ランナーが決まった文で頼んだ (`features/recap.md`「質問の書き直しを頼む」) |
 
 ### Agent SDK のメッセージからの写し方
 

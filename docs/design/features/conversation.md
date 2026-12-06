@@ -222,6 +222,7 @@ Space n は、どの画面でも「会話を始める」のモーダルを開く
 | 再開 (記録の `resumed` と、`origin` が `resume` の発言) | 「再開しました」の区切りの行を 1 つ出す。再開の文は開発者の発言としては出さない |
 | 自動で閉じたこと (記録の `auto_closed`) | 「issue #<番号> を作ったので、この会話を閉じました。続きを送ると再開します」の区切りの行。番号が複数なら「issue #12、#13」と並べる (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | 確定事項の案を求めた文 (`origin` が `finish_proposal`) | 「確定事項の案を求めました」の区切りの行。開発者の発言としては出さない (`features/stock-thread.md`「スレッドを終える」) |
+| 質問の書き直しを頼んだ文 (`origin` が `question_rewrite`) | 「質問の書き直しを頼みました」の区切りの行。開発者の発言としては出さない (`features/recap.md`「質問の書き直しを頼む」) |
 | 回答を指示にした文 (`origin` が `answer_text`) | 出さない。同じ回答を「送った回答」の行で出す |
 | AI の発言 (書きかけ) | 配信の `delta` を、会話の末尾の書きかけの区画に届いた順に足す。保存しないので、開き直すと出ない |
 | AI の発言 | 「AI」の札の行のあとに本文の行。届くと、書きかけの区画を消してこの行に置き換える |
@@ -791,7 +792,7 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
   - 会話の `cwd`。追加の読み取りディレクトリは渡さない
   - プロジェクトのモデルと許可の扱い。値の読み方は `features/project-settings.md` が決める
   - アプリのツール (`features/issue.md`「AI に渡すツール」)
-  - 追加の指示。`features/issue.md`「issue の扱いの追加の指示」の文を、どの会話の実行にも渡す
+  - 追加の指示。`features/issue.md`「issue の扱いの追加の指示」の文と、`features/recap.md`「判断の求め方の指示」の文を、どの会話の実行にも渡す
 - ユーザー設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks) は、端末の Claude Code と同じに読み込ませる (DESIGN.md「AI の実行の作り」)
 - Agent SDK の会話の識別子は、アプリの会話 ID と分けて持つ。通常の新規会話ではアプリが UUID を作って実行に渡し、`init` を受けてから `conversations.session_id` に保存する。分岐で得た識別子は成立済みとして保存する。保存と再開の規則は、`features/runtime.md`「Agent SDK を包む Port」に従う
 
