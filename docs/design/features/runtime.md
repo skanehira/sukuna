@@ -1047,6 +1047,7 @@ type AppTool = {
 - `after_background` には、`text`・`tool`・`shell` のどれかの段を入れる。ランナーは、指示を送っていない会話の番の始まりを `message_start`・`assistant_text`・`tool_use` で知る (本書「バックグラウンドのタスクの数」)。`end` だけの段では番の始まりが届かず、終わったタスクが 60 秒まで数に残る
 - `after_background` の `ask` と `permission` の段は、`text`・`tool`・`shell` の段の後に置く。ランナーは、番の始まりを読むまで質問と許可の確認を待たせるので、前に無いと待ちが解けない (本書「質問と許可の確認を受け付ける番」)
 - 停止の操作で `ask` か `permission` の段の保留が解けたときは、次の段へ進まずに `turn_end` (`error_during_execution`) を流す。ほかの段と同じく、停止は段の切れ目で見る
+- 停止の操作を受けたときに、番の段を流し終えていて `end` の段が無かったときも、`turn_end` (`error_during_execution`) を流す。ランナーは止めた番の `turn_end` を待つので、流さないと止める操作が返らない
 - `after_background` に `ask` か `permission` の段を置くテストは、前の番の `turn_end` が記録されてから `finishBackground` を呼ぶ。番が動いているあいだに終わらせると、`after_background` は前の番の `turn_end` の直後に流れる。そのため、ランナーが前の番の `turn_end` を読む前にコールバックが届き、前の番の質問として受け付けることがある
 - 偽物は、番が動いているあいだに指示を受けたら、その指示に当たる規則の段を、いまの番の `end` の段の前に差し込んで同じ番で流す。差し込む段の `end` は流さない。いまの番に `end` の段が無ければ末尾に足す。SDK が始めた番の途中で届けた指示が、その番に入るのを写すためである (本書「番の始まりの番号」)。テストは、`after_background` の `shell` の段に登録した処理で番を止めておき、そのあいだに指示を送る
 - 1 回きりの呼び出しには、`purpose` が同じで、`prompt` が `match` に合う最初の `completions` の `text` を返す。合うものが無ければ空の文字を返す。`text` の中身の形は、呼び出す機能が決める

@@ -12,6 +12,7 @@ import { ScriptedGh } from "../../../shared/gh/scripted-gh";
 import { issueFixture } from "../../../server/modules/issue/test-support";
 import { ScriptedAgent } from "../conversation/adapter/scripted-agent";
 import type { AgentScript } from "../../../shared/agent-script";
+import type { Conversation } from "../conversation/domain/conversation-store";
 import { issueInstructions } from "../issue/domain/issue-instructions";
 import { missingReport, restartInstruction, resumeDependency } from "./domain/instructions";
 import { designSubmittedSchema } from "../../../shared/api/design";
@@ -1913,6 +1914,115 @@ it("バックグラウンドのタスクの終わりを待って番を終えた�
     reason: "restart",
   });
 });
+
+describe("タスクの終わりで SDK が始めた番の精査の AI の選択式の質問", () => {
+  const sdkTurnAgent = (firstTurn: AgentScript["rules"][number]["steps"]) =>
+    new ScriptedAgent({
+      rules: [
+        {
+          match: "^#49「裏で調べる」",
+          steps: [{ background: "test" }, ...firstTurn, { end: "success" }],
+          after_background: [
+            { text: "調べ終わりました" },
+            {
+              ask: [
+                {
+                  question: "どちらにしますか?",
+                  header: "方針",
+                  options: [{ label: "A", description: "" }],
+                  multi_select: false,
+                },
+              ],
+            },
+            { text: "文で聞き直します" },
+            { end: "success" },
+          ],
+        },
+      ],
+      fallback: [{ hold: true }],
+    });
+  const questions = (id: string) =>
+    f.runner.runtime.store.events(id).filter((event) => event.type === "question");
+
+  it("精査待ちの issue では、質問が記録されて回答待ちになり、issue は停止中 (question) になる", async () => {
+    const agent = sdkTurnAgent([]);
+    f.runner.runtime.options.agent = agent;
+    await confirm(49, "裏で調べる");
+    await expect
+      .poll(() => stageConversation("triage"))
+      .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    expect((await snapshot()).state).toBe("triage");
+    const id = stageConversation("triage")!.id;
+
+    agent.finishBackground("test");
+
+    await expect.poll(() => stageConversation("triage")?.runState).toBe("waiting_answer");
+    await expect.poll(async () => (await snapshot()).stopReason).toBe("question");
+    expect({ state: (await snapshot()).state, questions: questions(id).length }).toEqual({
+      state: "stopped",
+      questions: 1,
+    });
+  });
+
+  it("停止中の issue では、質問は記録されず、AI には「この番は終了しました。」の断りが返る", async () => {
+    const agent = sdkTurnAgent([
+      {
+        tool: "mcp__sukuna__report_needs_human",
+        input: { number: 49, questions: [{ text: "方式？", options: ["A"] }], summary: "要確認" },
+      },
+    ]);
+    f.runner.runtime.options.agent = agent;
+    await confirm(49, "裏で調べる");
+    await expect
+      .poll(() => stageConversation("triage"))
+      .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+    expect((await snapshot()).state).toBe("stopped");
+    const id = stageConversation("triage")!.id;
+
+    agent.finishBackground("test");
+
+    await expect
+      .poll(() => agent.refusedQuestions.map(({ message }) => message))
+      .toEqual(["この番は終了しました。"]);
+    expect({ state: (await snapshot()).state, questions: questions(id) }).toEqual({
+      state: "stopped",
+      questions: [],
+    });
+  });
+});
+
+// cross-product: src/runner/modules/flow/adapter/stage-flow.ts:217 が会話の種類と issue の状態を同じ式で読む
+it.each([
+  { kind: "design", state: "design", stopReason: null, accepts: true },
+  { kind: "design", state: "stopped", stopReason: "question", accepts: false },
+  { kind: "impl", state: "implementing", stopReason: null, accepts: true },
+  { kind: "impl", state: "stopped", stopReason: "ci_failed", accepts: false },
+] as const)(
+  "タスクの終わりで SDK が始めた番の $kind の会話の質問は、issue が $state のとき受け付けるか: $accepts",
+  ({ kind, state, stopReason, accepts }) => {
+    f.addIssue("i", 49, { state, stopReason });
+    const conversation = {
+      id: "c",
+      projectId: "p",
+      kind,
+      issueId: "i",
+      parentConversationId: null,
+      title: "",
+      sessionId: null,
+      cwd: "",
+      worktreeId: null,
+      runState: "idle",
+      stopReason: null,
+      resetsAt: null,
+      lastSeq: 0,
+      lastActivityAt: null,
+      backgroundTasks: 0,
+      closedAt: null,
+    } satisfies Conversation;
+
+    expect(f.runner.runtime.runOptions.acceptsSdkTurnRequest(conversation)).toBe(accepts);
+  },
+);
 
 it("動いているバックグラウンドのタスクを残した段階の AI は、30 分たつと報告の催促を受ける", async () => {
   f.runner.runtime.options.agent = new ScriptedAgent({

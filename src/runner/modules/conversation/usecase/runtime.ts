@@ -200,6 +200,7 @@ type BackgroundEffects = {
   wait: boolean;
   events: StoredEvent[];
 };
+type RequestDecision = "accept" | "refuse" | "wait";
 type BackgroundPlan = {
   entry: BackgroundEntry;
   state: BackgroundTasks;
@@ -235,6 +236,7 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
   streamEnded: boolean;
   turnActive: boolean;
   sdkTurnSeq?: number;
+  turnWaiters: (() => void)[];
   initialized: boolean;
   contextUsage?: ContextUsage | null;
   effort?: string | null;
@@ -612,6 +614,7 @@ export class ConversationRuntime {
       reopening: null,
       streamEnded: false,
       turnActive: false,
+      turnWaiters: [],
       initialized: false,
     };
     this.executions.set(c.id, execution);
@@ -708,8 +711,16 @@ export class ConversationRuntime {
     const active = this.executions.get(id);
     const previousIntent = active?.intent ?? null;
     const interruptBeforeAcceptance = options.interrupt && !options.afterAcceptance;
+    const interruptsSdkTurn =
+      interruptBeforeAcceptance &&
+      active !== undefined &&
+      !active.turnActive &&
+      !active.streamEnded &&
+      active.sdkTurnSeq !== undefined;
     const interruptedStart =
-      interruptBeforeAcceptance && active && !turnHasEnded(active) ? active.startSeq : null;
+      interruptBeforeAcceptance && active && (!turnHasEnded(active) || interruptsSdkTurn)
+        ? active.startSeq
+        : null;
     let retiredThroughSeq: number | undefined;
     let stoppedTasks: number | null = null;
     const finishInterrupted = async (message: string): Promise<void> => {
@@ -730,6 +741,10 @@ export class ConversationRuntime {
         await Promise.race([this.interrupt(id, "interrupt"), active.consuming]);
         stoppedTasks = tasksBefore;
       } catch (error) {
+        if (interruptsSdkTurn) {
+          if (this.executions.get(id) === active) active.intent = previousIntent;
+          throw error;
+        }
         const message = error instanceof Error ? error.message : "AI を停止できませんでした。";
         if (
           !turnHasEnded(active) &&
@@ -952,6 +967,7 @@ export class ConversationRuntime {
           activeExecution.ended = new Promise((resolve) => {
             activeExecution.end = resolve;
           });
+          this.wakeTurnWaiters(activeExecution);
           activeExecution.session.send({
             text,
             images: images.map(({ data, mediaType }) => ({ data, mediaType })),
@@ -1249,6 +1265,7 @@ export class ConversationRuntime {
     } finally {
       execution.streamEnded = true;
       execution.end();
+      this.wakeTurnWaiters(execution);
     }
     if (this.executions.get(id) !== execution) return;
     const refusedInterrupt = execution.refusedInterrupt;
@@ -1348,6 +1365,7 @@ export class ConversationRuntime {
       execution.ended = new Promise((resolve) => {
         execution.end = resolve;
       });
+      this.wakeTurnWaiters(execution);
     }
     if (output.kind === "init") {
       const sessionSaved = this.store.get(id)?.sessionId !== output.sessionId;
@@ -1608,56 +1626,109 @@ export class ConversationRuntime {
     }
     return ok({ commands: [], loading: true });
   }
+  private requestDecision(
+    id: string,
+    execution: Execution | undefined,
+    fromSubagent: boolean,
+  ): RequestDecision {
+    if (!execution || this.executions.get(id) !== execution || execution.streamEnded)
+      return "refuse";
+    if (execution.turnActive) return execution.intent === null ? "accept" : "refuse";
+    if (execution.sdkTurnSeq === undefined) return fromSubagent ? "refuse" : "wait";
+    const conversation = this.store.get(id);
+    return execution.intent === null &&
+      conversation !== null &&
+      this.runOptions.acceptsSdkTurnRequest(conversation)
+      ? "accept"
+      : "refuse";
+  }
+  private whenTurnStarts(
+    id: string,
+    execution: Execution,
+    fromSubagent: boolean,
+    decided: (accepted: boolean) => void,
+  ): void {
+    execution.turnWaiters.push(() => {
+      const decision = this.requestDecision(id, execution, fromSubagent);
+      if (decision === "wait") this.whenTurnStarts(id, execution, fromSubagent, decided);
+      else decided(decision === "accept");
+    });
+  }
+  private wakeTurnWaiters(execution: Execution): void {
+    for (const waiter of execution.turnWaiters.splice(0)) waiter();
+  }
+  private decideRequest<T>(
+    id: string,
+    execution: Execution | undefined,
+    fromSubagent: boolean,
+    accept: (execution: Execution) => Promise<T>,
+    refuse: () => Promise<T>,
+  ): Promise<T> {
+    const decision = this.requestDecision(id, execution, fromSubagent);
+    if (decision === "refuse" || !execution) return refuse();
+    if (decision === "accept") return accept(execution);
+    return new Promise<T>((resolve, reject) => {
+      this.whenTurnStarts(id, execution, fromSubagent, (accepted) => {
+        try {
+          (accepted ? accept(execution) : refuse()).then(resolve, reject);
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+  }
   private question(
     id: string,
     execution: Execution | undefined,
     request: QuestionRequest,
   ): Promise<Record<string, string>> {
-    if (
-      !execution ||
-      this.executions.get(id) !== execution ||
-      !execution.turnActive ||
-      execution.intent !== null
-    )
-      return Promise.reject(new Error("この番は終了しました。"));
-    this.recordAssistantOutput(id, execution, [
-      {
-        type: "question",
-        payload: { request_id: request.requestId, questions: request.questions },
+    return this.decideRequest(
+      id,
+      execution,
+      request.fromSubagent === true,
+      (accepted) => {
+        this.recordAssistantOutput(id, accepted, [
+          {
+            type: "question",
+            payload: { request_id: request.requestId, questions: request.questions },
+          },
+        ]);
+        return new Promise((resolve, reject) => {
+          accepted.question = { request, resolve, reject };
+        });
       },
-    ]);
-    return new Promise((resolve, reject) => {
-      execution.question = { request, resolve, reject };
-    });
+      () => Promise.reject(new Error("この番は終了しました。")),
+    );
   }
   private askPermission(
     id: string,
     execution: Execution | undefined,
     request: PermissionRequest,
   ): Promise<PermissionDecision> {
-    if (
-      !execution ||
-      this.executions.get(id) !== execution ||
-      !execution.turnActive ||
-      execution.intent !== null
-    )
-      return Promise.resolve({ behavior: "deny", message: "この番は終了しました。" });
-    this.recordAssistantOutput(id, execution, [
-      {
-        type: "permission_request",
-        payload: {
-          request_id: request.requestId,
-          tool_name: request.toolName,
-          input: request.input,
-          ...(request.title === undefined ? {} : { title: request.title }),
-          ...(request.reason === undefined ? {} : { reason: request.reason }),
-          ...(request.blockedPath === undefined ? {} : { blocked_path: request.blockedPath }),
-        },
+    return this.decideRequest<PermissionDecision>(
+      id,
+      execution,
+      request.fromSubagent === true,
+      (accepted) => {
+        this.recordAssistantOutput(id, accepted, [
+          {
+            type: "permission_request",
+            payload: {
+              request_id: request.requestId,
+              tool_name: request.toolName,
+              input: request.input,
+              ...(request.title === undefined ? {} : { title: request.title }),
+              ...(request.reason === undefined ? {} : { reason: request.reason }),
+              ...(request.blockedPath === undefined ? {} : { blocked_path: request.blockedPath }),
+            },
+          },
+        ]);
+        return new Promise((resolve) => {
+          accepted.permission = { request, resolve };
+        });
       },
-    ]);
-    return new Promise((resolve) => {
-      execution.permission = { request, resolve };
-    });
+      () => Promise.resolve({ behavior: "deny", message: "この番は終了しました。" }),
+    );
   }
   async interrupt(id: string, intent: StopIntent): Promise<void> {
     const execution = this.executions.get(id);

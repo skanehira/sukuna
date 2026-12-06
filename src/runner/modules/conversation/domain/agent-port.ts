@@ -3,7 +3,11 @@ import type { z } from "zod";
 import type { questionsSchema } from "../../../../shared/events";
 
 export type AgentError = { message: string };
-export type QuestionRequest = { requestId: string; questions: z.infer<typeof questionsSchema> };
+export type QuestionRequest = {
+  requestId: string;
+  questions: z.infer<typeof questionsSchema>;
+  fromSubagent?: boolean;
+};
 export type PermissionRequest = {
   requestId: string;
   toolName: string;
@@ -11,6 +15,7 @@ export type PermissionRequest = {
   title?: string;
   reason?: string;
   blockedPath?: string;
+  fromSubagent?: boolean;
 };
 export type PermissionDecision = { behavior: "allow" } | { behavior: "deny"; message: string };
 export type AppTool = {

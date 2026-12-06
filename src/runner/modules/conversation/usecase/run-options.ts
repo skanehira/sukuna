@@ -65,6 +65,7 @@ export function prepareAcceptance(prepared: PreparedDelivery, acceptance?: Input
 
 export class RunOptions {
   private startGuard?: (conversation: Conversation, checkOwner: boolean) => OperationError | null;
+  private sdkTurnRequestGuard?: (conversation: Conversation) => boolean;
   private preparer?: DeliveryPreparer;
   private queuePreparer?: QueuePreparer;
   private designReview?: DesignReviewDelivery;
@@ -139,6 +140,12 @@ export class RunOptions {
   }
   checkStart(conversation: Conversation, checkOwner: boolean) {
     return this.startGuard?.(conversation, checkOwner) ?? null;
+  }
+  registerSdkTurnRequestGuard(guard: (conversation: Conversation) => boolean): void {
+    this.sdkTurnRequestGuard = guard;
+  }
+  acceptsSdkTurnRequest(conversation: Conversation): boolean {
+    return this.sdkTurnRequestGuard?.(conversation) ?? true;
   }
   prepareDelivery(
     conversation: Conversation,
