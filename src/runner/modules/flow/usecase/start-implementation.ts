@@ -28,6 +28,7 @@ import { implementationQueue, type ImplementationCandidate } from "../domain/imp
 import { implementationWorktreeName, reusableImplementationTree } from "../domain/impl-worktree";
 import { nudgeInstruction, restartInstruction } from "../domain/instructions";
 import { withBackgroundTasksNote } from "../../conversation/domain/background-tasks";
+import { lastTurn } from "../../../../shared/activity/turn-origin";
 import { firstLine } from "./on-report";
 import { moveStateWithin } from "./move-state";
 import type { createFlowGate } from "./flow-gate";
@@ -426,12 +427,12 @@ export function createImplementationStart(deps: {
       );
       return;
     }
+    const turn = lastTurn(messages);
     if (
       conversation.runState !== "idle" ||
       conversation.backgroundTasks > 0 ||
       !started ||
-      input?.type !== "user_message" ||
-      input.payload.origin !== "flow" ||
+      turn?.origin !== "flow" ||
       record.events.some(
         (event) =>
           event.seq > started.seq &&
@@ -446,7 +447,7 @@ export function createImplementationStart(deps: {
     )
       return;
     const end = messages.findLast((event) => event.type === "turn_end");
-    if (end?.type !== "turn_end" || end.payload.subtype !== "success" || end.seq <= input.seq)
+    if (end?.type !== "turn_end" || end.payload.subtype !== "success" || end.seq <= turn.startSeq)
       return;
     if (record.events.some((event) => event.type === "report_nudged" && event.seq > started.seq)) {
       const result = repo.transaction((flow) =>

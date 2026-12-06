@@ -7,6 +7,7 @@ export type ConversationFacts = {
   pendingRecap: boolean;
   unansweredQuestions: number;
   developerTurn: boolean;
+  backgroundAlive: boolean;
   backgroundWaiting: boolean;
 };
 export function threadNeedsDecision(c: ConversationFacts): boolean {
@@ -64,11 +65,13 @@ export function issueSection(
     else if (c?.runState === "idle")
       placement = c.pendingRecap
         ? { section: "working", reason: "summarizing" }
-        : c.developerTurn
-          ? { section: "instruction", reason: "turn_ended" }
-          : c.backgroundWaiting
-            ? { section: "working", reason: "background_waiting" }
-            : { section: "working", reason: "flow_waiting" };
+        : c.backgroundAlive
+          ? { section: "working", reason: "background_waiting" }
+          : c.developerTurn
+            ? { section: "instruction", reason: "turn_ended" }
+            : c.backgroundWaiting
+              ? { section: "working", reason: "background_waiting" }
+              : { section: "working", reason: "flow_waiting" };
     else if (c?.runState === "working" || (c?.runState === "stopped" && c.stopReason === "user"))
       placement = own;
     else placement = { section: "working", reason: "flow_waiting" };

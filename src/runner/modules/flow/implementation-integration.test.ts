@@ -1382,3 +1382,47 @@ it("出力が 15 分を超えて途絶えたサブエージェントだけが残
   });
   expect(f.events("ready").at(-1)?.payload).toMatchObject({ stopReason: "failed" });
 });
+
+it("（US-039）実装の AI に開発者が話しかけたあとでも、自動フローの番が起動した裏の作業の終わりで始まった番が報告なしで終わると、催促が届く", async () => {
+  prepareGit();
+  const agent = new ScriptedAgent({
+    rules: [
+      {
+        match: "^#42",
+        steps: [{ background: "implementer", type: "local_agent" }, { end: "success" }],
+        after_background: [{ text: "implementer が終わりました" }, { end: "success" }],
+      },
+      { match: "^この wasm", steps: [{ text: "入れません" }, { end: "success" }] },
+      { match: "^この issue の結果を report_ready_for_merge", steps: [{ end: "success" }] },
+    ],
+    fallback: [{ hold: true }],
+  });
+  f.runner.runtime.options.agent = agent;
+  await ready();
+  await expect.poll(() => conversation()).toMatchObject({ runState: "idle", backgroundTasks: 1 });
+  const id = conversation()!.id;
+  expect((await send(id, "この wasm はリポジトリに入れるの？")).status).toBe(200);
+  await expect
+    .poll(() => f.runner.runtime.store.events(id).filter(({ type }) => type === "turn_end"))
+    .toHaveLength(2);
+
+  agent.finishBackground("implementer");
+
+  await expect
+    .poll(() =>
+      f.runner.runtime.store
+        .events(id)
+        .flatMap((event) =>
+          event.type === "user_message" ? [[event.payload.origin, event.payload.text]] : [],
+        ),
+    )
+    .toEqual([
+      ["flow", expect.stringMatching(/^#42/)],
+      ["developer", "この wasm はリポジトリに入れるの？"],
+      [
+        "flow",
+        "この issue の結果を report_ready_for_merge で報告してください。人の判断が要るときは report_needs_human で報告してください",
+      ],
+    ]);
+  expect(f.events("ready").filter(({ type }) => type === "report_nudged")).toHaveLength(1);
+});

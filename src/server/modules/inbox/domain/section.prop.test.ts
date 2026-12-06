@@ -17,6 +17,7 @@ const facts = fc.record({
   pendingRecap: fc.boolean(),
   unansweredQuestions: fc.nat(20),
   developerTurn: fc.boolean(),
+  backgroundAlive: fc.boolean(),
   backgroundWaiting: fc.boolean(),
 });
 test.prop([facts])("会話の状態に関係なく開いたスレッドの判断待ちを優先する", (c) => {

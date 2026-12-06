@@ -2010,3 +2010,76 @@ describe("裏で動くサブエージェントを待つ精査の AI", () => {
     expect(stageConversation("triage")?.backgroundTasks).toBe(1);
   });
 });
+
+it("（US-039）段階の AI に開発者が話しかけたあとでも、自動フローの番が起動した裏の作業の終わりで始まった番が報告なしで終わると、催促が届く", async () => {
+  const agent = new ScriptedAgent({
+    rules: [
+      {
+        match: "^#50「裏で調べる」",
+        steps: [{ background: "impl", type: "local_agent" }, { end: "success" }],
+        after_background: [{ text: "調べ終わりました" }, { end: "success" }],
+      },
+      { match: "^この wasm", steps: [{ text: "入れません" }, { end: "success" }] },
+      { match: "^この issue の結果を report_triage", steps: [{ end: "success" }] },
+    ],
+    fallback: [{ hold: true }],
+  });
+  f.runner.runtime.options.agent = agent;
+  await confirm(50, "裏で調べる");
+  await expect
+    .poll(() => stageConversation("triage"))
+    .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+  const id = stageConversation("triage")!.id;
+  expect((await send(id, "この wasm はリポジトリに入れるの？")).status).toBe(200);
+  await expect
+    .poll(() => f.runner.runtime.store.events(id).filter(({ type }) => type === "turn_end"))
+    .toHaveLength(2);
+
+  agent.finishBackground("impl");
+
+  await expect
+    .poll(() => messages(id).map(({ payload }) => [payload.origin, payload.text]))
+    .toEqual([
+      ["flow", expect.stringMatching(/^#50「裏で調べる」を精査してください。/)],
+      ["developer", "この wasm はリポジトリに入れるの？"],
+      [
+        "flow",
+        "この issue の結果を report_triage で報告してください。人の判断が要るときは report_needs_human で報告してください",
+      ],
+    ]);
+  expect(f.events("i").filter(({ type }) => type === "report_nudged")).toHaveLength(1);
+});
+
+it("開発者の発言で始まった番が報告なしで終わり、裏の作業も終わっても、段階の AI に催促を送らない", async () => {
+  const agent = new ScriptedAgent({
+    rules: [
+      { match: "^#51「話しかける」", steps: [{ background: "test" }, { end: "success" }] },
+      { match: "^この wasm", steps: [{ text: "入れません" }, { end: "success" }] },
+    ],
+    fallback: [{ hold: true }],
+  });
+  f.runner.runtime.options.agent = agent;
+  await confirm(51, "話しかける");
+  await expect
+    .poll(() => stageConversation("triage"))
+    .toMatchObject({ runState: "idle", backgroundTasks: 1 });
+  const id = stageConversation("triage")!.id;
+  expect((await send(id, "この wasm はリポジトリに入れるの？")).status).toBe(200);
+  await expect
+    .poll(() => f.runner.runtime.store.events(id).filter(({ type }) => type === "turn_end"))
+    .toHaveLength(2);
+  agent.finishBackground("test");
+  await expect
+    .poll(
+      () =>
+        f.runner.runtime.store.events(id).findLast(({ type }) => type === "background_tasks")
+          ?.payload,
+    )
+    .toEqual({ tasks: [] });
+
+  await f.advanceTo(1_000_000 + 61_000);
+
+  await expect.poll(() => stageConversation("triage")?.backgroundTasks).toBe(0);
+  expect(messages(id).map(({ payload }) => payload.origin)).toEqual(["flow", "developer"]);
+  expect(f.events("i").filter(({ type }) => type === "report_nudged")).toEqual([]);
+});

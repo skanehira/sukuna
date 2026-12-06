@@ -1,10 +1,9 @@
 import { objectOf } from "../../../../shared/activity/stage";
+import { isSubagentRecord, lastTurn } from "../../../../shared/activity/turn-origin";
 import type { InboxConversation, InboxIssue, InboxProject } from "./ports";
 import type { ConversationFacts } from "./section";
 export function conversationFacts(c: InboxConversation): ConversationFacts {
   const lastEnd = c.events.findLast((e) => e.type === "turn_end");
-  const turn = c.events.findLast((e) => e.type === "user_message");
-  const origin = objectOf(turn?.payload).origin;
   return {
     runState: c.runState,
     stopReason: c.stopReason,
@@ -14,9 +13,8 @@ export function conversationFacts(c: InboxConversation): ConversationFacts {
       lastEnd !== undefined &&
       c.recapSeq < lastEnd.seq &&
       (c.recapFailedAt === null || c.recapFailedAt < lastEnd.createdAt),
-    developerTurn:
-      typeof origin === "string" &&
-      ["developer", "stock", "queued", "interrupt", "answer_text"].includes(origin),
+    developerTurn: lastTurn(c.events)?.origin === "developer",
+    backgroundAlive: c.backgroundWait?.tasks.some((task) => task.alive) ?? false,
     backgroundWaiting: c.backgroundWait !== null,
   };
 }
@@ -50,14 +48,8 @@ export function assignedConversation(
       .sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))[0] ?? null
   );
 }
-const subagentOutputTypes = ["assistant_text", "tool_use", "tool_result", "diff"];
 function isSubagentEvent(e: InboxConversation["events"][number]): boolean {
-  return (
-    e.type === "subagent_started" ||
-    e.type === "subagent_ended" ||
-    e.type === "background_tasks" ||
-    (subagentOutputTypes.includes(e.type) && objectOf(e.payload).parent_tool_use_id != null)
-  );
+  return e.type === "background_tasks" || isSubagentRecord(e);
 }
 export function unreadConversation(c: InboxConversation): boolean {
   return c.events.some(

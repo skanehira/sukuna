@@ -23,6 +23,7 @@ import {
 } from "../domain/instructions";
 import type { IssueNoticePort } from "../domain/ports";
 import { withBackgroundTasksNote } from "../../conversation/domain/background-tasks";
+import { lastTurn } from "../../../../shared/activity/turn-origin";
 import type { createFlowGate } from "./flow-gate";
 import type { createMoveState } from "./move-state";
 import type { createImplementationStart } from "./start-implementation";
@@ -292,20 +293,14 @@ export function createEvaluateProject(deps: {
     }
     if (!pr && c?.runState === "idle" && c.backgroundTasks === 0 && origin) {
       const ai = events.findLast((event) => event.seq > origin.seq && started(event, stage));
-      const latestInput = messages.findLast((event) => event.type === "user_message");
+      const turn = lastTurn(messages);
       const end = messages.findLast((event) => event.type === "turn_end");
-      const automatic =
-        latestInput?.type === "user_message" &&
-        !["developer", "stock", "queued", "interrupt", "answer_text"].includes(
-          latestInput.payload.origin,
-        );
       if (
         !ai ||
-        !latestInput ||
-        !automatic ||
+        turn?.origin !== "flow" ||
         end?.type !== "turn_end" ||
         end.payload.subtype !== "success" ||
-        end.seq <= latestInput.seq ||
+        end.seq <= turn.startSeq ||
         events.some(
           (event) =>
             event.seq > ai.seq &&
