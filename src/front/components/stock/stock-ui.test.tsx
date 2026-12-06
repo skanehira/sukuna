@@ -867,15 +867,16 @@ it("右の表示をストックのスレッドのまま、ストックから出�
   }
 });
 
-async function leaveAndReturn(f: Awaited<ReturnType<typeof fixture>>, url = "/conversations/c") {
-  await act(async () => {
-    f.controller.changeScreen("/terminals/t");
-    f.controller.update({});
-  });
+async function showScreen(f: Awaited<ReturnType<typeof fixture>>, url: string) {
   await act(async () => {
     f.controller.changeScreen(url);
     f.controller.update({});
   });
+}
+
+async function leaveAndReturn(f: Awaited<ReturnType<typeof fixture>>, url = "/conversations/c") {
+  await showScreen(f, "/terminals/t");
+  await showScreen(f, url);
   f.focus(0, 0);
   await f.press(" ", "l");
 }
@@ -909,6 +910,86 @@ it("ストックに入ったことの無い会話へ外の画面から移ると�
   try {
     await leaveAndReturn(f, "/conversations/thread");
     expect(f.controller.snapshot().notice?.message).toBe("会話を開いてから使えます");
+    expect(f.controller.right.current).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+const reservedConversation = (id: string) =>
+  id === "c" ? { id, title: "予約の会話", issueId: null } : undefined;
+const prReview = { issueId: "i", view: "issue-diff", sources: () => [] };
+
+it("issue の画面で会話のストックに入り、会話へ戻ってから issue の画面の後片付けが走ると、会話を読み込み直さなくても Space l でストックの一覧が開く", async () => {
+  const f = await fixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    reservedConversation,
+  );
+  try {
+    await showScreen(f, "/issues/i");
+    let cleanup = () => {};
+    act(() => {
+      cleanup = f.workspace.enterIssue({ id: "c", title: "予約の会話", issueId: "i" }, "i");
+    });
+    await showScreen(f, "/conversations/c");
+    await act(async () => cleanup());
+    f.focus(0, 0);
+    await f.press(" ", "l");
+    expect(await screen.findByRole("region", { name: "ストック: 予約の会話" })).toBeVisible();
+  } finally {
+    f.close();
+  }
+});
+
+it("PR の差分の表示で PR の題名のストックに入り、会話へ戻ってから後片付けが走ると、Space l で会話の題名のストックの一覧が開く", async () => {
+  const f = await fixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    reservedConversation,
+  );
+  try {
+    await showScreen(f, "/issues/i");
+    let cleanup = () => {};
+    act(() => {
+      cleanup = f.workspace.enterReview({ id: "c", title: "#12 の実装", issueId: "i" }, prReview);
+    });
+    await showScreen(f, "/conversations/c");
+    await act(async () => cleanup());
+    f.focus(0, 0);
+    await f.press(" ", "l");
+    expect(await screen.findByRole("region", { name: "ストック: 予約の会話" })).toBeVisible();
+  } finally {
+    f.close();
+  }
+});
+
+it("PR の差分の表示で開いたストックの一覧は、会話へ戻ってから後片付けが走ると閉じる", async () => {
+  const f = await fixture(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    reservedConversation,
+  );
+  try {
+    await showScreen(f, "/issues/i");
+    let cleanup = () => {};
+    act(() => {
+      cleanup = f.workspace.enterReview({ id: "c", title: "#12 の実装", issueId: "i" }, prReview);
+    });
+    f.focus(0, 0);
+    await f.press(" ", "l");
+    await showScreen(f, "/conversations/c");
+    expect(f.controller.right.current).toEqual({ view: "stock-list", target: "c" });
+    await act(async () => cleanup());
     expect(f.controller.right.current).toBeNull();
   } finally {
     f.close();
