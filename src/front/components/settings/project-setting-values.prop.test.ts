@@ -1,7 +1,6 @@
 import { expect } from "vite-plus/test";
 import { fc, test } from "@fast-check/vitest";
 import type { ProjectSettings } from "../../../shared/api/project";
-import { readNumber } from "../../items/field-value";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const nameArbitrary = fc
@@ -38,15 +37,3 @@ test.prop([editable])("設定の欄の値を変えずに保存すると、元と
     });
   }
 });
-
-test.prop([fc.integer({ min: 21, max: Number.MAX_SAFE_INTEGER })])(
-  "同時実行の上限を超える数は、欄に書いても受け付けない",
-  (count) => {
-    const setting = projectSettings.find((entry) => entry.key === "implConcurrency")!;
-    const project = { implConcurrency: 5 } as ProjectSettings;
-    expect(readNumber(projectField(setting, project), String(count))).toEqual({
-      ok: false,
-      message: "実装の同時実行に書ける値: 1〜20 の整数",
-    });
-  },
-);

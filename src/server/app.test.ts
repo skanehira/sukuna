@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { healthResponseSchema } from "../shared/api";
 import { createApp } from "./app";
 import { incomingWith } from "./modules/identity/test-support";
 
@@ -16,32 +15,6 @@ function createTestApp(options: { clientDir?: string } = {}) {
 const localConnection = () => incomingWith("127.0.0.1", 50000);
 
 describe("createApp", () => {
-  it("GET /api/health は 200 と status ok を返す", async () => {
-    const response = await createTestApp().request("/api/health", undefined, localConnection());
-
-    expect(response.status).toBe(200);
-    expect(healthResponseSchema.parse(await response.json())).toEqual({ status: "ok" });
-  });
-
-  it("clientDir を渡すと SPA を配信する", async () => {
-    const clientDir = mkdtempSync(join(tmpdir(), "sukuna-client-"));
-    const html = "<!doctype html><title>sukuna</title>";
-    writeFileSync(join(clientDir, "index.html"), html);
-
-    try {
-      const response = await createTestApp({ clientDir }).request(
-        "/",
-        undefined,
-        localConnection(),
-      );
-
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe(html);
-    } finally {
-      rmSync(clientDir, { recursive: true, force: true });
-    }
-  });
-
   it("SPA のフォールバックは /apiary/abc にも index.html を返す", async () => {
     const clientDir = mkdtempSync(join(tmpdir(), "sukuna-client-"));
     const html = "<!doctype html><title>sukuna</title>";

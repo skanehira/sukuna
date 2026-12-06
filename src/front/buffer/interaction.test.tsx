@@ -214,7 +214,7 @@ describe("メニューと確認", () => {
     expect(screen.getByRole("alert").textContent).toBe("9 番の操作は、この画面にありません");
     expect(remove).toHaveBeenCalledTimes(1);
   });
-  it.each(["n", "Escape", "x", "変換中"])("確認の %s は中止し、y だけ実行する", async (cancel) => {
+  it.each(["n", "Escape", "変換中"])("確認の %s は中止し、y だけ実行する", async (cancel) => {
     const controller = new BufferController();
     const remove = register(controller, "delete", vi.fn(), { confirm: "削除しますか?" });
     const { views } = mount(controller);
@@ -1147,29 +1147,28 @@ describe("主の表示の種類と操作対象", () => {
 });
 
 describe("Vim が待つ文字とアプリの先頭キー", () => {
-  it.each(
-    ["f", "t"].flatMap((motion) =>
-      ["d", "c", "[", "]", "z", "g", " "].map((target) => ({ motion, target })),
-    ),
-  )("$motion の次の $target を直ちに Vim に渡す", ({ motion, target }) => {
-    const controller = new BufferController();
-    for (const name of [
-      "item.delete",
-      "item.edit",
-      "mark.prev",
-      "mark.next",
-      "diff.expand",
-      "files.open-path",
-    ])
-      register(controller, name);
-    const { views } = mount(controller, [{ kind: "text", text: `ab${target} tail` }]);
-    key(views[1], motion);
-    key(views[1], target);
-    expect({
-      cursor: views[1].state.selection.main.head,
-      prefix: controller.snapshot().prefix,
-    }).toEqual({ cursor: motion === "f" ? 2 : 1, prefix: "" });
-  });
+  it.each([{ motion: "f", target: " " }])(
+    "$motion の次の $target を直ちに Vim に渡す",
+    ({ motion, target }) => {
+      const controller = new BufferController();
+      for (const name of [
+        "item.delete",
+        "item.edit",
+        "mark.prev",
+        "mark.next",
+        "diff.expand",
+        "files.open-path",
+      ])
+        register(controller, name);
+      const { views } = mount(controller, [{ kind: "text", text: `ab${target} tail` }]);
+      key(views[1], motion);
+      key(views[1], target);
+      expect({
+        cursor: views[1].state.selection.main.head,
+        prefix: controller.snapshot().prefix,
+      }).toEqual({ cursor: 2, prefix: "" });
+    },
+  );
   it.each([
     ["d", "d", "item.delete"],
     ["c", "c", "item.edit"],

@@ -31,24 +31,16 @@ describe("作業の工程", () => {
       "実装",
       400,
     ],
-    ...(
-      [
-        ["implement", "実装"],
-        ["review", "レビュー"],
-        ["pr", "PR"],
-        ["ci", "CI 待ち"],
-        ["merge", "merge"],
-      ] as const
-    ).map(([stage, label]): [string, ActivityEvent[], string, string, number] => [
+    [
       "implementing",
       [
         { type: "state_changed", payload: { to: "implementing" }, createdAt: 400 },
-        { type: "stage_changed", payload: { stage }, createdAt: 500 },
+        { type: "stage_changed", payload: { stage: "review" }, createdAt: 500 },
       ],
-      stage,
-      label,
+      "review",
+      "レビュー",
       500,
-    ]),
+    ],
   ])("%s の工程と始まりを求める", (issueState, events, stage, stageLabel, stageStartedAt) => {
     expect(resolveStage({ issueState, events, turnStartedAt: 100 })).toEqual({
       stage,

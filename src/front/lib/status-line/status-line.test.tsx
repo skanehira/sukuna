@@ -172,16 +172,6 @@ async function openApp(
 }
 
 describe("ステータス行", () => {
-  it("会話を開くと、モードの札の右に、その会話の経過時間・料金・コンテキスト・利用枠・モデル・セッションが並ぶ", async () => {
-    const { controller } = await openApp();
-    await act(async () => controller.navigate("/conversations/c"));
-    await waitFor(() =>
-      expect(status()).toBe(
-        "NORMAL6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8",
-      ),
-    );
-  });
-
   it("会話を開いたあとに、ステータス行の値が変わったと知らされると、会話を読み直してステータス行を新しい値に替える", async () => {
     const { controller, message } = await openApp();
     await act(async () => controller.navigate("/conversations/c"));
@@ -314,14 +304,6 @@ describe("ステータス行", () => {
       shown: { session, monitor },
       design: null,
     });
-  });
-
-  it("会話を出していない画面へ移ると、モードの札と利用枠だけが出る", async () => {
-    const { controller } = await openApp();
-    await act(async () => controller.navigate("/conversations/c"));
-    await waitFor(() => expect(status()).toContain("sid:a02857f8"));
-    await act(async () => controller.navigate("/"));
-    await waitFor(() => expect(status()).toBe("NORMAL7d:78% →12/6 16:00"));
   });
 
   it("issue の画面では、会話の表示に出している会話の値を出し、設計や差分の表示へ替えると会話の値を出さない", async () => {

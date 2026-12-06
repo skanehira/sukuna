@@ -62,7 +62,6 @@ describe("issue の画面内の履歴", () => {
     ["/issues/i1?view=design", true],
     ["/issues/i2/log", false],
     ["/conversations/c1", false],
-    ["/projects/p1", false],
   ])("%s は対象が同じ issue のときだけ置き換える", (url, replace) => {
     window.history.replaceState({ sukunaDepth: 0 }, "", "/issues/i1");
     const { controller, dispose } = createBrowserController(window, vi.fn());

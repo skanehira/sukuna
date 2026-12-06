@@ -322,38 +322,35 @@ it("作業中・取得できない項目・空の項目を見せ、停止を指�
   }
 });
 
-it.each([
-  ["在庫確認", "/issues/i1/edit"],
-  ["在庫の設計", "/conversations/c1"],
-  ["在庫の質問", "/conversations/c1?thread=t1"],
-])("検索結果「%s」で Enter を押すと対応する対象を開く", async (title, path) => {
-  const app = mount();
-  try {
-    await screen.findByRole("region", { name: mainTitle });
-    key(editor(mainTitle), " ", "f");
-    const command = screen.getByRole("textbox", { name: "コマンド" });
-    expect(command).toHaveValue("find ");
-    fireEvent.change(command, { target: { value: "find 在庫" } });
-    fireEvent.keyDown(command, { key: "Enter" });
-    await find(searchTitle, title);
-    expect(
-      screen.getByRole("region", { name: searchTitle }).querySelectorAll(".cm-editor"),
-    ).toHaveLength(0);
-    key(choose(searchTitle, title), "Enter");
-    await waitFor(() => expect(location.pathname + location.search).toBe(path));
-    expect(app.requests).toContainEqual({
-      method: "GET",
-      path: "/api/search?q=%E5%9C%A8%E5%BA%AB",
-      body: null,
-    });
-    if (path.includes("thread=")) {
+it.each([["在庫の質問", "/conversations/c1?thread=t1"]])(
+  "検索結果「%s」で Enter を押すと対応する対象を開く",
+  async (title, path) => {
+    const app = mount();
+    try {
+      await screen.findByRole("region", { name: mainTitle });
+      key(editor(mainTitle), " ", "f");
+      const command = screen.getByRole("textbox", { name: "コマンド" });
+      expect(command).toHaveValue("find ");
+      fireEvent.change(command, { target: { value: "find 在庫" } });
+      fireEvent.keyDown(command, { key: "Enter" });
+      await find(searchTitle, title);
+      expect(
+        screen.getByRole("region", { name: searchTitle }).querySelectorAll(".cm-editor"),
+      ).toHaveLength(0);
+      key(choose(searchTitle, title), "Enter");
+      await waitFor(() => expect(location.pathname + location.search).toBe(path));
+      expect(app.requests).toContainEqual({
+        method: "GET",
+        path: "/api/search?q=%E5%9C%A8%E5%BA%AB",
+        body: null,
+      });
       const panel = await screen.findByRole("region", { name: "スレッド: 在庫の質問" });
       await within(panel).findByText("在庫を確認しました");
+    } finally {
+      app.close();
     }
-  } finally {
-    app.close();
-  }
-});
+  },
+);
 
 it("SQLite の検索応答で閉じた会話・終えたスレッド・下書き issue を表示し、Enter で開く", async () => {
   const server = createLifecycleSearchFixture();

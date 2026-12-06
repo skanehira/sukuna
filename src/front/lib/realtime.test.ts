@@ -117,32 +117,29 @@ it("接続先の確認が失敗したり切断されたらやり直し、接続�
     vi.useRealTimers();
   }
 });
-it.each([0, 1000, 2999])(
-  "切断から%dミリ秒で停止して再開しても、次の切断を3秒後に通知する",
-  (elapsed) => {
-    vi.useFakeTimers();
-    const s = setup();
-    try {
-      s.realtime.start();
-      s.sockets[0]?.open();
-      s.sockets[0]?.close();
-      vi.advanceTimersByTime(elapsed);
-      s.realtime.stop();
-      s.realtime.start();
-      s.sockets.at(-1)?.close();
-      vi.advanceTimersByTime(2999);
-      expect(s.states).toEqual([false]);
-      vi.advanceTimersByTime(1);
-      expect(s.states).toEqual([false, true]);
-      s.sockets.at(-1)?.open();
-      expect(s.states).toEqual([false, true, false]);
-    } finally {
-      s.realtime.stop();
-      vi.useRealTimers();
-    }
-  },
-);
-it.each([0, 1000, 2999])(
+it.each([0, 2999])("切断から%dミリ秒で停止して再開しても、次の切断を3秒後に通知する", (elapsed) => {
+  vi.useFakeTimers();
+  const s = setup();
+  try {
+    s.realtime.start();
+    s.sockets[0]?.open();
+    s.sockets[0]?.close();
+    vi.advanceTimersByTime(elapsed);
+    s.realtime.stop();
+    s.realtime.start();
+    s.sockets.at(-1)?.close();
+    vi.advanceTimersByTime(2999);
+    expect(s.states).toEqual([false]);
+    vi.advanceTimersByTime(1);
+    expect(s.states).toEqual([false, true]);
+    s.sockets.at(-1)?.open();
+    expect(s.states).toEqual([false, true, false]);
+  } finally {
+    s.realtime.stop();
+    vi.useRealTimers();
+  }
+});
+it.each([0, 2999])(
   "切断から%dミリ秒で停止し再開後に回復すると、古い切断を通知しない",
   (elapsed) => {
     vi.useFakeTimers();

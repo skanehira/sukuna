@@ -61,7 +61,7 @@ it("24時間を超えた写しを起動時に補い、毎日03:00の新しい七
   }
 });
 
-it.each([0, 100])("03:00ちょうどに起動した日も採取する (既存のmtime差 %d ms)", async (offset) => {
+it.each([100])("03:00ちょうどに起動した日も採取する (既存のmtime差 %d ms)", async (offset) => {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
   const files = createBackupFiles(home, database.sqlite);

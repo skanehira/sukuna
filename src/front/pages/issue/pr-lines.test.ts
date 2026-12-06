@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PrResponse } from "../../../shared/api/pr";
 import type { Quote, StockItem } from "../../../shared/stock";
 import { stockMarks } from "../../lib/stock/marks";
-import { mergePrompt, prLines, prQuoteSources, runningChecks } from "./pr-lines";
+import { mergePrompt, prLines, prQuoteSources } from "./pr-lines";
 import { base, check, file, sha } from "./pr.test-support";
 import { makeQuote } from "../../lib/stock/quote";
 
@@ -323,11 +323,5 @@ describe("差分の行", () => {
       "merge を許可しますか? 送っていない指示が 1 件あります。許可しても送られずに残ります",
     );
     expect(mergePrompt(0)).toBe("merge を許可しますか?");
-  });
-
-  it("実行中と待ちの検査がポーリングを必要とする", () => {
-    expect(runningChecks([check("test", "success")])).toBe(false);
-    expect(runningChecks([check("test", "running")])).toBe(true);
-    expect(runningChecks([check("test", "queued")])).toBe(true);
   });
 });

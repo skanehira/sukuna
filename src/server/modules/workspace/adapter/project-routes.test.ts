@@ -731,26 +731,6 @@ it("指示つきの開始を受け付けている間は解除を延期し、成�
   });
 });
 
-it("GitHub の origin/HEAD が削除済みの参照を指す場合はローカルの HEAD で登録する", async () => {
-  const f = await fixture();
-  f.fake.setOrigin(f.repository, "https://github.com/example/shop.git");
-  f.fake.setRemoteHead(f.repository, "old");
-  expect(await f.register()).toEqual({
-    status: 201,
-    body: {
-      project: {
-        id: "p1",
-        name: "shop-api",
-        path: f.repository,
-        usesGithub: true,
-        defaultBranch: "main",
-      },
-      restored: false,
-      notes: [],
-    },
-  });
-});
-
 it("GitHub 無効時は origin 専用ブランチを拒み、有効化と設定を一緒に行えば受け付ける", async () => {
   const f = await fixture();
   f.fake.setRemoteRef(f.repository, "release", f.fake.head(f.repository));

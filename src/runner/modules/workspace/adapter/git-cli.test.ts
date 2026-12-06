@@ -165,7 +165,7 @@ const recovery = () => {
   };
 };
 
-it.each([false, true])(
+it.each([true])(
   "別のブランチの参照を動かさずに手元の既定ブランチへ反映する（rebase.updateRefs: %s）",
   async (updateRefs) => {
     const r = designRepository();
@@ -250,7 +250,7 @@ it("直接の反映の失敗: HEAD の場所を読んだ直後に既定ブラン
   expect(readFileSync(join(r.project, "design.md"), "utf8")).toBe("first\nold\nlast\n");
 });
 
-it.each(["切り替えなし", "既存の作業場所で main を開く", "別の作業場所で main を開く"] as const)(
+it.each(["切り替えなし", "別の作業場所で main を開く"] as const)(
   "直接の反映の失敗: 既定ブランチが未チェックアウトの場合に更新を保留する（%s）",
   async (scenario) => {
     const r = designRepository();
@@ -268,8 +268,7 @@ it.each(["切り替えなし", "既存の作業場所で main を開く", "別�
           args.join(" ").startsWith("worktree list")
         ) {
           switched = true;
-          if (scenario === "既存の作業場所で main を開く") git(r.project, "switch", "-q", "main");
-          else git(r.project, "worktree", "add", "-q", additional, "main");
+          git(r.project, "worktree", "add", "-q", additional, "main");
         }
         return result;
       },

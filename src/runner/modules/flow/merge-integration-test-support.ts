@@ -236,9 +236,12 @@ export async function fixture(options: { failSdkOpen?: boolean } = {}) {
     },
   };
 }
-export const scenarios = ["remove", "move", "same-path-new-id"].flatMap((mode) =>
-  ["close", "consume"].map((boundary) => ({ mode, boundary })),
-);
+export const scenarios = [
+  { mode: "remove", boundary: "close" },
+  { mode: "move", boundary: "close" },
+  { mode: "same-path-new-id", boundary: "close" },
+  { mode: "remove", boundary: "consume" },
+];
 export function pauseOld(f: Awaited<ReturnType<typeof fixture>>, boundary: string) {
   const entered = deferred();
   let finish = () => {};

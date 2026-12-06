@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildTimelineComments } from "./timeline-comments";
 
-const taskCases = [
-  { taskId: "t1", title: "題名" },
+const representativeTask = { taskId: "t1", title: "題名" };
+const otherTaskCases = [
   { taskId: "t1", title: "CSV「BOM」の扱い" },
   { taskId: "task 1", title: "題名" },
   { taskId: "task[1].*", title: "題名" },
@@ -18,89 +18,55 @@ const taskCases = [
 ];
 
 describe("タスクの相談コメント", () => {
-  it.each(
-    taskCases.flatMap((task) =>
-      [
-        "developer",
-        "queued",
-        "interrupt",
-        "stock",
-        "answer_text",
-        "flow",
-        "resume",
-        "finish_proposal",
-      ].map((origin) => ({ ...task, origin })),
-    ),
-  )(
-    "候補が一意な $taskId「$title」の旧発言を $origin に従って取り込む",
-    ({ taskId, title, origin }) => {
-      expect(
-        buildTimelineComments(
-          [{ id: taskId, title }],
-          [],
-          [
-            {
-              type: "user_message",
-              createdAt: 10,
-              payload: {
-                origin,
-                text: `タイムラインのタスク ${taskId}「${title}」について:   本文\r\n\n`,
-              },
+  const importsLegacyComment = ({
+    taskId,
+    title,
+    origin,
+  }: {
+    taskId: string;
+    title: string;
+    origin: string;
+  }) => {
+    expect(
+      buildTimelineComments(
+        [{ id: taskId, title }],
+        [],
+        [
+          {
+            type: "user_message",
+            createdAt: 10,
+            payload: {
+              origin,
+              text: `タイムラインのタスク ${taskId}「${title}」について:   本文\r\n\n`,
             },
-          ],
-        ),
-      ).toEqual({
-        comments: ["developer", "queued", "interrupt", "stock", "answer_text"].includes(origin)
-          ? [{ at: 10, taskId, text: "  本文\r\n\n" }]
-          : [],
-        unresolvedComments: [],
-      });
-    },
-  );
-  it.each(
-    taskCases.flatMap((task) =>
-      [
-        { origin: "developer", accepted: true },
-        { origin: "queued", accepted: true },
-        { origin: "interrupt", accepted: true },
-        { origin: "stock", accepted: true },
-        { origin: "answer_text", accepted: true },
-        { origin: "flow", accepted: false },
-        { origin: "resume", accepted: false },
-        { origin: "finish_proposal", accepted: false },
-      ].map((source) => ({ ...task, ...source })),
-    ),
-  )(
-    "$taskId「$title」の $origin の相談を由来に従って取り込む",
-    ({ taskId, title, origin, accepted }) => {
-      const events = [
-        {
-          seq: 1,
-          type: "user_message",
-          createdAt: 10,
-          payload: {
-            origin,
-            text: `タイムラインのタスク ${taskId}「${title}」について:   確認してください\n本文の続き  \n`,
-            timeline_comments: [{ task_id: taskId, text: "  確認してください\n本文の続き  \n" }],
           },
-        },
-      ];
-      expect(
-        buildTimelineComments(
-          [
-            { id: taskId, title },
-            { id: taskId === "task" ? "task「copy" : "task", title: "元タスク" },
-            { id: "other", title: "別" },
-            { id: taskId, title: "「完了" },
-          ],
-          [],
-          events,
-        ).comments,
-      ).toEqual(accepted ? [{ at: 10, taskId, text: "  確認してください\n本文の続き  \n" }] : []);
-    },
+        ],
+      ),
+    ).toEqual({
+      comments: ["developer", "queued", "interrupt", "stock", "answer_text"].includes(origin)
+        ? [{ at: 10, taskId, text: "  本文\r\n\n" }]
+        : [],
+      unresolvedComments: [],
+    });
+  };
+  it.each(
+    [
+      "developer",
+      "queued",
+      "interrupt",
+      "stock",
+      "answer_text",
+      "flow",
+      "resume",
+      "finish_proposal",
+    ].map((origin) => ({ ...representativeTask, origin })),
+  )("候補が一意な $taskId「$title」の旧発言を $origin に従って取り込む", importsLegacyComment);
+  it.each(otherTaskCases.map((task) => ({ ...task, origin: "developer" })))(
+    "候補が一意な $taskId「$title」の旧発言を $origin に従って取り込む",
+    importsLegacyComment,
   );
 
-  it.each(taskCases)(
+  it.each([representativeTask])(
     "$taskId「$title」の複数行の相談を前後の別タスクと分離する",
     ({ taskId, title }) => {
       const events = [

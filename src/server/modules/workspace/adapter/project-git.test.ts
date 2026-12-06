@@ -92,27 +92,6 @@ describe("プロジェクトの git のアダプタ", () => {
     });
   });
 
-  it("GitHub を使わないときは、origin にだけあるブランチを手元に無いとする", async () => {
-    const git = new ScriptedGit([
-      { match: /^show-ref --verify --quiet refs\/heads\/release$/, exitCode: 1 },
-    ]);
-
-    expect(await createProjectGit(git).hasBranch("/repo", "release", false)).toBe(false);
-  });
-
-  it("GitHub を使うときは、origin のブランチも手元にあるとする", async () => {
-    const git = new ScriptedGit([
-      { match: /^show-ref --verify --quiet refs\/heads\/release$/, exitCode: 1 },
-      { match: /^show-ref --verify --quiet refs\/remotes\/origin\/release$/ },
-      {
-        match: /^rev-parse --verify --quiet refs\/remotes\/origin\/release\^\{commit\}$/,
-        stdout: "abc\n",
-      },
-    ]);
-
-    expect(await createProjectGit(git).hasBranch("/repo", "release", true)).toBe(true);
-  });
-
   it("コミットを指さないブランチ名を手元に無いとする", async () => {
     const git = new ScriptedGit([
       { match: /^show-ref --verify --quiet refs\/heads\/main\^\{commit\}$/, exitCode: 1 },

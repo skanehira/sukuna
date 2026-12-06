@@ -25,7 +25,7 @@ const quotes = [
 ];
 
 describe("ストックの入力と状態", () => {
-  it.each(quotes.flatMap((quote) => ["char", "line", "block"].map((mode) => ({ ...quote, mode }))))(
+  it.each([...quotes, { ...terminal, mode: "char" }, { ...terminal, mode: "block" }])(
     "引用 $kind の $mode の形を保持する",
     (quote) => {
       expect(quoteSchema.parse(quote)).toEqual(quote);

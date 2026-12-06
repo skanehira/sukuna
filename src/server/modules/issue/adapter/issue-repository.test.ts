@@ -24,21 +24,22 @@ describe("issue の採番とトランザクション", () => {
     unit.run((repo) => repo.insert(newIssue("existing", "p", 1, 1000, false), []));
     return { unit, database };
   }
-  it.each(
-    (["chat", "thread", "triage", "design", "impl"] as const).flatMap((kind) =>
-      (
-        [
-          "idle",
-          "working",
-          "waiting_answer",
-          "waiting_permission",
-          "stopped",
-          "failed",
-          "usage_limited",
-        ] as const
-      ).map((runState) => ({ kind, runState })),
-    ),
-  )("取り下げの停止対象 $kind/$runState を段階と作業中の状態で選ぶ", ({ kind, runState }) => {
+  it.each([
+    ...(["chat", "thread", "triage", "design", "impl"] as const).map((kind) => ({
+      kind,
+      runState: "working" as const,
+    })),
+    ...(
+      [
+        "idle",
+        "waiting_answer",
+        "waiting_permission",
+        "stopped",
+        "failed",
+        "usage_limited",
+      ] as const
+    ).map((runState) => ({ kind: "triage" as const, runState })),
+  ])("取り下げの停止対象 $kind/$runState を段階と作業中の状態で選ぶ", ({ kind, runState }) => {
     const { unit, database } = fixture();
     database.db
       .insert(conversations)

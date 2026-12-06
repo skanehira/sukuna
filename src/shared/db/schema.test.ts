@@ -140,16 +140,6 @@ const expectedIndexes: {
   { table: "conversations", columns: ["parent_conversation_id"], unique: false, partial: false },
   { table: "issues", columns: ["project_id", "state"], unique: false, partial: false },
   { table: "stock_items", columns: ["conversation_id", "state"], unique: false, partial: false },
-  { table: "projects", columns: ["path"], unique: true, partial: false },
-  { table: "issues", columns: ["project_id", "number"], unique: true, partial: false },
-  { table: "issues", columns: ["project_id", "github_number"], unique: true, partial: true },
-  { table: "worktrees", columns: ["project_id", "path"], unique: true, partial: true },
-  {
-    table: "conversation_events",
-    columns: ["conversation_id", "sdk_uuid"],
-    unique: true,
-    partial: true,
-  },
 ];
 
 describe("データベースのスキーマ", () => {

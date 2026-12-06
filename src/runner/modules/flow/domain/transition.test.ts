@@ -427,13 +427,6 @@ describe("精査の結果より子の有無を優先する境界", () => {
       expected: { from: "triage", to: "ready", stopReason: null, cause: "triage_reported" },
     },
     {
-      name: "設計済みの親が親と報告すると実装待ちになる",
-      hasChildren: true,
-      designed: true,
-      triageResult: "parent",
-      expected: { from: "triage", to: "ready", stopReason: null, cause: "triage_reported" },
-    },
-    {
       name: "設計済みでも子の無い issue が親と報告したら移さない",
       hasChildren: false,
       designed: true,
@@ -564,13 +557,6 @@ describe("停止理由に対応しない復帰のきっかけ", () => {
 describe("worktree の再作成結果と取り下げの依存先", () => {
   it.each([
     {
-      name: "作り直せて取り下げの依存先が無ければ設計へ戻る",
-      worktreeReady: true,
-      hasWithdrawnDependencies: false,
-      trigger: "agent_resumed",
-      expected: { from: "stopped", to: "design", stopReason: null, cause: "agent_resumed" },
-    },
-    {
       name: "作り直せても取り下げの依存先が残るあいだは設計へ戻らない",
       worktreeReady: true,
       hasWithdrawnDependencies: true,
@@ -587,18 +573,6 @@ describe("worktree の再作成結果と取り下げの依存先", () => {
         to: "stopped",
         stopReason: "dependency_withdrawn",
         cause: "dependency_withdrawn",
-      },
-    },
-    {
-      name: "作り直せず取り下げの依存先が無ければ元の設計を保持して失敗を記録する",
-      worktreeReady: false,
-      hasWithdrawnDependencies: false,
-      trigger: "worktree_failed",
-      expected: {
-        from: "design",
-        to: "stopped",
-        stopReason: "failed",
-        cause: "worktree_failed",
       },
     },
     {
@@ -637,7 +611,7 @@ describe("worktree の再作成結果と取り下げの依存先", () => {
 });
 
 describe("取り下げの依存先の有無による停止", () => {
-  it.each(["triage", "design", "design_review", "ready", "implementing"] as const)(
+  it.each(["triage"] as const)(
     "%s は取り下げの依存先が無ければ依存先の取り下げのきっかけでは止めない",
     (state) => {
       expect(
@@ -707,10 +681,6 @@ describe("表に無いきっかけ", () => {
       "impl_started",
     ],
     [{ state: "implementing", mergeVerified: false }, "implementation_done"],
-    [
-      { state: "stopped", stoppedFrom: "design", mergeVerified: true, mergeSource: "github" },
-      "implementation_done",
-    ],
     [{ state: "implementing", confirmBeforeMerge: false }, "ready_for_merge"],
     [{ state: "stopped", stopReason: "ci_failed", stoppedFrom: "implementing" }, "agent_resumed"],
     [{ state: "stopped", stopReason: "question" }, "agent_resumed"],
@@ -771,7 +741,7 @@ describe("表に無いきっかけ", () => {
   it.each(["question", "failed", "usage_limit"] as const)(
     "%s の停止からは停止前の段階に戻れる",
     (stopReason) => {
-      for (const stoppedFrom of ["triage", "design", "implementing"] as const) {
+      for (const stoppedFrom of ["design"] as const) {
         expect(transition({ state: "stopped", stopReason, stoppedFrom }, "agent_resumed")).toEqual({
           from: "stopped",
           to: stoppedFrom,

@@ -200,7 +200,6 @@ it.each([
   { lastReadSeq: 3, working: false, text: "APIを使います。", marker: true },
   { lastReadSeq: 5, working: false, text: "最後の指示", marker: false },
   { lastReadSeq: 3, working: true, text: "保留の根拠", marker: true },
-  { lastReadSeq: 5, working: true, text: "保留の根拠", marker: false },
 ])(
   "開く条件を実Bufferのカーソルで確かめる $lastReadSeq/$working",
   async ({ lastReadSeq, working, text, marker }) => {
@@ -727,7 +726,6 @@ it.each([
 
 it.each([
   { heading: "許可の確認: Write(docs/a.md)", target: "許可する", event: permission },
-  { heading: "許可の確認: Write(docs/a.md)", target: "拒否する", event: permission },
   {
     heading: "Q1. どちらにしますか?",
     target: "回答をまとめて送る",

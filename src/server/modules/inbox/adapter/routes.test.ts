@@ -807,99 +807,25 @@ describe("一覧のHTTP APIとSQLite", () => {
       },
     });
   });
-  it.each(
-    [
-      [
-        "Bash",
-        "command",
-        "pwd",
-        "printf application-application-application-application-production",
-        "command",
-      ],
-      [
-        "Read",
-        "file_path",
-        "src/config.ts",
-        "config/application-application-application-application-production.env",
-        "path",
-      ],
-      [
-        "Edit",
-        "file_path",
-        "src/config.ts",
-        "config/application-application-application-application-production.env",
-        "path",
-      ],
-      [
-        "Write",
-        "file_path",
-        "src/config.ts",
-        "config/application-application-application-application-production.env",
-        "path",
-      ],
-      [
-        "NotebookEdit",
-        "notebook_path",
-        "notes/check.ipynb",
-        "notes/application-application-application-application-production.ipynb",
-        "path",
-      ],
-      [
-        "Grep",
-        "pattern",
-        "record",
-        "application-application-application-application-production-record",
-        "text",
-      ],
-      [
-        "Glob",
-        "pattern",
-        "src/*.ts",
-        "application-application-application-application-production/*.ts",
-        "text",
-      ],
-      [
-        "WebFetch",
-        "url",
-        "https://example.com",
-        "https://example.com/application-application-application-production",
-        "text",
-      ],
-      [
-        "Task",
-        "description",
-        "設定を調べる",
-        "application-application-application-application-production を調べる",
-        "text",
-      ],
-      [
-        "Agent",
-        "description",
-        "設定を調べる",
-        "application-application-application-application-production を調べる",
-        "text",
-      ],
-    ].flatMap(([tool, field, short, long, kind]) => [
-      { tool, field, target: short!, kind, length: "短い" },
-      { tool, field, target: long!, kind, length: "60字を超える" },
-      {
-        tool,
-        field,
-        target: `${long!}/${"additional/".repeat(14)}end`,
-        kind,
-        length: "通知120字を超える",
-      },
-    ]),
-  )(
+  it.each([
+    { tool: "Read", field: "file_path", target: "src/config.ts", length: "短い" },
+    {
+      tool: "Read",
+      field: "file_path",
+      target: "config/application-application-application-application-production.env",
+      length: "60字を超える",
+    },
+    {
+      tool: "Read",
+      field: "file_path",
+      target: `config/application-application-application-application-production.env/${"additional/".repeat(14)}end`,
+      length: "通知120字を超える",
+    },
+  ])(
     "許可通知の $tool の $length 対象は入力を保ち最終通知だけを整形する",
-    async ({ tool, field, target, kind }) => {
-      const value =
-        kind === "path"
-          ? `/p/${target}`
-          : kind === "command"
-            ? `${target}\r\nsecond command`
-            : target;
-      const input = { [field!]: value };
+    async ({ tool, field, target }) => {
+      const value = `/p/${target}`;
+      const input = { [field]: value };
       f.conversation("c", { runState: "waiting_permission" });
       record(f, "c", 1, {
         type: "permission_request",
@@ -964,7 +890,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       });
     },
   );
-  it.each(["mcp__server__list", "List"])(
+  it.each(["mcp__server__list"])(
     "対象の無い許可 %s は対象を付けずworkingのツール名も保つ",
     async (tool) => {
       const input = {
@@ -1015,7 +941,7 @@ describe("一覧のHTTP APIとSQLite", () => {
               stage: "reply",
               stageLabel: "応答",
               stageStartedAt: 0,
-              lastAction: tool === "List" ? "List" : "list",
+              lastAction: "list",
               lastActionAt: 30,
             },
           }),

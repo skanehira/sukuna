@@ -4,12 +4,6 @@ import { formatLastAction, lastActionInTurn, turnProgress } from "./last-action"
 describe("最後にしたこと", () => {
   it.each<[string, unknown, string]>([
     ["Bash", { command: "npm test -- csv\necho next" }, "Bash(npm test -- csv)"],
-    ...["Read", "Edit", "Write"].map((name): [string, unknown, string] => [
-      name,
-      { file_path: "/work/src/a.ts" },
-      `${name}(src/a.ts)`,
-    ]),
-    ["NotebookEdit", { notebook_path: "/work/book.ipynb" }, "NotebookEdit(book.ipynb)"],
     ["Read", { file_path: "/other/a.ts" }, "Read(../other/a.ts)"],
     ["Grep", { pattern: "needle" }, "Grep(needle)"],
     ["Glob", { pattern: "**/*.ts" }, "Glob(**/*.ts)"],

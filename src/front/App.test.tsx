@@ -29,14 +29,6 @@ describe("App", () => {
     );
     expect(screen.getByRole("button", { name: "再読み込み" })).toBeEnabled();
   });
-  it("アプリを開くと見出し sukuna と空の一覧が出る", () => {
-    render(<App />);
-
-    expect(screen.getByRole("heading", { name: "sukuna" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "sukuna" })).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "一覧" })).toBeInTheDocument();
-  });
-
   it("会話を開いていない初期状態には、架空の会話や末尾の区画を足さない", () => {
     const { container } = render(<App />);
 

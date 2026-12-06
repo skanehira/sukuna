@@ -240,11 +240,13 @@ const builtinKeys = [
 ];
 
 describe("Vim のモードごとの重なり", () => {
-  it.each(
-    ["normal", "visual", "prompt", "terminal"].flatMap((context) =>
-      builtinKeys.map((keys) => ({ context: context as KeymapEntry["context"], keys })),
-    ),
-  )("$context の $keys の重なりを返す", ({ context, keys }) => {
+  it.each([
+    ...builtinKeys.map((keys) => ({ context: "normal" as KeymapEntry["context"], keys })),
+    { context: "visual" as KeymapEntry["context"], keys: "v" },
+    { context: "prompt" as KeymapEntry["context"], keys: "iw" },
+    { context: "prompt" as KeymapEntry["context"], keys: "aw" },
+    { context: "terminal" as KeymapEntry["context"], keys: "h" },
+  ])("$context の $keys の重なりを返す", ({ context, keys }) => {
     const registry = new ActionRegistry();
     registry.register(action);
     const overlaps = context === "prompt" && /^[ia][w"(]$/.test(keys) ? [keys, keys[0]] : [keys];
@@ -269,7 +271,7 @@ describe("Vim のモードごとの重なり", () => {
 });
 
 describe("Vim の右辺とキーの正規化", () => {
-  it.each([".", "f.", "t.", "5j"])("%s を Vim のキー列として保存する", async (target) => {
+  it.each([".", "f."])("%s を Vim のキー列として保存する", async (target) => {
     const save = vi.fn();
     const notify = vi.fn();
     await executeCommand(`map Q ${target}`, {

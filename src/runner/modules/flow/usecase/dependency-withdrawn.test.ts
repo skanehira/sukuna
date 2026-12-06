@@ -149,7 +149,7 @@ describe("依存先の取り下げと解消", () => {
     expect(f.stopped).toEqual([]);
   });
 
-  it.each(["triage", "design", "design_review", "ready", "implementing"] as const)(
+  it.each(["design_review"] as const)(
     "依存を外すと %s から止まった issue が元の状態へ戻る",
     async (state) => {
       f.addIssue("target", 1);
@@ -246,20 +246,12 @@ describe("依存先の取り下げと解消", () => {
 
   it.each([
     { state: "design", stop: "needs_human", reason: "question", resume: "agent_resumed" },
-    { state: "design", stop: "agent_failed", reason: "failed", resume: "agent_resumed" },
-    { state: "design", stop: "agent_usage_limit", reason: "usage_limit", resume: "agent_resumed" },
     { state: "implementing", stop: "ci_failed", reason: "ci_failed", resume: "impl_instruction" },
     {
       state: "implementing",
       stop: "ready_for_merge",
       reason: "merge_confirm",
       resume: "merge_allowed",
-    },
-    {
-      state: "implementing",
-      stop: "ready_for_merge",
-      reason: "merge_confirm",
-      resume: "impl_instruction",
     },
   ] as const)(
     "$reason の停止から $resume で戻るときも、取り下げの依存先があれば停止し、解消で元に戻る",

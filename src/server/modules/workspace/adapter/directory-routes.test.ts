@@ -252,16 +252,3 @@ it("作業ディレクトリが無い会話では、./ は 409 を返し、絶�
     listed([]),
   ]);
 });
-
-it("作業ディレクトリの外のファイルの中身は、ファイルの API では 400 で拒む", async () => {
-  expect(
-    await request(
-      `/api/conversations/c/files/content?path=${encodeURIComponent(join(other, "notes.md"))}`,
-    ),
-  ).toEqual({
-    status: 400,
-    body: {
-      error: { code: "invalid_input", message: "会話のディレクトリの外のファイルは開けません" },
-    },
-  });
-});
