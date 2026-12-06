@@ -34,3 +34,28 @@ test.prop([
     }),
   );
 });
+
+const evidencePiece = fc.oneof(
+  fc.constantFrom("<details>", "</details>", "<details open>", "", "本文", "### 見出し"),
+  fc.stringMatching(/^[a-z ]{1,8}$/).map((title) => `<summary>${title}</summary>`),
+);
+
+test.prop([
+  fc.array(evidencePiece, { maxLength: 8 }),
+  fc.array(evidencePiece, { minLength: 1, maxLength: 8 }),
+  fc.array(evidencePiece, { maxLength: 8 }),
+])(
+  "証跡のコードブロックの中の行はそのまま残り、外には折りたたみのタグが残らない",
+  (before, inside, after) => {
+    const markdown = [...before, "```html", ...inside, "```", ...after].join("\n");
+    const lines = prLines(
+      { ...base, evidence: { markdown, images: [] } },
+      { github: true, merged: false, expanded: new Set() },
+    );
+    const start = lines.findIndex(({ text }) => text === "```html");
+    const end = lines.findIndex(({ text }, index) => index > start && text === "```");
+    expect(lines.slice(start + 1, end).map(({ text }) => text)).toEqual(inside);
+    const outside = [...lines.slice(0, start), ...lines.slice(end + 1)].map(({ text }) => text);
+    expect(outside.filter((text) => /<\/?(details|summary)/.test(text))).toEqual([]);
+  },
+);

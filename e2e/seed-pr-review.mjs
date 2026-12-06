@@ -61,7 +61,22 @@ const pr = (hash, state) => ({
   mergeCommit: state === "MERGED" ? { oid: next } : null,
   isCrossRepository: false,
   headRepository: { nameWithOwner: repo },
-  body: "## 動作確認\n祝日が予約カレンダーに表示されます。\n![祝日を表示したカレンダー](https://evidence.example.test/calendar.svg)",
+  body: [
+    "## 動作確認",
+    "祝日が予約カレンダーに表示されます。",
+    "![祝日を表示したカレンダー](https://evidence.example.test/calendar.svg)",
+    "",
+    "### API",
+    "",
+    "<details>",
+    "<summary>GET /api/holidays?year=<year> — 祝日の一覧</summary>",
+    "",
+    "```sh",
+    'curl -sS "http://localhost:5200/api/holidays"',
+    "```",
+    "",
+    "</details>",
+  ].join("\n"),
   statusCheckRollup: [
     {
       __typename: "CheckRun",

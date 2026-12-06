@@ -124,6 +124,38 @@ function withEvidenceModal(
   });
 }
 
+const prose = (text: string): LineInfo => ({ kind: "text", text, markdown: true });
+
+type EvidenceLine = { text: string; gap?: true };
+
+// GitHub は <details> を折りたたむが、部品のウィンドウは HTML を描かないので、タグを外して要約を太字の行にする。
+// コードブロックの外の空行は Markdown のかたまりの区切りにし、長い証跡でもカーソルが段落ごとに止まるようにする
+function evidenceLines(markdown: string): EvidenceLine[] {
+  let fence: string | undefined;
+  return markdown.split(/\r?\n/).flatMap((text): EvidenceLine[] => {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text)?.[1];
+    if (fence) {
+      if (
+        marker?.[0] === fence[0] &&
+        marker.length >= fence.length &&
+        !text.trim().slice(marker.length)
+      )
+        fence = undefined;
+      return [{ text }];
+    }
+    if (marker) {
+      fence = marker;
+      return [{ text }];
+    }
+    if (!text.trim()) return [{ text, gap: true }];
+    const tag = /^\s*<\/?details(?:\s[^>]*)?>/i.exec(text);
+    const rest = tag ? text.slice(tag[0].length).trim() : text;
+    const summary = /^\s*<summary(?:\s[^>]*)?>(.*?)<\/summary>\s*$/i.exec(rest)?.[1].trim();
+    if (summary !== undefined) return summary ? [{ text: `**${summary}**` }] : [];
+    return tag && !rest ? [] : [{ text: rest }];
+  });
+}
+
 function evidenceRows(
   evidence: PrResponse["evidence"],
   { openExternal, evidenceImages }: Pick<PrLineOptions, "openExternal" | "evidenceImages">,
@@ -132,12 +164,16 @@ function evidenceRows(
 
   const rows: PrLine[] = [];
   const images = new Set(evidence.images.map(({ alt, url }) => JSON.stringify([alt, url])));
-  for (const line of evidence.markdown.split(/\r?\n/)) {
+  for (const { text: line, gap } of evidenceLines(evidence.markdown)) {
+    if (gap) {
+      rows.push(note(line));
+      continue;
+    }
     let end = 0;
     for (const match of line.matchAll(/!\[([^\]]*)\]\(<?([^\s>]+)>?(?:\s+"[^"]*")?\)/g)) {
       const [, alt, address] = match;
       if (!images.has(JSON.stringify([alt, address]))) continue;
-      if (line.slice(end, match.index).trim()) rows.push(note(line.slice(end, match.index)));
+      if (line.slice(end, match.index).trim()) rows.push(prose(line.slice(end, match.index)));
       const url = webUrl(address);
       rows.push({
         ...urlRow(address, openExternal),
@@ -146,7 +182,7 @@ function evidenceRows(
       end = match.index + match[0].length;
     }
     const rest = line.slice(end);
-    if (end === 0 || rest.trim()) rows.push(note(rest));
+    if (end === 0 || rest.trim()) rows.push(prose(rest));
   }
   return evidenceImages ? withEvidenceModal(rows, evidenceImages) : rows;
 }
