@@ -95,7 +95,7 @@ export class RecapUpdates {
         try {
           await this.update(conversation, turn);
         } catch (error) {
-          if (!owns()) return;
+          if (!owns() || this.deleted(id)) return;
           this.deps.failure(id, error);
           const marked = await this.writeFailure(
             conversation,
@@ -112,6 +112,14 @@ export class RecapUpdates {
       }
     } finally {
       if (this.jobs.get(id) === job) this.jobs.delete(id);
+    }
+  }
+
+  private deleted(id: string): boolean {
+    try {
+      return this.deps.repository.get(id) === undefined;
+    } catch {
+      return false;
     }
   }
 
