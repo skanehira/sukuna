@@ -98,7 +98,7 @@
 
 読みの入力中は、読みが変わるたびに Anthy で候補を求め、候補のウィンドウに並べる。振る舞いは vime の補完と同じである。
 
-- 候補を求めるのは、未確定の文字が 1 つの読みだけで (英字ランと ASCII モードを含まない)、読みに打ちかけのローマ字が残っていないときである。例えば「にほk」では求めず、ウィンドウを閉じる。部品の読み込みが終わる前は求めない
+- 候補を求めるのは、未確定の文字が 1 つの読みだけで (英字ランと ASCII モードを含まない)、読みに打ちかけのローマ字が残っていないときである。例えば「にほk」では求めず、ウィンドウを閉じる。部品の読み込みが終わる前は求めず、読み込みが終わった時点の読みで求めて出す
 - 変換中から Ctrl+g で読みに戻ったときも、候補を求め直して出す
 - 候補の並びは、先頭に各文節の第一候補をつないだ文、続けて読みの全体を 1 文節にしたときの候補である。同じ文は 1 度だけ並べる
 - 出した直後は、どの候補も選ばない。未確定の文字は読みのまま出す
@@ -213,7 +213,7 @@
 - ビルドは `scripts/build-anthy-wasm.sh` が行う。emcc は `nix shell nixpkgs#emscripten` で用意する。中身は PoC `anthy-wasm` と同じで、次のとおりである
   - ソース: anthy-unicode (`https://github.com/fujiwarat/anthy-unicode`) のコミット `fc2260cf60100bb868c20f7ca493e8c2e01dcf11`
   - C のファイル: `src-diclib/` の diclib・file_dic・filemap・xstr・xchar・alloc・conf・logger・ruleparser、`src-worddic/` の word_dic・dic_util・wtype・texttrie・textdict・record・word_lookup・use_dic・priv_dic・mem_dic・ext_ent・matrix・feature_set、`src-ordering/` の candswap・candsort・commit・relation・infosort・candhistory、`src-splitter/` の wordlist・metaword・depgraph・splitter・evalborder・compose・lattice・segclass、`src-main/` の main・context (どれも `.c`)
-  - `config.h`: `PACKAGE` を `"anthy-unicode"`、`VERSION` を `"1.0.0.20260213-wasm"`、`HAVE_STRERROR_R` を 1 にする。`-I<config.h のディレクトリ> -I<ソースの最上位>` と `-DCONF_DIR='"/etc"'` を渡す
+  - `config.h`: `PACKAGE` を `"anthy-unicode"`、`VERSION` を `"1.0.0.20260213-wasm"`、`HAVE_STRERROR_R` を 1 にする。`-I<config.h のディレクトリ> -I<ソースの最上位>` と `-DCONF_DIR='"/etc"'` を渡す。`-ffile-prefix-map=<作業ディレクトリ>/=` も渡し、成果物にビルドした場所のパスを残さない。パスが残ると、ビルドし直すたびに成果物が変わるためである
   - リンクの指定: `-O2 -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createAnthy -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=1MB -sFORCE_FILESYSTEM=1`。`EXPORTED_FUNCTIONS` に下の関数と `_malloc`・`_free` を、`EXPORTED_RUNTIME_METHODS` に `FS`・`ENV`・`UTF8ToString`・`stringToUTF8`・`lengthBytesUTF8`・`HEAPU8`・`HEAP32` を渡す
 - ビルドの成果物 (`anthy.mjs` と `anthy.wasm`) はリポジトリに入れる。アプリの開発・ビルド・テストに emscripten を要らないようにするためである。lint とフォーマットの対象から外す
 - 成果物の隣に、anthy-unicode の LGPL 2.1 の本文 (`COPYING`) と、ソースのコミットとビルドの手順を書いた `README.md` を置く。WASM は別のファイルとして読み込むので、差し替えてビルドし直せる
@@ -328,19 +328,23 @@ Mac の anthy-unicode の辞書のファイルを返す。探し方は「辞書�
 | --- | --- | --- | --- |
 | ローマ字からかなへの変換と、ひらがなからカタカナへの変換 (vime の `romaji.lua` を移す。既定の表、撥音・促音・英字の判定、打っている途中の末尾の `n`) | UI (ドメイン) | `src/front/ime/romaji.ts` | 作る |
 | ローマ字の変換の単体テスト (vime の `tests/vime/romaji_spec.lua` のケースを移す) と property テスト | テスト | `src/front/ime/romaji.test.ts`、`src/front/ime/romaji.prop.test.ts` | 作る |
-| 未確定の文字の状態 (読みの入力中・変換中、かなと英字ランの並び、ASCII モード、文節・候補・注目する文節) と、入力・変換・確定・取り消し・自動の候補の求め方と確定などの操作 (vime の `session.lua` を移す。Anthy は Port で受け取る) | UI (ドメイン) | `src/front/ime/session.ts` | 作る |
+| 未確定の文字の状態 (読みの入力中・変換中、かなと英字ランの並び、ASCII モード、文節・候補・注目する文節、選んでいる自動の候補) と、入力・変換・確定・取り消し・自動の候補の求め方と選び方と確定などの操作 (vime の `session.lua` と `init.lua` の自動の候補を移す。Anthy は Port で受け取る) | UI (ドメイン) | `src/front/ime/session.ts` | 作る |
 | Anthy の Port の型 (変換、区切り直し、確定、候補の取得) | UI (ドメイン) | `src/front/ime/anthy-port.ts` | 作る |
 | 状態の単体テスト。Anthy は Port の偽物 (読みごとに文節と候補を決めた表を返す) を渡す | テスト | `src/front/ime/session.test.ts` | 作る |
+| 単体テストが使う Anthy の Port の偽物 | テスト | `src/front/ime/anthy.test-support.ts` | 作る |
 | Anthy の WASM を読み込み、MEMFS に辞書と学習と設定を置いて初期化し、Port を実装する。学習のファイルを読み出す | UI (インフラ) | `src/front/ime/anthy-wasm.ts` | 作る |
 | タブに 1 つの部品の読み込み (辞書と学習の取得、失敗のメッセージ)、オンとオフの状態、学習の保存の予約と `pagehide` の送信 | UI | `src/front/ime/engine.ts` | 作る |
 | 部品の読み込みと学習の保存の単体テスト。WASM は Port の偽物、API は偽物の `fetch`、時計は偽物を使う | テスト | `src/front/ime/engine.test.ts` | 作る |
-| 未確定の文字の装飾 (StateField と widget) と、入力欄のキーを日本語入力に渡す CodeMirror の拡張 | UI | `src/front/ime/prompt-ime.ts` | 作る |
+| 未確定の文字の装飾 (StateField と widget) と、入力欄のキーを日本語入力に渡す CodeMirror の拡張。キーごとの働く状態の判定と、ほかのキー・本文のクリック・フォーカスが外れたとき・貼り付け・OS の IME の変換の始まりの前の確定 | UI | `src/front/ime/prompt-ime.ts` | 作る |
+| 入力欄のキーから、モードの札・下の段の案内・未確定の文字・候補のウィンドウ・ほかのキーの前の確定までの単体テスト。Anthy は Port の偽物、API は偽物の `fetch` を使う | テスト | `src/front/ime/prompt-ime.test.tsx` | 作る |
 | 候補のウィンドウ | UI | `src/front/ime/CandidateWindow.tsx` | 作る |
 | ビルドした WASM と glue、LGPL の本文、ソースのコミットとビルドの手順 | UI (成果物) | `src/front/ime/anthy/anthy.mjs`、`src/front/ime/anthy/anthy.wasm`、`src/front/ime/anthy/COPYING`、`src/front/ime/anthy/README.md` | 作る |
+| glue の型 (ビルドでは作らず、手で書く) | UI (成果物) | `src/front/ime/anthy/anthy.d.mts` | 作る |
 | anthy-unicode を固定のコミットで取り、emcc で WASM をビルドして `src/front/ime/anthy/` に置く | 開発の道具 | `scripts/build-anthy-wasm.sh` | 作る |
 | 生成した glue を lint とフォーマットの対象から外す | 開発の道具 | `./vite.config.ts` | 足す |
-| 入力欄に拡張を足し、`receive` で日本語入力のキーを先に受ける。未確定の文字があるときのほかのキーの前の確定、本文のクリック・フォーカスが外れたとき・閉じるときの確定、自動の候補の選び方、下の段の案内、モードの札に渡す「あ」「A」、候補のウィンドウ | UI (土台) | `src/front/buffer/PromptEditor.tsx` | 足す |
-| `prompt-ime` の `context` の割り当ての受け口 (`completionAction` と同じ形。入力欄の Insert で引く)、日本語入力の動作の登録 (入力欄の動作 `promptActions` と同じ形)、日本語入力の状態 (オフ・オン・ASCII モード) をモードの札に渡す状態の項目 | UI (土台) | `src/front/buffer/controller.ts` | 足す |
+| 入力欄に拡張を足し、`receive` で日本語入力のキーを先に受ける。閉じるときと欄を差し替えるときの確定、下の段の案内、モードの札に渡す「あ」「A」、候補のウィンドウとその置き場所 | UI (土台) | `src/front/buffer/PromptEditor.tsx` | 足す |
+| `prompt-ime` の `context` の割り当ての受け口 (`completionAction` と同じ形。入力欄の Insert で引く)、日本語入力の動作の登録 (入力欄の動作 `promptActions` と同じ形)、日本語入力の状態 (オフ・オン・ASCII モード) をモードの札に渡す状態の項目、入力欄を閉じる・差し替える前に未確定の文字を確定させる受け口 | UI (土台) | `src/front/buffer/controller.ts` | 足す |
+| タブに 1 つの部品を作って入力欄に渡し、タブを閉じるときに学習を送る | UI (組み立て) | `src/front/main.tsx` | 足す |
 | 日本語入力の既定の割り当て | UI (土台) | `src/front/buffer/keymap/defaults.ts` | 足す |
 | `<F7>` などのファンクションキーを、キーの記法と画面の表記で扱う | UI (土台) | `src/front/buffer/keymap/notation.ts` | 足す |
 | `context` に `prompt-ime` を足す | 共有 | `src/shared/settings/keymap-schema.ts` | 足す |
@@ -349,7 +353,7 @@ Mac の anthy-unicode の辞書のファイルを返す。探し方は「辞書�
 | 辞書を探す (環境変数と候補のパスを受け取る)、学習のファイルを読み書きする | インフラ | `src/server/modules/ime/adapter/dictionary.ts`、`src/server/modules/ime/adapter/learning-store.ts` | 作る |
 | `GET /api/ime/dictionary`、`GET /api/ime/learning`、`PUT /api/ime/learning` | API ハンドラ | `src/server/modules/ime/adapter/routes.ts` | 作る |
 | 辞書の探索と API の結合テスト (辞書と学習は一時ディレクトリのファイルを使う) | テスト | `src/server/modules/ime/adapter/routes.test.ts` | 作る |
-| ルートを組み立てに足す | API ハンドラ | `src/server/app.ts`、`src/server/runtime.ts` | 足す |
+| ルートを組み立てに足す | API ハンドラ | `src/server/app.ts`、`src/server/runtime.ts`、`src/server/main.ts`、`src/server/dev.ts` | 足す |
 | `SUKUNA_ANTHY_DIC` を読む | 共有 | `src/shared/env.ts` | 足す |
 | 入力欄の日本語入力の E2E (変換して送る流れと、学習が読み込み直した後に効く流れ) | テスト | `e2e/prompt-ime.spec.ts` | 作る |
 
