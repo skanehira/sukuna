@@ -5,9 +5,17 @@ import { stockMarks } from "../../lib/stock/marks";
 import { mergePrompt, prLines, prQuoteSources } from "./pr-lines";
 import { base, check, file, sha } from "./pr.test-support";
 import { makeQuote } from "../../lib/stock/quote";
+import { unitStarts } from "../../items/motions";
 
 const rows = (data = base, github = true, merged = false) =>
   prLines(data, { github, merged, expanded: new Set() });
+
+const evidence = (markdown: string) => {
+  const lines = rows({ ...base, evidence: { markdown, images: [] } });
+  const start = lines.findIndex((line) => line.text === "動作確認") + 1;
+  const end = lines.findIndex((line, index) => index >= start && !line.markdown);
+  return lines.slice(start, end);
+};
 
 describe("差分の行", () => {
   it("PR の項目と差分を指定順に並べ、ファイルの行を色と行番号で分ける", () => {
@@ -212,34 +220,37 @@ describe("差分の行", () => {
       "本文",
       "</details>",
     ].join("\n");
-    const lines = rows({ ...base, evidence: { markdown, images: [] } });
-    const start = lines.findIndex((line) => line.text === "動作確認") + 1;
-    expect(lines.slice(start, start + 9).map(({ text, markdown }) => [text, markdown])).toEqual([
-      ["### API", true],
-      ["**GET /api/inbox — ボード**", true],
-      ["", undefined],
-      ["```html", true],
-      ["<details>", true],
-      ["<summary>そのまま</summary>", true],
-      ["```", true],
-      ["**POST /api/inbox**", true],
-      ["本文", true],
+    const lines = evidence(markdown);
+    expect(lines.map(({ text }) => text)).toEqual([
+      "### API",
+      "**GET /api/inbox — ボード**",
+      "```html",
+      "<details>",
+      "<summary>そのまま</summary>",
+      "```",
+      "**POST /api/inbox**",
+      "本文",
     ]);
-    expect(lines[start + 9]?.markdown).toBeUndefined();
+    expect(lines.every(({ markdown }) => markdown)).toBe(true);
   });
 
-  it("証跡のコードブロックの外の空行は Markdown の行にせず、コードブロックの中の空行は Markdown の行のまま残す", () => {
-    const markdown = ["リクエスト:", "", "```json", "{", "", "}", "```"].join("\n");
-    const lines = rows({ ...base, evidence: { markdown, images: [] } });
-    const start = lines.findIndex((line) => line.text === "動作確認") + 1;
-    expect(lines.slice(start, start + 7).map(({ text, markdown }) => [text, markdown])).toEqual([
-      ["リクエスト:", true],
-      ["", undefined],
-      ["```json", true],
-      ["{", true],
-      ["", true],
-      ["}", true],
-      ["```", true],
+  it("証跡のコードブロックの外の空行は行にせず、そこで Markdown のかたまりを分ける。続く空行は 1 つの区切りにし、コードブロックの中の空行は残す", () => {
+    const lines = evidence(
+      ["リクエスト:", "", "", "```json", "{", "", "}", "```", "<details>", "", "本文"].join("\n"),
+    );
+    expect(lines.map(({ text }) => text)).toEqual([
+      "リクエスト:",
+      "```json",
+      "{",
+      "",
+      "}",
+      "```",
+      "本文",
+    ]);
+    expect(unitStarts(lines).map((index) => lines[index].text)).toEqual([
+      "リクエスト:",
+      "```json",
+      "本文",
     ]);
   });
 

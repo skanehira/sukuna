@@ -124,12 +124,17 @@ function withEvidenceModal(
   });
 }
 
-const prose = (text: string): LineInfo => ({ kind: "text", text, markdown: true });
+const prose = (text: string, block: number): LineInfo => ({
+  kind: "text",
+  text,
+  markdown: true,
+  id: `pr-evidence:${block}`,
+});
 
 type EvidenceLine = { text: string; gap?: true };
 
 // GitHub は <details> を折りたたむが、部品のウィンドウは HTML を描かないので、タグを外して要約を太字の行にする。
-// コードブロックの外の空行は Markdown のかたまりの区切りにし、長い証跡でもカーソルが段落ごとに止まるようにする
+// コードブロックの外の空行は行にせず Markdown のかたまりの区切りにし、段落の間を詰めたままカーソルが段落ごとに止まるようにする
 function evidenceLines(markdown: string): EvidenceLine[] {
   let fence: string | undefined;
   return markdown.split(/\r?\n/).flatMap((text): EvidenceLine[] => {
@@ -164,16 +169,18 @@ function evidenceRows(
 
   const rows: PrLine[] = [];
   const images = new Set(evidence.images.map(({ alt, url }) => JSON.stringify([alt, url])));
+  let block = 0;
   for (const { text: line, gap } of evidenceLines(evidence.markdown)) {
     if (gap) {
-      rows.push(note(line));
+      block += 1;
       continue;
     }
     let end = 0;
     for (const match of line.matchAll(/!\[([^\]]*)\]\(<?([^\s>]+)>?(?:\s+"[^"]*")?\)/g)) {
       const [, alt, address] = match;
       if (!images.has(JSON.stringify([alt, address]))) continue;
-      if (line.slice(end, match.index).trim()) rows.push(prose(line.slice(end, match.index)));
+      if (line.slice(end, match.index).trim())
+        rows.push(prose(line.slice(end, match.index), block));
       const url = webUrl(address);
       rows.push({
         ...urlRow(address, openExternal),
@@ -182,7 +189,7 @@ function evidenceRows(
       end = match.index + match[0].length;
     }
     const rest = line.slice(end);
-    if (end === 0 || rest.trim()) rows.push(prose(rest));
+    if (end === 0 || rest.trim()) rows.push(prose(rest, block));
   }
   return evidenceImages ? withEvidenceModal(rows, evidenceImages) : rows;
 }
