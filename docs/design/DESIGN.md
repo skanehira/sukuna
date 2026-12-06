@@ -250,6 +250,8 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | POST | `/api/threads/:id/finish` | スレッドを終える (確定事項を指示としてストックに入れる) | `features/stock-thread.md` |
 | GET | `/api/conversations/:id/files` | ファイルツリー | `features/files.md` |
 | GET | `/api/conversations/:id/files/content` | ファイルの中身 | `features/files.md` |
+| GET | `/api/conversations/:id/files/image` | 作業ディレクトリの中の画像のファイル (Markdown の相対パスの画像) | `features/files.md` |
+| GET | `/api/local-images` | ローカルの画像のファイル (Markdown の絶対パスの画像。置き場所を問わず、画像のファイルだけを返す) | `features/files.md` |
 | GET | `/api/conversations/:id/search` | ファイルの中身と名前の検索 | `features/files.md` |
 | GET | `/api/conversations/:id/changes` | AI が変えた箇所 | `features/files.md` |
 | GET | `/api/conversations/:id/closing-summary` | 締めくくりの確認 (成果と残り) | `features/conversation-lifecycle.md` |

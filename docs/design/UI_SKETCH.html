@@ -790,6 +790,27 @@ class ShotWidget extends WidgetType {
     return box;
   }
 }
+/* Markdown の画像。行の文字の下に、ツールの結果の画像の並びと同じ見た目で横に並べ、行には数えない。番号は重ねず、選べない */
+class MdImageWidget extends WidgetType {
+  constructor(alt) { super(); this.alt = alt; }
+  eq(o) { return o.alt === this.alt; }
+  toDOM() {
+    const box = document.createElement("div");
+    box.className = "app-mdimage";
+    box.setAttribute("data-sketch-change", "md-image:行の下の画像の並び");
+    const img = document.createElement("img");
+    img.src = SHOTS[0].replace("width%3D'320'%20height%3D'180'", "width%3D'1280'%20height%3D'720'"); img.alt = this.alt;
+    const item = document.createElement("span");
+    item.className = "app-shot-item";
+    item.append(img);
+    /* 読み込めない画像は、ツールの結果の並びと同じく、高さ 4rem の枠に「画像が見つかりません」を出す */
+    const missing = document.createElement("span");
+    missing.className = "app-shot-item app-mdimage-missing";
+    missing.textContent = "画像が見つかりません";
+    box.append(item, missing);
+    return box;
+  }
+}
 function decorate(lines, doc, demo) {
   const b = new RangeSetBuilder();
   let mine = false;
@@ -824,6 +845,7 @@ function decorate(lines, doc, demo) {
     b.add(line.from, line.from, Decoration.line({ class: (LINE[l.k] || "") + own, ...(Object.keys(attrs).length ? { attributes: attrs } : {}) }));
     if (demo === "normal" && l.id === "d1") b.add(line.from + 4, line.from + 5, Decoration.mark({ attributes: { "data-sketch-change": "165:カーソル" } }));
     if (l.mdImage && line.length) b.add(line.from, line.to, Decoration.mark({ class: "text-accent" }));
+    if (l.mdImage) b.add(line.to, line.to, Decoration.widget({ widget: new MdImageWidget("変更後 (予約の一覧)"), block: true, side: 1 }));
     if ((l.k === "you" || l.k === "ai") && line.length) b.add(line.from, line.to, Decoration.mark({ class: "inline-block rounded px-1.5 leading-4 text-[12px] font-bold " + (l.k === "you" ? "bg-accent text-surface" : "bg-raised text-ink") }));
     if (l.k === "bar") { let p = line.from; l.parts.forEach((w, m) => { if (w) b.add(p, p + w, Decoration.mark({ class: BAR[m] })); p += w; }); }
     else if (l.k === "flow") { let p = line.from; l.parts.forEach(([st, t]) => { b.add(p, p + t.length + 2, Decoration.mark({ class: st === "doing" ? "text-ink font-bold" : st === "done" ? "text-ink" : "" })); b.add(p, p + 1, Decoration.mark({ class: ST[st][1] })); p += t.length + 2 + 5; }); }
@@ -871,6 +893,9 @@ const THEME = (side) => EditorView.theme({
   ".app-shot-item img": { display: "block", maxHeight: "16rem", maxWidth: "calc(100cqw - 10px)" },
   ".app-shot-item.app-shot-sel": { boxShadow: "0 0 0 2px var(--accent)" },
   ".app-shot-num": { position: "absolute", left: "0", top: "0", backgroundColor: "var(--raised)", fontFamily: MONO, fontSize: "11px", lineHeight: "16px", padding: "0 4px", borderBottomRightRadius: "4px" },
+  ".app-mdimage-missing": { height: "4rem", lineHeight: "4rem", padding: "0 12px", fontSize: "13px", color: "var(--muted)", verticalAlign: "top" },
+  ".app-mdimage::-webkit-scrollbar": { height: "8px" }, ".app-mdimage::-webkit-scrollbar-thumb": { backgroundColor: "var(--line)", borderRadius: "4px" },
+  ".app-mdimage": { whiteSpace: "nowrap", overflowX: "auto", lineHeight: "0", padding: "4px 16px 8px 16px", marginLeft: "8px", containerType: "inline-size", boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--ink) 28%, transparent)" },
   ".cm-line.app-skel": { backgroundImage: "linear-gradient(var(--raised), var(--raised))", backgroundSize: "60% 12px", backgroundRepeat: "no-repeat", backgroundPosition: "8px center", animation: "pulse 2s cubic-bezier(0.4,0,0.6,1) infinite" },
   ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--muted)", fontFamily: MONO, fontSize: "12px" },
   ".app-sign .cm-gutterElement": { width: SIGN_W[side] + "px", textAlign: "center", color: "var(--accent)", fontWeight: "700", fontSize: side === "list" ? "8px" : "12px" },
