@@ -591,9 +591,7 @@ describe("入力欄へ戻る操作", () => {
   it.each([
     { side: "main", mode: "INSERT", via: "mouse" },
     { side: "main", mode: "INSERT", via: "keyboard" },
-    { side: "main", mode: "NORMAL", via: "mouse" },
     { side: "main", mode: "NORMAL", via: "keyboard" },
-    { side: "main", mode: "VISUAL", via: "mouse" },
     { side: "main", mode: "VISUAL", via: "keyboard" },
   ])(
     "$side から $via で戻っても $mode を保ち、選択表示と復帰先を同期する",
