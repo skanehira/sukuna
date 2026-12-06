@@ -174,7 +174,7 @@ export function createIssueWorkspace({
                 : storage.getItem(lastProjectKey);
         if (opening !== controller.screenOpening()) return;
         if (!activeProject) {
-          controller.notify("プロジェクトを開いてから作ります");
+          controller.notify("プロジェクトを開いてから作ります", "error");
           return;
         }
         await controller.navigate(

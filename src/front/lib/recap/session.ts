@@ -344,9 +344,8 @@ export class RecapSession {
       } finally {
         await this.reloadRecent();
       }
-      controller.notify("判断済みにしました");
     } else if (question || id?.startsWith("permission:"))
-      controller.notify("選択式の質問と許可の確認は、会話で答えてください");
+      controller.notify("選択式の質問と許可の確認は、会話で答えてください", "error");
   }
   private async reloadRecent(): Promise<void> {
     await this.loadRecent();

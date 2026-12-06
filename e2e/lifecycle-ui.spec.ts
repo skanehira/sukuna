@@ -189,6 +189,7 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
           },
         });
       if (path === "/api/usage/windows") return route.fulfill({ json: { windows: null } });
+      if (path === "/api/notifications") return route.fulfill({ json: { notifications: [] } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "not_found", message: "fixture 対象外" } },

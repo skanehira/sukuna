@@ -416,13 +416,13 @@ describe("入力欄の動作", () => {
     },
     { name: "入力欄の外では動かない prompt.ime.toggle", action: "prompt.ime.toggle", open: true },
     { name: "入力欄が閉じているときの prompt.submit", action: "prompt.submit", open: false },
-  ])("$name は、入力欄で使うキーだとお知らせに出す", async ({ action, open }) => {
+  ])("$name は、入力欄で使うキーだとエラーのメッセージに出す", async ({ action, open }) => {
     const { controller, calls } = openFromMain();
     if (!open) controller.closePrompt();
     await controller.run(action);
     expect({ calls, notice: controller.snapshot().notice }).toEqual({
       calls: [],
-      notice: { message: "入力欄で使うキーです", kind: "info" },
+      notice: { message: "入力欄で使うキーです", kind: "error" },
     });
   });
 });

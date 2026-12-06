@@ -68,7 +68,7 @@ async function fixture(
       return restored;
     }),
     send: vi.fn(async () => ({ instructions: { count: 0, delivery: null }, questions: [] })),
-    propose: vi.fn(async () => null),
+    propose: vi.fn<StockApi["propose"]>(async () => null),
     close: vi.fn(async () => ({ id: "thread", closedAt: 100 })),
     finish: vi.fn(async () => ({ item: items[0], thread: { id: "thread", closedAt: 100 } })),
   } satisfies StockApi;
@@ -394,10 +394,12 @@ async function openThread(
     saved = [],
     closedAt = 100,
     others = [],
+    runState = "idle",
   }: {
     draft?: Snapshot["draft"];
     saved?: unknown[];
     closedAt?: number | null;
+    runState?: "idle" | "working";
     others?: { id: string; title: string; events: Event[] }[];
   } = {},
 ) {
@@ -415,7 +417,7 @@ async function openThread(
         title,
         cwd: "/tmp/shop",
         worktree: null,
-        runState: "idle",
+        runState,
         stopReason: null,
         resetsAt: null,
         lastSeq: 0,
@@ -429,7 +431,12 @@ async function openThread(
       pendingPermission: null,
       backgroundWait: null,
     }) satisfies Snapshot;
+  const stopped: string[] = [];
   const conversations = createConversationApi(async (path, init) => {
+    if (path === "/api/conversations/thread/stop" && init?.method === "POST") {
+      stopped.push("thread");
+      return Response.json({ runState: "stopped" }, { status: 202 });
+    }
     if (path === "/api/conversations/thread/draft" && init?.method === "PUT") {
       const body = JSON.parse(init.body as string) as { text: string; images: string[] };
       saved.push(body);
@@ -484,7 +491,11 @@ async function openThread(
     );
     f.focus(0, 0);
     await f.press("Enter");
-    return { f, thread: await screen.findByRole("region", { name: `スレッド: ${title}` }) };
+    return {
+      f,
+      stopped,
+      thread: await screen.findByRole("region", { name: `スレッド: ${title}` }),
+    };
   } catch (error) {
     f.close();
     throw error;
@@ -709,6 +720,131 @@ it("右に開いたストックのスレッドで結果を開いたまま確定�
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     });
     expect(toolLines(thread)).toEqual(openedBash);
+  } finally {
+    f.close();
+  }
+});
+
+it("確定事項を指示としてストックに入れてスレッドを終えると、メッセージは出さない", async () => {
+  const { f, thread } = await openThread(
+    [
+      {
+        seq: 1,
+        createdAt: 0,
+        type: "user_message",
+        payload: { text: "まとめて", images: [], origin: "finish_proposal" },
+      },
+      {
+        seq: 2,
+        createdAt: 0,
+        type: "assistant_text",
+        payload: { text: "期限は 30 分", parent_tool_use_id: null },
+      },
+      {
+        seq: 3,
+        createdAt: 0,
+        type: "turn_end",
+        payload: {
+          subtype: "success",
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          cost_usd: 0,
+          duration_ms: 0,
+          permission_denials: 0,
+        },
+      },
+    ],
+    { closedAt: null },
+  );
+  try {
+    await waitFor(() =>
+      expect(lineView(thread).state.doc.toString()).toContain("確定事項をまとめて終える"),
+    );
+    await pressOn(f, thread, "確定事項をまとめて終える", "Enter");
+    await waitFor(() =>
+      expect(f.controller.snapshot().confirmation?.text).toContain("確定事項の案「期限は 30 分」"),
+    );
+    act(() => {
+      f.controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+    });
+    await waitFor(() => expect(f.controller.snapshot().prompt?.label).toBe("確定事項"));
+    await act(async () => {
+      await f.controller.submitPrompt("期限は 30 分");
+    });
+    await waitFor(() => expect(f.api.finish).toHaveBeenCalledOnce());
+    await act(async () => {});
+    expect(f.controller.snapshot().notice).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+it("確定事項の案を頼んで主のウィンドウへ移ると、案が届いたことを、そのスレッドを開き先にしたこのタブだけの通知で知らせる", async () => {
+  const events: Event[] = [];
+  const { f, thread } = await openThread(events, { closedAt: null });
+  const notifyTab = vi.fn();
+  f.controller.options.notifyTab = notifyTab;
+  let accept!: (sequence: number) => void;
+  f.api.propose.mockImplementationOnce(
+    () =>
+      new Promise<number>((resolve) => {
+        accept = resolve;
+      }),
+  );
+  try {
+    await waitFor(() =>
+      expect(lineView(thread).state.doc.toString()).toContain("確定事項をまとめて終える"),
+    );
+    await pressOn(f, thread, "確定事項をまとめて終える", "Enter");
+    f.focus(0, 0);
+    events.push(
+      {
+        seq: 1,
+        createdAt: 0,
+        type: "user_message",
+        payload: { text: "まとめて", images: [], origin: "finish_proposal" },
+      },
+      {
+        seq: 2,
+        createdAt: 0,
+        type: "assistant_text",
+        payload: { text: "期限は 30 分", parent_tool_use_id: null },
+      },
+      {
+        seq: 3,
+        createdAt: 0,
+        type: "turn_end",
+        payload: {
+          subtype: "success",
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+          cost_usd: 0,
+          duration_ms: 0,
+          permission_denials: 0,
+        },
+      },
+    );
+    await act(async () => accept(1));
+    await waitFor(() => expect(notifyTab).toHaveBeenCalled());
+    expect(notifyTab.mock.calls).toEqual([
+      [
+        "proposal",
+        {
+          title: "スレッド: 期限についての質問",
+          body: "確定事項の案が届きました。スレッドのメニューから開けます",
+          level: "info",
+          url: "/conversations/c?thread=thread",
+        },
+      ],
+    ]);
   } finally {
     f.close();
   }
@@ -1198,6 +1334,21 @@ it("後の取り消しが409で拒否されたときは先に成功した件を�
     expect(f.controller.snapshot().notice?.message).toBe("この指示はすでに送っています");
     await f.press("u");
     expect(f.api.restore.mock.calls).toEqual([["a"]]);
+  } finally {
+    f.close();
+  }
+});
+
+it("作業中のスレッドの AI を止めると、止める要求を送り、メッセージは出さない", async () => {
+  const { f, thread, stopped } = await openThread([], { closedAt: null, runState: "working" });
+  try {
+    await waitFor(() =>
+      expect(lineView(thread).state.doc.toString()).toContain("このスレッドの AI を止める"),
+    );
+    await pressOn(f, thread, "このスレッドの AI を止める", "Enter");
+    await waitFor(() => expect(stopped).toEqual(["thread"]));
+    await act(async () => {});
+    expect(f.controller.snapshot().notice).toBeNull();
   } finally {
     f.close();
   }

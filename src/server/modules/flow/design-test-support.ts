@@ -307,6 +307,14 @@ export function designFixture() {
     submit,
     request,
     changes,
+    async noticesSentSoFar() {
+      const marker = "notices-sent-so-far";
+      runner.runtime.options.notice(marker, marker, "info");
+      await expect
+        .poll(() => changes.some((notice) => notice.kind === "notice" && notice.message === marker))
+        .toBe(true);
+      return changes.filter((notice) => notice.kind === "notice" && notice.message !== marker);
+    },
     advanceToDeadline() {
       time += RUNNER_IPC_TIMEOUT_MS;
     },

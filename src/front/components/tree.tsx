@@ -240,7 +240,7 @@ export function registerInboxNavigation(controller: BufferController, store: Inb
       run: async (args) => {
         const prefix = args.join(" ");
         if (!prefix) {
-          controller.notify("使い方: :project <名前>");
+          controller.notify("使い方: :project <名前>", "error");
           return;
         }
         await store.projects.load();
@@ -279,7 +279,7 @@ export function registerTreeActions(
         .flatMap((project) => project.issues)
         .find((value) => `issue:${value.id}` === id);
       if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
-        controller.notify(closedIssueNotice(urgent.issue.number));
+        controller.notify(closedIssueNotice(urgent.issue.number), "error");
       else if (conversation)
         rows.openClosing(conversation.id, conversation.title || "(題名なし)", context.window);
       else if (issue)

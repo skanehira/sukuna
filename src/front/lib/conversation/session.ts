@@ -500,9 +500,6 @@ export class ConversationSession {
   }
   private async stopAgent(): Promise<void> {
     await this.api.stop(this.id);
-    this.controller.notify(
-      `会話: ${this.state.data!.conversation.title} の AI を止めました。作業は保存され、指示待ちになります`,
-    );
     await this.refresh();
   }
   private action(
@@ -977,11 +974,10 @@ export class ConversationSession {
           initialText: this.answersForCurrentQuestion()[index]?.text ?? "",
           submit: async (text) => {
             const current = this.answersForCurrentQuestion();
-            const saved = await this.saveAnswers(question.seq, {
+            await this.saveAnswers(question.seq, {
               ...current,
               [index]: { choices: current[index]?.choices ?? [], text },
             });
-            if (saved) this.controller.notify("回答を書きました。「回答をまとめて送る」で送ります");
           },
           close: () => {},
         });
@@ -1029,7 +1025,7 @@ export class ConversationSession {
       (answer) => answer.choices.length || answer.text?.trim(),
     ).length;
     if (!count) {
-      this.controller.notify("回答がまだありません。選択肢を選ぶか、文章で答えてください");
+      this.controller.notify("回答がまだありません。選択肢を選ぶか、文章で答えてください", "error");
       return;
     }
     const missing = question.payload.questions.length - count;
@@ -1060,9 +1056,7 @@ export class ConversationSession {
         return;
       }
       if (stillCurrent()) this.controller.notify(answersChanged.message, "error");
-      return;
     }
-    this.controller.notify(`回答 ${count} 件を 1 通にまとめて送りました`);
   }
   private refreshTail(): void {
     const data = this.state.data;
@@ -1623,7 +1617,6 @@ export class ConversationSession {
         if (this.uploads.size) await this.settleUploads();
         if (this.queueEditing !== editing || editing.content !== content) return false;
         this.finishQueueEditing(editing);
-        this.controller.notify("預けた指示を直しました");
         return true;
       })(),
     );
@@ -1638,8 +1631,6 @@ export class ConversationSession {
         if (this.uploads.size) await this.settleUploads();
         const content = editing.content;
         if (!(await this.saveQueueEdit(editing))) return false;
-        const working = this.working();
-        const count = this.state.data?.queue.length ?? 0;
         editing.messageId ??= this.env.id();
         try {
           await this.api.send(this.id, {
@@ -1658,11 +1649,6 @@ export class ConversationSession {
         const unchanged = editing.content === content;
         if (unchanged) this.finishQueueEditing(editing);
         else editing.sentByThisTab = true;
-        this.controller.notify(
-          working
-            ? `AI を止めて、届く前の指示 ${count} 件をすぐに送りました`
-            : `届く前の指示 ${count} 件を送りました`,
-        );
         void this.refresh().catch((error: unknown) =>
           this.controller.notify(this.reason(error), "error"),
         );
@@ -1769,18 +1755,15 @@ export class ConversationSession {
   }
   async continueTimeline(title: string): Promise<void> {
     this.requireUndoResult();
-    await continueWork(
-      title,
-      (text) =>
-        this.api.send(this.id, {
-          text,
-          images: [],
-          mode: "send",
-          clientMessageId: this.env.id(),
-          preserveDraft: true,
-          timeline_comments: [],
-        }),
-      (message) => this.controller.notify(message),
+    await continueWork(title, (text) =>
+      this.api.send(this.id, {
+        text,
+        images: [],
+        mode: "send",
+        clientMessageId: this.env.id(),
+        preserveDraft: true,
+        timeline_comments: [],
+      }),
     );
     await this.refresh();
   }
@@ -2046,10 +2029,9 @@ export class ConversationSession {
       if (hasUnlocatedEdits({ text, ...structured })) throw new Error(unlocatedConsultationNotice);
       this.messageId ??= this.env.id();
       sentMessageId = this.messageId;
-      const queueCount = this.state.data?.queue.length ?? 0;
       const conversation = this.state.data?.conversation;
       const reopening = conversation?.kind === "chat" && conversation.closedAt !== null;
-      const result = await this.api.send(this.id, {
+      await this.api.send(this.id, {
         text,
         images,
         mode: interrupt ? "interrupt" : "send",
@@ -2059,21 +2041,7 @@ export class ConversationSession {
           ? {}
           : { ...structured, timeline_comments: commentsFromAnchors(text, anchors) }),
       });
-      this.controller.notify(
-        reopening
-          ? "送りました。会話を再開し、一覧に戻します"
-          : result.result === "queued"
-            ? "預けました。今の作業が終わると届きます"
-            : interrupt && this.working()
-              ? queueCount
-                ? text || images.length
-                  ? `AI を止めて、届く前の指示 ${queueCount} 件と一緒にすぐに送りました`
-                  : `AI を止めて、届く前の指示 ${queueCount} 件をすぐに送りました`
-                : "AI を止めて、すぐに送りました"
-              : images.length
-                ? `画像 ${images.length} 件と一緒に送りました`
-                : "送りました",
-      );
+      if (reopening) this.controller.notify("会話を再開し、一覧に戻しました");
       const unchanged = this.draft === draft && draft.version() === version;
       if (unchanged) this.draft = new DraftSync(this.env.clientId, null);
       else await this.saveDraft();
@@ -2122,21 +2090,17 @@ export class ConversationSession {
   private removeImage(id: string): void {
     const editing = this.queueEditing;
     if (editing) {
-      const index = editing.content.images.indexOf(id);
-      if (index < 0) return;
+      if (!editing.content.images.includes(id)) return;
       this.editQueueContent({ images: editing.content.images.filter((image) => image !== id) });
-      this.controller.notify(`画像 ${index + 1} を外しました`);
       return;
     }
     const { text, images } = this.draft.content();
-    const index = images.indexOf(id);
-    if (index < 0) return;
+    if (!images.includes(id)) return;
     this.editDraft(
       text,
       images.filter((image) => image !== id),
     );
     if (this.draft.content().images.includes(id)) return;
-    this.controller.notify(`画像 ${index + 1} を外しました`);
     void this.saveDraft();
   }
   private async clearImages(): Promise<void> {

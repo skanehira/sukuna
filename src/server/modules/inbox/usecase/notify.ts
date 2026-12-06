@@ -7,9 +7,17 @@ import {
   startsNotification,
   type NotificationRecord,
   type NotificationRepository,
+  type NotificationRow,
+  type NotificationSubject,
+  type NotificationTarget,
   type NotificationWithdrawal,
 } from "../domain/notification";
 import type { NotificationPush, ShowNotification } from "../domain/push-port";
+import {
+  notificationKind,
+  notificationLevel,
+  type NotificationItem,
+} from "../../../../shared/inbox/notification";
 import { refreshRow } from "./refresh-row";
 
 type Section = InboxRow["section"];
@@ -18,7 +26,8 @@ export function createNotifications(deps: {
   inbox: InboxDependencies;
   repository: NotificationRepository;
   shown(): ReadonlySet<string>;
-  publish(notice: ShowNotification): void;
+  publish(item: NotificationItem, push?: ShowNotification): void;
+  dismissed(ids: string[]): void;
   notificationPush?: NotificationPush;
   now(): number;
   id(): string;
@@ -122,22 +131,34 @@ export function createNotifications(deps: {
       .undismissed(projectId)
       .filter(({ kind, id }) => !waiting.has(kind + ":" + id));
 
-    const notices: ShowNotification[] = [];
+    const notices: [ShowNotification, NotificationItem][] = [];
+    const dismissed: string[] = [];
     if (dismissals.length || candidates.length || markers.size)
       deps.repository.transaction(() => {
-        for (const target of dismissals) deps.repository.dismiss(target, now);
+        for (const target of dismissals) dismissed.push(...deps.repository.dismiss(target, now));
         for (const { record, since, tag, url } of candidates) {
           const sequence = deps.repository.insertOnce(record, since);
-          if (sequence !== null && record.dismissedAt === null)
-            notices.push({
-              type: "show",
-              id: record.id,
-              tag,
-              sequence,
-              title: record.title,
-              body: record.body,
-              url,
-            });
+          if (sequence === null) continue;
+          dismissed.push(
+            ...deps.repository.dismiss(
+              { kind: record.targetKind, id: record.targetId },
+              now,
+              record.id,
+            ),
+          );
+          if (record.dismissedAt === null)
+            notices.push([
+              {
+                type: "show",
+                id: record.id,
+                tag,
+                sequence,
+                title: record.title,
+                body: record.body,
+                url,
+              },
+              itemOf(record, url),
+            ]);
         }
         for (const [id, entries] of markers) deps.repository.saveMarkers(id, entries);
       });
@@ -145,17 +166,56 @@ export function createNotifications(deps: {
     if (projectId === undefined) placements.clear();
     else placements.delete(projectId);
     updated.forEach((value, id) => placements.set(id, value));
-    notices.forEach((notice) => deps.publish(notice));
+    announceDismissed(dismissed);
+    notices.forEach(([push, item]) => deps.publish(item, push));
+  }
+
+  function announceDismissed(ids: string[]): string[] {
+    if (ids.length > 0) deps.dismissed(ids);
+    return ids;
+  }
+
+  function recordAlert(alert: {
+    level: "info" | "error";
+    message: string;
+    conversation_id?: string;
+    issue_id?: string;
+  }): void {
+    const target: NotificationTarget | undefined = alert.conversation_id
+      ? { kind: "conversation", id: alert.conversation_id }
+      : alert.issue_id
+        ? { kind: "issue", id: alert.issue_id }
+        : undefined;
+    if (!target) return;
+    const subject = deps.repository.subject(target);
+    if (!subject) return;
+    const now = deps.now();
+    const record = {
+      id: deps.id(),
+      targetKind: target.kind,
+      targetId: target.id,
+      reason: alert.level === "error" ? ("alert_error" as const) : ("alert_info" as const),
+      title: alertTitle(subject),
+      body: truncate(alert.message),
+      createdAt: now,
+      dismissedAt: null,
+    };
+    if (!deps.repository.insertAlert(record, now - ALERT_REPEAT_MS)) return;
+    const [row] = deps.repository.list(1, [record.id]);
+    if (row) deps.publish(toItem(row));
   }
 
   const dismissConversationFamily = (id: string, at: number) =>
-    deps.repository.dismissConversationFamily(id, at);
+    announceDismissed(deps.repository.dismissConversationFamily(id, at));
   return {
     refresh,
+    recordAlert,
+    list: (limit: number) => deps.repository.list(limit).map(toItem),
+    dismiss: (ids: string[]) => announceDismissed(deps.repository.dismissIds(ids, deps.now())),
     async withdraw(target: NotificationWithdrawal) {
       for (const [targetId, ids] of deps.repository.withdrawalGroups(target)) {
         await deps.notificationPush?.({ type: "dismiss", tag: "conversation:" + targetId, ids });
-        deps.repository.dismissIds(ids, deps.now());
+        announceDismissed(deps.repository.dismissIds(ids, deps.now()));
       }
     },
     restoreProject(id: string) {
@@ -176,11 +236,58 @@ export function createNotifications(deps: {
           if (topic.startsWith("conversation:"))
             dismissConversationFamily(topic.slice("conversation:".length), at);
           else if (topic.startsWith("issue:"))
-            deps.repository.dismiss({ kind: "issue", id: topic.slice("issue:".length) }, at);
+            announceDismissed(
+              deps.repository.dismiss({ kind: "issue", id: topic.slice("issue:".length) }, at),
+            );
         }
       });
     },
-    dismissProject: (id: string, at: number) => deps.repository.dismissProject(id, at),
+    dismissProject: (id: string, at: number) =>
+      announceDismissed(deps.repository.dismissProject(id, at)),
     dismissConversationFamily,
   };
+}
+
+const ALERT_REPEAT_MS = 10_000;
+const ALERT_BODY_CHARS = 120;
+
+function truncate(text: string): string {
+  const chars = Array.from(text);
+  return chars.length > ALERT_BODY_CHARS ? `${chars.slice(0, ALERT_BODY_CHARS).join("")}…` : text;
+}
+
+function alertTitle(subject: NotificationSubject): string {
+  if (subject.kind === "issue")
+    return `#${subject.number} ${subject.issueTitle} (${subject.projectName})`;
+  const title = `${subject.title || "(題名なし)"} (${subject.projectName})`;
+  return subject.kind === "thread" ? "スレッド: " + title : title;
+}
+
+function urlOf(
+  row: Pick<NotificationRow, "targetKind" | "targetId" | "conversationKind" | "parentId">,
+) {
+  const id = encodeURIComponent(row.targetId);
+  if (row.targetKind === "issue") return "/issues/" + id;
+  if (row.conversationKind === "thread" && row.parentId !== null)
+    return "/conversations/" + encodeURIComponent(row.parentId) + "?thread=" + id;
+  return "/conversations/" + id;
+}
+
+function itemOf(
+  record: Pick<NotificationRow, "id" | "reason" | "title" | "body" | "createdAt">,
+  url: string,
+): NotificationItem {
+  return {
+    id: record.id,
+    kind: notificationKind(record.reason),
+    level: notificationLevel(record.reason),
+    title: record.title,
+    body: record.body,
+    url,
+    created_at: new Date(record.createdAt).toISOString(),
+  };
+}
+
+function toItem(row: NotificationRow): NotificationItem {
+  return itemOf(row, urlOf(row));
 }

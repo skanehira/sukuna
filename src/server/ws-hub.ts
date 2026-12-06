@@ -8,6 +8,7 @@ import type { InboxDependencies } from "./modules/inbox/domain/ports";
 import { createNotifications } from "./modules/inbox/usecase/notify";
 import type { NotificationWithdrawal } from "./modules/inbox/domain/notification";
 import type { NotificationPush } from "./modules/inbox/domain/push-port";
+import type { NotificationItem } from "../shared/inbox/notification";
 
 const conversationPrefix = "conversation:";
 
@@ -70,25 +71,31 @@ export class WsHub {
       },
       repository: createNotificationRepository(database),
       shown: () => this.shownTopics(),
-      publish: (notification) => {
-        const { tag, title, body, url } = notification;
-        const message: ServerMessage = {
-          topic: "app",
-          seq: ++this.seq,
-          type: "notice",
-          payload: { level: "info", message: title + ": " + body, notification: { tag, url } },
-        };
-        for (const client of this.clients.keys()) this.send(client, message);
+      publish: (item, notification) => {
+        this.broadcast({ topic: "app", seq: ++this.seq, type: "notification", payload: item });
         const push = options.notificationPush;
-        if (push)
+        if (push && notification)
           void Promise.resolve()
             .then(() => push(notification))
             .catch((error: unknown) => this.notificationError?.(error));
       },
+      dismissed: (ids) =>
+        this.broadcast({
+          topic: "app",
+          seq: ++this.seq,
+          type: "notification_dismissed",
+          payload: { ids },
+        }),
     });
   }
   async withdrawNotifications(target: NotificationWithdrawal): Promise<void> {
     await this.notifications?.withdraw(target);
+  }
+  listNotifications(limit: number): NotificationItem[] {
+    return this.notifications?.list(limit) ?? [];
+  }
+  dismissNotifications(ids: string[]): string[] {
+    return this.notifications?.dismiss(ids) ?? [];
   }
   projectRemoved(id: string, at: number): void {
     this.notifications?.dismissProject(id, at);
@@ -237,14 +244,11 @@ export class WsHub {
       }
     });
   }
-  settingsChanged(): void {
-    const message: ServerMessage = {
-      topic: "app",
-      seq: ++this.seq,
-      type: "settings_changed",
-      payload: {},
-    };
+  private broadcast(message: ServerMessage): void {
     for (const client of this.clients.keys()) this.send(client, message);
+  }
+  settingsChanged(): void {
+    this.broadcast({ topic: "app", seq: ++this.seq, type: "settings_changed", payload: {} });
   }
   ping(): void {
     const message: ServerMessage = { topic: "app", seq: ++this.seq, type: "ping", payload: {} };
@@ -327,8 +331,8 @@ export class WsHub {
       };
       for (const client of this.clients.keys()) this.send(client, message);
     } else if (notice.kind === "notice") {
-      const { kind: _, ...payload } = notice;
-      this.publish({ topic: "app", seq: ++this.seq, type: "notice", payload });
+      const { kind: _, ...alert } = notice;
+      this.updateNotifications(() => this.notifications?.recordAlert(alert));
     }
   }
 }

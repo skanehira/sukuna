@@ -76,6 +76,38 @@ it("空の下書きに対する title_required を示して題名へ移る", asy
   expect(navigate).not.toHaveBeenCalled();
 });
 
+it("確定すると、プロジェクトの画面へ移り、メッセージは出さない", async () => {
+  const confirm = vi.fn(async () => issueView({ state: "triage" }));
+  const { controller, notify, navigate } = mount(issueView({ state: "draft" }), { confirm });
+  await act(() => controller.run("issue.confirm"));
+  expect({
+    confirmed: confirm.mock.calls,
+    navigated: navigate.mock.calls.map(([url]) => url),
+    notices: notify.mock.calls,
+  }).toEqual({ confirmed: [["i"]], navigated: ["/projects/p"], notices: [] });
+});
+
+it("下書きとして保存すると、1 つ前の画面へ戻り、メッセージは出さない", async () => {
+  const { controller, notify } = mount(issueView({ state: "draft" }));
+  const back = vi.fn();
+  let unregister = () => {};
+  act(() => {
+    unregister = controller.actions.register({
+      name: "back",
+      label: "戻る",
+      group: "開く・戻る",
+      where: "どこでも",
+      run: back,
+    });
+  });
+  await act(() => controller.run("issue.save-draft"));
+  act(() => unregister());
+  expect({ back: back.mock.calls.length, notices: notify.mock.calls }).toEqual({
+    back: 1,
+    notices: [],
+  });
+});
+
 it("確定済みの題名と本文は案内を添え、入力を開かない", async () => {
   const { controller, editor } = mount(issueView());
   const guide = "(会話で AI に頼んで直します)";
@@ -180,8 +212,10 @@ it("優先度で Ctrl+x を押して 500 ミリ秒たつ前に別の画面へ移
   });
   await act(async () => unmount());
 
-  expect(update.mock.calls).toEqual([["i", { priority: "medium" }]]);
-  expect(notify).toHaveBeenLastCalledWith("優先度を書き換えました", "info");
+  expect({ updates: update.mock.calls, notices: notify.mock.calls }).toEqual({
+    updates: [["i", { priority: "medium" }]],
+    notices: [],
+  });
 });
 
 it("新しい issue の画面で優先度を Ctrl+x で変えてすぐ別の画面へ移ると、下書きを作らずに保存を断る", async () => {
@@ -225,8 +259,7 @@ it("題名の欄で Enter を押して書いて Enter を押すと、その項�
     ["i", { title: "新しい題名" }],
     ["i", { priority: "high" }],
   ]);
-  expect(notify).toHaveBeenCalledWith("題名を書き換えました", "info");
-  expect(notify).toHaveBeenCalledWith("優先度を書き換えました", "info");
+  expect(notify.mock.calls).toEqual([]);
 });
 
 it("親の欄に全角の番号を書いて保存すると 40 を送り、読み直した親を #40 と出す", async () => {

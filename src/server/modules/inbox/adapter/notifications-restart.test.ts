@@ -65,9 +65,7 @@ describe("通知の再起動対照", () => {
       flush,
       close: stop,
       tags: () =>
-        messages.flatMap((m) =>
-          m.type === "notice" && m.payload.notification ? [m.payload.notification.tag] : [],
-        ),
+        messages.flatMap((m) => (m.type === "notification" ? [tagOf(m.payload.url)] : [])),
     };
   }
 
@@ -395,3 +393,11 @@ describe("通知の再起動対照", () => {
     ]);
   });
 });
+
+function tagOf(url: string | null): string {
+  const { pathname, searchParams } = new URL(url ?? "", "http://sukuna.test");
+  const thread = searchParams.get("thread");
+  if (thread) return "conversation:" + thread;
+  const [, kind, id] = pathname.split("/");
+  return (kind === "issues" ? "issue:" : "conversation:") + decodeURIComponent(id!);
+}

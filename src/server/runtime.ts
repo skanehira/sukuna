@@ -293,8 +293,6 @@ export function getConversationDependencies(): ConversationDependencies {
     },
     id: ulid,
     now,
-    notice: (id, message) =>
-      getWsHub().notice({ kind: "notice", conversation_id: id, level: "info", message }),
     changed: (id, parts) =>
       getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts }),
     reopened: (ids) =>

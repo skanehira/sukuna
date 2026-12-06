@@ -88,6 +88,7 @@ test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表�
         });
       if (path.endsWith("/commands"))
         return route.fulfill({ json: { commands: [], loading: false } });
+      if (path === "/api/notifications") return route.fulfill({ json: { notifications: [] } });
       return route.fulfill({
         json: {
           conversation: {

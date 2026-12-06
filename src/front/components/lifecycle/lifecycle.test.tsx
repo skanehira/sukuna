@@ -406,7 +406,10 @@ it("プロジェクト横断で親子を並べ、y 以外では削除せず、y 
       "「閉じた相談」とそのスレッドを削除しますか?",
     );
     key(view, "Escape");
-    expect(screen.getByRole("alert")).toHaveTextContent("やめました");
+    expect({
+      confirmation: screen.queryByLabelText("操作の確認"),
+      message: screen.queryByLabelText("メッセージ"),
+    }).toEqual({ confirmation: null, message: null });
     expect(app.requests.filter((r) => r.method === "DELETE")).toEqual([]);
     key(view, "d", "d", "y");
     await waitFor(() =>
@@ -414,6 +417,8 @@ it("プロジェクト横断で親子を並べ、y 以外では削除せず、y 
         { method: "DELETE", path: "/api/conversations/closed", body: null },
       ]),
     );
+    await act(async () => {});
+    expect(screen.queryByLabelText("メッセージ")).toBeNull();
   } finally {
     app.close();
   }
@@ -425,7 +430,7 @@ it("会話とスレッドの一覧の issue の行で dd を押すと、取り�
     await find(listTitle, "#1 issue の親");
     key(choose(listTitle, "#1 issue の親"), "d", "d");
     expect(screen.getByRole("alert").textContent).toBe(
-      "issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
+      "! issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
     );
     expect(app.requests.filter((r) => r.method === "DELETE")).toEqual([]);
   } finally {
@@ -500,7 +505,7 @@ it("issue の会話を締めくくるキーは取り下げ先を案内し、確�
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
     expect(screen.getByRole("alert").textContent).toBe(
-      "締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
+      "! 締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
     );
     expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
     expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([]);
@@ -515,7 +520,7 @@ it("閉じた会話を開いても読み取りだけで、入力欄から送っ�
   });
   try {
     await screen.findByRole("region", { name: mainTitle });
-    expect(await screen.findByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("status", { name: "メッセージ" })).toHaveTextContent(
       "閉じた会話です。続きを書いて送ると再開します",
     );
     expect(app.requests.map(({ method }) => method).every((method) => method === "GET")).toBe(true);
@@ -528,8 +533,8 @@ it("閉じた会話を開いても読み取りだけで、入力欄から送っ�
     act(() => input.dispatch({ changes: { from: 0, insert: "続きをお願いします" } }));
     key(input, "Escape", "Enter");
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "送りました。会話を再開し、一覧に戻します",
+      expect(screen.getByRole("status", { name: "メッセージ" })).toHaveTextContent(
+        "会話を再開し、一覧に戻しました",
       ),
     );
     expect(app.requests.find(({ path }) => path.endsWith("/messages"))?.body).toMatchObject({

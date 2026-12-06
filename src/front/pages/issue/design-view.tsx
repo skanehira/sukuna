@@ -173,7 +173,6 @@ export function DesignView({
                 throw error;
               }
               if (!current()) return;
-              controller.notify("承認しました。設計書を反映し、実装を始めます");
               showConversation();
             },
           );
@@ -197,7 +196,6 @@ export function DesignView({
           };
           const succeeded = () => {
             if (!current()) return;
-            controller.notify("差し戻しました。設計した会話の続きで直します");
             showConversation(conversationId ?? undefined);
           };
           if (conversationId && loadConversation) {

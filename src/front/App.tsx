@@ -12,7 +12,6 @@ import type { LineInfo } from "./buffer/line";
 import { requestsConversationTail, screenKey, type Route } from "./lib/routes";
 import type { NavigationPort, StorePort } from "./shell/navigation";
 import { createNavigation } from "./shell/navigation";
-import { Notices, type NoticePort } from "./shell/notices";
 import { ShellBoundary, WindowError } from "./shell/ShellBoundary";
 import { Skeleton } from "./shell/loading";
 import type { ServerRecovery } from "./shell/ServerConnectionGate";
@@ -56,7 +55,7 @@ type AppProps = {
   controller?: BufferController;
   navigation?: NavigationPort;
   connection?: StorePort<boolean>;
-  notices?: NoticePort;
+  notifications?: ReactNode;
   serverRecovery?: ServerRecovery;
   loadScreen?: ScreenLoader;
   main?: ReactNode;
@@ -71,7 +70,7 @@ export function App({
   controller: supplied,
   navigation: suppliedNavigation,
   connection = online,
-  notices,
+  notifications,
   loadScreen,
   serverRecovery,
   main,
@@ -108,23 +107,13 @@ export function App({
     />
   );
   return (
-    <div
-      className="relative h-full"
-      onKeyDownCapture={(event) => {
-        const { imageModal, modal } = controller.snapshot();
-        if (event.key === "Escape" && !imageModal && !modal) notices?.dismissError();
-      }}
-    >
+    <div className="relative h-full">
       <Layout
         controller={controller}
         disconnected={!connected}
         statusText={statusText}
         working={working}
-        notices={
-          notices ? (
-            <Notices notices={notices} open={(url) => void navigation.navigate(url)} />
-          ) : undefined
-        }
+        notifications={notifications}
         renderRight={renderRight}
         tree={
           <ShellBoundary>

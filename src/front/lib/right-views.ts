@@ -6,6 +6,7 @@ import { stockThreadView } from "../components/stock/ThreadWindow";
 import { subagentListView } from "../components/subagent/SubagentList";
 import { subagentView } from "../components/subagent/SubagentWindow";
 import { worktreeView } from "../components/worktree-window";
+import { messagesView } from "../shell/MessagesWindow";
 
 export const rightViews: ReadonlySet<string> = new Set([
   "recent",
@@ -21,4 +22,5 @@ export const rightViews: ReadonlySet<string> = new Set([
   subagentListView,
   subagentView,
   worktreeView,
+  messagesView,
 ]);

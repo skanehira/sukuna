@@ -198,16 +198,19 @@ it("（US-082）サブエージェントの差分へ移ると、右にそのサ�
   });
 });
 
-it("サブエージェントの表示で i を押すと入力欄を開かずにお知らせを出す", async () => {
+it("サブエージェントの表示で i を押すと入力欄を開かずにエラーのメッセージを出す", async () => {
   const { controller, session } = await mount();
   act(() => session.openSubagent?.("agent"));
   const shown = await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
   fireEvent.keyDown(lineView(shown).contentDOM, { key: "i" });
   expect({
-    notice: controller.snapshot().notice?.message,
+    notice: controller.snapshot().notice,
     prompt: controller.snapshot().prompt,
   }).toEqual({
-    notice: "サブエージェントの表示からは送れません。会話の AI に指示を送ってください",
+    notice: {
+      message: "サブエージェントの表示からは送れません。会話の AI に指示を送ってください",
+      kind: "error",
+    },
     prompt: null,
   });
 });

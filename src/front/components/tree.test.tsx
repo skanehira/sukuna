@@ -224,7 +224,7 @@ describe("左のツリー", () => {
     press(view.contentDOM, "dd");
     await waitFor(() =>
       expect(notify.mock.calls).toEqual([
-        ["#9 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "info"],
+        ["#9 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "error"],
       ]),
     );
     expect({

@@ -148,7 +148,6 @@ export class StockSession {
         if (pending) return false;
         if (!text.trim()) throw new Error("内容が空です。書いてからストックしてください");
         const prompt = this.controller.snapshot().promptId;
-        const wasEditing = editing !== undefined;
         pending = true;
         try {
           const saved = editing
@@ -161,22 +160,13 @@ export class StockSession {
             current.promptId === prompt &&
             current.prompt &&
             this.controller.promptText() === text
-          ) {
+          )
             clear();
-            this.controller.notify(
-              wasEditing
-                ? `${name}を直しました`
-                : `${name}をストックしました。続けて別の箇所にも書けます`,
-            );
-          }
         } finally {
           pending = false;
         }
       },
-      close: (text) => {
-        clear();
-        if (text.trim()) this.controller.notify(`${name}の入力をやめました`);
-      },
+      close: () => clear(),
     });
     if (!original?.stale) this.publish({ draft: { token, quote } });
   }
@@ -189,24 +179,14 @@ export class StockSession {
 
   async restore(id: string) {
     this.adopt(await this.api.restore(id));
-    this.controller.notify("取り消しを戻しました");
   }
 
-  async send(title: string, kinds: StockSendInput["kinds"]) {
+  async send(kinds: StockSendInput["kinds"]) {
     const result = await this.api.send(this.id, { kinds });
     await this.load();
     const opened = result.questions.filter((question) => question.ok).length;
     const failed = result.questions.filter((question) => !question.ok);
-    const { count, delivery } = result.instructions;
-    const sent = [
-      ...(opened ? [`質問 ${opened} 件 (質問ごとにスレッドが始まります)`] : []),
-      ...(count
-        ? [
-            `指示 ${count} 件 (${delivery === "queued" ? "今の作業が終わると届きます" : "1 通にまとめて"})`,
-          ]
-        : []),
-    ];
-    if (sent.length) this.controller.notify(`${title} に送りました: ${sent.join("、")}`);
+    const sent = opened + result.instructions.count;
     if (failed.length) {
       const reasons = [...new Set(failed.map(({ error }) => error.message))].join("、");
       this.controller.notify(
@@ -214,7 +194,7 @@ export class StockSession {
         "error",
       );
     }
-    if (!sent.length && !failed.length)
+    if (!sent && !failed.length)
       this.controller.notify(
         kinds === "questions"
           ? "送る質問がありません"

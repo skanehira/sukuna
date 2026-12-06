@@ -45,8 +45,6 @@ export type ProjectSection = {
 export const projectSettingsUrl = (id: string) => `/settings?project=${encodeURIComponent(id)}`;
 const flowLabel = (paused: boolean) =>
   paused ? "自動フローを再開する" : "自動フローを一時停止する";
-const changeMessage = (paused: boolean) =>
-  paused ? "自動フローを一時停止しました" : "自動フローを再開しました";
 
 function menu(action: string, label: string, detail = "", danger = false): LineInfo {
   return {
@@ -108,11 +106,9 @@ function projectLines(project: ProjectSettings): LineInfo[] {
 export async function setGlobalFlowPaused(
   api: ProjectSettingsApi,
   store: SettingsStore,
-  controller: BufferController,
   paused: boolean,
 ) {
   await api.pause(paused);
-  controller.notify(changeMessage(paused));
   await store.refresh();
 }
 
@@ -204,7 +200,6 @@ function useProjectRemoval(
           async () => {
             if (!isCurrent()) return;
             await api.remove(id);
-            controller.notify("プロジェクトの登録を解除しました");
             await projects.refresh();
           },
         );
@@ -277,7 +272,7 @@ export function useProjectSection(
     const opening = controller.screenOpening();
     const remove = [
       act(flowAction, flowLabel(settings.flowPaused), () =>
-        setGlobalFlowPaused(api, store, controller, !settings.flowPaused),
+        setGlobalFlowPaused(api, store, !settings.flowPaused),
       ),
       act(registerAction, registerTitle, () =>
         controller.openPrompt({
@@ -303,9 +298,7 @@ export function useProjectSection(
           async submit(path) {
             const promptId = controller.snapshot().promptId;
             const result = await api.register(path);
-            controller.notify(
-              result.notes.length ? result.notes.join(" / ") : "プロジェクトを登録しました",
-            );
+            if (result.notes.length) controller.notify(result.notes.join(" / "));
             await projects.refresh();
             const current = controller.snapshot();
             if (
@@ -329,7 +322,6 @@ export function useProjectSection(
           async () => {
             const paused = !project.flowPaused;
             await updateCache(projectKey(id), () => api.update(id, { flowPaused: paused }));
-            controller.notify(changeMessage(paused));
             await projects.refresh();
           },
         ),

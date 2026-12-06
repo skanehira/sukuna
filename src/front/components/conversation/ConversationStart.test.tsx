@@ -1,11 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../../App";
 import { Buffer } from "../../buffer/Buffer";
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
 import { ConversationApiError } from "../../lib/conversation/api";
-import { createNotices } from "../../shell/notices";
 import type { Conversation, ConversationApi, Project } from "../../lib/conversation/types";
 import type { StartProject } from "../../lib/conversation/start-modal";
 import { registerConversationStart } from "./ConversationStart";
@@ -83,19 +82,16 @@ it.each([
   {
     keys: ["Enter"],
     body: true,
-    notice: "worktree chat-20261206-1530 を作り、その中で会話を始めました",
+    notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
   },
-  {
-    keys: ["l", "Enter"],
-    body: false,
-    notice: "shop-api で会話を始めました (プロジェクトのディレクトリ)",
-  },
+  { keys: ["l", "Enter"], body: false, notice: null },
 ])(
-  "画面のプロジェクトが欄に入って「worktree を作って始める」が選ばれ、$keys で始めると会話へ移る",
+  "画面のプロジェクトが欄に入って「worktree を作って始める」が選ばれ、$keys で始めると会話へ移り、応答の注意の文だけをメッセージに出す",
   async ({ keys, body, notice }) => {
     const { controller, api, navigate } = open({
       initial: { id: "p2", name: "shop-api" },
       projects: () => new Promise(() => {}),
+      start: async (_, worktree) => ({ ...started(worktree), notice }),
     });
     expect(field()).toHaveValue("shop-api");
     expect(button("worktree を作って始める")).toHaveAccessibleDescription(onWorktree);
@@ -106,7 +102,7 @@ it.each([
     expect(api.start.mock.calls).toEqual([["p2", body]]);
     expect(navigate).toHaveBeenCalledWith("/conversations/c2");
     expect(screen.queryByRole("dialog", { name: "会話を始める" })).toBeNull();
-    expect(controller.snapshot().notice).toEqual({ message: notice, kind: "info" });
+    expect(controller.snapshot().notice).toEqual(notice && { message: notice, kind: "info" });
   },
 );
 
@@ -187,14 +183,8 @@ it("欄から押したボタンへカーソルが移り、始められなかっ�
   expect(dialog()).toHaveFocus();
 });
 
-it("始められずにモーダルを Esc で閉じても、エラーのお知らせは残る", async () => {
-  const notices = createNotices({ schedule: () => () => {} });
-  const controller = new BufferController({ notify: notices.notify });
-  const dismiss = (event: KeyboardEvent) => {
-    if (event.key === "Escape") notices.dismissError();
-  };
-  window.addEventListener("keydown", dismiss);
-  onTestFinished(() => window.removeEventListener("keydown", dismiss));
+it("始められずにモーダルを Esc で閉じても、エラーのメッセージは残る", async () => {
+  const controller = new BufferController();
   disposals.push(
     registerConversationStart(
       controller,
@@ -210,7 +200,6 @@ it("始められずにモーダルを Esc で閉じても、エラーのお知�
   render(
     <App
       controller={controller}
-      notices={notices}
       main={<Buffer side="main" lines={[{ kind: "text", text: "会話" }]} onReady={() => {}} />}
     />,
   );
@@ -220,9 +209,7 @@ it("始められずにモーダルを Esc で閉じても、エラーのお知�
   await press("Escape");
 
   expect(screen.queryByRole("dialog", { name: "会話を始める" })).toBeNull();
-  expect(screen.getByRole("alert", { name: "エラーのお知らせ" }).textContent).toBe(
-    "fatal: invalid reference: main",
-  );
+  expect(screen.getByRole("alert").textContent).toBe("! fatal: invalid reference: main");
 });
 
 it("始める応答を待つあいだは、Enter をもう一度押しても 2 つ目の会話を作らない", async () => {

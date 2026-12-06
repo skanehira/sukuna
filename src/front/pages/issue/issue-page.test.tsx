@@ -156,7 +156,7 @@ it("閉じた issue の再開メニューから確認なしで API に送り、�
   expect(reopen).toHaveBeenCalledExactlyOnceWith("i");
   expect(controller.snapshot().confirmation).toBeNull();
   expect(await screen.findByText("精査待ち", { exact: true })).toBeVisible();
-  expect(notify).toHaveBeenCalledExactlyOnceWith("issue を再開しました", "info");
+  expect(notify.mock.calls).toEqual([]);
 });
 
 it("担当会話の一時取得失敗を再接続で再取得し、見つからない会話には以降送らない", async () => {
@@ -206,10 +206,7 @@ it(":stop は表示中の段階を変えず、最新の担当会話へ止める�
   await act(() => controller.command("stop"));
   expect(stopConversation).toHaveBeenCalledExactlyOnceWith("current-impl");
   expect(screen.getByText("精査の会話 (表示中)", { exact: true })).toBeVisible();
-  expect(notify).toHaveBeenCalledWith(
-    "#12 予約を確保する の AI を止めました。作業は保存され、指示待ちになります",
-    "info",
-  );
+  expect(notify.mock.calls).toEqual([]);
 });
 
 it("担当会話がなければ過去の段階を止めず、停止先がないことを知らせる", async () => {

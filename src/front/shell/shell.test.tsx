@@ -6,7 +6,6 @@ import { App, type ScreenLoader } from "../App";
 import type { NavigationPort, StorePort } from "./navigation";
 import { BufferController } from "../buffer/controller";
 import { createNavigation } from "./navigation";
-import { createNotices } from "./notices";
 import { ServerConnectionGate, createServerStateLoader } from "./ServerConnectionGate";
 import { ShellBoundary } from "./ShellBoundary";
 
@@ -309,105 +308,6 @@ describe("アプリシェル", () => {
       expect(screen.getByRole("region", { name: "sukuna" })).toBeInTheDocument();
     },
   );
-
-  it("エラーと通常のお知らせは各最新の1件を保持し、通常は4秒、エラーは画面移動後も10秒まで残る", () => {
-    vi.useFakeTimers();
-    const notices = createNotices({
-      schedule: (fn, ms) => {
-        const id = setTimeout(fn, ms);
-        return () => clearTimeout(id);
-      },
-    });
-    const navigation = createNavigation({ kind: "home" }, reload);
-    const controller = new BufferController({ notify: notices.notify });
-    render(<App controller={controller} navigation={navigation} notices={notices} />);
-    act(() => {
-      controller.notify("古いエラー", "error");
-      controller.notify("保存できません。再試行してください。", "error");
-      controller.notify("古いお知らせ");
-      vi.advanceTimersByTime(1000);
-      controller.notify("保存しました");
-    });
-    expect(screen.getByRole("alert")).toHaveTextContent(/^保存できません。再試行してください。$/);
-    expect(screen.getByRole("status", { name: "お知らせ" })).toHaveTextContent(/^保存しました$/);
-    act(() => {
-      vi.advanceTimersByTime(3999);
-      navigation.open({ kind: "not-found" });
-    });
-    expect(screen.getByRole("status", { name: "お知らせ" })).toBeInTheDocument();
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(screen.queryByRole("status", { name: "お知らせ" })).toBeNull();
-    act(() => {
-      vi.advanceTimersByTime(4999);
-    });
-    expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
-      /^保存できません。再試行してください。$/,
-    );
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
-    expect(screen.getByRole("region", { name: "見つかりません" })).toBeInTheDocument();
-  });
-
-  it("開き先のあるお知らせを押すとその画面を開き、開き先の無いお知らせに替わると押して消せる", () => {
-    const notices = createNotices({ schedule: () => () => {} });
-    const navigate = vi.fn();
-    const navigation = createNavigation({ kind: "home" }, reload, navigate);
-    const controller = new BufferController({ notify: notices.notify });
-    render(<App controller={controller} navigation={navigation} notices={notices} />);
-    act(() => {
-      notices.notify("設計書の変更がぶつかりました", "error", "/conversations/design");
-      notices.notify("c: どちらですか", "info", "/conversations/c");
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "設計書の変更がぶつかりました" }));
-    fireEvent.click(screen.getByRole("button", { name: "c: どちらですか" }));
-    expect(navigate.mock.calls).toEqual([["/conversations/design"], ["/conversations/c"]]);
-    expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
-      /^設計書の変更がぶつかりました$/,
-    );
-
-    act(() => {
-      notices.notify("保存できません", "error");
-      notices.notify("保存しました");
-    });
-    expect(screen.queryByRole("button", { name: "保存できません" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "保存しました" })).toBeNull();
-    expect(screen.getByRole("alert", { name: "エラーのお知らせ" })).toHaveTextContent(
-      /^保存できません$/,
-    );
-    fireEvent.click(screen.getByRole("alert", { name: "エラーのお知らせ" }));
-    expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
-    expect(screen.getByRole("status", { name: "お知らせ" })).toHaveTextContent(/^保存しました$/);
-    fireEvent.click(screen.getByRole("status", { name: "お知らせ" }));
-    expect(screen.queryByRole("status", { name: "お知らせ" })).toBeNull();
-    expect(navigate).toHaveBeenCalledTimes(2);
-  });
-
-  it("エラーを Esc で消しても、表示中のお知らせは押して開ける", () => {
-    const notices = createNotices({ schedule: () => () => {} });
-    const navigate = vi.fn();
-    const navigation = createNavigation({ kind: "home" }, reload, navigate);
-    render(
-      <App
-        controller={new BufferController({ notify: notices.notify })}
-        navigation={navigation}
-        notices={notices}
-      />,
-    );
-    act(() => {
-      notices.notify("保存できません", "error");
-      notices.notify("c: どちらですか", "info", "/conversations/c");
-    });
-
-    fireEvent.keyDown(screen.getByRole("region", { name: "sukuna" }), { key: "Escape" });
-    expect(screen.queryByRole("alert", { name: "エラーのお知らせ" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "c: どちらですか" }));
-    expect(navigate).toHaveBeenCalledExactlyOnceWith("/conversations/c");
-  });
 
   it("壊れた主のウィンドウを再読み込みでき、ツリーと右のウィンドウは操作できる", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);

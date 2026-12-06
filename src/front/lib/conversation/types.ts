@@ -59,7 +59,11 @@ export type ConversationApi = {
   get(this: void, id: string): Promise<Snapshot>;
   events(this: void, id: string, after: number): Promise<EventsPage>;
   projects(this: void): Promise<Project[]>;
-  start(this: void, projectId: string, worktree: boolean): Promise<{ conversation: Conversation }>;
+  start(
+    this: void,
+    projectId: string,
+    worktree: boolean,
+  ): Promise<{ conversation: Conversation; notice?: string | null }>;
   send(this: void, id: string, body: ConversationMessage): Promise<MessageResult>;
   saveDraft(
     this: void,

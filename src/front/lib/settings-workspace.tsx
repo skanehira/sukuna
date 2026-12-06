@@ -96,7 +96,7 @@ export function registerSettingsCommands(
         controller.commands.register({
           name,
           label,
-          run: () => setGlobalFlowPaused(projects.api, settings, controller, paused),
+          run: () => setGlobalFlowPaused(projects.api, settings, paused),
         }),
       ),
     );

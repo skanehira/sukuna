@@ -472,9 +472,10 @@ it("送り先のない端末からのストックは理由を表示して送ら�
   await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "command output" });
   normal(ui);
   await ui.press({ key: " " }, { key: "q" });
-  expect(ui.controller.snapshot().notice?.message).toBe(
-    "送り先の会話がありません。会話か issue を開いてから押してください",
-  );
+  expect(ui.controller.snapshot().notice).toEqual({
+    message: "送り先の会話がありません。会話か issue を開いてから押してください",
+    kind: "error",
+  });
   expect(ui.requests).toEqual([]);
 });
 
@@ -894,6 +895,13 @@ it.each([
         ui.controller.confirm("消しますか?", ui.controller.context(), () => {});
       }),
   },
+  {
+    cover: "メッセージ",
+    open: (ui: ReturnType<typeof mount>) =>
+      act(async () => {
+        ui.controller.notify("見つかりません: foo");
+      }),
+  },
 ])(
   "Normal で選んで $cover を出しているあいだに端末の画面が縮んでも、端末の大きさを変えず、選択とカーソルが残る",
   async ({ open }) => {
@@ -979,4 +987,33 @@ it("プログラムがマウスの報告を使っているあいだは、Normal 
   });
 
   expect(blockAt()).toEqual({ left: "28px", top: "16px", text: "" });
+});
+
+it("プロジェクトが決まらない一覧で worktree の一覧を開こうとすると、エラーのメッセージを出す", async () => {
+  const controller = new BufferController({ url: "/" });
+  const fetcher = vi.fn<typeof fetch>(async (path) => {
+    if (typeof path !== "string") throw new Error("URL は文字列で指定します");
+    if (path === "/api/projects") return Response.json({ projects: [] });
+    throw new Error(`予定外の取得先: ${path}`);
+  });
+  const workspace = createWorktreeWorkspace({
+    browser: window,
+    controller,
+    api: createWorktreeApi(fetcher),
+    conversations: createConversationApi(fetcher),
+    stock: createStockApi(fetcher),
+  });
+  const unregister = workspace.start();
+  try {
+    await controller.run("worktree.list");
+    expect({
+      notice: controller.snapshot().notice,
+      right: controller.right.current,
+    }).toEqual({
+      notice: { message: "プロジェクトを開いてから使えます", kind: "error" },
+      right: null,
+    });
+  } finally {
+    unregister();
+  }
 });

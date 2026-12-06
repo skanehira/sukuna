@@ -157,9 +157,7 @@ test("設計書の差分から指示をストックし、確認して設計を�
   await capture(page, "差分の追加行に指示を書く");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status", { name: "お知らせ" })).toContainText(
-    "指示をストックしました",
-  );
+  await expect(page.getByRole("textbox", { name: "指示", exact: true })).toBeHidden();
   await page.keyboard.press("1");
   await page.keyboard.press("Enter");
   await expect(page.getByText(/送っていない指示が 1 件あります/)).toBeVisible();

@@ -60,7 +60,7 @@ test("作業中に預けた指示を ↑ で呼び出して直し、Ctrl+Enter �
   await capture(page, "書きかけが残っている入力欄");
 });
 
-test("届く前の指示を空にして保存するとエラーのお知らせが出て、それを押すと消え、入力欄で続けて書ける", async ({
+test("届く前の指示を空にして保存すると、メッセージ行にエラーのメッセージが出て、入力欄で続けて書くと消える", async ({
   page,
   request,
 }) => {
@@ -79,18 +79,15 @@ test("届く前の指示を空にして保存するとエラーのお知らせ�
   await page.keyboard.press("c");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Enter");
-  const error = page.getByRole("alert", { name: "エラーのお知らせ" });
-  await expect(error).toBeVisible();
-  await capture(page, "空にして保存しようとしてエラーのお知らせが出た入力欄");
+  const message = page.getByRole("alert", { name: "メッセージ" });
+  await expect(message).toBeVisible();
+  await capture(page, "空にして保存しようとしてメッセージ行にエラーのメッセージが出た入力欄");
 
-  await error.click();
-  await expect(error).toBeHidden();
-  await expect(editor).toBeFocused();
-  await capture(page, "エラーのお知らせを押して消した後の入力欄");
   await page.keyboard.press("i");
+  await expect(message).toBeHidden();
   await page.keyboard.type("件数を教えて");
   await expect(editor).toHaveText("件数を教えて");
-  await capture(page, "続けて書いた入力欄");
+  await capture(page, "続けて書いてメッセージ行が消えた入力欄");
 
   await expect(await request.post(`${path}/stop`)).toBeOK();
 });

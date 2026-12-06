@@ -73,7 +73,6 @@ export function ProjectPage({
         run: async () => {
           const { conversation } = await startConversation(id, false);
           await controller.navigate(`/conversations/${encodeURIComponent(conversation.id)}`);
-          controller.notify(`${name ?? ""} で会話を始めました (プロジェクトのディレクトリ)`);
         },
       }),
     ];

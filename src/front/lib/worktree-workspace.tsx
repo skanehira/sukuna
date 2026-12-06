@@ -171,7 +171,7 @@ export function createWorktreeWorkspace({
           if (controller.screenOpening() !== opening || controller.interactionRevision() !== intent)
             return;
           if (!found) {
-            controller.notify("プロジェクトを開いてから使えます");
+            controller.notify("プロジェクトを開いてから使えます", "error");
             return;
           }
           controller.openRight({ view: worktreeView, target: route.id ?? found.projectId });

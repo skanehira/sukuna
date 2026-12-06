@@ -1049,7 +1049,7 @@ export class ConversationRuntime {
             tasks_stopped: true as const,
           };
     try {
-      const stopped = await this.retryConversationWrite(() =>
+      await this.retryConversationWrite(() =>
         this.record(
           id,
           [{ type: "stopped", payload: { reason: "error", detail: message, ...tasks } }],
@@ -1069,7 +1069,6 @@ export class ConversationRuntime {
           },
         ),
       );
-      if (stopped.length) this.options.notice(id, message, "error");
     } catch (error) {
       this.log(id, "割り込んだ番の停止を記録できませんでした。", error);
     }
@@ -1192,7 +1191,6 @@ export class ConversationRuntime {
     if (restored === null) return;
     if (restored) this.partsChanged(id, ["queue"]);
     this.log(id, message, error);
-    this.options.notice(id, message, "error");
   }
   private async retryWhileWorktreeBusy(operation: () => Promise<void>): Promise<void> {
     for (;;) {

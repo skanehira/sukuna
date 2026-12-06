@@ -3051,7 +3051,7 @@ it.each(["invalid_input", "internal"])(
       messages: [{ text: "最初", images: [] }],
       stopped: [{ reason: "error", detail: error.message, tasks_stopped: true }],
       receipts: ["最初"],
-      notices: [{ kind: "notice", level: "error", conversation_id: id, message: error.message }],
+      notices: [],
     });
     fail = false;
     f.agent.beforeInterrupt = undefined;

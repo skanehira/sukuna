@@ -88,7 +88,7 @@ describe("入力欄", () => {
     key(view, "Escape");
     key(view, "Enter");
     await act(async () => {});
-    expect(screen.getByRole("alert").textContent).toBe("内容が空です。書いてから送ってください");
+    expect(screen.getByRole("alert").textContent).toBe("! 内容が空です。書いてから送ってください");
     expect(controller.snapshot().prompt?.label).toBe("指示");
     expect(submit.mock.calls).toEqual([]);
   });
@@ -104,7 +104,7 @@ describe("入力欄", () => {
     await act(async () => {});
     expect(view.state.doc.toString()).toBe("残す本文");
     expect(controller.snapshot().prompt?.label).toBe("指示");
-    expect(screen.getByRole("alert").textContent).toBe("送信できません");
+    expect(screen.getByRole("alert").textContent).toBe("! 送信できません");
   });
 });
 
@@ -176,7 +176,7 @@ describe("前と次の項目", () => {
       },
     });
     key(view, "ArrowUp");
-    expect((await screen.findByRole("alert")).textContent).toBe("書きかけを保存できませんでした");
+    expect((await screen.findByRole("alert")).textContent).toBe("! 書きかけを保存できませんでした");
   });
   it("項目を移ると、モードを変えずに本文と欄の名前を差し替え、カーソルを末尾に置く", () => {
     const controller = new BufferController();
@@ -1102,7 +1102,7 @@ describe("Tab で問い合わせる候補", () => {
     expect({
       text: view.state.doc.toString(),
       alert: screen.getByRole("alert").textContent,
-    }).toEqual({ text: "src/sh", alert: "パスは / または ~/ で始まる形で指定してください。" });
+    }).toEqual({ text: "src/sh", alert: "! パスは / または ~/ で始まる形で指定してください。" });
   });
 });
 
@@ -1137,7 +1137,7 @@ describe("Ctrl+v の貼り付け", () => {
     }).toEqual({
       passed: false,
       text: "本文",
-      alert: "このページではクリップボードを読めません。Cmd+V で貼り付けてください",
+      alert: "! このページではクリップボードを読めません。Cmd+V で貼り付けてください",
       notice: "error",
       read: 0,
     });

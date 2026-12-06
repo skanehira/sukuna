@@ -40,6 +40,7 @@ export function createLifecycleWorkspace({
     ) {
       controller.notify(
         "締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
+        "error",
       );
       return;
     }
@@ -47,7 +48,7 @@ export function createLifecycleWorkspace({
       controller.openRight({ view: "closing", target: conversation.id });
       return;
     }
-    controller.notify("締めくくる操作は会話の表示で使えます");
+    controller.notify("締めくくる操作は会話の表示で使えます", "error");
   };
   const openList = () => controller.navigate("/convs");
   const find = (args: string[]) => {

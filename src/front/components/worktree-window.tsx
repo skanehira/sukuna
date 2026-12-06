@@ -85,7 +85,6 @@ export function WorktreeWindow({
           );
         } else selection.write(projectId, item.id);
         setSelected(item.id);
-        controller.notify(`worktree ${item.name} に切り替えました`);
       })();
     },
     [api, controller, conversationId, mutate, projectId, selection, source],
@@ -105,7 +104,6 @@ export function WorktreeWindow({
         try {
           const item = await api.create(projectId, name);
           setPlacement({ id: rowId(item) });
-          controller.notify(`worktree ${item.name} を作りました`);
           if (item.notice) controller.notify(item.notice);
           void mutate(
             (previous) => [...(previous ?? []).filter(({ id }) => id !== item.id), item],
@@ -129,7 +127,7 @@ export function WorktreeWindow({
         const item = data?.find((row) => rowId(row) === current);
         if (!item) return true;
         if (item.id === null) {
-          controller.notify("プロジェクトのディレクトリは消せません", "error");
+          controller.notify("プロジェクトのディレクトリは消せません");
           return true;
         }
         const id = item.id;
@@ -163,7 +161,6 @@ export function WorktreeWindow({
               throw error;
             }
             forget();
-            controller.notify(`worktree ${item.name} を消しました`);
           },
           true,
         );

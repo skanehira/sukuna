@@ -294,11 +294,7 @@ describe("設計の操作を受理するときの競合", () => {
     expect(f.runner.runtime.store.get("design")?.runState).toBe("failed");
     expect(f.runner.runtime.executions.has("design")).toBe(false);
     expect(agent.sent).toHaveLength(1);
-    await expect
-      .poll(() => f.changes)
-      .toContainEqual(
-        expect.objectContaining({ kind: "notice", level: "error", conversation_id: "design" }),
-      );
+    expect(await f.noticesSentSoFar()).toEqual([]);
   });
 
   it.each([

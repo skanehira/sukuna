@@ -722,7 +722,7 @@ export class ItemModel {
     const option = field?.options?.[index];
     if (edit?.kind !== "choice" || !field || !option) {
       if (edit?.kind === "choice" && edit.digits)
-        this.env.controller?.notify(`${edit.digits} 番の操作は、この画面にありません`);
+        this.env.controller?.notify(`${edit.digits} 番の操作は、この画面にありません`, "error");
       if (edit?.kind === "choice") this.edit = { ...edit, digits: "" };
       this.env.changed();
       return;
@@ -785,7 +785,6 @@ export class ItemModel {
       await save(field.name, value);
       if (this.linesVersion === version) this.overrides.set(field.name, { value, state: "saved" });
       else this.overrides.delete(field.name);
-      this.env.controller?.notify(`${field.label}を書き換えました`);
       return true;
     } catch (error) {
       this.overrides.delete(field.name);

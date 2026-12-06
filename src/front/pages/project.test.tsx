@@ -186,10 +186,7 @@ describe("プロジェクトのボード", () => {
     press(boardElement(), "dd");
     press(boardElement(), "y");
     await waitFor(() => expect(withdraw.mock.calls).toEqual([["i"]]));
-    expect(notify.mock.calls).toEqual([
-      ["やめました", "info"],
-      ["issue を取り下げて閉じました。依存する #43、#45 を停止中にしました", "info"],
-    ]);
+    expect(notify.mock.calls).toEqual([["依存する #43、#45 を停止中にしました", "info"]]);
   });
 
   it("何も無いときは、どのカラムも空のまま会話のカラムに「会話を始める」だけを出し、404 では一覧に戻れる", async () => {
@@ -212,7 +209,7 @@ describe("プロジェクトのボード", () => {
     expect(screen.getByRole("button", { name: "一覧へ戻る" })).toBeEnabled();
   });
 
-  it("会話のカラムの最後の「会話を始める」の Enter で、プロジェクトのディレクトリの会話を始めて開き、お知らせを出す", async () => {
+  it("会話のカラムの最後の「会話を始める」の Enter で、プロジェクトのディレクトリの会話を始めて開き、メッセージは出さない", async () => {
     const { boardElement, navigate, notify, startConversation } = fixture(
       projectBoard({
         chat: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
@@ -224,7 +221,7 @@ describe("プロジェクトのボード", () => {
     );
     placeCursor("＋ 会話を始める");
     press(boardElement(), "<CR>");
-    await waitFor(() => expect(notify.mock.calls).toHaveLength(1));
+    await waitFor(() => expect(navigate.mock.calls).toHaveLength(1));
     expect({
       start: startConversation.mock.calls,
       navigate: navigate.mock.calls,
@@ -232,7 +229,7 @@ describe("プロジェクトのボード", () => {
     }).toEqual({
       start: [["p", false]],
       navigate: [["/conversations/c9"]],
-      notify: [["shop-api で会話を始めました (プロジェクトのディレクトリ)", "info"]],
+      notify: [],
     });
   });
 
@@ -451,16 +448,17 @@ describe("（US-065）プロジェクトのボードの完了と取り下げの�
     },
   );
 
-  it("確認で n を押すと消さずに「やめました」を出す", async () => {
+  it("確認で n を押すと消さずに確認を消し、メッセージは出さない", async () => {
     const f = fixture(closedBoard([closedCard("i8", 8, kept8)]));
     await screen.findByText("#8 項目 8", { exact: true });
     ddOn(f, "#8 項目 8");
     press(f.boardElement(), "n");
 
-    expect({ removed: f.removeWorktree.mock.calls, notices: f.notify.mock.calls }).toEqual({
-      removed: [],
-      notices: [["やめました", "info"]],
-    });
+    expect({
+      removed: f.removeWorktree.mock.calls,
+      confirmation: f.controller.snapshot().confirmation,
+      notices: f.notify.mock.calls,
+    }).toEqual({ removed: [], confirmation: null, notices: [] });
   });
 
   it("残した worktree の無いカードで dd を押すと、確認を出さずにお知らせを出す", async () => {

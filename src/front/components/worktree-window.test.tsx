@@ -204,12 +204,7 @@ it("プロジェクトの画面で選んでいない worktree を消すと、タ
   act(() => {
     controller.answer(new KeyboardEvent("keydown", { key: "y" }));
   });
-  await waitFor(() =>
-    expect(controller.snapshot().notice).toEqual({
-      message: "worktree try-3 を消しました",
-      kind: "info",
-    }),
-  );
+  await waitFor(() => expect(api.remove).toHaveBeenCalledExactlyOnceWith("w2"));
 
   await waitFor(() =>
     expect({
@@ -232,15 +227,12 @@ it("会話の画面から開いた一覧でタブの選んだ worktree を消す
   act(() => {
     controller.answer(new KeyboardEvent("keydown", { key: "y" }));
   });
-  await waitFor(() =>
-    expect(controller.snapshot().notice).toEqual({
-      message: "worktree try-2 を消しました",
-      kind: "info",
-    }),
-  );
   await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
 
-  expect(selection.read("p")).toBeNull();
+  expect({ selection: selection.read("p"), message: controller.snapshot().notice }).toEqual({
+    selection: null,
+    message: null,
+  });
 });
 
 it("会話の一覧から作業場所を切り替えると印を移し、失敗時はその印を保つ", async () => {
@@ -251,7 +243,7 @@ it("会話の一覧から作業場所を切り替えると印を移し、失敗�
     expect(controller.windowLines("right").find((line) => line.mark === "●")?.id).toBe("w"),
   );
   expect(api.switch).toHaveBeenCalledExactlyOnceWith("c", "w");
-  expect(controller.snapshot().notice?.message).toBe("worktree try-2 に切り替えました");
+  expect(controller.snapshot().notice).toBeNull();
 
   api.switch.mockRejectedValueOnce(new Error("AI が動いているあいだは切り替えられません"));
   await select("main");
@@ -296,9 +288,10 @@ it("作成で失敗した名前を保ち、成功時は追加した行を選択�
   await act(() => controller.submitPrompt("try-2"));
   expect(controller.snapshot().notice?.message).toBe("同じ名前があります");
   expect(controller.promptText()).toBe("try-2");
+  act(() => controller.clearMessage(new KeyboardEvent("keydown", { key: "Enter" })));
   await act(() => controller.submitPrompt("try-2"));
   await waitFor(() => expect(controller.currentLine("right")?.id).toBe("w"));
-  expect(controller.snapshot().notice?.message).toBe("worktree try-2 を作りました");
+  expect(controller.snapshot().notice).toBeNull();
 });
 
 it("一覧の更新に失敗しても、確定した切り替え先に印を移す", async () => {

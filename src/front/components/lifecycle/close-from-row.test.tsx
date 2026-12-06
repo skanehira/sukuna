@@ -483,7 +483,7 @@ it.each([
     expect(
       app.requests.filter(({ method, path }) => method === "POST" && path.endsWith("/withdraw")),
     ).toEqual([{ method: "POST", path: "/api/issues/i1/withdraw" }]);
-    expect(app.notify).toHaveBeenCalledWith("issue を取り下げて閉じました", "info");
+    expect(app.notify.mock.calls).toEqual([]);
   },
 );
 
@@ -500,7 +500,7 @@ it.each(["done", "withdrawn"] as const)(
     await find(inboxTitle, "#42 在庫の引き当て");
     key(choose(inboxTitle, "#42 在庫の引き当て"), "d", "d");
     expect(app.notify.mock.calls).toEqual([
-      ["#42 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "info"],
+      ["#42 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "error"],
     ]);
     expect(app.controller.snapshot().confirmation).toBeNull();
   },

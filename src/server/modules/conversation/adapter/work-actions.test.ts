@@ -178,15 +178,13 @@ it("続きを作業中に二度預けても下書きを保ち、停止後に同�
   });
   const send = (text: string) =>
     api.send(id, { text, images: [], mode: "send", clientMessageId: ulid(), preserveDraft: true });
-  const notices: string[] = [];
-  const deliver = () => continueWork("注文の明細", send, (message) => notices.push(message));
+  const deliver = () => continueWork("注文の明細", send);
   await deliver();
   await deliver();
   const resume = "タイムラインのタスクツリー「注文の明細」の作業を続けてください。";
   const working = await api.get(id);
   expect(working.queue.map(({ text }) => text)).toEqual([resume, resume]);
   expect(working.draft).toMatchObject<Partial<ConversationDraft>>({ text: "まだ送らない指示" });
-  expect(notices).toEqual(["続きの依頼を預けました", "続きの依頼を預けました"]);
   await controller.run("agent.stop", { window: "right", view: "timeline", line: 0 });
   const stopped = await api.get(id);
   expect(stopped.conversation).toMatchObject({ runState: "stopped", stopReason: "user" });

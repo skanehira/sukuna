@@ -84,3 +84,49 @@ it.each([false, true])(
     act(() => stop());
   },
 );
+
+it("配信が切れて 3 秒以内につなぎ直しても、通知の一覧を読み直す", async () => {
+  vi.useFakeTimers();
+  const sockets: RealtimeSocket[] = [];
+  const notifications = { receive: vi.fn(), reload: vi.fn(async () => {}) };
+  const workspace = createConversationWorkspace(
+    createConversationApi(async () => Response.json({})),
+    new BufferController(),
+    {
+      clientId: "tab",
+      id: () => "id",
+      now: () => Date.now(),
+      schedule: (fn, ms) => {
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
+      },
+    },
+    () => {
+      const socket: RealtimeSocket = {
+        onopen: null,
+        onclose: null,
+        onerror: null,
+        onmessage: null,
+        send: () => {},
+        close() {
+          this.onclose?.();
+        },
+      };
+      sockets.push(socket);
+      return socket;
+    },
+    { notifications },
+  );
+  const stop = workspace.start();
+  sockets[0].onopen?.();
+  const connected = notifications.reload.mock.calls.length;
+  sockets[0].onclose?.();
+  await vi.advanceTimersByTimeAsync(500);
+  sockets[1].onopen?.();
+  expect({
+    connected,
+    reconnected: notifications.reload.mock.calls.length,
+    online: workspace.connection.snapshot(),
+  }).toEqual({ connected: 1, reconnected: 2, online: true });
+  stop();
+});

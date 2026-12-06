@@ -126,6 +126,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
         return route.fulfill({ json: { commands: [], loading: false } });
       if (path === "/api/conversations/c1") return route.fulfill({ json: snapshot });
       if (path === "/api/usage/windows") return route.fulfill({ json: { windows: null } });
+      if (path === "/api/notifications") return route.fulfill({ json: { notifications: [] } });
       return route.fulfill({
         status: 404,
         json: { error: { code: "not_found", message: "fixture対象外です" } },

@@ -33,7 +33,7 @@ describe("一覧の通知と配信", () => {
       hub.add(client);
       return {
         client,
-        notices: () => messages.filter((m) => m.type === "notice").map((m) => m.payload),
+        notices: () => messages.filter((m) => m.type === "notification").map((m) => m.payload),
       };
     }
     const first = connect();
@@ -124,9 +124,13 @@ describe("一覧の通知と配信", () => {
     x.changed("c", "waiting_answer");
     x.changed("c", "waiting_answer");
     const payload = {
+      id: "1",
+      kind: "decision",
       level: "info",
-      message: "c (project-p): どちらですか",
-      notification: { tag: "conversation:c", url: "/conversations/c" },
+      title: "c (project-p)",
+      body: "どちらですか",
+      url: "/conversations/c",
+      created_at: "1970-01-01T00:00:01.000Z",
     };
     expect([x.first.notices(), x.second.notices(), stored()]).toEqual([
       [payload],
@@ -156,9 +160,13 @@ describe("一覧の通知と配信", () => {
     expect([x.first.notices(), stored()]).toEqual([
       [
         {
+          id: "1",
+          kind: "decision",
           level: "info",
-          message: "#13 i (project-p): 設計の承認を待っています",
-          notification: { tag: "issue:i", url: "/issues/i" },
+          title: "#13 i (project-p)",
+          body: "設計の承認を待っています",
+          url: "/issues/i",
+          created_at: "1970-01-01T00:00:01.000Z",
         },
       ],
       [
@@ -200,12 +208,13 @@ describe("一覧の通知と配信", () => {
     expect([x.first.notices(), stored()]).toEqual([
       [
         {
+          id: "1",
+          kind: "instruction",
           level: "info",
-          message: title + ": 応答一行目",
-          notification: {
-            tag: "conversation:c",
-            url: parent ? "/conversations/parent?thread=c" : "/conversations/c",
-          },
+          title,
+          body: "応答一行目",
+          url: parent ? "/conversations/parent?thread=c" : "/conversations/c",
+          created_at: "1970-01-01T00:00:01.000Z",
         },
       ],
       [
@@ -320,9 +329,13 @@ describe("一覧の通知と配信", () => {
     x.changed("c", "waiting_answer");
     expect(x.first.notices()).toEqual([
       {
+        id: "1",
+        kind: "decision",
         level: "info",
-        message: "c (project-p): 再開後の質問",
-        notification: { tag: "conversation:c", url: "/conversations/c" },
+        title: "c (project-p)",
+        body: "再開後の質問",
+        url: "/conversations/c",
+        created_at: "1970-01-01T00:00:01.000Z",
       },
     ]);
   });
@@ -382,7 +395,7 @@ describe("表示と再起動からの通知", () => {
       bufferedAmount: 0,
       send(raw: string) {
         const message = serverMessageSchema.parse(JSON.parse(raw));
-        if (message.type === "notice") notices.push(message);
+        if (message.type === "notification") notices.push(message);
       },
       close() {},
     };
@@ -407,11 +420,15 @@ describe("表示と再起動からの通知", () => {
         {
           topic: "app",
           seq: 1,
-          type: "notice",
+          type: "notification",
           payload: {
+            id: "initial",
+            kind: "decision",
             level: "info",
-            message: "c (project-p): どちらですか",
-            notification: { tag: "conversation:c", url: "/conversations/c" },
+            title: "c (project-p)",
+            body: "どちらですか",
+            url: "/conversations/c",
+            created_at: "1970-01-01T00:00:01.000Z",
           },
         },
       ],

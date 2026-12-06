@@ -82,7 +82,7 @@ export function GithubImportPage({
             line?.colDef === "github-issues" && line.id !== undefined ? [Number(line.id)] : [],
           );
           if (selected.length === 0) {
-            controller.notify("取り込む issue の行を選んでください。");
+            controller.notify("取り込む issue の行を選んでください。", "error");
             return;
           }
           if (selected.length > 100) {

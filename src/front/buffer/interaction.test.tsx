@@ -208,25 +208,31 @@ describe("メニューと確認", () => {
     expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
     key(view, "9");
     key(view, "Enter");
-    expect(screen.getByRole("alert").textContent).toBe("9 番の操作は、この画面にありません");
+    expect(screen.getByRole("alert").textContent).toBe("! 9 番の操作は、この画面にありません");
     expect(remove).toHaveBeenCalledTimes(1);
   });
-  it.each(["n", "Escape", "変換中"])("確認の %s は中止し、y だけ実行する", async (cancel) => {
-    const controller = new BufferController();
-    const remove = register(controller, "delete", vi.fn(), { confirm: "削除しますか?" });
-    const { views } = mount(controller);
-    const view = views[1];
-    key(view, "2");
-    key(view, "Enter");
-    expect(screen.getByLabelText("操作の確認").textContent).toBe("削除しますか? (y / n)");
-    key(view, cancel, false, { isComposing: cancel === "変換中" });
-    expect(screen.getByRole("alert").textContent).toBe("やめました");
-    expect(remove).toHaveBeenCalledTimes(0);
-    key(view, "Enter");
-    key(view, "y");
-    await act(async () => {});
-    expect(remove).toHaveBeenCalledTimes(1);
-  });
+  it.each(["n", "Escape", "変換中"])(
+    "確認の %s は中止して確認を消し、メッセージを出さず、y だけ実行する",
+    async (cancel) => {
+      const controller = new BufferController();
+      const remove = register(controller, "delete", vi.fn(), { confirm: "削除しますか?" });
+      const { views } = mount(controller);
+      const view = views[1];
+      key(view, "2");
+      key(view, "Enter");
+      expect(screen.getByLabelText("操作の確認").textContent).toBe("削除しますか? (y / n)");
+      key(view, cancel, false, { isComposing: cancel === "変換中" });
+      expect({
+        confirmation: screen.queryByLabelText("操作の確認"),
+        message: controller.snapshot().notice,
+      }).toEqual({ confirmation: null, message: null });
+      expect(remove).toHaveBeenCalledTimes(0);
+      key(view, "Enter");
+      key(view, "y");
+      await act(async () => {});
+      expect(remove).toHaveBeenCalledTimes(1);
+    },
+  );
   it("処理中は同じウィンドウの Enter を重ねず Spinner を出す", async () => {
     let finish = () => {};
     const pending = new Promise<void>((resolve) => {
@@ -560,7 +566,7 @@ describe("キーとコマンド", () => {
     fireEvent.keyDown(screen.getByRole("textbox", { name: "コマンド" }), { key: "Enter" });
     await act(async () => {});
     expect(screen.getByRole("alert").textContent).toBe(
-      "コマンド :s はありません。:h で一覧を見られます",
+      "! コマンド :s はありません。:h で一覧を見られます",
     );
   });
 });

@@ -12,12 +12,11 @@ import { useEffect } from "react";
 import { BufferController, BufferControllerContext } from "./controller";
 import type { RightView } from "./right-window";
 import { WhichKey } from "./WhichKey";
-import { ConfirmBar } from "./ConfirmBar";
-import { CommandLine } from "./CommandLine";
 import { StatusLine } from "./StatusLine";
 import { PromptEditor } from "./PromptEditor";
 import { ImageModal } from "./ImageModal";
 import { RIGHT_WIDTH, shownRightWidth } from "./right-width";
+import { MessageLine } from "../shell/MessageLine";
 const TREE_WIDTH = 15;
 const rootFontSize = (): number =>
   parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -29,7 +28,7 @@ export type LayoutProps = {
   controller?: BufferController;
   renderRight?: (view: RightView) => ReactNode;
   disconnected?: boolean;
-  notices?: ReactNode;
+  notifications?: ReactNode;
   statusText?: string;
   working?: ReactNode;
 };
@@ -40,7 +39,7 @@ export function Layout({
   controller: supplied,
   renderRight,
   disconnected,
-  notices,
+  notifications,
   statusText = "",
   working,
 }: LayoutProps) {
@@ -134,6 +133,7 @@ export function Layout({
         }}
         onKeyDownCapture={(event) => {
           controller.recordInteraction();
+          controller.clearMessage(event.nativeEvent);
           if (controller.answer(event.nativeEvent)) {
             event.preventDefault();
             event.stopPropagation();
@@ -144,7 +144,7 @@ export function Layout({
             event.stopPropagation();
         }}
       >
-        <div ref={observeRow} className="flex min-h-0 flex-1 overflow-hidden">
+        <div ref={observeRow} className="relative flex min-h-0 flex-1 overflow-hidden">
           {tree === undefined ? null : (
             <div
               className="flex min-h-0 shrink-0 flex-col bg-ground"
@@ -180,6 +180,7 @@ export function Layout({
               {rightNode}
             </div>
           )}
+          {notifications}
         </div>
         {state.prompt ? (
           <PromptEditor
@@ -191,26 +192,9 @@ export function Layout({
           />
         ) : null}
         {state.prefix ? <WhichKey controller={controller} prefix={state.prefix} /> : null}
-        {state.command !== null ? (
-          <CommandLine controller={controller} initial={state.command} />
-        ) : null}
-        {state.confirmation ? (
-          <ConfirmBar
-            text={state.confirmation.text}
-            choicesInText={state.confirmation.choicesInText}
-          />
-        ) : null}
-        {state.notice && !controller.options.notify ? (
-          <div
-            role="alert"
-            className={`mx-2 ml-auto max-w-[calc(100%-1rem)] rounded-md border border-line bg-surface px-4 py-2 text-[13px] shadow-lg ${state.notice.kind === "error" ? "text-wait" : "text-ink"}`}
-          >
-            {state.notice.message}
-          </div>
-        ) : null}
+        <MessageLine controller={controller} state={state} />
         {state.imageModal ? <ImageModal controller={controller} modal={state.imageModal} /> : null}
         {state.modal?.content ?? null}
-        {notices}
         <StatusLine state={state} disconnected={disconnected} text={statusText} working={working} />
       </div>
     </BufferControllerContext>
