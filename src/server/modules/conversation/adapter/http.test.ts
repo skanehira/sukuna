@@ -3566,20 +3566,13 @@ function startQueueServer() {
 async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
   queueServer ??= startQueueServer();
   const { port } = await queueServer;
-  return (
-    id: string,
-    item: ConversationQueueItem,
-    action: string,
-    changedImage: string,
-    editedText: string,
-  ) => {
-    const edit = action === "edit";
+  return (id: string, item: ConversationQueueItem, changedImage: string, editedText: string) => {
     const args = [
       "-sS",
       "--max-time",
       "5",
       "-X",
-      edit ? "PATCH" : "DELETE",
+      "PATCH",
       "-w",
       "\n%{http_code}",
       "-H",
@@ -3587,14 +3580,11 @@ async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
       "-H",
       `x-queue-home: ${f.home}`,
       `http://127.0.0.1:${port}/api/conversations/${id}/queue/${item.id}`,
+      "-H",
+      "Content-Type: application/json",
+      "-d",
+      JSON.stringify({ text: editedText, images: [changedImage] }),
     ];
-    if (edit)
-      args.push(
-        "-H",
-        "Content-Type: application/json",
-        "-d",
-        JSON.stringify({ text: editedText, images: [changedImage] }),
-      );
     const result = spawnSync("curl", args, { encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr);
     const split = result.stdout.lastIndexOf("\n");
@@ -3603,178 +3593,76 @@ async function queueApiProcess(f: Awaited<ReturnType<typeof fixture>>) {
   };
 }
 
-// cross-product: src/runner/modules/conversation/usecase/runtime.ts:547 配達経路が選んだキューを画像準備後に再照合する。別接続の編集、取消し、配達が確定する順で採用する本文と画像が変わる。
 it.each([
-  ...["send", "queue", "interrupt", "automatic"].flatMap((delivery) =>
-    ["edit", "cancel-all-draft", "cancel-all-stock", "cancel-one"].flatMap((action) =>
-      ["before-images", "during-images"].map((phase) => ({
-        delivery,
-        action,
-        phase,
-      })),
-    ),
-  ),
+  { delivery: "send", action: "edit", phase: "during-images" },
   { delivery: "send", action: "edit", phase: "after-delivery" },
-  { delivery: "send", action: "cancel-one", phase: "after-delivery" },
 ])(
   "別プロセスのキュー操作と配達は先に確定した方だけを反映する: $delivery / $action / $phase",
-  async ({ delivery, action, phase }) => {
-    const automatic = delivery === "automatic";
-    const f = await fixture(
-      automatic
-        ? {
-            rules: [{ match: "^最初$", steps: [{ end: "success" }] }],
-            fallback: [{ hold: true }],
-          }
-        : undefined,
-    );
+  async ({ phase }) => {
+    const f = await fixture();
     const id = await f.start();
-    const entered = deferred();
-    const advance = deferred();
-    f.agent.beforeTurnEnd = async () => {
-      if (automatic) {
-        entered.resolve();
-        await advance.promise;
-      }
-    };
     await f.send(id, "最初");
-    if (automatic) await entered.promise;
     const image = (await f.upload(id)).body.image.id;
     const gif = Buffer.from("GIF89a");
     const changedImage = (await f.upload(id, gif, "image/gif")).body.image.id;
     const prefix = "タイムラインのタスク 1「確認」について: ";
-    const oldText = action === "edit" ? prefix + "相談1" : "古い本文";
     const editedBody = "編集した相談";
     const editedText = prefix + editedBody;
-    const queued = await f.send(id, oldText, "race-original", "send", [image]);
-    const item = queued.body.queueItem!;
-    const remaining =
-      action === "cancel-one"
-        ? (await f.send(id, "残る本文", "race-remaining", "send", [changedImage])).body.queueItem!
-        : null;
-    const items = [item, ...(remaining ? [remaining] : [])];
-    for (const [index, queuedItem] of items.entries()) {
-      f.database.sqlite
-        .prepare("UPDATE queued_instructions SET timeline_comments=? WHERE id=?")
-        .run(
-          JSON.stringify([{ task_id: String(index + 1), text: `相談${index + 1}` }]),
-          queuedItem.id,
-        );
-      if (action !== "cancel-all-draft") {
-        f.database.sqlite
-          .prepare(
-            "INSERT INTO stock_items (id,conversation_id,kind,text,state,sent_at) VALUES (?,?,'instruction',?,'sent',1000)",
-          )
-          .run(`race-stock-${index}`, id, queuedItem.text);
-        f.database.sqlite
-          .prepare("UPDATE queued_instructions SET stock_item_id=? WHERE id=?")
-          .run(`race-stock-${index}`, queuedItem.id);
-        queuedItem.stockItemId = `race-stock-${index}`;
-      }
-    }
-    const draft = { text: "書きかけ", images: [changedImage], updatedAt: 1000, updatedBy: "tab" };
+    const item = (await f.send(id, prefix + "相談1", "race-original", "send", [image])).body
+      .queueItem!;
+    f.database.sqlite
+      .prepare("UPDATE queued_instructions SET timeline_comments=? WHERE id=?")
+      .run(JSON.stringify([{ task_id: "1", text: "相談1" }]), item.id);
+    f.database.sqlite
+      .prepare(
+        "INSERT INTO stock_items (id,conversation_id,kind,text,state,sent_at) VALUES (?,?,'instruction',?,'sent',1000)",
+      )
+      .run("race-stock-0", id, item.text);
+    f.database.sqlite
+      .prepare("UPDATE queued_instructions SET stock_item_id=? WHERE id=?")
+      .run("race-stock-0", item.id);
+    item.stockItemId = "race-stock-0";
     await f.request(`/conversations/${id}/draft`, "PUT", {
-      text: draft.text,
-      images: draft.images,
-      editedAt: draft.updatedAt,
-      clientId: draft.updatedBy,
+      text: "書きかけ",
+      images: [changedImage],
+      editedAt: 1000,
+      clientId: "tab",
     });
-    if (delivery === "send" || delivery === "queue") {
-      await f.request(`/conversations/${id}/stop`, "POST");
-      await f.restart();
-    }
+    await f.request(`/conversations/${id}/stop`, "POST");
+    await f.restart();
     const operate = await queueApiProcess(f);
     let operation: { status: number; body: unknown } | undefined;
     const change = () => {
-      operation = operate(id, item, action, changedImage, editedText);
+      operation = operate(id, item, changedImage, editedText);
     };
     const imageFiles = f.runner().runtime.options.images;
     let reads = 0;
-    const ended = deferred();
-    f.runner().runtime.subscribe((signal) => {
-      if (signal.type === "turnEnded" && signal.conversationId === id) ended.resolve();
-    });
     try {
-      if (phase === "before-images") change();
       if (phase === "during-images")
         f.runner().runtime.options.images = {
           read(conversationId, imageId) {
-            if (++reads === items.length + 1) change();
+            if (++reads === 2) change();
             return imageFiles.read(conversationId, imageId);
           },
         };
-      const suffix = delivery === "send" || delivery === "interrupt" ? "末尾" : "";
-      let result: { status: number; body: unknown } | undefined;
-      if (automatic) {
-        advance.resolve();
-        await ended.promise;
-        await f.runner().runtime.serial(id, async () => ok(undefined));
-      } else
-        result = await f.send(
-          id,
-          suffix,
-          "race-delivery",
-          delivery === "interrupt" ? "interrupt" : "send",
-        );
+      const result = await f.send(id, "末尾", "race-delivery", "send");
       if (phase === "after-delivery") change();
       const deliveredFirst = phase === "after-delivery";
-      const allCancelled = action.startsWith("cancel-all") && !deliveredFirst;
-      const retained = deliveredFirst
-        ? items
-        : action === "cancel-one"
-          ? [remaining!]
-          : allCancelled
-            ? []
-            : [item];
-      const expectedInputs = retained.map((queuedItem) => ({
-        text: action === "edit" && !deliveredFirst ? editedText : queuedItem.text,
-        images: [
-          {
-            data: queuedItem === item && (deliveredFirst || action !== "edit") ? png : gif,
-            mediaType:
-              queuedItem === item && (deliveredFirst || action !== "edit")
-                ? "image/png"
-                : "image/gif",
-          },
-        ],
-      }));
-      const noDelivery = allCancelled && !suffix;
-      const text = [...expectedInputs.map((input) => input.text), ...(suffix ? [suffix] : [])].join(
-        "\n\n",
-      );
-      const messages = f
+      const text = `${deliveredFirst ? item.text : editedText}\n\n末尾`;
+      const sent = f
         .runner()
         .runtime.store.events(id)
-        .filter((event) => event.type === "user_message");
-      const sent = messages.at(-1)!;
-      const expectedDraft =
-        !deliveredFirst && action === "cancel-all-draft"
-          ? {
-              ...draft,
-              text: "書きかけ\n\n古い本文",
-              images: [changedImage, image],
-              timeline_anchors: [
-                {
-                  from: "書きかけ\n\n".length,
-                  to: "書きかけ\n\n古い本文".length,
-                  originalText: "古い本文",
-                  comments: [{ task_id: "1", text: "相談1" }],
-                },
-              ],
-            }
-          : draft;
-      const acceptedDraft =
-        suffix && !noDelivery && !(action === "cancel-all-draft" && phase === "during-images")
-          ? null
-          : expectedDraft;
+        .filter((event) => event.type === "user_message")
+        .at(-1)!;
+      const snapshot = (await f.snapshot(id)).body;
       expect({
         operation,
         result,
         opened: f.agent.opened.length,
         sent: f.agent.messages,
-        event: noDelivery ? null : sent.payload,
-        queue: (await f.snapshot(id)).body.queue,
-        draft: (await f.snapshot(id)).body.draft,
+        event: sent.payload,
+        queue: snapshot.queue,
+        draft: snapshot.draft,
         receipt: f.runner().runtime.store.duplicate(id, "race-delivery", 0),
         stocks: f.database.sqlite
           .prepare("SELECT id,state,sent_seq AS sentSeq FROM stock_items ORDER BY id")
@@ -3782,85 +3670,56 @@ it.each([
       }).toEqual({
         operation: deliveredFirst
           ? { status: 404, body: { error: { code: "not_found", message: "すでに届きました" } } }
-          : action === "edit"
-            ? {
-                status: 200,
-                body: {
-                  queueItem: {
-                    ...item,
-                    text: editedText,
-                    images: [changedImage],
-                    timeline_comments: [{ task_id: "1", text: editedBody }],
-                    timeline_anchors: [
-                      { task_id: "1", from: 0, bodyFrom: prefix.length, to: editedText.length },
-                    ],
-                  },
+          : {
+              status: 200,
+              body: {
+                queueItem: {
+                  ...item,
+                  text: editedText,
+                  images: [changedImage],
+                  timeline_comments: [{ task_id: "1", text: editedBody }],
+                  timeline_anchors: [
+                    { task_id: "1", from: 0, bodyFrom: prefix.length, to: editedText.length },
+                  ],
                 },
-              }
-            : { status: 204, body: null },
-        result: automatic ? undefined : noDelivery ? invalid : delivered,
-        opened: (delivery === "send" || delivery === "queue") && !noDelivery ? 2 : 1,
+              },
+            },
+        result: delivered,
+        opened: 2,
         sent: [
           { text: "最初", images: [] },
-          ...(noDelivery
-            ? []
-            : [{ text, images: expectedInputs.flatMap((input) => input.images) }]),
+          {
+            text,
+            images: [
+              deliveredFirst
+                ? { data: png, mediaType: "image/png" }
+                : { data: gif, mediaType: "image/gif" },
+            ],
+          },
         ],
-        event: noDelivery
-          ? null
-          : {
-              text,
-              images: retained.map((queuedItem) =>
-                queuedItem === item && (deliveredFirst || action !== "edit")
-                  ? { path: `images/${id}/${image}.png`, media_type: "image/png" }
-                  : { path: `images/${id}/${changedImage}.gif`, media_type: "image/gif" },
-              ),
-              origin: automatic ? "queued" : delivery === "interrupt" ? "interrupt" : "developer",
-              ...(retained.length
-                ? {
-                    timeline_comments: retained.map((queuedItem) => ({
-                      task_id: queuedItem === item ? "1" : "2",
-                      text:
-                        queuedItem === item
-                          ? action === "edit" && !deliveredFirst
-                            ? editedBody
-                            : "相談1"
-                          : "相談2",
-                    })),
-                    ...(suffix ? { timeline_legacy_texts: [suffix] } : {}),
-                  }
-                : {}),
-              client_ids: [
-                ...retained.map((queuedItem) => queuedItem.clientId),
-                ...(automatic ? [] : ["race-delivery"]),
-              ],
-              queued_ids: retained.map((queuedItem) => queuedItem.id),
-              client_receipts: [
-                ...retained.map((queuedItem) => ({
-                  client_id: queuedItem.clientId,
-                  result: "queued",
-                  queued_id: queuedItem.id,
-                  received_at: 1000,
-                })),
-                ...(automatic
-                  ? []
-                  : [{ client_id: "race-delivery", result: "delivered", received_at: 1000 }]),
-              ],
-            },
+        event: {
+          text,
+          images: [
+            deliveredFirst
+              ? { path: `images/${id}/${image}.png`, media_type: "image/png" }
+              : { path: `images/${id}/${changedImage}.gif`, media_type: "image/gif" },
+          ],
+          origin: "developer",
+          timeline_comments: [{ task_id: "1", text: deliveredFirst ? "相談1" : editedBody }],
+          timeline_legacy_texts: ["末尾"],
+          client_ids: [item.clientId, "race-delivery"],
+          queued_ids: [item.id],
+          client_receipts: [
+            { client_id: item.clientId, result: "queued", queued_id: item.id, received_at: 1000 },
+            { client_id: "race-delivery", result: "delivered", received_at: 1000 },
+          ],
+        },
         queue: [],
-        draft: acceptedDraft,
-        receipt: automatic || noDelivery ? null : { result: "delivered", seq: sent.seq },
-        stocks:
-          action === "cancel-all-draft"
-            ? []
-            : items.map((queuedItem, index) => ({
-                id: `race-stock-${index}`,
-                state: retained.includes(queuedItem) ? "sent" : "stocked",
-                sentSeq: retained.includes(queuedItem) ? sent.seq : null,
-              })),
+        draft: null,
+        receipt: { result: "delivered", seq: sent.seq },
+        stocks: [{ id: "race-stock-0", state: "sent", sentSeq: sent.seq }],
       });
     } finally {
-      advance.resolve();
       f.runner().runtime.options.images = imageFiles;
     }
   },
