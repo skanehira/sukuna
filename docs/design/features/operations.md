@@ -97,6 +97,7 @@ plist の中身:
 | `SUKUNA_AGENT` | `fake` で Agent SDK を偽物にする | 無し (実物を使う) | ランナー | 本番の起動である (ランナー) |
 | `SUKUNA_AGENT_SCRIPT` | 偽物の AI の台本のファイルのパス。`SUKUNA_AGENT=fake` のときに要る | 無し | ランナー | 本番の起動である。`SUKUNA_AGENT=fake` なのに無いか読めない (どちらもランナー) |
 | `SUKUNA_GH` | `gh` の偽物の台本のファイルのパス。あると `gh` を偽物にする | 無し (実物を使う) | 画面のサーバー、ランナー | 本番の起動である (両方) |
+| `SUKUNA_ANTHY_DIC` | 入力欄の日本語入力の辞書 (anthy-unicode の `anthy.dic`) のファイルのパス | 無し (決まった場所を探す。`features/prompt-ime.md`「辞書の配信」) | 画面のサーバー | なし (日本語入力を使うときに、ファイルが無ければ辞書が無いと、読めなければ読めないと知らせる) |
 | `SUKUNA_LOG_LEVEL` | `debug` / `info` / `warn` / `error` | `info` | 画面のサーバー、ランナー | なし |
 | `NODE_ENV` | `production` のとき本番の起動とする | 無し | 画面のサーバー、ランナー | なし |
 
@@ -110,7 +111,7 @@ plist の中身:
 
 | ディレクトリ | パス | 既定のパス (環境変数が無いとき) | 置くもの |
 | --- | --- | --- | --- |
-| データのディレクトリ | `$XDG_DATA_HOME/sukuna` | `~/.local/share/sukuna` | 失うと困るもの (データベース、画像、鍵、バックアップ) |
+| データのディレクトリ | `$XDG_DATA_HOME/sukuna` | `~/.local/share/sukuna` | 失うと困るもの (データベース、画像、鍵、バックアップ、日本語入力の学習) |
 | 状態のディレクトリ | `$XDG_STATE_HOME/sukuna` | `~/.local/state/sukuna` | 再起動のあとも残すが、失っても作り直せるもの (ログ、ロック、子プロセスの記録、復元の受け渡し) |
 | 実行時のディレクトリ | `$XDG_RUNTIME_DIR/sukuna` | 状態のディレクトリ | プロセスが動いているあいだだけ要るもの (ランナーのソケット) |
 
@@ -194,6 +195,7 @@ node dist/server/install.js update
 - バックアップの id は、ファイル名から先頭の `sukuna-` と末尾の `.db` を外したものとする。`sukuna-2026-11-26.db` は `2026-11-26`、`before-restore-20261125-101500.db` は `before-restore-20261125-101500` になる
 - 結果は `settings` の `backup_status` (`{ "lastAt": <時刻>, "lastError": <文か null> }`) に書く。失敗しても、次の 03:00 まで取り直さない
 - 会話の画像 (`images/`) は含めない。復元したあとに無い画像は、会話の表示で見つからないと出す (`features/conversation.md`)
+- 日本語入力の学習 (`ime/`) も含めない。復元しても、学習は復元の前のまま残る (`features/prompt-ime.md`「学習の保存」)
 
 ### 復元
 

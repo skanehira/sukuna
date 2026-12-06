@@ -20,6 +20,7 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 | R8 | Tailscale 経由のリクエストから本人のアカウントが分かり、本人以外を拒否できるか | セキュリティ | 重大 | 低 | 🟢 通常 |
 | R9 | 目次・決まったこと・質問の一覧を、AI の番が終わるたびに別の AI で更新する時間と利用枠が許容できるか | コスト | 中程度 | 中 | 🟢 通常 |
 | R10 | Vite+ で、React の SPA と Node.js で動く Hono の API を 1 つのプロジェクトとして開発・テスト・ビルドできるか (Cloudflare に依存しない構成) | 統合 | 重大 | 低 | 🟢 通常 |
+| R11 | かな漢字変換の Anthy をブラウザの中の WASM で動かし、vime.nvim と同じ変換と学習ができるか | 技術的実現性 | 重大 | 中 | 🟡 優先 |
 
 ブラウザのターミナル (擬似端末とターミナルの部品) と、ファイルの検索 (`rg`) は、広く使われている作りなので対象から外した。
 
@@ -630,6 +631,39 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 成功 → 指示を送る前の会話では、一覧だけを取る呼び出しで一覧を取る
 - 失敗 → 最初の指示を送るまで候補を出さない
 
+### PoC: Anthy の WASM
+<!-- POC_STATUS: id=anthy-wasm, blocker=true, status=verified, confidence=0.85 -->
+
+**id**: anthy-wasm
+**目的**: anthy-unicode の変換のライブラリを emscripten で WASM にし、ブラウザの中で vime.nvim と同じ変換と学習ができることを確かめる
+**risk**: high
+**blocker**: true
+
+**スコープ**:
+- 含む: emscripten でのビルド、MEMFS に置いた辞書での初期化、連文節変換と文節の伸び縮みと確定、ネイティブとの結果の比較、時間とサイズ、学習のファイルの取り出しと書き戻し、ライセンス
+- 含まない: 私的辞書への単語の登録、Worker での実行、圧縮した辞書の展開の時間
+
+**実装内容**:
+1. anthy-unicode の変換に要る C のファイルを emcc に直接渡してビルドする
+2. 辞書と設定のファイルを MEMFS に置いて `anthy_init` を呼び、vime と同じ関数で「きょうはいいてんきだね」などを変換する
+3. 同じ読みを vime (ネイティブの libanthy) で変換し、結果を比べる。Node とヘッドレスの Chromium で時間を測る
+4. 確定のあとの学習のファイルを取り出して新しいインスタンスに書き戻し、先頭の候補が変わるかを見る
+
+**必要なリソース**:
+- 技術: emscripten、anthy-unicode のソース、Playwright
+- 環境: anthy-unicode を入れた Mac
+- データ: anthy-unicode の辞書 (`anthy.dic`)
+
+**成功基準**:
+- パッチなし、または小さなパッチでビルドでき、Chromium で初期化と変換ができる
+- 文節の区切りと第一候補がネイティブと一致する
+- 10 文字ほどの読みの変換が 16ms 以内に返る
+- 書き戻した学習が次の変換に効く
+
+**判断**:
+- 成功 → ブラウザの中の WASM でかな漢字変換する
+- 失敗 → サーバーで libanthy を呼び、変換の API を作る
+
 ## 技術スタック（案）
 
 `fullstack-worker-template` の構成を出発点にし、Cloudflare に依存する部分を Node.js の部品に置き換える。
@@ -756,3 +790,9 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 観測した事実: Agent SDK 0.3.332 (Claude Code 2.1.332) で、ストリーミングの入力で 2 番を送る実行と、文字列の入力で新規 1 回と再開 2 回の実行を動かした。`result` の `total_cost_usd` と `duration_api_ms` は、再開をまたいで増え続けた (1324 → 2681 → 3646 ミリ秒)。`duration_ms` は回ごとの値だった。Stop のフックの入力に `effort: { level: "high" }` が入った。`init` には effort と思考の項目が無く、モデルの ID (`claude-opus-5-5`) と `fast_mode_state` があった。`supportedModels()` は `opus` の行に表示名 `Opus 5.5` と解決後の ID `claude-opus-5-5` を返し、`default` の行の表示名は `Default (recommended)` だった。`getContextUsage({ detail: "summary" })` の割合 (4%、5%) は、最後の発言の入力・キャッシュの作成・キャッシュの読み取りの和を `contextWindow` (1,000,000) で割った値と一致した。`rate_limit_event` は 1 回目の番にだけ届き、`rateLimitType: "seven_day"`、`utilization: 0.82`、`surpassedThreshold: 0.75` を持っていた。2 回目の番には届かなかった。利用量の問い合わせ (`usage_EXPERIMENTAL_…({ skipBehaviors: true })`) は、番ごとに `seven_day.utilization: 83` (0〜100) と `resets_at` (ISO 8601) を返し、`five_hour` は null だった。`resolveSettings({ cwd })` の有効な設定には `alwaysThinkingEnabled: true` と `effortLevel: "medium"` があり、フックの effort (`high`) と違った
 - 結論: Claude Code のステータスラインの要素は、経過時間・料金・コンテキスト・モデル・effort・セッションを型のある値から取れる。利用枠の使用率は、閾値を超えたときのイベントにしか載らないので、常に出すには実験的な問い合わせが要る
 - 推奨アプローチ: 経過時間と料金は `result` の `duration_api_ms` と `total_cost_usd` を使う。effort は Stop のフックの入力から取り、設定の `effortLevel` は使わない (モデルに合わせて下がった値と違う)。コンテキストの使用率は最後の発言の使用トークンと `modelUsage` の `contextWindow` から計算する。利用枠は番の終わりに実験的な問い合わせを使い、型のある `rate_limit_event` の `utilization` でも上書きする。問い合わせが無くなっても値が更新されないだけで済むように作る
+
+### anthy-wasm — verified (confidence 0.85)
+- 検証日: 2026-12-06
+- 観測した事実: anthy-unicode (`1.0.0.20260213-3-gfc2260c`) の変換のライブラリは、パッチなしで emcc 6.0.9 でビルドできた。手で書いたのは `config.h` と `CONF_DIR` の指定だけである。wasm は 268,373 バイト (gzip で 128,708 バイト)、辞書は 20,239,368 バイト (brotli で 4,786,680 バイト) だった。MEMFS に置いた辞書で `anthy_init` は成功し、初期化の後に辞書のファイルを消しても変換は動いた。MEMFS は mmap のたびにヒープへ写すので、ヒープは約 21MB になった。「きょうはいいてんきだね」の変換、文節の伸び縮み、確定の結果は、vime (ネイティブ) と Node とヘッドレスの Chromium で一致した。10 文の比較では、文節の区切り・第一候補・候補の集合が 33 文節すべてで一致し、同点の候補の並びだけが 3 文節で違った。違いは libc の qsort の実装の差だった。Chromium で、初期化は合わせて約 30ms、10 文字の変換は中央値 1.2ms、伸び縮みは 0.3ms だった。57 文字の読みの変換は Node で 8.9ms だった。emscripten の `getpwuid` は NULL を返すので HOME は環境変数から決まり、`XDG_CONFIG_HOME` を指定すると学習はその下の `anthy/` に書かれた。学習のファイルを取り出して新しいインスタンスに書き戻すと、確定した候補が先頭に出た。変換だけでも学習のファイルに追記された。ファイルのロックは何もせずに成功を返すので、タブをまたいだ排他は無い
+- 結論: 成功基準 4 つを満たした。ライブラリは LGPL 2.1 以降で、辞書は GPL の alt-cannadic などを元にしているので、辞書は同梱せずに Mac のものを配る
+- 推奨アプローチ: 変換のライブラリを WASM にしてリポジトリに入れ、辞書はサーバーが Mac の anthy-unicode の辞書を配る。Anthy はメインスレッドから同期に呼ぶ。学習はファイルを取り出してサーバーに保存し、読み込みのときに書き戻す (`features/prompt-ime.md`)

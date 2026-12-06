@@ -182,7 +182,7 @@ type ColumnDef = {
 - 全文の表示の地は、元の行の地と同じにする (カーソルの行は raised、ビジュアルモードで選んだ行は sel)。地の無い行は surface とする。1px の line の枠と角 6px を付け、重なった先のウィンドウと見分けられるようにする
 - 全文の表示の右端は、画面の右端から 8px 内側を越えない。越えるときは、越えない所まで左へ寄せる。右端に置くファイルツリーでは、全文の表示が主のウィンドウの側へ広がる
 - 左へ寄せても画面の幅に収まらないときは、画面の左端から 8px の位置から出し、収まらない文字を「…」で切る
-- 全文の表示は、ほかのウィンドウ (ツリー・主のウィンドウ・右のウィンドウ) の上に重ね、入力欄・入力欄の補完のウィンドウ・Space の候補・コマンド行・確認・モーダルの下に置く
+- 全文の表示は、ほかのウィンドウ (ツリー・主のウィンドウ・右のウィンドウ) の上に重ね、入力欄・入力欄の補完のウィンドウ・日本語入力の候補のウィンドウ・Space の候補・コマンド行・確認・モーダルの下に置く
 - 全文の表示の上でのマウスの操作は、元の行の操作と同じにする。クリックでカーソルを置き、ダブルクリックで開く
 - 全文の表示は、その行が上の 2 つの条件のどちらにも当たらなくなったときに消える。例: ツリーのカーソルの行にマウスも乗せていれば、主のウィンドウへ移っても、マウスが離れるまで出したままにする
 - スクロールすると、全文の表示は元の行と一緒に動き、行がウィンドウの外へ出たら消える
@@ -525,8 +525,9 @@ type ActionDef = {
 type KeymapEntry = {
   keys: string; // Vim の記法 (例: "<Space>q", "<C-w>h", "dd")
   // prompt-images は入力欄の画像の段、prompt-completion は入力欄の補完のウィンドウ
+  // prompt-ime は入力欄の Insert の日本語入力 (features/prompt-ime.md)
   // image-modal は画像のモーダル
-  context: "normal" | "visual" | "prompt" | "prompt-images" | "prompt-completion" | "image-modal" | "terminal";
+  context: "normal" | "visual" | "prompt" | "prompt-images" | "prompt-completion" | "prompt-ime" | "image-modal" | "terminal";
   to: { action: string } | { keys: string } | null; // 動作、Vim のキー列、割り当てを外す
 };
 // 設定の keymap の値は { version: 1, entries: KeymapEntry[] }
@@ -624,6 +625,8 @@ type KeymapEntry = {
 | Ctrl+n、↓ / Ctrl+p、↑ | `prompt.completion.next` / `prompt.completion.prev` | 次 / 前の候補を選ぶ | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` |
 | Enter、Tab | `prompt.completion.accept` | 選んでいる候補を入れる | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` (入れる)、`conversation` (スキルとファイルの候補) |
 | Ctrl+e | `prompt.completion.close` | 補完のウィンドウを閉じる | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` |
+| Ctrl+j | `prompt.ime.toggle` | 日本語入力のオンとオフを切り替える (`context` は `prompt-ime`) | 入力欄 (Insert) | `prompt-ime` |
+| `;`、Space、Enter、Esc、Ctrl+g、Ctrl+n / Ctrl+p、Ctrl+f / Ctrl+b、Ctrl+o / Ctrl+i、F7、F10、Backspace、Ctrl+h、Ctrl+w、Ctrl+u | `prompt.ime.` で始まる動作 | ASCII モードを切り替える、変換する、確定する、候補と文節を選ぶなど。キーごとの動作と働く状態は `features/prompt-ime.md`「日本語入力のキー」の表にある | 入力欄の日本語入力 (日本語入力がオンのとき) | `prompt-ime` |
 | `Ctrl+]` | `terminal.normal` | Normal モードへ戻る。`:tmap` で割り当てを変えられる (BR-061) | ターミナルの入力中 | `worktree-terminal` |
 
 - 表の「処理を持つ機能」の名前は、`features/<名前>.md` の機能設計書を指す
@@ -700,7 +703,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 | --- | --- |
 | 開く・戻る | `open`、`back`、`view.prev`、`view.next`、`jump.back`、`home`、`conversation.new`、`conversation.list`、`conversation.close`、`files.open-path` |
 | ウィンドウ | `win.left`、`win.right`、`win.down`、`win.up`、`right.close` |
-| 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.row.prev`、`image.row.next`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
+| 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.ime.` で始まる動作 (`features/prompt-ime.md`「日本語入力のキー」)、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.row.prev`、`image.row.next`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
 | 質問と指示 | `stock.question`、`stock.instruct`、`stock.list`、`item.edit`、`item.delete`、`item.undo`、`mark.next`、`mark.prev`、`stock.send.all`、`stock.send.questions`、`stock.send.instructions`、`stock.publish`、`thread.list`、`subagent.list` |
 | 状況を思い出す | `recap.recent` |
 | そのほか | `menu.prev`、`menu.next`、`cmdline`、`issue.new`、`timeline.open`、`timeline.next`、`timeline.prev`、`files.tree`、`files.folder-open`、`files.folder-close`、`files.grep`、`search.open`、`worktree.list`、`terminal.open`、`terminal.normal`、`field.increment`、`field.decrement` |
@@ -848,7 +851,8 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 | 本文の Normal | `Ctrl+w k` | 入力欄を開いたまま、主のウィンドウへ移る |
 | 本文の Normal | `Ctrl+w j` | 開いた機能が画像を渡していれば、画像の段へ移る |
 | 画像の段 | 割り当ての `context` が `prompt-images` の行のキー | 画像を選ぶ・外す・開く・本文へ戻る。動きは `features/conversation.md`「入力欄で確かめて外す」に従う |
-| Insert (補完のウィンドウに候補が並んでいるとき) | 割り当ての `context` が `prompt-completion` の行のキー | 候補を選ぶ・入れる・ウィンドウを閉じる。この表のほかの行の同じキー (Insert の Enter の改行、↑ / ↓ の前 / 次の項目) より先に働く。動きは下の「入力欄の補完」に従う |
+| Insert | 割り当ての `context` が `prompt-ime` の行のキー | 日本語入力を切り替える。オンのときは ASCII モードを切り替える。オンで未確定の文字があるときは、変換する・確定する・候補と文節を選ぶ。この表のほかの行と補完のウィンドウのキーより先に働く。未確定の文字があるときのほかのキーは、確定してから働く。動きは `features/prompt-ime.md` に従う |
+| Insert (補完のウィンドウに候補が並んでいるとき) | 割り当ての `context` が `prompt-completion` の行のキー | 候補を選ぶ・入れる・ウィンドウを閉じる。この表のほかの行 (`prompt-ime` の行を除く) の同じキー (Insert の Enter の改行、↑ / ↓ の前 / 次の項目) より先に働く。動きは下の「入力欄の補完」に従う |
 | Insert、Normal (開いた機能が Tab で問い合わせる候補を渡した欄) | Tab | 候補を入れる。動きは下の「入力欄の補完」に従う |
 | Insert | Ctrl+v | macOS では、アプリがクリップボードを読み、画像は開いた機能の貼り付けの処理に渡し、文字はカーソルの位置に入れる。ほかの端末ではブラウザに渡す。端末とページごとの扱いは `features/conversation.md`「貼り付けた画像」に従う |
 | どれでも | ブラウザの貼り付け | 画像は開いた機能の貼り付けの処理に渡し、文字はカーソルの位置に入れる |
@@ -856,8 +860,8 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 - 送ろうとした本文が空白だけのときは、エラーのお知らせ「内容が空です。書いてから送ってください」を出し、入力欄を開いたままにする。空で送れる欄 (例: 差し戻し) は、開く機能が指定する
 - 送るのに失敗したときは、入力欄を閉じず、本文を残す
 - 入力欄からは、動作の定義で `fromPrompt` を付けた動作とコマンド行だけを呼べる
-- 入力欄の動作 (`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`) は、ヘルプに出すために動作として登録する
-- 入力欄の動作を入力欄の外から呼ぶと、入力欄が開いていれば、送る・すぐ送る・前 / 次の項目を出す処理を呼ぶ。入力欄が閉じているときと、`prompt.complete` と `prompt.completion.` で始まる動作では、お知らせ「入力欄で使うキーです」を出す
+- 入力欄の動作 (`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.complete`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.ime.` で始まる動作) は、ヘルプに出すために動作として登録する
+- 入力欄の動作を入力欄の外から呼ぶと、入力欄が開いていれば、送る・すぐ送る・前 / 次の項目を出す処理を呼ぶ。入力欄が閉じているときと、`prompt.complete` と `prompt.completion.` と `prompt.ime.` で始まる動作では、お知らせ「入力欄で使うキーです」を出す
 - 入力欄の見た目: 地は raised、1px の枠 (操作中は accent、ほかは line)、角 8px、影は float とする。左右と下に 8px の余白を取る
 - 入力欄の上の段に、欄の名前 (12px 太字) と送り先 (12px の muted) を出す。引用があれば、引用の行を行番号つきで 5 行まで出し、残りは「…ほか <n> 行」とする
 - 本文は 10rem の高さまで伸ばし、それを超えたら欄の中でスクロールする
@@ -869,6 +873,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
   - 前 / 次の項目は、本文と一緒に、欄の名前、動詞、すぐ送る処理と動詞、Esc の説明を持つ。項目を移ると、入力欄はそれらに差し替える
   - 開いた機能が Tab で問い合わせる候補を渡した欄では、どちらのモードでも「Tab <補完の動詞>」を足す (例: プロジェクトの登録の欄の「Tab パスを補う」)
   - 開いた機能が補完のウィンドウを渡した欄では、Insert で、語の種類ごとに「<書き出しの文字> <語の種類の名前>」を足す (例: 会話の「/ スキル」「@ ファイル」)
+  - Insert では、「Ctrl+j 日本語入力」の案内を足す。出し方は `features/prompt-ime.md`「日本語入力のオンとオフ」に従う
   - 送る・閉じるキーの案内は入力欄の下の段だけに出す。ステータス行には出さない (「ステータス行」)
 - 貼り付けた画像があれば、本文と下の段のあいだに縮小を貼った順に横に並べ、入りきらなければ折り返す。縮小は高さ 80px、幅は縦横比を保って最大 160px とし、1px の line の枠と角 4px を付ける。左上に、地を raised にした 11px の等幅で 1 から始まる番号を重ねる
 - 縮小を読み込めない画像は、同じ大きさの枠に 12px の muted で「見つかりません」と出す
@@ -918,6 +923,7 @@ Space を押すと、ステータス行の上に、続けて押せるキーの�
 **ウィンドウを出す条件**: 次のすべてを満たすときに出す。1 つでも外れたら閉じる。
 
 - 入力欄が Insert で、IME の変換中でなく、入力欄にフォーカスがある
+- 日本語入力の未確定の文字が無い (`features/prompt-ime.md`「入力欄のほかの動きとの関係」)
 - カーソルが語の中にある
 - その語で Ctrl+e を押して閉じていない (下のキーの表)
 - 候補の求め方が、1 件以上の候補か、読み込み中か失敗の案内を返した。候補が 0 件なら出さない
@@ -1057,6 +1063,7 @@ Tab を押すたびに、本文の全体を開いた機能に渡して候補を�
 ステータス行は、画面のいちばん下に高さ 28px で置く。並べるものと値の書式は `features/status-line.md`「ステータス行の並び」「出す要素と書式」が正本で、本節は見た目の土台を持つ。
 
 - モードの札には、NORMAL、INSERT、REPLACE、VISUAL、VISUAL LINE、VISUAL BLOCK、COMMAND、TERMINAL、IMAGE (入力欄の画像の段) のどれかを出す
+- 入力欄の Insert で日本語入力がオンのあいだは、INSERT の後ろに「あ」(ASCII モードでは「A」) を付ける (`features/prompt-ime.md`「日本語入力のオンとオフ」)
 - 部品のウィンドウでは、モードの札に NORMAL、VISUAL LINE (行単位の選択)、INSERT (値の欄の文字の欄を書いているとき)、COMMAND (コマンド行と検索の欄) だけを出す
 - ターミナルの画面では、モードの札に TERMINAL (入力中)、NORMAL、VISUAL (文字単位の選択)、VISUAL LINE (行単位の選択)、COMMAND (コマンド行と検索の欄) だけを出す
 - モードの札は等幅 12px 太字、角 4px、字は ground にする。地は NORMAL が muted、INSERT と REPLACE が done、VISUAL と IMAGE が accent、COMMAND が ink、TERMINAL が doing である
