@@ -19,7 +19,6 @@ import {
 } from "../lib/files/markdown-images";
 import { markdown } from "../lib/files/markdown-syntax";
 import { renderMermaid } from "../lib/files/markdown-mermaid";
-import { imageLabel } from "../lib/files/markdown-table";
 import { highlighted } from "./highlighted";
 
 type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];
@@ -163,10 +162,19 @@ function ParagraphImages({ node, source }: { node: SyntaxNode; source: string })
   );
 }
 
-function InlineImage({ node, source }: { node: SyntaxNode; source: string }) {
+function InlineImage({
+  node,
+  source,
+  query,
+}: {
+  node: SyntaxNode;
+  source: string;
+  query: string | null;
+}) {
   const { base } = useContext(ImagesOfBlock);
   const { url, alt } = imageOf(node, (from, to) => source.slice(from, to), base);
-  if (url === null || !inCell(node)) return <span className="text-accent">{imageLabel(alt)}</span>;
+  if (url === null || !inCell(node))
+    return <span className="text-accent">{highlighted(imageLabel(alt), query)}</span>;
   return <BlockImage url={url} alt={alt} from={node.from} framed={false} />;
 }
 
@@ -283,7 +291,7 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
         </Fragment>
       );
     case "Image":
-      return <InlineImage key={key} node={node} source={source} />;
+      return <InlineImage key={key} node={node} source={source} query={query} />;
     case "Emphasis":
       return <em key={key}>{children(node, source, query)}</em>;
     case "StrongEmphasis":
@@ -334,11 +342,6 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
       );
     case "HorizontalRule":
       return <hr key={key} className="my-2 border-line" />;
-    case "Image": {
-      const [opening, closing] = node.getChildren("LinkMark");
-      const alt = opening && closing ? source.slice(opening.to, closing.from) : "";
-      return imageLabel(alt);
-    }
     case "Link":
       return (
         <span key={key} className="text-accent underline">
