@@ -242,7 +242,7 @@ export function subagentWindowLines(
       run.started?.payload.prompt ?? (index === 0 ? inputText(agent.launch, "prompt") : null);
     const request: LineInfo[] = [
       { kind: "separator", text: index === 0 ? "依頼" : "続きの依頼", seq: run.start.seq },
-      ...(prompt === null ? [] : textLines(prompt, run.start.seq)),
+      ...(prompt === null ? [] : textLines(prompt, run.start.seq, { markdown: true })),
       ...(run.started?.payload.prompt_truncated ? [truncatedNote] : []),
     ];
     return [...request, ...recordLines(run, display), ...endLines(run)];

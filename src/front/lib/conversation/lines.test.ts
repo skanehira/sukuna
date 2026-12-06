@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { eventLines } from "./lines";
+import { eventLines, type ResultSource } from "./lines";
 import type { Event } from "./types";
 
 const event = (seq: number, value: Omit<Event, "seq" | "createdAt">): Event =>
@@ -369,6 +369,51 @@ describe("会話の行", () => {
       { kind: "tool", text: "     二", seq: 4, seqLine: 1 },
       { kind: "tool", text: "     出力の一部は保存されていません", seq: 4 },
     ]);
+  });
+  it("（US-014）Agent と Task の結果の本文は、「⎿」と字下げを付けずに Markdown の行で出し、中の空行を残し、ほかのツールと実行の記録が無い結果は記号のまま空白の行を詰めて出す", () => {
+    const launched = (name: string) =>
+      event(3, {
+        type: "tool_use",
+        payload: {
+          tool_use_id: "t",
+          name,
+          input: { description: "調べる", prompt: "調べて" },
+          parent_tool_use_id: null,
+        },
+      }) as Extract<Event, { type: "tool_use" }>;
+    const opened = (source: ResultSource) =>
+      eventLines(
+        result(4, { content: "\n## 報告\n\n    字下げ\n- 項目\n  \n", truncated: true }),
+        "c1",
+        "/project",
+        null,
+        true,
+        source,
+      );
+    const summary = { kind: "tool", text: "  ▾ 結果を隠す (3 行)", seq: 4, id: "result:4" };
+    const truncation = { kind: "tool", text: "     出力の一部は保存されていません", seq: 4 };
+    const report = [
+      summary,
+      { kind: "text", text: "## 報告", seq: 4, seqLine: 1, markdown: true },
+      { kind: "text", text: "", seq: 4, seqLine: 2, markdown: true },
+      { kind: "text", text: "    字下げ", seq: 4, seqLine: 3, markdown: true },
+      { kind: "text", text: "- 項目", seq: 4, seqLine: 4, markdown: true },
+      truncation,
+    ];
+    const plain = [
+      summary,
+      { kind: "tool", text: "  ⎿  ## 報告", seq: 4, seqLine: 1 },
+      { kind: "tool", text: "         字下げ", seq: 4, seqLine: 3 },
+      { kind: "tool", text: "     - 項目", seq: 4, seqLine: 4 },
+      truncation,
+    ];
+
+    expect({
+      agent: opened({ use: launched("Agent"), follows: true }),
+      task: opened({ use: launched("Task"), follows: true }),
+      bash: opened({ use: bash, follows: true }),
+      unknown: opened({ follows: true }),
+    }).toEqual({ agent: report, task: report, bash: plain, unknown: plain });
   });
   it.each([
     {

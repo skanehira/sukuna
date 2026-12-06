@@ -9,7 +9,7 @@ import { IssueApiError, type IssueApi } from "./issue-api";
 import { IssueForm } from "./issue-form";
 import { createIssueDraft, type IssueDraft, type IssueTabStorage } from "./issue-draft";
 import { issueApi, issueView, tabStorage } from "./issue.test-support";
-import { itemTexts, lineView } from "../../items/item-window.test-support";
+import { itemRows, itemTexts, lineView } from "../../items/item-window.test-support";
 import { fakeAnthy } from "../../ime/anthy.test-support";
 import { createImeEngine, type ImeEngine } from "../../ime/engine";
 
@@ -112,9 +112,10 @@ it("確定済みの題名と本文は案内を添え、入力を開かない", a
   const { controller, editor } = mount(issueView());
   const guide = "(会話で AI に頼んで直します)";
   await waitFor(() =>
-    expect(itemTexts(editor().contentDOM).slice(1, 3)).toEqual([
+    expect(itemTexts(editor().contentDOM).slice(1, 4)).toEqual([
       `題名  予約を確保する  ${guide}`,
-      `本文  在庫がある場合に確保する ${guide}`,
+      `本文  ${guide}`,
+      "在庫がある場合に確保する",
     ]),
   );
   act(() => controller.place("main", 1, 0));
@@ -128,12 +129,44 @@ it("確定済みの題名と本文は案内を添え、入力を開かない", a
   expect(document.querySelectorAll(".cm-editor")).toHaveLength(0);
 });
 
+it("（US-004）本文は項目の行の下に Markdown として描かれ、装飾は項目の行とほかの欄に及ばず、かたまりの上の Enter と i で本文の入力欄が開く", async () => {
+  const body = "## 背景\n- 在庫を `確保` する\n\n| 案 | 期限 |\n| --- | --- |\n| A | 30 分 |";
+  const { controller, editor } = mount(issueView({ state: "draft", body }));
+  await waitFor(() => expect(editor().contentDOM.querySelector("h2")?.textContent).toBe("背景"));
+  const rows = itemRows(editor().contentDOM);
+  const decorated = (row: HTMLElement) =>
+    [...row.querySelectorAll("h2, li, code, th, td")].map((part) => part.textContent);
+
+  expect(itemTexts(editor().contentDOM).slice(2, 6)).toEqual([
+    "本文  ",
+    "背景在庫を 確保 する",
+    "案期限A30 分",
+    "親  ",
+  ]);
+  expect(rows.slice(2, 6).map(decorated)).toEqual([
+    [],
+    ["背景", "在庫を 確保 する", "確保"],
+    ["案", "期限", "A", "30 分"],
+    [],
+  ]);
+
+  act(() => controller.place("main", 3, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+  await screen.findByRole("textbox", { name: "本文" });
+  expect(controller.snapshot().prompt?.initialText).toBe(body);
+  act(() => controller.closePrompt(body));
+  expect(controller.snapshot().prompt).toBeNull();
+  act(() => controller.place("main", 5, 0));
+  fireEvent.keyDown(editor().contentDOM, { key: "i" });
+  await screen.findByRole("textbox", { name: "本文" });
+});
+
 it("閉じた issue は全項目の代わりに再開を案内し、優先度の入力を開かない", async () => {
   const { controller } = mount(issueView({ state: "done", closedAt: 50 }));
   await waitFor(() => {
     expect(screen.getByText("閉じた issue は直せません。再開してから直します。")).toBeVisible();
   });
-  act(() => controller.place("main", 5, 0));
+  act(() => controller.place("main", 6, 0));
   expect(controller.currentLine()?.id).toBe("priority");
   await act(() => controller.run("prompt.open"));
   expect(controller.snapshot().prompt).toBeNull();
@@ -141,8 +174,8 @@ it("閉じた issue は全項目の代わりに再開を案内し、優先度の
 });
 
 it.each([
-  { index: 3, label: "親", text: "親 issue", message: "親は issue の番号で書いてください" },
-  { index: 4, label: "依存", text: "abc", message: "依存は issue の番号で書いてください" },
+  { index: 4, label: "親", text: "親 issue", message: "親は issue の番号で書いてください" },
+  { index: 5, label: "依存", text: "abc", message: "依存は issue の番号で書いてください" },
 ])("無効な $label をサーバーへ送らず欄に残す", async ({ index, label, text, message }) => {
   const issue = issueView({ state: "draft" });
   const update = vi.fn(async () => issue);
@@ -163,7 +196,7 @@ it("確定した issue の優先度は高・中・低の選択肢だけを出し
   const issue = issueView({ state: "triage", priority: "medium" });
   const update = vi.fn(async () => issue);
   const { controller, editor } = mount(issue, { update });
-  act(() => controller.place("main", 5, 0));
+  act(() => controller.place("main", 6, 0));
   fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
   const options = [...screen.getByRole("menu").querySelectorAll('[role="menuitemradio"]')].map(
     (option) => option.textContent,
@@ -183,8 +216,8 @@ it("優先度の無い確定した issue の優先度の欄は「なし」と出
     const update = vi.fn(async () => issue);
     const { controller, editor } = mount(issue, { update });
     await act(async () => {});
-    act(() => controller.place("main", 5, 0));
-    const shown = itemTexts(editor().contentDOM)[5];
+    act(() => controller.place("main", 6, 0));
+    const shown = itemTexts(editor().contentDOM)[6];
     fireEvent.keyDown(editor().contentDOM, { key: "a", ctrlKey: true });
     fireEvent.keyDown(editor().contentDOM, { key: "x", ctrlKey: true });
     await act(async () => {
@@ -192,7 +225,7 @@ it("優先度の無い確定した issue の優先度の欄は「なし」と出
     });
 
     expect(shown).toBe("優先度  なし");
-    expect(itemTexts(editor().contentDOM)[5]).toBe("優先度  なし");
+    expect(itemTexts(editor().contentDOM)[6]).toBe("優先度  なし");
     expect(update).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
@@ -204,7 +237,7 @@ it("優先度で Ctrl+x を押して 500 ミリ秒たつ前に別の画面へ移
   const update = vi.fn(async () => issue);
   const { controller, editor, notify, unmount } = mount(issue, { update });
   await act(async () => {});
-  act(() => controller.place("main", 5, 0));
+  act(() => controller.place("main", 6, 0));
   fireEvent.keyDown(editor().contentDOM, { key: "x", ctrlKey: true });
 
   act(() => {
@@ -245,7 +278,7 @@ it("題名の欄で Enter を押して書いて Enter を押すと、その項�
     fireEvent.change(input, { target: { value: "新しい題名" } });
     fireEvent.keyDown(input, { key: "Enter" });
   });
-  act(() => controller.place("main", 5, 0));
+  act(() => controller.place("main", 6, 0));
   fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
   const options = [...screen.getByRole("menu").querySelectorAll('[role="menuitemradio"]')].map(
     (option) => option.textContent,
@@ -272,7 +305,7 @@ it("親の欄に全角の番号を書いて保存すると 40 を送り、読み
     return server;
   });
   const { controller, editor } = mount(server, { update, get: async () => server });
-  act(() => controller.place("main", 3, 0));
+  act(() => controller.place("main", 4, 0));
   fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
   await act(async () => {
     const input = screen.getByRole("textbox", { name: "親" });
@@ -281,7 +314,7 @@ it("親の欄に全角の番号を書いて保存すると 40 を送り、読み
   });
 
   expect(update).toHaveBeenCalledExactlyOnceWith("i", { parentNumber: 40 });
-  await waitFor(() => expect(itemTexts(editor().contentDOM)[3]).toBe("親  #40"));
+  await waitFor(() => expect(itemTexts(editor().contentDOM)[4]).toBe("親  #40"));
 });
 
 it("保存せず閉じた本文を同じ項目で開き直すと、書きかけが戻る", async () => {

@@ -1508,6 +1508,80 @@ it("改行を含む質問文と回答は 1 行ずつに分けて表示し、選�
   }
 });
 
+it("（US-016）質問の文の行にだけ Markdown の印を付け、選択肢・メニュー・送る前の回答の行には付けない", async () => {
+  const { f, disconnect } = await answeringFixture([
+    { ...firstQuestion, question: "どれにしますか?\n```ts\nconst a = 1;" },
+    { ...anotherQuestion, question: "**次の問い**" },
+  ]);
+  f.data.pendingAnswers = { questionSeq: 2, answers: { "0": { choices: [], text: "**回答**" } } };
+  await f.session.refresh();
+  const question = (kind: "ask" | "text", text: string, seqLine: number) => ({
+    kind,
+    text,
+    seq: 2,
+    seqLine,
+    markdown: true,
+  });
+  const choice = (index: number, choice: number, text: string, seqLine: number) => ({
+    kind: "menu",
+    text,
+    cols: [text],
+    action: `conversation.choice.${index}.${choice}`,
+    done: false,
+    group: `question:${index}`,
+    seq: 2,
+    seqLine,
+  });
+
+  try {
+    expect(f.lines().filter((line) => line.seq === 2)).toEqual([
+      question("ask", "Q1. どれにしますか?", 0),
+      question("text", "```ts", 1),
+      question("text", "const a = 1;", 2),
+      choice(0, 0, "方式A", 3),
+      choice(0, 1, "方式B", 4),
+      {
+        kind: "menu",
+        text: "Q1 に文章で答える",
+        action: "conversation.answer.0",
+        group: "question:0",
+        seq: 2,
+        seqLine: 5,
+      },
+      {
+        kind: "text",
+        text: "→ あなたの回答 (まだ送っていない): **回答**",
+        noQuote: true,
+        seq: 2,
+        seqLine: 6,
+      },
+      question("ask", "Q2. **次の問い**", 7),
+      choice(1, 0, "方式A", 8),
+      choice(1, 1, "方式B", 9),
+      {
+        kind: "menu",
+        text: "Q2 に文章で答える",
+        action: "conversation.answer.1",
+        group: "question:1",
+        seq: 2,
+        seqLine: 10,
+      },
+      {
+        kind: "menu",
+        text: "回答をまとめて送る (1 / 2 件)  答えていない質問が 1 件ある",
+        cols: ["回答をまとめて送る (1 / 2 件)", "答えていない質問が 1 件ある"],
+        action: "conversation.answers.send",
+        group: "send",
+        seq: 2,
+        main: true,
+        seqLine: 11,
+      },
+    ]);
+  } finally {
+    disconnect();
+  }
+});
+
 it.each([
   ["Q1: 最初の質問", "Q2. 新しい質問"],
   ["Q1. 最初の質問", "Q2：新しい質問"],

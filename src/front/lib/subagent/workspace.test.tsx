@@ -375,3 +375,56 @@ it("サブエージェントの表示で、ツールの実行のまとまり・�
     ]),
   );
 });
+
+it("（US-082）途中までを出した依頼の閉じていないコードの囲みは、切れたことを出す行と後ろの記録の行に及ばない", async () => {
+  const { session } = await mount("c", [
+    {
+      seq: 6,
+      createdAt: at,
+      type: "tool_use",
+      payload: {
+        tool_use_id: "agent2",
+        name: "Agent",
+        input: { description: "在庫を調べる", prompt: "" },
+        parent_tool_use_id: null,
+      },
+    },
+    {
+      seq: 7,
+      createdAt: at,
+      type: "subagent_started",
+      payload: {
+        task_id: "a2",
+        run_id: null,
+        agent_tool_use_id: "agent2",
+        tool_use_id: "agent2",
+        background: true,
+        description: "在庫を調べる",
+        subagent_type: null,
+        prompt: "## 依頼\n```ts\nconst a = 1;",
+        prompt_truncated: true,
+      },
+    },
+    {
+      seq: 8,
+      createdAt: at,
+      type: "assistant_text",
+      payload: { text: "**読みます**", parent_tool_use_id: "agent2" },
+    },
+  ]);
+  act(() => session.openSubagent?.("agent2"));
+  const shown = await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+  const parts = (selector: string) =>
+    [...lineView(shown).contentDOM.querySelectorAll(selector)].map((part) => part.textContent);
+
+  expect(parts(".cm-file-code-line")).toEqual(["const a = 1;"]);
+  expect(parts(".cm-file-strong")).toEqual(["読みます"]);
+  expect(text(lineView(shown)).slice(4, 10)).toEqual([
+    "依頼",
+    "## 依頼",
+    "```ts",
+    "const a = 1;",
+    "(長いため途中までを出しています)",
+    "AI",
+  ]);
+});

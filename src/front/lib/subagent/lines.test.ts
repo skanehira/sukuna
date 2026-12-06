@@ -238,6 +238,44 @@ describe("サブエージェントの表示", () => {
       stopped: ["依頼", "調べるの依頼", "AI", "30 日です", "報告", "理由", "止まりました"],
     });
   });
+  it("（US-082）依頼と続きの依頼の文の行にだけ Markdown の印と回の始まりの seq を付け、札の行と切れたことを出す行には付けない", () => {
+    const lines = subagentWindowLines(
+      collectSubagents(
+        log(
+          launch("a", "調べる"),
+          started("a", { prompt: "## 依頼\n```ts\nconst a", prompt_truncated: true }),
+          ended("a", "completed", "済み"),
+          {
+            type: "tool_use",
+            payload: { tool_use_id: "s", name: "SendMessage", input: {}, parent_tool_use_id: null },
+          },
+          started("a", { tool_use_id: "s", prompt: "- **60 日** の場合も" }),
+        ),
+      )[0],
+      display,
+    );
+    const request = (text: string, seq: number, seqLine: number) => ({
+      kind: "text",
+      text,
+      seq,
+      seqLine,
+      markdown: true,
+    });
+
+    expect(lines.slice(4)).toEqual([
+      { kind: "separator", text: "依頼", seq: 2 },
+      request("## 依頼", 2, 0),
+      request("```ts", 2, 1),
+      request("const a", 2, 2),
+      { kind: "note", text: "(長いため途中までを出しています)" },
+      { kind: "separator", text: "報告", seq: 3 },
+      { kind: "text", text: "済み", seq: 3, seqLine: 0, markdown: true },
+      { kind: "separator", text: "完了しました", seq: 3 },
+      { kind: "separator", text: "続きの依頼", seq: 5 },
+      request("- **60 日** の場合も", 5, 0),
+      { kind: "note", text: "動作中…" },
+    ]);
+  });
   it("切れた依頼の文と報告には、切れたことを出す", () => {
     const events = log(
       launch("a", "調べる"),

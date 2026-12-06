@@ -51,10 +51,10 @@ const design: DesignResponse = {
 it("方針と確かめたい点、変更前後のファイルの行を表示する", () => {
   expect(designLines(design)).toEqual([
     { kind: "heading", text: "修正方針" },
-    { kind: "text", text: "在庫を先に確保する。" },
-    { kind: "text", text: "期限は 30 分。" },
+    { kind: "text", text: "在庫を先に確保する。", markdown: true, id: "design-policy:0" },
+    { kind: "text", text: "期限は 30 分。", markdown: true, id: "design-policy:0" },
     { kind: "heading", text: "AI が確かめたい点  1 件" },
-    { kind: "text", text: "期限はよいですか?" },
+    { kind: "text", text: "期限はよいですか?", markdown: true, id: "design-check:0" },
     {
       kind: "heading",
       text: "設計書の差分  docs/stock.md",
@@ -79,6 +79,57 @@ it("方針と確かめたい点、変更前後のファイルの行を表示す�
     { kind: "menu", text: "承認して実装へ進める", action: "design.approve" },
     { kind: "menu", text: "指摘を書いて差し戻す", action: "design.reject" },
   ]);
+});
+
+it("（US-009）修正方針は空行で段落のかたまりに分け、確かめたい点は改行と空行を保って 1 件ずつ 1 つのかたまりにし、見出しの行には印を付けない", () => {
+  const lines = designLines({
+    ...design,
+    policy: "## 方針\n- 期限は 30 分\n\n```ts\na\n\nb\n```",
+    checks: [
+      "期限は 30 分で\n\nよいですか?",
+      "| 案 | 期限 |\n| --- | --- |\n| A | `30 分` |\n\nどちらにしますか?",
+    ],
+    files: [],
+  });
+  const policy = (text: string, block: number) => ({
+    kind: "text",
+    text,
+    markdown: true,
+    id: `design-policy:${block}`,
+  });
+  const check = (text: string, point: number) => ({
+    kind: "text",
+    text,
+    markdown: true,
+    id: `design-check:${point}`,
+  });
+  expect(lines.slice(0, 17)).toEqual([
+    { kind: "heading", text: "修正方針" },
+    policy("## 方針", 0),
+    policy("- 期限は 30 分", 0),
+    policy("```ts", 1),
+    policy("a", 1),
+    policy("", 1),
+    policy("b", 1),
+    policy("```", 1),
+    { kind: "heading", text: "AI が確かめたい点  2 件" },
+    check("期限は 30 分で", 0),
+    check("", 0),
+    check("よいですか?", 0),
+    check("| 案 | 期限 |", 1),
+    check("| --- | --- |", 1),
+    check("| A | `30 分` |", 1),
+    check("", 1),
+    check("どちらにしますか?", 1),
+  ]);
+});
+
+it.each([
+  { checks: [" \n ", "期限は?"], shown: ["AI が確かめたい点  1 件", "期限は?"] },
+  { checks: ["", " \n\t"], shown: ["AI が確かめたい点  0 件", "ありません"] },
+])("空白だけの確かめたい点は出さず件数にも数えない ($checks)", ({ checks, shown }) => {
+  const lines = designLines({ ...design, checks, files: [] }).map(({ text }) => text);
+  expect(lines.slice(lines.indexOf("期限は 30 分。") + 1, -4)).toEqual(shown);
 });
 
 it("変更がなければ空である理由を出し、差分の読み取り失敗はその文を表示する", () => {
@@ -570,7 +621,7 @@ it("表示を取り直して差分の上に行が増えても、カーソルは�
   });
   try {
     act(() => view.controller.place("main", 7, 0));
-    policy = `${design.policy}\n戻すときは在庫を返す。`;
+    policy = `${design.policy}\n\n戻すときは在庫を返す。`;
     await act(async () => refresh());
     await waitFor(() => expect(screen.getByText("戻すときは在庫を返す。")).toBeVisible());
 
@@ -625,6 +676,21 @@ it.each(["<CR>", "zo"])("畳んだ「残り n 行」の行には番号が出ず�
       number: "",
       last: expect.any(HTMLElement),
     });
+  } finally {
+    act(() => view.dispose());
+  }
+});
+
+it("（US-009）閉じていないコードの囲みを含む確かめたい点の次の点は、コードとして描かれない", async () => {
+  const view = await renderReview(0, {
+    stockFetch: stockServer().stockFetch,
+    get: async () => ({ ...design, checks: ["```ts\nconst a = 1;", "**次の点**"] }),
+  });
+
+  try {
+    expect(screen.getByText("const a = 1;").closest("pre")).not.toBeNull();
+    expect(screen.getByText("次の点").tagName).toBe("STRONG");
+    expect(screen.getByText("次の点").closest("pre")).toBeNull();
   } finally {
     act(() => view.dispose());
   }

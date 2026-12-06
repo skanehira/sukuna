@@ -156,6 +156,7 @@ function splitLines(line: LineInfo): LineInfo[] {
       text,
       seq: line.seq,
       ...(line.noQuote ? { noQuote: true as const } : {}),
+      ...(line.markdown ? { markdown: true as const } : {}),
     })),
   ];
 }
@@ -902,6 +903,7 @@ export class ConversationSession {
           kind: "ask",
           text: `Q${index + 1}. ${withoutNumber(item.question)}`,
           seq: question.seq,
+          markdown: true,
         }),
         ...choices,
         ...(pending
