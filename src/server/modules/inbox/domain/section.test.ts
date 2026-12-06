@@ -15,6 +15,7 @@ const idle: ConversationFacts = {
   developerTurn: false,
   backgroundAlive: false,
   backgroundWaiting: false,
+  backgroundTasks: 0,
 };
 const row = (section: string, reason: string) => ({ section, reason });
 describe("一覧のセクション", () => {
@@ -40,6 +41,45 @@ describe("一覧のセクション", () => {
       ).toEqual(expected);
     },
   );
+  it.each([
+    {
+      state: "生きている裏のタスクがある",
+      facts: { backgroundAlive: true, backgroundWaiting: true, backgroundTasks: 1 },
+      expected: row("working", "background_waiting"),
+    },
+    {
+      state: "終わった裏のタスクが残る",
+      facts: { backgroundTasks: 1 },
+      expected: row("working", "background_finished"),
+    },
+    {
+      state: "反応しない裏のタスクだけが残る",
+      facts: { backgroundWaiting: true },
+      expected: row("instruction", "turn_ended"),
+    },
+    {
+      state: "判断待ちの質問と生きている裏のタスクがある",
+      facts: {
+        unansweredQuestions: 1,
+        backgroundAlive: true,
+        backgroundWaiting: true,
+        backgroundTasks: 1,
+      },
+      expected: row("decision", "question"),
+    },
+  ])("（US-078）番を終えた開発者の会話で、$state ときの行", ({ facts, expected }) => {
+    expect(conversationSection({ ...idle, ...facts }, false)).toEqual(expected);
+  });
+  it("（US-078）issue の行で終わった裏のタスクが残ると、最後の番が開発者の発言で始まっていても作業中に置く", () => {
+    expect(
+      issueSection(
+        "implementing",
+        null,
+        { ...idle, backgroundTasks: 1, developerTurn: true },
+        false,
+      ),
+    ).toEqual(row("working", "background_finished"));
+  });
   it("閉じた会話はスレッドが判断待ちでも載せず、開いた会話はスレッドを優先する", () => {
     expect([
       conversationSection({ ...idle, closedAt: 1 }, true),

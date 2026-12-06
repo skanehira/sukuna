@@ -100,6 +100,9 @@ export function statusText(
     case "background_waiting":
       status = waitingStatusText(input.backgroundWait?.tasks ?? []);
       break;
+    case "background_finished":
+      status = "裏の作業が終わり、続きを進めています";
+      break;
     case "working":
       break;
   }

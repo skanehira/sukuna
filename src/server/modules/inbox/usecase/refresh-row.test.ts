@@ -29,6 +29,7 @@ function implementing(backgroundWait: BackgroundWait | null): InboxProject {
     lastActivityAt: 100,
     closedAt: null,
     backgroundWait,
+    backgroundTasks: 0,
     events: [
       {
         seq: 1,

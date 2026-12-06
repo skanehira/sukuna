@@ -21,6 +21,7 @@ export type InboxConversation = {
   lastActivityAt: number | null;
   closedAt: number | null;
   backgroundWait: BackgroundWait | null;
+  backgroundTasks: number;
   events: ProgressEvent[];
   questions: string[];
 };

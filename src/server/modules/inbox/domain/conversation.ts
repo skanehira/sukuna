@@ -16,6 +16,7 @@ export function conversationFacts(c: InboxConversation): ConversationFacts {
     developerTurn: lastTurn(c.events)?.origin === "developer",
     backgroundAlive: c.backgroundWait?.tasks.some((task) => task.alive) ?? false,
     backgroundWaiting: c.backgroundWait !== null,
+    backgroundTasks: c.backgroundTasks,
   };
 }
 export function issueActiveState(issue: InboxIssue): string {

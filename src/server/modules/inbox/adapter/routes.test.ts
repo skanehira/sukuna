@@ -255,6 +255,25 @@ describe("一覧のHTTP APIとSQLite", () => {
       urgent: [expectedCard({ status: "済みました", notice: "済みました" })],
     });
   });
+  it("（US-078）開発者が始めた会話で、終わった裏のタスクが残って AI が続きを進めているあいだは、会話のカラムに作業中として返す", async () => {
+    f.conversation("c", { runState: "idle", lastSeq: 2, recapSeq: 2, backgroundTasks: 1 });
+    f.event("c", 1, "user_message", { text: "実装して", origin: "developer" });
+    f.event("c", 2, "turn_end");
+
+    const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+
+    expect(boardOf(body)).toEqual({
+      ...emptyBoard,
+      chat: [
+        expectedCard({
+          ...working,
+          section: "working",
+          reason: "background_finished",
+          status: "裏の作業が終わり、続きを進めています",
+        }),
+      ],
+    });
+  });
   it("スレッドの判断待ちを畳み、未読のidleスレッドを数え、最新活動を全会話から取る", async () => {
     f.issue("i", 1, { state: "ready" });
     f.conversation("impl", { kind: "impl", issueId: "i" });

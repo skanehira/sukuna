@@ -49,6 +49,7 @@ it.each([
   ],
   ["working", {}, "", ""],
   ["summarizing", {}, "応答をまとめています", ""],
+  ["background_finished", {}, "裏の作業が終わり、続きを進めています", ""],
   ["flow_waiting", { flowPaused: true, stageExcluded: true }, "自動フローを一時停止しています", ""],
   ["flow_waiting", { stageExcluded: true }, "自動で処理しない段階です", ""],
   ["flow_waiting", {}, "開始を待っています", ""],

@@ -60,6 +60,7 @@ function implConversation(values: Partial<InboxConversation> = {}): InboxConvers
     lastActivityAt: 10,
     closedAt: null,
     backgroundWait: null,
+    backgroundTasks: 0,
     events: [],
     questions: [],
     ...values,
