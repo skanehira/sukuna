@@ -22,15 +22,14 @@ export function StatusLine({
   text: string;
   working?: ReactNode;
 }) {
+  const mode = state.modalInsert ? "INSERT" : state.mode;
   return (
     <div
       role="status"
       className="flex h-7 shrink-0 items-center gap-4 overflow-hidden border-t border-line bg-ground px-2 text-xs"
     >
-      <span
-        className={`shrink-0 rounded font-mono px-2 font-bold text-ground ${colors[state.mode]}`}
-      >
-        {state.mode}
+      <span className={`shrink-0 rounded font-mono px-2 font-bold text-ground ${colors[mode]}`}>
+        {mode}
       </span>
       {disconnected ? <span className="shrink-0 font-bold text-wait">つながりません</span> : null}
       {text ? (

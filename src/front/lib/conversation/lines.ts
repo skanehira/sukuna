@@ -1,6 +1,6 @@
 import { bandAfter, type Band } from "../../buffer/band";
 import type { LineInfo } from "../../buffer/line";
-import type { Event, Project } from "./types";
+import type { Event } from "./types";
 
 const RESULT_HEAD = "  ⎿  ";
 const RESULT_INDENT = "     ";
@@ -374,37 +374,4 @@ export function eventLines(
     default:
       return [];
   }
-}
-export function switchLines(projects: Project[], currentProject?: string): LineInfo[] {
-  return projects.flatMap((project) => [
-    { kind: "heading" as const, text: project.name },
-    ...project.conversations.map((conversation): LineInfo => ({
-      kind: "row",
-      text: `会話: ${conversation.title}`,
-      id: `conversation:${conversation.id}`,
-      target: { url: `/conversations/${encodeURIComponent(conversation.id)}` },
-    })),
-    ...project.issues
-      .filter((issue) => !["draft", "done", "withdrawn"].includes(issue.state))
-      .map((issue): LineInfo => ({
-        kind: "row",
-        text: `#${issue.number} ${issue.title}`,
-        id: `issue:${issue.id}`,
-        target: { url: `/issues/${encodeURIComponent(issue.id)}` },
-      })),
-    {
-      kind: "menu" as const,
-      text: `${project.name} で会話を始める`,
-      action: `conversation.start.${project.id}`,
-    },
-    ...(project.id === currentProject
-      ? [
-          {
-            kind: "menu" as const,
-            text: "worktree を作って会話を始める",
-            action: `conversation.worktree.${project.id}`,
-          },
-        ]
-      : []),
-  ]);
 }

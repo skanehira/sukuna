@@ -11,6 +11,7 @@ import type { ConversationApi } from "./conversation/types";
 import { ConversationApiError } from "./conversation/api";
 import { parseRoute, type Route } from "./routes";
 import type { StockApi } from "./stock/api";
+import type { StartProject } from "./conversation/start-modal";
 import { openTerminalSchema, terminalOpenedSchema } from "../../shared/api/terminal";
 import type { WorktreeApi } from "./worktree-api";
 import { createWorktreeLocation, worktreeSelection } from "./worktree-location";
@@ -208,6 +209,10 @@ export function createWorktreeWorkspace({
           ),
         }),
       );
+    },
+    screenProject(route: Route): StartProject | null {
+      const record = route.kind === "terminal" && route.id ? read(route.id) : undefined;
+      return record ? { id: record.input.projectId, name: record.projectName } : null;
     },
     renderRight(view: RightView) {
       if (view.view !== worktreeView) return null;

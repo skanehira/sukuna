@@ -6,10 +6,6 @@ import { getCM } from "@replit/codemirror-vim";
 import { EditorView } from "@codemirror/view";
 import { Buffer, type BufferHandle } from "./Buffer";
 import { App } from "../App";
-import {
-  ConversationSwitch,
-  registerConversationSwitch,
-} from "../components/conversation/ConversationSwitch";
 import { Tree } from "../components/tree";
 import { createConversationApi } from "../lib/conversation/api";
 import { createBrowserController } from "../lib/browser";
@@ -25,6 +21,7 @@ import { PositionStore } from "./position-store";
 import type { KeymapConfig, KeymapEntry } from "./keymap/registry";
 import type { LineInfo } from "./line";
 import { lineView } from "../items/item-window.test-support";
+import { ConversationLinks, linksTitle, linksView } from "./right-links.test-support";
 
 const lines: LineInfo[] = [
   { kind: "text", text: "本文" },
@@ -1358,7 +1355,7 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
   }
 }, 15000);
 
-it("開いたままの右の切り替え画面から別会話へ移動して、Ctrl+o で元の右の行へ戻る", async () => {
+it("開いたままの右のウィンドウから別会話へ移動して、Ctrl+o で元の右の行へ戻る", async () => {
   const path = "/conversations/c1";
   window.history.replaceState(null, "", path);
   window.sessionStorage.clear();
@@ -1380,7 +1377,6 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
       ],
     }),
   );
-  const unregister = registerConversationSwitch(controller);
   const mounted = render(
     <StrictMode>
       <SWRConfig value={{ provider: () => new Map() }}>
@@ -1394,11 +1390,7 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
               <Buffer side="main" lines={[{ kind: "text", text: id ?? "" }]} onReady={() => {}} />
             ),
           })}
-          renderRight={(view) =>
-            view.view === "conversation-switch" ? (
-              <ConversationSwitch api={api} controller={controller} />
-            ) : null
-          }
+          renderRight={(view) => (view.view === linksView ? <ConversationLinks api={api} /> : null)}
         />
       </SWRConfig>
     </StrictMode>,
@@ -1410,9 +1402,9 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
     await act(async () => fireEvent.keyDown(view.contentDOM, { key: value, ctrlKey }));
   };
   const choose = (view: EditorView, text: string) => {
-    const element = within(
-      screen.getByRole("region", { name: "会話を始める・切り替える" }),
-    ).getByText(text, { exact: true });
+    const element = within(screen.getByRole("region", { name: linksTitle })).getByText(text, {
+      exact: true,
+    });
     act(() => {
       view.focus();
       view.dispatch({ selection: { anchor: view.posAtDOM(element) } });
@@ -1422,18 +1414,17 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
   try {
     const main = getEditor(await screen.findByRole("region", { name: "会話 c1" }));
     act(() => main.focus());
-    await key(main, " ");
-    await key(main, "n");
-    const right = await screen.findByRole("region", { name: "会話を始める・切り替える" });
+    act(() => controller.openRight({ view: linksView, target: "" }));
+    const right = await screen.findByRole("region", { name: linksTitle });
     await within(right).findByText("会話: 別の会話", { exact: true });
     const view = getEditor(right);
     choose(view, "会話: 別の会話");
     await key(view, "Enter");
     expect(window.location.pathname).toBe("/conversations/c2");
     await screen.findByRole("region", { name: "会話 c2" });
-    expect(
-      getEditor(screen.getByRole("region", { name: "会話を始める・切り替える" })).contentDOM,
-    ).toBe(view.contentDOM);
+    expect(getEditor(screen.getByRole("region", { name: linksTitle })).contentDOM).toBe(
+      view.contentDOM,
+    );
     choose(view, "会話: 三番目の会話");
     await key(view, "o", true);
     expect(window.location.pathname).toBe(path);
@@ -1450,7 +1441,6 @@ it("開いたままの右の切り替え画面から別会話へ移動して、C
     expect(currentLine(view)).toBe("会話: 三番目の会話");
   } finally {
     mounted.unmount();
-    unregister();
     dispose();
   }
 }, 15000);

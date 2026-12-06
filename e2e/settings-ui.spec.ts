@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { capture } from "./evidence";
+import { startInProjectDirectory } from "./start-conversation";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
@@ -47,11 +48,7 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
   );
   await capture(another, "新しいキーを反映したヘルプと動作の名前");
 
-  await page.keyboard.press("Space");
-  await page.keyboard.press("n");
-  await expect(page.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
+  await startInProjectDirectory(page, "shop-api");
   const conversation = page.getByRole("region", { name: /^会話: / });
   const conversationBuffer = conversation.getByRole("textbox", { name: "バッファ" });
   await expect(conversationBuffer).toBeFocused();

@@ -27,7 +27,8 @@ import { ulid } from "ulid";
 import { createInboxApi, InboxStore } from "./lib/inbox-store";
 import { InboxPage } from "./pages/inbox";
 import { registerBoardActions } from "./components/board/Board";
-import { ProjectPage } from "./pages/project";
+import { ProjectPage, shownProject } from "./pages/project";
+import { settingsProject } from "./pages/settings";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./components/tree";
 import type { ScreenLoader } from "./App";
 import { createBrowserNotifications } from "./lib/notifications";
@@ -147,6 +148,11 @@ const conversations = createConversationWorkspace(
       motion: reducedMotionPreference(window),
     },
     stock: stockApi,
+    screenProject: (route) =>
+      shownProject(inbox, route) ??
+      issues.screenProject(route) ??
+      worktrees.screenProject(route) ??
+      settingsProject(inbox.projects, route),
     lifecycle: {
       api: createLifecycleApi(request),
       openExternal: (url) => {

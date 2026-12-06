@@ -9,10 +9,8 @@ import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { createLifecycleWorkspace, type LifecycleOptions } from "../lifecycle/workspace";
 import { ItemWindow } from "../../items/ItemWindow";
 import type { BufferController } from "../../buffer/controller";
-import {
-  ConversationSwitch,
-  registerConversationSwitch,
-} from "../../components/conversation/ConversationSwitch";
+import { registerConversationStart } from "../../components/conversation/ConversationStart";
+import type { StartProject } from "./start-modal";
 import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { RecapPanel } from "../../components/recap/RecapPanel";
 import { RecapSession } from "../recap/session";
@@ -58,6 +56,7 @@ export function createConversationWorkspace(
     verifyConnection,
     progress,
     stock: stockApi,
+    screenProject,
   }: {
     progress?: Pick<WorkMonitorOptions, "api" | "storage" | "motion">;
     recap?: { api: RecapApi; storage: TabStorage };
@@ -68,6 +67,7 @@ export function createConversationWorkspace(
     files?: FilesApi;
     verifyConnection?: (signal: AbortSignal) => Promise<boolean>;
     stock?: StockApi;
+    screenProject?: (route: Route) => StartProject | null;
   } = {},
 ) {
   const sessions = new Map<string, ConversationSession>();
@@ -690,20 +690,19 @@ export function createConversationWorkspace(
         const recap = sessions.get(view.target)?.recap;
         return recap ? <RecapPanel key={view.target} recap={recap} /> : null;
       }
-      if (view.view !== "conversation-switch") return lifecycle?.right(view) ?? null;
-      const route = parseRoute(controller.options.url ?? "/");
-      const currentProject =
-        route.kind === "project" ? route.id : projectForConversation(route.id ?? "");
-      return (
-        <ConversationSwitch api={api} controller={controller} currentProject={currentProject} />
-      );
+      return lifecycle?.right(view) ?? null;
     },
     projectForConversation,
     subscribeChanges,
     openClosing: (id: string, title: string, origin: string) =>
       lifecycle?.openFromRow(id, title, origin),
     start() {
-      const unregister = registerConversationSwitch(controller);
+      const unregister = registerConversationStart(controller, api, () => {
+        const route = parseRoute(controller.options.url ?? "/");
+        if (route.kind !== "conversation") return screenProject?.(route) ?? null;
+        const conversation = storedConversation(route.id ?? "");
+        return conversation ? { id: conversation.projectId, name: conversation.projectName } : null;
+      });
       const unregisterLifecycle = lifecycle?.start();
       const unsubscribeFileFocus = progress && controller.subscribe(releaseUnavailableFileFocus);
       const unregisterTimeline = progress

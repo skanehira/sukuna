@@ -1,6 +1,6 @@
 import { includesConflict, proposeKeymapChange } from "../lib/keymap-commands";
 import type { ChangeDesc } from "@codemirror/state";
-import { createContext } from "react";
+import { createContext, type ReactNode } from "react";
 import {
   ActionRegistry,
   type ActionContext,
@@ -129,9 +129,15 @@ export type BufferSnapshot = {
   notice: { message: string; kind: "error" | "info" } | null;
   field?: "text" | "choice" | null;
   imageModal: ImageModal | null;
+  modal: FeatureModal | null;
+  modalInsert: boolean;
 };
 export type ImageModal = { urls: readonly string[]; index: number };
-type ImageReturn = { side: string; position?: SavedPosition; line?: LineInfo };
+export type FeatureModal = {
+  content: ReactNode;
+  receiveKey(this: void, event: KeyboardEvent): void;
+};
+type ModalReturn = { side: string; position?: SavedPosition; line?: LineInfo };
 export type ControllerOptions = {
   positions?: PositionStore;
   rightViews?: ReadonlySet<string>;
@@ -192,7 +198,8 @@ export class BufferController {
   private opening = 0;
   private interaction = 0;
   private restoration: PendingJump | null = null;
-  private imageReturn: ImageReturn | null = null;
+  private imageReturn: ModalReturn | null = null;
+  private modalReturn: ModalReturn | null = null;
   constructor(options: ControllerOptions = {}) {
     this.options = { ...options };
     this.positions = options.positions ?? new PositionStore();
@@ -213,6 +220,8 @@ export class BufferController {
       confirmation: null,
       notice: null,
       imageModal: null,
+      modal: null,
+      modalInsert: false,
     };
     const builtins: [string, string, string, () => void][] = [
       ["open", "開く・実行する", "開く・戻る", () => this.open()],
@@ -603,6 +612,11 @@ export class BufferController {
     this.receiveContextKey("image-modal", event);
     return true;
   };
+  receiveModalKey = (event: KeyboardEvent): boolean => {
+    if (!this.state.modal || event.metaKey) return false;
+    this.state.modal.receiveKey(event);
+    return true;
+  };
   private receiveContextKey(context: KeymapEntry["context"], event: KeyboardEvent): void {
     event.preventDefault();
     if (event.isComposing) return;
@@ -978,16 +992,33 @@ export class BufferController {
   busy(side: string): boolean {
     return this.pending.has(side);
   }
-  openImageModal(urls: readonly string[], index: number): void {
-    if (this.state.confirmation) return;
+  private returnPoint(): ModalReturn {
     const side = this.state.active;
     const handle = side === "prompt" ? undefined : this.window(side);
     const position = handle?.position();
-    this.imageReturn = {
-      side,
-      ...(position ? { position, line: handle!.lines()[position.line] } : {}),
-    };
+    return { side, ...(position ? { position, line: handle!.lines()[position.line] } : {}) };
+  }
+  openImageModal(urls: readonly string[], index: number): void {
+    if (this.state.confirmation || this.state.modal) return;
+    this.imageReturn = this.returnPoint();
     this.update({ imageModal: { urls: [...urls], index } });
+  }
+  openModal(modal: FeatureModal): boolean {
+    if (this.state.confirmation || this.state.imageModal || this.state.modal) return false;
+    this.modalReturn = this.returnPoint();
+    this.update({ modal, modalInsert: false });
+    return true;
+  }
+  setModalInsert(modal: FeatureModal, insert: boolean): void {
+    if (this.state.modal === modal && this.state.modalInsert !== insert)
+      this.update({ modalInsert: insert });
+  }
+  closeModal(modal: FeatureModal, restore = true): void {
+    if (this.state.modal !== modal) return;
+    const back = this.modalReturn;
+    this.modalReturn = null;
+    this.update({ modal: null, modalInsert: false });
+    if (restore) this.returnTo(back);
   }
   private stepImage(step: number): void {
     const modal = this.state.imageModal;
@@ -1000,6 +1031,9 @@ export class BufferController {
     const back = this.imageReturn;
     this.imageReturn = null;
     this.update({ imageModal: null });
+    this.returnTo(back);
+  }
+  private returnTo(back: ModalReturn | null): void {
     if (back?.side === "prompt") {
       if (!this.state.prompt) this.focusMain();
       else if (this.state.promptImage !== null) this.promptImagesFocus?.();
@@ -1329,6 +1363,10 @@ export class BufferController {
       if (this.state.imageModal) {
         this.imageReturn = null;
         this.update({ imageModal: null });
+      }
+      if (this.state.modal) {
+        this.modalReturn = null;
+        this.update({ modal: null, modalInsert: false });
       }
     }
     this.opening += 1;

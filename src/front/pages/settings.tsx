@@ -6,6 +6,10 @@ import { SettingsBuffer } from "../components/settings/SettingsBuffer";
 import type { SettingsStore } from "../lib/settings-store";
 import { restoreAction } from "../lib/settings-restore";
 import type { ProjectSection } from "../components/settings/project-section";
+import type { StartProject } from "../lib/conversation/start-modal";
+import type { ListingResource } from "../lib/inbox-store";
+import type { Route } from "../lib/routes";
+import type { ProjectsResponse } from "../../shared/inbox/schema";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 
@@ -62,6 +66,16 @@ function settingsLines(
     },
     ...(projectSection?.projectLines ?? []),
   ];
+}
+
+export function settingsProject(
+  projects: Pick<ListingResource<ProjectsResponse>, "snapshot">,
+  route: Route,
+): StartProject | null {
+  if (route.kind !== "settings") return null;
+  const id = new URLSearchParams(route.query).get("project");
+  const found = projects.snapshot().data?.projects.find((project) => project.id === id);
+  return found ? { id: found.id, name: found.name } : null;
 }
 
 export function SettingsPage({

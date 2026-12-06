@@ -12,7 +12,6 @@ export const rightViews: ReadonlySet<string> = new Set([
   "file-tree",
   "timeline",
   "timeline-task",
-  "conversation-switch",
   "backups",
   closingView,
   threadView,

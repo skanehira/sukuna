@@ -34,6 +34,32 @@ it("回答の送信では確認した質問の番号と回答内容を送る", a
   ]);
 });
 
+it.each([
+  { worktree: true, kind: "new_worktree" },
+  { worktree: false, kind: "project" },
+])(
+  "会話を始めるときは、worktree を作るか ($worktree) を作業場所の種類 $kind にして送る",
+  async ({ worktree, kind }) => {
+    const requests: { path: string; method: string | undefined; body: unknown }[] = [];
+    const conversation = { id: "c1" };
+    const api = createConversationApi(async (path, init) => {
+      if (typeof path !== "string" || typeof init?.body !== "string")
+        throw new Error("会話を始める要求に JSON のリクエスト本文がありません。");
+      requests.push({ path, method: init.method, body: JSON.parse(init.body) });
+      return Response.json({ conversation }, { status: 201 });
+    });
+
+    expect(await api.start("p1", worktree)).toEqual({ conversation });
+    expect(requests).toEqual([
+      {
+        path: "/api/conversations",
+        method: "POST",
+        body: { projectId: "p1", workspace: { kind } },
+      },
+    ]);
+  },
+);
+
 it("ディレクトリの中身は、探すディレクトリを path のクエリに入れて問い合わせ、応答の項目をそのまま返す", async () => {
   const paths: string[] = [];
   const listing = {
