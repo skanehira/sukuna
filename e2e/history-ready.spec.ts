@@ -9,6 +9,8 @@ const project = "history-e2e-project";
 const otherProject = "history-e2e-other-project";
 const first = "history-e2e-first";
 const target = "history-e2e-target";
+const otherFile = "AGENTS.md";
+const fileName = "README.md";
 test.beforeAll(() => {
   const home = process.env.SUKUNA_E2E_HOME!;
   const db = new Database(databasePath(home));
@@ -104,6 +106,16 @@ for (const { side, scenario } of cases) {
       }
       if (/^\/api\/conversations\/history-e2e-(first|target)\/commands$/.test(url.pathname))
         return route.fulfill({ json: { commands: [], loading: false } });
+      if (url.pathname === `/api/conversations/${first}/files`)
+        return route.fulfill({
+          json: { files: [otherFile, fileName], truncated: false, changed: [] },
+        });
+      if (url.pathname === `/api/conversations/${first}/changes`)
+        return route.fulfill({ json: { files: [] } });
+      if (url.pathname === `/api/conversations/${first}/files/content`)
+        return route.fulfill({
+          json: { path: url.searchParams.get("path"), kind: "text", size: 6, content: "# 説明" },
+        });
       const match = url.pathname.match(
         /^\/api\/conversations\/(history-e2e-first|history-e2e-target)(\/events)?$/,
       );
@@ -141,7 +153,7 @@ for (const { side, scenario } of cases) {
           stopReason: null,
           resetsAt: null,
           lastSeq: 1,
-          lastReadSeq: 0,
+          lastReadSeq: 1,
           lastPosition: null,
           closedAt: null,
         },
@@ -159,10 +171,14 @@ for (const { side, scenario } of cases) {
       scenario === "command" ||
       scenario === "search";
     const origin = side === "tree" && !newer ? "/" : `/conversations/${first}?tail=1`;
-    const destination = side === "tree" ? `/projects/${otherProject}` : `/conversations/${target}`;
-    const label = side === "tree" ? "z-history-docs" : "会話: 履歴の会話";
+    const destination =
+      side === "tree"
+        ? `/projects/${otherProject}`
+        : `/conversations/${first}/file?path=${fileName}&line=1`;
+    const label = side === "tree" ? "z-history-docs" : fileName;
+    const otherFilePage = `/conversations/${first}/file?path=${otherFile}&line=1`;
     const region = page.getByRole("region", {
-      name: side === "tree" ? "sukuna" : "会話を始める・切り替える",
+      name: side === "tree" ? "sukuna" : "ファイル",
       exact: true,
     });
     const choose = async (value: string) => {
@@ -178,11 +194,16 @@ for (const { side, scenario } of cases) {
         .locator(".cm-content")
         .focus();
       await page.keyboard.press("Space");
-      await page.keyboard.press("n");
+      await page.keyboard.press("e");
     }
     await choose(label);
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(destination);
+    if (side === "right") {
+      await choose(otherFile);
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(otherFilePage);
+    }
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -192,16 +213,19 @@ for (const { side, scenario } of cases) {
       requested = resolve;
     });
     let recovered = scenario !== "failed";
-    await page.route("**/api/projects", async (route) => {
-      requested();
-      await gate;
-      if (!recovered)
-        return route.fulfill({
-          status: 503,
-          json: { error: { code: "network_error", message: "一覧の通信に失敗しました" } },
-        });
-      return route.continue();
-    });
+    await page.route(
+      side === "tree" ? "**/api/projects" : `**/api/conversations/${first}/files`,
+      async (route) => {
+        requested();
+        await gate;
+        if (!recovered)
+          return route.fulfill({
+            status: 503,
+            json: { error: { code: "network_error", message: "一覧の通信に失敗しました" } },
+          });
+        return route.fallback();
+      },
+    );
     try {
       if (scenario === "loaded") release();
       await page.reload({ waitUntil: "domcontentloaded" });
@@ -212,14 +236,18 @@ for (const { side, scenario } of cases) {
         ).toBeVisible();
       else
         await expect(
-          region
-            .locator('[role="option"]')
-            .getByText(side === "tree" ? "設定" : "読み込み中", { exact: true }),
+          side === "tree"
+            ? region.locator('[role="option"]').getByText("設定", { exact: true })
+            : region.locator('[role="option"]').getByLabel("読み込み中", { exact: true }),
         ).toBeVisible();
       await region.getByRole("listbox").focus();
       if (scenario === "main" || scenario === "default" || scenario === "search") {
         await page.keyboard.press("Control+w");
         await page.keyboard.press(side === "tree" ? "l" : "h");
+      }
+      if (side === "right") {
+        await page.keyboard.press("Control+o");
+        await expect(page).toHaveURL(destination);
       }
       await page.keyboard.press("Control+o");
       await expect(page).toHaveURL(origin);
@@ -251,12 +279,7 @@ for (const { side, scenario } of cases) {
       }
       release();
       if (scenario === "failed") {
-        await expect(
-          region.getByText(
-            side === "tree" ? "一覧の通信に失敗しました" : "会話の一覧を取得できませんでした",
-            { exact: true },
-          ),
-        ).toBeVisible();
+        await expect(region.getByText("一覧の通信に失敗しました", { exact: true })).toBeVisible();
         recovered = true;
         const connected = new Promise<void>((resolve) => {
           reconnected = resolve;
@@ -264,6 +287,12 @@ for (const { side, scenario } of cases) {
         await socket!.close();
         await connected;
         await page.evaluate("window.dispatchEvent(new Event('online'))");
+        if (side === "right") {
+          await page.keyboard.press("Shift+:");
+          const command = page.getByRole("textbox", { name: "コマンド", exact: true });
+          await command.fill("e");
+          await command.press("Enter");
+        }
       }
       if ((side === "right" || newer) && scenario !== "search")
         await expect(

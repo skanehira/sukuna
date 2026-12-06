@@ -4,6 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
 import { capture } from "./evidence";
+import { startInProjectDirectory } from "./start-conversation";
 
 const test = base.extend<{ noticeProject: { name: string; marker: string } }>({
   noticeProject: async ({ request }, use) => {
@@ -66,13 +67,7 @@ test("別の画面で待っている会話のお知らせを受け、お知ら�
   await expect(
     author.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
   ).toBeFocused();
-  await author.keyboard.press("Space");
-  await author.keyboard.press("n");
-  await author
-    .getByRole("region", { name: "会話を始める・切り替える" })
-    .getByText(noticeProject.name + " で会話を始める", { exact: true })
-    .click();
-  await author.keyboard.press("Enter");
+  await startInProjectDirectory(author, noticeProject.name);
 
   await expect(author).toHaveURL(/\/conversations\/[^/?]+$/);
   const conversationUrl = new URL(author.url());

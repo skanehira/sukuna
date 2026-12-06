@@ -10,10 +10,6 @@ import { Layout } from "./Layout";
 import { Frame } from "./Frame";
 import { BufferController } from "./controller";
 import { Tree } from "../components/tree";
-import {
-  ConversationSwitch,
-  registerConversationSwitch,
-} from "../components/conversation/ConversationSwitch";
 import { createConversationApi } from "../lib/conversation/api";
 import { createBrowserController } from "../lib/browser";
 import { inboxFixture } from "../lib/inbox.test-support";
@@ -21,6 +17,7 @@ import { parseRoute } from "../lib/routes";
 import { createNavigation } from "../shell/navigation";
 import type { ProjectsResponse } from "../../shared/inbox/schema";
 import { lineView } from "../items/item-window.test-support";
+import { ConversationLinks, linksKey, linksTitle, linksView } from "./right-links.test-support";
 
 const counts = { decision: 0, instruction: 0, working: 0 };
 const projects: ProjectsResponse = {
@@ -55,7 +52,7 @@ function ReloadProjects({ api, reload }: { api: ConversationApi; reload: () => P
     <button
       onClick={() => {
         void reload();
-        void mutate(["conversation-projects", api]);
+        void mutate(linksKey(api));
       }}
     >
       再取得
@@ -97,7 +94,6 @@ it.each([
       const { store, api: inbox } = inboxFixture();
       inbox.projects.mockImplementation(readProjects);
       const api = createConversationApi(async () => Response.json(await readProjects()));
-      const unregister = registerConversationSwitch(controller);
       const mounted = render(
         <StrictMode>
           <SWRConfig value={{ provider: () => new Map() }}>
@@ -107,9 +103,7 @@ it.each([
               navigation={navigation}
               renderTree={(route) => <Tree store={store} route={route} />}
               renderRight={(view) =>
-                view.view === "conversation-switch" ? (
-                  <ConversationSwitch api={api} controller={controller} />
-                ) : null
+                view.view === linksView ? <ConversationLinks api={api} /> : null
               }
               loadScreen={async (route) => ({
                 kind: "ready",
@@ -131,14 +125,13 @@ it.each([
         controller,
         cleanup: () => {
           mounted.unmount();
-          unregister();
           dispose();
           store.dispose();
         },
       };
     }
     const region = () =>
-      screen.getByRole("region", { name: side === "tree" ? "sukuna" : "会話を始める・切り替える" });
+      screen.getByRole("region", { name: side === "tree" ? "sukuna" : linksTitle });
     const mainRegion = () => screen.getByRole("region", { name: "テスト本文" });
     const destinationText = side === "tree" ? "q" : "c2";
     const originText = side === "tree" ? "一覧" : "c1";
@@ -148,8 +141,7 @@ it.each([
       const main = editor(mainRegion());
       if (side === "right") {
         act(() => main.focus());
-        await press(main, " ");
-        await press(main, "n");
+        act(() => current.controller.openRight({ view: linksView, target: "" }));
       }
       const item = await within(region()).findByText(target, { exact: true });
       const before = editor(region());

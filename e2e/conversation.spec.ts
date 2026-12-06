@@ -1,20 +1,102 @@
 import { expect, test } from "@playwright/test";
 import Database from "better-sqlite3";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { databasePath } from "./database-path";
 import { capture } from "./evidence";
+import { openConversationStarter, startInProjectDirectory } from "./start-conversation";
+
+test("（US-065）一覧で Space n を押し、プロジェクトの欄に名前の一部を打って候補から選ぶと「worktree を作って始める」が選ばれ、Enter を押すと新しい worktree が作られ、その中で動く会話が開く", async ({
+  page,
+}) => {
+  const home = process.env.SUKUNA_E2E_HOME;
+  if (!home) throw new Error("E2E のデータディレクトリがありません。");
+  const cwd = realpathSync(mkdtempSync(join(home, "start-worktree-")));
+  const id = basename(cwd);
+  const db = new Database(databasePath(home), { fileMustExist: true });
+  db.pragma("foreign_keys = ON");
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", cwd]);
+    execFileSync("git", [
+      "-C",
+      cwd,
+      "-c",
+      "user.name=E2E",
+      "-c",
+      "user.email=e2e@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "-qm",
+      "initial",
+      "--allow-empty",
+    ]);
+    db.prepare("INSERT INTO projects(id,name,path,default_branch) VALUES (?, ?, ?, 'main')").run(
+      id,
+      "warehouse-api",
+      cwd,
+    );
+    await page.goto("/");
+    await expect(
+      page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
+    ).toBeFocused();
+
+    const starter = await openConversationStarter(page);
+    await expect(starter.field).toBeFocused();
+    await page.keyboard.type("house");
+    await expect(starter.candidate("warehouse-api")).toHaveAttribute("aria-selected", "true");
+    await capture(page, "プロジェクトの名前の一部を打って候補が並んだ状態");
+    await page.keyboard.press("Enter");
+    await expect(starter.field).toHaveValue("warehouse-api");
+    await expect(
+      starter.dialog.getByRole("button", { name: "worktree を作って始める" }),
+    ).toHaveAttribute("aria-describedby");
+    await capture(page, "「worktree を作って始める」を選んだ状態");
+    const created = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/conversations" &&
+        response.request().method() === "POST",
+    );
+    await page.keyboard.press("Enter");
+
+    const { conversation } = (await (await created).json()) as {
+      conversation: { id: string; worktree: { name: string } };
+    };
+    await expect(page).toHaveURL(`/conversations/${conversation.id}`);
+    await expect(starter.dialog).toHaveCount(0);
+    await expect(page.getByRole("status", { name: "お知らせ", exact: true })).toBeVisible();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("k");
+    await expect(
+      page
+        .getByRole("region", { name: "worktree", exact: true })
+        .getByRole("option")
+        .filter({ hasText: conversation.worktree.name }),
+    ).toBeVisible();
+    await capture(page, "作った worktree が worktree の一覧に並んだ状態");
+  } finally {
+    try {
+      db.transaction(() => {
+        db.prepare("DELETE FROM conversations WHERE project_id = ?").run(id);
+        db.prepare("DELETE FROM worktrees WHERE project_id = ?").run(id);
+        db.prepare("DELETE FROM projects WHERE id = ?").run(id);
+      })();
+    } finally {
+      db.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+});
 
 test("キーだけで会話を始め、指示を送り、2 問に答えると AI が続きを返す", async ({ page }) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
   await expect(inbox.getByRole("listbox")).toBeFocused();
 
-  await page.keyboard.press("Space");
-  await page.keyboard.press("n");
-  const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
-  await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
-  await capture(page, "会話を始めるメニュー");
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
+  await startInProjectDirectory(page, "shop-api");
 
   await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
   const conversation = page.getByRole("region", { name: /^会話: / });
@@ -52,12 +134,7 @@ test("（US-046）指示をまだ送っていない会話でも、入力欄の�
   await expect(
     page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
   ).toBeFocused();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("n");
-  const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
-  await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
+  await startInProjectDirectory(page, "shop-api");
   await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
   const conversation = page.getByRole("region", { name: /^会話: / });
   await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();
@@ -98,12 +175,7 @@ test("（US-014）開発者の発言の直後に AI がツールを続けて実�
     await expect(
       page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
     ).toBeFocused();
-    await page.keyboard.press("Space");
-    await page.keyboard.press("n");
-    const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
-    await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
-    await page.keyboard.press("1");
-    await page.keyboard.press("Enter");
+    await startInProjectDirectory(page, "shop-api");
     await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
     const conversation = page.getByRole("region", { name: /^会話: / });
     await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();

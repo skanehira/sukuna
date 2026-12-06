@@ -137,7 +137,11 @@ export function Layout({
           if (controller.answer(event.nativeEvent)) {
             event.preventDefault();
             event.stopPropagation();
-          } else if (controller.receiveImageModalKey(event.nativeEvent)) event.stopPropagation();
+          } else if (
+            controller.receiveImageModalKey(event.nativeEvent) ||
+            controller.receiveModalKey(event.nativeEvent)
+          )
+            event.stopPropagation();
         }}
       >
         <div ref={observeRow} className="flex min-h-0 flex-1 overflow-hidden">
@@ -205,6 +209,7 @@ export function Layout({
           </div>
         ) : null}
         {state.imageModal ? <ImageModal controller={controller} modal={state.imageModal} /> : null}
+        {state.modal?.content ?? null}
         {notices}
         <StatusLine state={state} disconnected={disconnected} text={statusText} working={working} />
       </div>

@@ -3,6 +3,7 @@ import type { BufferController } from "../../buffer/controller";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { ConversationSession } from "../../lib/conversation/session";
 import type { WorkMonitor } from "../../lib/conversation/work-monitor";
+import type { StartProject } from "../../lib/conversation/start-modal";
 import { parseRoute, screenKey, type Route } from "../../lib/routes";
 import { IssueApiError, type IssueApi } from "./issue-api";
 import { createIssueDraft, type IssueDraft, type IssueTabStorage } from "./issue-draft";
@@ -60,6 +61,11 @@ export function createIssueWorkspace({
   };
 
   const rememberProject = (projectId: string) => storage.setItem(lastProjectKey, projectId);
+  const shownProjects = new Map<string, StartProject>();
+  const screenProject = (route: Route): StartProject | null =>
+    route.kind === "issue" || (route.kind === "project" && route.view === newIssueView)
+      ? (shownProjects.get(`${route.kind}:${route.id}`) ?? null)
+      : null;
   const subscribeIssue: LifecycleFeed = (topic, receive) => {
     let cancel: (() => void) | undefined;
     const unsubscribe = subscribe(topic, (message) => {
@@ -86,6 +92,7 @@ export function createIssueWorkspace({
       const issueId = draft ? draft.snapshot().id : route.id;
       const issue = issueId ? await api.get(issueId) : null;
       const project = await api.project(issue?.projectId ?? route.id);
+      shownProjects.set(`${route.kind}:${route.id}`, { id: project.id, name: project.name });
       if (!creating && issue && issue.state !== "draft" && route.view !== "edit") {
         const display = issueDisplays.find((value) => value === route.view);
         if (route.view && !display) return null;
@@ -192,5 +199,5 @@ export function createIssueWorkspace({
     };
   };
 
-  return { loadScreen, start, rememberProject };
+  return { loadScreen, start, rememberProject, screenProject };
 }

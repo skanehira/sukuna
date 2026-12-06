@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { capture } from "./evidence";
+import { startInProjectDirectory } from "./start-conversation";
 
 test.use({
   viewport: { width: 1000, height: 900 },
@@ -64,12 +65,7 @@ test("（US-014）画像が 3 枚あるツールの結果を開くと、画像�
   await expect(
     page.getByRole("region", { name: "一覧", exact: true }).getByRole("listbox"),
   ).toBeFocused();
-  await page.keyboard.press("Space");
-  await page.keyboard.press("n");
-  const switcher = page.getByRole("region", { name: "会話を始める・切り替える" });
-  await expect(switcher.getByText("shop-api で会話を始める", { exact: true })).toBeVisible();
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
+  await startInProjectDirectory(page, "shop-api");
   await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
   const conversation = page.getByRole("region", { name: /^会話: / });
   await expect(conversation.getByRole("textbox", { name: "バッファ" })).toBeFocused();

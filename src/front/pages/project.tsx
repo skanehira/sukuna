@@ -6,6 +6,9 @@ import { Frame } from "../buffer/Frame";
 import { Board } from "../components/board/Board";
 import { registerCardActions } from "../components/board/board-actions";
 import { actionItem, boardColumns } from "../components/board/inbox-board";
+import type { StartProject } from "../lib/conversation/start-modal";
+import type { InboxStore } from "../lib/inbox-store";
+import type { Route } from "../lib/routes";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 import { useProjectColors, worktreeForgetter, type BoardPageOptions } from "./inbox";
@@ -15,6 +18,12 @@ type StartConversation = (
   worktree: boolean,
 ) => Promise<{ conversation: { id: string } }>;
 const startCard = actionItem("start", "＋ 会話を始める", "project.conversation.start");
+
+export function shownProject(store: InboxStore, route: Route): StartProject | null {
+  if (route.kind !== "project" || !route.id || route.view) return null;
+  const project = store.projects.snapshot().data?.projects.find((value) => value.id === route.id);
+  return project ? { id: project.id, name: project.name } : null;
+}
 
 export function ProjectPage({
   store,

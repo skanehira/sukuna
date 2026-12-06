@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { eventLines, switchLines } from "./lines";
+import { eventLines } from "./lines";
 import type { Event } from "./types";
 
 const event = (seq: number, value: Omit<Event, "seq" | "createdAt">): Event =>
@@ -442,30 +442,5 @@ describe("会話の行", () => {
     expect(
       eventLines(event(9, { type: "auto_closed", payload: { issues } }), "c1", "/project"),
     ).toEqual([{ kind: "separator", text, seq: 9 }]);
-  });
-  it("切替一覧はプロジェクトごとに会話・対象 issue・開始メニューを並べ、現在のプロジェクトだけ worktree の開始を出す", () => {
-    const projects = [
-      {
-        id: "p1",
-        name: "one",
-        conversations: [{ id: "c1", title: "会話" }],
-        issues: ["draft", "done", "withdrawn", "ready"].map((state, i) => ({
-          id: `i${i}`,
-          number: i + 1,
-          title: state,
-          state,
-        })),
-      },
-      { id: "p2", name: "two", conversations: [], issues: [] },
-    ];
-    expect(switchLines(projects, "p1").map((line) => line.text)).toEqual([
-      "one",
-      "会話: 会話",
-      "#4 ready",
-      "one で会話を始める",
-      "worktree を作って会話を始める",
-      "two",
-      "two で会話を始める",
-    ]);
   });
 });
