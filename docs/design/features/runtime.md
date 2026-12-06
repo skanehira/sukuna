@@ -240,7 +240,7 @@ type RunnerNotice =
   | { kind: "conversation"; conversation_id: string; seq: number; run_state: RunState; project_id: string; issue_id: string | null }
   | { kind: "delta"; conversation_id: string; text: string }
   | { kind: "output_tokens"; conversation_id: string; tokens: number }
-  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_wait" | "title")[] }
+  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_tasks" | "background_wait" | "title")[] }
   | { kind: "conversation_auto_closed"; conversation_id: string; closed_at: number }
   | { kind: "usage_windows"; windows: UsageWindows } // features/status-line.md「値の持ち方」
   | { kind: "issue"; issue_id: string; project_id: string; seq: number }
@@ -253,7 +253,7 @@ type RunnerNotice =
 - `delta` は、AI の発言の書きかけの文字である。保存しない。会話ごとに 100 ミリ秒の間の分をまとめて 1 件にする
 - `delta` を出すのは、サブエージェントでない AI の発言 (`parent_tool_use_id` が無いもの) だけにする。1 つの会話で同時に書きかけになる発言は 1 つである
 - `output_tokens` は、作業中の表示に出す、AI が出力したトークンの数である。数え方は「番の途中の出力トークンの数」に従う。保存しない。会話ごとに 500 ミリ秒の間に変わった分を、最後の値の 1 件にまとめる
-- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、待っている内訳、要約した題名)
+- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、バックグラウンドのタスクの数、待っている内訳、要約した題名)
 - `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げる (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」)
 - `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
 - 番ごとの更新 (`features/recap.md`) が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
@@ -612,7 +612,7 @@ SDK が始めた番で受け付けたあとの操作と出来事は、ランナ�
 
 ### バックグラウンドのタスクの数
 
-ランナーは会話ごとに、バックグラウンドのタスクを 1 件ずつ持つ。そこから、待っている数を `conversations.background_tasks` に、内訳を `conversations.background_wait` に書く。AI がサブエージェント・Monitor・バックグラウンドのコマンドの終わりを待って番を終えた会話を、作業の無い会話と区別するためである。数は本書「ランナーの再起動」と `features/issue-flow.md`「番の終わりで報告が無いとき」が読む。内訳は `features/work-monitor.md`「裏の作業を待つ会話の表示」と `features/inbox.md` が読む。
+ランナーは会話ごとに、バックグラウンドのタスクを 1 件ずつ持つ。そこから、待っている数を `conversations.background_tasks` に、内訳を `conversations.background_wait` に書く。AI がサブエージェント・Monitor・バックグラウンドのコマンドの終わりを待って番を終えた会話を、作業の無い会話と区別するためである。数は本書「ランナーの再起動」、`features/issue-flow.md`「番の終わりで報告が無いとき」、`features/inbox.md`「番を終えた会話の裏の作業」が読む。内訳は `features/work-monitor.md`「裏の作業を待つ会話の表示」と `features/inbox.md` が読む。
 
 #### タスクの持ち方
 
@@ -698,7 +698,12 @@ SDK が始めた番で受け付けたあとの操作と出来事は、ランナ�
 - タスクも止まる `stopped` には、数によらず `tasks_stopped: true` を入れる。前景のサブエージェントは数に入らないので、数だけでは止まったかを画面が決められないためである
 - タスクも止まるのは、自動フローの会話の `stopped`、`reason` が `user` の `stopped`、実行を閉じたあとに書く `stopped`、割り込みでタスクを止めたあとに書く `stopped` である。最後のものは、割り込みが成功してから次の指示を受理できなかったときに書く。割り込み自体が失敗したときはタスクが動き続けるので、入れない。開発者が始めた会話の失敗と利用枠切れでは、タスクが動き続けるので入れない。動いているタスクを、止まったと AI に伝えないためである
 - 数が変わったら、合図 `backgroundTasksChanged` を出す (本書「ランナーの中の合図」)
+- 数を書き換えたら、`conversation_parts` (`background_tasks`) を知らせる (本書「ランナーからの知らせ」)。内訳も同じに書き換えたときは、1 件の知らせの `parts` に `background_tasks` と `background_wait` を並べる。画面のサーバーは、`conversation:<id>` の `changed` と、`inbox` の `changed` を配信する
 - 15 分・30 分・60 秒の待ちと活動の時刻は、メモリーにだけ持つ。再起動では数を 0 にするので、待ちを引き継がない
+
+決定: 数を書き換えたときも、画面のサーバーへ知らせる
+理由: 一覧は、数が 1 以上の `idle` の会話を作業中に置く (`features/inbox.md`「番を終えた会話の裏の作業」)。終わったタスクだけが残って 60 秒たったときは、数だけが変わり、内訳もタスクの集合の記録も変わらない。知らせないと、画面のサーバーは一覧を読み直さず、その会話は作業中に残り、指示待ちの通知も出ない
+採らなかった案: 画面のサーバーが時計で一覧を読み直す (60 秒の待ちの起点は、ランナーのメモリーにしかない)
 
 決定: 持っているタスクは `background_tasks_changed` の集合から決め、`task_started` からは数えない
 理由: `task_started` は、呼び出したツールが終わりを待つ前景のタスクでも届く。前景のタスクには終わりの知らせが来ないことがあり、数が 0 に戻らなくなる。SDK は、始まりと終わりの知らせを組にせず、集合を置き換えて数えるよう求めている
@@ -813,6 +818,7 @@ type ClientMessage =
 | `stock` / `threads` | ストック、スレッド (`features/stock-thread.md`) | ランナー、画面のサーバー |
 | `timeline` | タイムラインのファイル (`features/work-monitor.md`) | 画面のサーバー |
 | `status_line` | ステータスラインの値 (`features/status-line.md`) | ランナー |
+| `background_tasks` | バックグラウンドのタスクの数 (本書「数の変わり方」) | ランナー |
 | `background_wait` | 待っている内訳 (本書「待っている内訳」) | ランナー |
 | `title` | 要約した会話の題名 (`features/conversation.md`「会話の題名」) | ランナー |
 
@@ -1317,7 +1323,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | 再起動のときの直し → `conversations`、`conversation_events` | ユースケース | `src/runner/modules/conversation/usecase/recover.ts` | 足す |
 | バックグラウンドのタスクの数え方 (受けた集合・活動・番の終わり・時計から、持っているタスク、生きているか、終わったタスク、数、待っている内訳を返す純粋な関数) | ドメイン | `src/runner/modules/conversation/domain/background-tasks.ts` | 作る |
 | 数と内訳を会話ごとに当てて書き、15 分・30 分・60 秒の待ちと合図 `backgroundTasksChanged` を持つ。活動をタスクに引き当て、記録 `background_tasks` を書く。自動フローの会話が止まったときにタスクを止める → `conversations` (`background_tasks`、`background_wait`)、`conversation_events` | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
-| `conversations.background_wait` の列を足すマイグレーション (`drizzle-kit` が作る次の番号のファイル) とスキーマ、記録 `background_tasks` と内訳の形、知らせと配信の `background_wait` | 共有のスキーマ | `src/shared/db/schema.ts`、`src/shared/events.ts`、`src/shared/ipc.ts`、`src/shared/ws.ts` | 足す |
+| `conversations.background_wait` の列を足すマイグレーション (`drizzle-kit` が作る次の番号のファイル) とスキーマ、記録 `background_tasks` と内訳の形、知らせと配信の `background_tasks` と `background_wait` | 共有のスキーマ | `src/shared/db/schema.ts`、`src/shared/events.ts`、`src/shared/ipc.ts`、`src/shared/ws.ts` | 足す |
 | SDK の `background_tasks_changed` の種類と親、`task_started` の `tool_use_id`、`task_progress`・`task_updated`・`tool_progress` の写し | インフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts` | 足す |
 | 偽物の台本の `background` の段の `type` と親、`progressBackground` | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 再起動のときに内訳を null にする → `conversations` (`background_wait`) | ユースケース | `src/runner/modules/conversation/usecase/recover.ts` | 足す |
@@ -1407,7 +1413,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | 番が動いていないときにサブエージェントの許可の確認が届くと、記録されずに「この番は終了しました。」の拒否が返る | 結合 |
 | 番の始まりを読む前に会話の AI の質問が届くと、番の始まりを読むまで記録されず、読むと回答待ちになる。読む前に出力の流れが終わると断られる。読む前にランナーが指示を届けると、指示を送った番の質問として受け付けられる | 結合 |
 | SDK の `canUseTool` に `agentID` があると、質問と許可の確認の要求の `fromSubagent` が真になる | 単体 |
-| 終わったタスクだけが残り、番が動かないまま 60 秒たつと、タスクの数が 0 になり、合図が出る | 結合 |
+| 終わったタスクだけが残り、番が動かないまま 60 秒たつと、タスクの数が 0 になり、合図と `conversation_parts` (`background_tasks`) の知らせが出る | 結合 |
 | 裏のコマンドか Monitor だけが残り、番が動かないまま 30 分たつと、タスクの数が 0 になり、内訳ではそのタスクが反応なしになる。そのあと番が動いて終わっても、数は 0 のままである | 結合 |
 | 裏で動くサブエージェントは、番が動かないまま 30 分を超えても、15 分以内に活動が届き続ければ数に残る。活動が 15 分を超えて途絶えると数から外れて反応なしになり、活動が戻ると数に戻る。続きを頼んだ回の出力も、最初の起動のツールの実行から引いて活動になる | 結合 |
 | 反応しないタスクだけを持つ自動フローの会話が失敗で止まると、そのタスクも止められ、止める前の数が `stopped` に残る。止めたタスクと同じ ID のサブエージェントに、次の指示のあとで続きを頼むと、数に入る | 結合 |
