@@ -2203,7 +2203,7 @@ describe("会話の画面", () => {
     expect(api.saveAnswers).toHaveBeenLastCalledWith("c1", 1, {
       "0": { choices: ["A"], text: null },
     });
-    expect(main().state.doc.line(2).text).toBe("1  A  ✓ 選んだ (まだ送っていない)");
+    expect(main().dom.querySelector(".cm-menu-done")?.textContent).toBe("A");
     expect(api.sendAnswers).toHaveBeenCalledTimes(0);
     await openLine("A");
     expect(api.saveAnswers).toHaveBeenLastCalledWith("c1", 1, { "0": { choices: [], text: null } });
