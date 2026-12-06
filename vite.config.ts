@@ -167,10 +167,11 @@ export default defineConfig({
   builder: {},
 
   fmt: {
-    ignorePatterns: ["docs/**"],
+    ignorePatterns: ["docs/**", "src/front/ime/anthy/**"],
   },
 
   lint: {
+    ignorePatterns: ["src/front/ime/anthy/**"],
     options: {
       typeAware: true,
       typeCheck: true,
