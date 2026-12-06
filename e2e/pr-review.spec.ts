@@ -147,6 +147,12 @@ test("キーボードで PR の差分に指摘を送り、直しを確認して 
   await expect(diff.getByRole("code").filter({ hasText: "curl -sS" })).toBeVisible();
   await expect(diff.getByText(/<\/?details>|<summary>|```/)).toHaveCount(0);
   await api.scrollIntoViewIfNeeded();
+  const row = "xpath=ancestor::*[@role='option']";
+  const apiRow = api.locator(row);
+  const summaryRow = diff.getByRole("strong").filter({ hasText: "GET /api/holidays" }).locator(row);
+  const apiBox = await apiRow.boundingBox();
+  const summaryBox = await summaryRow.boundingBox();
+  expect(summaryBox!.y - (apiBox!.y + apiBox!.height)).toBeLessThan(8);
   await capture(page, "merge 前に開く差分、CI の状況と動作確認の画像");
 
   await keys("/", ...Array.from("holidayAccent"), "Enter");
