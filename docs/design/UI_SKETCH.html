@@ -298,10 +298,10 @@ const WAITING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test --
 /* 裏の作業を待つ issue の一覧の状況の文 (inbox.md「状況の文」の background_waiting) */
 const WAITING_WHY = { alive: "裏の作業を待っています: サブエージェント 2 体", unresponsive: "裏の作業が反応しません: サブエージェント 1 体" };
 const LIST = [
-  { sect: "判断待ち", project: "shop-api", title: "#42 在庫の引き当てを追加する", why: "設計の承認", ago: "12分前", unread: true, go: { s: "issue", project: "shop-api", issue: 42, tab: 1 } },
+  { sect: "判断待ち", project: "shop-api", title: "#44 返金の扱いを決める", why: "利用枠切れで停止", ago: "3時間前", go: { s: "issue", project: "shop-api", issue: 44, tab: 0 } },
   { sect: "判断待ち", project: "shop-api", title: "会話: 予約 API の壁打ち", why: "質問 2 件: 期限切れの戻し方 ほか", ago: "5分前", unread: true, go: { s: "conv", project: "shop-api", conv: 0 } },
   { sect: "判断待ち", project: "booking-web", title: "#8 カレンダーの祝日表示", why: "merge 前の確認", ago: "25分前", go: { s: "issue", project: "booking-web", issue: 8, tab: 2 } },
-  { sect: "判断待ち", project: "shop-api", title: "#44 返金の扱いを決める", why: "利用枠切れで停止", ago: "3時間前", go: { s: "issue", project: "shop-api", issue: 44, tab: 0 } },
+  { sect: "判断待ち", project: "shop-api", title: "#42 在庫の引き当てを追加する", why: "設計の承認", ago: "12分前", unread: true, go: { s: "issue", project: "shop-api", issue: 42, tab: 1 } },
   { sect: "指示待ち", project: "notes-cli", title: "会話: README の見直し", why: "構成の案を 3 つ出しました", ago: "8分前", unread: true, go: { s: "conv", project: "notes-cli", conv: 0 } },
   { sect: "指示待ち", project: "shop-api", title: "会話: エラー処理の調査", why: "原因は再試行の上限でした", ago: "2時間前", go: { s: "conv", project: "shop-api", conv: 1 } },
   { sect: "作業中", project: "shop-api", title: "#43 注文 CSV の文字化けを直す", why: "実装 11分 · Bash(npm test -- csv)", ago: "1分前", go: { s: "issue", project: "shop-api", issue: 43, tab: 0 } },
@@ -355,8 +355,8 @@ const boardLines = (seen, hidden = [], waiting = null, only = null, keptGone = [
     const kept = i?.why?.startsWith("worktree を残しました: ") && !keptGone.includes(i.id) ? i.why : null;
     return card({ col: x.col, project: i ? i.project : x.project, title: i ? `#${i.id} ${i.title}` : x.title, pri: i?.pri, l2: waits ? WAITING_WHY[waiting] : x.l2, l3: waits ? x.l2 : kept || x.l3, kept, ago: i ? i.ago : x.ago, go, tone: toneOf(x.col, x.l2), pct: x.pct, tool: !!x.tool, ...(waits ? { change: "28:裏の作業を待つ行" } : {}) });
   }).filter((c) => (!only || c.project === only) && !hidden.includes(goKey(c.go)));
-  /* カラムの中は、判断待ち・指示待ちの順 (要対応だけ)、未読、優先度の高い順に並べる。同じなら見本の順 (更新の新しい順) のまま。完了は閉じた順のまま */
-  const rank = (c) => [c.tone === "ask" ? 1 : 0, c.unread ? 0 : 1, { 高: 0, 低: 2 }[c.pri] ?? 1];
+  /* カラムの中は、判断待ち・指示待ちの順 (要対応だけ)、優先度の高い順に並べる。同じなら見本の順のまま (見本は、要対応の中を作った時刻の新しい順に並べてある)。未読は並びに使わない。完了は閉じた順のまま */
+  const rank = (c) => [c.tone === "ask" ? 1 : 0, { 高: 0, 低: 2 }[c.pri] ?? 1];
   const before = (a, b) => { const x = rank(a), y = rank(b); for (let n = 0; n < x.length; n++) if (x[n] !== y[n]) return x[n] - y[n]; return 0; };
   const sorted = [...urgent, ...rest].map((c, n) => ({ c, n })).sort((a, b) => (a.c.col === b.c.col && a.c.col !== "完了" ? before(a.c, b.c) : 0) || a.n - b.n).map((x) => x.c);
   /* プロジェクトで絞ったボードでは、どのカードも同じプロジェクトなので名札を出さない */
@@ -2813,10 +2813,10 @@ const SKETCH_VIEWS = {
   "phone-chat-working": phone([{ p: "chat", x: LIST[6] }], { keep: { "phone.queue": ["BOM 付きのときも確かめて"] } }),
   "phone-read-timeline": phone([{ p: "chat", x: LIST[1] }, { p: "read", kind: "timeline", x: LIST[1] }]),
   "phone-newconv": phone([{ p: "projects" }, { p: "newconv", id: "shop-api" }]),
-  "phone-review": phone([{ p: "review", x: LIST[0] }]),
-  "phone-review--reject": phone([{ p: "review", x: LIST[0] }], { once: { "phone.sheet": "reject" } }),
+  "phone-review": phone([{ p: "review", x: LIST[3] }]),
+  "phone-review--reject": phone([{ p: "review", x: LIST[3] }], { once: { "phone.sheet": "reject" } }),
   "phone-pr": phone([{ p: "pr", x: LIST[2] }]),
-  "phone-stopped": phone([{ p: "stopped", x: LIST[3] }]),
+  "phone-stopped": phone([{ p: "stopped", x: LIST[0] }]),
   "phone-new": phone([{ p: "new" }]),
   "phone-inbox--new": phone([{ p: "inbox" }], { once: { "phone.sheet": "new" } }),
   "doc-screens": { page: "画面一覧" }, "doc-flows": { page: "ユーザーフロー" }, "doc-ops": { page: "操作" }, "doc-policy": { page: "デザイン方針" }, "doc-shell": { page: "アプリシェル" },
