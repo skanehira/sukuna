@@ -344,17 +344,13 @@ export function eventLines(
           ]
         : lines;
     }
-    case "answer":
-      return [
-        line("speaker", "あなた"),
-        ...Object.entries(event.payload.answers).map(([index, answer], seqLine) =>
-          line(
-            "text",
-            `Q${Number(index) + 1}: ${[answer.choices.join("、"), answer.text].filter(Boolean).join(": ")}`,
-            { seqLine },
-          ),
-        ),
-      ];
+    case "answer": {
+      const answers = Object.entries(event.payload.answers).map(
+        ([index, answer]) =>
+          `Q${Number(index) + 1}: ${[answer.choices.join("、"), answer.text].filter(Boolean).join(": ")}`,
+      );
+      return [line("speaker", "あなた"), ...(answers.length === 0 ? [] : body(answers.join("\n")))];
+    }
     case "permission_decision":
       return [line("note", event.payload.behavior === "allow" ? "許可しました" : "拒否しました")];
     case "stopped":

@@ -283,3 +283,44 @@ test.prop([groupCase])(
     expect(groups.reduce((sum, group) => sum + group.failed, 0)).toBe(failures);
   },
 );
+
+test.prop([
+  fc.array(
+    fc.record({
+      choices: fc.array(
+        fc.string().filter((text) => text !== "" && !text.includes("\n")),
+        {
+          maxLength: 2,
+        },
+      ),
+      text: fc.option(
+        fc.array(fc.string(), { minLength: 1, maxLength: 3 }).map((rows) => rows.join("\n")),
+        { nil: null },
+      ),
+    }),
+    { minLength: 1, maxLength: 4 },
+  ),
+])("質問への回答は改行ごとに別の行になり、行をつなぐと回答の文に戻る", (answers) => {
+  const event: Event = {
+    seq: 5,
+    createdAt: 0,
+    type: "answer",
+    payload: {
+      request_id: "r",
+      answers: Object.fromEntries(answers.map((answer, index) => [String(index), answer])),
+      as_message: false,
+    },
+  };
+  const [speaker, ...body] = eventLines(event, "c1", "/project");
+  expect(speaker).toEqual({ kind: "speaker", text: "あなた", seq: 5 });
+  expect(body.every((line) => line.kind === "text" && !line.text.includes("\n"))).toBe(true);
+  expect(body.map((line) => line.seqLine)).toEqual(body.map((_, index) => index));
+  expect(body.map((line) => line.text).join("\n")).toBe(
+    answers
+      .map(
+        (answer, index) =>
+          `Q${index + 1}: ${[answer.choices.join("、"), answer.text].filter(Boolean).join(": ")}`,
+      )
+      .join("\n"),
+  );
+});
