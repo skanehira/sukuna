@@ -10,6 +10,7 @@ export const keymapEntrySchema = z.strictObject({
     "prompt",
     "prompt-images",
     "prompt-completion",
+    "prompt-ime",
     "image-modal",
     "terminal",
   ]),

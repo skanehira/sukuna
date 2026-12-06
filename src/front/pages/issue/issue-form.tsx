@@ -175,6 +175,8 @@ export function IssueForm({
           if (!current()) return false;
           controller.notify(`${label}を書き換えました`);
           if (draft) {
+            const opened = controller.snapshot();
+            if (opened.prompt && opened.promptId === promptId) controller.flushPrompt();
             const active = controller.snapshot();
             const submittedPrompt =
               active.promptId === promptId &&

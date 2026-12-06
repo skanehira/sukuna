@@ -212,6 +212,7 @@ export function helpLines(
     prompt: "入力欄",
     "prompt-images": "入力欄の画像の段",
     "prompt-completion": "入力欄の補完のウィンドウ",
+    "prompt-ime": "入力欄の日本語入力",
     "image-modal": "画像のモーダル",
     terminal: "ターミナル",
   };

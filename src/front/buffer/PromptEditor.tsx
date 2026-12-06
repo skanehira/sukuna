@@ -33,6 +33,14 @@ import {
   type CompletionWord,
 } from "./completion-window";
 import type { KeymapEntry } from "./keymap/registry";
+import { CandidateWindow } from "../ime/CandidateWindow";
+import {
+  createPromptIme,
+  promptImeExtension,
+  type ImeStatus,
+  type PromptIme,
+} from "../ime/prompt-ime";
+import type { CandidateWindowModel } from "../ime/session";
 function PastedThumbnail({
   image,
   number,
@@ -87,6 +95,38 @@ function completionKeyHints(entries: KeymapEntry[]): string {
     .filter(Boolean)
     .join("　");
 }
+function firstKeys(entries: KeymapEntry[], context: KeymapEntry["context"], action: string) {
+  const entry = entries.find(
+    (candidate) =>
+      candidate.context === context &&
+      candidate.to !== null &&
+      "action" in candidate.to &&
+      candidate.to.action === action,
+  );
+  return entry ? displayKeys(entry.keys) : null;
+}
+function imeWindowHints(entries: KeymapEntry[], model: CandidateWindowModel): string {
+  const keys = (...actions: string[]) =>
+    actions
+      .map((action) => firstKeys(entries, "prompt-ime", `prompt.ime.${action}`))
+      .filter((key) => key !== null)
+      .join(" ");
+  const hints: [string, string][] =
+    model.kind === "conversion"
+      ? [
+          [keys("convert", "next"), "次"],
+          [keys("prev"), "前"],
+          [keys("commit"), "確定"],
+        ]
+      : [
+          [keys("next", "prev"), "選ぶ"],
+          [keys("commit"), "確定"],
+        ];
+  return hints
+    .filter(([key]) => key)
+    .map(([key, label]) => `${key} ${label}`)
+    .join("　");
+}
 const promptImageHints: [string, string][] = [
   ["h l", "選ぶ"],
   ["prompt.image.delete", "外す"],
@@ -118,6 +158,10 @@ export function PromptEditor({
   const imageRow = useRef<HTMLDivElement | null>(null);
   const placer = useRef<(element: HTMLDivElement | null) => void>(() => {});
   const picker = useRef<(index: number) => void>(() => {});
+  const imePlacer = useRef<(element: HTMLDivElement | null) => void>(() => {});
+  const imePicker = useRef<(index: number) => void>(() => {});
+  const [imeStatus, setImeStatus] = useState<ImeStatus>("off");
+  const [imeWindow, setImeWindow] = useState<CandidateWindowModel | null>(null);
   const [mode, setMode] = useState("INSERT");
   const [panel, setPanel] = useState<CompletionPanel | null>(null);
   const [completion, setCompletion] = useState<{
@@ -139,6 +183,7 @@ export function PromptEditor({
     let closedFrom: number | null = null;
     let windowElement: HTMLDivElement | null = null;
     let placement: { anchor: number; frameLeft: number; frameWidth: number } | null = null;
+    let ime: PromptIme | null = null;
     const place = () => {
       if (!windowElement || !placement) return;
       const width = Math.min(640, placement.frameWidth);
@@ -192,7 +237,11 @@ export function PromptEditor({
       if (!ready || destroyed || !sources.length) return;
       const { main } = view.state.selection;
       const word =
-        cm.state.vim?.insertMode && view.hasFocus && !view.composing && main.empty
+        cm.state.vim?.insertMode &&
+        view.hasFocus &&
+        !view.composing &&
+        main.empty &&
+        (ime?.empty() ?? true)
           ? findCompletionWord(view.state.doc.toString(), main.head, sources)
           : null;
       if (word?.from !== closedFrom) closedFrom = null;
@@ -281,6 +330,7 @@ export function PromptEditor({
         extensions: [
           vim(),
           drawSelection(),
+          promptImeExtension,
           keymap.of(defaultKeymap),
           EditorState.lineSeparator.of("\n"),
           EditorView.lineWrapping,
@@ -316,6 +366,54 @@ export function PromptEditor({
       }),
     });
     const cm = getCM(view)!;
+    let imeElement: HTMLDivElement | null = null;
+    const placeIme = (measured: { left: number; width: number } | null) => {
+      if (!imeElement || !measured) return;
+      imeElement.style.width = `${measured.width}px`;
+      imeElement.style.left = `${measured.left}px`;
+    };
+    let imePlacement: { left: number; width: number } | null = null;
+    imePlacer.current = (element) => {
+      imeElement = element;
+      placeIme(imePlacement);
+    };
+    const measureIme = () =>
+      view.requestMeasure({
+        key: imePlacer,
+        read: () => {
+          const box = frame.current?.getBoundingClientRect();
+          const anchor =
+            view.dom.querySelector(".cm-ime-focus") ?? view.dom.querySelector(".cm-ime-preedit");
+          if (!box || !anchor) return null;
+          const width = Math.min(640, box.width);
+          const left = anchor.getBoundingClientRect().left - box.left;
+          return { width, left: Math.max(0, Math.min(left, box.width - width)) };
+        },
+        write: (measured) => {
+          imePlacement = measured;
+          placeIme(measured);
+        },
+      });
+    const engine = controller.options.ime;
+    ime = engine
+      ? createPromptIme({
+          view,
+          engine,
+          action: (keys) => controller.imeAction(keys),
+          insertMode: () => vimMode(view) === "INSERT",
+          notify: controller.notify,
+          changed: (status, window) => {
+            if (destroyed) return;
+            if (controller.snapshot().ime !== status) controller.update({ ime: status });
+            setImeStatus(status);
+            setImeWindow(window);
+            if (window) measureIme();
+            refreshCompletion();
+          },
+        })
+      : null;
+    imePicker.current = (index) => ime?.select(index);
+    const removeFlush = controller.registerPromptFlush(() => ime?.flush());
     const removeLabel = controller.registerPromptLabel(() =>
       queueMicrotask(() => view.dispatch({})),
     );
@@ -341,7 +439,9 @@ export function PromptEditor({
       const token = eventKey(event);
       const state = cm.state.vim;
       let consumed = false;
-      if (token && completionKey(token)) {
+      if (ime?.receive(event, token)) {
+        consumed = true;
+      } else if (token && completionKey(token)) {
         consumed = true;
       } else if (token === "<Esc>") {
         consumed = true;
@@ -438,6 +538,8 @@ export function PromptEditor({
       unsubscribeCompletion?.();
       view.contentDOM.removeEventListener("compositionstart", refreshCompletion);
       view.contentDOM.removeEventListener("compositionend", refreshCompletion);
+      removeFlush();
+      ime?.dispose();
       removeLabel();
       removeUpdate();
       removeFocus();
@@ -456,7 +558,14 @@ export function PromptEditor({
       className={`relative mx-2 mb-2 shrink-0 rounded-lg border ${active ? "border-accent" : "border-line"} bg-raised shadow-lg`}
       aria-label={spec.label}
     >
-      {completion ? (
+      {imeWindow ? (
+        <CandidateWindow
+          model={imeWindow}
+          keys={imeWindowHints(controller.entries(), imeWindow)}
+          place={(element) => imePlacer.current(element)}
+          pick={(index) => imePicker.current(index)}
+        />
+      ) : completion ? (
         <CompletionWindow
           answer={completion.answer}
           selected={completion.selected}
@@ -527,6 +636,9 @@ export function PromptEditor({
         {spec.complete && selectedImage === null ? `　Tab ${spec.complete.verb}` : null}
         {spec.completion && selectedImage === null && (mode === "INSERT" || mode === "REPLACE")
           ? spec.completion.sources.map(({ char, name }) => `　${char} ${name}`).join("")
+          : null}
+        {controller.options.ime && selectedImage === null && mode === "INSERT"
+          ? `　${firstKeys(controller.entries(), "prompt-ime", "prompt.ime.toggle") ?? ""} ${imeStatus === "off" ? "日本語入力" : "日本語入力を止める"}`
           : null}
         {spec.paste && (mode === "INSERT" || mode === "REPLACE")
           ? `　${controller.options.clipboard?.mac && !controller.options.clipboard.secure ? "Cmd+V" : "Ctrl+v"} 貼り付け`
