@@ -2200,6 +2200,61 @@ describe("会話の画面", () => {
       }).toEqual({ appended: true, same: [true, true] });
     });
   });
+  it("（US-014）Agent の結果を開くと報告が AI の発言と同じく整って出て、同じ本文の Bash の結果は記号のまま出る", async () => {
+    const report = "## 報告\n\n- **期限** は 30 分";
+    const run = (seq: number, id: string, name: string, input: object): Event[] => [
+      {
+        seq,
+        createdAt: 0,
+        type: "tool_use",
+        payload: { tool_use_id: id, name, input, parent_tool_use_id: null },
+      },
+      {
+        seq: seq + 1,
+        createdAt: 0,
+        type: "tool_result",
+        payload: { tool_use_id: id, is_error: false, content: report, truncated: false, bytes: 0 },
+      },
+    ];
+    await mount(fakeApi(), [
+      ...run(1, "agent", "Agent", { description: "調べる", prompt: "調べて" }),
+      ...run(3, "bash", "Bash", { command: "cat report.md" }),
+    ]);
+    await openToolGroups();
+    await openLine("  ▸ 結果を表示 (2 行)");
+    await openLine("  ▸ 結果を表示 (2 行)");
+    const parts = (selector: string) =>
+      [...main().contentDOM.querySelectorAll(selector)].map((part) => part.textContent);
+
+    expect(parts(".cm-file-heading-2")).toEqual(["報告"]);
+    expect(parts(".cm-file-strong")).toEqual(["期限"]);
+    expect(main().state.doc.toString().split("\n").slice(-3)).toEqual([
+      "  ▾ 結果を隠す (2 行)",
+      "  ⎿  ## 報告",
+      "     - **期限** は 30 分",
+    ]);
+  });
+  it("（US-016）質問の文は Markdown として整い、閉じていないコードの囲みは選択肢の行と次の問いに及ばない", async () => {
+    if (question.type !== "question") throw new Error("質問の記録ではない");
+    const [first, second] = question.payload.questions;
+    await mount(fakeApi(), [
+      {
+        ...question,
+        payload: {
+          ...question.payload,
+          questions: [
+            { ...first, question: "戻す方法は?\n```ts\nconst a = 1;" },
+            { ...second, question: "設定で変える?\n- `config.ts` を直す" },
+          ],
+        },
+      },
+    ]);
+    const parts = (selector: string) =>
+      [...main().contentDOM.querySelectorAll(selector)].map((part) => part.textContent);
+
+    expect(parts(".cm-file-code-line")).toEqual(["const a = 1;"]);
+    expect(parts(".cm-file-inline-code")).toEqual(["config.ts"]);
+  });
   it("（US-016）選択は保存だけを行い、もう一度 Enter で外れ、未回答を残して送ると y の確認を出す", async () => {
     const { api, controller } = await mount(fakeApi(), [question]);
     await openLine("A");

@@ -5,6 +5,7 @@ import {
 } from "../../../shared/api/design";
 import type { IssueStopReason } from "../../../shared/issue/state";
 import type { LineInfo } from "../../buffer/line";
+import { markdownParagraphs } from "../../items/markdown-paragraphs";
 
 export const designViewName = "issue-design";
 const noChanges = "設計書の変更はありません。承認すると、何も反映せずに実装待ちになります";
@@ -109,13 +110,24 @@ export function designLines(
 ): LineInfo[] {
   const front = notice(design, stopReason);
   if (design.status === "none") return [{ kind: "note", text: noDesign }];
+  const checks = design.checks.filter((text) => text.trim());
+  const prose = (text: string, id: string): LineInfo => ({
+    kind: "text",
+    text,
+    markdown: true,
+    id,
+  });
   return [
     ...(front ? [{ kind: "note" as const, text: front }] : []),
     { kind: "heading", text: "修正方針" },
-    ...(design.policy?.split(/\r?\n/).map((text) => ({ kind: "text" as const, text })) ?? []),
-    { kind: "heading", text: `AI が確かめたい点  ${design.checks.length} 件` },
-    ...(design.checks.length
-      ? design.checks.map((text) => ({ kind: "text" as const, text: text.replace(/\r?\n/g, " ") }))
+    ...markdownParagraphs(design.policy ?? "").flatMap((lines, block) =>
+      lines.map((text) => prose(text, `design-policy:${block}`)),
+    ),
+    { kind: "heading", text: `AI が確かめたい点  ${checks.length} 件` },
+    ...(checks.length
+      ? checks.flatMap((check, point) =>
+          check.split(/\r?\n/).map((text) => prose(text, `design-check:${point}`)),
+        )
       : [{ kind: "note" as const, text: "ありません" }]),
     ...changeLines(design, expanded, toggle),
     ...(design.status === "reviewing"

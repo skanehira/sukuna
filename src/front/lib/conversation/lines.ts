@@ -1,3 +1,4 @@
+import { isLaunchTool } from "../../../shared/conversation/subagents";
 import { bandAfter, type Band } from "../../buffer/band";
 import type { LineInfo } from "../../buffer/line";
 import type { Event } from "./types";
@@ -204,14 +205,20 @@ function resultLines(
 ): ConversationLine[] {
   const { seq } = event;
   const { content, truncated, is_error, images = [], omitted_images: omitted = 0 } = event.payload;
-  const body = content
+  const saved = content
     .replaceAll("\r\n", "\n")
     .split("\n")
-    .flatMap((text, seqLine) => (text.trim() === "" ? [] : [{ text, seqLine }]));
+    .map((text, seqLine) => ({ text, seqLine }));
+  const filled = saved.filter(({ text }) => text.trim() !== "");
+  const report = use !== undefined && isLaunchTool(use.payload.name);
+  const body =
+    report && filled.length
+      ? saved.slice(filled[0].seqLine, filled[filled.length - 1].seqLine + 1)
+      : filled;
   const truncation = truncated ? "出力の一部は保存されていません" : null;
   const unsaved = omitted ? `画像 ${omitted} 件は保存できなかったため表示できません` : null;
   const label = use && !follows ? toolLabel(use.payload.name, use.payload.input, cwd) : null;
-  if (body.length === 0 && images.length === 0)
+  if (filled.length === 0 && images.length === 0)
     return [
       {
         kind: "tool",
@@ -226,7 +233,7 @@ function resultLines(
       },
     ];
   const count = [
-    body.length ? `${body.length} 行` : null,
+    filled.length ? `${filled.length} 行` : null,
     images.length ? `画像 ${images.length} 件` : null,
     is_error ? "失敗" : null,
     label,
@@ -240,8 +247,7 @@ function resultLines(
     id: resultSummaryId(seq),
   };
   if (!open) return [summary];
-  const opened: (Omit<ConversationLine, "seq"> | Omit<ConversationLine, "kind" | "seq">)[] = [
-    ...body,
+  const following: (Omit<ConversationLine, "seq"> | Omit<ConversationLine, "kind" | "seq">)[] = [
     ...(truncation ? [{ text: truncation }] : []),
     ...images.map((image, index) => {
       const alt = `画像 ${index + 1} / ${images.length}`;
@@ -253,14 +259,27 @@ function resultLines(
     }),
     ...(unsaved ? [{ text: unsaved }] : []),
   ];
-  return [
-    summary,
-    ...opened.map((line, index): ConversationLine => ({
+  const tool = (lines: typeof following, offset: number) =>
+    lines.map((line, index): ConversationLine => ({
       kind: "tool",
       ...line,
-      text: `${index === 0 ? RESULT_HEAD : RESULT_INDENT}${line.text}`,
+      text: `${index + offset === 0 ? RESULT_HEAD : RESULT_INDENT}${line.text}`,
       seq,
-    })),
+    }));
+  return [
+    summary,
+    ...(report
+      ? [
+          ...body.map(({ text, seqLine }): ConversationLine => ({
+            kind: "text",
+            text,
+            seq,
+            seqLine,
+            markdown: true,
+          })),
+          ...tool(following, body.length),
+        ]
+      : tool([...body, ...following], 0)),
   ];
 }
 export function eventLines(

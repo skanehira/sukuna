@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import useSWR from "swr";
 import { markdown } from "../lib/files/markdown-syntax";
 import { renderMermaid } from "../lib/files/markdown-mermaid";
+import { imageLabel } from "../lib/files/markdown-table";
 import { highlighted } from "./highlighted";
 
 type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];
@@ -108,6 +109,11 @@ function tableCells(
   ));
 }
 
+function listStart(list: SyntaxNode, source: string): number {
+  const mark = list.getChild("ListItem")?.getChild("ListMark");
+  return mark ? Number.parseInt(source.slice(mark.from, mark.to), 10) : 1;
+}
+
 function element(node: SyntaxNode, source: string, query: string | null): ReactNode {
   const key = `${node.name}:${node.from}`;
   const name = node.name;
@@ -165,7 +171,7 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
       );
     case "OrderedList":
       return (
-        <ol key={key} className="list-decimal pl-5">
+        <ol key={key} className="list-decimal pl-5" start={listStart(node, source)}>
           {node.getChildren("ListItem").map((item) => element(item, source, query))}
         </ol>
       );
@@ -179,6 +185,11 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
       );
     case "HorizontalRule":
       return <hr key={key} className="my-2 border-line" />;
+    case "Image": {
+      const [opening, closing] = node.getChildren("LinkMark");
+      const alt = opening && closing ? source.slice(opening.to, closing.from) : "";
+      return imageLabel(alt);
+    }
     case "Link":
       return (
         <span key={key} className="text-accent underline">

@@ -35,6 +35,24 @@ describe("部品のウィンドウの Markdown のかたまり", () => {
     expect(container.textContent).toBe("要約太字 と code列値ab");
   });
 
+  it("画像の記法は画像を読み込まずに「[画像: <代わりの文>]」と出し、`3.` から始まる番号付きのリストは「3.」から数える", () => {
+    const { container } = render(
+      <MarkdownBlock
+        source={"![設計の  画面](docs/screen.png)\n\n3. 承認する\n4. 反映する"}
+        query="画面"
+      />,
+    );
+
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+    expect(container.querySelector("p")?.textContent).toBe("[画像: 設計の 画面]");
+    expect(container.querySelector("p mark")?.textContent).toBe("画面");
+    expect(container.querySelector("ol")?.start).toBe(3);
+    expect([...container.querySelectorAll("ol > li")].map((item) => item.textContent)).toEqual([
+      "承認する",
+      "反映する",
+    ]);
+  });
+
   it("リンクの外の URL・<URL>・メールのアドレス・www. のアドレスは文字のまま強調色で出し、リンク・画像・参照の定義の URL は出さない", () => {
     const { container } = render(
       <MarkdownBlock
@@ -48,7 +66,7 @@ describe("部品のウィンドウの Markdown のかたまり", () => {
 
     expect(container.textContent).toBe(
       "PR は https://example.com/a に、詳細は https://example.com/b に、" +
-        "連絡は a@example.com へ、www.example.com も見る。説明 と 図 です",
+        "連絡は a@example.com へ、www.example.com も見る。説明 と [画像: 図] です",
     );
     expect([...container.querySelectorAll(".text-accent")].map((link) => link.textContent)).toEqual(
       [
