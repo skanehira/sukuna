@@ -11,6 +11,7 @@ export type WorkingStatus = {
   turnStartedAt: number | null;
   outputTokens: number | null;
   samples: readonly OutputSample[];
+  heldRate: number | null;
   online: boolean;
   stage: { label: string; startedAt: number } | null;
 };
@@ -59,8 +60,9 @@ export function useTicks(schedule: Schedule, ms: number, running: boolean): numb
 }
 
 function rateText(status: WorkingStatus, now: number): string | null {
-  if (status.action !== "考え中" || !status.outputTokens || !status.online) return null;
-  const rate = outputRate(status.samples, now);
+  if (!status.outputTokens || !status.online) return null;
+  const measured = status.action === "考え中" ? outputRate(status.samples, now) : null;
+  const rate = measured ?? status.heldRate;
   return rate === null ? null : `${rate} tok/s`;
 }
 

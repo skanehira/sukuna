@@ -25,7 +25,7 @@ const sampleSteps = fc.array(
 );
 
 test.prop([sampleSteps, fc.integer({ min: 0, max: 10_000 })])(
-  "古い見本を捨てても、その後のどの時刻でも速さは変わらない",
+  "途中の見本を捨てても、その後のどの時刻でも速さは変わらない",
   (steps, later) => {
     let at = 0;
     const all: OutputSample[] = [];

@@ -21,24 +21,14 @@ it.each([
     rate: 50,
   },
   {
-    name: "5 秒前より古い見本があれば、基準を 5 秒前にし、その時点までの最後の見本の値を使う",
+    name: "5 秒より前に始まった区間でも、区間の始まりの見本を基準にする",
     samples: [
       { at: 0, tokens: 0 },
       { at: 2000, tokens: 100 },
       { at: 7000, tokens: 600 },
     ],
     now: 8000,
-    rate: 100,
-  },
-  {
-    name: "ちょうど 5 秒前に受けた見本は、5 秒前の時点までの見本に入る",
-    samples: [
-      { at: 0, tokens: 0 },
-      { at: 3000, tokens: 100 },
-      { at: 8000, tokens: 600 },
-    ],
-    now: 8000,
-    rate: 100,
+    rate: 75,
   },
   {
     name: "求めた値が負なら 0 にする",
@@ -71,15 +61,14 @@ it.each([
   expect(outputRate(samples, now)).toBe(rate);
 });
 
-it("見本を足すとき、5 秒前の基準に使う見本より古い見本を捨てる", () => {
+it("見本を足すとき、区間の始まりの見本と足した見本だけを残す", () => {
   const samples = [
     { at: 0, tokens: 0 },
-    { at: 2000, tokens: 100 },
     { at: 3000, tokens: 150 },
   ];
 
   expect(addOutputSample(samples, { at: 8000, tokens: 600 })).toEqual([
-    { at: 3000, tokens: 150 },
+    { at: 0, tokens: 0 },
     { at: 8000, tokens: 600 },
   ]);
 });

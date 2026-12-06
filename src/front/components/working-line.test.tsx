@@ -158,6 +158,7 @@ it("印を 120 ミリ秒ごとに替え、✽ まで進んだら同じ形を逆�
         turnStartedAt: start,
         outputTokens: null,
         samples: [],
+        heldRate: null,
         online: true,
         stage: null,
       }}
@@ -182,6 +183,7 @@ it("番の経過もトークンの数も分からなければ、括弧ごと出�
         turnStartedAt: null,
         outputTokens: null,
         samples: [],
+        heldRate: null,
         online: true,
         stage: null,
       }}
@@ -201,6 +203,7 @@ it("印を止めていても、番の経過を 1 秒ごとに計算し直す", (
         turnStartedAt: start - 59_000,
         outputTokens: null,
         samples: [],
+        heldRate: null,
         online: true,
         stage: null,
       }}
@@ -265,7 +268,7 @@ it.each([
   expect(text()).toBe("✻ 考え中… (3秒 · ↓ 5 トークン · 1 tok/s)");
 });
 
-it("（US-078）考え中のあいだは直近 5 秒の出力の速さを tok/s で出し、ツールを実行中のあいだは出さない", async () => {
+it("（US-078）考え中のあいだは直近 5 秒の出力の速さを tok/s で出し、ツールを実行中のあいだは考え中の最後に求めた速さを出し続ける", async () => {
   const { receive, receiveEvent, text } = await open({
     events: [message(1, start)],
     reducedMotion: true,
@@ -276,8 +279,53 @@ it("（US-078）考え中のあいだは直近 5 秒の出力の速さを tok/s 
   expect(text()).toBe("✻ 考え中… (1秒 · ↓ 200 トークン · 100 tok/s)");
 
   receiveEvent(toolUse(2, start + 1000));
+  advance(10_000);
 
-  expect(text()).toBe("✻ ツールを実行中… (1秒 · ↓ 200 トークン)");
+  expect(text()).toBe("✻ ツールを実行中… (11秒 · ↓ 200 トークン · 100 tok/s)");
+});
+
+it("ツールを実行中から考え中に戻ると、新しい速さを求められるまではツールの前の速さを出し、求められたら置き換える", async () => {
+  const { receive, receiveEvent, text } = await open({
+    events: [message(1, start)],
+    reducedMotion: true,
+  });
+  receive({ seq: 1, type: "output_tokens", payload: { tokens: 100 } });
+  advance(1000);
+  receive({ seq: 1, type: "output_tokens", payload: { tokens: 200 } });
+  receiveEvent(toolUse(2, start + 1000));
+  advance(1000);
+  receiveEvent({
+    seq: 3,
+    createdAt: start + 2000,
+    type: "tool_result",
+    payload: { tool_use_id: "call", is_error: false, content: "ok", truncated: false, bytes: 2 },
+  });
+  receive({ seq: 3, type: "output_tokens", payload: { tokens: 300 } });
+  const resumed = text();
+  advance(1000);
+
+  receive({ seq: 3, type: "output_tokens", payload: { tokens: 350 } });
+
+  expect({ resumed, measured: text() }).toEqual({
+    resumed: "✻ 考え中… (2秒 · ↓ 300 トークン · 100 tok/s)",
+    measured: "✻ 考え中… (3秒 · ↓ 350 トークン · 50 tok/s)",
+  });
+});
+
+it("新しい番が始まると、前の番で求めた速さを出さない", async () => {
+  const { receive, receiveEvent, text } = await open({
+    events: [message(1, start)],
+    reducedMotion: true,
+  });
+  receive({ seq: 1, type: "output_tokens", payload: { tokens: 100 } });
+  advance(1000);
+  receive({ seq: 1, type: "output_tokens", payload: { tokens: 200 } });
+  receiveEvent(toolUse(2, start + 1000));
+
+  receiveEvent(message(3, start + 1000));
+  receive({ seq: 3, type: "output_tokens", payload: { tokens: 50 } });
+
+  expect(text()).toBe("✻ 考え中… (0秒 · ↓ 50 トークン)");
 });
 
 it("ツールを実行中から考え中に戻ると、戻った後に最初に受けたトークンの数を速さの基準にする", async () => {
