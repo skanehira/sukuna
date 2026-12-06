@@ -1386,8 +1386,8 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
   );
 }
 /* ウィンドウの見出し。sub には、列の見出しや、issue の中の表示の並びを置く (バッファの外なので通常の HTML) */
-/* 作業中の会話の作業中の表示。ステータス行のモードの札のすぐ右に出す (work-monitor.md「作業中の会話の表示」、status-line.md「ステータス行の並び」)。
-   印は · ✢ ✳ ✶ ✻ ✽ を往復し、1 つの形を 120 ミリ秒ずつ出す。動きを減らす設定では ✻ で止める。tok/s は考え中のときだけ出す */
+/* 作業中の会話の作業中の表示。ステータス行のステータスラインの文字列のすぐ右に出す (work-monitor.md「作業中の会話の表示」、status-line.md「ステータス行の並び」)。
+   印は · ✢ ✳ ✶ ✻ ✽ を往復し、1 つの形を 120 ミリ秒ずつ出す。動きを減らす設定では ✻ で止める。tok/s はツールを実行中のあいだ、考え中の最後の値を出す */
 const SPIN = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
 function WorkingStrip({ thinking, chat }) {
   const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1396,7 +1396,7 @@ function WorkingStrip({ thinking, chat }) {
   return (
     <span data-sketch-change={chat || thinking ? "tokps:ステータス行へ・tok/s" : "tokps:ステータス行へ"} className="shrink-0 text-doing tabular-nums" aria-label="作業中の状況" aria-live="off">
       <span aria-hidden="true" className="inline-block w-[1em] text-center">{still ? "✻" : SPIN[n]}</span>{" "}
-      {chat ? "考え中… (8秒 · ↓ 120 トークン · 20 tok/s)" : `${thinking ? "考え中… (2分31秒 · ↓ 2.4k トークン · 100 tok/s)" : "ツールを実行中… (2分5秒 · ↓ 2.1k トークン)"} / 実装 11分`}
+      {chat ? "考え中… (8秒 · ↓ 120 トークン · 20 tok/s)" : `${thinking ? "考え中… (2分31秒 · ↓ 2.4k トークン · 100 tok/s)" : "ツールを実行中… (2分5秒 · ↓ 2.1k トークン · 90 tok/s)"} / 実装 11分`}
     </span>
   );
 }
@@ -2116,9 +2116,9 @@ function PC() {
       {confirm && <div className="border-t border-line bg-ground flex items-center text-[13px] px-3 h-7 font-bold" role="alertdialog" aria-label="確認">{confirm.t}<span className="font-mono font-normal ml-3">(y / n)</span></div>}
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
         <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(mode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[mode] || "bg-muted"}`}>{mode}</span>
-        {working && (v.s === "conv" || (v.s === "issue" && v.tab === 0)) && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
         <span data-sketch-change="statusline:Claude Code の値" className="font-mono text-ink truncate min-w-0">{v.s === "conv" || (v.s === "issue" && v.tab === 0) ? STATUSLINE_DEMO.conv : STATUSLINE_DEMO.usage}</span>
+        {working && (v.s === "conv" || (v.s === "issue" && v.tab === 0)) && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
       </div>
       {msg && (
         <div role="status" aria-live="polite" onMouseDown={(e) => e.preventDefault()} onClick={() => setMsg(null)} className={`absolute right-2 z-10 max-w-[40rem] cursor-pointer rounded-lg border border-line bg-raised px-3 py-1.5 text-[13px] flex gap-2 items-center shadow-float ${input ? "top-10" : "bottom-9"}`}>
