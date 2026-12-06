@@ -106,22 +106,46 @@ issue の行のセクション:
 | 精査待ち / 設計待ち / 実装中 | `waiting_answer` / `failed` / `usage_limited` | 判断待ち | 会話の行と同じ |
 | 精査待ち / 設計待ち / 実装中 | `stopped` (`user`) | 指示待ち | `stopped_by_user` |
 | 精査待ち / 設計待ち / 実装中 | `working` | 作業中 | `working` |
+| 精査待ち / 設計待ち / 実装中 | `idle` で、待っている内訳 (`features/runtime.md`「待っている内訳」) に生きているタスク (`alive` が真) がある | 作業中 | `background_waiting` |
 | 精査待ち / 設計待ち / 実装中 | `idle` で、最後の番が開発者の発言で始まった | 指示待ち | `turn_ended` |
-| 精査待ち / 設計待ち / 実装中 | `idle` で、待っている内訳 (`features/runtime.md`「待っている内訳」) が null でない | 作業中 | `background_waiting` |
+| 精査待ち / 設計待ち / 実装中 | `idle` で、待っている内訳が null でない (反応しないタスクだけが残る) | 作業中 | `background_waiting` |
 | 精査待ち / 設計待ち / 実装中 | 上記以外 (担当の会話がまだ無い、上に当たらない `idle`、`stopped` (`restarted`)) | 作業中 | `flow_waiting` |
 | 下書き / 実装待ち / 完了 / 取り下げ | — | 載せない (上の「スレッドの扱い」に当たるときを除く) | — |
 
+- 表は上の行から順に当てはめ、最初に当たった行で決める
 - `issues.state` の値の綴りと、停止中の理由 (`issues.stop_reason`) の値は `features/issue-flow.md` が正本である
 - 段階の AI が選択式の質問で待つか、失敗か利用枠切れで止まると、`flow` が issue を停止中へ移す (`features/issue-flow.md`)。表の 4 行目は、移すまでのあいだの行である。許可の確認では停止中にしないので、3 行目で判断待ちに出す
-- 開発者の発言で始まった番とは、`origin` が `developer`・`stock`・`queued`・`interrupt`・`answer_text` の `user_message` で始まった番である
-- バックグラウンドのタスクの終わりで SDK が始めた番は、指示から始まらないので、直前の `user_message` の `origin` で決める。例: 開発者の発言のあとに AI がサブエージェントを裏で待ち、その終わりで始まった番は、開発者の発言で始まった番として扱う
-- この番が報告なしで終わると、`flow` は催促も停止もしない (`features/issue-flow.md`「番の終わりで報告が無いとき」)。開発者の次の指示を待つので、指示待ちに置く
-- この行も、会話の行と同じく番の終わりの待ちが済んでから判定する。待ちのあいだは作業中 (`summarizing`) に置く
+- 開発者の発言で始まった番とは、`origin` が `developer`・`stock`・`queued`・`interrupt`・`answer_text` の `user_message` で始まった番である。`origin` が `flow` などほかの値の `user_message` で始まった番は、自動フローの番である
+- バックグラウンドのタスクの終わりで SDK が始めた番は、`user_message` から始まらない。どちらの番に当たるかは、下の「SDK が始めた番の決め方」で決める
+- 開発者の発言で始まった番が報告なしで終わると、`flow` は催促も停止もしない (`features/issue-flow.md`「番の終わりで報告が無いとき」)。開発者の次の指示を待つので、指示待ちに置く
+- 生きているタスクがあれば、最後の番が開発者の発言で始まっていても作業中に置く。この行は通知を出さないので、開発者が会話を見ていないあいだに AI が質問に答えても、指示待ちの通知は届かない。答えは会話に残る
+- `idle` の行は、会話の行と同じく番の終わりの待ちが済んでから判定する。待ちのあいだは作業中 (`summarizing`) に置く
 - 担当の会話が `stopped` (`restarted`) の issue は、ランナーの再起動のあと `flow` が自動で続きを送る。開発者の対応は要らないので、作業中に置く
 - 設計書を PR で入れる設定で承認した issue は、設計待ちに移り、設計の AI が PR を merge するあいだ作業中に出る (`features/design-review.md`)
 - 直接入れる設定で承認した issue が既定ブランチの変更とぶつかると、設計待ちに移り、設計の AI が衝突を解くあいだ作業中に出る (`features/design-review.md`「既定ブランチとの衝突を解く」)
 - 理由が `flow_waiting` の行は、AI の開始を待つ issue である。状況の文は、自動フローが一時停止しているか、その段階が自動で処理する段階から外れているかで分ける (下の「状況の文」)
 - 一時停止しているとは、全体 (`settings` の `flow_paused`) かプロジェクト (`projects.flow_paused`) のどちらかが一時停止のことを指す。段階が外れているとは、状態の段階 (精査待ちは `triage`、設計待ちは `design`、実装中は `impl`) が `projects.auto_stages` に無いことを指す (`features/project-settings.md`)
+
+SDK が始めた番の決め方: タスクの終わりで SDK が始めた番は、終わったタスクを起動した番に合わせる。一覧と `flow` の報告の判定 (`features/issue-flow.md`「番の終わりで報告が無いとき」) は、同じ決め方を使う。
+
+1. 番の始まりを決める。`user_message` で始まった番はその記録とする。SDK が始めた番は、前の `turn_end` より後の記録のうち、サブエージェントの記録とタスクの集合の記録 (`features/runtime.md`「タスクの集合の記録」) を除いた最初のものとする
+2. 直前の番の始まりからこの番の始まりまでに、タスクの集合の記録から外れた、親の無いタスクを集める。番の途中で終わったタスクの知らせが次の番で扱われることがあるので、直前の番の中も含める
+3. 集めたタスクごとに、そのタスクが集合に入った記録を含む番を、起動した番とする。いちど外れて入り直したタスク (続きを頼んだサブエージェント) は、入り直した記録を含む番とする
+4. 起動した番のうち 1 つでも開発者の発言で始まった番があれば、この番も開発者の発言で始まった番とする。無ければ自動フローの番とする。起動した番が SDK の始めた番なら、その番についてこの決め方を先に当てる
+5. 終わったタスクが見つからなければ、直前の `user_message` の `origin` で決める
+
+例: 自動フローの番が implementer のサブエージェントを裏で起動して番を終え、そのあと開発者が 2 回話しかけて AI が答えた。implementer の終わりで SDK が始めた番は、自動フローの番になる。開発者の質問に答えるために AI が裏で起動した調査のサブエージェントなら、その終わりで始まった番は、開発者の発言で始まった番になる。
+
+決定: 生きているタスクがある issue は、最後の番が開発者の発言で始まっていても作業中に置く
+理由: AI はタスクの終わりで自分から次の番を始めるので、開発者の指示を待っていない。指示待ちに置くと、自動フローが裏で進めている issue が要対応に出て、指示待ちの通知も出る
+採らなかった案: 開発者の発言で始まった番を先に判定する (自動フローの作業中に開発者が一言話しかけるだけで、作業が終わるまで要対応に出る)
+
+決定: 反応しないタスクだけが残るときは、開発者の発言で始まった番を先に判定し、指示待ちに置く
+理由: 開発者の発言で始まった番の終わりでは、`flow` が催促しない。作業中に置くと、開発者にも `flow` にも知らされないまま残る
+
+決定: SDK が始めた番は、終わったタスクを起動した番に合わせる
+理由: 直前の `user_message` で決めると、自動フローが起動したタスクの終わりで始まった番まで、開発者の発言で始まった番になる。開発者が一言話しかけると、その段階の残りで催促と停止が効かなくなり、一覧でも指示待ちに出続ける
+採らなかった案: 直前の `user_message` の `origin` で決める (上の理由)。ランナーが番の始まりに、どちらの番かを記録する (SDK が始めた番の始まりの記録は `features/runtime.md`「数の変わり方」が採っていない。今の記録から決められる)
 
 ### ボードのカラム
 
@@ -658,7 +682,8 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | 処理 | 層 | 実装先ファイル | 作る / 足す |
 | --- | --- | --- | --- |
 | 行のセクションと理由の判定 (会話・issue・スレッド) | ドメイン | `src/server/modules/inbox/domain/section.ts` | 足す |
-| issue の行の `background_waiting` の判定と、その状況の文 (文は `features/work-monitor.md` の書き方の関数を使う)。番の終わりの待ちを最後の `turn_end` の `seq` で判定する | ドメイン | `src/server/modules/inbox/domain/section.ts`, `src/server/modules/inbox/domain/conversation.ts`, `src/shared/activity/background-wait.ts` | 足す |
+| issue の行の `background_waiting` の判定と、その状況の文 (文は `features/work-monitor.md` の書き方の関数を使う)。番の終わりの待ちを最後の `turn_end` の `seq` で判定する。`idle` の行は、生きているタスク、開発者の発言で始まった番、反応しないタスクの順に判定する | ドメイン | `src/server/modules/inbox/domain/section.ts`, `src/server/modules/inbox/domain/conversation.ts`, `src/shared/activity/background-wait.ts` | 足す |
+| 最後の番が開発者の発言で始まったかの判定 (「SDK が始めた番の決め方」)。一覧と `flow` の報告の判定の両方が使う | 共有 | `src/shared/activity/turn-origin.ts` | 作る |
 | カードのカラムと記号の判定 (「ボードのカラム」の表)、要対応の止まっている段階 (`stage`) | ドメイン | `src/server/modules/inbox/domain/board.ts` | 作る |
 | 一覧の行の材料に `conversations.background_wait` を読む → conversations | インフラ (Repository) | `src/server/modules/inbox/domain/ports.ts`, `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |
 | カードの進捗の割合を読む Port (担当の会話のタイムラインの木の割合)。実物は、`src/server/app.ts` で conversation のモジュールの `conversation-progress.ts` を渡す | ドメイン / 配線 | `src/server/modules/inbox/domain/ports.ts`, `src/server/app.ts` | 足す |
@@ -728,6 +753,7 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | （US-065）プロジェクトの画面で、未コミットの変更が残る worktree を、完了か取り下げの issue のカードから消そうとすると、消せない理由が表示され、カードの補足は変わらない | 単体 |
 
 - 判断待ちの判定の 3 行は、セクションの判定の関数を表の全行で回す単体テストで確かめる。カラムと記号の判定は、「ボードのカラム」の表の全行を回す単体テストで確かめる
+- 「SDK が始めた番の決め方」は、記録の並びを入力にした単体テストで、決め方の 5 つの手順を 1 つずつ確かめる。並びは、自動フローの番が起動したタスク、開発者の発言で始まった番が起動したタスク、両方の番が起動したタスク、入り直したタスク、SDK が始めた番が続くもの、終わったタスクが見つからないものとする
 - 通知の 5 行の結合テストは、Web Push の Port を偽物に差し替え、本物の SQLite で行の変化を起こす。番の終わりの待ちは、`recap_seq` と `recap_failed_at` を書いて済ませる
 - 「通知を選ぶと開く」は、Service Worker の処理を、偽物の `clients` で単体テストにする。ヘッドレスのブラウザでは OS の通知を選べないためである
 - 「一覧を開いたままカードが移る」は、配信の `changed` を受けて `GET /api/inbox` を読み直し、カードが新しいカラムへ移るまでを結合テストで確かめる。画面を通す流れは `features/issue-flow.md` の E2E が、一覧を開いたままなぞる

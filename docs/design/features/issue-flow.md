@@ -374,7 +374,7 @@ AI は、決められない点を `report_needs_human` で報告する (UC-008 C
 - 次の番の終わりは、この規則の対象にしない: 開発者の発言で始まった番、設計書の PR の merge を待つ番 (`features/design-review.md`)、merge 前の確認で止まった後の番
 - 開発者の発言で始まった番の決め方と、その番が報告なしで終わった issue の一覧での扱いは、`features/inbox.md`「一覧のセクション分け」の issue の行の表にある
 - 開発者が段階の AI に発言を送ったときは、その番の終わりでは催促しない。開発者が会話をしている途中とみなす
-- SDK がタスクの終わりで始めた番が開発者の発言で始まった番に当たるかも、`features/inbox.md`「一覧のセクション分け」の決まりで決める
+- SDK がタスクの終わりで始めた番は、終わったタスクを起動した番に合わせる。決め方は `features/inbox.md`「一覧のセクション分け」の「SDK が始めた番の決め方」が正本で、一覧と同じ判定を使う。例: 自動フローの番が起動したサブエージェントの終わりで始まった番は、そのあいだに開発者が話しかけていても自動フローの番なので、報告なしで終わると催促が届く
 - 生きているタスクが残る番の終わりは、報告が無くても数えない。タスクが終わると SDK が AI の番を始めるので、その番の終わりで判定する。例: 催促のあとに AI がテストを裏で流し、Monitor で終わりを待つと決めて番を終えた。この番の終わりでは停止中にしない。テストが終わって始まった番も報告なしで終わったら、停止中 (`failed`) にする
 - 反応しないタスクが活動を取り戻すと、数が 1 以上に戻り、判定はそのタスクが終わるか、また反応しなくなるまで待つ。催促の後に取り戻したタスクがまた反応しなくなると、数が 0 になったところで判定し、催促は送らずに停止中 (`failed`) にする。催促は 1 回までで、催促の後の番はもう終わっているためである。例: AI がレビューのサブエージェントを 3 体裏で起動し、終わりを待つと答えて番を終えた。3 体が 10 分おきに出力を出し続けるあいだは、2 時間たっても催促は届かない。1 体が長いコマンドで 15 分を超えて黙ると、ほかの 2 体が終わっていれば催促が届く。催促の番の終わりまでにその 1 体が出力を出せば、停止中にしない
 - 停止中に移すとき、反応しないタスクは止めない。そのタスクがあとで終わって SDK が番を始めても、issue は停止中のままである。停止中の issue は報告を受け付けないので、開発者が会話の表示を見て、再開するか指示を送る (本書「停止中から戻る」)。その番で AI が出した選択式の質問と許可の確認は断る (本書「人の判断が要るとき」)
@@ -511,6 +511,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | 催促を送るときに、段階の会話の `conversations.background_wait` を読み、反応しない作業の文を足す。実装の段階の催促の文も `instructions.ts` の関数に寄せる → conversations (`background_wait`) | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts`、`src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
 | 状態を移す → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/move-state.ts` | 足す |
 | 評価と段階の AI の開始 → issues, issue_events, conversations | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
+| 報告の判定で、最後の番が開発者の発言で始まったかを、一覧と共有の判定 (`src/shared/activity/turn-origin.ts`) で決める → conversation_events | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
 | 精査の結果と人の判断の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` | 足す |
 | 会話の合図を受ける (番の終わり、状態の変化、止まった、指示と再開の記録、バックグラウンドのタスクの数の変化) → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
 | 依存先の取り下げと解消 → issues, issue_events, issue_dependencies | ユースケース | `src/runner/modules/flow/usecase/dependency-withdrawn.ts` | 足す |
@@ -554,6 +555,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | （US-039）出力が 15 分を超えて途絶えたサブエージェントだけが残ると、反応の無い作業を書いた催促が届き、催促の後の番の終わりにも生きている裏の作業が無ければ、issue が停止中になる | 結合 |
 | （US-039）出力が途絶えたサブエージェントが出力を取り戻すと、催促の後の番の終わりでも、issue は停止中にならない | 結合 |
 | （US-039）裏のコマンドと Monitor だけが残る場合は、番が動かないまま 30 分たつと催促が届く | 結合 |
+| （US-039）段階の AI に開発者が話しかけたあとでも、自動フローの番が起動した裏の作業の終わりで始まった番が報告なしで終わると、催促が届く | 結合 |
 
 - 結合: ランナーの `flow` を、本物の SQLite で動かす。Agent SDK は台本どおりに動く偽物に差し替え、台本でアプリのツール (`report_triage`、`report_design`、`report_needs_human`、`issue_create`) を呼ばせる。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の worktree は git の Port の偽物に作る (`features/runtime.md`「git の偽物」)。バックグラウンドのタスクは、台本の `background` の段で始め、テストが偽物の `finishBackground` で終わらせる。サブエージェントの活動は偽物の `progressBackground` で流し、15 分と 30 分の待ちは時計を偽物に差し替えて進める。US-039 のバックグラウンドのタスクの行は、精査か設計の段階と、実装の段階 (`report_ready_for_merge`) の両方で確かめる。判定の処理が段階で分かれているためである (`features/implementation-flow.md`「報告の催促」)
 - 移り変わりの表は、ドメインの `transition.ts` を表の行ごとの単体テストでも確かめる。表の行を足したら、テストの行も足す
