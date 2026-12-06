@@ -48,6 +48,7 @@ import type { WorktreeDependencies } from "./modules/workspace/domain/worktree-p
 import { createRecapRoutes } from "./modules/recap/adapter/http";
 import type { RecapDependencies } from "./modules/recap/domain/ports";
 import { createSettingsRoutes } from "./modules/settings/adapter/routes";
+import { createImeRoutes, type ImeDependencies } from "./modules/ime/adapter/routes";
 import type { SettingsDependencies } from "./modules/settings/domain/ports";
 
 export type AppOptions = {
@@ -72,6 +73,7 @@ export type AppOptions = {
   inbox?: InboxDependencies;
   worktrees?: WorktreeDependencies;
   recap?: RecapDependencies;
+  ime?: ImeDependencies;
 };
 
 export function createApp(options: AppOptions): Hono {
@@ -158,6 +160,7 @@ export function createApp(options: AppOptions): Hono {
   if (options.lifecycle) app.route("/api", createLifecycleRoutes(options.lifecycle));
   if (options.stock) app.route("/api", createStockRoutes(options.stock));
   if (options.worktrees) app.route("/api", createWorktreeRoutes(options.worktrees));
+  if (options.ime) app.route("/api", createImeRoutes(options.ime));
 
   if (options.clientDir !== undefined) {
     const serveClient = serveStatic({ root: options.clientDir });
