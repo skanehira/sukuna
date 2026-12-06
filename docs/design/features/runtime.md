@@ -753,7 +753,7 @@ type BackgroundWait = {
 ```
 
 - 書くのは、持っているタスク・種類・生きているかのどれかが変わったときと、どれかのタスクの最後の活動の時刻が、前に書いた値から 60 秒以上進んだときである。数と同じに変わるときは、数と同じトランザクションで書く
-- 書いたら `conversation_parts` (`background_wait`) を知らせる (本書「ランナーからの知らせ」)。画面のサーバーは、`conversation:<id>` の `changed` (`parts: ["background_wait"]`) と、`inbox` の `changed` を配信する
+- 書いたら、`parts` に `background_wait` を含む `conversation_parts` を知らせる (本書「ランナーからの知らせ」)。数も同じに書き換えたときの知らせ方は、本書「数の変わり方」に従う。画面のサーバーは、`conversation:<id>` の `changed` と、`inbox` の `changed` を配信する
 - 停止・実行を閉じる・再起動で数を 0 にするときは、null にする
 - 終わったタスクは内訳に入れない。終わったタスクだけが残る会話の内訳は null である
 
