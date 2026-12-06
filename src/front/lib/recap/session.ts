@@ -170,12 +170,8 @@ export class RecapSession {
         line: controller.context("main").line,
       }),
     );
-    jump("recap.stock", "ストック", () =>
-      controller.openRight({ view: "stock", target: this.conversation.id }),
-    );
-    jump("recap.threads", "スレッド", () =>
-      controller.openRight({ view: "threads", target: this.conversation.id }),
-    );
+    jump("recap.stock", "ストック", () => controller.run("stock.list", controller.context()));
+    jump("recap.threads", "スレッド", () => controller.run("thread.list", controller.context()));
     let previousCursor = controller.windowPosition("main");
     let previousSeq = this.cursorSeq();
     if (this.main && this.opening) this.tracking.cursor(previousSeq);
