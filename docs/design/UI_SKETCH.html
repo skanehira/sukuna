@@ -357,12 +357,24 @@ const boardLines = (seen, hidden = [], waiting = null, only = null, keptGone = [
 const boardCols = (only) => (only ? ["下書き", ...BOARD_COLS] : BOARD_COLS);
 
 const kv = (a, b, x) => ({ k: "kv", cols: [a, b], ...(x || {}) });
+/* 部品のウィンドウに描く Markdown の見本 (features/buffer-ui.md「Markdown の行を部品で描く」「文を段落のかたまりに分ける」)。
+   空行で段落のかたまりに分け、1 つのかたまりを 1 行にする。見本で使う記法 (## 見出し、- リスト、`コード`、**強調**) だけを描く */
+const mdInline = (t) => t.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((x, n) => x.startsWith("`") ? <code key={n} className="rounded bg-raised px-1 font-mono text-[12px]">{x.slice(1, -1)}</code>
+  : x.startsWith("**") ? <strong key={n}>{x.slice(2, -2)}</strong> : x);
+const mdLines = (text, change) => text.split(/\n\s*\n/).filter((b) => b.trim()).map((b) => {
+  const rows = b.split("\n"), items = rows.filter((r) => r.startsWith("- "));
+  const node = <div className="flex flex-col gap-1 py-0.5">{rows.filter((r) => !r.startsWith("- ")).map((r, n) => r.startsWith("## ")
+    ? <div key={n} className="text-[15px] font-bold pt-1">{mdInline(r.slice(3))}</div> : <p key={n} className="whitespace-pre-wrap">{mdInline(r)}</p>)}
+    {items.length > 0 && <ul className="list-disc pl-5">{items.map((r, n) => <li key={n}>{mdInline(r.slice(2))}</li>)}</ul>}</div>;
+  return { k: "text", t: b, node, change };
+});
 /* 設計の表示。v.design で、衝突の解消待ち (resolving) と、衝突を解いた版で承認を引き継げなかった設計レビュー (not-carried) を描く */
 const DESIGN_BODY = [
   { k: "head", t: "修正方針" },
-  { k: "text", t: "予約の作成時に在庫を引き当てる。期限は 30 分。" },
-  { k: "head", t: "AI が確かめたい点" },
-  { k: "ask", t: "期限切れの引き当ては、1 分ごとの定期処理で戻します。これでよいですか?" },
+  ...mdLines("予約の作成時に在庫を引き当てる。\n\n- 期限は `30 分` にする\n- 期限切れの引き当ては **定期処理** で戻す", "61:Markdown で描く"),
+  { k: "head", t: "AI が確かめたい点  2 件" },
+  ...mdLines("期限切れの引き当ては、1 分ごとの定期処理で戻します。これでよいですか?", "61:1 件ずつ描く"),
+  ...mdLines("期限の `30 分` は、設定で変えられるようにしますか?", "61:1 件ずつ描く"),
   { k: "head", t: "設計書の差分  docs/design/features/stock.md" },
   { k: "del", t: "  12 - 在庫は出荷時に減らす。" },
   { k: "add", t: "  12 + 在庫は予約の作成時に引き当て、出荷時に減らす。" },
@@ -433,7 +445,9 @@ const SUBAGENT_VIEW = [
   rkv("種類", "Explore"), rkv("状況", "完了"), rkv("開始", "14:02"), rkv("ツール", "6 回"),
   { k: "text", t: "" },
   { k: "sep", t: "依頼" },
-  { k: "text", t: "src/order/ の下で、在庫を引き当てる処理と、その期限の決め方を調べて報告してください。" },
+  { k: "text", t: "src/order/ の下で、次の 2 つを調べて報告してください。", change: "61:Markdown で描く" },
+  { k: "text", t: "• 在庫を引き当てる処理の場所", change: "61:Markdown で描く" },
+  { k: "text", t: "• 引き当ての期限の決め方", change: "61:Markdown で描く" },
   { k: "ai", t: "AI" },
   { k: "tool", t: "▸ ツールの実行を表示 (5 件)" },
   { k: "text", t: "引き当ては予約の作成時に src/order/stock.ts の reserveStock で行い、期限は 30 分の定数です。" },
@@ -531,7 +545,7 @@ const FIELDS = {
   "merge 前の確認": { type: "choice", options: opts("する", "しない") },
 };
 const CONF0 = { モデル: "opus", 許可の扱い: "bypassPermissions", 自動で処理する段階: ["精査", "設計", "実装"], 実装の同時実行: 5, merge: "自動", 設計書の反映のしかた: "直接", 名前: "shop-api", パス: "/Users/me/src/shop-api", "GitHub を使う": "使う", 既定ブランチ: "main", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)" };
-const FORM0 = { 題名: "在庫の引き当てを追加する", 本文: "予約の作成時に在庫を引き当てる。", 親: "#40", 依存: "", 優先度: "高", "merge 前の確認": "しない" };
+const FORM0 = { 題名: "在庫の引き当てを追加する", 本文: "## 背景\n予約の作成時に在庫を引き当てる。\n\n- 期限は `30 分`", 親: "#40", 依存: "", 優先度: "高", "merge 前の確認": "しない" };
 const shownOf = (name, value) => {
   const f = FIELDS[name];
   if (f.type === "multi") return value.length ? value.join(" / ") : "なし";
@@ -609,7 +623,10 @@ function linesOf(v, ctx) {
     case "settings": return settingsOf(ctx.paused, ctx.conf, ctx.fieldUi);
     case "issueForm": return [
       ...fieldLines("プロジェクト", ctx.project, null, ctx.fieldUi),
-      ...["題名", "本文", "親", "依存", "優先度", "merge 前の確認"].flatMap((n) => fieldLines(n, ctx.form[n], "form", ctx.fieldUi)),
+      /* 本文は「本文」の項目の行と、本文を Markdown として描いたかたまりに分ける (features/issue.md「本文の描き方」) */
+      ...["題名", "本文", "親", "依存", "優先度", "merge 前の確認"].flatMap((n) => n === "本文"
+        ? [...fieldLines(n, ctx.form[n], "form", ctx.fieldUi).map((l) => ({ ...l, shown: "", t: n, change: "61:項目の行" })), ...mdLines(ctx.form[n] || "", "61:本文を Markdown で描く")]
+        : fieldLines(n, ctx.form[n], "form", ctx.fieldUi)),
       { k: "head", t: "操作" },
       { k: "action", t: "確定する (AI が精査を始める)", act: "submit" }, { k: "action", t: "下書きとして保存する", act: "draft" },
     ];

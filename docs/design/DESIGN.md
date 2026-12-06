@@ -75,7 +75,7 @@ flowchart LR
 | 画面のバッファ | CodeMirror 6、`@replit/codemirror-vim` | 会話・スレッド・ファイルなど、文字の位置で選んで引用するウィンドウと入力欄に使う。1 万行に追記しながら操作しても、描画まで最大 21 ミリ秒だった (PoC `codemirror-vim-buffer`) |
 | 部品のウィンドウ | React 19 の部品、`@lezer/markdown` | ツリー・設定・操作のウィンドウと、一覧とプロジェクトの画面のボードと、行を選んで引用する設計と差分の表示に使う。Vim と同じキーの操作はアプリのキーの受け口で作り、ライブラリを足さない。Markdown は構文木から React の要素を作って描く (`features/buffer-ui.md`「部品のウィンドウの操作」) |
 | 入力欄の日本語入力 | anthy-unicode を emscripten で WASM にしたもの | OS の IME を使わずに、入力欄の中でかな漢字変換する。ブラウザの中で動くので、どの PC のブラウザから開いても同じに使える。変換 1 回は 2ms ほどで、メインスレッドから同期に呼べる (PoC `anthy-wasm`、`features/prompt-ime.md`) |
-| 図 | Mermaid (`mermaid`) | 会話、タイムラインの定期レポート、Markdown のファイルの `mermaid` のコードブロックを図にする。図を描くときだけ読み込むので、最初に読む画面のファイルは大きくならない (`features/files.md`「Mermaid の図」) |
+| 図 | Mermaid (`mermaid`) | Markdown として描く文 (会話、タイムラインの定期レポート、設計の表示、issue の本文など。どの行かは `features/buffer-ui.md`「行の種類と装飾の持ち方」) と Markdown のファイルの `mermaid` のコードブロックを図にする。図を描くときだけ読み込むので、最初に読む画面のファイルは大きくならない (`features/files.md`「Mermaid の図」) |
 | サーバー | Node.js、Hono (`@hono/node-server`) | テンプレートの Hono を Node.js で動かす。Mac Studio に常駐させるため Cloudflare には依存しない |
 | AI の実行 | Claude Agent SDK (TypeScript) | 会話、skills、選択式の質問、再開、停止、分岐がすべて成立した (PoC `agent-sdk-conversation`、`agent-sdk-resume`、`agent-sdk-interrupt`、`agent-sdk-thread`) |
 | データ | SQLite (`better-sqlite3`)、Drizzle ORM | 1 台で動かすので別のデータベースのサーバーが要らない。Drizzle ORM の安定版には Node.js 組み込みの SQLite のドライバが無い (PoC `vite-plus-node-stack`) |

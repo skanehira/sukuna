@@ -47,7 +47,7 @@ issue の中の「差分」の表示である (UI_SKETCH.html の `pc-issue-diff
 1. 取得の状況の行 (取得に失敗したときだけ)。例: 「GitHub から PR を取得できませんでした: <gh の 1 行>。15:20 に取得した内容を表示しています」
 2. 見出し「PR #128 予約カレンダーに祝日を表示する」と、項目と値の行: 状況 (merge 前の確認 / 実装中 / merge 済み / 閉じた)、ブランチ (`sukuna/issue-8 → main`)、merge できるか (できる / ぶつかっている / 確かめ中)、URL
 3. 見出し「CI  成功 n / 失敗 n / 実行中 n」と、検査ごとの行: 名前、状態 (成功 / 失敗 / 実行中 / 待ち / 取り消し / 飛ばした / そのほか)、かかった時間。検査が 0 件なら「CI の検査はありません」。状態の決め方は「CI の状況の対応」にある
-4. 見出し「動作確認」と、PR の本文の「動作確認」の節の中身。中身は Markdown として描く (`features/buffer-ui.md`「Markdown の行を部品で描く」)。コードブロックの外の空行は行にせず、そこでかたまりを分ける。段落のあいだに空の行を挟まずに、カーソルを段落ごとに止めるためである。部品は HTML のタグを描かないので、コードブロックの外にある `<details>` と `</details>` のタグは外し、`<summary>` の文は太字の行にする。画像の行の下に画像を出す (`features/buffer-ui.md`「部品のウィンドウの操作」の「行の下の画像」)。画像を読み込めないときは、行の URL だけを残す。節が無ければ「動作確認の証跡はありません」。画像の行で Enter を押すと、証跡の画像を節に出た順に並べ、その画像から画像のモーダルに出す (`features/buffer-ui.md`「画像のモーダル」)。モーダルの名前は「画像 <k> / <n>」で、<n> は並べた画像の数である。行の下の画像を読み込めなかった行は、並びに入れず、Enter でこれまでどおり URL を新しいタブに開く。画像でない URL の行も、Enter で新しいタブに開く
+4. 見出し「動作確認」と、PR の本文の「動作確認」の節の中身。中身は Markdown として描く (`features/buffer-ui.md`「Markdown の行を部品で描く」)。文は `features/buffer-ui.md`「文を段落のかたまりに分ける」で段落のかたまりに分け、`id` の接頭辞を `pr-evidence` にする。`<details>` と `<summary>` のタグの扱いも同じ節に従う。画像の行の下に画像を出す (`features/buffer-ui.md`「部品のウィンドウの操作」の「行の下の画像」)。画像を読み込めないときは、行の URL だけを残す。節が無ければ「動作確認の証跡はありません」。画像の行で Enter を押すと、証跡の画像を節に出た順に並べ、その画像から画像のモーダルに出す (`features/buffer-ui.md`「画像のモーダル」)。モーダルの名前は「画像 <k> / <n>」で、<n> は並べた画像の数である。行の下の画像を読み込めなかった行は、並びに入れず、Enter でこれまでどおり URL を新しいタブに開く。画像でない URL の行も、Enter で新しいタブに開く
 5. 差分。ファイルごとに見出し「<パス>  +追加 −削除」を置き、行番号付きで削除と追加を色分けする。長い差分の畳み方は会話の差分と同じにする (`features/conversation.md`)。畳んだ「残り n 行」の行は、番号を振らない `note` の行に開く処理 (`open`) を付けたものとし、Enter か `zo` で開く
 6. 見出し「以前の PR」と、この issue で前に作った PR の URL (merge の後に直させたときだけ)
 7. メニューの行「操作」
@@ -294,7 +294,7 @@ Space s c などでストックを送るときは、`features/stock-thread.md` �
 | ストックの指示の後ろに案内だけの指示を預ける。ストックの指示がすべて取り消されたら、案内だけの指示も消す → queued_instructions | ユースケース | `src/runner/modules/stock/usecase/send-stock.ts`、`src/server/modules/conversation/usecase/edit-queue.ts` | 足す |
 | 実装の報告を受け付ける番の判定 (`afterTurnSeq` と番の始まりの番号の比較) | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
 | 入出力の Zod のスキーマ | 共有 | `src/shared/api/pr.ts` | 足す |
-| 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、読み込めなかった画像の行を新しいタブで開くこと、メニュー、確認、30 秒ごとの取得)。部品のウィンドウで描き (`FileBuffer` から `ListingBuffer` に替える)、証跡の画像は行の `belowImage` で渡し、差分の行に `id` と `lineNumber` を付け、「残り n 行」を番号の無い開く行にする。CodeMirror の装飾で画像を出していた `pr-images.ts` は消す | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` | 足す |
+| 「差分」の表示 (行の組み立て、画像の表示、証跡の画像の行の Enter で画像のモーダルを開くこと、読み込めなかった画像の行を新しいタブで開くこと、メニュー、確認、30 秒ごとの取得)。部品のウィンドウで描き (`FileBuffer` から `ListingBuffer` に替える)、証跡の画像は行の `belowImage` で渡し、差分の行に `id` と `lineNumber` を付け、「残り n 行」を番号の無い開く行にする。CodeMirror の装飾で画像を出していた `pr-images.ts` は消す。証跡の文は `src/front/items/markdown-paragraphs.ts` で段落のかたまりに分ける | UI | `src/front/pages/issue/pr-view.tsx`、`src/front/pages/issue/pr-lines.ts` | 足す |
 
 - `pr_snapshots` の `payload` は、GET の応答の中身の JSON である。issue ごとに 1 行を上書きする
 - テーブルの定義は DESIGN.md「データスキーマ」参照
