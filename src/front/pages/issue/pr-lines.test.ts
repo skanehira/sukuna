@@ -188,12 +188,58 @@ describe("差分の行", () => {
     expect(
       rows({ ...base, evidence })
         .slice(7, 11)
-        .map(({ text, image }) => [text, image]),
+        .map(({ text, image, markdown }) => [text, image, markdown]),
     ).toEqual([
-      ["動作確認", undefined],
-      ["### 一覧", undefined],
-      [url, { alt: "一覧", url }],
-      ["検査済み", undefined],
+      ["動作確認", undefined, undefined],
+      ["### 一覧", undefined, true],
+      [url, { alt: "一覧", url }, undefined],
+      ["検査済み", undefined, true],
+    ]);
+  });
+
+  it("証跡の折りたたみのタグを外し、要約を太字の行にする。コードブロックの中は変えない", () => {
+    const markdown = [
+      "### API",
+      "<details>",
+      "<summary>GET /api/inbox — ボード</summary>",
+      "",
+      "```html",
+      "<details>",
+      "<summary>そのまま</summary>",
+      "```",
+      "</details>",
+      "<details open><summary>POST /api/inbox</summary>",
+      "本文",
+      "</details>",
+    ].join("\n");
+    const lines = rows({ ...base, evidence: { markdown, images: [] } });
+    const start = lines.findIndex((line) => line.text === "動作確認") + 1;
+    expect(lines.slice(start, start + 9).map(({ text, markdown }) => [text, markdown])).toEqual([
+      ["### API", true],
+      ["**GET /api/inbox — ボード**", true],
+      ["", undefined],
+      ["```html", true],
+      ["<details>", true],
+      ["<summary>そのまま</summary>", true],
+      ["```", true],
+      ["**POST /api/inbox**", true],
+      ["本文", true],
+    ]);
+    expect(lines[start + 9]?.markdown).toBeUndefined();
+  });
+
+  it("証跡のコードブロックの外の空行は Markdown の行にせず、コードブロックの中の空行は Markdown の行のまま残す", () => {
+    const markdown = ["リクエスト:", "", "```json", "{", "", "}", "```"].join("\n");
+    const lines = rows({ ...base, evidence: { markdown, images: [] } });
+    const start = lines.findIndex((line) => line.text === "動作確認") + 1;
+    expect(lines.slice(start, start + 7).map(({ text, markdown }) => [text, markdown])).toEqual([
+      ["リクエスト:", true],
+      ["", undefined],
+      ["```json", true],
+      ["{", true],
+      ["", true],
+      ["}", true],
+      ["```", true],
     ]);
   });
 
