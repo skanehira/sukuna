@@ -1,0 +1,140 @@
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it } from "vite-plus/test";
+import { App } from "../App";
+import { BufferController } from "../buffer/controller";
+import { ItemWindow } from "../items/ItemWindow";
+import { createMessages } from "./messages";
+import { registerMessagesCommand, renderMessagesRight } from "./MessagesWindow";
+
+afterEach(() => cleanup());
+
+function mount() {
+  let now = new Date(2026, 11, 6, 15, 56, 7).getTime();
+  const messages = createMessages(() => now);
+  const controller = new BufferController({ notify: messages.record });
+  const stop = registerMessagesCommand(controller, messages);
+  render(
+    <App
+      controller={controller}
+      main={<ItemWindow side="main" lines={[{ kind: "text", text: "本文" }]} onReady={() => {}} />}
+      renderRight={(view) => renderMessagesRight(view, messages)}
+    />,
+  );
+  const main = screen.getAllByRole("listbox")[1]!;
+  act(() => controller.focus("main"));
+  const press = (key: string, extra: Partial<KeyboardEventInit> = {}) =>
+    act(() => {
+      fireEvent.keyDown(document.activeElement ?? main, { key, ...extra });
+    });
+  const line = () =>
+    screen.queryByRole("alert", { name: "メッセージ" }) ??
+    screen.queryByRole("status", { name: "メッセージ" });
+  return {
+    controller,
+    messages,
+    press,
+    line,
+    stop,
+    tick: (ms: number) => {
+      now += ms;
+    },
+  };
+}
+
+it("（US-024）空の入力欄で送ると、ステータス行のすぐ上の 1 行にエラーのメッセージが出て、次のキーで消え、その行も無くなる", async () => {
+  const f = mount();
+  act(() => {
+    f.controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      submit: () => true,
+      close: () => {},
+    });
+  });
+  await act(async () => {
+    await f.controller.submitPrompt(" ");
+  });
+  const shown = f.line();
+  const statusBelow = shown?.nextElementSibling?.getAttribute("role");
+  const text = shown?.textContent;
+  f.press("a");
+  expect({
+    role: shown?.getAttribute("role"),
+    text,
+    statusBelow,
+    after: f.line(),
+    prompt: f.controller.snapshot().prompt?.label,
+  }).toEqual({
+    role: "alert",
+    text: "! 内容が空です。書いてから送ってください",
+    statusBelow: "status",
+    after: null,
+    prompt: "指示",
+  });
+});
+
+it("メッセージを出したキーでは消えず、Shift だけの押下とかな漢字変換の途中のキーでも消えない", () => {
+  const f = mount();
+  f.press("-");
+  const afterOwnKey = f.line()?.textContent;
+  f.press("Shift");
+  f.press("a", { isComposing: true });
+  const kept = f.line()?.textContent;
+  f.press("j");
+  expect({ afterOwnKey, kept, cleared: f.line() }).toEqual({
+    afterOwnKey: "これより前の画面はありません",
+    kept: "これより前の画面はありません",
+    cleared: null,
+  });
+});
+
+it("ふつうのメッセージは status で ink の字、次のメッセージが出ると置き換わる", () => {
+  const f = mount();
+  act(() => {
+    f.controller.notify("保存できません", "error");
+    f.controller.notify("見つかりません: 在庫");
+  });
+  expect({
+    role: f.line()?.getAttribute("role"),
+    text: f.line()?.textContent,
+  }).toEqual({ role: "status", text: "見つかりません: 在庫" });
+});
+
+it("（US-024）:messages を実行すると、このタブで出したメッセージが古い順に右のウィンドウに並ぶ", async () => {
+  const f = mount();
+  const run = (command: string) =>
+    act(async () => {
+      await f.controller.command(command);
+    });
+  await run("messages");
+  const empty = within(screen.getByRole("region", { name: "メッセージ" })).getByRole(
+    "listbox",
+  ).textContent;
+  act(() => f.controller.notify("見つかりません: 在庫"));
+  f.tick(1000);
+  act(() => f.controller.notify("保存できません", "error"));
+  const listed = within(screen.getByRole("region", { name: "メッセージ" })).getByRole(
+    "listbox",
+  ).textContent;
+  await run("messages clear");
+  expect({
+    empty,
+    listed,
+    cleared: f.messages.snapshot(),
+  }).toEqual({
+    empty: "メッセージはありません",
+    listed: "15:56:07  見つかりません: 在庫15:56:08  ! 保存できません",
+    cleared: [],
+  });
+});
+
+it.each([
+  { count: 100, first: "メッセージ 1" },
+  { count: 101, first: "メッセージ 2" },
+])("メッセージを $count 件出すと、一覧の先頭は「$first」になる", ({ count, first }) => {
+  const messages = createMessages(() => 0);
+  for (let index = 1; index <= count; index += 1) messages.record(`メッセージ ${index}`, "info");
+  const texts = messages.snapshot().map(({ text }) => text);
+  expect([texts.length, texts[0]]).toEqual([100, first]);
+});

@@ -1195,11 +1195,14 @@ test("差分には概要・合計・省略を表示し、削除行を開くと�
     ).toHaveLength(0);
     expect(view.state.doc.toString()).toContain("(差分が大きいため、一部を省いています)");
     key(view, " ", "q");
-    expect(
-      await screen.findByText("差分には、会話かファイルの表示で質問と指示を付けてください"),
-    ).toBeVisible();
+    const denied = await screen.findByRole("alert");
+    expect(denied).toBeVisible();
+    expect(denied.textContent).toBe("! 差分には、会話かファイルの表示で質問と指示を付けてください");
     key(view, " ", "c");
-    expect(app.controller.snapshot().notice?.message).toContain("差分には");
+    expect(app.controller.snapshot().notice).toEqual({
+      message: "差分には、会話かファイルの表示で質問と指示を付けてください",
+      kind: "error",
+    });
     select(view, "-before");
     key(view, "Enter");
     const file = await buffer(/src\/order.ts.*読み取り専用/, "const b");

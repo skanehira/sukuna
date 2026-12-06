@@ -308,11 +308,6 @@ export function IssuePage({
           const assigned = assignedIssueConversation(latest);
           if (!assigned) throw new Error("止める AI がありません");
           await stopConversation(assigned.id);
-          if (current()) {
-            controller.notify(
-              `#${latest.number} ${latest.title} の AI を止めました。作業は保存され、指示待ちになります`,
-            );
-          }
         } catch (error) {
           if (current()) throw error;
         } finally {
@@ -367,10 +362,7 @@ export function IssuePage({
         if (!current() || !isClosedIssue(issue)) return;
         await mutate(api.reopen(issue.id), { revalidate: false });
         refreshListings(issue.projectId);
-        if (current()) {
-          setConversationId(undefined);
-          controller.notify("issue を再開しました");
-        }
+        if (current()) setConversationId(undefined);
       }),
       ...issueConversations(issue).map(({ kind, id }) =>
         action(`issue.conversation.${kind}`, `${stageLabels[kind]}の会話`, () => {

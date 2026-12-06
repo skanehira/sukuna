@@ -121,7 +121,7 @@ export function createStockWorkspace({
   };
   const context = () => {
     const value = current();
-    if (!value) controller.notify("会話を開いてから使えます");
+    if (!value) controller.notify("会話を開いてから使えます", "error");
     return value;
   };
 
@@ -281,7 +281,7 @@ export function createStockWorkspace({
         lines.map((line) => line.text),
         selection,
       );
-    if (!quote) return controller.notify("この行には質問と指示を付けられません");
+    if (!quote) return controller.notify("この行には質問と指示を付けられません", "error");
     if (Array.from(quote.text).length > 20_000)
       return controller.notify("選んだ範囲が長すぎます。20,000 文字以内で選んでください", "error");
     stock.compose(kind, scope.title, quote);
@@ -543,7 +543,7 @@ export function createStockWorkspace({
           }[kind],
           () => {
             const value = context();
-            return value?.stock.send(value.scope.title, kind);
+            return value?.stock.send(kind);
           },
         ),
       ),

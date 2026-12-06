@@ -110,10 +110,11 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     pushJump: () => {},
     findSeq: () => null,
   };
+  const controller = new BufferController();
   const session = new ConversationSession(
     "c1",
     api,
-    new BufferController(),
+    controller,
     { clientId: "tab", id: () => `message-${++nextId}`, now: () => 0, schedule: () => () => {} },
     { view },
   );
@@ -124,6 +125,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     afters,
     api,
     session,
+    controller,
     lines: () => [...committed, ...Object.values(tail).flat()],
     shown: () => [...committed, ...Object.values(tail).flat()].map((line) => line.text),
   };
@@ -227,7 +229,7 @@ describe("（US-084）自動で閉じた記録", () => {
   it("開いている会話に届くと、閉じた会話として扱い、送ったときに再開を知らせる", async () => {
     const f = fixture();
     const notice = await sendAfter(f, () => f.session.receiveEvent(autoClosed(2)));
-    expect(notice).toEqual({ message: "送りました。会話を再開し、一覧に戻します", kind: "info" });
+    expect(notice).toEqual({ message: "会話を再開し、一覧に戻しました", kind: "info" });
   });
 
   it("開き直した会話の履歴にあるだけなら、閉じた会話として扱わない", async () => {
@@ -235,7 +237,7 @@ describe("（US-084）自動で閉じた記録", () => {
     f.events.push(autoClosed(2));
     f.data.conversation.lastSeq = 2;
     const notice = await sendAfter(f, () => {});
-    expect(notice).toEqual({ message: "送りました", kind: "info" });
+    expect(notice).toBeNull();
   });
 });
 
@@ -1563,6 +1565,30 @@ it("改行を含む許可の確認は 1 行ずつに分けて表示し、許可�
   ]);
 });
 
+it("（US-024）許可の確認で許可すると、許可を送り、メッセージを出さない", async () => {
+  const f = fixture();
+  const decisions: unknown[][] = [];
+  f.api.permission = async (...args) => {
+    decisions.push(args);
+  };
+  f.data.pendingPermission = { requestId: "p", seq: 2, toolName: "Bash", summary: "pwd" };
+  await f.session.load();
+  const disconnect = f.session.connect();
+  try {
+    await f.controller.run("conversation.permission.allow", {
+      view: "conversation",
+      window: "main",
+      line: 0,
+    });
+    expect({ decisions, notice: f.controller.snapshot().notice }).toEqual({
+      decisions: [["c1", "p", "allow"]],
+      notice: null,
+    });
+  } finally {
+    disconnect();
+  }
+});
+
 it("別の端末から届いた指示の下書きは回答欄に反映せず、次の指示入力で使う", async () => {
   const { f, controller, disconnect, openAnswer } = await answeringFixture();
   const answers: unknown[] = [];
@@ -2258,7 +2284,7 @@ describe("届く前の指示を入力欄で直す", () => {
       queued: e.f.shown().filter((line) => line.startsWith("届く前の指示: ")),
     }).toEqual({
       edits: [["q2", { text: "件数と所要時間を教えて", images: [] }]],
-      notice: { message: "預けた指示を直しました", kind: "info" },
+      notice: null,
       label: "指示",
       text: "書きかけ",
       sends: [],
@@ -2283,15 +2309,11 @@ describe("届く前の指示を入力欄で直す", () => {
   });
 
   it.each([
-    {
-      name: "作業中",
-      working: true,
-      notice: "AI を止めて、届く前の指示 2 件をすぐに送りました",
-    },
-    { name: "作業中でない", working: false, notice: "届く前の指示 2 件を送りました" },
+    { name: "作業中", working: true },
+    { name: "作業中でない", working: false },
   ])(
-    "$name に直して Ctrl+Enter を押すと、保存してから届く前の指示をすぐに送る",
-    async ({ working, notice }) => {
+    "$name に直して Ctrl+Enter を押すと、保存してから届く前の指示をすぐに送り、メッセージは出さない",
+    async ({ working }) => {
       const e = await editing({ working });
       await e.up();
       e.type("件数と所要時間を教えて");
@@ -2307,7 +2329,7 @@ describe("届く前の指示を入力欄で直す", () => {
         prompt: null,
         edits: [["q2", { text: "件数と所要時間を教えて", images: [] }]],
         sends: [{ text: "", images: [], mode: "interrupt", clientMessageId: "message-1" }],
-        notice: { message: notice, kind: "info" },
+        notice: null,
       });
       e.disconnect();
     },
@@ -2493,10 +2515,7 @@ describe("届く前の指示を入力欄で直す", () => {
   it("書きかけが空で届く前の指示があると、Ctrl+Enter で届く前の指示だけをすぐに送ったと知らせる", async () => {
     const e = await editing({ draft: "" });
     await e.controller.submitPrompt("", true);
-    expect(e.controller.snapshot().notice).toEqual({
-      message: "AI を止めて、届く前の指示 2 件をすぐに送りました",
-      kind: "info",
-    });
+    expect(e.controller.snapshot().notice).toBeNull();
     e.disconnect();
   });
 
@@ -3821,7 +3840,7 @@ describe("届く前の指示を入力欄で直す", () => {
     await e.controller.submitPrompt("");
     expect({ edits: e.edits, notice: e.controller.snapshot().notice }).toEqual({
       edits: [["q2", { text: "", images: ["img"] }]],
-      notice: { message: "預けた指示を直しました", kind: "info" },
+      notice: null,
     });
     e.disconnect();
   });
@@ -4571,5 +4590,38 @@ describe("サブエージェントの記録", () => {
     expect(f.shown().at(-1)).toBe("書きかけ");
     f.session.receiveEvent(event(3));
     expect(f.shown().slice(2)).toEqual(["AI", "発言3"]);
+  });
+});
+
+describe("結果が画面に見える操作", () => {
+  it("タイムラインの続きを依頼すると、続きの指示を送り、メッセージは出さない", async () => {
+    const f = fixture();
+    await f.session.load();
+    const sent: string[] = [];
+    f.api.send = async (_id, body) => {
+      sent.push(body.text);
+      return { result: "delivered", queueItem: null };
+    };
+    await f.session.continueTimeline("会計");
+    expect({ sent, notice: f.controller.snapshot().notice }).toEqual({
+      sent: ["タイムラインのタスクツリー「会計」の作業を続けてください。"],
+      notice: null,
+    });
+  });
+
+  it("会話の AI を止めると、止める要求を送り、メッセージは出さない", async () => {
+    const f = fixture();
+    await f.session.load();
+    const stopped: string[] = [];
+    f.api.stop = async (id) => {
+      stopped.push(id);
+    };
+    const stop = f.session.registerStop();
+    await f.controller.run("agent.stop", { view: "conversation", window: "main", line: 0 });
+    stop();
+    expect({ stopped, notice: f.controller.snapshot().notice }).toEqual({
+      stopped: ["c1"],
+      notice: null,
+    });
   });
 });

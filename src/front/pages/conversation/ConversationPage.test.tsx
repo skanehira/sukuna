@@ -2222,9 +2222,35 @@ describe("会話の画面", () => {
       confirmUnanswered: true,
       confirmedAnswers: { "0": { choices: ["B"], text: null } },
     });
-    expect(controller.snapshot().notice).toEqual({
-      message: "回答 1 件を 1 通にまとめて送りました",
-      kind: "info",
+    expect(controller.snapshot().notice).toBeNull();
+  });
+  it("1 問も答えずに回答をまとめて送ろうとすると、送らずにエラーのメッセージを出す", async () => {
+    const { api, controller } = await mount(fakeApi(), [question]);
+    await openLine("回答をまとめて送る (0 / 2 件)");
+    expect({
+      sent: vi.mocked(api.sendAnswers).mock.calls,
+      notice: controller.snapshot().notice,
+    }).toEqual({
+      sent: [],
+      notice: {
+        message: "回答がまだありません。選択肢を選ぶか、文章で答えてください",
+        kind: "error",
+      },
+    });
+  });
+  it("文章で答えると、質問の下にまだ送っていない回答が出て、メッセージは出さない", async () => {
+    const { api, controller } = await mount(fakeApi(), [question]);
+    await openLine("Q1 に文章で答える");
+    await act(async () => {
+      await controller.submitPrompt("在庫から引く");
+    });
+    await flush();
+    expect({
+      saved: vi.mocked(api.saveAnswers).mock.lastCall,
+      notice: controller.snapshot().notice,
+    }).toEqual({
+      saved: ["c1", 1, { "0": { choices: [], text: "在庫から引く" } }],
+      notice: null,
     });
   });
   it.each([null, "stock-1"])(
@@ -2732,7 +2758,7 @@ describe("入力欄の画像の段", () => {
         { number: "1", src: imageUrl("img-a"), selected: false },
         { number: "2", src: imageUrl("img-c"), selected: true },
       ],
-      notice: { message: "画像 2 を外しました", kind: "info" },
+      notice: null,
       saved: [["img-a", "img-c"]],
     });
     press("d");
@@ -3063,7 +3089,7 @@ describe("届く前の指示を入力欄で直す", () => {
           { text: "急ぎの指示", images: [], mode: "interrupt", clientMessageId: "message-id" },
         ],
       ],
-      notice: { message: "AI を止めて、すぐに送りました", kind: "info" },
+      notice: null,
       prompt: null,
     });
   });

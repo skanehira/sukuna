@@ -56,10 +56,7 @@ it("入力中に›を出し、送信後は選んだ本文と引用を保存し�
   expect(port.add).toHaveBeenCalledWith("c", { kind: "instruction", text: "次を直す", quote });
   expect(stock.snapshot().draft).toBeUndefined();
   expect(stock.snapshot().items).toEqual([saved]);
-  expect(controller.snapshot().notice).toEqual({
-    kind: "info",
-    message: "指示をストックしました。続けて別の箇所にも書けます",
-  });
+  expect(controller.snapshot().notice).toBeNull();
 });
 
 it("入力を閉じると書いた質問を捨てて印を消す", () => {
@@ -68,7 +65,7 @@ it("入力を閉じると書いた質問を捨てて印を消す", () => {
   const stock = new StockSession("c", port, controller);
   stock.compose("question", "会話", quote);
   controller.closePrompt("質問の書きかけ");
-  expect(controller.snapshot().notice).toEqual({ kind: "info", message: "質問の入力をやめました" });
+  expect(controller.snapshot().notice).toBeNull();
   expect(stock.snapshot().draft).toBeUndefined();
   expect(port.add).not.toHaveBeenCalled();
 });
@@ -93,7 +90,7 @@ it("空とAPIの失敗では入力欄と選んだ箇所を残す", async () => {
   expect(controller.snapshot().prompt?.label).toBe("指示");
 });
 
-it("送った質問と預けた指示の件数を送り先とともに知らせる", async () => {
+it("質問と指示を送ると、結果は会話に出るのでメッセージを出さない", async () => {
   const controller = new BufferController();
   const port = api();
   vi.mocked(port.send).mockResolvedValue({
@@ -101,13 +98,9 @@ it("送った質問と預けた指示の件数を送り先とともに知らせ�
     instructions: { count: 2, delivery: "queued" },
   });
   const stock = new StockSession("c", port, controller);
-  await stock.send("在庫の会話", "all");
+  await stock.send("all");
   expect(port.send).toHaveBeenCalledWith("c", { kinds: "all" });
-  expect(controller.snapshot().notice).toEqual({
-    kind: "info",
-    message:
-      "在庫の会話 に送りました: 質問 1 件 (質問ごとにスレッドが始まります)、指示 2 件 (今の作業が終わると届きます)",
-  });
+  expect(controller.snapshot().notice).toBeNull();
 });
 
 it("スレッドを始められなかった質問を残し、サーバーの理由を知らせる", async () => {
@@ -126,7 +119,7 @@ it("スレッドを始められなかった質問を残し、サーバーの理�
     instructions: { count: 0, delivery: null },
   });
   const stock = new StockSession("c", port, controller);
-  await stock.send("在庫の会話", "questions");
+  await stock.send("questions");
   expect(port.send).toHaveBeenCalledWith("c", { kinds: "questions" });
   expect(stock.snapshot().items).toEqual([question]);
   expect(controller.snapshot().notice).toEqual({
@@ -134,4 +127,15 @@ it("スレッドを始められなかった質問を残し、サーバーの理�
     message:
       "質問 1 件はスレッドを始められませんでした。ストックに残しています: 会話の応答がありません",
   });
+});
+
+it("取り消した件を戻すと、メッセージは出さない", async () => {
+  const controller = new BufferController();
+  const port = api();
+  const stock = new StockSession("c", port, controller);
+  await stock.restore(saved.id);
+  expect({
+    restored: vi.mocked(port.restore).mock.calls,
+    notice: controller.snapshot().notice,
+  }).toEqual({ restored: [[saved.id]], notice: null });
 });

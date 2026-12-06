@@ -64,7 +64,7 @@ export function createSubagentWorkspace({
         target: main.session.id,
         parent: main.parent,
       });
-    else controller.notify("会話を開くと、サブエージェントの一覧を使えます。");
+    else controller.notify("会話を開くと、サブエージェントの一覧を使えます。", "error");
   };
   return {
     attach,
@@ -81,7 +81,7 @@ export function createSubagentWorkspace({
           controller.registerActionInterceptor(name, {
             views: [subagentView],
             run: () => {
-              controller.notify(sendNotice);
+              controller.notify(sendNotice, "error");
               return true;
             },
           }),

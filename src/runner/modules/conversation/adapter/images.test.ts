@@ -433,7 +433,7 @@ it.each([false, true])(
   },
 );
 
-it("利用枠後の自動再開は通常のお知らせを実ランナーから配信する", async () => {
+it("利用枠後の自動再開は、知らせを送らずに作業中に戻る", async () => {
   const callbacks = new Set<() => void | Promise<void>>();
   const f = await fixture({
     now: () => 1000,
@@ -458,7 +458,7 @@ it("利用枠後の自動再開は通常のお知らせを実ランナーから�
   f.agent.outputs.get(f.id)!.push(turnEnd("error_during_execution"));
   await expect.poll(() => f.runner.runtime.store.get(f.id)?.runState).toBe("usage_limited");
   for (const callback of callbacks) await callback();
-  await expect.poll(() => f.notices.length).toBe(1);
+  await expect.poll(() => f.runner.runtime.store.get(f.id)?.runState).toBe("working");
   expect({
     messages: f.agent.messages,
     notices: f.notices,
@@ -468,14 +468,7 @@ it("利用枠後の自動再開は通常のお知らせを実ランナーから�
       { text: "作業開始", images: [] },
       { text: "中断したところから続けてください。", images: [] },
     ],
-    notices: [
-      {
-        kind: "notice",
-        level: "info",
-        conversation_id: f.id,
-        message: "利用枠が戻ったため、作業を再開しました。",
-      },
-    ],
+    notices: [],
     state: "working",
   });
 });

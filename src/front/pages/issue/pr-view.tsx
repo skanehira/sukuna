@@ -265,8 +265,6 @@ function PrReviewBody({
       async () => {
         if (!current()) return;
         await services.api.allowMerge(issue.id, head);
-        if (!current()) return;
-        controller.notify("merge を許可しました");
       },
     );
   };

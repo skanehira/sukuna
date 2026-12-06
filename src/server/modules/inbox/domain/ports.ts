@@ -1,3 +1,4 @@
+import type { NotificationItem } from "../../../../shared/inbox/notification";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { Result } from "neverthrow";
 import type { IssueState, IssueStopReason } from "../../../../shared/issue/state";
@@ -56,4 +57,8 @@ export type InboxDependencies = {
   resetTime(at: number): string;
   progress?: (conversationId: string) => Promise<number | null>;
   closedShown?: number;
+  notifications?: {
+    list(limit: number): NotificationItem[];
+    dismiss(ids: string[]): string[];
+  };
 };

@@ -1021,7 +1021,7 @@ it.each([
     expect(f.database.db.select().from(notifications).all()).toEqual(
       notified ? [{ ...prior, dismissedAt: f.clock.now() }] : [],
     );
-    expect(f.messages.filter((m) => (m as { type?: string }).type === "notice")).toEqual([]);
+    expect(f.messages.filter((m) => (m as { type?: string }).type === "notification")).toEqual([]);
 
     const reopened = openDatabase(directoriesIn(f.home));
     try {
@@ -1039,7 +1039,7 @@ it.each([
       next.add(client);
       next.receive(client, { op: "subscribe", topic: "app" });
       next.receive(client, { op: "shown", topics: [] });
-      expect(messages.filter(({ type }) => type === "notice")).toEqual([]);
+      expect(messages.filter(({ type }) => type === "notification")).toEqual([]);
     } finally {
       reopened.close();
     }
@@ -1124,11 +1124,17 @@ it("独立対照: 再登録後に新しく判断待ちへ進んだissueは画面
     hub.add(client);
     hub.receive(client, { op: "subscribe", topic: "app" });
     hub.receive(client, { op: "shown", topics: [] });
-    expect(messages.filter(({ type }) => type === "notice").map(({ payload }) => payload)).toEqual([
+    expect(
+      messages.filter(({ type }) => type === "notification").map(({ payload }) => payload),
+    ).toEqual([
       {
+        id: "after-restart",
+        kind: "decision",
         level: "info",
-        message: "#14 新着の設計 (shop-api): 設計の承認を待っています",
-        notification: { tag: "issue:new-i", url: "/issues/new-i" },
+        title: "#14 新着の設計 (shop-api)",
+        body: "設計の承認を待っています",
+        url: "/issues/new-i",
+        created_at: "1970-01-01T00:00:02.000Z",
       },
     ]);
   } finally {
@@ -1168,11 +1174,17 @@ it("同じissueの再登録時の待機を記録しても、次に承認待ち�
     };
     hub.add(client);
     hub.receive(client, { op: "shown", topics: [] });
-    expect(messages.filter(({ type }) => type === "notice").map(({ payload }) => payload)).toEqual([
+    expect(
+      messages.filter(({ type }) => type === "notification").map(({ payload }) => payload),
+    ).toEqual([
       {
+        id: "new-wait",
+        kind: "decision",
         level: "info",
-        message: "#13 設計 (shop-api): 設計の承認を待っています",
-        notification: { tag: "issue:existing-i", url: "/issues/existing-i" },
+        title: "#13 設計 (shop-api)",
+        body: "設計の承認を待っています",
+        url: "/issues/existing-i",
+        created_at: "1970-01-01T00:00:02.000Z",
       },
     ]);
   } finally {

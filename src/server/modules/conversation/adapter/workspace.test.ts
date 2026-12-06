@@ -259,6 +259,29 @@ it("名前を付けて新しい worktree で会話を始めると、空の会話
   );
 });
 
+it.each([
+  { label: "GitHub を使わないプロジェクトで worktree を作った", usesGithub: 0, notice: null },
+  {
+    label: "既定ブランチを GitHub から取得できなかった",
+    usesGithub: 1,
+    notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
+  },
+])("$label ときは、会話を始めた応答の notice が $notice になる", async ({ usesGithub, notice }) => {
+  const f = await fixture();
+  f.serverDb.sqlite.prepare("UPDATE projects SET uses_github = ?").run(usesGithub);
+  f.fake.failNext("fetch", "fatal: unable to access the remote");
+
+  const response = await f.request<{ notice: string | null }>("POST", "/conversations", {
+    projectId: "p",
+    workspace: { kind: "new_worktree", name: "offline" },
+  });
+
+  expect({ status: response.status, notice: response.body.notice }).toEqual({
+    status: 201,
+    notice,
+  });
+});
+
 it("名前を省くと、同時刻の未使用の番号で新たなブランチを作る", async () => {
   const f = await fixture();
   f.fake.branch(f.project, "chat-20261126-1030");

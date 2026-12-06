@@ -180,15 +180,18 @@ it.each<ServerMessage>([
   {
     topic: "app",
     seq: 90,
-    type: "notice",
+    type: "notification",
     payload: {
+      id: "n",
+      kind: "alert",
       level: "error",
-      message: "再開してください。",
-      conversation_id: "a",
-      issue_id: "i",
-      notification: { tag: "n", url: "/a" },
+      title: "#3 在庫 (shop-api)",
+      body: "再開してください。",
+      url: "/conversations/a",
+      created_at: "2026-12-06T06:00:00.000Z",
     },
   },
+  { topic: "app", seq: 90, type: "notification_dismissed", payload: { ids: ["n"] } },
   { topic: "app", seq: 90, type: "runner", payload: { connected: false } },
   { topic: "app", seq: 90, type: "settings_changed", payload: { keymap: "updated" } },
 ])("購読した$typeの全体を画面へ渡し、記録の再送位置を進めない: $topic", (message) => {

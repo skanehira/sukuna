@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { runStateSchema, stopReasonSchema, eventSchema } from "./events";
 import { usageWindowsSchema } from "./status-line";
+import { notificationItemSchema } from "./inbox/notification";
 
 export const topicSchema = z.string().regex(/^(?:inbox|app|(?:conversation|issue):[^:]+)$/);
 export const clientMessageSchema = z.discriminatedUnion("op", [
@@ -29,13 +30,6 @@ const issueEventSchema = z.object({
   type: z.string(),
   payload: z.record(z.string(), z.unknown()),
   created_at: z.number(),
-});
-const noticeSchema = z.object({
-  level: z.enum(["info", "error"]),
-  message: z.string(),
-  conversation_id: z.string().optional(),
-  issue_id: z.string().optional(),
-  notification: z.object({ tag: z.string(), url: z.string() }).optional(),
 });
 export const serverMessageSchema = z
   .object({ topic: topicSchema, seq: z.number().int().nonnegative() })
@@ -86,7 +80,11 @@ export const serverMessageSchema = z
         type: z.literal("resync"),
         payload: z.object({ last_seq: z.number().int().nonnegative() }),
       }),
-      z.object({ type: z.literal("notice"), payload: noticeSchema }),
+      z.object({ type: z.literal("notification"), payload: notificationItemSchema }),
+      z.object({
+        type: z.literal("notification_dismissed"),
+        payload: z.object({ ids: z.array(z.string()) }),
+      }),
       z.object({ type: z.literal("ping"), payload: z.object({}) }),
       z.object({ type: z.literal("runner"), payload: z.object({ connected: z.boolean() }) }),
       z.object({ type: z.literal("settings_changed"), payload: z.record(z.string(), z.unknown()) }),

@@ -4,12 +4,15 @@ export function watchVisibility(
   tab: Pick<EventTarget, "addEventListener" | "removeEventListener"> & {
     readonly visibilityState: DocumentVisibilityState;
   },
-  { conversations, notices }: { conversations: VisibilityTarget; notices: VisibilityTarget },
+  {
+    conversations,
+    notifications,
+  }: { conversations: VisibilityTarget; notifications: VisibilityTarget },
 ): () => void {
   const report = () => {
     const visible = tab.visibilityState === "visible";
     conversations.visibility(visible);
-    notices.visibility(visible);
+    notifications.visibility(visible);
   };
   tab.addEventListener("visibilitychange", report);
   report();

@@ -47,9 +47,8 @@ export async function startConversation(
   if (result.isErr()) return err(result.error);
   if (result.value.status >= 400) return ok(result.value);
   const body = z.object({ conversation_id: z.string() }).parse(result.value.body);
-  if (notice) deps.notice?.(body.conversation_id, notice);
   return ok({
     status: 201,
-    body: { conversation: deps.repository.conversation(body.conversation_id) },
+    body: { conversation: deps.repository.conversation(body.conversation_id), notice },
   });
 }

@@ -1,7 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
-import { createBrowserNotifications } from "./notifications";
+import { createBrowserNotifications, createNotificationCenter } from "./notifications";
 import { InboxApiError, InboxStore, createInboxApi } from "./inbox-store";
-import { createNotices } from "../shell/notices";
 import type { InboxCard, InboxResponse } from "../../shared/inbox/schema";
 import { board, card } from "./inbox.test-support";
 
@@ -32,13 +31,11 @@ function timers() {
 function fixture({
   inbox,
   title = () => {},
-  notify = () => {},
 }: {
   inbox: (query: { project?: string; closed: boolean }) => Promise<InboxResponse>;
   title?: (value: string) => void;
-  notify?: ReturnType<typeof createNotices>["notify"];
 }) {
-  const app = createBrowserNotifications({ notify, title });
+  const app = createBrowserNotifications({ title });
   const storage = new Map<string, string>();
   const store = new InboxStore(
     {
@@ -57,94 +54,11 @@ function fixture({
   );
   return {
     reload: store.reload,
-    receive: (message: Parameters<typeof app.receive>[0]) => {
-      app.receive(message);
-      store.receive(message);
-    },
+    receive: (message: Parameters<typeof store.receive>[0]) => store.receive(message),
     dispose: () => store.dispose(),
     store,
   };
 }
-
-it("通知付きnoticeを既存のお知らせとして4秒表示する", () => {
-  vi.useFakeTimers();
-  const timer = timers();
-  const notices = createNotices(timer);
-  const app = fixture({
-    inbox: async () => data([]),
-    notify: notices.notify,
-    title: () => {},
-  });
-  try {
-    app.receive({
-      topic: "app",
-      seq: 1,
-      type: "notice",
-      payload: {
-        level: "info",
-        message: "c (project-p): どちらですか",
-        notification: { tag: "conversation:c", url: "/conversations/c" },
-      },
-    });
-    expect(notices.snapshot()).toEqual({
-      error: null,
-      info: "c (project-p): どちらですか",
-      infoUrl: "/conversations/c",
-    });
-    vi.advanceTimersByTime(4000);
-    expect(notices.snapshot()).toEqual({ error: null, info: null });
-  } finally {
-    app.dispose();
-    notices.dispose();
-    vi.useRealTimers();
-  }
-});
-
-it("通知用メタデータが無い issue の反映失敗もエラーのお知らせに出す", () => {
-  const notify = vi.fn();
-  const app = createBrowserNotifications({ notify, title: () => {} });
-  app.receive({
-    topic: "app",
-    seq: 1,
-    type: "notice",
-    payload: { level: "info", message: "読み込みました", issue_id: "issue" },
-  });
-  app.receive({
-    topic: "app",
-    seq: 2,
-    type: "notice",
-    payload: {
-      level: "error",
-      message: "既定ブランチと設計書の変更がぶつかりました",
-      issue_id: "issue",
-    },
-  });
-  expect(notify).toHaveBeenCalledExactlyOnceWith(
-    "既定ブランチと設計書の変更がぶつかりました",
-    "error",
-  );
-});
-
-it("issue の反映失敗に会話が付いていれば、その会話を開き先にする", () => {
-  const notify = vi.fn();
-  const app = createBrowserNotifications({ notify, title: () => {} });
-  app.receive({
-    topic: "app",
-    seq: 1,
-    type: "notice",
-    payload: {
-      level: "error",
-      message: "既定ブランチと設計書の変更がぶつかりました",
-      issue_id: "issue",
-      conversation_id: "design/1",
-    },
-  });
-  expect(notify).toHaveBeenCalledExactlyOnceWith(
-    "既定ブランチと設計書の変更がぶつかりました",
-    "error",
-    "/conversations/design%2F1",
-  );
-});
 
 it("未読の判断待ちと指示待ちだけをタイトルに数え、更新を1秒にまとめる", async () => {
   vi.useFakeTimers();
@@ -161,7 +75,6 @@ it("未読の判断待ちと指示待ちだけをタイトルに数え、更新�
       reads++;
       return inbox;
     },
-    notify: () => {},
     title: (title) => titles.push(title),
   });
   try {
@@ -191,7 +104,6 @@ it.each(["reload", "changed"] as const)(
         if (++reads === 1) return new Response("一時停止", { status: 503 });
         return Response.json(data([row("decision", true)]));
       }).inbox,
-      notify: () => {},
       title: (title) => titles.push(title),
     });
     try {
@@ -226,7 +138,6 @@ it.each([
         if (intermittent) throw new InboxApiError("failure", "取得失敗", status);
         return data([row("decision", true)]);
       },
-      notify: () => {},
       title: (title) => titles.push(title),
     });
     try {
@@ -251,7 +162,6 @@ it("破棄すると予約した再試行を止める", async () => {
       reads++;
       throw new InboxApiError("runner_unavailable", "一時停止", 503);
     },
-    notify: () => {},
     title: () => {},
   });
   try {
@@ -331,5 +241,52 @@ it("接続前の取得を待ったあとの読み直しも、一時503から回�
   } finally {
     app.dispose();
     vi.useRealTimers();
+  }
+});
+
+it("（US-034）通知を消しても、一覧の要対応のカードとタブの題名の件数は変わらない", async () => {
+  let reads = 0;
+  const titles: string[] = [];
+  const app = fixture({
+    inbox: async () => {
+      reads++;
+      return data([row("decision", true)]);
+    },
+    title: (title) => titles.push(title),
+  });
+  const center = createNotificationCenter({
+    api: { list: async () => [], dismiss: async () => {} },
+    report: () => {},
+    schedule: () => () => {},
+    now: () => 0,
+    id: () => "local",
+  });
+  try {
+    await app.reload();
+    const before = app.store.inbox.snapshot();
+    center.receive({
+      topic: "app",
+      seq: 1,
+      type: "notification",
+      payload: {
+        id: "n",
+        kind: "decision",
+        level: "info",
+        title: "c (shop-api)",
+        body: "どちらですか",
+        url: "/conversations/c",
+        created_at: "2026-12-06T06:00:00.000Z",
+      },
+    });
+    center.dismiss("n");
+    app.receive({ topic: "app", seq: 2, type: "notification_dismissed", payload: { ids: ["n"] } });
+    expect({
+      reads,
+      titles,
+      board: app.store.inbox.snapshot() === before,
+      notifications: center.snapshot().items,
+    }).toEqual({ reads: 1, titles: ["(1) sukuna"], board: true, notifications: [] });
+  } finally {
+    app.dispose();
   }
 });

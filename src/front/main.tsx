@@ -7,7 +7,9 @@ import { createBuildCheck } from "./lib/build-check";
 import { parseRoute } from "./lib/routes";
 import { ServerConnectionGate, createServerStateLoader } from "./shell/ServerConnectionGate";
 import { createNavigation } from "./shell/navigation";
-import { createNotices } from "./shell/notices";
+import { createMessages } from "./shell/messages";
+import { registerMessagesCommand, renderMessagesRight } from "./shell/MessagesWindow";
+import { NotificationCenter, createNotificationArea } from "./shell/NotificationCenter";
 import { ShellBoundary } from "./shell/ShellBoundary";
 import { createRecapApi } from "./lib/recap/api";
 import { createConversationApi } from "./lib/conversation/api";
@@ -31,13 +33,12 @@ import { ProjectPage, shownProject } from "./pages/project";
 import { settingsProject } from "./pages/settings";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./components/tree";
 import type { ScreenLoader } from "./App";
-import { createBrowserNotifications } from "./lib/notifications";
 import {
-  createRestoreWorkspace,
-  getRestoreResult,
-  postRestore,
-  restorePendingNotice,
-} from "./lib/settings-restore";
+  createBrowserNotifications,
+  createNotificationCenter,
+  createNotificationsApi,
+} from "./lib/notifications";
+import { createRestoreWorkspace, getRestoreResult, postRestore } from "./lib/settings-restore";
 import { createRestoreConnection } from "./lib/restore-connection";
 import { createDesignApi } from "./pages/issue/design-api";
 import { createIssueApi } from "./pages/issue/issue-api";
@@ -75,13 +76,33 @@ const timer = {
     return () => window.clearTimeout(id);
   },
 };
-const notices = createNotices(timer);
+const messages = createMessages(() => Date.now());
+controller.options.notify = messages.record;
+const stopMessagesCommand = registerMessagesCommand(controller, messages);
+const center = createNotificationCenter({
+  api: createNotificationsApi(request),
+  report: (message) => controller.notify(message, "error"),
+  schedule: timer.schedule,
+  now: () => Date.now(),
+  id: ulid,
+});
+controller.options.notifyTab = center.addLocal;
+const notificationArea = createNotificationArea(controller, center, {
+  navigate: (url) => void navigation.navigate(url),
+  reload,
+});
+const stopNotificationArea = notificationArea.register();
 const buildCheck = createBuildCheck({
   build: __SUKUNA_BUILD_ID__,
-  show: notices.showUpdate,
+  show: () =>
+    center.addLocal("update", {
+      title: "sukuna",
+      body: "アプリが更新されました。選ぶと読み直して新しい版にします",
+      level: "info",
+      url: null,
+    }),
 });
 const stopWatchingChunks = buildCheck.watchChunks(window);
-controller.options.notify = notices.notify;
 const ime = createImeEngine({
   request,
   load: loadAnthyWasm,
@@ -90,13 +111,15 @@ const ime = createImeEngine({
 });
 controller.options.ime = ime;
 const notifications = createBrowserNotifications({
-  notify: notices.notify,
   title: (value) => {
     document.title = value;
   },
 });
 const reportSettingsError = (error: unknown) => {
-  notices.notify(error instanceof Error ? error.message : "設定を読み込めませんでした。", "error");
+  controller.notify(
+    error instanceof Error ? error.message : "設定を読み込めませんでした。",
+    "error",
+  );
 };
 const settings = createSettingsStore(createSettingsApi(request), reportSettingsError);
 controller.options.keymap = settings.keymap;
@@ -124,7 +147,8 @@ const restore = createRestoreWorkspace({
   post: (id) => postRestore(request, id),
   getResult: (id) => getRestoreResult(request, id),
   schedule: timer.schedule,
-  finish: (message, kind) => notices.replaceInfoWithResult(restorePendingNotice, message, kind),
+  finish: (message, kind) =>
+    center.addLocal("restore", { title: "sukuna", body: message, level: kind, url: null }),
   storage: window.sessionStorage,
 });
 const stopRestore = restore.start();
@@ -168,7 +192,7 @@ const conversations = createConversationWorkspace(
         window.open(url, "_blank", "noopener,noreferrer");
       },
     },
-    notifications,
+    notifications: center,
     settingsChanged: () => {
       void settings.refresh().catch(reportSettingsError);
     },
@@ -290,15 +314,13 @@ const pagehide = () => {
   ime.pagehide();
 };
 window.addEventListener("pagehide", pagehide);
-const stopVisibility = watchVisibility(document, { conversations, notices });
-const dismissNotice = (event: KeyboardEvent) => {
-  if (event.key === "Escape") notices.dismissError();
-};
-window.addEventListener("keydown", dismissNotice);
+const stopVisibility = watchVisibility(document, { conversations, notifications: center });
+const stopCenter = center.start();
 import.meta.hot?.dispose(() => {
-  window.removeEventListener("keydown", dismissNotice);
   stopWatchingChunks();
-  notices.dispose();
+  stopCenter();
+  stopNotificationArea();
+  stopMessagesCommand();
   window.removeEventListener("pagehide", pagehide);
   stopSettingsCommands();
   stopUsageCommand();
@@ -334,12 +356,15 @@ createRoot(document.getElementById("root")!).render(
           <App
             controller={controller}
             navigation={navigation}
-            notices={notices}
+            notifications={<NotificationCenter center={center} area={notificationArea} />}
             serverRecovery={serverRecovery}
             loadScreen={loadScreen}
             renderTree={(route) => <Tree store={inbox} route={route} />}
             renderRight={(view) =>
-              restore.right(view) ?? worktrees.renderRight(view) ?? conversations.renderRight(view)
+              renderMessagesRight(view, messages) ??
+              restore.right(view) ??
+              worktrees.renderRight(view) ??
+              conversations.renderRight(view)
             }
             connection={connection}
             statusLine={statusLine}

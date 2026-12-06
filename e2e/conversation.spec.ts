@@ -67,7 +67,6 @@ test("（US-065）一覧で Space n を押し、プロジェクトの欄に名�
     };
     await expect(page).toHaveURL(`/conversations/${conversation.id}`);
     await expect(starter.dialog).toHaveCount(0);
-    await expect(page.getByRole("status", { name: "お知らせ", exact: true })).toBeVisible();
     await page.keyboard.press("Space");
     await page.keyboard.press("k");
     await expect(

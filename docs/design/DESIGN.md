@@ -445,6 +445,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - rg の JSON 出力では `--max-columns` が効かない。中身の検索の本文は、サーバーで先頭の 500 文字に切る。列番号は元の行の最初の一致を指す
 - CodeMirror の文字の位置は UTF-16 コード単位で数え、サロゲートペアは 2 単位になる。中身の検索の列も同じ単位で返す ([公式ガイド](https://codemirror.net/docs/guide/#data-structures))
 - Vite+ のテストのファイルキャッシュに、`import.meta.glob` が集めたマイグレーションの一覧が残ることがある。SQL ファイルを追加したあとに一覧が更新されなければ、`vp test --clearCache` を実行してからテストを流す
+- Vite+ のテストは、`it.each` の題名の `$<列名>` に日本語が続くと、その日本語までを列名として読み、`undefined` と出す。`$label` の直後には空白か括弧を置く。`-t` に合うテストが 1 件も無くても終了コードは 0 なので、`-t` で選んだテストが走ったことを件数で確かめる
 - `http://macstudio:<port>` は安全なオリジンではない。Service Worker、通知の許可、Web Push の購読、クリップボードの読み取り (Clipboard API の `read`) は使えない。使えるかは実行時に判定し、使えないときは通知の購読を試みない (PoC `web-push-tailscale`)。クリップボードの扱いは `features/conversation.md`「貼り付けた画像」に従う
 - Playwright の `Desktop Chrome` は `navigator.userAgentData.platform` を `Windows` にする。macOS かの判定は `navigator.platform` で行い、E2E では `addInitScript` で `navigator.platform` を差し替える
 - Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す

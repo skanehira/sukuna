@@ -63,7 +63,7 @@ export function createConversationWorkspace(
     lifecycle?: LifecycleOptions;
     settingsChanged?: () => void;
     inbox?: Pick<InboxStore, "reload" | "receive">;
-    notifications?: { receive(message: ServerMessage): void };
+    notifications?: { receive(message: ServerMessage): void; reload(): Promise<void> };
     files?: FilesApi;
     verifyConnection?: (signal: AbortSignal) => Promise<boolean>;
     stock?: StockApi;
@@ -104,7 +104,10 @@ export function createConversationWorkspace(
     (message.type === "changed" &&
       (!message.payload.parts || message.payload.parts.includes("draft")));
   const reload = (topic: string) => {
-    if (topic === "app") settingsChanged?.();
+    if (topic === "app") {
+      settingsChanged?.();
+      void notifications?.reload();
+    }
     changes.get(topic)?.forEach((receive) => receive());
     if (topic === "inbox") void inbox?.reload();
     fileRealtime?.reload(topic);
@@ -724,7 +727,7 @@ export function createConversationWorkspace(
                 !route.view
               )
                 currentSession.monitor.open();
-              else controller.notify("会話か issue を開くと、タイムラインを使えます。");
+              else controller.notify("会話か issue を開くと、タイムラインを使えます。", "error");
             },
           })
         : undefined;

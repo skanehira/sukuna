@@ -420,14 +420,20 @@ it("n で取り消し、承認確認の y で表示した版だけを送る", as
   await act(() => controller.run("design.approve"));
   expect(controller.snapshot().confirmation?.text).toBe(approvalConfirmation(2));
   await act(() => controller.answer({ key: "n", ...keys }));
-  expect(notify).toHaveBeenCalledWith("やめました", "info");
-  expect(approve).not.toHaveBeenCalled();
+  expect({
+    confirmation: controller.snapshot().confirmation,
+    notices: notify.mock.calls,
+    approved: approve.mock.calls,
+  }).toEqual({ confirmation: null, notices: [], approved: [] });
   await act(() => controller.run("design.approve"));
   await act(async () => {
     controller.answer({ key: "y", ...keys });
     await vi.waitFor(() => expect(showConversation).toHaveBeenCalledOnce());
   });
-  expect(approve).toHaveBeenCalledExactlyOnceWith("issue", design.headCommit);
+  expect({ approved: approve.mock.calls, notices: notify.mock.calls }).toEqual({
+    approved: [["issue", design.headCommit]],
+    notices: [],
+  });
 });
 
 it("空の差し戻しは送らずにお知らせを出して入力欄を残す", async () => {
@@ -439,6 +445,24 @@ it("空の差し戻しは送らずにお知らせを出して入力欄を残す"
   expect(notify).toHaveBeenCalledWith(emptyDesignRejection.message, "error");
   expect(reject).not.toHaveBeenCalled();
   expect(screen.getByRole("textbox", { name: "差し戻し" })).toBeVisible();
+});
+
+it("指摘を書いて差し戻すと、設計の会話へ移り、メッセージは出さない", async () => {
+  const { controller, notify, reject, showConversation } = await renderReview(0);
+  await act(() => controller.run("design.reject"));
+  await screen.findByRole("textbox", { name: "差し戻し" });
+  await act(async () => {
+    await controller.submitPrompt("在庫の引き当ては注文の確定時に行ってください");
+  });
+  expect({
+    rejected: reject.mock.calls.map(([id, text]) => [id, text]),
+    shown: showConversation.mock.calls.length,
+    notices: notify.mock.calls,
+  }).toEqual({
+    rejected: [["issue", "在庫の引き当ては注文の確定時に行ってください"]],
+    shown: 1,
+    notices: [],
+  });
 });
 
 it("引用の位置を開いて Space c を押すと追加行のパスと行を持つ指示をストックする", async () => {

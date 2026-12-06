@@ -173,7 +173,6 @@ export function IssueForm({
           if (cached && (cached.version === storedVersion || cached.version === submittedVersion))
             clearIssueEdit(storage, fieldKey);
           if (!current()) return false;
-          controller.notify(`${label}を書き換えました`);
           if (draft) {
             const opened = controller.snapshot();
             if (opened.prompt && opened.promptId === promptId) controller.flushPrompt();
@@ -224,7 +223,6 @@ export function IssueForm({
               await api.confirm(existing);
               refreshListings(project.id);
               if (!current()) return;
-              controller.notify("確定しました。AI が精査を始めます");
               await controller.replace(`/projects/${encodeURIComponent(project.id)}`);
             } catch (error) {
               if (!current()) return;
@@ -243,7 +241,6 @@ export function IssueForm({
         views: ["issue-form"],
         run: async () => {
           if (pending.current || !current()) return;
-          controller.notify("下書きを保存しました");
           await controller.run("back");
         },
       }),

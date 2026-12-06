@@ -27,8 +27,6 @@ export function consultationPrefix(id: string, title: string): string {
 export async function continueWork(
   title: string,
   send: (text: string) => Promise<MessageResult>,
-  notify: (message: string) => void,
 ): Promise<void> {
-  const result = await send(`タイムラインのタスクツリー「${title}」の作業を続けてください。`);
-  notify(result.result === "queued" ? "続きの依頼を預けました" : "続きを依頼しました");
+  await send(`タイムラインのタスクツリー「${title}」の作業を続けてください。`);
 }

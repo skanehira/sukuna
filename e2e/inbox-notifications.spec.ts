@@ -35,7 +35,7 @@ const test = base.extend<{ noticeProject: { name: string; marker: string } }>({
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-test("別の画面で待っている会話のお知らせを受け、お知らせを押して開くと未読が減る", async ({
+test("（US-034）別の画面にいるあいだに会話が判断待ちに変わると、画面の右上に通知のカードが出る。Space u で開いた通知の一覧からその通知を選ぶと、その会話が開き、キー操作を続けられる", async ({
   page,
   context,
   noticeProject,
@@ -95,11 +95,21 @@ test("別の画面で待っている会話のお知らせを受け、お知ら�
   await page.bringToFront();
   writeFileSync(noticeProject.marker, "");
 
-  await expect(page.getByRole("status", { name: "お知らせ", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "新しい通知" })).toBeVisible();
   await expect(page).toHaveTitle("(" + (before + 1) + ") sukuna");
-  await capture(page, "別の画面に判断待ちのお知らせが出た状態");
+  await capture(page, "別の画面にいるあいだに右上に判断待ちの通知のカードが出た状態");
 
-  await page.getByRole("status", { name: "お知らせ", exact: true }).getByRole("button").click();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("u");
+  const list = page.getByRole("listbox", { name: "通知の一覧" });
+  await expect(list).toBeFocused();
+  await expect(
+    list.getByRole("option", {
+      name: title.replace(/^会話: /, "") + " (" + noticeProject.name + ")",
+    }),
+  ).toHaveAttribute("aria-selected", "true");
+  await capture(page, "Space u で開いた通知の一覧");
+  await page.keyboard.press("Enter");
   await expect(page).toHaveURL(conversationUrl.href);
   await expect(page.getByRole("region", { name: title, exact: true })).toBeVisible();
   await expect(

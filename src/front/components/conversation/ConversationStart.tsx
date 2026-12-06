@@ -160,15 +160,19 @@ class Starter {
     const { worktree } = buttons[index];
     this.set({ focus: "button", button: index, pending: true });
     try {
-      const { conversation } = await this.api.start(project.id, worktree);
-      const notice = worktree
-        ? `worktree ${conversation.worktree?.name ?? ""} を作り、その中で会話を始めました`
-        : `${project.name} で会話を始めました (プロジェクトのディレクトリ)`;
+      const { conversation, notice } = await this.api.start(project.id, worktree);
       if (this.controller.snapshot().modal === this.modal) {
         this.controller.closeModal(this.modal, false);
         await this.controller.navigate(`/conversations/${encodeURIComponent(conversation.id)}`);
+        if (notice) this.controller.notify(notice);
+      } else {
+        this.controller.notify(
+          worktree
+            ? `worktree ${conversation.worktree?.name ?? ""} を作り、その中で会話を始めました`
+            : `${project.name} で会話を始めました`,
+        );
+        if (notice) this.controller.notify(notice);
       }
-      this.controller.notify(notice);
     } catch (error) {
       this.set({ pending: false });
       this.controller.notify(

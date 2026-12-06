@@ -111,6 +111,10 @@ const server = serve(
       inbox: {
         repository: createInboxRepository(() => getDatabase().db),
         resetTime: formatResetTime,
+        notifications: {
+          list: (limit) => getWsHub().listNotifications(limit),
+          dismiss: (ids) => getWsHub().dismissNotifications(ids),
+        },
       },
       pr: getPrDependencies(),
       progress: getProgressDependencies(),

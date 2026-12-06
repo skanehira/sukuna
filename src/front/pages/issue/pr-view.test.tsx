@@ -568,24 +568,26 @@ it("（US-033）読み込めなかった証跡の画像を、読み直した後�
 });
 
 it.each([
-  { name: "許可の成功", error: null, notice: "merge を許可しました", kind: "info" },
+  { name: "許可の成功", error: null },
   {
     name: "許可の競合",
     error: "表示した後に変更が更新されました。読み直してから許可してください",
-    kind: "error",
   },
-])("$name を表示中の headSha を渡して知らせる", async ({ error, notice, kind }) => {
-  const f = await fixture(response, [item("a")]);
-  if (error)
-    f.api.allowMerge.mockRejectedValueOnce(new ConversationApiError(409, "conflict", error));
-  await f.enter("merge を許可する");
-  expect(f.controller.snapshot().confirmation?.text).toBe(
-    "merge を許可しますか? 送っていない指示が 1 件あります。許可しても送られずに残ります",
-  );
-  await f.press("y");
-  expect(f.api.allowMerge).toHaveBeenCalledWith("i", sha);
-  expect(f.notify).toHaveBeenCalledWith(error ?? notice, kind);
-});
+])(
+  "$name を表示中の headSha を渡し、失敗したときだけエラーのメッセージを出す",
+  async ({ error }) => {
+    const f = await fixture(response, [item("a")]);
+    if (error)
+      f.api.allowMerge.mockRejectedValueOnce(new ConversationApiError(409, "conflict", error));
+    await f.enter("merge を許可する");
+    expect(f.controller.snapshot().confirmation?.text).toBe(
+      "merge を許可しますか? 送っていない指示が 1 件あります。許可しても送られずに残ります",
+    );
+    await f.press("y");
+    expect(f.api.allowMerge).toHaveBeenCalledWith("i", sha);
+    expect(f.notify.mock.calls).toEqual(error ? [[error, "error"]] : []);
+  },
+);
 
 it("PR の差分行の Space c が実装会話のストックへ引用を付け、入力後に印が付く", async () => {
   const f = await fixture();
@@ -613,17 +615,17 @@ it.each([
     mode: "Normal のカーソル",
     keys: [],
     ids: ["a"],
-    notice: "指示 1 件を GitHub に投稿しました",
+    notices: [],
   },
   {
     mode: "Visual の行選択",
     keys: ["V", "j", "j"],
     ids: ["a", "b"],
-    notice: "指示 1 件を GitHub に投稿しました。1 件を飛ばしました",
+    notices: [["1 件を飛ばしました", "info"]],
   },
 ])(
   "ストック一覧の $mode で Space s g と y を押すと、対象だけを投稿する",
-  async ({ keys, ids, notice }) => {
+  async ({ keys, ids, notices }) => {
     const f = await fixture(response, [item("a"), item("b", "instruction", "sent")]);
     await f.press(" ", "l");
     f.cursor("指示 a", "right");
@@ -633,8 +635,8 @@ it.each([
     );
     await f.press("y");
     expect(f.api.publish).toHaveBeenCalledExactlyOnceWith("i", ids);
-    expect(f.notify).toHaveBeenCalledWith(notice, "info");
     await waitFor(() => expect(screen.getByText(/指示 a.*GitHub に投稿済み/)).toBeVisible());
+    expect(f.notify.mock.calls).toEqual(notices);
   },
 );
 

@@ -139,7 +139,6 @@ export function ThreadWindow({
       const result = await stock.api.finish(id, text);
       stock.finished(result.item);
       if (active.current && focused() && stillCurrent()) finished();
-      controller.notify("確定事項を指示としてストックに入れ、スレッドを終えました");
     });
   };
   const confirmHistory = (seq: number, proposal: string) => {
@@ -154,7 +153,7 @@ export function ThreadWindow({
         const current = completedProposal(session.eventRecords());
         if (!mayPresent(selected)) return;
         if (current?.seq !== seq || current.text !== proposal) {
-          controller.notify("案の記録が変わりました。メニューからもう一度開いてください");
+          controller.notify("案の記録が変わりました。メニューからもう一度開いてください", "error");
           return;
         }
         openProposal(proposal);
@@ -182,7 +181,13 @@ export function ThreadWindow({
       return;
     }
     if (!mayPresent(request)) {
-      controller.notify("確定事項の案が届きました。スレッドのメニューから開けます");
+      const title = session.snapshot().data?.conversation.title;
+      controller.options.notifyTab?.("proposal", {
+        title: `スレッド: ${title || "(題名なし)"}`,
+        body: "確定事項の案が届きました。スレッドのメニューから開けます",
+        level: "info",
+        url: `/conversations/${encodeURIComponent(stock.id)}?thread=${encodeURIComponent(id)}`,
+      });
       return;
     }
     if (request.confirmFromHistory) confirmHistory(proposal.seq, proposal.text);
@@ -300,8 +305,6 @@ export function ThreadWindow({
                       pending.current = undefined;
                       await conversations.stop(id);
                       await session.refresh();
-                      if (active.current && focused())
-                        controller.notify("スレッドの AI を止めました");
                     },
                   },
                 ]

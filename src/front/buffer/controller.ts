@@ -22,7 +22,10 @@ import type { CompletionResult } from "./completion";
 import type { CompletionSpec } from "./completion-window";
 import { eventKey, parseKeys } from "./keymap/notation";
 import type { ImeEngine } from "../ime/engine";
+import { clearsMessage } from "../shell/messages";
+import type { LocalNotification } from "../lib/notifications";
 
+export const NOTIFICATIONS_SIDE = "notifications";
 export function windowId(side: string): string {
   return side === "list" || side === "table" ? "main" : side;
 }
@@ -157,6 +160,13 @@ export type ControllerOptions = {
   openMarked?(this: void, context: ActionContext): boolean;
   notify?(message: string, kind: "error" | "info"): void;
   ime?: ImeEngine;
+  notifyTab?(local: LocalNotification, content: TabNotification): void;
+};
+export type TabNotification = {
+  title: string;
+  body: string;
+  level: "info" | "error";
+  url: string | null;
 };
 type ActionInterceptor = {
   views: readonly string[];
@@ -245,7 +255,10 @@ export class BufferController {
     const active = this.positions.active();
     this.state = {
       version: 0,
-      active: active === "right" && !this.right.current ? "main" : active,
+      active:
+        (active === "right" && !this.right.current) || active === NOTIFICATIONS_SIDE
+          ? "main"
+          : active,
       mode: "NORMAL",
       prefix: "",
       prefixChoices: [],
@@ -403,7 +416,7 @@ export class BufferController {
         group: "会話",
         where,
         run: async () => {
-          if (!this.state.prompt || !run) this.notify("入力欄で使うキーです");
+          if (!this.state.prompt || !run) this.notify("入力欄で使うキーです", "error");
           else await run();
         },
       });
@@ -584,6 +597,10 @@ export class BufferController {
     this.options.notify?.(message, kind);
     this.update({ notice: { message, kind } });
   };
+  clearMessage(event: Pick<KeyboardEvent, "key" | "isComposing">): void {
+    if (this.state.notice && !this.state.imageModal && !this.state.modal && clearsMessage(event))
+      this.update({ notice: null });
+  }
   private window(side: string): WindowHandle | undefined {
     return this.windows.get(side)?.handle;
   }
@@ -663,8 +680,12 @@ export class BufferController {
     return true;
   };
   receiveModalKey = (event: KeyboardEvent): boolean => {
-    if (!this.state.modal || event.metaKey) return false;
-    this.state.modal.receiveKey(event);
+    const { modal, notice } = this.state;
+    if (!modal || event.metaKey) return false;
+    modal.receiveKey(event);
+    const closed = this.state.modal !== modal;
+    const replaced = this.state.notice !== notice;
+    if (notice && !closed && !replaced && clearsMessage(event)) this.update({ notice: null });
     return true;
   };
   private receiveContextKey(context: KeymapEntry["context"], event: KeyboardEvent): void {
@@ -858,7 +879,7 @@ export class BufferController {
         this.pending.delete(confirmation.context.window);
         this.update({});
       });
-    } else this.notify("やめました");
+    }
     return true;
   }
   open(options: { keepCursor?: boolean } = {}): void {
@@ -872,7 +893,7 @@ export class BufferController {
       ? menuAt(lines, Number(number))
       : { line: lines[handle.position().line], index: handle.position().line };
     if (number && !chosen) {
-      this.notify(`${number} 番の操作は、この画面にありません`);
+      this.notify(`${number} 番の操作は、この画面にありません`, "error");
       return;
     }
     if (!chosen?.line) return;
@@ -1223,7 +1244,6 @@ export class BufferController {
       if (!saved) throw new Error("キーの割り当てを既定に戻せませんでした");
       this.keymapVersion++;
       this.adoptKeymap(saved.entries);
-      this.notify("キーの割り当てを既定に戻しました");
     });
   }
   private enqueueKeymapWrite(save: () => Promise<void>): Promise<void> {

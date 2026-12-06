@@ -1,14 +1,6 @@
 import { meResponseSchema } from "../../shared/api";
 
-const updateMessage = "アプリが更新されました。再読み込みすると新しい版になります。";
-
-export function createBuildCheck({
-  build,
-  show,
-}: {
-  build: string;
-  show: (message: string) => void;
-}) {
+export function createBuildCheck({ build, show }: { build: string; show: () => void }) {
   let lastObserved = build;
 
   async function observe(response: Response, signal?: AbortSignal): Promise<void> {
@@ -19,7 +11,7 @@ export function createBuildCheck({
       const next = result.data.build;
       if (next === lastObserved) return;
       lastObserved = next;
-      if (next !== build) show(updateMessage);
+      if (next !== build) show();
     } catch {
       return;
     }
@@ -28,7 +20,7 @@ export function createBuildCheck({
   return {
     observe,
     watchChunks(target: Pick<EventTarget, "addEventListener" | "removeEventListener">): () => void {
-      const report = () => show(updateMessage);
+      const report = () => show();
       target.addEventListener("vite:preloadError", report);
       return () => target.removeEventListener("vite:preloadError", report);
     },

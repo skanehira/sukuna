@@ -1,8 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
-import { afterEach, expect, it, onTestFinished } from "vite-plus/test";
+import { afterEach, expect, it } from "vite-plus/test";
 import { App } from "../App";
-import { createNotices } from "../shell/notices";
 import { Buffer, type BufferHandle } from "./Buffer";
 import { BufferController } from "./controller";
 import type { KeymapEntry } from "./keymap/registry";
@@ -13,20 +12,13 @@ afterEach(() => cleanup());
 const urls = ["/images/a.png", "/images/b.png", "/images/c.png"];
 
 async function mount(images: string[], index: number, entries: KeymapEntry[] = []) {
-  const notices = createNotices({ schedule: () => () => {} });
   const controller = new BufferController({
-    notify: notices.notify,
     keymap: {
       load: async () => ({ version: 1, entries }),
       subscribe: () => () => {},
       save: async () => {},
     },
   });
-  const dismiss = (event: KeyboardEvent) => {
-    if (event.key === "Escape") notices.dismissError();
-  };
-  window.addEventListener("keydown", dismiss);
-  onTestFinished(() => window.removeEventListener("keydown", dismiss));
   let rightHandle: BufferHandle | undefined;
   const lines: LineInfo[] = [
     { kind: "text", text: "本文", seq: 1, seqLine: 0 },
@@ -41,7 +33,6 @@ async function mount(images: string[], index: number, entries: KeymapEntry[] = [
   render(
     <App
       controller={controller}
-      notices={notices}
       main={<Buffer side="main" lines={[{ kind: "text", text: "主" }]} onReady={() => {}} />}
       right={<Buffer side="right" lines={lines} onReady={(handle) => (rightHandle = handle)} />}
     />,
@@ -69,7 +60,6 @@ async function mount(images: string[], index: number, entries: KeymapEntry[] = [
   };
   return {
     controller,
-    notices,
     press,
     shown,
     right: () => rightHandle!,
@@ -136,11 +126,11 @@ it.each([
     },
   },
 ])(
-  "$name で閉じると、開く前のウィンドウの Enter を押した行に戻り、エラーのお知らせは残る",
+  "$name で閉じると、開く前のウィンドウの Enter を押した行に戻り、メッセージは残る",
   async ({ close }) => {
     const fixture = await mount(urls, 1);
     act(() => {
-      fixture.notices.notify("保存できません", "error");
+      fixture.controller.notify("保存できません", "error");
       fixture.controller.place("right", 2, 0);
     });
     close(fixture);
@@ -148,8 +138,8 @@ it.each([
       dialog: screen.queryByRole("dialog"),
       active: fixture.controller.snapshot().active,
       cursor: fixture.controller.windowPosition("right")?.line,
-      error: screen.getByRole("alert", { name: "エラーのお知らせ" }).textContent,
-    }).toEqual({ dialog: null, active: "right", cursor: 1, error: "保存できません" });
+      error: screen.getByRole("alert", { name: "メッセージ" }).textContent,
+    }).toEqual({ dialog: null, active: "right", cursor: 1, error: "! 保存できません" });
   },
 );
 type Fixture = Awaited<ReturnType<typeof mount>>;

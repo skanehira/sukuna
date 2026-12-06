@@ -31,7 +31,6 @@ export function createConversationDependencies(options: {
   now: () => number;
   changed: ConversationDependencies["changed"];
   reopened: ConversationDependencies["reopened"];
-  notice?: ConversationDependencies["notice"];
 }): ConversationDependencies {
   const home = realpathSync(options.home);
   return {
@@ -45,7 +44,6 @@ export function createConversationDependencies(options: {
     now: options.now,
     changed: options.changed,
     reopened: options.reopened,
-    notice: options.notice,
     images: {
       save: (conversationId, imageId, mediaType, data) => {
         try {

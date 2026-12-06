@@ -1,11 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../../App";
 import { Buffer } from "../../buffer/Buffer";
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
 import { ConversationApiError } from "../../lib/conversation/api";
-import { createNotices } from "../../shell/notices";
 import type { Conversation, ConversationApi, Project } from "../../lib/conversation/types";
 import type { StartProject } from "../../lib/conversation/start-modal";
 import { registerConversationStart } from "./ConversationStart";
@@ -83,19 +82,16 @@ it.each([
   {
     keys: ["Enter"],
     body: true,
-    notice: "worktree chat-20261206-1530 を作り、その中で会話を始めました",
+    notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
   },
-  {
-    keys: ["l", "Enter"],
-    body: false,
-    notice: "shop-api で会話を始めました (プロジェクトのディレクトリ)",
-  },
+  { keys: ["l", "Enter"], body: false, notice: null },
 ])(
-  "画面のプロジェクトが欄に入って「worktree を作って始める」が選ばれ、$keys で始めると会話へ移る",
+  "画面のプロジェクトが欄に入って「worktree を作って始める」が選ばれ、$keys で始めると会話へ移り、応答の注意の文だけをメッセージに出す",
   async ({ keys, body, notice }) => {
     const { controller, api, navigate } = open({
       initial: { id: "p2", name: "shop-api" },
       projects: () => new Promise(() => {}),
+      start: async (_, worktree) => ({ ...started(worktree), notice }),
     });
     expect(field()).toHaveValue("shop-api");
     expect(button("worktree を作って始める")).toHaveAccessibleDescription(onWorktree);
@@ -106,7 +102,7 @@ it.each([
     expect(api.start.mock.calls).toEqual([["p2", body]]);
     expect(navigate).toHaveBeenCalledWith("/conversations/c2");
     expect(screen.queryByRole("dialog", { name: "会話を始める" })).toBeNull();
-    expect(controller.snapshot().notice).toEqual({ message: notice, kind: "info" });
+    expect(controller.snapshot().notice).toEqual(notice && { message: notice, kind: "info" });
   },
 );
 
@@ -168,6 +164,25 @@ it("worktree を作れないと、会話は始めずにモーダルを開いた�
   );
 });
 
+it("始められなかったあとにもう一度押して始めると、エラーのメッセージは消えて会話へ移る", async () => {
+  let fail = true;
+  const { controller, navigate } = open({
+    initial: { id: "p2", name: "shop-api" },
+    start: async (_, worktree) => {
+      if (fail) throw new ConversationApiError(500, "worktree_failed", "fatal: invalid reference");
+      return started(worktree);
+    },
+  });
+  await press("Enter");
+  expect(controller.snapshot().notice?.kind).toBe("error");
+
+  fail = false;
+  await press("Enter");
+
+  expect(navigate).toHaveBeenCalledWith("/conversations/c2");
+  expect(controller.snapshot().notice).toBeNull();
+});
+
 it("欄から押したボタンへカーソルが移り、始められなかったときもそのボタンに残る", async () => {
   open({
     start: async () => {
@@ -187,14 +202,12 @@ it("欄から押したボタンへカーソルが移り、始められなかっ�
   expect(dialog()).toHaveFocus();
 });
 
-it("始められずにモーダルを Esc で閉じても、エラーのお知らせは残る", async () => {
-  const notices = createNotices({ schedule: () => () => {} });
-  const controller = new BufferController({ notify: notices.notify });
-  const dismiss = (event: KeyboardEvent) => {
-    if (event.key === "Escape") notices.dismissError();
-  };
-  window.addEventListener("keydown", dismiss);
-  onTestFinished(() => window.removeEventListener("keydown", dismiss));
+it.each([
+  { label: "Esc", key: "Escape", init: {} },
+  { label: "Ctrl+[", key: "[", init: { ctrlKey: true } },
+  { label: "q", key: "q", init: {} },
+])("始められずにモーダルを $label で閉じても、エラーのメッセージは残る", async ({ key, init }) => {
+  const controller = new BufferController();
   disposals.push(
     registerConversationStart(
       controller,
@@ -210,19 +223,16 @@ it("始められずにモーダルを Esc で閉じても、エラーのお知�
   render(
     <App
       controller={controller}
-      notices={notices}
       main={<Buffer side="main" lines={[{ kind: "text", text: "会話" }]} onReady={() => {}} />}
     />,
   );
   await act(async () => controller.run("conversation.new"));
   await press("Enter");
 
-  await press("Escape");
+  await press(key, init);
 
   expect(screen.queryByRole("dialog", { name: "会話を始める" })).toBeNull();
-  expect(screen.getByRole("alert", { name: "エラーのお知らせ" }).textContent).toBe(
-    "fatal: invalid reference: main",
-  );
+  expect(screen.getByRole("alert").textContent).toBe("! fatal: invalid reference: main");
 });
 
 it("始める応答を待つあいだは、Enter をもう一度押しても 2 つ目の会話を作らない", async () => {
@@ -262,26 +272,36 @@ it("始める応答を待つあいだは、ボタンをもう一度クリック�
   expect(api.start.mock.calls).toEqual([["p2", true]]);
 });
 
-it("始める応答を待つあいだに画面を移ると、始めた会話へは移らずにお知らせだけを出す", async () => {
-  let finish = () => {};
-  const { controller, navigate } = open({
-    initial: { id: "p2", name: "shop-api" },
-    start: (_, worktree) =>
-      new Promise((resolve) => {
-        finish = () => resolve(started(worktree));
-      }),
-  });
-  await press("Enter");
+it.each([
+  { notice: null, messages: ["worktree chat-20261206-1530 を作り、その中で会話を始めました"] },
+  {
+    notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
+    messages: [
+      "worktree chat-20261206-1530 を作り、その中で会話を始めました",
+      "GitHub から取得できなかったので、手元の既定ブランチから作りました",
+    ],
+  },
+])(
+  "始める応答を待つあいだに画面を移ると、始めた会話へは移らずに、始めた知らせと応答の注意 $notice をメッセージに出す",
+  async ({ notice, messages }) => {
+    let finish = () => {};
+    const { controller, navigate } = open({
+      initial: { id: "p2", name: "shop-api" },
+      start: (_, worktree) =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...started(worktree), notice });
+        }),
+    });
+    await press("Enter");
+    const notify = vi.spyOn(controller, "notify");
 
-  await act(async () => controller.navigate("/projects/p1"));
-  await act(async () => finish());
+    await act(async () => controller.navigate("/projects/p1"));
+    await act(async () => finish());
 
-  expect(navigate.mock.calls).toEqual([["/projects/p1"]]);
-  expect(controller.snapshot().notice).toEqual({
-    message: "worktree chat-20261206-1530 を作り、その中で会話を始めました",
-    kind: "info",
-  });
-});
+    expect(navigate.mock.calls).toEqual([["/projects/p1"]]);
+    expect(notify.mock.calls).toEqual(messages.map((message) => [message]));
+  },
+);
 
 it.each([
   {

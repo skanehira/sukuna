@@ -80,7 +80,21 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
       return Response.json({ candidates, truncated: false, note: null });
     }
     if (path === "/api/projects" && method === "POST") {
-      return Response.json({ error: { message: "すでに登録されています" } }, { status: 409 });
+      const registered = readBody(init).path as string;
+      if (registered === "/tmp/already-registered")
+        return Response.json({ error: { message: "すでに登録されています" } }, { status: 409 });
+      return Response.json({
+        project: {
+          id: "p3",
+          name: "new",
+          path: registered,
+          usesGithub: false,
+          defaultBranch: "main",
+        },
+        restored: false,
+        notes:
+          registered === "/tmp/with-notes" ? ["GitHub を使いません", "既定ブランチは main"] : [],
+      });
     }
     if (path === "/api/settings/flow-paused" && method === "PUT") {
       globalPaused = readBody(init).paused;
@@ -247,8 +261,8 @@ it("値の欄で選択肢を選ぶか値を書くと、その項目だけを API
   expect(permissionOptions).toHaveTextContent("1確認しない (bypassPermissions)");
   await app.press("2");
   await app.press("Enter");
-  expect(app.notify).toHaveBeenCalledWith("許可の扱いを書き換えました", "info");
   await waitFor(() => expect(app.buffer()).toHaveTextContent("編集だけ確認しない (acceptEdits)"));
+  expect(app.notify.mock.calls).toEqual([]);
 
   await app.choose("自動で処理する段階", "実装");
   await app.press("Escape");
@@ -348,6 +362,7 @@ it("最新の停止対象件数とファイルを消さないことを確認に�
   await waitFor(() =>
     expect(app.writes()).toEqual([{ method: "DELETE", path: "/api/projects/p1", body: undefined }]),
   );
+  expect(app.notify.mock.calls).toEqual([]);
 });
 
 it("登録がなければ空の案内と登録の操作を出す", async () => {
@@ -361,6 +376,25 @@ it("登録がなければ空の案内と登録の操作を出す", async () => {
   expect(input).toHaveTextContent("/tmp/already-registered");
   expect(app.navigate).not.toHaveBeenCalled();
 });
+
+it.each([
+  { path: "/tmp/new-project", notices: [] },
+  {
+    path: "/tmp/with-notes",
+    notices: [["GitHub を使いません / 既定ブランチは main", "info"]],
+  },
+])(
+  "$path を登録すると、応答の notes があるときだけ「 / 」でつないでメッセージに出す",
+  async ({ path, notices }) => {
+    const app = await setup([]);
+    await app.select("プロジェクトを登録する");
+    await app.press("Enter");
+    await screen.findByRole("textbox", { name: "プロジェクトのパス" });
+    await app.typeAndSave(path);
+    await waitFor(() => expect(app.navigate).toHaveBeenCalledWith("/settings?project=p3"));
+    expect(app.notify.mock.calls).toEqual(notices);
+  },
+);
 
 it("登録するパスを書きかけて Tab を押すと、続くディレクトリの名前が補われ、候補が複数あれば入力欄の上に並ぶ", async () => {
   const app = await setup([]);
@@ -419,11 +453,10 @@ it("全体の一時停止と再開をコマンドで保存し、設定を読み�
   await act(async () => app.controller.command(":pause"));
   await app.select("自動フロー  停止中");
   expect(app.buffer()).toHaveTextContent("自動フローを再開する");
-  expect(app.notify).toHaveBeenCalledWith("自動フローを一時停止しました", "info");
   await act(async () => app.controller.command(":resume"));
   await app.select("自動フロー  動作中");
   expect(app.buffer()).toHaveTextContent("自動フローを一時停止する");
-  expect(app.notify).toHaveBeenCalledWith("自動フローを再開しました", "info");
+  expect(app.notify.mock.calls).toEqual([]);
   await act(async () => app.externalFlowChange(true));
   await app.select("自動フロー  停止中");
   expect(app.buffer()).toHaveTextContent("自動フローを再開する");

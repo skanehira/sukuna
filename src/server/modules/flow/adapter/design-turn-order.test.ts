@@ -271,9 +271,7 @@ describe("差し戻しの番と受理した指摘", () => {
       expect(f.runner.runtime.store.queue("design")).toMatchObject([
         { text: expect.stringContaining("新しい設計の指摘") },
       ]);
-      await expect
-        .poll(() => f.changes.filter((e) => e.kind === "notice" && e.level === "error"))
-        .toHaveLength(1);
+      expect(await f.noticesSentSoFar()).toEqual([]);
     } finally {
       release.resolve();
     }
@@ -303,9 +301,7 @@ describe("差し戻しの番と受理した指摘", () => {
       ]);
       expect(store.recoverAccepted()).toBe(false);
       expect(history().filter(({ type }) => type === "stopped")).toHaveLength(1);
-      await expect
-        .poll(() => f.changes.filter((e) => e.kind === "notice" && e.level === "error"))
-        .toHaveLength(1);
+      expect(await f.noticesSentSoFar()).toEqual([]);
     } finally {
       release.resolve();
     }
@@ -594,9 +590,7 @@ describe("差し戻しの番と受理した指摘", () => {
         { payload: { text: expect.stringContaining("新しい設計の指摘") } },
       ]);
       expect(f.runner.runtime.store.queue("design")).toEqual([]);
-      await expect
-        .poll(() => f.changes.filter((e) => e.kind === "notice" && e.level === "error"))
-        .toHaveLength(succeeded ? 0 : 1);
+      expect(await f.noticesSentSoFar()).toEqual([]);
     },
   );
 

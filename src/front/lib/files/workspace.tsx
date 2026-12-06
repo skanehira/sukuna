@@ -303,7 +303,7 @@ export function createFilesWorkspace({
         action("files.tree", "ファイルツリー", () => {
           const root = currentScope();
           if (!root) {
-            controller.notify("会話を開いてから使えます");
+            controller.notify("会話を開いてから使えます", "error");
             return;
           }
           currentTree()?.reveal(currentPath());
@@ -335,12 +335,18 @@ export function createFilesWorkspace({
           },
           ["conversation"],
         ),
-        action("files.diff-question", "差分に質問する", () => controller.notify(deniedStock), [
-          "file-changes",
-        ]),
-        action("files.diff-instruct", "差分に指示する", () => controller.notify(deniedStock), [
-          "file-changes",
-        ]),
+        action(
+          "files.diff-question",
+          "差分に質問する",
+          () => controller.notify(deniedStock, "error"),
+          ["file-changes"],
+        ),
+        action(
+          "files.diff-instruct",
+          "差分に指示する",
+          () => controller.notify(deniedStock, "error"),
+          ["file-changes"],
+        ),
         controller.commands.register({
           name: "rg",
           label: "ファイルの中身を検索する",
@@ -357,7 +363,7 @@ export function createFilesWorkspace({
           run: () => {
             const root = currentScope();
             if (root) context.openChanges(root.id);
-            else controller.notify("会話を開いてから使えます");
+            else controller.notify("会話を開いてから使えます", "error");
           },
         }),
         controller.commands.register({

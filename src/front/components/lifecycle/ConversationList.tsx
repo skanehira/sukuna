@@ -103,7 +103,7 @@ export function ConversationList({
         const selected = current();
         if (!selected) return;
         if (selected.kind === "issue") {
-          controller.notify(issueDelete);
+          controller.notify(issueDelete, "error");
           return;
         }
         const name = singleLine(selected.title);
@@ -134,11 +134,6 @@ export function ConversationList({
             { revalidate: false },
           );
           void mutate().catch(() => {});
-          controller.notify(
-            selected.kind === "chat"
-              ? "会話とそのスレッドを削除しました"
-              : "スレッドを削除しました",
-          );
         });
       },
     });

@@ -11,7 +11,7 @@ export type CardActions = {
 };
 
 export function withdrawnNotice(stoppedDependents: number[]) {
-  return `issue を取り下げて閉じました${stoppedDependents.length ? `。依存する ${stoppedDependents.map((number) => `#${number}`).join("、")} を停止中にしました` : ""}`;
+  return `依存する ${stoppedDependents.map((number) => `#${number}`).join("、")} を停止中にしました`;
 }
 
 export function confirmWithdraw(
@@ -23,7 +23,8 @@ export function confirmWithdraw(
 ) {
   controller.confirm(`${issue.label} を取り下げて閉じますか?`, context, async () => {
     const result = await withdraw(issue.id);
-    controller.notify(withdrawnNotice(result.stoppedDependents));
+    if (result.stoppedDependents.length)
+      controller.notify(withdrawnNotice(result.stoppedDependents));
     await reload();
   });
 }
@@ -92,7 +93,7 @@ export function registerCardActions(
           return true;
         }
         if (column !== "done") {
-          controller.notify(closedIssueNotice(issue.number));
+          controller.notify(closedIssueNotice(issue.number), "error");
           return true;
         }
         const kept = card.keptWorktree;

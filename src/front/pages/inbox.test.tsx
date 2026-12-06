@@ -329,7 +329,7 @@ describe("一覧のボードの dd", () => {
     press(boardElement(), "dd");
     await waitFor(() =>
       expect(notify.mock.calls).toEqual([
-        ["#8 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "info"],
+        ["#8 は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます", "error"],
       ]),
     );
     expect(screen.queryByLabelText("操作の確認")).toBeNull();

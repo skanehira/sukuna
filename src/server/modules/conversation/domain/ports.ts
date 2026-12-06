@@ -81,7 +81,6 @@ export type ConversationDependencies = {
   now(): number;
   changed(id: string, parts: ("draft" | "queue" | "answers" | "stock")[]): void;
   reopened(ids: string[]): void;
-  notice?(id: string, message: string): void;
 };
 export const emptyDraft = (draft: ConversationDraft | null): ConversationDraft | null =>
   draft && (draft.text || draft.images.length) ? draft : null;

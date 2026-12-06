@@ -557,7 +557,7 @@ it("US-073: 直近の文章の質問を Markdown のかたまりで描き、dd �
     await flush();
     expect(controller.snapshot().notice).toEqual({
       message: "選択式の質問と許可の確認は、会話で答えてください",
-      kind: "info",
+      kind: "error",
     });
   }
   expect(dismissed).toEqual([]);
@@ -571,7 +571,7 @@ it("US-073: 直近の文章の質問を Markdown のかたまりで描き、dd �
     rows: itemTexts(itemWindow("直近")).slice(0, 4),
   }).toEqual({
     dismissed: [{ id: "c", questionId: "q2" }],
-    notice: { message: "判断済みにしました", kind: "info" },
+    notice: null,
     rows: [
       "判断すること 3",
       "手元で npm run dev が動いたままです。",

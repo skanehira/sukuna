@@ -65,7 +65,7 @@ export function createTerminalComposer(
   ): Promise<"missing" | undefined> {
     const conversationId = record.opened.conversationId;
     if (!conversationId) {
-      controller.notify(missing);
+      controller.notify(missing, "error");
       return;
     }
     if (!selected.text) return;
@@ -79,7 +79,7 @@ export function createTerminalComposer(
     if (controller.screenOpening() !== opening || controller.interactionRevision() !== intent)
       return;
     if (!target) {
-      controller.notify(missing);
+      controller.notify(missing, "error");
       return "missing";
     }
     new StockSession(conversationId, stock, controller).compose(kind, target.title, {
@@ -117,7 +117,7 @@ export function registerTerminalOpen(
         const found = await locate(route, "terminal");
         if (controller.screenOpening() !== opening) return;
         if (!found) {
-          controller.notify("プロジェクトを開いてから使えます");
+          controller.notify("プロジェクトを開いてから使えます", "error");
           return;
         }
         const input = {
@@ -313,8 +313,10 @@ export function TerminalPage({
       if (range) normalMode.dragged(range.start, range.end);
     });
     const covered = () => {
-      const { prefix, command, confirmation } = controller.snapshot();
-      return prefix.startsWith("<Space>") || command !== null || confirmation !== null;
+      const { prefix, command, confirmation, notice } = controller.snapshot();
+      return (
+        prefix.startsWith("<Space>") || command !== null || confirmation !== null || notice !== null
+      );
     };
     const resize = () => {
       if (!ready || element.hidden || covered()) return;

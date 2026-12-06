@@ -74,7 +74,7 @@ export function StockWindow({
         const instructions = stock
           .snapshot()
           .items.filter((item) => ids.has(item.id) && item.kind === "instruction");
-        if (!instructions.length) return controller.notify("投稿する指示を選んでください");
+        if (!instructions.length) return controller.notify("投稿する指示を選んでください", "error");
         if (ids.size > 50) return controller.notify("一度に投稿できるのは 50 件までです", "error");
         const opening = controller.screenOpening();
         const right = controller.right.openingRevision();
@@ -92,10 +92,8 @@ export function StockWindow({
               const result = await publish([...ids]);
               if (!result) return;
               await stock.load("stock");
-              if (opening === controller.screenOpening())
-                controller.notify(
-                  `指示 ${result.published.length} 件を GitHub に投稿しました${result.skipped.length ? `。${result.skipped.length} 件を飛ばしました` : ""}`,
-                );
+              if (result.skipped.length && opening === controller.screenOpening())
+                controller.notify(`${result.skipped.length} 件を飛ばしました`);
             } finally {
               pending = false;
             }
@@ -151,18 +149,18 @@ export function StockWindow({
         {
           kind: "menu",
           text: `全部送る (${items.length} 件)`,
-          open: () => stock.send(title, "all"),
+          open: () => stock.send("all"),
           main: true,
         },
         {
           kind: "menu",
           text: `質問だけ送る (${questions} 件)`,
-          open: () => stock.send(title, "questions"),
+          open: () => stock.send("questions"),
         },
         {
           kind: "menu",
           text: `指示だけ送る (${items.length - questions} 件)`,
-          open: () => stock.send(title, "instructions"),
+          open: () => stock.send("instructions"),
         },
       );
     return rows;

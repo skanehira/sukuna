@@ -79,6 +79,7 @@ const actionOrder = new Map(
     "conversation.list",
     "conversation.close",
     "files.open-path",
+    "notifications.open",
     "win.left",
     "win.right",
     "win.down",
