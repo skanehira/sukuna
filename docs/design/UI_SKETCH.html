@@ -1261,11 +1261,11 @@ const completionCands = (tok) => {
   const xs = SKETCH_PATHS.filter((p) => subseq(tok.q, p.toLowerCase()));
   return (tok.q ? xs.sort((a, b) => group(a) - group(b) || a.length - b.length || byName(a, b)) : xs).map((p) => ({ text: /\s/.test(p) ? `@"${p}"` : "@" + p, main: p, desc: "" }));
 };
-function CompletionWindow({ cands, sel, left, onPick }) {
+function CompletionWindow({ cands, sel, left, spot, onPick }) {
   const list = useRef(null);
   useEffect(() => { list.current?.querySelector("[aria-selected='true']")?.scrollIntoView({ block: "nearest" }); }, [sel]);
   return (
-    <div data-sketch-change="completion:補完のウィンドウ" role="listbox" aria-label="候補" className="absolute bottom-full mb-1 z-20 w-[640px] max-w-[calc(100%-1rem)] rounded-lg border border-line bg-raised shadow-float" style={{ left }}>
+    <div data-sketch-change="60:打っている行のすぐ上" role="listbox" aria-label="候補" className="absolute z-20 w-[640px] max-w-[calc(100%-1rem)] rounded-lg border border-line bg-raised shadow-float" style={{ left, ...spot }}>
       <div ref={list} className="max-h-[240px] overflow-y-auto py-1">
         {cands.slice(0, 100).map((c, n) => (
           <div key={c.text} role="option" aria-selected={n === sel} onMouseDown={(e) => { e.preventDefault(); onPick(n); }} className={`h-6 px-3 flex items-baseline gap-3 cursor-pointer ${n === sel ? "bg-sel" : ""}`}>
@@ -1301,11 +1301,20 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
   const host = useRef(null), view = useRef(null), latest = useRef({}), imgs = useRef(0);
   const [pathList, setPathList] = useState(() => (initialPathList ? pathQuery(initial) : null)), filling = useRef(false);
   const [text, setText] = useState(initial || ""), [images, setImages] = useState(initialImages || 0), [pmode, setPmode] = useState(imageSel != null ? "IMAGE" : "INSERT");
-  const [cur, setCur] = useState((initial || "").length), [csel, setCsel] = useState(0), [closedAt, setClosedAt] = useState(null), [left, setLeft] = useState(12);
+  const [cur, setCur] = useState((initial || "").length), [csel, setCsel] = useState(0), [closedAt, setClosedAt] = useState(null), [left, setLeft] = useState(12), [spot, setSpot] = useState({ bottom: 0 });
   imgs.current = images;
   latest.current = { onSubmit, onClose, onMode, onFocus, act, onRecall };
   const submit = (now) => latest.current.onSubmit(view.current.state.doc.toString(), imgs.current, now);
   useEffect(() => {
+    /* 補完のウィンドウを語の載る行のすぐ下に出す。候補 10 行と下の段の高さがアプリの画面の下端に収まらなければ、すぐ上に出す */
+    const placeWin = (v, tok) => {
+      const at = v.coordsAtPos(tok.start), end = v.coordsAtPos(tok.end), box = host.current?.parentElement?.parentElement?.getBoundingClientRect();
+      const screenBottom = host.current?.closest("[data-app-frame]")?.getBoundingClientRect().bottom ?? window.innerHeight;
+      if (!at || !end || !box) return;
+      const below = end.bottom + 24 * 10 + 26 <= screenBottom;
+      setLeft(Math.max(8, at.left - box.left - 12));
+      setSpot(below ? { top: end.bottom - box.top } : { bottom: box.bottom - at.top });
+    };
     view.current = new EditorView({ parent: host.current, state: EditorState.create({ doc: initial || "", selection: { anchor: (initial || "").length }, extensions: [vim(), drawSelection(), EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": label }), THEME("prompt"), EditorView.theme({ "&": { maxHeight: "10rem" } }),
       EditorView.domEventHandlers({ focus: () => { latest.current.onFocus?.(); },
@@ -1315,7 +1324,7 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
         if (u.docChanged || u.selectionSet) {
           const head = u.state.selection.main.head, tok = completionToken(u.state.doc.toString(), head);
           setCur(head);
-          if (tok) { const at = u.view.coordsAtPos(tok.start), box = host.current?.parentElement?.parentElement?.getBoundingClientRect(); if (at && box) setLeft(Math.max(8, at.left - box.left - 12)); }
+          if (tok) placeWin(u.view, tok);
         }
       })] }) });
     const cm = getCM(view.current);
@@ -1323,6 +1332,8 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
     HANDLERS.set(view.current, (name) => { if (name === "enter") submit(false); else latest.current.act?.(name); });
     onView?.(view.current);
     if (imageSel != null) latest.current.onMode?.("IMAGE"); else { view.current.focus(); Vim.handleKey(cm, "i"); latest.current.onMode?.("INSERT"); }
+    /* 開いた直後の語にも置き場所を決める (更新が終わってから位置を読む) */
+    requestAnimationFrame(() => { const v = view.current; if (!v) return; const tok = completionToken(v.state.doc.toString(), v.state.selection.main.head); if (tok) placeWin(v, tok); });
     return () => { onView?.(null); view.current.destroy(); view.current = null; };
   }, []);
   /* 補完のウィンドウ: Insert で、カーソルが / か @ の語の中にあり、候補が 1 件以上あるときだけ出す */
@@ -1363,7 +1374,7 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
   return (
     <div onKeyDownCapture={onKey}>
       {pathList && <div data-sketch-change="157:パスの候補" className="text-[13px] mb-1 flex flex-wrap gap-x-4">{pathList.cands.length ? <>{pathList.cands.map((c) => <span key={c.text} className={`font-mono ${c.repo ? "text-ink" : "text-muted"}`}>{c.name}/</span>)}<span className="text-muted">濃い字は Git のリポジトリ</span></> : <span className="text-muted">{pathList.note}</span>}</div>}
-      {shown.length > 0 && <CompletionWindow cands={shown} sel={Math.min(csel, shown.length - 1)} left={left} onPick={pick} />}
+      {shown.length > 0 && <CompletionWindow cands={shown} sel={Math.min(csel, shown.length - 1)} left={left} spot={spot} onPick={pick} />}
       <div ref={host} className="rounded-md bg-surface px-1" />
       {images > 0 && <div aria-label="貼った画像" data-sketch-change="154:縮小と番号" className="mt-1 flex flex-wrap gap-2">{Array.from({ length: images }, (_, n) => <div key={n} {...(n === imageSel ? { "data-sketch-change": "154:選んだ画像" } : {})} className={`relative h-[80px] w-[142px] overflow-hidden rounded bg-surface ${n === imageSel ? "border-2 border-accent" : "border border-line"}`}><img src={SHOTS[n % SHOTS.length]} alt={`貼った画像 ${n + 1}`} className="h-full w-full object-cover" /><span className="absolute left-0 top-0 rounded-br bg-raised px-1 font-mono text-[11px]">{n + 1}</span></div>)}</div>}
       <div data-sketch-change={plain && !verbOverride ? undefined : "148:すぐ送る・↑ の案内"} className="text-[12px] text-muted mt-1 flex flex-wrap gap-x-4 items-center">
@@ -2143,7 +2154,7 @@ function PC() {
     : v.s === "issueForm" || v.s === "settings" ? <ColHead kind="field" side={side} /> : null;
 
   return (
-    <div ref={box} tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
+    <div ref={box} data-app-frame tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
       <div ref={windowRow} data-window-row className="relative flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
         <Frame title="プロジェクト" focused={focus === "tree"}>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
@@ -2686,6 +2697,7 @@ const SKETCH_VIEWS = {
   "pc-conv--input": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "" } } }),
   "pc-conv--input-skills": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "/dev" } } }),
   "pc-conv--input-files": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "注文の確定で在庫が引けない。@order" } } }),
+  "pc-conv--input-files-lines": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "注文の確定で在庫が引けない。\n確定の API の流れを読んで、在庫を引く所を直して。\n対象のファイルは @order" } } }),
   "pc-conv--input-skills-hidden": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "/work" } } }),
   "pc-conv--input-paths": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "この E2E の設定に合わせて。@~/src/shop-web/" } } }),
   "pc-conv--images": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3 } } }),
