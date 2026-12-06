@@ -164,11 +164,20 @@ export function createStockWorkspace({
     void store.load();
   }
 
+  function reenterConversation() {
+    const value = route();
+    if (active || value.kind !== "conversation" || !value.id) return;
+    const scope = scopes.has(value.id) && (lookup?.(value.id) ?? scopes.get(value.id));
+    if (scope) enter(scope);
+  }
+
   function enterIssue(value: Scope, issueId: string) {
     enter(value, issueId);
     const entered = active;
     return () => {
-      if (active === entered) leave();
+      if (active !== entered) return;
+      leave();
+      reenterConversation();
     };
   }
 
@@ -177,6 +186,7 @@ export function createStockWorkspace({
     return () => {
       if (active?.review !== review) return;
       leave();
+      reenterConversation();
       queueMicrotask(() => {
         if (active?.id === value.id && active.review?.issueId === review.issueId) return;
         const right = controller.right.current;
@@ -491,10 +501,7 @@ export function createStockWorkspace({
       shownScreen = controller.screenOpening();
       if (active && !onIssue(value) && (value.kind !== "conversation" || value.id !== active.id))
         leave();
-      if (screenChanged && !active && value.kind === "conversation" && value.id) {
-        const scope = scopes.has(value.id) && (lookup?.(value.id) ?? scopes.get(value.id));
-        if (scope) enter(scope);
-      }
+      if (screenChanged) reenterConversation();
       prepareThread();
       if (collapseScheduled) return;
       collapseScheduled = true;
