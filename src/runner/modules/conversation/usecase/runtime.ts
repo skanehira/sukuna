@@ -113,6 +113,7 @@ type ConversationPart =
   | "stock"
   | "threads"
   | "draft"
+  | "background_tasks"
   | "background_wait"
   | "status_line";
 export type RuntimeOptions = {
@@ -501,10 +502,16 @@ export class ConversationRuntime {
   }
   private publishBackground(id: string, effects: BackgroundEffects): void {
     for (const event of effects.events) this.signal({ type: "event", conversationId: id, event });
+    this.announceBackground(id, effects);
+    this.scheduleBackgroundTimer(id);
+  }
+  private announceBackground(id: string, effects: BackgroundEffects): void {
     if (effects.count)
       this.signal({ type: "backgroundTasksChanged", conversationId: id, ...effects.count });
-    if (effects.wait) this.partsChanged(id, ["background_wait"]);
-    this.scheduleBackgroundTimer(id);
+    const parts: ConversationPart[] = [];
+    if (effects.count) parts.push("background_tasks");
+    if (effects.wait) parts.push("background_wait");
+    if (parts.length > 0) this.partsChanged(id, parts);
   }
   private scheduleBackgroundTimer(id: string): void {
     const entry = this.background.get(id);
@@ -566,9 +573,7 @@ export class ConversationRuntime {
         if (wait) this.store.setBackgroundWait(id, null);
         return { count: previous ? { previous, current: 0 } : null, wait, events: [] };
       });
-      if (effects.count)
-        this.signal({ type: "backgroundTasksChanged", conversationId: id, ...effects.count });
-      if (effects.wait) this.partsChanged(id, ["background_wait"]);
+      this.announceBackground(id, effects);
     } catch (error) {
       this.log(id, "バックグラウンドのタスクの数を戻せませんでした。", error);
     }

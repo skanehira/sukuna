@@ -185,7 +185,7 @@ AI が裏の作業の終わりを待って番を終えた会話には、主の�
 - 印は出さず、文字を作業中の表示より薄い色にする。AI は考えておらず、裏の作業の終わりを待っているだけだからである
 - 「止まっています」の文は使わない。会話の AI の失敗と停止の表示 (`features/conversation.md`「状態と止まった理由」) と見分けるためである
 - 経過は 30 秒ごとに計算し直す。毎回、時計の今の時刻と内訳の時刻の差から求める
-- 内訳は、会話を開いたときに `GET /api/conversations/:id` の `backgroundWait` で読む。その後は `changed` (`parts: ["background_wait"]`) を受けるたびに読み直す
+- 内訳は、会話を開いたときに `GET /api/conversations/:id` の `backgroundWait` で読む。その後は `parts` に `background_wait` がある `changed` を受けるたびに読み直す
 - `run_state` が `working` に移ったら、この表示を消し、作業中の表示を出す
 - SDK がタスクの終わりで始めた番のあいだは、AI が質問か許可の確認を出すまで `run_state` が `idle` のままなので、ほかのタスクが残っていれば、この表示を出し続ける (`features/runtime.md`「会話の待ちの状態」)
 

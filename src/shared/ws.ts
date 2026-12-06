@@ -65,6 +65,7 @@ export const serverMessageSchema = z
                 "stock",
                 "threads",
                 "timeline",
+                "background_tasks",
                 "background_wait",
                 "status_line",
                 "title",

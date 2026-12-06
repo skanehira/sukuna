@@ -19,6 +19,7 @@ const facts = fc.record({
   developerTurn: fc.boolean(),
   backgroundAlive: fc.boolean(),
   backgroundWaiting: fc.boolean(),
+  backgroundTasks: fc.nat(3),
 });
 test.prop([facts])("会話の状態に関係なく開いたスレッドの判断待ちを優先する", (c) => {
   expect(conversationSection(c, true)).toEqual({ section: "decision", reason: "thread" });

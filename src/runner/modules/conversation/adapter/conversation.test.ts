@@ -1429,7 +1429,7 @@ describe("バックグラウンドのタスクの数", () => {
     ]);
   });
 
-  it("番の途中で終わったタスクは番の終わりのあとも数え、番が動かないまま 60 秒たつと 0 になって合図が出る", async () => {
+  it("番の途中で終わったタスクは番の終わりのあとも数え、番が動かないまま 60 秒たつと 0 になって合図と数の知らせが出る", async () => {
     const f = fixture(backgroundScript);
     const id = await f.start("chat", "番の途中で終わる");
     await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
@@ -1442,12 +1442,16 @@ describe("バックグラウンドのタスクの数", () => {
 
     await f.clock.advance(59_999);
     expect(f.store.get(id)?.backgroundTasks).toBe(1);
+    const before = f.signals.length;
     await f.clock.advance(1);
 
     expect(f.store.get(id)?.backgroundTasks).toBe(0);
     expect(changes(f)).toEqual([
       { previous: 0, current: 1 },
       { previous: 1, current: 0 },
+    ]);
+    expect(f.signals.slice(before).filter((signal) => signal.type === "parts")).toEqual([
+      { type: "parts", conversationId: id, parts: ["background_tasks"] },
     ]);
   });
 
@@ -1573,13 +1577,14 @@ describe("バックグラウンドのタスクの数", () => {
     expect(f.store.get(id)).toMatchObject({ runState: "working", backgroundTasks: 0 });
   });
 
-  it("実行を手放すと、タスクが残っていても数が 0 になる", async () => {
+  it("実行を手放すと、タスクが残っていても数が 0 になり、数と内訳を並べた知らせが出る", async () => {
     const f = fixture(backgroundScript);
     const id = await f.start("chat", "終わりを待たない");
     await f.until(
       id,
       () => f.store.get(id)?.runState === "idle" && f.store.get(id)?.backgroundTasks === 1,
     );
+    const before = f.signals.length;
 
     (await f.runtime.release(id))._unsafeUnwrap();
 
@@ -1587,6 +1592,9 @@ describe("バックグラウンドのタスクの数", () => {
     expect(changes(f)).toEqual([
       { previous: 0, current: 1 },
       { previous: 1, current: 0 },
+    ]);
+    expect(f.signals.slice(before).filter((signal) => signal.type === "parts")).toEqual([
+      { type: "parts", conversationId: id, parts: ["background_tasks", "background_wait"] },
     ]);
   });
 
@@ -2381,6 +2389,22 @@ describe("裏の作業の生きているかと待っている内訳", () => {
     f.signals.filter(
       (signal) => signal.type === "parts" && signal.parts.includes("background_wait"),
     ).length;
+
+  it("数と内訳を同じに書き換えると、数と内訳を並べた 1 件の知らせを出す", async () => {
+    const f = fixture(waitingScript);
+    const id = await f.start("chat", "監視を残す");
+    await idleWith(f, id, 1);
+
+    expect(
+      f.signals.filter(
+        (signal) =>
+          signal.type === "parts" &&
+          signal.parts.some((part) => part === "background_tasks" || part === "background_wait"),
+      ),
+    ).toEqual([
+      { type: "parts", conversationId: id, parts: ["background_tasks", "background_wait"] },
+    ]);
+  });
 
   it("裏の Monitor だけが残り、番が動かないまま 30 分たつと数が 0 になって内訳で反応なしになり、そのあと番が動いて終わっても 0 のまま", async () => {
     const f = fixture(waitingScript);

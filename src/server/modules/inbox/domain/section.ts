@@ -9,6 +9,7 @@ export type ConversationFacts = {
   developerTurn: boolean;
   backgroundAlive: boolean;
   backgroundWaiting: boolean;
+  backgroundTasks: number;
 };
 export function threadNeedsDecision(c: ConversationFacts): boolean {
   return (
@@ -16,6 +17,11 @@ export function threadNeedsDecision(c: ConversationFacts): boolean {
     (["waiting_answer", "waiting_permission", "failed", "usage_limited"].includes(c.runState) ||
       (c.runState === "stopped" && c.stopReason === "restarted"))
   );
+}
+function backgroundPlacement(c: ConversationFacts): RowPlacement | null {
+  if (c.backgroundAlive) return { section: "working", reason: "background_waiting" };
+  if (c.backgroundTasks > 0) return { section: "working", reason: "background_finished" };
+  return null;
 }
 export function conversationSection(
   c: ConversationFacts,
@@ -39,7 +45,7 @@ export function conversationSection(
         ? { section: "working", reason: "summarizing" }
         : c.unansweredQuestions > 0
           ? { section: "decision", reason: "question" }
-          : { section: "instruction", reason: "turn_ended" };
+          : (backgroundPlacement(c) ?? { section: "instruction", reason: "turn_ended" });
     case "stopped":
       return c.stopReason === "user"
         ? { section: "instruction", reason: "stopped_by_user" }
@@ -65,13 +71,12 @@ export function issueSection(
     else if (c?.runState === "idle")
       placement = c.pendingRecap
         ? { section: "working", reason: "summarizing" }
-        : c.backgroundAlive
-          ? { section: "working", reason: "background_waiting" }
-          : c.developerTurn
+        : (backgroundPlacement(c) ??
+          (c.developerTurn
             ? { section: "instruction", reason: "turn_ended" }
             : c.backgroundWaiting
               ? { section: "working", reason: "background_waiting" }
-              : { section: "working", reason: "flow_waiting" };
+              : { section: "working", reason: "flow_waiting" }));
     else if (c?.runState === "working" || (c?.runState === "stopped" && c.stopReason === "user"))
       placement = own;
     else placement = { section: "working", reason: "flow_waiting" };
