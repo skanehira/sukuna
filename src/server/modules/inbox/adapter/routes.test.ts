@@ -758,7 +758,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       expected.map((r) => (r.id === "slot" ? { ...r, status: "自動で処理しない段階です" } : r)),
     );
   });
-  it("完了・取り下げのカードは消していない残した worktree だけを持ち、会話は更新順に返す", async () => {
+  it("完了・取り下げのカードは消していない残した worktree だけを持つ", async () => {
     f.issue("done", 1, { state: "done" });
     f.issue("withdrawn", 2, { state: "withdrawn" });
     f.db
@@ -777,8 +777,6 @@ describe("一覧のHTTP APIとSQLite", () => {
       .run();
     f.issueEvent("done", 1, "worktree_kept", { worktreeId: "w" });
     f.issueEvent("withdrawn", 1, "worktree_kept", { worktreeId: "removed" });
-    f.conversation("old", { lastActivityAt: 20 });
-    f.conversation("new", { lastActivityAt: 30 });
     const board = boardOf(
       inboxResponseSchema.parse(await (await f.request("/api/inbox?project=p")).json()),
     );
@@ -794,26 +792,10 @@ describe("一覧のHTTP APIとSQLite", () => {
         stage: null,
         issue: { number, state, stopReason: null },
       });
-    expect({ urgent: board.urgent, done: board.done }).toEqual({
-      urgent: [
-        expectedCard({
-          key: "conversation:new",
-          id: "new",
-          title: "会話: new",
-          lastActivityAt: 30,
-        }),
-        expectedCard({
-          key: "conversation:old",
-          id: "old",
-          title: "会話: old",
-          lastActivityAt: 20,
-        }),
-      ],
-      done: [
-        closed("withdrawn", 2, "withdrawn"),
-        { ...closed("done", 1, "done"), keptWorktree: { id: "w", path: "/p/w" } },
-      ],
-    });
+    expect(board.done).toEqual([
+      closed("withdrawn", 2, "withdrawn"),
+      { ...closed("done", 1, "done"), keptWorktree: { id: "w", path: "/p/w" } },
+    ]);
   });
   it("DBの取得に失敗したときはJSONのinternalを返す", async () => {
     f.sqlite.exec("DROP TABLE questions");

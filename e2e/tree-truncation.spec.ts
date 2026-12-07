@@ -18,7 +18,7 @@ test.beforeAll(() => {
   db.pragma("foreign_keys = ON");
   db.prepare("INSERT INTO projects (id, name, path, default_branch) VALUES (?, ?, ?, ?)").run(
     projectId,
-    "tree-truncation",
+    "tt",
     home,
     "main",
   );
@@ -84,9 +84,9 @@ test("ツリーで題名が幅に収まらない会話の行は 1 行のまま�
   expect(onTop).toBe(true);
   await capture(page, "カーソルを当てた行の全文が主のウィンドウの上に重なって出ている");
 
-  await page.keyboard.press("j");
-  await expect(full).toHaveCount(0);
   await page.keyboard.press("k");
+  await expect(full).toHaveCount(0);
+  await page.keyboard.press("j");
   await expect(full).toBeVisible();
 
   await page.keyboard.press("Control+w");
