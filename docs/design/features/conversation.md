@@ -1063,9 +1063,9 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | 題名の要約の組み立て、合図 `inputRecorded` からの呼び出し、止めるときの中断。テストで題名の要約の `complete` を偽物に差し替えるオプション (番ごとの更新の `summarizer` と同じ形) | 組み立て | `src/runner/app.ts` | 足す |
 | 知らせと配信の `parts` に `title` を足す | 共有 | `src/shared/ipc.ts`、`src/shared/ws.ts` | 足す |
 | スキルの一覧の API (`GET /api/conversations/:id/commands`) を足し、会話の状態の応答から `commands` を外す | API ハンドラと共有 | `src/server/modules/conversation/adapter/http.ts`、`src/shared/conversation/api.ts`、`src/front/lib/conversation/types.ts`、`src/front/lib/conversation/api.ts` | 足す |
-| スキルとファイルの候補の絞り方と並び、入れる文の組み立て。内部用のコマンドを外すこと。絞る語の分け方 (パスのディレクトリの中に当たるか、探すディレクトリと名前の先頭) と、ディレクトリの中身の絞り方と並び、ディレクトリの候補を語を続ける候補にすること | UI | `src/front/lib/conversation/completion-sources.ts` | 足す |
+| スキルとファイルの候補の絞り方と並び、入れる文の組み立て。内部用のコマンドを外すこと。絞る語の分け方 (パスのディレクトリの中に当たるか、探すディレクトリと名前の先頭) と、ディレクトリの候補を語を続ける候補にすること。ディレクトリの中身の絞り方と並びは `features/buffer-ui.md` の、ディレクトリの中身を覚える部品へ移す | UI | `src/front/lib/conversation/completion-sources.ts` | 足す |
 | 入力欄に `/` と `@` の語を渡す、スキルの一覧を問い合わせ直す、ファイルの一覧を入力欄を開いているあいだ持つ | UI | `src/front/lib/conversation/session.ts` | 足す |
-| パスのディレクトリの中を探すディレクトリごとに読み、入力欄を開いているあいだ覚える。読み込み中・失敗・読めないときの案内と、5,000 件で切れたときの下の段の説明 | UI | `src/front/lib/conversation/session.ts` | 足す |
+| パスのディレクトリの中を探すディレクトリごとに読み、入力欄を開いているあいだ覚える。覚える処理は `features/buffer-ui.md` の、ディレクトリの中身を覚える部品 (`src/front/buffer/directory-listings.ts`) を使い、動きは変えない。読み込み中・失敗・読めないときの案内と、5,000 件で切れたときの下の段の説明 | UI | `src/front/lib/conversation/session.ts` | 足す |
 | ディレクトリの API の呼び出しと応答の型 | UI と共有 | `src/front/lib/conversation/api.ts`、`src/front/lib/conversation/types.ts`、`src/shared/conversation/api.ts` | 足す |
 | 補完の候補に「入れた後も語を続けるか」を足し、続ける候補では空白を置かずに候補を求め直す (`features/buffer-ui.md`「補完のウィンドウ」) | UI (土台) | `src/front/buffer/completion-window.ts`、`src/front/buffer/PromptEditor.tsx` | 足す |
 | ディレクトリの API の `path` の検査と解き方 (`~/`・`./`・`../`)、名前の並びと 5,000 件の打ち切り (入出力を持たない関数) | ドメイン | `src/server/modules/workspace/domain/directory-entries.ts` | 作る |
