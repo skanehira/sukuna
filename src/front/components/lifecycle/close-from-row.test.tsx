@@ -104,6 +104,7 @@ function initialData(): Data {
               unread: false,
             },
           ],
+          terminals: [],
         },
       ],
     },
@@ -232,7 +233,7 @@ function mount(
   const stops = [
     workspace.start(),
     registerBoardActions(browser.controller, ["inbox", "project"]),
-    registerTreeActions(browser.controller, inbox, rowActions),
+    registerTreeActions(browser.controller, inbox, rowActions, { end: async () => {} }),
   ];
   const pageOptions = {
     store: inbox,
@@ -275,7 +276,9 @@ function mount(
         controller={browser.controller}
         navigation={navigation}
         loadScreen={loadScreen}
-        renderTree={(route) => <Tree store={inbox} route={route} />}
+        renderTree={(route) => (
+          <Tree store={inbox} route={route} terminals={{ open: async () => {} }} />
+        )}
         renderRight={workspace.renderRight}
       />
     </SWRConfig>,

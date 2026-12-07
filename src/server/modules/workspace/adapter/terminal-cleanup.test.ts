@@ -10,7 +10,7 @@ it("終了対象を固定した後に同じパスへ別の端末を開いても�
   const path = join(root, "issue-1");
   mkdirSync(path);
   const terminals = createPtySessions({ env: { ...process.env, SHELL: "/bin/sh" } });
-  const location = { projectId: "project", path, label: "作業場所" };
+  const location = { projectId: "project", path, label: "作業場所", name: "issue-1" };
   const dimensions = { cols: 40, rows: 10, conversationId: null };
 
   try {

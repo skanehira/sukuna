@@ -182,3 +182,45 @@ test("ターミナルの出力を色のついたまま Normal モードで読み
   await expect(stock.getByText("> AssertionError", { exact: true })).toBeVisible();
   await capture(page, "ストックに入ったターミナルの引用");
 });
+
+test("ターミナルを開いたまま一覧へ移り、左のツリーのターミナルの行から戻って続きの出力を読む", async ({
+  page,
+  terminalConversation,
+}) => {
+  await page.goto(`/conversations/${terminalConversation}`);
+  const conversation = page.getByRole("region", { name: "会話: テストの失敗を直す", exact: true });
+  await expect(conversation.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("g");
+
+  const terminal = page.getByRole("region", { name: /^ターミナル/ });
+  await expect(terminal.locator(".xterm-helper-textarea")).toBeFocused();
+  await expect(terminal.locator(".xterm-rows > div").first()).not.toHaveText("");
+  await page.keyboard.type("sleep 1; printf '%s%s\\n' tree- back");
+  await page.keyboard.press("Enter");
+  await expect(terminal.locator(".xterm-rows")).toContainText("sleep 1");
+  await capture(page, "ターミナルで少し待ってから印を出すコマンドを実行した");
+
+  await page.keyboard.press("Control+]");
+  await page.keyboard.press("Space");
+  await page.keyboard.press("h");
+  await expect(terminal).toBeHidden();
+  const tree = page.getByRole("region", { name: "sukuna", exact: true });
+  const row = tree.locator('[role="option"]').filter({ hasText: "ターミナル: main" });
+  await expect(row).toHaveCount(1);
+  await capture(page, "一覧へ移っても左のツリーにターミナルの行が並ぶ");
+
+  await page.keyboard.press("Control+w");
+  await page.keyboard.press("h");
+  for (let moves = 0; moves < 100; moves += 1) {
+    if ((await row.getAttribute("aria-selected")) === "true") break;
+    await page.keyboard.press("j");
+  }
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+
+  await expect(
+    terminal.locator(".xterm-rows").getByText("tree-back", { exact: true }),
+  ).toBeVisible();
+  await capture(page, "ツリーの行から戻ったターミナルに続きの出力が出る");
+});

@@ -617,7 +617,9 @@ it.each([
                   }
                 : workspace.loadScreen(route)
             }
-            renderTree={(route) => <Tree store={store} route={route} />}
+            renderTree={(route) => (
+              <Tree store={store} route={route} terminals={{ open: async () => {} }} />
+            )}
           />
         </SWRConfig>
       </StrictMode>,

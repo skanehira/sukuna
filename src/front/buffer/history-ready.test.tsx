@@ -33,8 +33,17 @@ const projects: ProjectsResponse = {
         { id: "c2", title: "別の会話", sign: "working", unread: false },
       ],
       issues: [],
+      terminals: [],
     },
-    { id: "q", name: "docs-site", flowPaused: false, counts, conversations: [], issues: [] },
+    {
+      id: "q",
+      name: "docs-site",
+      flowPaused: false,
+      counts,
+      conversations: [],
+      issues: [],
+      terminals: [],
+    },
   ],
 };
 const editor = (region: HTMLElement) => lineView(region);
@@ -101,7 +110,9 @@ it.each([
             <App
               controller={controller}
               navigation={navigation}
-              renderTree={(route) => <Tree store={store} route={route} />}
+              renderTree={(route) => (
+                <Tree store={store} route={route} terminals={{ open: async () => {} }} />
+              )}
               renderRight={(view) =>
                 view.view === linksView ? <ConversationLinks api={api} /> : null
               }

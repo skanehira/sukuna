@@ -1,8 +1,9 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { CardSign, ProjectsResponse } from "../../shared/inbox/schema";
-import type { BufferController } from "../buffer/controller";
+import { BufferControllerContext, type BufferController } from "../buffer/controller";
 import { Frame } from "../buffer/Frame";
 import type { LineInfo, PartMarker } from "../buffer/line";
+import { ConversationApiError } from "../lib/conversation/api";
 import type { InboxStore } from "../lib/inbox-store";
 import { projectColor } from "../lib/project-color";
 import { routeUrl, type Route } from "../lib/routes";
@@ -38,6 +39,23 @@ function Sign({ sign, children }: { sign: CardSign; children: ReactNode }) {
   );
 }
 
+export type TreeTerminalActions = {
+  open(
+    target: { projectId: string; projectName: string; worktreeId: string | null },
+    beforeShow: () => void,
+  ): Promise<void>;
+  end(id: string): Promise<void>;
+};
+
+async function reloadWhenMissing(store: InboxStore, run: () => Promise<void>) {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof ConversationApiError && error.status === 404) await store.reload();
+    throw error;
+  }
+}
+
 function joined(parts: string[]): { text: string; at: number[] } {
   const at: number[] = [];
   let text = "";
@@ -61,7 +79,11 @@ function Heading({ label, right }: { label: ReactNode; right: ReactNode }) {
   );
 }
 
-function treeLines(data: ProjectsResponse | null, route: Route): LineInfo[] {
+function treeLines(
+  data: ProjectsResponse | null,
+  route: Route,
+  openTerminal: (project: ProjectsResponse["projects"][number], worktreeId: string | null) => void,
+): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
   const urgentKeys = new Set(data?.urgent.map((row) => row.key));
   const row = (
@@ -195,6 +217,11 @@ function treeLines(data: ProjectsResponse | null, route: Route): LineInfo[] {
               issue,
             ),
           ),
+        ...project.terminals.map((terminal) =>
+          terminalRow(terminal, routeUrl({ kind: "terminal", id: terminal.id }) === current, () =>
+            openTerminal(project, terminal.worktreeId),
+          ),
+        ),
       ];
     }) ?? []),
     { kind: "heading", text: "アプリ" },
@@ -202,8 +229,54 @@ function treeLines(data: ProjectsResponse | null, route: Route): LineInfo[] {
     row("help", "ヘルプ", "/help"),
   ];
 }
-export function Tree({ store, route }: { store: InboxStore; route: Route }) {
+function terminalRow(
+  terminal: ProjectsResponse["projects"][number]["terminals"][number],
+  current: boolean,
+  open: () => void | Promise<void>,
+): LineInfo {
+  const title = `ターミナル: ${terminal.name}`;
+  const { text, at } = joined(["  ", "$", " ", title]);
+  return {
+    kind: "tree",
+    id: `terminal:${terminal.id}`,
+    text,
+    open,
+    node: (mark) => (
+      <span className="flex items-center gap-2 pl-3.5">
+        <span data-clip="" className="min-w-0 flex-1 overflow-hidden text-ellipsis">
+          <span className="mr-1.5 inline-block w-[1em] text-center font-mono font-bold text-muted">
+            {mark("$", at[1]!)}
+          </span>
+          {mark(title, at[3]!)}
+        </span>
+      </span>
+    ),
+    ...(current ? { current: true as const } : {}),
+  };
+}
+
+export function Tree({
+  store,
+  route,
+  terminals,
+}: {
+  store: InboxStore;
+  route: Route;
+  terminals: Pick<TreeTerminalActions, "open">;
+}) {
   const state = useSyncExternalStore(store.projects.subscribe, store.projects.snapshot);
+  const controller = useContext(BufferControllerContext);
+  const openTerminal = (
+    project: ProjectsResponse["projects"][number],
+    worktreeId: string | null,
+  ) => {
+    const line = controller?.windowPosition("tree")?.line ?? 0;
+    return reloadWhenMissing(store, () =>
+      terminals.open({ projectId: project.id, projectName: project.name, worktreeId }, () =>
+        controller?.pushJump("tree", line),
+      ),
+    );
+  };
   return (
     <Frame title="sukuna" side="tree">
       <ListingBuffer
@@ -211,7 +284,7 @@ export function Tree({ store, route }: { store: InboxStore; route: Route }) {
         side="tree"
         viewName="tree"
         posKey="tree"
-        lines={treeLines(state.data, route)}
+        lines={treeLines(state.data, route, openTerminal)}
       />
       {state.error ? (
         <div role="alert" className="px-3 py-2 text-xs text-wait">
@@ -265,6 +338,7 @@ export function registerTreeActions(
   controller: BufferController,
   store: InboxStore,
   rows: RowActions,
+  terminals: Pick<TreeTerminalActions, "end">,
 ) {
   const remove = controller.registerActionInterceptor("item.delete", {
     views: ["tree"],
@@ -278,6 +352,9 @@ export function registerTreeActions(
       const issue = data?.projects
         .flatMap((project) => project.issues)
         .find((value) => `issue:${value.id}` === id);
+      const terminal = data?.projects
+        .flatMap((project) => project.terminals)
+        .find((value) => `terminal:${value.id}` === id);
       if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
         controller.notify(closedIssueNotice(urgent.issue.number), "error");
       else if (conversation)
@@ -290,6 +367,18 @@ export function registerTreeActions(
           rows.withdraw,
           store.reload,
         );
+      else if (terminal) {
+        const label = `ターミナル: ${terminal.name}`;
+        controller.confirm(
+          `${label} を終了しますか? 動いているコマンドも止まります`,
+          context,
+          async () => {
+            await reloadWhenMissing(store, () => terminals.end(terminal.id));
+            controller.notify(`${label} を終了しました`);
+            await store.reload();
+          },
+        );
+      }
       return true;
     },
   });

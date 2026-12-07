@@ -129,6 +129,9 @@ export const projectsResponseSchema = z.strictObject({
           ...treeItem,
         }),
       ),
+      terminals: z.array(
+        z.strictObject({ id: z.string(), worktreeId: z.string().nullable(), name: z.string() }),
+      ),
     }),
   ),
 });

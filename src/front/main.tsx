@@ -201,7 +201,6 @@ const conversations = createConversationWorkspace(
 const rowActions = { openClosing: conversations.openClosing, withdraw: inboxApi.withdraw };
 const stopBoardActions = registerBoardActions(controller, ["inbox", "project"]);
 const motion = reducedMotionPreference(window);
-const stopTreeActions = registerTreeActions(controller, inbox, rowActions);
 const worktreeApi = createWorktreeApi(request);
 const worktrees = createWorktreeWorkspace({
   browser: window,
@@ -210,6 +209,8 @@ const worktrees = createWorktreeWorkspace({
   conversations: conversationApi,
   stock: stockApi,
 });
+const treeTerminals = { open: worktrees.openFromTree, end: worktreeApi.endTerminal };
+const stopTreeActions = registerTreeActions(controller, inbox, rowActions, treeTerminals);
 const stopWorktrees = worktrees.start();
 const projectSettings = {
   api: createProjectSettingsApi(request),
@@ -359,7 +360,7 @@ createRoot(document.getElementById("root")!).render(
             notifications={<NotificationCenter center={center} area={notificationArea} />}
             serverRecovery={serverRecovery}
             loadScreen={loadScreen}
-            renderTree={(route) => <Tree store={inbox} route={route} />}
+            renderTree={(route) => <Tree store={inbox} route={route} terminals={treeTerminals} />}
             renderRight={(view) =>
               renderMessagesRight(view, messages) ??
               restore.right(view) ??

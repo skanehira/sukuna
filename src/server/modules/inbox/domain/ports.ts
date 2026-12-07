@@ -53,8 +53,15 @@ export type InboxError = { code: "not_found" | "internal"; message: string };
 export interface InboxRepositoryPort {
   load(projectId?: string): Result<InboxSnapshot, InboxError>;
 }
+export type InboxTerminal = {
+  id: string;
+  projectId: string;
+  worktreeId: string | null;
+  name: string;
+};
 export type InboxDependencies = {
   repository: InboxRepositoryPort;
+  terminals?: () => InboxTerminal[];
   resetTime(at: number): string;
   progress?: (conversationId: string) => Promise<number | null>;
   closedShown?: number;

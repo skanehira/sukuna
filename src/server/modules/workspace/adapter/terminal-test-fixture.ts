@@ -16,6 +16,7 @@ import {
 import { openMigratedDatabase } from "../../../../shared/db/test-helpers";
 import { FakeGit } from "../../../../test/fake-git";
 import { createApp } from "../../../app";
+import { createInboxRepository, formatResetTime } from "../../inbox/adapter/inbox-repository";
 import { createUpgradeHandler } from "../../../runtime";
 import { createPtySessions, type StopTerminalJobs } from "./pty-session";
 import { createWorktreeDependencies } from "./worktree-dependencies";
@@ -51,6 +52,7 @@ export function terminalFixture(pty: { spawn: typeof spawn; stopJobs?: StopTermi
     terminalPid: 0,
     spawnPty: pty.spawn,
     rawOutput: [] as string[],
+    changedProjects: [] as string[],
     rawListeners: new Set<(data: string) => void>(),
     clients: [] as WebSocket[],
     input: {
@@ -144,6 +146,7 @@ export function terminalFixture(pty: { spawn: typeof spawn; stopJobs?: StopTermi
       .run(f.worktree);
     f.clients = [];
     f.rawOutput = [];
+    f.changedProjects = [];
     f.rawListeners = new Set();
     f.spawnPty = pty.spawn;
     f.sessions = createPtySessions({
@@ -154,6 +157,7 @@ export function terminalFixture(pty: { spawn: typeof spawn; stopJobs?: StopTermi
         SUKUNA_TEST: "private-fixture",
       },
       maxRunning: runningLimit,
+      changed: (projectId) => f.changedProjects.push(projectId),
       ...(pty.stopJobs ? { stopJobs: pty.stopJobs } : {}),
       spawn: (...args) => {
         const spawned: IPty = f.spawnPty(...args);
@@ -167,6 +171,7 @@ export function terminalFixture(pty: { spawn: typeof spawn; stopJobs?: StopTermi
     });
     const app = createApp({
       build: "terminal-test",
+      inbox: { repository: createInboxRepository(() => f.database.db), resetTime: formatResetTime },
       worktrees: createWorktreeDependencies(() => f.database, {
         git: f.git.worktreePort(),
         terminals: f.sessions,

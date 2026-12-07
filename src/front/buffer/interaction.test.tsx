@@ -1282,7 +1282,9 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
         <App
           controller={controller}
           navigation={navigation}
-          renderTree={(route) => <Tree store={store} route={route} />}
+          renderTree={(route) => (
+            <Tree store={store} route={route} terminals={{ open: async () => {} }} />
+          )}
           loadScreen={async (route) =>
             route.kind === "home"
               ? {
@@ -1352,6 +1354,87 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
     await key("o", true);
     expect(window.location.pathname).toBe("/projects/p");
     expect(currentLine(view)).toBe("?会話: 予約 API の壁打ち");
+  } finally {
+    await act(async () => {
+      mounted.unmount();
+      dispose();
+      store.dispose();
+    });
+  }
+}, 15000);
+
+it("（US-068）左のツリーのターミナルの行で Enter を押してターミナルを開き、Ctrl+o を押すと開く前の画面とツリーの行に戻る", async () => {
+  window.history.replaceState(null, "", "/");
+  window.sessionStorage.clear();
+  const { store, api } = inboxFixture();
+  api.projects.mockResolvedValue({
+    urgent: [],
+    projects: [
+      {
+        id: "p",
+        name: "shop-api",
+        flowPaused: false,
+        counts: { decision: 0, instruction: 0, working: 0 },
+        conversations: [],
+        issues: [],
+        terminals: [{ id: "t1", worktreeId: null, name: "main" }],
+      },
+    ],
+  });
+  const navigation = createNavigation({ kind: "home" }, () => {});
+  const { controller, dispose } = createBrowserController(window, navigation.open);
+  const terminals = {
+    open: async (_target: unknown, beforeShow: () => void) => {
+      beforeShow();
+      await controller.navigate("/terminals/t1");
+    },
+  };
+  const mounted = render(
+    <StrictMode>
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <App
+          controller={controller}
+          navigation={navigation}
+          renderTree={(route) => <Tree store={store} route={route} terminals={terminals} />}
+          loadScreen={async (route) =>
+            route.kind === "home"
+              ? {
+                  kind: "ready",
+                  title: "一覧",
+                  fullWindow: true,
+                  content: <InboxPage {...pageOptions(store, controller)} />,
+                }
+              : { kind: "ready", title: "ターミナル", fullWindow: true, content: <p>端末</p> }
+          }
+        />
+      </SWRConfig>
+    </StrictMode>,
+  );
+  const currentLine = (view: EditorView) =>
+    view.state.doc.lineAt(view.state.selection.main.head).text;
+  try {
+    await act(async () => {});
+    const tree = screen.getByRole("region", { name: "sukuna" });
+    await within(tree).findByText("ターミナル: main", { exact: true });
+    const view = lineView(tree);
+    const key = async (value: string, ctrlKey = false) => {
+      await act(async () => fireEvent.keyDown(view.contentDOM, { key: value, ctrlKey }));
+    };
+    const terminalLine = controller
+      .windowLines("tree")
+      .findIndex((line) => line.id === "terminal:t1");
+    act(() => {
+      view.focus();
+      view.dispatch({ selection: { anchor: view.state.doc.line(terminalLine + 1).from } });
+    });
+    await key("Enter");
+    expect(window.location.pathname).toBe("/terminals/t1");
+    act(() => view.dispatch({ selection: { anchor: view.state.doc.line(1).from } }));
+    await key("o", true);
+    expect({ path: window.location.pathname, line: currentLine(view) }).toEqual({
+      path: "/",
+      line: "$ターミナル: main",
+    });
   } finally {
     await act(async () => {
       mounted.unmount();

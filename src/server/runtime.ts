@@ -107,7 +107,9 @@ export function createUpgradeHandler(options: {
   };
 }
 
-const terminalSessions = createPtySessions();
+const terminalSessions = createPtySessions({
+  changed: (projectId) => hub?.inbox([], [], [projectId]),
+});
 export function getPtySessions(): PtySessions {
   return terminalSessions;
 }

@@ -10,6 +10,6 @@ export function checkRunningTerminals(
   if (running < limit) return ok(undefined);
   return err({
     code: "conflict",
-    message: `ターミナルが ${limit} 個動いています。使わないシェルを exit で終えてください`,
+    message: `ターミナルが ${limit} 個動いています。使わないターミナルを、左のツリーの dd か exit で終えてください`,
   });
 }
