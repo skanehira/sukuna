@@ -23,6 +23,7 @@ function homeTree() {
     "src/target",
     ".config",
     "locked",
+    "Mail",
   ])
     mkdirSync(join(home, directory), { recursive: true });
   writeFileSync(join(home, "src/shop.txt"), "file\n");
@@ -63,99 +64,67 @@ function routes(
   };
 }
 
-const found = (candidates: { name: string; text: string; repository: boolean }[]) => ({
+const listed = (entries: { name: string; repository: boolean }[], repository = false) => ({
   status: 200,
-  body: { candidates, truncated: false, note: null },
+  body: { entries, truncated: false, status: "listed", repository },
 });
-const noted = (note: string) => ({
+const empty = (status: "missing" | "unreadable") => ({
   status: 200,
-  body: { candidates: [], truncated: false, note },
+  body: { entries: [], truncated: false, status, repository: false },
 });
-const invalid = (message: string) => ({
-  status: 400,
-  body: { error: { code: "invalid_input", message } },
-});
+const directory = (path: string) => `?directory=${encodeURIComponent(path)}`;
 
-it.each(["", "?text=", "?text=~"])(
-  "本文が空か ~ (%s) なら、ホームディレクトリの直下の隠していないディレクトリを返す",
-  async (query) => {
-    const request = routes(homeTree());
-    expect(await request(query)).toEqual(
-      found([
-        { name: "locked", text: "~/locked/", repository: false },
-        { name: "src", text: "~/src/", repository: false },
-      ]),
-    );
-  },
-);
-
-it("~/src/sh なら ~/src/ の中の sh で始まるディレクトリを返し、ファイルは出さず、Git のリポジトリに印を付ける", async () => {
+it("~/ なら、ホームディレクトリの直下のディレクトリを . で始まるものも含めて大文字と小文字を区別しない名前の順に返す", async () => {
   const request = routes(homeTree());
-  expect(await request(`?text=${encodeURIComponent("~/src/sh")}`)).toEqual(
-    found([
-      { name: "shop-api", text: "~/src/shop-api/", repository: true },
-      { name: "shop-notes", text: "~/src/shop-notes/", repository: false },
-      { name: "shop-web", text: "~/src/shop-web/", repository: false },
+  expect(await request(directory("~/"))).toEqual(
+    listed([
+      { name: ".config", repository: false },
+      { name: "locked", repository: false },
+      { name: "Mail", repository: false },
+      { name: "src", repository: false },
     ]),
   );
 });
 
-it("/ で始まる本文は、書いたままの探すディレクトリを候補の文に使う", async () => {
+it("直下のディレクトリとディレクトリを指すリンクだけを返し、直下に .git のディレクトリがあるものを Git のリポジトリとし、.git がファイルの worktree はリポジトリとしない", async () => {
+  const request = routes(homeTree());
+  expect(await request(directory("~/src/"))).toEqual(
+    listed([
+      { name: "link-dir", repository: false },
+      { name: "shop-api", repository: true },
+      { name: "shop-notes", repository: false },
+      { name: "shop-web", repository: false },
+      { name: "target", repository: false },
+      { name: "wt-feature", repository: false },
+    ]),
+  );
+});
+
+it("/ で始まる探すディレクトリ自身の直下に .git のディレクトリがあれば、最上位の repository を真にする", async () => {
   const home = homeTree();
   const request = routes(home);
-  expect(await request(`?text=${encodeURIComponent(`${home}/`)}`)).toEqual(
-    found([
-      { name: "locked", text: `${home}/locked/`, repository: false },
-      { name: "src", text: `${home}/src/`, repository: false },
-    ]),
-  );
-});
-
-it("名前の先頭が . なら隠しディレクトリを返す", async () => {
-  const request = routes(homeTree());
-  expect(await request(`?text=${encodeURIComponent("~/.c")}`)).toEqual(
-    found([{ name: ".config", text: "~/.config/", repository: false }]),
-  );
-});
-
-it("ディレクトリを指すシンボリックリンクだけを返し、ファイルを指すリンクと切れたリンクは出さない", async () => {
-  const request = routes(homeTree());
-  expect(await request(`?text=${encodeURIComponent("~/src/link-")}`)).toEqual(
-    found([{ name: "link-dir", text: "~/src/link-dir/", repository: false }]),
-  );
-});
-
-it(".git がファイルの worktree には Git のリポジトリの印を付けない", async () => {
-  const request = routes(homeTree());
-  expect(await request(`?text=${encodeURIComponent("~/src/wt")}`)).toEqual(
-    found([{ name: "wt-feature", text: "~/src/wt-feature/", repository: false }]),
+  expect(await request(directory(`${home}/src/shop-api/`))).toEqual(
+    listed([{ name: ".git", repository: false }], true),
   );
 });
 
 it.each([
-  ["探すディレクトリが無い", "~/nothing/", "ディレクトリがありません: ~/nothing/"],
-  [
-    "探すディレクトリがディレクトリでない",
-    "~/notes.txt/",
-    "ディレクトリがありません: ~/notes.txt/",
-  ],
-  ["一致する名前がない", "~/src/zz", "一致するディレクトリはありません"],
-])("%sときは、200 で案内を返す", async (_case, text, note) => {
+  ["探すディレクトリが無い", "~/nothing/"],
+  ["探すディレクトリがディレクトリでない", "~/notes.txt/"],
+])("%sときは、200 で missing を返す", async (_case, path) => {
   const request = routes(homeTree());
-  expect(await request(`?text=${encodeURIComponent(text)}`)).toEqual(noted(note));
+  expect(await request(directory(path))).toEqual(empty("missing"));
 });
 
-it("読む権限の無いディレクトリは、200 で読めないことを返す", async () => {
+it("読む権限の無いディレクトリは、200 で unreadable を返す", async () => {
   const home = homeTree();
   chmodSync(join(home, "locked"), 0o000);
   cleanups.push(() => chmodSync(join(home, "locked"), 0o755));
   const request = routes(home);
-  expect(await request(`?text=${encodeURIComponent("~/locked/")}`)).toEqual(
-    noted("ディレクトリを読めません: ~/locked/"),
-  );
+  expect(await request(directory("~/locked/"))).toEqual(empty("unreadable"));
 });
 
-it("一覧を読んだ後の確かめまでを 3 秒で終えられないときは、読めないことを返す", async () => {
+it("一覧を読んだ後の確かめまでを 3 秒で終えられないときは、unreadable を返す", async () => {
   const waits: number[] = [];
   let startStat = () => {};
   const statStarted = new Promise<void>((resolve) => {
@@ -174,15 +143,21 @@ it("一覧を読んだ後の確かめまでを 3 秒で終えられないとき�
       await statStarted;
     },
   });
-  expect({
-    response: await request(`?text=${encodeURIComponent("~/src/")}`),
-    waits,
-  }).toEqual({ response: noted("ディレクトリを読めません: ~/src/"), waits: [3000] });
+  expect({ response: await request(directory("~/src/")), waits }).toEqual({
+    response: empty("unreadable"),
+    waits: [3000],
+  });
 });
 
-it("本文が探さない形のときは 400 を返す", async () => {
+it("探すディレクトリが / で終わらないときは 400 を返す", async () => {
   const request = routes(homeTree());
-  expect(await request(`?text=${encodeURIComponent("src/sh")}`)).toEqual(
-    invalid("パスは / または ~/ で始まる形で指定してください。"),
-  );
+  expect(await request(directory("~/src"))).toEqual({
+    status: 400,
+    body: {
+      error: {
+        code: "invalid_input",
+        message: "パスは / または ~/ で始まり、/ で終わる形で指定してください。",
+      },
+    },
+  });
 });

@@ -1,7 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vite-plus/test";
-import { projectPatchSchema, type ProjectSettings } from "../../../shared/api/project";
+import {
+  projectPatchSchema,
+  type PathCandidates,
+  type ProjectSettings,
+} from "../../../shared/api/project";
 import type { ProjectsResponse } from "../../../shared/inbox/schema";
 import type { Settings } from "../../../shared/settings/settings-schema";
 import type { ServerMessage } from "../../../shared/ws";
@@ -44,6 +48,26 @@ const settingsSeed: Settings = {
   push: { vapidPublicKey: null },
 };
 
+const listed = (entries: [string, boolean][], repository = false): PathCandidates => ({
+  entries: entries.map(([name, isRepository]) => ({ name, repository: isRepository })),
+  truncated: false,
+  status: "listed",
+  repository,
+});
+const directories: Record<string, PathCandidates> = {
+  "~/": listed([
+    ["src", false],
+    ["work", false],
+  ]),
+  "~/src/": listed([
+    ["Shop-web", true],
+    ["shop-api", true],
+    ["shop-notes", false],
+    ["tools", false],
+  ]),
+  "~/src/shop-notes/": listed([["drafts", false]]),
+};
+
 const readBody = (init?: RequestInit) =>
   typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 
@@ -65,19 +89,15 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
       return Response.json({ issue: { projectId: second.id } });
     }
     if (path.startsWith("/api/path-candidates?") && method === "GET") {
-      const text = new URLSearchParams(path.split("?")[1]).get("text");
-      const shop = (name: string, repository = false) => ({
-        name,
-        text: `~/src/${name}/`,
-        repository,
-      });
-      const candidates =
-        text === "~/src/sh"
-          ? [shop("shop-api", true), shop("shop-notes"), shop("shop-web")]
-          : text === "~/src/shop-a"
-            ? [shop("shop-api", true)]
-            : [];
-      return Response.json({ candidates, truncated: false, note: null });
+      const directory = new URLSearchParams(path.split("?")[1]).get("directory") ?? "";
+      return Response.json(
+        directories[directory] ?? {
+          entries: [],
+          truncated: false,
+          status: "missing",
+          repository: false,
+        },
+      );
     }
     if (path === "/api/projects" && method === "POST") {
       const registered = readBody(init).path as string;
@@ -397,56 +417,91 @@ it.each([
   },
 );
 
-it("登録するパスを書きかけて Tab を押すと、続くディレクトリの名前が補われ、候補が複数あれば入力欄の上に並ぶ", async () => {
-  const app = await setup([]);
+async function openRegistration(app: Awaited<ReturnType<typeof setup>>) {
   await app.select("プロジェクトを登録する");
   await app.press("Enter");
   const input = await screen.findByRole("textbox", { name: "プロジェクトのパス" });
-  const tab = () =>
-    act(async () => {
-      fireEvent.keyDown(input, { key: "Tab" });
-    });
   const view = EditorView.findFromDOM(input)!;
-  await act(async () => view.dispatch({ changes: { from: 0, insert: "~/src/sh" } }));
-  await tab();
-  const candidates = await screen.findByLabelText("候補");
+  const key = (key: string, ctrlKey = false) =>
+    act(async () => {
+      fireEvent.keyDown(input, { key, ctrlKey });
+    });
+  const type = (text: string) =>
+    act(async () =>
+      view.dispatch({
+        changes: { from: view.state.doc.length, insert: text },
+        selection: { anchor: view.state.doc.length + text.length },
+      }),
+    );
+  const rows = () =>
+    within(screen.getByRole("listbox", { name: "補完の候補の一覧" }))
+      .getAllByRole("option")
+      .map(
+        (option) =>
+          `${option.getAttribute("aria-selected") === "true" ? ">" : " "}${option.firstElementChild?.textContent}`,
+      );
+  const listedRows = async (expected: string[]) => {
+    await waitFor(() => expect(rows()).toEqual(expected));
+    return rows();
+  };
+  return { input, key, type, rows, listedRows };
+}
+
+it("（US-001）登録の入力欄を開くと、ホームディレクトリの直下のディレクトリが候補のウィンドウに並び、打った文字で絞られる。Ctrl+n で選んで Enter を押すと、そのパスが入り、Git のリポジトリでなければその中のディレクトリが続けて並ぶ", async () => {
+  const app = await setup([]);
+  const registration = await openRegistration(app);
+  const opened = await registration.listedRows([">~/src/", " ~/work/"]);
+  await registration.type("~/src/sh");
+  const narrowed = await registration.listedRows([
+    ">~/src/shop-api/",
+    " ~/src/shop-notes/",
+    " ~/src/Shop-web/",
+  ]);
+  await registration.key("n", true);
+  const chosen = registration.rows();
+  await registration.key("Enter");
+  const inner = await registration.listedRows([">~/src/shop-notes/drafts/"]);
   expect({
-    text: input.textContent,
-    shown: candidates.textContent,
-    strong: [...candidates.querySelectorAll(".text-ink")].map((node) => node.textContent),
-  }).toEqual({
-    text: "~/src/shop-",
-    shown: "shop-api/shop-notes/shop-web/濃い字は Git のリポジトリ",
-    strong: ["shop-api/"],
-  });
-  await act(async () => view.dispatch({ changes: { from: view.state.doc.length, insert: "a" } }));
-  await tab();
-  await waitFor(() => expect(input.textContent).toBe("~/src/shop-api/"));
-  expect(
-    app.fetcher.mock.calls.flatMap(([path]) =>
+    opened,
+    narrowed,
+    chosen,
+    text: registration.input.textContent,
+    inner,
+    writes: app.writes(),
+    listings: app.fetcher.mock.calls.flatMap(([path]) =>
       typeof path === "string" && path.startsWith("/api/path-candidates") ? [path] : [],
     ),
-  ).toEqual([
-    `/api/path-candidates?text=${encodeURIComponent("~/src/sh")}`,
-    `/api/path-candidates?text=${encodeURIComponent("~/src/shop-a")}`,
-  ]);
+  }).toEqual({
+    opened: [">~/src/", " ~/work/"],
+    narrowed: [">~/src/shop-api/", " ~/src/shop-notes/", " ~/src/Shop-web/"],
+    chosen: [" ~/src/shop-api/", ">~/src/shop-notes/", " ~/src/Shop-web/"],
+    text: "~/src/shop-notes/",
+    inner: [">~/src/shop-notes/drafts/"],
+    writes: [],
+    listings: ["~/", "~/src/", "~/src/shop-notes/"].map(
+      (directory) => `/api/path-candidates?directory=${encodeURIComponent(directory)}`,
+    ),
+  });
 });
 
-it("登録の入力欄の下の段に、Insert でも Normal でも「Tab パスを補う」を出す", async () => {
+it("（US-001）登録の入力欄で Git のリポジトリの候補を ↓ で選んで Enter を押すと、ウィンドウが閉じ、もう一度 Enter を押すとそのリポジトリが登録される", async () => {
   const app = await setup([]);
-  await app.select("プロジェクトを登録する");
-  await app.press("Enter");
-  const input = await screen.findByRole("textbox", { name: "プロジェクトのパス" });
-  const hint = () =>
-    screen.getAllByLabelText("プロジェクトのパス")[0].lastElementChild?.textContent;
-  const insert = hint();
-  await act(async () => {
-    fireEvent.keyDown(input, { key: "Escape" });
+  const registration = await openRegistration(app);
+  await registration.type("~/src/s");
+  await registration.listedRows([">~/src/shop-api/", " ~/src/shop-notes/", " ~/src/Shop-web/"]);
+  await registration.key("ArrowDown");
+  await registration.key("ArrowDown");
+  await registration.key("Enter");
+  const accepted = {
+    text: registration.input.textContent,
+    window: screen.queryByLabelText("補完の候補"),
+  };
+  await registration.key("Enter");
+  await waitFor(() => expect(app.navigate).toHaveBeenCalledWith("/settings?project=p3"));
+  expect({ accepted, writes: app.writes() }).toEqual({
+    accepted: { text: "~/src/Shop-web/", window: null },
+    writes: [{ method: "POST", path: "/api/projects", body: { path: "~/src/Shop-web/" } }],
   });
-  expect([insert, hint()]).toEqual([
-    "Esc Normal へ　Ctrl+Enter 登録する　Tab パスを補う",
-    "Enter 登録する　Esc 閉じる (書きかけは残る)　Tab パスを補う",
-  ]);
 });
 
 it("全体の一時停止と再開をコマンドで保存し、設定を読み直して表示する", async () => {

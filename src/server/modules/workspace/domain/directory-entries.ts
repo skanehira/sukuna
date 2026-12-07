@@ -1,6 +1,6 @@
 import { join, resolve, sep } from "node:path";
 import { err, ok, type Result } from "neverthrow";
-import type { DirectoryItem, WorkspaceError } from "./ports";
+import type { WorkspaceError } from "./ports";
 
 export type DirectoryQuery = { path: string; base: "root" | "home" | "cwd" };
 
@@ -40,14 +40,16 @@ export function containsPath(root: string, target: string): boolean {
   return target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
-const byName = (a: DirectoryItem, b: DirectoryItem) => {
+const byName = (a: { name: string }, b: { name: string }) => {
   const [left, right] = [a.name.toLowerCase(), b.name.toLowerCase()];
   if (left !== right) return left < right ? -1 : 1;
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 };
 
-export function orderDirectoryEntries(entries: readonly DirectoryItem[]): {
-  entries: DirectoryItem[];
+export function orderDirectoryEntries<T extends { name: string }>(
+  entries: readonly T[],
+): {
+  entries: T[];
   truncated: boolean;
 } {
   return {

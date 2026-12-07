@@ -1,12 +1,18 @@
-export type CompletionTrigger = { char: "/" | "@"; anywhere: boolean };
-export type CompletionWord = { index: number; from: number; to: number; query: string };
+export type CompletionTrigger = { char: "/" | "@"; anywhere: boolean } | { whole: true };
+export type CompletionWord = {
+  index: number;
+  from: number;
+  to: number;
+  query: string;
+  whole?: true;
+};
 
 const alphanumeric = /[A-Za-z0-9]/;
 const breaking = /\s/;
 const blank = /[^\S\n]/;
 
 function startsWord(text: string, at: number, trigger: CompletionTrigger): boolean {
-  if (text[at] !== trigger.char) return false;
+  if ("whole" in trigger || text[at] !== trigger.char) return false;
   return at === 0 || (trigger.anywhere && !alphanumeric.test(text[at - 1]));
 }
 
@@ -15,6 +21,11 @@ export function findCompletionWord(
   cursor: number,
   triggers: readonly CompletionTrigger[],
 ): CompletionWord | null {
+  const whole = triggers.findIndex((trigger) => "whole" in trigger);
+  if (whole >= 0)
+    return text.includes("\n")
+      ? null
+      : { index: whole, from: 0, to: cursor, query: text.slice(0, cursor), whole: true };
   for (let at = cursor - 1; at >= 0 && !breaking.test(text[at]); at -= 1) {
     const index = triggers.findIndex((trigger) => startsWord(text, at, trigger));
     if (index >= 0) return { index, from: at, to: cursor, query: text.slice(at + 1, cursor) };
@@ -24,10 +35,11 @@ export function findCompletionWord(
 
 export function acceptCompletion(
   text: string,
-  word: { from: number; to: number },
+  word: { from: number; to: number; whole?: true },
   insert: string,
   continues = false,
 ): { text: string; cursor: number } {
+  if (word.whole) return { text: insert, cursor: insert.length };
   const after = text.slice(word.to);
   if (continues)
     return {

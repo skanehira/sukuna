@@ -54,19 +54,6 @@ export function splitPathTerm(term: string): { directory: string; prefix: string
 
 export type DirectoryEntry = { name: string; directory: boolean };
 
-export function matchDirectoryEntries(
-  entries: readonly DirectoryEntry[],
-  prefix: string,
-): DirectoryEntry[] {
-  const lower = prefix.toLowerCase();
-  const shown = (name: string) => !name.startsWith(".") || prefix.startsWith(".");
-  return entries
-    .filter((entry) => entry.name.toLowerCase().startsWith(lower) && shown(entry.name))
-    .toSorted(
-      (a, b) => byText(a.name.toLowerCase(), b.name.toLowerCase()) || byText(a.name, b.name),
-    );
-}
-
 export function directoryItem(directory: string, entry: DirectoryEntry): CompletionItem {
   const path = `${directory}${entry.name}${entry.directory ? "/" : ""}`;
   if (/\s/.test(path)) return { insert: `@"${path}"`, label: path, description: "" };

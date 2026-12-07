@@ -59,7 +59,7 @@ export type ProjectDependencies = {
   repository: ProjectRepository;
   transaction<T>(operation: () => T): T;
   resolvePath(input: string): Promise<Result<string, ProjectError>>;
-  readDirectory(directory: string, accept: (name: string) => boolean): Promise<DirectoryListing>;
+  readDirectory(directory: string): Promise<DirectoryListing>;
   git: ProjectGit;
   github: {
     inspect(origin: string | null, cwd: string): Promise<{ available: boolean; reason?: string }>;

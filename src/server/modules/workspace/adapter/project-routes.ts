@@ -79,7 +79,7 @@ export function createProjectRoutes(deps: ProjectDependencies) {
     return respond(c, result, result.isOk() && !result.value.restored ? 201 : 200);
   });
   app.get("/path-candidates", async (c) =>
-    respond(c, await listPathCandidates(c.req.query("text") ?? "", deps)),
+    respond(c, await listPathCandidates(c.req.query("directory") ?? "", deps)),
   );
   app.get("/projects/:id", (c) => respond(c, getProject(c.req.param("id"), deps)));
   app.patch("/projects/:id", async (c) => {

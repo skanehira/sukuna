@@ -90,7 +90,6 @@ const actionOrder = new Map(
     "prompt.interrupt",
     "prompt.prev",
     "prompt.next",
-    "prompt.complete",
     "prompt.completion.next",
     "prompt.completion.prev",
     "prompt.completion.accept",

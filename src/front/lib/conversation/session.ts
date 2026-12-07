@@ -76,7 +76,6 @@ import {
 import {
   directoryItem,
   fileItem,
-  matchDirectoryEntries,
   matchFiles,
   matchSkills,
   skillItem,
@@ -87,10 +86,10 @@ import type {
   CompletionSource,
   CompletionSpec,
 } from "../../buffer/completion-window";
+import { createDirectoryListings, matchDirectoryEntries } from "../../buffer/directory-listings";
 import type {
   Commands,
   ConversationApi,
-  DirectoryListing,
   DraftContent,
   DraftRequest,
   Event,
@@ -1323,32 +1322,16 @@ export class ConversationSession {
     };
   }
   private directorySource(): (directory: string, prefix: string) => CompletionAnswer {
-    type Listing =
-      | { kind: "loading" }
-      | { kind: "ready"; listing: DirectoryListing }
-      | { kind: "failed"; message: string };
-    const listings = new Map<string, Listing>();
-    const load = (directory: string) => {
-      const loading: Listing = { kind: "loading" };
-      listings.set(directory, loading);
-      const settle = (next: Listing) => {
-        if (listings.get(directory) !== loading) return;
-        listings.set(directory, next);
-        this.completionChanged();
-        if (next.kind === "failed") listings.delete(directory);
-      };
-      this.api.directory(this.id, directory).then(
-        (listing) => settle({ kind: "ready", listing }),
-        (error: unknown) => settle({ kind: "failed", message: this.reason(error) }),
-      );
-    };
+    const lookup = createDirectoryListings(
+      (directory) => this.api.directory(this.id, directory),
+      () => this.completionChanged(),
+    );
     return (directory, prefix) => {
-      if (!listings.has(directory)) load(directory);
-      const state = listings.get(directory)!;
+      const state = lookup(directory);
       if (state.kind === "failed")
         return {
           kind: "message",
-          text: `ファイルの一覧を読み込めませんでした: ${state.message}`,
+          text: `ファイルの一覧を読み込めませんでした: ${this.reason(state.error)}`,
         };
       if (state.kind === "loading") return { kind: "message", text: "ファイルを読み込んでいます…" };
       const { listing } = state;

@@ -31,7 +31,6 @@ export function isDirectoryAt(reader: DirectoryReader, path: string): Promise<bo
 export async function readDirectoryItems(
   reader: DirectoryReader,
   path: string,
-  accept: (name: string) => boolean = () => true,
 ): Promise<DirectoryRead> {
   let dirents: Dirent[];
   try {
@@ -41,14 +40,12 @@ export async function readDirectoryItems(
     return code === "ENOENT" || code === "ENOTDIR" ? { kind: "missing" } : { kind: "unreadable" };
   }
   const entries = await Promise.all(
-    dirents
-      .filter((dirent) => accept(dirent.name))
-      .map(async (dirent): Promise<DirectoryItem> => ({
-        name: dirent.name,
-        directory:
-          dirent.isDirectory() ||
-          (dirent.isSymbolicLink() && (await isDirectoryAt(reader, join(path, dirent.name)))),
-      })),
+    dirents.map(async (dirent): Promise<DirectoryItem> => ({
+      name: dirent.name,
+      directory:
+        dirent.isDirectory() ||
+        (dirent.isSymbolicLink() && (await isDirectoryAt(reader, join(path, dirent.name)))),
+    })),
   );
   return { kind: "listed", entries };
 }

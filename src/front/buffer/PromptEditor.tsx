@@ -1,17 +1,11 @@
 import { useRef, useState } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部ライブラリのライフサイクル連携: 編集可能な CodeMirror を生成し、入力欄を閉じたら破棄する
 import { useEffect } from "react";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Transaction, type TransactionSpec } from "@codemirror/state";
 import { EditorView, drawSelection } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { keymap } from "@codemirror/view";
 import { getCM, vim, Vim } from "@replit/codemirror-vim";
-import {
-  completeText,
-  completionPanel,
-  createCompletionGate,
-  type CompletionPanel,
-} from "./completion";
 import {
   promptCloseHint,
   type BufferController,
@@ -155,6 +149,22 @@ function windowPlacer() {
     },
   };
 }
+function withoutLineBreaks(transaction: Transaction): TransactionSpec | readonly TransactionSpec[] {
+  if (!transaction.docChanged) return transaction;
+  const breaks = [...transaction.newDoc.toString().matchAll(/[\r\n]/g)];
+  if (!breaks.length) return transaction;
+  return [
+    transaction,
+    { changes: breaks.map(({ index }) => ({ from: index, to: index + 1 })), sequential: true },
+  ];
+}
+function insertHint(spec: PromptSpec, listing: boolean): string {
+  const quick = `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}`;
+  if (!spec.singleLine) return `Esc Normal へ　${quick}`;
+  return ["Esc Normal へ", listing ? null : `Enter ${spec.verb}`, spec.interrupt ? quick : null]
+    .filter(Boolean)
+    .join("　");
+}
 const promptImageHints: [string, string][] = [
   ["h l", "選ぶ"],
   ["prompt.image.delete", "外す"],
@@ -191,7 +201,6 @@ export function PromptEditor({
   const [imeStatus, setImeStatus] = useState<ImeStatus>("off");
   const [imeWindow, setImeWindow] = useState<CandidateWindowModel | null>(null);
   const [mode, setMode] = useState("INSERT");
-  const [panel, setPanel] = useState<CompletionPanel | null>(null);
   const [completion, setCompletion] = useState<{
     answer: CompletionAnswer;
     selected: number;
@@ -201,7 +210,6 @@ export function PromptEditor({
     if (!host.current) return;
     const spec = initial.current;
     const text = controller.promptText();
-    let changingCompletion = false;
     let submitting = false;
     let externalChange = false;
     let destroyed = false;
@@ -209,6 +217,8 @@ export function PromptEditor({
     const sources = spec.completion?.sources ?? [];
     let shown: { word: CompletionWord; answer: CompletionAnswer; selected: number } | null = null;
     let closedFrom: number | null = null;
+    let wholeClosed = false;
+    let keepingClosed = false;
     let ime: PromptIme | null = null;
     const completionWindowPlace = windowPlacer();
     placer.current = completionWindowPlace.attach;
@@ -274,7 +284,8 @@ export function PromptEditor({
           ? findCompletionWord(view.state.doc.toString(), main.head, sources)
           : null;
       if (word?.from !== closedFrom) closedFrom = null;
-      const answer = word && closedFrom === null ? sources[word.index].query(word.query) : null;
+      const closed = word?.whole ? wholeClosed : closedFrom !== null;
+      const answer = word && !closed ? sources[word.index].query(word.query) : null;
       showCompletion(
         word && answer && completionShown(answer)
           ? { word, answer, selected: keptSelection(word, answer) }
@@ -289,22 +300,27 @@ export function PromptEditor({
       const { word } = shown;
       const doc = view.state.doc.toString();
       const next = acceptCompletion(doc, word, item.insert, item.continues);
+      const to = word.whole ? doc.length : word.to;
+      keepingClosed = Boolean(word.whole && !item.continues);
+      if (keepingClosed) wholeClosed = true;
       view.dispatch({
         changes: {
           from: word.from,
-          to: word.to,
-          insert: next.text.slice(word.from, next.text.length - (doc.length - word.to)),
+          to,
+          insert: next.text.slice(word.from, next.text.length - (doc.length - to)),
         },
         selection: { anchor: next.cursor },
         scrollIntoView: true,
       });
+      keepingClosed = false;
     };
     picker.current = acceptItem;
     const completionKey = (token: string): boolean => {
       if (!shown || !cm.state.vim?.insertMode) return false;
       const action = controller.completionAction(token);
       if (action === "prompt.completion.close") {
-        closedFrom = shown.word.from;
+        if (shown.word.whole) wholeClosed = true;
+        else closedFrom = shown.word.from;
         showCompletion(null);
         return true;
       }
@@ -322,35 +338,6 @@ export function PromptEditor({
       }
       return false;
     };
-    const gate = createCompletionGate();
-    const replaceText = (text: string) => {
-      changingCompletion = true;
-      view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: text },
-        selection: { anchor: text.length },
-      });
-      changingCompletion = false;
-    };
-    const queryCompletion = (complete: NonNullable<PromptSpec["complete"]>) => {
-      const ticket = gate.start();
-      if (!ticket) return;
-      const text = view.state.doc.toString();
-      complete.query(text).then(
-        (result) => {
-          if (!gate.finish(ticket)) return;
-          const next = completeText(text, result);
-          if (next !== text) replaceText(next);
-          setPanel(completionPanel(result));
-        },
-        (error: unknown) => {
-          if (!gate.finish(ticket)) return;
-          controller.notify(
-            error instanceof Error ? error.message : "候補を読み込めませんでした",
-            "error",
-          );
-        },
-      );
-    };
     const view = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -362,6 +349,7 @@ export function PromptEditor({
           promptImeExtension,
           keymap.of(defaultKeymap),
           EditorState.lineSeparator.of("\n"),
+          spec.singleLine ? EditorState.transactionFilter.of(withoutLineBreaks) : [],
           EditorView.lineWrapping,
           EditorState.changeFilter.of(
             (transaction) =>
@@ -380,13 +368,10 @@ export function PromptEditor({
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
+              if (!keepingClosed) wholeClosed = false;
               const text = update.state.doc.toString();
               controller.setPromptDraft(text);
               if (!externalChange) spec.change?.(text, update.changes);
-              if (!changingCompletion) {
-                gate.cancel();
-                setPanel(null);
-              }
             }
             if (update.docChanged || update.selectionSet || update.focusChanged)
               refreshCompletion();
@@ -467,7 +452,7 @@ export function PromptEditor({
       } else if (token === "<CR>" || token === "<A-CR>" || token === "<C-CR>") {
         consumed = true;
         const quick = token !== "<CR>";
-        if (state?.insertMode && !quick)
+        if (state?.insertMode && !quick && !spec.singleLine)
           view.dispatch({
             changes: {
               from: view.state.selection.main.from,
@@ -483,9 +468,6 @@ export function PromptEditor({
             submitting = false;
           });
         }
-      } else if (token === "<Tab>" && spec.complete) {
-        consumed = true;
-        queryCompletion(spec.complete);
       } else if (token === "<Up>" || token === "<Down>") {
         const current = controller.snapshot().prompt;
         const move = token === "<Up>" ? current?.prev : current?.next;
@@ -557,7 +539,6 @@ export function PromptEditor({
     controller.focus("prompt");
     return () => {
       destroyed = true;
-      gate.cancel();
       unsubscribeCompletion?.();
       view.contentDOM.removeEventListener("compositionstart", refreshCompletion);
       view.contentDOM.removeEventListener("compositionend", refreshCompletion);
@@ -615,21 +596,6 @@ export function PromptEditor({
           {spec.quote.length > 5 ? <div>…ほか {spec.quote.length - 5} 行</div> : null}
         </div>
       ) : null}
-      {panel?.kind === "note" ? (
-        <div aria-label="候補" className="px-3 pt-2 text-[13px] text-muted">
-          {panel.text}
-        </div>
-      ) : panel ? (
-        <div aria-label="候補" className="flex flex-wrap gap-x-3 px-3 pt-2 text-[13px]">
-          {panel.shown.map(({ text, label, strong }) => (
-            <span key={text} className={`font-mono ${strong ? "text-ink" : "text-muted"}`}>
-              {label}
-            </span>
-          ))}
-          {panel.more ? <span className="text-muted">{panel.more}</span> : null}
-          <span className="text-muted">{spec.complete?.description}</span>
-        </div>
-      ) : null}
       <div ref={host} />
       {spec.pastedImages?.length ? (
         <div
@@ -657,11 +623,12 @@ export function PromptEditor({
         {selectedImage !== null
           ? hintText(controller, promptImageHints, "prompt-images")
           : mode === "INSERT" || mode === "REPLACE"
-            ? `Esc Normal へ　Ctrl+Enter ${spec.interruptVerb ?? spec.verb}`
+            ? insertHint(spec, completion?.answer.kind === "items")
             : `Enter ${spec.verb}　${spec.interrupt ? `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}　` : ""}Esc ${promptCloseHint(spec)}`}
-        {spec.complete && selectedImage === null ? `　Tab ${spec.complete.verb}` : null}
         {spec.completion && selectedImage === null && (mode === "INSERT" || mode === "REPLACE")
-          ? spec.completion.sources.map(({ char, name }) => `　${char} ${name}`).join("")
+          ? spec.completion.sources
+              .map((source) => ("char" in source ? `　${source.char} ${source.name}` : ""))
+              .join("")
           : null}
         {controller.options.ime && selectedImage === null && mode === "INSERT"
           ? `　${firstKeys(controller.entries(), "prompt-ime", "prompt.ime.toggle") ?? ""} ${imeStatus === "off" ? "日本語入力" : "日本語入力を止める"}`
