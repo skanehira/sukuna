@@ -107,7 +107,6 @@ export const defaultKeymap: KeymapEntry[] = [
   { keys: "<A-CR>", context: "prompt", to: { action: "prompt.interrupt" } },
   { keys: "<Up>", context: "prompt", to: { action: "prompt.prev" } },
   { keys: "<Down>", context: "prompt", to: { action: "prompt.next" } },
-  { keys: "<Tab>", context: "prompt", to: { action: "prompt.complete" } },
   ...[
     ["<C-n>", "prompt.completion.next"],
     ["<Down>", "prompt.completion.next"],

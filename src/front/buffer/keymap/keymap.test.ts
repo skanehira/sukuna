@@ -354,11 +354,10 @@ describe("入力欄の動作", () => {
     const end = lines.findIndex((line, index) => index > start && line.kind === "heading");
     expect(lines.slice(start + 1, end).map((line) => line.text)).toEqual([
       "i、a  入力欄を開く  prompt.open  共通",
-      "Enter  送る  prompt.submit  入力欄 (Normal)",
+      "Enter  送る  prompt.submit  入力欄 (Normal。開いた機能が改行を入れない欄にしたときは Insert も)",
       "Ctrl+Enter、Alt+Enter  すぐ送る  prompt.interrupt  入力欄 (Insert、Normal)",
       "↑  前の項目を入力欄に出す  prompt.prev  入力欄 (Insert、Normal。カーソルが先頭の行にあるとき)",
       "↓  次の項目を入力欄に出す  prompt.next  入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
-      "Tab  候補を問い合わせて入れる  prompt.complete  入力欄 (開いた機能が Tab で問い合わせる候補を渡したとき)",
       "Ctrl+n、↓  次の候補を選ぶ  prompt.completion.next  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
       "Ctrl+p、↑  前の候補を選ぶ  prompt.completion.prev  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
       "Enter、Tab  選んでいる候補を入れる  prompt.completion.accept  入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき)",
@@ -408,7 +407,6 @@ describe("入力欄の動作", () => {
   );
 
   it.each([
-    { name: "入力欄の外では動かない prompt.complete", action: "prompt.complete", open: true },
     {
       name: "入力欄の外では動かない prompt.completion.accept",
       action: "prompt.completion.accept",

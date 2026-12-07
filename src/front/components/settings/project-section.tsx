@@ -13,6 +13,7 @@ import {
   type ProjectSettingsApi,
 } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
+import { createPathCompletion } from "./path-completion";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const flowAction = "settings.flow.toggle";
@@ -279,22 +280,8 @@ export function useProjectSection(
           label: "プロジェクトのパス",
           target: "Git リポジトリ",
           verb: "登録する",
-          complete: {
-            verb: "パスを補う",
-            description: "濃い字は Git のリポジトリ",
-            async query(text) {
-              const { candidates, truncated, note } = await api.pathCandidates(text);
-              return {
-                candidates: candidates.map(({ name, text, repository }) => ({
-                  text,
-                  label: `${name}/`,
-                  strong: repository,
-                })),
-                truncated,
-                note,
-              };
-            },
-          },
+          singleLine: true,
+          completion: createPathCompletion(api.pathCandidates),
           async submit(path) {
             const promptId = controller.snapshot().promptId;
             const result = await api.register(path);

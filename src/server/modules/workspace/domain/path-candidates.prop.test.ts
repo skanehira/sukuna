@@ -1,99 +1,53 @@
 import { fc, test } from "@fast-check/vitest";
-import { expect } from "vite-plus/test";
-import { parsePathQuery, pathCandidates, type DirectoryEntry } from "./path-candidates";
+import { expect, it } from "vite-plus/test";
+import { parsePathDirectory, pathCandidates } from "./path-candidates";
 
-const nameCharacter = fc.constantFrom("a", "A", "s", "S", "Z", "0", "-", "_", ".", "漢");
 const name = fc
-  .array(nameCharacter, { minLength: 1, maxLength: 6 })
+  .array(fc.constantFrom("a", "A", "s", "-", "_", ".", " ", "漢"), { minLength: 1, maxLength: 6 })
   .map((characters) => characters.join(""));
-const visibleName = name.filter((value) => !value.startsWith("."));
-const segments = fc.array(name, { maxLength: 3 });
 const root = fc.constantFrom("/", "~/");
+const directory = fc
+  .tuple(root, fc.array(name, { maxLength: 3 }))
+  .map(([start, parts]) => `${start}${parts.map((part) => `${part}/`).join("")}`);
 const formError = {
   code: "invalid_input",
-  message: "パスは / または ~/ で始まる形で指定してください。",
+  message: "パスは / または ~/ で始まり、/ で終わる形で指定してください。",
 };
 const lineError = { code: "invalid_input", message: "パスに改行と NUL は書けません。" };
-const entries = (names: string[]): DirectoryEntry[] =>
-  names.map((value, index) => ({ name: value, repository: index % 2 === 0 }));
-const listed = (names: string[]) => ({ kind: "listed" as const, entries: entries(names) });
 
-test.prop([root, segments, fc.oneof(fc.constant(""), name)])(
-  "最後の / までを探すディレクトリ、その後ろを名前の先頭として読む",
-  (start, parents, prefix) => {
-    const directory = `${start}${parents.map((part) => `${part}/`).join("")}`;
-    expect(parsePathQuery(`${directory}${prefix}`)._unsafeUnwrap()).toEqual({ directory, prefix });
+test.prop([directory])(
+  "/ か ~/ で始まり / で終わる探すディレクトリは、そのまま受け付ける",
+  (path) => {
+    expect(parsePathDirectory(path)._unsafeUnwrap()).toBe(path);
   },
 );
 
 test.prop([
   fc
-    .string({ minLength: 1 })
+    .string()
     .filter(
       (text) =>
-        text !== "~" && !text.startsWith("/") && !text.startsWith("~/") && !/[\0\n\r]/.test(text),
+        !/[\0\n\r]/.test(text) &&
+        !((text.startsWith("/") || text.startsWith("~/")) && text.endsWith("/")),
     ),
-])("/ と ~/ のどちらでも始まらない本文は探さない", (text) => {
-  expect(parsePathQuery(text)._unsafeUnwrapErr()).toEqual(formError);
+])("/ か ~/ で始まらないか / で終わらない探すディレクトリは、形の誤りとして拒む", (text) => {
+  expect(parsePathDirectory(text)._unsafeUnwrapErr()).toEqual(formError);
 });
 
-test.prop([root, name, fc.constantFrom("\0", "\n", "\r"), name])(
-  "改行か NUL を含む本文は、始まりの形によらず探さない",
-  (start, before, character, after) => {
-    expect(parsePathQuery(`${start}${before}${character}${after}`)._unsafeUnwrapErr()).toEqual(
-      lineError,
-    );
+test.prop([root, name, fc.constantFrom("\0", "\n", "\r")])(
+  "改行か NUL を含む探すディレクトリは、形を問わずに改行と NUL の誤りとして拒む",
+  (start, part, breaking) => {
+    expect(parsePathDirectory(`${start}${part}${breaking}/`)._unsafeUnwrapErr()).toEqual(lineError);
   },
 );
 
-test.prop([fc.uniqueArray(name, { maxLength: 30 }), fc.oneof(fc.constant(""), name)])(
-  "名前の先頭に前方一致し、. で始まる名前は先頭が . のときだけ残す",
-  (names, prefix) => {
-    const result = pathCandidates({ directory: "~/src/", prefix }, listed(names));
-    const expected = names.filter(
-      (value) => value.startsWith(prefix) && (!value.startsWith(".") || prefix.startsWith(".")),
-    );
-    expect(result.candidates.map((candidate) => candidate.name).toSorted()).toEqual(
-      expected.toSorted(),
-    );
-  },
-);
-
-test.prop([fc.uniqueArray(visibleName, { minLength: 2, maxLength: 30 })])(
-  "候補は名前の文字コードの順に並ぶ",
-  (names) => {
-    const sorted = pathCandidates({ directory: "/", prefix: "" }, listed(names)).candidates.map(
-      (candidate) => candidate.name,
-    );
-    expect(sorted.every((value, index) => index === 0 || sorted[index - 1] < value)).toBe(true);
-    expect(sorted.length).toBe(names.length);
-  },
-);
-
-test.prop([fc.constantFrom(200, 201)])(
-  "並べた先頭の 200 件までを返し、それを超えたら切ったことを返す",
-  (count) => {
-    const names = Array.from({ length: count }, (_, index) => `d${String(index).padStart(3, "0")}`);
-    const result = pathCandidates({ directory: "/", prefix: "" }, listed(names.toReversed()));
-    expect({
-      names: result.candidates.map((candidate) => candidate.name),
-      truncated: result.truncated,
-    }).toEqual({ names: names.slice(0, 200), truncated: count > 200 });
-  },
-);
-
-test.prop([root, segments, visibleName, fc.boolean()])(
-  "候補の文は、書いたままの探すディレクトリに名前と / を足したもの",
-  (start, parents, value, repository) => {
-    const directory = `${start}${parents.map((part) => `${part}/`).join("")}`;
-    const result = pathCandidates(
-      { directory, prefix: "" },
-      { kind: "listed", entries: [{ name: value, repository }] },
-    );
-    expect(result).toEqual({
-      candidates: [{ name: value, text: `${directory}${value}/`, repository }],
-      truncated: false,
-      note: null,
-    });
-  },
-);
+it("直下のディレクトリが 5,001 件なら、名前の順の先頭 5,000 件を返し、切ったことを返す", () => {
+  const names = Array.from({ length: 5001 }, (_, index) => `d${String(index).padStart(5, "0")}`);
+  const entries = names.toReversed().map((value) => ({ name: value, repository: false }));
+  expect(pathCandidates({ kind: "listed", entries, repository: false })).toEqual({
+    entries: names.slice(0, 5000).map((value) => ({ name: value, repository: false })),
+    truncated: true,
+    status: "listed",
+    repository: false,
+  });
+});

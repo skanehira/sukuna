@@ -59,9 +59,9 @@ export function createProjectSettingsApi(fetcher: typeof fetch) {
         "プロジェクトを登録できませんでした",
         json("POST", { path }),
       ),
-    pathCandidates: (text: string) =>
+    pathCandidates: (directory: string) =>
       request(
-        `/api/path-candidates?text=${encodeURIComponent(text)}`,
+        `/api/path-candidates?directory=${encodeURIComponent(directory)}`,
         pathCandidatesSchema,
         "パスの候補を読み込めませんでした",
       ),

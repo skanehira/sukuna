@@ -18,7 +18,6 @@ import { imageRun, type LineInfo, type LineKind, type OpenTarget } from "./line"
 import { menuAt, stepMenu } from "./menu";
 import { findSeqLine } from "./seq-index";
 import type { ClipboardPort } from "./clipboard";
-import type { CompletionResult } from "./completion";
 import type { CompletionSpec } from "./completion-window";
 import { eventKey, parseKeys } from "./keymap/notation";
 import type { ImeEngine } from "../ime/engine";
@@ -40,11 +39,7 @@ export type PromptSpec = {
   scope?: string;
   draftBinding?: { kind: "message" } | { kind: "queue"; itemId: string };
   completion?: CompletionSpec;
-  complete?: {
-    verb: string;
-    description: string;
-    query(text: string): Promise<CompletionResult>;
-  };
+  singleLine?: boolean;
   unsent?: string;
   allowChange?(text: string, edits: ChangeDesc): boolean;
   change?(text: string, edits?: ChangeDesc): void;
@@ -365,7 +360,12 @@ export class BufferController {
         run,
       });
     const promptActions: [string, string, string, (() => unknown) | undefined][] = [
-      ["prompt.submit", "送る", "入力欄 (Normal)", () => this.submitPrompt(this.promptDraft)],
+      [
+        "prompt.submit",
+        "送る",
+        "入力欄 (Normal。開いた機能が改行を入れない欄にしたときは Insert も)",
+        () => this.submitPrompt(this.promptDraft),
+      ],
       [
         "prompt.interrupt",
         "すぐ送る",
@@ -383,12 +383,6 @@ export class BufferController {
         "次の項目を入力欄に出す",
         "入力欄 (Insert、Normal。カーソルが末尾の行にあるとき)",
         () => this.movePrompt("next"),
-      ],
-      [
-        "prompt.complete",
-        "候補を問い合わせて入れる",
-        "入力欄 (開いた機能が Tab で問い合わせる候補を渡したとき)",
-        undefined,
       ],
       ...(
         [

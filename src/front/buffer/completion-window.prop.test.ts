@@ -7,14 +7,15 @@ import {
   type CompletionTrigger,
 } from "./completion-window";
 
-const triggers: CompletionTrigger[] = [
+type StartTrigger = Extract<CompletionTrigger, { char: string }>;
+const triggers: StartTrigger[] = [
   { char: "/", anywhere: false },
   { char: "@", anywhere: true },
 ];
 const character = fc.constantFrom("a", "Z", "9", "/", "@", " ", "\n", "。", "漢", "🦊", "-", "　");
 const text = fc.array(character, { maxLength: 12 }).map((characters) => characters.join(""));
 const blank = /\s/;
-const allowedAt = (value: string, index: number, trigger: CompletionTrigger) =>
+const allowedAt = (value: string, index: number, trigger: StartTrigger) =>
   value[index] === trigger.char &&
   (index === 0 || (trigger.anywhere && !/[A-Za-z0-9]/.test(value[index - 1])));
 
@@ -84,6 +85,28 @@ test.prop([text, text, plain, plain])(
       text: `${before}${insert}${after}`,
       cursor: before.length + insert.length,
     });
+  },
+);
+
+test.prop([text, fc.nat()])(
+  "本文の全体の語は、改行の無い本文では本文の先頭からカーソルの直前までに等しく、改行を含む本文では無い",
+  (value, at) => {
+    const cursor = at % (value.length + 1);
+    expect(findCompletionWord(value, cursor, [{ whole: true }])).toEqual(
+      value.includes("\n")
+        ? null
+        : { index: 0, from: 0, to: cursor, query: value.slice(0, cursor), whole: true },
+    );
+  },
+);
+
+test.prop([text, fc.nat(), plain, fc.boolean()])(
+  "本文の全体の語に候補を入れた本文は、語を続けるかによらず入れる文だけになり、カーソルを末尾に置く",
+  (value, at, insert, continues) => {
+    const cursor = at % (value.length + 1);
+    expect(
+      acceptCompletion(value, { from: 0, to: cursor, whole: true }, insert, continues),
+    ).toEqual({ text: insert, cursor: insert.length });
   },
 );
 

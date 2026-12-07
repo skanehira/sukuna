@@ -82,8 +82,9 @@ export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
 export type ProjectPatch = z.infer<typeof projectPatchSchema>;
 
 export const pathCandidatesSchema = z.object({
-  candidates: z.array(z.object({ name: z.string(), text: z.string(), repository: z.boolean() })),
+  entries: z.array(z.object({ name: z.string(), repository: z.boolean() })),
   truncated: z.boolean(),
-  note: z.string().nullable(),
+  status: z.enum(["listed", "missing", "unreadable"]),
+  repository: z.boolean(),
 });
 export type PathCandidates = z.infer<typeof pathCandidatesSchema>;

@@ -5,7 +5,7 @@ import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-test("設定から Git リポジトリのパスを Tab で補って登録し、その節とツリーに表示する", async ({
+test("設定から補完のウィンドウで Git リポジトリのパスを入れて登録し、その節とツリーに表示する", async ({
   page,
 }, testInfo) => {
   const path = testInfo.outputPath("tools-ui");
@@ -38,11 +38,13 @@ test("設定から Git リポジトリのパスを Tab で補って登録し、�
   const input = page.getByRole("textbox", { name: "プロジェクトのパス" });
   await expect(input).toBeFocused();
   await page.keyboard.insertText(path.slice(0, -"ui".length));
-  await capture(page, "登録するリポジトリのパスを途中まで入力");
-  await page.keyboard.press("Tab");
+  const completion = page.getByRole("listbox", { name: "補完の候補の一覧" });
+  await expect(completion.getByRole("option", { name: `${path}/` })).toBeVisible();
+  await capture(page, "パスを途中まで打つと、補完のウィンドウにリポジトリが並ぶ");
+  await page.keyboard.press("Enter");
   await expect(input).toHaveText(`${path}/`);
-  await capture(page, "Tab でリポジトリのパスを補った");
-  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("補完の候補", { exact: true })).toBeHidden();
+  await capture(page, "Enter でリポジトリのパスを入れ、ウィンドウが閉じた");
   await page.keyboard.press("Enter");
 
   const tree = page.getByRole("region", { name: "sukuna" });

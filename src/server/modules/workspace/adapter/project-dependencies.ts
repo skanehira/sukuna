@@ -25,22 +25,21 @@ import {
   type ReadWait,
 } from "./directory-reader";
 
-async function listDirectories(
-  reader: DirectoryReader,
-  path: string,
-  accept: (name: string) => boolean,
-): Promise<DirectoryListing> {
-  const listing = await readDirectoryItems(reader, path, accept);
+async function listDirectories(reader: DirectoryReader, path: string): Promise<DirectoryListing> {
+  const listing = await readDirectoryItems(reader, path);
   if (listing.kind !== "listed") return listing;
-  const entries = await Promise.all(
-    listing.entries
-      .filter((entry) => entry.directory)
-      .map(async ({ name }): Promise<DirectoryEntry> => ({
-        name,
-        repository: await isDirectoryAt(reader, join(path, name, ".git")),
-      })),
-  );
-  return { kind: "listed", entries };
+  const [repository, entries] = await Promise.all([
+    isDirectoryAt(reader, join(path, ".git")),
+    Promise.all(
+      listing.entries
+        .filter((entry) => entry.directory)
+        .map(async ({ name }): Promise<DirectoryEntry> => ({
+          name,
+          repository: await isDirectoryAt(reader, join(path, name, ".git")),
+        })),
+    ),
+  ]);
+  return { kind: "listed", entries, repository };
 }
 
 type Options = {
@@ -81,12 +80,10 @@ export function createProjectDependencies(
         return err({ code: "invalid_input", message: `パスがありません: ${path}` });
       }
     },
-    readDirectory: (directory, accept) =>
-      withinReadLimit(
-        wait,
-        () => listDirectories(directories, expandHome(home, directory), accept),
-        { kind: "unreadable" },
-      ),
+    readDirectory: (directory) =>
+      withinReadLimit(wait, () => listDirectories(directories, expandHome(home, directory)), {
+        kind: "unreadable",
+      }),
     git: options.git ?? createProjectGit(createGitCli()),
     github: createProjectGithub(options.gh ?? createGhRunner(process.env.SUKUNA_GH ?? null)),
     id: options.id ?? ulid,
