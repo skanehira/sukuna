@@ -31,7 +31,7 @@
 
 ### この機能の前提
 
-- ストックは会話ごとに持つ。送り先は、そのストックを持つ会話である。ファイルの表示では、そのファイルを開いた会話のストックに入る (BR-021、BR-024。ファイルの表示は `features/files.md`)
+- ストックは会話ごとに持つ。送り先は、そのストックを持つ会話である。ファイルの表示では、そのファイルを開いた会話のストックに入る (BR-021、BR-024。ファイルの表示は `features/files.md`)。プロジェクトの画面から開いたファイルの表示には入れる先の会話が無いので、Space q / Space c は効かない (`features/files.md`「ファイルの範囲」)
 - 設計の表示 (`features/design-review.md`)、PR の差分 (`features/pr-review.md`)、ターミナルの出力 (`features/worktree-terminal.md`) も、本書の仕組みでストックする。引用の形は、どの種類も本書の「引用の持ち方」が正本である
 - スレッドは会話の 1 種 (`conversations.kind = thread`) である。返信・停止・書きかけ・届く前の指示・既読は、会話の API (`features/conversation.md`) をスレッドの id で使う
 - 終えたスレッドは、`conversations.closed_at` が入った状態である。続きを書いて送ると、閉じた会話と同じ規則で開き直す (BR-096、`features/conversation-lifecycle.md`)

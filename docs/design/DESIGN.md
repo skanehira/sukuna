@@ -254,6 +254,10 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | GET | `/api/local-images` | ローカルの画像のファイル (Markdown の絶対パスの画像。置き場所を問わず、画像のファイルだけを返す) | `features/files.md` |
 | GET | `/api/conversations/:id/search` | ファイルの中身と名前の検索 | `features/files.md` |
 | GET | `/api/conversations/:id/changes` | AI が変えた箇所 | `features/files.md` |
+| GET | `/api/projects/:id/files` | プロジェクトのディレクトリのファイルツリー | `features/files.md` |
+| GET | `/api/projects/:id/files/content` | プロジェクトのディレクトリのファイルの中身 | `features/files.md` |
+| GET | `/api/projects/:id/files/image` | プロジェクトのディレクトリの中の画像のファイル (Markdown の相対パスの画像) | `features/files.md` |
+| GET | `/api/projects/:id/search` | プロジェクトのディレクトリのファイルの中身と名前の検索 | `features/files.md` |
 | GET | `/api/conversations/:id/closing-summary` | 締めくくりの確認 (成果と残り) | `features/conversation-lifecycle.md` |
 | POST | `/api/conversations/:id/close` | 会話を閉じる | `features/conversation-lifecycle.md` |
 | DELETE | `/api/conversations/:id` | 会話を削除する | `features/conversation-lifecycle.md` |
