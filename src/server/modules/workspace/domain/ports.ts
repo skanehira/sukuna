@@ -27,6 +27,7 @@ export interface SearchPort {
 }
 export interface WorkspaceRepositoryPort {
   conversation(id: string): Result<{ cwd: string } | undefined, WorkspaceError>;
+  project(id: string): Result<{ path: string } | undefined, WorkspaceError>;
   diffs(id: string): Result<DiffRecord[], WorkspaceError>;
 }
 export type DiffRecord = { seq: number; createdAt: number; payload: z.infer<typeof diffSchema> };

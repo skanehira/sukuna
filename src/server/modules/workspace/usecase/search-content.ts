@@ -3,14 +3,14 @@ import type { ContentSearchResponse, NameSearchResponse } from "../../../../shar
 import { searchQuerySchema } from "../../../../shared/files";
 import type { WorkspaceDependencies, WorkspaceError } from "../domain/ports";
 import { searchNames } from "./search-names";
-import { workspaceContext } from "./workspace-context";
+import { workspaceContext, type WorkspaceScope } from "./workspace-context";
 
 export async function searchContent(
-  id: string,
+  scope: WorkspaceScope,
   input: { mode: string; q: string },
   deps: WorkspaceDependencies,
 ): Promise<Result<ContentSearchResponse | NameSearchResponse, WorkspaceError>> {
-  const context = await workspaceContext(id, deps);
+  const context = await workspaceContext(scope, deps);
   if (context.isErr()) return err(context.error);
   const parsed = searchQuerySchema.safeParse(input);
   if (!parsed.success)

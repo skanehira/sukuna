@@ -9,7 +9,7 @@ import {
 } from "../domain/image-file";
 import { guardPath } from "../domain/path-guard";
 import type { FileSystemPort, WorkspaceDependencies, WorkspaceError } from "../domain/ports";
-import { workspaceContext } from "./workspace-context";
+import { workspaceContext, type WorkspaceScope } from "./workspace-context";
 
 export type ImageFile = { bytes: Uint8Array; type: ImageType; modified: number };
 
@@ -49,13 +49,13 @@ export async function readLocalImage(
 }
 
 export async function readWorkspaceImage(
-  id: string,
+  scope: WorkspaceScope,
   path: string,
   deps: WorkspaceDependencies,
 ): Promise<Result<ImageFile, WorkspaceError>> {
-  const context = await workspaceContext(id, deps);
+  const context = await workspaceContext(scope, deps);
   if (context.isErr()) return err(context.error);
-  const guarded = await guardPath(context.value.cwd, path, deps.fs);
+  const guarded = await guardPath(context.value.cwd, path, deps.fs, context.value.outside);
   if (guarded.isErr())
     return err(guarded.error.code === "not_found" ? missing(path) : guarded.error);
   return readImageAt(path, guarded.value.absolutePath, deps.fs);

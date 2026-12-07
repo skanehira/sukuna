@@ -66,7 +66,12 @@ export function createBrowserController(
   );
   const display = (url: string, entry?: string, initial = false) => {
     const route = parseRoute(url);
-    const destination = route.kind === "conversation" && route.view ? route.view : route.kind;
+    const destination =
+      route.kind === "conversation" && route.view
+        ? route.view
+        : route.kind === "project" && route.view
+          ? `project-${route.view}`
+          : route.kind;
     const storedRight = controller.right.state();
     const restoringThread =
       (storedRight.current !== null && isThreadRight(storedRight.current)) ||

@@ -173,6 +173,7 @@ const conversations = createConversationWorkspace(
   {
     inbox,
     files: createFilesApi(request),
+    projectFiles: createFilesApi(request, "projects"),
     verifyConnection: (signal) => restoreConnection.verify(signal, buildCheck.observe),
     recap: { api: createRecapApi(request), storage: window.sessionStorage },
     progress: {

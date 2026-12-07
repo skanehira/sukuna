@@ -19,6 +19,7 @@ export type TreeControls = {
   folder(open: boolean): void;
 };
 export type FileViewContext = {
+  range: "conversation" | "project";
   api: FilesApi;
   controller: BufferController;
   schedule: TimerPort["schedule"];

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { projectFileTreeView } from "../buffer/right-window";
 import { createBrowserController } from "./browser";
 
 afterEach(() => vi.restoreAllMocks());
@@ -52,6 +53,41 @@ describe("ブラウザのタブ", () => {
       active: second.controller.snapshot().active,
     }).toEqual({ right: { current: null, stack: [recent] }, active: "main" });
     second.dispose();
+    window.sessionStorage.clear();
+  });
+});
+
+describe("プロジェクトの範囲のファイルの画面", () => {
+  it("ツリーを開いたままファイルの画面へ移るとツリーを保ち、検索の結果の画面へ移ると閉じる", () => {
+    window.history.replaceState(null, "", "/projects/p1");
+    window.sessionStorage.clear();
+    const { controller, dispose } = createBrowserController(window, vi.fn());
+    controller.openRight({ view: projectFileTreeView, target: "p1" });
+    void controller.navigate("/projects/p1/file?path=README.md&line=1");
+    const kept = controller.right.current;
+    void controller.navigate("/projects/p1/grep?q=a");
+    expect({ kept, closed: controller.right.current }).toEqual({
+      kept: { view: projectFileTreeView, target: "p1" },
+      closed: null,
+    });
+    dispose();
+    window.history.replaceState(null, "", "/");
+    window.sessionStorage.clear();
+  });
+});
+
+describe("プロジェクトのツリーの再読み込み", () => {
+  it("プロジェクトの画面で開いたツリーは、同じタブの再読み込みで右に戻る", () => {
+    window.history.replaceState(null, "", "/projects/p1");
+    window.sessionStorage.clear();
+    const first = createBrowserController(window, vi.fn());
+    first.controller.openRight({ view: projectFileTreeView, target: "p1" });
+    window.dispatchEvent(new Event("pagehide"));
+    first.dispose();
+    const second = createBrowserController(window, vi.fn());
+    expect(second.controller.right.current).toEqual({ view: projectFileTreeView, target: "p1" });
+    second.dispose();
+    window.history.replaceState(null, "", "/");
     window.sessionStorage.clear();
   });
 });

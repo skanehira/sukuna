@@ -50,7 +50,9 @@ export async function listDirectory(
   const query = parseDirectoryPath(path);
   if (query.isErr()) return err(query.error);
   const context =
-    query.value.base === "cwd" ? await workspaceContext(id, deps) : conversationCwd(id, deps);
+    query.value.base === "cwd"
+      ? await workspaceContext({ kind: "conversation", id }, deps)
+      : conversationCwd(id, deps);
   if (context.isErr()) return err(context.error);
   const { cwd } = context.value;
   const target = resolveDirectoryQuery(query.value, { home: deps.directories.home, cwd });

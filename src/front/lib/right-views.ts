@@ -1,3 +1,4 @@
+import { projectFileTreeView } from "../buffer/right-window";
 import { closingView } from "../components/lifecycle/ClosingWindow";
 import { threadView } from "../components/lifecycle/ThreadPreview";
 import { stockView } from "../components/stock/StockWindow";
@@ -11,6 +12,7 @@ import { messagesView } from "../shell/MessagesWindow";
 export const rightViews: ReadonlySet<string> = new Set([
   "recent",
   "file-tree",
+  projectFileTreeView,
   "timeline",
   "timeline-task",
   "backups",

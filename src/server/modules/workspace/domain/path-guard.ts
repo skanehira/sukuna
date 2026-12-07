@@ -11,6 +11,7 @@ export async function guardPath(
   cwd: string,
   input: string,
   fs: Pick<FileSystemPort, "realpath">,
+  rejected: WorkspaceError = outside,
 ): Promise<Result<{ path: string; absolutePath: string }, WorkspaceError>> {
   if (
     !input ||
@@ -19,7 +20,7 @@ export async function guardPath(
     isAbsolute(input) ||
     /^[a-z]:\//i.test(input)
   )
-    return err(outside);
+    return err(rejected);
   const path = posix.normalize(input);
   if (
     path === ".." ||
@@ -27,7 +28,7 @@ export async function guardPath(
     input.split("/")[0] === ".git" ||
     path.split("/")[0] === ".git"
   )
-    return err(outside);
+    return err(rejected);
   const root = await fs.realpath(cwd);
   if (root.isErr()) return err(root.error);
   const target = await fs.realpath(posix.join(root.value, path));
@@ -44,7 +45,7 @@ export async function guardPath(
     isAbsolute(relative) ||
     relative.split("/")[0] === ".git"
   )
-    return err(outside);
+    return err(rejected);
   return ok({ path, absolutePath: target.value });
 }
 

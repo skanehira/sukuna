@@ -2,6 +2,7 @@ import type { ScreenContent } from "../../App";
 import type { BufferController } from "../../buffer/controller";
 import type { ActionDef } from "../../buffer/keymap/registry";
 import type { TimerPort } from "../../buffer/position-store";
+import { projectFileTreeView, type RightView } from "../../buffer/right-window";
 import { ChangesView } from "../../components/files/ChangesView";
 import { FileTree } from "../../components/files/FileTree";
 import { FileView } from "../../components/files/FileView";
@@ -12,12 +13,13 @@ import { parseRoute, routeUrl, screenKey, type Route } from "../routes";
 import type { StockSession } from "../stock/session";
 import type { FilesApi } from "./api";
 import type { FileControls, FileScope, FileViewContext, TreeControls } from "./context";
-import { isMarkdown } from "./display";
+import { fileViewName, fileViewNames } from "./display";
 import { pathAtCursor, relativeFilePath } from "./path-at-cursor";
+import { fileRange, projectFileViews, type FileRange } from "./scope";
 
 const outside = "会話のディレクトリの外のファイルは開けません";
 const deniedStock = "差分には、会話かファイルの表示で質問と指示を付けてください";
-const fileViews = ["file", "markdown-file"];
+type Range = FileRange["kind"];
 type PreparedFile = { url: string; entry: string; data: FileContentResponse; scope: FileScope };
 export const filesRouteViews = new Set(["file", "changes", "grep", "files"]);
 
@@ -26,16 +28,29 @@ function positive(text: string | null): number {
   return Number.isSafeInteger(number) && number > 0 ? number : 1;
 }
 
-function conversationUrl(id: string): string {
-  return `/conversations/${encodeURIComponent(id)}`;
+function rangeUrl(range: Range, id: string): string {
+  return `/${range === "project" ? "projects" : "conversations"}/${encodeURIComponent(id)}`;
 }
 
-function fileUrl(id: string, path: string, line: number): string {
-  return `${conversationUrl(id)}/file?${new URLSearchParams({ path, line: String(line) })}`;
+function conversationUrl(id: string): string {
+  return rangeUrl("conversation", id);
+}
+
+function fileUrl(range: Range, id: string, path: string, line: number): string {
+  return `${rangeUrl(range, id)}/file?${new URLSearchParams({ path, line: String(line) })}`;
+}
+
+function treeKey(range: Range, id: string): string {
+  return `${range}:${id}`;
+}
+
+function projectScope(id: string): FileScope {
+  return { id, cwd: "", lastSeq: 0 };
 }
 
 export function createFilesWorkspace({
   api,
+  projectApi,
   controller,
   schedule,
   watch,
@@ -47,6 +62,7 @@ export function createFilesWorkspace({
   stock,
 }: {
   api: FilesApi;
+  projectApi?: FilesApi;
   controller: BufferController;
   schedule: TimerPort["schedule"];
   watch: FileViewContext["watch"];
@@ -68,9 +84,15 @@ export function createFilesWorkspace({
     const route = currentRoute();
     return route.kind === "conversation" && route.id ? scope(route.id) : undefined;
   };
+  const currentTarget = (): FileRange | undefined => {
+    const range = fileRange(controller.options.url ?? "/");
+    if (range?.kind === "project") return projectApi ? range : undefined;
+    const root = currentScope();
+    return root ? { kind: "conversation", id: root.id } : undefined;
+  };
   const currentPath = () => {
     const route = currentRoute();
-    return route.kind === "conversation" && route.view === "file"
+    return route.view === "file" && fileRange(routeUrl(route))
       ? (new URLSearchParams(route.query).get("path") ?? undefined)
       : undefined;
   };
@@ -80,9 +102,16 @@ export function createFilesWorkspace({
     controller.focus("main");
     return controller.navigate(url, entry);
   };
-  const open = async (id: string, path: string, line: number, column = 0, entry?: string) => {
-    const url = fileUrl(id, path, line);
-    const view = isMarkdown(path) ? "markdown-file" : "file";
+  const open = async (
+    range: Range,
+    id: string,
+    path: string,
+    line: number,
+    column = 0,
+    entry?: string,
+  ) => {
+    const url = fileUrl(range, id, path, line);
+    const view = fileViewName(range, path);
     const current = routeUrl(currentRoute()) === url ? files.get(url) : undefined;
     if (current) {
       controller.focus("main");
@@ -118,9 +147,9 @@ export function createFilesWorkspace({
       const data = await api.content(scope.id, path, request.signal);
       if (!active()) return;
       const entry = entryId();
-      prepared = { url: fileUrl(scope.id, path, line), entry, data, scope };
+      prepared = { url: fileUrl("conversation", scope.id, path, line), entry, data, scope };
       stop();
-      await open(scope.id, path, line, 0, entry);
+      await open("conversation", scope.id, path, line, 0, entry);
     } catch (error) {
       if (!active()) return;
       controller.notify(
@@ -128,38 +157,39 @@ export function createFilesWorkspace({
         "error",
       );
       if (error instanceof ConversationApiError && error.status === 404)
-        trees.get(context.id)?.reload();
+        trees.get(treeKey("conversation", context.id))?.reload();
     } finally {
       stop();
       if (pendingFile === request) pendingFile = undefined;
     }
   };
 
-  const context: FileViewContext = {
-    api,
+  const contextFor = (range: Range, rangeApi: FilesApi): FileViewContext => ({
+    range,
+    api: rangeApi,
     controller,
     schedule,
-    watch,
-    readStart,
+    watch: range === "conversation" ? watch : () => () => {},
+    readStart: range === "conversation" ? readStart : (start) => start,
     async search(id, mode, query) {
       if (!query.trim()) throw new Error("検索する語を入れてください");
       pendingSearch?.abort();
       const request = new AbortController();
       pendingSearch = request;
       try {
-        return await api.search(id, mode, query, request.signal);
+        return await rangeApi.search(id, mode, query, request.signal);
       } finally {
         if (pendingSearch === request) pendingSearch = undefined;
       }
     },
-    openFile: open,
+    openFile: (id, path, line, column) => open(range, id, path, line, column),
     openChanges: (id) => {
       void navigateMain(`${conversationUrl(id)}/changes`);
     },
     openRecord: (id, seq) => {
       void navigateMain(`${conversationUrl(id)}?seq=${seq}`, true, entryId());
     },
-    reloadTree: (id) => trees.get(id)?.reload(),
+    reloadTree: (id) => trees.get(treeKey(range, id))?.reload(),
     controlFile(url, controls) {
       files.set(url, controls);
       return () => {
@@ -167,44 +197,104 @@ export function createFilesWorkspace({
       };
     },
     controlTree(id, controls) {
-      trees.set(id, controls);
+      const key = treeKey(range, id);
+      trees.set(key, controls);
       return () => {
-        if (trees.get(id) === controls) trees.delete(id);
+        if (trees.get(key) === controls) trees.delete(key);
       };
     },
-    treeFolders: (id) => folds.get(id) ?? new Set<string>(),
+    treeFolders: (id) => folds.get(treeKey(range, id)) ?? new Set<string>(),
     rememberFolders: (id, expanded) => {
-      folds.set(id, expanded);
+      folds.set(treeKey(range, id), expanded);
     },
-  };
+  });
+  const context = contextFor("conversation", api);
+  const projectContext = projectApi && contextFor("project", projectApi);
 
+  const treeView = (range: Range) => (range === "project" ? projectFileTreeView : "file-tree");
   const currentTree = () => {
-    const id = currentScope()?.id;
-    return id && controller.right.current?.view === "file-tree" ? trees.get(id) : undefined;
+    const target = currentTarget();
+    return target && controller.right.current?.view === treeView(target.kind)
+      ? trees.get(treeKey(target.kind, target.id))
+      : undefined;
   };
   const currentFile = () => {
     const route = currentRoute();
     return files.get(routeUrl(route));
   };
   const requireSearchScope = () => {
-    const root = currentScope();
-    if (!root) controller.notify("会話を開いてから検索してください", "error");
-    return root;
+    const target = currentTarget();
+    if (!target) controller.notify("会話かプロジェクトを開いてから検索してください", "error");
+    return target;
   };
   const search = (view: "grep" | "files", query: string) => {
-    const root = requireSearchScope();
-    if (!root) return;
+    const target = requireSearchScope();
+    if (!target) return;
     if (!query.trim()) {
       controller.notify("検索する語を入れてください", "error");
       return;
     }
-    const url = `${conversationUrl(root.id)}/${view}?${new URLSearchParams({ q: query })}`;
+    const url = `${rangeUrl(target.kind, target.id)}/${view}?${new URLSearchParams({ q: query })}`;
     pendingSearch?.abort();
     return navigateMain(url, false, entryId());
   };
 
+  const screen = (
+    files: FileViewContext,
+    route: Route,
+    root: FileScope,
+    file?: { scope: FileScope; data?: FileContentResponse; stock?: StockSession },
+    onResolved?: (available: boolean) => void,
+  ): ScreenContent => {
+    const params = new URLSearchParams(route.query);
+    if (route.view === "file") {
+      const path = params.get("path") ?? "";
+      return {
+        kind: "ready",
+        title: path,
+        fullWindow: true,
+        content: (
+          <FileView
+            files={files}
+            scope={file?.scope ?? root}
+            url={routeUrl(route)}
+            path={path}
+            startLine={positive(params.get("line")) - 1}
+            initialContent={file?.data}
+            onResolved={onResolved}
+            stock={file?.stock}
+          />
+        ),
+      };
+    }
+    if (route.view === "changes")
+      return {
+        kind: "ready",
+        title: "AI が変えた箇所",
+        fullWindow: true,
+        content: <ChangesView files={files} id={root.id} />,
+      };
+    const mode = route.view === "grep" ? "content" : "name";
+    const title = mode === "content" ? "ファイルの中身を検索" : "ファイルの名前を検索";
+    return {
+      kind: "ready",
+      title,
+      fullWindow: true,
+      content: (
+        <SearchResults
+          files={files}
+          id={root.id}
+          mode={mode}
+          query={params.get("q") ?? ""}
+          entry={screenKey(route)}
+        />
+      ),
+    };
+  };
+
   return {
-    openFile: open,
+    openFile: (id: string, path: string, line: number, column?: number, entry?: string) =>
+      open("conversation", id, path, line, column, entry),
     takePrepared(route: Route): PreparedFile | undefined {
       if (!prepared || prepared.entry !== route.entry || prepared.url !== routeUrl(route))
         return undefined;
@@ -218,57 +308,48 @@ export function createFilesWorkspace({
       prepared?: PreparedFile,
       onResolved?: (available: boolean) => void,
     ): Promise<ScreenContent> {
-      const params = new URLSearchParams(route.query);
-      const url = routeUrl(route);
-      if (route.view === "file") {
-        const path = params.get("path") ?? "";
-        const opening = prepared?.scope ?? (await prepare(root));
-        return {
-          kind: "ready",
-          title: path,
-          fullWindow: true,
-          content: (
-            <FileView
-              files={context}
-              scope={opening}
-              url={url}
-              path={path}
-              startLine={positive(params.get("line")) - 1}
-              initialContent={prepared?.data}
-              onResolved={onResolved}
-              stock={stock?.(opening.id)}
-            />
-          ),
-        };
-      }
-      if (route.view === "changes")
-        return {
-          kind: "ready",
-          title: "AI が変えた箇所",
-          fullWindow: true,
-          content: <ChangesView files={context} id={root.id} />,
-        };
-      const mode = route.view === "grep" ? "content" : "name";
-      const title = mode === "content" ? "ファイルの中身を検索" : "ファイルの名前を検索";
-      return {
-        kind: "ready",
-        title,
-        fullWindow: true,
-        content: (
-          <SearchResults
-            files={context}
-            id={root.id}
-            mode={mode}
-            query={params.get("q") ?? ""}
-            entry={screenKey(route)}
-          />
-        ),
-      };
+      if (route.view !== "file") return screen(context, route, root);
+      const opening = prepared?.scope ?? (await prepare(root));
+      return screen(
+        context,
+        route,
+        root,
+        { scope: opening, data: prepared?.data, stock: stock?.(opening.id) },
+        onResolved,
+      );
     },
-    tree(id: string) {
-      const base = currentScope();
-      if (!base || base.id !== id) return null;
-      return <FileTree key={id} files={context} scope={base} currentPath={currentPath()} />;
+    renderProject(route: Route): ScreenContent | undefined {
+      if (
+        !projectContext ||
+        route.kind !== "project" ||
+        !route.id ||
+        !route.view ||
+        !projectFileViews.has(route.view)
+      )
+        return undefined;
+      return screen(projectContext, route, projectScope(route.id));
+    },
+    tree(view: RightView) {
+      const target = currentTarget();
+      if (!target || view.view !== treeView(target.kind) || view.target !== target.id) return null;
+      if (target.kind === "project")
+        return projectContext ? (
+          <FileTree
+            key={treeKey("project", target.id)}
+            files={projectContext}
+            scope={projectScope(target.id)}
+            currentPath={currentPath()}
+          />
+        ) : null;
+      const base = currentScope()!;
+      return (
+        <FileTree
+          key={treeKey("conversation", base.id)}
+          files={context}
+          scope={base}
+          currentPath={currentPath()}
+        />
+      );
     },
     start() {
       const action = (name: string, label: string, run: ActionDef["run"], views?: string[]) =>
@@ -301,13 +382,13 @@ export function createFilesWorkspace({
       controller.options.openTarget = intercept;
       const removers = [
         action("files.tree", "ファイルツリー", () => {
-          const root = currentScope();
-          if (!root) {
-            controller.notify("会話を開いてから使えます", "error");
+          const target = currentTarget();
+          if (!target) {
+            controller.notify("会話かプロジェクトを開いてから使えます", "error");
             return;
           }
           currentTree()?.reveal(currentPath());
-          controller.openRight({ view: "file-tree", target: root.id });
+          controller.openRight({ view: treeView(target.kind), target: target.id });
         }),
         action("files.folder-open", "フォルダを開く", () => currentTree()?.folder(true), [
           "file-tree",
@@ -372,7 +453,7 @@ export function createFilesWorkspace({
           run: () => {
             const view = controller.context().view;
             if (view === "file-tree") currentTree()?.reload();
-            else if (fileViews.includes(view)) currentFile()?.reload();
+            else if (fileViewNames.includes(view)) currentFile()?.reload();
           },
         }),
       ];

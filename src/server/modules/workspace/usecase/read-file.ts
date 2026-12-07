@@ -3,16 +3,16 @@ import type { FileContentResponse } from "../../../../shared/files";
 import { decodeFile, MAX_FILE_BYTES } from "../domain/file-kind";
 import { guardPath } from "../domain/path-guard";
 import type { WorkspaceDependencies, WorkspaceError } from "../domain/ports";
-import { workspaceContext } from "./workspace-context";
+import { workspaceContext, type WorkspaceScope } from "./workspace-context";
 
 export async function readFile(
-  id: string,
+  scope: WorkspaceScope,
   path: string,
   deps: WorkspaceDependencies,
 ): Promise<Result<FileContentResponse, WorkspaceError>> {
-  const context = await workspaceContext(id, deps);
+  const context = await workspaceContext(scope, deps);
   if (context.isErr()) return err(context.error);
-  const guarded = await guardPath(context.value.cwd, path, deps.fs);
+  const guarded = await guardPath(context.value.cwd, path, deps.fs, context.value.outside);
   if (guarded.isErr()) return err(guarded.error);
   const info = await deps.fs.stat(guarded.value.absolutePath);
   if (info.isErr()) return err(info.error);
