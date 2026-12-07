@@ -1733,12 +1733,12 @@ function PC() {
   threadsHere.filter((t) => t.key === key).forEach((t) => { marks[t.line] = t.done ? "✓" : "?"; });
   if (input && input.key === key && input.line !== undefined && !input.id) for (let n = input.line; n <= input.line2; n++) marks[n] = "›";
   const stockAt = (n) => stockHere.find((s) => s.key === key && n >= s.line && n <= s.line2);
-  /* ツリーにもボードと同じ状態を出す。「一覧」の下に要対応のセクションを置き、判断待ちと指示待ちの会話と issue は、プロジェクトの下からそこへ移す。
-     要対応の中はボードの要対応のカラムと同じ並びにし、行の右にプロジェクトの名前を出す。プロジェクトの下に残る行は、会話は始めた順、issue は番号の順のまま動かさない。
+  /* ツリーにもボードと同じ状態を出す。「一覧」の下に要対応のセクションを置き、判断待ちと指示待ちの会話と issue をそこにも並べる。
+     要対応の中はボードの要対応のカラムと同じ並びにし、行の右にプロジェクトの名前を出す。プロジェクトの下には要対応のものも含めて全件を残し、会話は始めた順、issue は番号の順のまま動かさない。
      会話と issue の行は印の桁に状態の記号を置き、プロジェクトの見出しには判断待ち・指示待ち・作業中の件数を出す。主のウィンドウで開いている行は、印の桁ではなく行の地と太字で示す */
   const isNow = (l) => !!l.go && (l.go.s === "home" || l.go.s === "settings" || l.go.s === "help" ? v.s === l.go.s : l.go.s === "terminal" ? v.s === "terminal" && l.go.project === project && l.term === (termAt ?? wt) : l.go.s === "project" ? v.s === "project" && v.project === l.go.project : chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") && goKey(l.go) === goKey(chatV));
   const stateOf = {}; PROJECTS.forEach((p) => boardLines(seen, hidden, waiting, p.id, []).forEach((c) => { if (c.k === "card") stateOf[goKey(c.go)] = c; }));
-  const urgentCards = boardLines(seen, hidden, waiting).filter((c) => c.col === "要対応"), urgentKeys = new Set(urgentCards.map((c) => goKey(c.go)));
+  const urgentCards = boardLines(seen, hidden, waiting).filter((c) => c.col === "要対応");
   const countOf = (pid) => { const xs = Object.values(stateOf).filter((c) => c.project === pid); return ["wait", "ask", "doing"].map((t) => [t, xs.filter((c) => c.tone === t).length]).filter(([, n]) => n); };
   /* 見出し (一覧・要対応・プロジェクト・アプリ) は左端から、その下の会話・issue・画面の行は一段右から始める。プロジェクトの色の四角は印の桁に置く */
   const deco = (l0) => {
@@ -1757,7 +1757,7 @@ function PC() {
     treeLines0[0],
     { k: "head", t: `要対応  ${urgentCards.length}`, cls: "tr-sect", node: <span className="tr-row"><span>要対応</span><span className="tr-counts"><span className="tr-wait">{urgentCards.length}</span></span></span> },
     ...(urgentCards.length ? urgentCards.map((c) => ({ k: "item", t: c.title, go: c.go, urgent: c.project })) : [{ k: "note", t: "要対応はありません", node: <span className="tr-ch"><span className="tr-csign" />要対応はありません</span> }]),
-    ...treeLines0.slice(1).filter((l) => !(l.k === "item" && l.go && urgentKeys.has(goKey(l.go)))),
+    ...treeLines0.slice(1),
   ].map(deco);
   const treeMarks = {}; treeLines.forEach((l, n) => { if (l.k === "head" && l.go?.s === "project") treeMarks[n] = <span className="tr-psq" style={{ "--pc": PROJECT_COLOR[l.go.project] || "var(--muted)" }} />; if (l.tone) treeMarks[n] = <span className={`tr-sign tr-${l.tone}`} title={TREE_WORD[l.tone]}>{TREE_SIGN[l.tone]}</span>; });
   const proj = PROJECTS.find((p) => p.id === project) || PROJECTS[0];
