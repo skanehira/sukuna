@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,6 +129,127 @@ describe("画面のサーバーの git のアダプタ (本物の git)", () => {
         },
       ],
     });
+  });
+
+  describe("未 push の数は、変更が既定ブランチに入ったコミットを数えない", () => {
+    const edit = (cwd: string, from: string, to: string, message: string) => {
+      const path = join(cwd, "a.txt");
+      writeFileSync(path, readFileSync(path, "utf8").replace(from, to));
+      run(cwd, ["commit", "-q", "-am", message]);
+      return run(cwd, ["rev-parse", "HEAD"]);
+    };
+    const advance = (project: string) => {
+      writeFileSync(join(project, "other.txt"), "other\n");
+      run(project, ["add", "other.txt"]);
+      run(project, ["commit", "-q", "-m", "advance"]);
+    };
+    const squash = (project: string) => {
+      run(project, ["merge", "-q", "--squash", "work"]);
+      run(project, ["commit", "-q", "-m", "squash"]);
+    };
+    const cases: {
+      label: string;
+      usesGithub: boolean;
+      arrange: (project: string, tree: string) => void;
+      expected: number;
+    }[] = [
+      {
+        label: "rebase して GitHub の既定ブランチにだけ入れた後に既定ブランチが同じ行を変えた",
+        usesGithub: true,
+        arrange: (project, tree) => {
+          const change = edit(tree, "two", "TWO", "change two");
+          run(project, ["switch", "-q", "--detach", "main"]);
+          advance(project);
+          run(project, ["cherry-pick", change]);
+          edit(project, "TWO", "2", "change the same line");
+          run(project, ["push", "-q", "origin", "HEAD:main"]);
+          run(project, ["switch", "-q", "main"]);
+        },
+        expected: 0,
+      },
+      {
+        label: "2 つのコミットを squash して GitHub の既定ブランチにだけ入れた",
+        usesGithub: true,
+        arrange: (project, tree) => {
+          edit(tree, "two", "TWO", "change two");
+          edit(tree, "four", "FOUR", "change four");
+          run(project, ["switch", "-q", "--detach", "main"]);
+          squash(project);
+          run(project, ["push", "-q", "origin", "HEAD:main"]);
+          run(project, ["switch", "-q", "main"]);
+        },
+        expected: 0,
+      },
+      {
+        label: "2 つのコミットを squash して入れた",
+        usesGithub: false,
+        arrange: (project, tree) => {
+          edit(tree, "two", "TWO", "change two");
+          edit(tree, "four", "FOUR", "change four");
+          squash(project);
+        },
+        expected: 0,
+      },
+      {
+        label:
+          "squash した後に既定ブランチが同じ行を変え、既定ブランチの側を残す merge driver を設定している",
+        usesGithub: false,
+        arrange: (project, tree) => {
+          edit(tree, "two", "TWO", "change two");
+          edit(tree, "four", "FOUR", "change four");
+          squash(project);
+          edit(project, "TWO", "2", "change the same line");
+          run(project, ["config", "merge.keep-default.driver", "true"]);
+          writeFileSync(join(project, ".git", "info", "attributes"), "* merge=keep-default\n");
+        },
+        expected: 2,
+      },
+      {
+        label: "GitHub を使うが origin の既定ブランチを取得しておらず、入れていない",
+        usesGithub: true,
+        arrange: (project, tree) => {
+          edit(tree, "two", "TWO", "change two");
+          run(project, ["update-ref", "-d", "refs/remotes/origin/main"]);
+        },
+        expected: 1,
+      },
+      {
+        label: "2 つのコミットのうち 1 つだけを入れた",
+        usesGithub: false,
+        arrange: (project, tree) => {
+          const change = edit(tree, "two", "TWO", "change two");
+          edit(tree, "four", "FOUR", "change four");
+          advance(project);
+          run(project, ["cherry-pick", change]);
+        },
+        expected: 1,
+      },
+    ];
+
+    it.for(cases.map((item) => [`${item.label}場合は ${item.expected} 件`, item] as const))(
+      "%s",
+      async ([, { usesGithub, arrange, expected }]) => {
+        const remote = join(root, "remote.git");
+        const project = join(root, "project");
+        const tree = join(root, "tree");
+        run(root, ["init", "-q", "--bare", "-b", "main", remote]);
+        run(root, ["init", "-q", "-b", "main", project]);
+        writeFileSync(join(project, "a.txt"), "one\ntwo\nthree\nfour\n");
+        run(project, ["add", "a.txt"]);
+        run(project, ["commit", "-q", "-m", "base"]);
+        run(project, ["remote", "add", "origin", remote]);
+        run(project, ["push", "-q", "origin", "main"]);
+        run(project, ["worktree", "add", "-q", "-b", "work", tree]);
+        arrange(project, tree);
+
+        const status = await createWorktreeGit(serverGit(), offlineGh).status(
+          { id: "p", path: project, defaultBranch: "main", usesGithub },
+          { path: tree, head: "", branch: "work", locked: null },
+        );
+
+        expect(status._unsafeUnwrap().unpushedCount).toBe(expected);
+      },
+    );
   });
 
   it("worktree prune はフォルダの無い worktree の登録を消す", async () => {

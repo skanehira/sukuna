@@ -27,7 +27,7 @@ describe("直接反映で確かめた版の内容を保つ", () => {
       (await f.request("/api/issues/issue/design/approve", "POST", { headCommit })).status,
     ).toBe(202);
     await f.runner.design.drain();
-    expect(f.events().at(-1)?.type).toBe("worktree_kept");
+    expect(f.events().at(-1)?.type).toBe("design_reflected");
     expect(f.state()).toBe("ready");
   };
   const mainFile = (path: string) => f.git.fileAt(f.repository, "main", path);

@@ -90,11 +90,11 @@ const test = base.extend<{ issue: string }>({
         );
         if (approval.get(issue)) {
           const settled = db.prepare(
-            "SELECT 1 FROM issue_events WHERE issue_id=? AND type IN ('worktree_removed','worktree_kept','design_reflect_failed')",
+            "SELECT 1 FROM issue_events WHERE issue_id=? AND type IN ('design_reflected','design_reflect_failed')",
           );
           await expect
             .poll(() => Boolean(settled.get(issue)), {
-              message: "設計の反映と一時作業場所の片付けを待つ",
+              message: "設計の反映を待つ",
               timeout: 10_000,
             })
             .toBe(true);

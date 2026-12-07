@@ -113,7 +113,7 @@ describe("設計のAPIとランナー", () => {
     { usesGithub: false, children: false },
     { usesGithub: true, children: true },
   ])(
-    "直接承認で実装待ちにし GitHub $usesGithub の既定ブランチへ反映し片付ける",
+    "直接承認で実装待ちにし GitHub $usesGithub の既定ブランチへ反映する",
     async ({ usesGithub, children }) => {
       f.options({ usesGithub });
       const tree = await f.prepare();
@@ -134,7 +134,7 @@ describe("設計のAPIとランナー", () => {
       const response = await approve(tree.head);
       expect(response.status).toBe(202);
       expect(await response.json()).toEqual({ status: "reflecting" });
-      await expect.poll(() => f.events().at(-1)?.type).toBe("worktree_kept");
+      await expect.poll(() => f.events().at(-1)?.type).toBe("design_reflected");
       expect(f.state()).toBe("ready");
       if (children) {
         const issue = (await (await f.request("/api/issues/issue")).json()) as {
@@ -152,7 +152,6 @@ describe("設計のAPIとランナー", () => {
       ).toBe(tree.head);
       expect(existsSync(tree.path)).toBe(true);
       expect(f.git.branchHead(f.repository, tree.branch)).toBe(tree.head);
-      expect(f.events().at(-1)?.payload).toMatchObject({ worktreeId: tree.id });
       expect(f.runner.runtime.store.get("design")).toMatchObject({
         cwd: tree.path,
         worktreeId: tree.id,
@@ -169,7 +168,7 @@ describe("設計のAPIとランナー", () => {
     f.options({ usesGithub: true, designMergeMode: "pr" });
     const tree = await f.prepare(false);
     expect((await approve(tree.head)).status).toBe(202);
-    await expect.poll(() => f.events().at(-1)?.type).toBe("worktree_kept");
+    await expect.poll(() => f.events().at(-1)?.type).toBe("design_reflected");
     expect(f.git.remoteHeadOf(f.repository, "main")).toBe(tree.base);
     expect(f.git.remoteHeadOf(f.repository, tree.branch)).toBeNull();
     expect(await read()).toMatchObject({
@@ -394,7 +393,7 @@ describe("設計のAPIとランナー", () => {
     expect(f.runner.runtime.store.events("design")).toEqual([]);
   });
 
-  it("設計を報告した番がまだ動いていても、承認で実行を閉じてから作業場所を片付ける", async () => {
+  it("設計を報告した番がまだ動いていても、承認で実行を閉じ、作業場所は残す", async () => {
     f.runner.runtime.options.agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
     const tree = (await f.worktree())._unsafeUnwrap();
     expect(
@@ -414,19 +413,6 @@ describe("設計のAPIとランナー", () => {
     expect(existsSync(tree.path)).toBe(true);
   });
 
-  it("作業場所が汚れている場合は変更なしの承認後も残す", async () => {
-    const tree = await f.prepare(false);
-    f.git.edit(tree.path, "uncommitted.md", "未コミット");
-    expect((await approve(tree.head)).status).toBe(202);
-    await f.runner.design.drain();
-    expect(f.state()).toBe("ready");
-    expect(existsSync(join(tree.path, "uncommitted.md"))).toBe(true);
-    expect(f.events().at(-1)).toMatchObject({
-      type: "worktree_kept",
-      payload: { uncommittedFiles: 1, unpushedCommits: 0 },
-    });
-  });
-
   it("取り下げが成功すると設計のworktreeを残したことを記録する", async () => {
     const tree = await f.prepare(false);
     const response = await f.request("/api/issues/issue/withdraw", "POST");
@@ -438,6 +424,21 @@ describe("設計のAPIとランナー", () => {
       type: "worktree_kept",
       payload: { worktreeId: tree.id, path: tree.path },
     });
+  });
+
+  it("作業場所が汚れている場合は取り下げ後も残し、未コミットのファイルの数を記録する", async () => {
+    const tree = await f.prepare(false);
+    f.git.edit(tree.path, "uncommitted.md", "未コミット");
+    const response = await f.request("/api/issues/issue/withdraw", "POST");
+    expect(response.status).toBe(200);
+    await f.runner.design.drain();
+    expect(existsSync(join(tree.path, "uncommitted.md"))).toBe(true);
+    expect(f.events().at(-1)).toEqual(
+      expect.objectContaining({
+        type: "worktree_kept",
+        payload: { worktreeId: tree.id, path: tree.path, uncommittedFiles: 1, unpushedCommits: 0 },
+      }),
+    );
   });
 
   it("設計のworktreeを作れなければ会話とissueに停止を記録する", async () => {

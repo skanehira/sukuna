@@ -1,5 +1,6 @@
 import { acquireRecordedGitLock } from "../../../../shared/workspace/recorded-lock";
 import { filesystemKey } from "../../../../shared/workspace/git-registration";
+import { isolatedMergeTree } from "../../../../shared/workspace/isolated-merge-tree";
 import { parseDesignDiff } from "./design-diff";
 import type { ClosingGitSummary, LifecycleDependencies } from "../../conversation/domain/lifecycle";
 import {
@@ -22,6 +23,7 @@ import {
   type GitWorktree,
   type WorktreeError,
   type WorktreeGitPort,
+  type WorktreeProject,
 } from "../domain/worktree-ports";
 import type { IgnorePort } from "../domain/ports";
 
@@ -76,17 +78,60 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
     }))
       .map(() => true)
       .orElse((error) => (error.message.includes("ENOENT") ? ok(false) : err(error)));
-  const unpushed = async (project: { path: string; defaultBranch: string }, head: string) =>
-    (
-      await run(project.path, [
-        "rev-list",
-        "--count",
-        head,
-        "--not",
-        "--remotes",
-        `refs/heads/${project.defaultBranch}`,
-      ])
-    ).map((count) => Number(count.trim()));
+  const defaultTips = async (project: WorktreeProject) => {
+    const refs = [`refs/heads/${project.defaultBranch}`];
+    if (project.usesGithub) refs.push(`refs/remotes/origin/${project.defaultBranch}`);
+    const tips: string[] = [];
+    for (const ref of refs) {
+      const resolved = await git.run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+        cwd: project.path,
+      });
+      if (resolved.exitCode === 0) tips.push(resolved.stdout.trim());
+      else if (resolved.exitCode !== 1) return err(gitError(resolved.stderr));
+    }
+    return ok(tips);
+  };
+  const mergedInto = async (project: WorktreeProject, tip: string, head: string) => {
+    const merged = await isolatedMergeTree(git, project.path, tip, null, head, "temporary");
+    if (merged.isErr()) return err(gitError(merged.error.message));
+    if (merged.value.exitCode !== 0) return ok(false);
+    const tree = await run(project.path, ["rev-parse", "--verify", `${tip}^{tree}`]);
+    return tree.map((value) => value.trim() === merged.value.stdout.split("\0")[0]);
+  };
+  const unpushed = async (
+    project: WorktreeProject,
+    head: string,
+  ): Promise<Result<number, WorktreeError>> => {
+    const listed = await run(project.path, [
+      "rev-list",
+      head,
+      "--not",
+      "--remotes",
+      `refs/heads/${project.defaultBranch}`,
+    ]);
+    if (listed.isErr()) return err(listed.error);
+    let remaining = listed.value.split("\n").filter(Boolean);
+    if (!remaining.length) return ok(0);
+    const tips = await defaultTips(project);
+    if (tips.isErr()) return err(tips.error);
+    for (const tip of tips.value) {
+      const cherry = await run(project.path, ["cherry", tip, head]);
+      if (cherry.isErr()) return err(cherry.error);
+      const applied = new Set(
+        cherry.value
+          .split("\n")
+          .filter((line) => line.startsWith("- "))
+          .map((line) => line.slice(2)),
+      );
+      remaining = remaining.filter((commit) => !applied.has(commit));
+    }
+    for (const tip of tips.value) {
+      const merged = await mergedInto(project, tip, head);
+      if (merged.isErr()) return err(merged.error);
+      if (merged.value) return ok(0);
+    }
+    return ok(remaining.length);
+  };
   return {
     list: async (cwd) =>
       (await run(cwd, ["worktree", "list", "--porcelain", "-z"])).map(parseWorktrees),

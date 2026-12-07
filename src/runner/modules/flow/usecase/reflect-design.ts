@@ -45,11 +45,7 @@ const prPrompt = (url: string) =>
 type Mode = "direct" | "pr" | "none";
 class ApprovalExpired extends Error {}
 
-export function createReflectDesign(
-  deps: DesignFlowDependencies,
-  runtime: ConversationRuntime,
-  cleanup: (record: DesignRecord, reflectedHead?: string) => Promise<void>,
-) {
+export function createReflectDesign(deps: DesignFlowDependencies, runtime: ConversationRuntime) {
   const busy = new Set<string>();
   const jobs = new Set<Promise<void>>();
   const drain = () => Promise.all(jobs);
@@ -401,7 +397,6 @@ export function createReflectDesign(
         lease,
       );
     lease.release();
-    await cleanup(record, mode === "direct" ? submission.headCommit : undefined);
   }
 
   async function conflictFound(
@@ -634,7 +629,6 @@ export function createReflectDesign(
       )
         return failure("設計の反映結果を記録できませんでした。issue を読み直してください");
       lease.release();
-      await cleanup(record);
       return;
     }
     if (!transition(record, lease, { type: "design_pr_created", payload: { prUrl: pr.url } }))
@@ -770,7 +764,6 @@ export function createReflectDesign(
       )
         return err(designConflict);
       lease.value.release();
-      await cleanup(record);
       return ok(undefined);
     } finally {
       busy.delete(id);

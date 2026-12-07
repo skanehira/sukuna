@@ -217,7 +217,7 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
     return err(designInternal(message));
   }
 
-  async function cleanup(record: DesignRecord, mergedHead?: string, awaitingTerminal = false) {
+  async function cleanup(record: DesignRecord, awaitingTerminal = false) {
     const tree = deps.repo.findTree(record.issue.id, record.project.id, record.issue.number);
     if (!tree) return;
     const { project, issue } = record;
@@ -228,14 +228,12 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
     let unpushed = 0;
     let removed = false;
     let verifiedClean = false;
-    const withdrawal = issue.state === "withdrawn";
     const withdrawalSeq = record.events.findLast((event) => event.type === "state_changed")?.seq;
     const sameWithdrawal = () => {
       const latest = deps.repo.read(issue.id);
       return (
-        !withdrawal ||
-        (latest?.issue.state === "withdrawn" &&
-          latest.events.findLast((event) => event.type === "state_changed")?.seq === withdrawalSeq)
+        latest?.issue.state === "withdrawn" &&
+        latest.events.findLast((event) => event.type === "state_changed")?.seq === withdrawalSeq
       );
     };
     const sameCleanup = () =>
@@ -270,7 +268,6 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
       if (current.isErr()) throw new Error(current.error.message);
       if (current.value.branch !== tree.branch) return;
       files = current.value.uncommittedCount;
-      if (mergedHead === current.value.head) return;
       unpushed = current.value.unpushedCount;
       if (!unpushed) {
         verifiedClean = !files && entry.locked === null;
@@ -288,8 +285,7 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
       verifiedClean = !files && !unpushed && entry.locked === null;
     } catch (error) {
       deps.log(error);
-      if (withdrawal)
-        deps.alert(issue.id, "取り下げは保存しましたが、設計の作業場所を確認できませんでした。");
+      deps.alert(issue.id, "取り下げは保存しましたが、設計の作業場所を確認できませんでした。");
     } finally {
       if (lease.isOk()) lease.value.release();
       const notice =
