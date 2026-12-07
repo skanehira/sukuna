@@ -218,6 +218,7 @@ worktree の行は、閉じたときにその会話の worktree を消すかを�
 - worktree がもう無い (ほかのタブの `dd` が先に消した) ときは、何もしない (`worktree` は `null`)
 - 2 のスレッドの扱いは、閉じると元の会話のスレッドの AI を止めるためである (BR-097)。止めたスレッドは閉じないので `closed_at` は空のままだが、元の会話と一緒に一覧から外れる
 - 3 の理由の文は「裏の作業が動いているため消していません」とする。裏で動くコマンドの作業ディレクトリを消さないためである
+- 3 は、確かめる時点の値に加えて、閉じる・削除の前に読んだ値でも確かめる。閉じる・削除でランナーが会話の実行を手放すと、裏のタスクの数と内訳が空に戻るためである
 - 同じ会話を 2 回閉じたとき (「エッジケースの決定」の 4) は、2 回とも確かめる。1 回目で消していれば、2 回目は何もしない
 - 残した worktree を、後から消し直すことはしない。残した worktree は worktree の一覧に「未コミット 3」などの添え書きで出るので、開発者が `dd` で消す。知らせ `conversation_auto_closed` が届かずに消せなかった worktree も同じに残る
 
@@ -421,13 +422,16 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | 削除で消す画像のディレクトリの口と、その実物の配線 | ドメイン、インフラ | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
 | 閉じた会話の worktree を消すか決めて消す (「閉じた会話の worktree を消す」の表の 1 と、`remove-worktree.ts` の結果から `result` を決める)。締めくくりの確認のための、消さずに判定だけを返す口も持つ → worktrees、conversations | ユースケース | `src/server/modules/workspace/usecase/remove-closed-worktree.ts` | 作る |
 | worktree を消す処理に、閉じた会話の片付けの指定を足す。指定があれば、取った排他の中で「閉じた会話の worktree を消す」の表の 2 と 3 を確かめてから、`features/worktree-terminal.md`「消す」の表の 1〜6 の判定と消す手順に進む。判定だけを返す指定も足す | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` | 足す |
-| 閉じる・自動で閉じる・削除の後に、上の口を呼ぶ。閉じる API の応答と締めくくりの確認に `worktree` を入れる | ユースケース | `src/server/modules/conversation/usecase/close.ts`、`src/server/modules/conversation/usecase/delete.ts`、`src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
-| 知らせ `conversation_auto_closed` を受けたときに、通知の取り下げに続けて worktree を消す口を呼ぶ | 組み立て | `src/server/runtime.ts` | 足す |
+| worktree の Repository の口に、会話の作業場所と生きている裏のタスクの有無を読む口を足す。worktree の一覧の会話に、スレッドの元の会話と生きている裏のタスクの有無を足す | ドメイン (Port)、インフラ (Repository) | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/worktree-repository.ts` | 足す |
+| 閉じる・自動で閉じる・削除の後に、上の口を呼ぶ。閉じる API の応答と締めくくりの確認に `worktree` を入れる。閉じる・削除の前に、会話の worktree と生きている裏のタスクの有無を読む | ユースケース | `src/server/modules/conversation/usecase/close.ts`、`src/server/modules/conversation/usecase/delete.ts`、`src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
+| 上の口を `LifecycleDependencies` の `worktree` として渡す。締めくくりの確認の判定を 10 秒で打ち切る | ドメイン (Port)、組み立て | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
+| 知らせ `conversation_auto_closed` を受けたときに、通知の取り下げに続けて worktree を消す口を呼ぶ。テストが git の偽物を渡す口を持つ | 組み立て | `src/server/runtime.ts` | 足す |
 | 会話とスレッドの一覧 → conversations、issues | ユースケース | `src/server/modules/conversation/usecase/list-conversations.ts` | 足す |
 | issue と会話の検索 → issues、conversations | ユースケース | `src/server/modules/conversation/usecase/search.ts` | 足す |
 | git と gh を実行する口 (GitPort) の実物。`features/runtime.md`「実装の配置」の土台に足す | インフラ | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
 | API ハンドラ | API ハンドラ | `src/server/modules/conversation/adapter/lifecycle-http.ts` | 足す |
 | 締めくくりの確認、会話とスレッドの一覧、検索の結果。どれも部品のウィンドウ (`src/front/items/` の `ItemWindow`) で描く。行から開いたときの「やめて戻る」、閉じたあとに元の画面に留まること、メッセージに行の題名を使うこと。締めくくりの確認の worktree の行と、閉じたあとのメッセージを worktree の結果で分けること | UI | `src/front/components/lifecycle/ClosingWindow.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
+| 締めくくりの確認の worktree の行の文と、閉じたあとのメッセージの文を、`plan` と `result` から決める | UI | `src/front/lib/lifecycle/closing-worktree.ts` | 作る |
 | 締めくくりの確認を開く口 (Space z と `:close`、一覧・ツリー・プロジェクトの画面の会話の行の `dd` から呼ぶ口)。どこから開いたかと行の題名を右のウィンドウに渡す | UI | `src/front/lib/lifecycle/workspace.tsx` | 足す |
 | 右のウィンドウの表示に、どのウィンドウの行から開いたかと行の会話の題名を持たせる。締めくくりの確認を別の会話へ切り替えるときは、前の表示を順に積まない | UI (土台) | `src/front/buffer/right-window.ts` | 足す |
 | 一覧・ツリー・プロジェクトの画面に、締めくくりの確認を開く口と取り下げの API を渡す | UI | `src/front/main.tsx` | 足す |
