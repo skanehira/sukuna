@@ -49,7 +49,7 @@ export function createDesignFlow(
     },
   };
   const { workspace, attachWorkspace, cleanup } = createDesignWorkspace(deps, runtime);
-  const reflect = createReflectDesign(deps, runtime, cleanup);
+  const reflect = createReflectDesign(deps, runtime);
   const withdrawnCleanup = new Set<Promise<void>>();
   function cleanupFailed(id: string, error: unknown) {
     deps.log(error);
@@ -102,8 +102,7 @@ export function createDesignFlow(
           if (record?.issue.state !== "withdrawn" || !withdrawal) return;
           try {
             const outcome = cleanupOwned(withdrawal.seq);
-            if (outcome !== "owned")
-              await cleanup(record, undefined, outcome === "awaiting_terminal");
+            if (outcome !== "owned") await cleanup(record, outcome === "awaiting_terminal");
           } catch (error) {
             cleanupFailed(id, error);
           }

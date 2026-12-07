@@ -1,6 +1,11 @@
 import { dirname, join } from "node:path";
 import { err, ok } from "neverthrow";
 import { issueConflict, type IssueDataRepository } from "../../../../shared/issue/ports";
+import {
+  designApprovalEventSchema,
+  designEvents,
+  designReflectedEventSchema,
+} from "../../../../shared/api/design";
 import { worktreeSafety } from "../../../../shared/workspace/worktree-safety";
 import type { ConversationRuntime } from "../../conversation/usecase/runtime";
 import { activeStates } from "../../conversation/usecase/runtime";
@@ -47,10 +52,34 @@ const unapproved = err({
 });
 const closed = (record: StageSnapshot) => ["done", "withdrawn"].includes(record.issue.state);
 
+function reflectedDesignHead(record: StageSnapshot) {
+  const history = designEvents(record.events);
+  const reflected = designReflectedEventSchema.safeParse(history.reflected?.payload);
+  const approval = designApprovalEventSchema.safeParse(history.approval?.payload);
+  return reflected.success && reflected.data.mode === "direct" && approval.success
+    ? approval.data.headCommit
+    : undefined;
+}
+
+type CleanupPayload = { worktreeId?: string; awaitingTerminal?: boolean } | null;
+
+function worktreeEvent(event: StageSnapshot["events"][number], worktreeId: string) {
+  return (
+    ["worktree_kept", "worktree_removed"].includes(event.type) &&
+    (event.payload as CleanupPayload)?.worktreeId === worktreeId
+  );
+}
+
+function isAwaitingTerminal(event: StageSnapshot["events"][number]) {
+  return (
+    event.type === "worktree_kept" && (event.payload as CleanupPayload)?.awaitingTerminal === true
+  );
+}
+
 function isKept(event: StageSnapshot["events"][number], worktreeId: string) {
-  if (event.type !== "worktree_kept") return false;
-  const payload = event.payload as { worktreeId?: string; awaitingTerminal?: boolean };
-  return payload?.worktreeId === worktreeId && payload.awaitingTerminal !== true;
+  return (
+    event.type === "worktree_kept" && worktreeEvent(event, worktreeId) && !isAwaitingTerminal(event)
+  );
 }
 
 export function createImplementationCompletion(deps: {
@@ -166,14 +195,15 @@ export function createImplementationCompletion(deps: {
     if (!closed(record) || waitingForWithdrawalStops(record)) return;
     const { project, issue } = record;
     const live = trees.list(project.id).filter((row) => row.issueId === issue.id);
-    if (issue.state === "withdrawn" && terminals.available)
+    if (issue.state === "done" || terminals.available)
       live.push(...trees.ownedDesignForCleanup(project.id, issue.id));
     for (const tree of live) {
       if (record.events.some((event) => isKept(event, tree.id))) continue;
+      const design = tree.branch.startsWith("sukuna/design-");
       try {
-        await removeOrKeep(record, tree, verifiedHead);
+        await removeOrKeep(record, tree, design ? reflectedDesignHead(record) : verifiedHead);
       } catch (error) {
-        if (tree.branch.startsWith("sukuna/design-")) deps.designCleanupFailed(issue.id, error);
+        if (design && issue.state === "withdrawn") deps.designCleanupFailed(issue.id, error);
         else logFailure(error, issue.id);
       }
     }
@@ -338,6 +368,15 @@ export function createImplementationCompletion(deps: {
           if (!directoryKey || !git.owns(physical, identity)) return kept();
           const confirmation = await terminals.close(tree.id, tree.path, directoryKey);
           retry = confirmation === "reconnected";
+          if (design && confirmation === "deferred" && !terminals.available) {
+            const last = repo.events(issue.id).findLast((event) => worktreeEvent(event, tree.id));
+            if (!last || !isAwaitingTerminal(last))
+              append(
+                "worktree_kept",
+                { uncommittedFiles, unpushedCommits, awaitingTerminal: true },
+                false,
+              );
+          }
           if (confirmation !== "closed") return;
         }
         if (!stillClosed()) return;
