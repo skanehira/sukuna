@@ -12,6 +12,8 @@ type Cell = { node: SyntaxNode; column: number };
 type Row = { line: number; head: boolean; cells: Cell[] };
 type Segment = { text: string; font: Font } | { em: number };
 export type ImageWidth = (image: SyntaxNode) => number | null;
+export type Rule = { edge: "top" | "middle" | "bottom"; width: number | "full" };
+export type QuotedRules = Map<number, Rule>;
 
 const CELL = "cm-file-table-cell";
 const HEAD = "cm-file-table-head";
@@ -22,6 +24,33 @@ const CELL_SLACK = 0.1;
 const AVAILABLE_MARGIN = 0.5;
 const SKIPPED = new Set(["EmphasisMark", "CodeMark", "LinkMark", "LinkLabel", "LinkTitle"]);
 const LINK_TARGETS = new Set(["Link", "Image"]);
+const LINE = "linear-gradient(var(--color-line), var(--color-line))";
+const EDGE_Y = { top: "top", middle: "center", bottom: "bottom" } as const;
+
+export function ruleLayer(
+  rule: Rule,
+  left: string,
+): { image: string; position: string; size: string } {
+  const width = rule.width === "full" ? `calc(100% - ${left})` : `${rule.width}em`;
+  return { image: LINE, position: `${left} ${EDGE_Y[rule.edge]}`, size: `${width} 1px` };
+}
+
+function ruleStyle(rule: Rule): string {
+  const layer = ruleLayer(rule, "0");
+  return [
+    `background-image:${layer.image}`,
+    `background-position:${layer.position}`,
+    `background-size:${layer.size}`,
+    "background-repeat:no-repeat",
+    "background-origin:content-box",
+  ].join(";");
+}
+
+export function inQuote(node: SyntaxNode): boolean {
+  for (let parent = node.parent; parent !== null; parent = parent.parent)
+    if (parent.name === "Blockquote") return true;
+  return false;
+}
 
 function wide(code: number): boolean {
   return (
@@ -288,7 +317,8 @@ export function tableRanges(
   active: number,
   width: TextWidth,
   available: number,
-  imageWidth: ImageWidth = () => null,
+  imageWidth: ImageWidth,
+  quotedRules: QuotedRules,
 ): Range<Decoration>[] {
   const rows: Row[] = [];
   const widths: number[] = [];
@@ -328,6 +358,15 @@ export function tableRanges(
   const cellWidth = (column: number) => `--cell-width:${fitted[column]}em`;
 
   const ranges: Range<Decoration>[] = [];
+  const quoted = inQuote(table);
+  const addRule = (line: number, edge: Rule["edge"]) => {
+    const spec = { edge, width: total };
+    if (quoted) quotedRules.set(line, spec);
+    else
+      ranges.push(
+        Decoration.line({ attributes: { style: ruleStyle(spec) } }).range(doc.line(line).from),
+      );
+  };
   const gap = (from: number, to: number, start: number, end: number, head: boolean) => {
     const styles = [];
     for (let column = start; column < end; column += 1) styles.push(cellWidth(column));
@@ -337,6 +376,7 @@ export function tableRanges(
   };
   for (const row of rows) {
     if (row.line === active) continue;
+    addRule(row.line, row.head ? "top" : "bottom");
     const line = doc.line(row.line);
     let cursor = line.from;
     let next = 0;
@@ -360,12 +400,9 @@ export function tableRanges(
     gap(cursor, line.to, next, columns, row.head);
   }
   if (rule !== null && rule !== active) {
+    addRule(rule, "middle");
     const line = doc.line(rule);
-    ranges.push(
-      Decoration.line({ class: RULE, attributes: { style: `--table-width:${total}em` } }).range(
-        line.from,
-      ),
-    );
+    ranges.push(Decoration.line({ class: RULE }).range(line.from));
     if (line.from < line.to) ranges.push(Decoration.replace({}).range(line.from, line.to));
   }
   return ranges;
@@ -386,10 +423,5 @@ export const tableTheme = {
   [`.${CELL}:empty::before`]: { content: '"\\200b"' },
   [`.${HEAD}`]: { fontWeight: "700" },
   [`.${CELL} .cm-file-inline-code`]: { lineHeight: "1" },
-  [`.${RULE}`]: {
-    lineHeight: "0.6em",
-    background:
-      "linear-gradient(var(--color-line), var(--color-line)) no-repeat 0 50% / var(--table-width) 1px",
-    backgroundOrigin: "content-box",
-  },
+  [`.${RULE}`]: { lineHeight: "0.6em" },
 };

@@ -110,4 +110,25 @@ describe("引用と横線と取り消し線とエスケープの出し方", () =
     expect(strike.textContent).toBe("旧 と *印");
     expect(strike.querySelector(".cm-file-strike")?.textContent).toBe("旧");
   });
+
+  it("引用の中の横線は、引用の縦の線を残したまま、文の頭から行の幅の線を引く", () => {
+    const [, , rule] = open(["> 引用", ">", "> ---"]);
+    const declaration = (property: string) =>
+      new RegExp(`${property}:\\s*([^;]+)`).exec(rule.getAttribute("style") ?? "")?.[1].trim();
+
+    const line = "linear-gradient(var(--color-line), var(--color-line))";
+    const start = "calc(var(--line-pad, 0px) + 1em)";
+
+    expect(rule.textContent).toBe("");
+    expect(
+      ["background-image", "background-position", "background-size", "background-origin"].map(
+        declaration,
+      ),
+    ).toEqual([
+      `${line},${line}`,
+      `calc(var(--line-pad, 0px) + 0.25em) 0,${start} center`,
+      `3px 100%,calc(100% - ${start}) 1px`,
+      "padding-box",
+    ]);
+  });
 });
