@@ -51,6 +51,13 @@ describe("右のウィンドウ", () => {
     right.navigate("issue", "i2");
     expect(right.state()).toEqual({ current: null, stack: [] });
   });
+  it("プロジェクトのファイルの画面からボードへ戻ると、プロジェクトのツリーが閉じる", () => {
+    const right = new RightWindow();
+    right.open({ view: projectFileTreeView, target: "p1" });
+    right.navigate("project-file", "p1");
+    right.navigate("project", "p1");
+    expect(right.state()).toEqual({ current: null, stack: [] });
+  });
   it("プロジェクトのファイルの画面へ移るとツリーだけをそのプロジェクトのツリーにして保ち、会話へ移ると会話のツリーにする", () => {
     const right = new RightWindow();
     right.open({ view: "toc", target: "c1" });
