@@ -829,6 +829,7 @@ type ClientMessage =
 - 一覧、ツリー、プロジェクトの画面は `inbox` を購読する。`changed` を受けたら、表示している一覧を API で読み直す
 - 画面のサーバーは、ランナーの `conversation`・`conversation_parts`・`issue`・`project` の知らせを受けるたびに、`inbox` へ `changed` を出す。`run_state` が変わらない記録の保存でも出す。作業中の行の「最後にしたこと」が変わるためである (`features/work-monitor.md`)
 - 画面のサーバーが自分で一覧の行を変える書き込み (既読の位置、閉じる・開き直す・削除、プロジェクトの設定、worktree の削除、質問を判断済みにする) をしたときも、`inbox` へ `changed` を出す。プロジェクトの設定を書いたときと worktree を消したときは `project_ids` を付ける
+- 画面のサーバーは、ターミナルの新しいシェルを開いたときと、シェルが終わったときも、`inbox` へ `project_ids` 付きの `changed` を出す。ツリーのターミナルの行が変わるためである (`features/worktree-terminal.md`「ターミナルの持ち方」)
 - 再送は 1 回の購読で 1,000 件までとする。超えるときは再送せずに `resync` (`last_seq`) を送り、画面は API で記録を読み直す
 - 画面は `event` の `seq` が飛んだら (受け取った最大の `seq` + 1 でない)、間の分を API で読み直す
 - 画面は `delta` の文字を、会話の末尾の書きかけの発言として逐次出す (`features/buffer-ui.md`「末尾の区画」)

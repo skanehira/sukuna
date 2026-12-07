@@ -107,7 +107,7 @@ stateDiagram-v2
 | issue を進める | [設計レビュー](features/design-review.md) | 設計を読み、承認するか差し戻す |
 | issue を進める | [実装の自動フロー](features/implementation-flow.md) | AI が実装し、PR と CI を通して merge する |
 | issue を進める | [PR のレビュー](features/pr-review.md) | PR を読み、直させるか merge を許可する |
-| worktree とターミナル | [worktree とターミナル](features/worktree-terminal.md) | worktree を作って消し、ターミナルでコマンドを実行する |
+| worktree とターミナル | [worktree とターミナル](features/worktree-terminal.md) | worktree を作って消し、ターミナルでコマンドを実行する。動いているターミナルには左のツリーから戻れる |
 | 設定と運用 | [プロジェクトの設定](features/project-settings.md) | プロジェクトを登録し、AI の動かし方と自動フローを設定する |
 | 設定と運用 | [導入と運用](features/operations.md) | 常駐、接続範囲、更新、バックアップ、キーの割り当て |
 | 土台 | [画面の土台](features/buffer-ui.md) | 文字の位置で選んで引用するウィンドウは Vim のバッファで、一覧・設定・設計と差分の表示は React の部品で作る。ターミナルは端末の表示のまま操作する。どれも Vim と同じキーで動かす |
@@ -117,7 +117,7 @@ stateDiagram-v2
 
 - スマホの画面。初期版は PC だけを作る
 - ブラウザの通知。初期版は、画面の右上の通知とタブの題名の件数で知らせる
-- ダークテーマ
+- ダークテーマ。ターミナルの画面だけは暗い配色で出す
 - 複数人での利用
 
 全件と理由は [横断設計の「目的とスコープ」](DESIGN.md) と [ユーザーストーリーの「やらないこと」](USER_STORIES.md) にある。

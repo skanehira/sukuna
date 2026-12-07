@@ -1227,7 +1227,7 @@ Tab を押すたびに、本文の全体を開いた機能に渡して候補を�
 
 | 項目 | 決まり |
 | --- | --- |
-| 明るさ | ライトだけ。ダークは作らない |
+| 明るさ | ライトだけ。明暗の切り替えは作らない。例外はターミナルの画面で、主のウィンドウの枠の内側をいつも暗い配色で描く (`features/worktree-terminal.md`「ターミナルの画面」の「配色」) |
 | 書体 | 画面の文字は Zen Kaku Gothic New (無ければ Hiragino Sans)。等幅は Cica、無ければ JetBrains Mono で、コード・キー・プロジェクト名・行番号にだけ使う |
 | 書体の読み込み | Zen Kaku Gothic New (400 / 500 / 700) と JetBrains Mono (400 / 600) はアプリに同梱し、外へ取りに行かない。Cica は端末に入っていれば使う |
 | 地と文字の色 | ground #f4f5f7、surface #ffffff、raised #eceef2、line #e1e4ea、ink #1a1d24、muted #646c7c |

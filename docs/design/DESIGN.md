@@ -19,7 +19,7 @@ Claude Code のエージェントを、プロジェクト・issue・会話の単
 - スマホの画面 (UC-016)。PC の画面を先に作る。サーバーの API とデータの持ち方は、スマホから同じものを使える形にしておく
 - ブラウザの通知 (Web Push と Service Worker)。アプリは `http://macstudio:<port>` で開き、対応が要る変化は、画面の右上の通知の領域とタブの題名の件数で知らせる (`features/notices.md`)。通知を出す判定と記録は作るので、HTTPS で開く構成にしたときは、通知の送信と購読だけを足す
 - iPhone への通知
-- ダークテーマ
+- ダークテーマ (アプリ全体の明暗の切り替え)。ターミナルの画面だけは暗い配色に固定する (`features/worktree-terminal.md`「ターミナルの画面」)
 - 複数人での利用
 
 ## アーキテクチャと技術選定
@@ -217,7 +217,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | --- | --- | --- | --- |
 | GET | `/api/me` | ビルドと復元世代 | `features/operations.md` |
 | GET | `/api/inbox` | 一覧とプロジェクトの画面のボード (カラムとカード、未読、作業中の状況、進捗)。`project` で 1 つのプロジェクトに絞る | `features/inbox.md` |
-| GET | `/api/projects` | ツリーの要対応の行と、プロジェクトとその会話・issue (記号と件数つき) | `features/inbox.md` |
+| GET | `/api/projects` | ツリーの要対応の行と、プロジェクトとその会話・issue (記号と件数つき)・動いているターミナル | `features/inbox.md` |
 | POST | `/api/push/subscriptions` | 通知の購読の登録 | `features/inbox.md` |
 | DELETE | `/api/push/subscriptions/:id` | 通知の購読の解除 | `features/inbox.md` |
 | GET | `/api/notifications` | 消していない通知の一覧 | `features/notices.md` |
@@ -279,6 +279,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | DELETE | `/api/worktrees/:id` | worktree を消す | `features/worktree-terminal.md` |
 | PUT | `/api/conversations/:id/workspace` | 会話の作業場所を切り替える | `features/worktree-terminal.md` |
 | POST | `/api/terminals` | ターミナルを開く | `features/worktree-terminal.md` |
+| DELETE | `/api/terminals/:id` | ターミナルを終える | `features/worktree-terminal.md` |
 | POST | `/api/projects` | プロジェクトを登録する | `features/project-settings.md` |
 | GET | `/api/path-candidates` | 登録するパスの補完の候補 (Mac Studio の上のディレクトリ) | `features/project-settings.md` |
 | GET | `/api/projects/:id` | プロジェクトの設定と、解除すると止まる会話の数 | `features/project-settings.md` |
@@ -373,9 +374,9 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 - ほかのウィンドウ (ツリー、一覧とプロジェクトの画面のボード、設定、右のウィンドウの一覧、設計の表示、差分の表示など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
 - ターミナルの Normal モードは、xterm.js の端末の表示の上で、Vim と同じキーで文字か行を選ぶ
 - どの作りも、キーの割り当てとステータス行を共有する。バッファと部品のウィンドウは、行の種類と位置の記憶も共有する。作り分けとそれぞれの作りは `features/buffer-ui.md` が正本である
-- 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、プロジェクトの解除、復元) は、実行の前に y / n の確認を挟む
+- 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、ターミナルの終了、プロジェクトの解除、復元) は、実行の前に y / n の確認を挟む
 - 会話を閉じたときの worktree の削除は、確認を挟まない。消すのは未コミットの変更と未 push のコミットが無い worktree だけで、追跡しているファイルの変更はブランチと既定ブランチに残るためである。.gitignore で無視するファイルは消える (`features/conversation-lifecycle.md`「閉じた会話の worktree を消す」)
-- 明るさはライトだけとする
+- 明るさはライトだけとする。例外はターミナルの画面で、いつも暗い配色で描く (`features/buffer-ui.md`「見た目の決まり」)
 
 ### アプリシェル
 

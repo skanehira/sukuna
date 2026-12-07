@@ -119,6 +119,9 @@ input, textarea, select { color:var(--ink); }
 .iw-line.tr-now { background-color:color-mix(in srgb, var(--sel) 55%, white); font-weight:700; color:var(--ink); }
 .iw-line.tr-unread { font-weight:700; }
 .tr-ch { padding-left:14px; } .tr-csign { display:inline-block; width:1em; margin-right:6px; text-align:center; }
+.tr-term { color:var(--muted); }
+/* ターミナルの画面は、見出しから案内の行まで暗い配色で固定する。色の変数を上書きし、中の部品はそのままの色の名前で描く。端末の文字の色 (done・wait) は xterm.js の既定の ANSI の緑と赤にそろえる */
+.term-dark { --ground:#16181d; --surface:#16181d; --raised:#23272f; --line:#2c313a; --ink:#e1e4ea; --muted:#9aa1ae; --accent:#8b93ff; --sel:#3b4282; --done:#0dbc79; --wait:#cd3131; background:var(--surface); color:var(--ink); color-scheme:dark; }
 .tr-where { flex:none; font-size:11px; color:var(--muted); font-weight:400; }
 /* プロジェクトの見出しは、ボードのカードと同じ色の四角を付け、地の文の色と太字で出す */
 .iw-tree .iw-line.app-head.tr-sect { color:var(--ink); font-size:13px; font-weight:700; padding-top:2px; }
@@ -156,7 +159,7 @@ function useKept(k, d) { const [v, set] = useState(() => load(k, d)); useEffect(
  * 見本データ (架空のプロジェクト)
  * ------------------------------------------------------------------ */
 const PROJECTS = [
-  { id: "shop-api", auto: true, worktrees: [["main", "main", "会話 2 件"], ["issue-42", "feat/stock", "#42"], ["try-cache", "try-cache", "会話なし"]], convs: ["予約 API の壁打ち", "エラー処理の調査", "決済の調査"] },
+  { id: "shop-api", auto: true, terminals: ["main", "try-cache"], worktrees: [["main", "main", "会話 2 件"], ["issue-42", "feat/stock", "#42"], ["try-cache", "try-cache", "会話なし"]], convs: ["予約 API の壁打ち", "エラー処理の調査", "決済の調査"] },
   { id: "booking-web", auto: true, worktrees: [["main", "main", "会話 1 件"]], convs: ["画面の相談"] },
   { id: "notes-cli", auto: false, worktrees: [["main", "main", "会話 1 件"]], convs: ["README の見直し"] },
 ];
@@ -1467,9 +1470,9 @@ function WaitingStrip({ unresponsive }) {
   );
 }
 
-function Frame({ title, focused, right, children, edge, sub, change, handle }) {
+function Frame({ title, focused, right, children, edge, sub, change, handle, dark }) {
   return (
-    <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${handle ? "relative" : ""} ${edge ? "border-l border-line" : "bg-ground"}`} style={{ containerType: "inline-size" }} aria-label={title}>
+    <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${handle ? "relative" : ""} ${edge ? "border-l border-line" : "bg-ground"} ${dark ? "term-dark" : ""}`} style={{ containerType: "inline-size" }} aria-label={title}>
       {handle}
       <div className={`relative h-9 shrink-0 pl-4 pr-2 text-[13px] flex items-center justify-between gap-3 ${focused ? "text-ink font-bold" : "text-muted font-medium"}`}>
         {focused && <span className="absolute left-[5px] top-1/2 -mt-[3px] w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />}
@@ -1621,6 +1624,9 @@ function PC() {
   const [closed, setClosed] = useKept("pc.closed", CLOSED0);
   const [gone, setGone] = useKept("pc.gone", []);
   const [keptGone, setKeptGone] = useKept("pc.keptGone", []);
+  const [termGone, setTermGone] = useKept("pc.termGone", []);
+  /* ツリーのターミナルの行から開いたターミナルの場所。タブの選んだ worktree (wt) は変えない */
+  const [termAt, setTermAt] = useKept("pc.termAt", null);
   /* 一覧・ツリー・プロジェクトの画面の会話の行で dd を押して開いた締めくくりの対象。会話で Space z を押したときは null */
   const [closeFrom, setCloseFrom] = useKept("pc.closeFrom", null);
   const hidden = [...closed, ...gone];
@@ -1690,6 +1696,8 @@ function PC() {
       { k: "head", t: p.id + (p.auto ? "" : "  (自動の処理なし)"), go: { s: "project", project: p.id } },
       ...[...p.convs, ...(longTitle && p.id === "shop-api" ? [LONG_CONV] : [])].map((c, n) => ({ k: "item", t: `  会話: ${c}`, go: { s: "conv", project: p.id, conv: n }, ...(c === LONG_CONV ? { long: true } : {}) })).filter((x) => !hidden.includes(goKey(x.go))),
       ...ISSUES.filter((i) => i.project === p.id && !["完了", "取り下げ"].includes(i.state)).map((i) => ({ k: "item", t: `  #${i.id} ${i.title}`, go: issueGo(i) })),
+      /* 動いているターミナルを、会話と issue の後に開いた順で並べる。記号は $ (muted) で、要対応と件数には入れない */
+      ...(p.terminals || []).filter((w) => !termGone.includes(`${p.id}/${w}`)).map((w) => ({ k: "item", t: `  ターミナル: ${w}`, go: { s: "terminal", project: p.id, conv: `t:${w}` }, term: w })),
     ]),
     { k: "head", t: "アプリ" },
     { k: "item", t: "設定", go: { s: "settings" } }, { k: "item", t: "ヘルプ", go: { s: "help" } },
@@ -1722,7 +1730,7 @@ function PC() {
   /* ツリーにもボードと同じ状態を出す。「一覧」の下に要対応のセクションを置き、判断待ちと指示待ちの会話と issue は、プロジェクトの下からそこへ移す。
      要対応の中はボードの要対応のカラムと同じ並びにし、行の右にプロジェクトの名前を出す。プロジェクトの下に残る行は、会話は始めた順、issue は番号の順のまま動かさない。
      会話と issue の行は印の桁に状態の記号を置き、プロジェクトの見出しには判断待ち・指示待ち・作業中の件数を出す。主のウィンドウで開いている行は、印の桁ではなく行の地と太字で示す */
-  const isNow = (l) => !!l.go && (l.go.s === "home" || l.go.s === "settings" || l.go.s === "help" ? v.s === l.go.s : l.go.s === "project" ? v.s === "project" && v.project === l.go.project : chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") && goKey(l.go) === goKey(chatV));
+  const isNow = (l) => !!l.go && (l.go.s === "home" || l.go.s === "settings" || l.go.s === "help" ? v.s === l.go.s : l.go.s === "terminal" ? v.s === "terminal" && l.go.project === project && l.term === (termAt ?? wt) : l.go.s === "project" ? v.s === "project" && v.project === l.go.project : chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") && goKey(l.go) === goKey(chatV));
   const stateOf = {}; PROJECTS.forEach((p) => boardLines(seen, hidden, waiting, p.id, []).forEach((c) => { if (c.k === "card") stateOf[goKey(c.go)] = c; }));
   const urgentCards = boardLines(seen, hidden, waiting).filter((c) => c.col === "要対応"), urgentKeys = new Set(urgentCards.map((c) => goKey(c.go)));
   const countOf = (pid) => { const xs = Object.values(stateOf).filter((c) => c.project === pid); return ["wait", "ask", "doing"].map((t) => [t, xs.filter((c) => c.tone === t).length]).filter(([, n]) => n); };
@@ -1732,8 +1740,9 @@ function PC() {
     const c = l.go && stateOf[goKey(l.go)], cls = [isNow(l) ? "tr-now" : "", c?.unread ? "tr-unread" : "", l.k === "head" && l.go?.s === "project" ? "tr-proj" : ""].filter(Boolean).join(" ");
     const pid = l.k === "head" && l.go?.s === "project" ? l.go.project : null;
     /* 一段右に下げた行は、状態の記号を印の桁ではなく題名の直前に置き、記号ごと下げる */
-    const sign = <span className={`tr-sign tr-csign tr-${c?.tone || ""}`} title={c ? TREE_WORD[c.tone] : undefined}>{c ? TREE_SIGN[c.tone] : ""}</span>;
+    const sign = l.term ? <span className="tr-sign tr-csign tr-term" title="ターミナル">$</span> : <span className={`tr-sign tr-csign tr-${c?.tone || ""}`} title={c ? TREE_WORD[c.tone] : undefined}>{c ? TREE_SIGN[c.tone] : ""}</span>;
     const node = l.urgent ? <span className="tr-row tr-ch"><span>{sign}{l.t}</span><span className="tr-where">{l.urgent}</span></span>
+      : child && l.term ? <span data-sketch-change="term:ターミナルの行" className="tr-ch">{sign}{l.t}</span>
       : child ? <span className="tr-ch">{sign}{l.t}</span>
       : pid ? <span className="tr-row" style={{ "--pc": PROJECT_COLOR[pid] || "var(--muted)" }}><span className="tr-name">{l.t}</span><span className="tr-counts">{countOf(pid).map(([t, n]) => <span key={t} className={`tr-${t}`} title={{ wait: "判断待ち", ask: "指示待ち", doing: "作業中" }[t] + ` ${n} 件`}>{TREE_SIGN[t]}{n}</span>)}</span></span> : null;
     return { ...l, ...(cls || l.cls ? { cls: [l.cls, cls].filter(Boolean).join(" ") } : {}), ...(node ? { node } : {}), ...(c && !child ? { tone: c.tone } : {}) };
@@ -1877,6 +1886,7 @@ function PC() {
     else if (a === "backconv") closeRight();
     else if (name === "rmconv") { setGone((g) => [...g, arg]); }
     else if (name === "rmkept") { setKeptGone((g) => [...g, Number(arg)]); }
+    else if (name === "endterm") { setTermGone((g) => [...g, arg]); showMessage(`ターミナル: ${arg.split("/")[1]} を終了しました`); }
     else if (a === "reload") setHist([{ s: "home" }]);
     else showMessage("プロトタイプでは動きを省略しています");
   };
@@ -1968,7 +1978,7 @@ function PC() {
     if (l.opt) return pickOption(l);
     if (l.field) return startField(l, "enter");
     if (l.conv && closed.includes(l.conv)) showMessage("閉じた会話です。続きを書いて送ると再開します");
-    if (l.go) open(l.go); else act(l.act);
+    if (l.go) { setTermAt(l.term ?? null); open(l.go); } else act(l.act);
   };
   const move = (d) => { const order = ["tree", "main", ...(right ? ["right"] : [])]; setFocus((f) => order[Math.max(0, Math.min(order.length - 1, order.indexOf(f === "prompt" ? "main" : f) + d))]); };
   const jumpMark = (d) => {
@@ -2017,7 +2027,8 @@ function PC() {
         const rowLine = where === "tree" ? treeLines[lineNo("tree")] : where === "main" && ["home", "project"].includes(v.s) ? mainLines[lineNo("main")] : null;
         if (rowLine) {
           const g = rowLine.go, name = where === "tree" ? rowLine.t.trim() : rowLine.cols?.[0] || "";
-          if (g?.s === "conv") { setCloseFrom({ go: g, title: convName(g), from: where }); if (right && right !== "close") setRstack((x) => [...x, right]); setRight("close"); setFocus("right"); }
+          if (g?.s === "terminal") setConfirm({ a: `endterm:${g.project}/${rowLine.term}`, t: `ターミナル: ${rowLine.term} を終了しますか? 動いているコマンドも止まります` });
+          else if (g?.s === "conv") { setCloseFrom({ go: g, title: convName(g), from: where }); if (right && right !== "close") setRstack((x) => [...x, right]); setRight("close"); setFocus("right"); }
           else if (g?.s === "issue" && ["完了", "取り下げ"].includes(ISSUES.find((i) => goKey(issueGo(i)) === goKey(g))?.state)) {
             if (where === "main" && v.s === "home") showMessage(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`);
             /* プロジェクトの画面の完了と取り下げの行の dd: 残した worktree を消す確認を出す (inbox.md「閉じた issue の行の dd」) */
@@ -2040,7 +2051,7 @@ function PC() {
       sendq: () => send("q"), sendc: () => send("c"), senda: () => send("a"),
       recent: () => (rich ? openRight("recent") : showMessage(chat ? "プロトタイプでは、この会話の直近を用意していません" : "直近は、会話の表示で使えます")),
       convs: () => open({ s: "convs" }), closeconv: () => (v.s === "conv" ? (setCloseFrom(null), openRight("close")) : showMessage("締めくくれるのは会話です。issue は、一覧かプロジェクトの画面で dd を押して取り下げます")),
-      home: () => open({ s: "home" }), tree: () => setFocus("tree"), issueForm: () => open({ s: "issueForm" }), terminal: () => open({ s: "terminal" }),
+      home: () => open({ s: "home" }), tree: () => setFocus("tree"), issueForm: () => open({ s: "issueForm" }), terminal: () => { setTermAt(null); open({ s: "terminal" }); },
       grep: () => { setCmd("rg "); setMode("COMMAND"); }, search: () => { setCmd("find "); setMode("COMMAND"); }, stop: () => act("stop"),
       starter: () => { const own = ["conv", "issue", "project", "issueForm", "terminal"].includes(v.s); setStarter({ text: own ? project : "", focus: own ? "btn" : "field", btn: 0, sel: 0, note: null }); },
       notifications: () => openNotes(),
@@ -2161,7 +2172,7 @@ function PC() {
   const bufProps = (where) => ({ act: onAct(where), onKeys, onMode: onMode(where), onView: (w) => { views.current[where] = w; }, onFocus: () => setFocus(where), onLine: (n) => setAt2((x) => (x[where] === n ? x : { ...x, [where]: n })) });
   const issue = v.s === "issue" ? ISSUES.find((i) => i.id === v.issue && i.project === v.project) : null;
   const tabMark = (n) => !issue ? null : n === 1 && issue.state === "設計レビュー" && v.design !== "resolving" ? ["●", "text-wait", "判断待ち"] : n === 2 && issue.why === "merge 前の確認" ? ["●", "text-wait", "判断待ち"] : n === 0 && [43, 7].includes(issue.id) ? ["◐", "text-doing", "作業中"] : n === 0 && issue.why === "利用枠切れで停止" ? ["●", "text-wait", "判断待ち"] : null;
-  const mainTitle = v.s === "terminal" ? `ターミナル  ${project} / ${wt === "main" ? "プロジェクトのディレクトリ" : "worktree: " + wt}` : v.s === "file" && dest ? `${chatV.project} / ${dest} / ${v.file}` : titleOf(v);
+  const mainTitle = v.s === "terminal" ? `ターミナル  ${project} / ${(termAt ?? wt) === "main" ? "プロジェクトのディレクトリ" : "worktree: " + (termAt ?? wt)}` : v.s === "file" && dest ? `${chatV.project} / ${dest} / ${v.file}` : titleOf(v);
   const WIN = { tree: "ツリー", main: v.s === "issue" ? `${issueName(v)} / ${TABS[v.tab || 0]}` : v.s === "conv" ? `会話: ${convName(v)}` : mainTitle, right: RIGHT[right] || "", prompt: KIND[input?.kind] || "" };
   const here = focus === "prompt" ? null : linesFor[focus]?.[at2[focus] ?? 0];
   const hereStock = focus === "main" ? stockAt(at2.main ?? 0) : null;
@@ -2215,7 +2226,7 @@ function PC() {
         <Frame title="プロジェクト" focused={focus === "tree"}>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
         </Frame>
-        <Frame edge title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
+        <Frame edge dark={v.s === "terminal"} title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal"
               ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
