@@ -7,7 +7,7 @@ import type { CreateSurface } from "./terminal-client";
 const terminalOptions = {
   cols: 120,
   rows: 40,
-  fontFamily: '"JetBrains Mono", monospace',
+  fontFamily: '"JetBrains Mono", "Symbols Nerd Font Mono", monospace',
   fontSize: 13,
   scrollback: 10_000,
   theme: {
