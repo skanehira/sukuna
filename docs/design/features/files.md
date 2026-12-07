@@ -492,7 +492,7 @@ DESIGN.md「API 一覧」のうち、本機能の 10 本を持つ。エラーの
 | Markdown の読み方 (GFM と、日本語の中の強調の規則) | UI | `src/front/lib/files/markdown-syntax.ts` | 足す |
 | Markdown のリストと引用と横線の装飾 (印への置き換え、字下げ、引用の線) | UI | `src/front/lib/files/markdown-blocks.ts` | 足す |
 | Markdown の表の装飾 (列を揃える、縦棒を隠す、セルの幅を測ってウィンドウに収める) | UI | `src/front/lib/files/markdown-table.ts` | 足す |
-| 表の行の横線 (見出しの行の上端と、見出しより下の各行の下端に、表の幅の線を行の装飾で引く。線は背景の画像 (`background-image`) だけで描き、行の地の色 (`background-color`) と帯の左の線 (`box-shadow`) に触れない。区切りの行の線も、`background` の一括指定をやめて `background-image`・`background-size`・`background-position` の個別の指定に直す。引用の中の表の行では、引用の縦の線を描く行の `style` の背景の画像の並びに横線を足し、1 つの指定にまとめる (行に直に書いた `style` はテーマのクラスより優先されるため)。カーソルの行には付けない)。ファイルの表示と会話のバッファの両方に効く | UI | `src/front/lib/files/markdown-table.ts` | 足す |
+| 表の行の横線 (見出しの行の上端と、見出しより下の各行の下端に、表の幅の線を行の装飾で引く。線は背景の画像 (`background-image`) だけで描き、行の地の色 (`background-color`) と帯の左の線 (`box-shadow`) に触れない。区切りの行の線も、`background` の一括指定をやめて `background-image`・`background-size`・`background-position` の個別の指定に直す。引用の中の表の行では、引用の縦の線を描く行の `style` の背景の画像の並びに横線を足し、1 つの指定にまとめる (行に直に書いた `style` はテーマのクラスより優先されるため)。カーソルの行には付けない)。ファイルの表示と会話のバッファの両方に効く | UI | `src/front/lib/files/markdown-table.ts`、`src/front/lib/files/markdown-blocks.ts`、`src/front/lib/files/markdown-decorations.ts` | 足す |
 | Mermaid のコードブロックの検出と図の描画 | UI | `src/front/lib/files/markdown-mermaid.ts` | 足す |
 | 画像の並びの 1 枚の枠 (読み込み中の空の枠、「画像が見つかりません」の枠、高さ 16rem と並びの幅への縮め方。`http://` か `https://` で始まる URL はリファラーを送らずに読む) と、その見た目。会話のツールの結果の画像の並びから切り出し、Markdown の画像の並びと共通にする | UI | `src/front/buffer/image-item.ts` | 作る |
 | ツールの結果の画像の並びを、切り出した 1 枚の枠で作り直す (番号と選ぶ動作はツールの結果の並びに残す) | UI | `src/front/pages/conversation/tool-images.ts` | 足す |
