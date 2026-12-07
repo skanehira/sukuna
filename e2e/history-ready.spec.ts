@@ -241,13 +241,20 @@ for (const { side, scenario } of cases) {
             : region.locator('[role="option"]').getByLabel("読み込み中", { exact: true }),
         ).toBeVisible();
       await region.getByRole("listbox").focus();
-      if (scenario === "main" || scenario === "default" || scenario === "search") {
+      const movesWindow = scenario === "main" || scenario === "default" || scenario === "search";
+      if (movesWindow) {
         await page.keyboard.press("Control+w");
         await page.keyboard.press(side === "tree" ? "l" : "h");
       }
       if (side === "right") {
         await page.keyboard.press("Control+o");
         await expect(page).toHaveURL(destination);
+        if (movesWindow)
+          await expect(
+            page
+              .getByRole("region", { name: /^README\.md\b/ })
+              .getByRole("textbox", { name: "バッファ", exact: true }),
+          ).toBeFocused();
       }
       await page.keyboard.press("Control+o");
       await expect(page).toHaveURL(origin);
