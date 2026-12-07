@@ -111,7 +111,19 @@ describe("worktree の git のアダプタ", () => {
       },
       { match: /^rev-parse --verify HEAD$/, stdout: `${"b".repeat(40)}\n` },
       { match: /^symbolic-ref --quiet HEAD$/, stdout: "refs/heads/paths\n" },
-      { match: /^rev-list --count/, stdout: "1\n" },
+      { match: /^rev-list /, stdout: `${"c".repeat(40)}\n` },
+      {
+        match: /^rev-parse --verify --quiet refs\/heads\/main\^\{commit\}$/,
+        stdout: `${"d".repeat(40)}\n`,
+      },
+      { match: /^cherry /, stdout: `+ ${"c".repeat(40)}\n` },
+      { match: /^rev-parse --show-object-format$/, stdout: "sha1\n" },
+      {
+        match: /^rev-parse --path-format=absolute --git-path objects$/,
+        stdout: "/repo/.git/objects\n",
+      },
+      { match: /^init --bare /, stdout: "" },
+      { match: /^merge-tree /, stdout: "", exitCode: 1 },
     ]);
 
     const status = await createWorktreeGit(git, offline()).status(project, {
@@ -121,7 +133,10 @@ describe("worktree の git のアダプタ", () => {
       locked: null,
     });
 
-    expect({ status: status._unsafeUnwrap(), last: git.calls.at(-1) }).toEqual({
+    expect({
+      status: status._unsafeUnwrap(),
+      counted: git.calls.find(({ args }) => args[0] === "rev-list"),
+    }).toEqual({
       status: {
         uncommittedCount: 7,
         uncommittedSample: ["renamed\nfile.md", "a", "b", "c", "d"],
@@ -130,8 +145,8 @@ describe("worktree の git のアダプタ", () => {
         head: "b".repeat(40),
         branch: "paths",
       },
-      last: {
-        args: ["rev-list", "--count", "b".repeat(40), "--not", "--remotes", "refs/heads/main"],
+      counted: {
+        args: ["rev-list", "b".repeat(40), "--not", "--remotes", "refs/heads/main"],
         cwd: "/repo",
       },
     });
@@ -161,7 +176,7 @@ describe("worktree の git のアダプタ", () => {
       { match: /^status --porcelain=v1 -z$/, stdout: "" },
       { match: /^rev-parse --verify HEAD$/, stdout: `${"b".repeat(40)}\n` },
       { match: /^symbolic-ref --quiet HEAD$/, stdout: "refs/heads/paths\n" },
-      { match: /^rev-list --count/, stderr: "fatal: bad revision\n", exitCode: 128 },
+      { match: /^rev-list /, stderr: "fatal: bad revision\n", exitCode: 128 },
     ]);
 
     const status = await createWorktreeGit(git, offline()).status(project, {
