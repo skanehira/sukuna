@@ -59,6 +59,7 @@ function openSession(
   rows: number,
   directoryFd: number,
   stopJobs: StopTerminalJobs,
+  exited: () => void,
 ) {
   const terminal = new Terminal({
     cols,
@@ -97,6 +98,7 @@ function openSession(
   });
   pty.onExit(({ exitCode, signal }) => {
     running = false;
+    exited();
     closeSync(directoryFd);
     terminal.write("", () => {
       exitFrame = { type: "exit", code: exitCode, signal: signal || null };
@@ -169,7 +171,9 @@ function openSession(
 
 type Session = ReturnType<typeof openSession> & {
   id: string;
+  projectId: string;
   worktreeId: string | null;
+  name: string;
   paths: Set<string>;
   destinations: Map<string, string>;
 };
@@ -209,6 +213,7 @@ export function createPtySessions(
     spawn?: typeof spawn;
     stopJobs?: StopTerminalJobs;
     maxRunning?: number;
+    changed?: (projectId: string) => void;
   } = {},
 ): PtySessions {
   const paths = new Map<string, Session>();
@@ -277,11 +282,16 @@ export function createPtySessions(
             size.rows,
             directoryFd,
             options.stopJobs ?? stopTerminalJobs,
+            () => {
+              if (!closed) options.changed?.(location.projectId);
+            },
           );
           directoryFd = undefined;
           const next = Object.assign(opened, {
             id,
+            projectId: location.projectId,
             worktreeId: location.worktreeId,
+            name: location.name,
             paths: new Set([cwd]),
             destinations: session?.destinations ?? new Map<string, string>(),
           });
@@ -294,6 +304,7 @@ export function createPtySessions(
           directories.set(key, next);
           ids.set(next.id, next);
           session = next;
+          options.changed?.(location.projectId);
         } catch {
           pty?.kill("SIGKILL");
           return err({
@@ -338,6 +349,21 @@ export function createPtySessions(
     },
     async endAt(path) {
       await byPath(path, true)?.end();
+    },
+    async end(id) {
+      const session = ids.get(id);
+      if (!session) return err({ code: "not_found", message: "ターミナルがありません" });
+      try {
+        await session.end();
+        return ok(undefined);
+      } catch {
+        return err({ code: "internal", message: "端末の終了を確認できませんでした。" });
+      }
+    },
+    running() {
+      return [...ids.values()]
+        .filter((session) => session.running)
+        .map(({ id, projectId, worktreeId, name }) => ({ id, projectId, worktreeId, name }));
     },
     find(id) {
       return ids.get(id)?.connection;

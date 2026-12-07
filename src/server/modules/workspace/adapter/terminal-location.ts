@@ -65,6 +65,7 @@ export function createTerminalLocation(
           path,
           label:
             path === project.path ? "プロジェクトのディレクトリ" : `worktree: ${basename(path)}`,
+          name: path === project.path ? "main" : basename(path),
         });
       },
       () => ({

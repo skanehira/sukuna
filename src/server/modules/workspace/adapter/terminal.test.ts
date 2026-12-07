@@ -202,7 +202,8 @@ describe("ターミナル API と WebSocket", () => {
           body: {
             error: {
               code: "conflict",
-              message: "ターミナルが 3 個動いています。使わないシェルを exit で終えてください",
+              message:
+                "ターミナルが 3 個動いています。使わないターミナルを、左のツリーの dd か exit で終えてください",
             },
           },
         });

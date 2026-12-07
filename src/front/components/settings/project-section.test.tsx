@@ -132,6 +132,7 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
       conversations:
         id === second.id ? [{ id: "c2", title: "web work", sign: "working", unread: false }] : [],
       issues: [],
+      terminals: [],
     })),
   });
   const inbox = new InboxStore(

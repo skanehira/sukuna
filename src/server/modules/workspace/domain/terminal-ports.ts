@@ -12,6 +12,14 @@ export type TerminalLocation = {
   worktreeId: string | null;
   path: string;
   label: string;
+  name: string;
+};
+
+export type RunningTerminal = {
+  id: string;
+  projectId: string;
+  worktreeId: string | null;
+  name: string;
 };
 
 export interface TerminalSessionsPort {
@@ -22,6 +30,8 @@ export interface TerminalSessionsPort {
   has(id: string): boolean;
   runningId(path: string): string | null;
   endAt(path: string): Promise<void>;
+  end(id: string): Promise<Result<void, TerminalError>>;
+  running(): RunningTerminal[];
 }
 
 export type TerminalDependencies = {

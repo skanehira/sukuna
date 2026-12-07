@@ -53,6 +53,7 @@ function listingData(version: number) {
           counts: { decision: 0, instruction: 0, working: 0 },
           conversations: [],
           issues: [],
+          terminals: [],
         },
       ],
     }),

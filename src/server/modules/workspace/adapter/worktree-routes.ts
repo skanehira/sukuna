@@ -80,5 +80,10 @@ export function createWorktreeRoutes(deps: WorktreeDependencies): Hono {
       const opened = openTerminal(parsed.data, terminals);
       return response(c, opened, opened.isOk() && !opened.value.reused ? 201 : 200);
     });
+  if (terminals)
+    app.delete("/terminals/:id", async (c) => {
+      const ended = await terminals.sessions.end(c.req.param("id"));
+      return ended.isOk() ? c.body(null, 204) : response(c, ended);
+    });
   return app;
 }

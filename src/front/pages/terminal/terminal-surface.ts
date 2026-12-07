@@ -11,10 +11,10 @@ const terminalOptions = {
   fontSize: 13,
   scrollback: 10_000,
   theme: {
-    background: "#fff",
-    foreground: "#252c33",
-    cursor: "#252c33",
-    selectionBackground: "#dde1ff",
+    background: "#16181d",
+    foreground: "#e1e4ea",
+    cursor: "#e1e4ea",
+    selectionBackground: "#3b4282",
   },
 } as const;
 

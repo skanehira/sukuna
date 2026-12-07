@@ -2,9 +2,69 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Layout } from "../buffer/Layout";
 import { BufferController } from "../buffer/controller";
+import { ConversationApiError } from "../lib/conversation/api";
 import { inboxFixture } from "../lib/inbox.test-support";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./tree";
 import { lineView, press } from "../items/item-window.test-support";
+
+const noTerminals = { open: vi.fn(), end: vi.fn() };
+
+function terminalTree(terminals: { open?: () => Promise<void>; end?: () => Promise<void> }) {
+  const { store, api } = inboxFixture();
+  api.projects.mockResolvedValue({
+    urgent: [],
+    projects: [
+      {
+        id: "p",
+        name: "shop-api",
+        flowPaused: false,
+        counts: { decision: 0, instruction: 0, working: 0 },
+        conversations: [{ id: "c", title: "壁打ち", sign: "waiting", unread: false }],
+        issues: [
+          { id: "i", number: 42, title: "在庫", state: "ready", sign: "waiting", unread: false },
+        ],
+        terminals: [
+          { id: "t1", worktreeId: "w", name: "try-2" },
+          { id: "t2", worktreeId: null, name: "main" },
+        ],
+      },
+    ],
+  });
+  const notify = vi.fn();
+  const controller = new BufferController({ notify });
+  const actions = {
+    open: vi.fn(terminals.open ?? (async () => {})),
+    end: vi.fn(terminals.end ?? (async () => {})),
+  };
+  const stop = registerTreeActions(
+    controller,
+    store,
+    { openClosing: vi.fn(), withdraw: vi.fn() },
+    actions,
+  );
+  const result = render(
+    <Layout
+      controller={controller}
+      tree={<Tree store={store} route={{ kind: "terminal", id: "t2" }} terminals={actions} />}
+      main={<p>主</p>}
+    />,
+  );
+  return { api, controller, notify, actions, stop, result };
+}
+
+async function cursorOnTerminal(
+  tree: ReturnType<typeof terminalTree>,
+  text = "  $ ターミナル: try-2",
+) {
+  await screen.findByText("ターミナル: try-2", { exact: true });
+  const view = lineView(tree.result.container);
+  const line = tree.controller.windowLines("tree").findIndex((value) => value.text === text);
+  act(() => {
+    tree.controller.focus("tree");
+    view.dispatch({ selection: { anchor: view.state.doc.line(line + 1).from } });
+  });
+  return view;
+}
 
 function searchMarks(
   controller: BufferController,
@@ -35,6 +95,7 @@ describe("左のツリー", () => {
           issues: [
             { id: "i", number: 42, title: "在庫", state: "ready", sign: "waiting", unread: false },
           ],
+          terminals: [],
         },
       ],
     });
@@ -43,7 +104,7 @@ describe("左のツリー", () => {
     const result = render(
       <Layout
         controller={controller}
-        tree={<Tree store={store} route={{ kind: "project", id: "p" }} />}
+        tree={<Tree store={store} route={{ kind: "project", id: "p" }} terminals={noTerminals} />}
         main={<p>主</p>}
       />,
     );
@@ -129,6 +190,7 @@ describe("左のツリー", () => {
               unread: false,
             },
           ],
+          terminals: [],
         },
       ],
     });
@@ -136,7 +198,7 @@ describe("左のツリー", () => {
     render(
       <Layout
         controller={controller}
-        tree={<Tree store={store} route={{ kind: "home" }} />}
+        tree={<Tree store={store} route={{ kind: "home" }} terminals={noTerminals} />}
         main={<p>主</p>}
       />,
     );
@@ -200,17 +262,23 @@ describe("左のツリー", () => {
           counts: { decision: 1, instruction: 0, working: 0 },
           conversations: [],
           issues: [],
+          terminals: [],
         },
       ],
     });
     const notify = vi.fn();
     const withdraw = vi.fn();
     const controller = new BufferController({ notify });
-    const stop = registerTreeActions(controller, store, { openClosing: vi.fn(), withdraw });
+    const stop = registerTreeActions(
+      controller,
+      store,
+      { openClosing: vi.fn(), withdraw },
+      noTerminals,
+    );
     const result = render(
       <Layout
         controller={controller}
-        tree={<Tree store={store} route={{ kind: "home" }} />}
+        tree={<Tree store={store} route={{ kind: "home" }} terminals={noTerminals} />}
         main={<p>主</p>}
       />,
     );
@@ -234,6 +302,92 @@ describe("左のツリー", () => {
     act(() => stop());
   });
 
+  it("（US-068）動いているターミナルをプロジェクトの下の会話と issue の後に $ を付けて並べ、開いているターミナルの行を地と太字で示す", async () => {
+    const tree = terminalTree({});
+    await screen.findByText("ターミナル: try-2", { exact: true });
+    expect(
+      tree.controller
+        .windowLines("tree")
+        .slice(3, 8)
+        .map((line) => [line.text, line.current ?? false]),
+    ).toEqual([
+      ["shop-api", false],
+      ["  ○ 会話: 壁打ち", false],
+      ["  ○ #42 在庫", false],
+      ["  $ ターミナル: try-2", false],
+      ["  $ ターミナル: main", true],
+    ]);
+    act(() => tree.stop());
+  });
+
+  it("（US-068）ターミナルの行で Enter を押すと、開く口にプロジェクトと worktree を渡す", async () => {
+    const tree = terminalTree({});
+    const view = await cursorOnTerminal(tree);
+    fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+    await waitFor(() =>
+      expect(tree.actions.open.mock.calls).toEqual([
+        [{ projectId: "p", projectName: "shop-api", worktreeId: "w" }, expect.any(Function)],
+      ]),
+    );
+    act(() => tree.stop());
+  });
+
+  it("ターミナルの行で Enter を押して作業ディレクトリが無ければ、エラーのメッセージを出してツリーを読み直す", async () => {
+    const tree = terminalTree({
+      open: async () => {
+        throw new ConversationApiError(404, "not_found", "worktree がありません");
+      },
+    });
+    const view = await cursorOnTerminal(tree);
+    const loaded = tree.api.projects.mock.calls.length;
+    fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+    await waitFor(() =>
+      expect(tree.notify.mock.calls).toEqual([["worktree がありません", "error"]]),
+    );
+    expect(tree.api.projects.mock.calls.length).toBe(loaded + 1);
+    act(() => tree.stop());
+  });
+
+  it("（US-068）ターミナルの行で dd を押して y で答えると、そのターミナルを終え、終了を知らせてツリーを読み直す", async () => {
+    const tree = terminalTree({});
+    const view = await cursorOnTerminal(tree);
+    press(view.contentDOM, "dd");
+    expect(tree.controller.snapshot().confirmation?.text).toBe(
+      "ターミナル: try-2 を終了しますか? 動いているコマンドも止まります",
+    );
+    const loaded = tree.api.projects.mock.calls.length;
+    await act(async () => tree.controller.answer(new KeyboardEvent("keydown", { key: "y" })));
+    await waitFor(() =>
+      expect(tree.notify.mock.calls).toEqual([["ターミナル: try-2 を終了しました", "info"]]),
+    );
+    expect({
+      ended: tree.actions.end.mock.calls,
+      reloaded: tree.api.projects.mock.calls.length - loaded,
+    }).toEqual({ ended: [["t1"]], reloaded: 1 });
+    act(() => tree.stop());
+  });
+
+  it.each([
+    { status: 404, message: "ターミナルがありません", reloaded: 1 },
+    { status: 500, message: "端末の終了を確認できませんでした。", reloaded: 0 },
+  ])(
+    "ターミナルを終える API が $status を返すと、エラーのメッセージを出し、読み直しは $reloaded 回",
+    async ({ status, message, reloaded }) => {
+      const tree = terminalTree({
+        end: async () => {
+          throw new ConversationApiError(status, "error", message);
+        },
+      });
+      const view = await cursorOnTerminal(tree);
+      press(view.contentDOM, "dd");
+      const loaded = tree.api.projects.mock.calls.length;
+      await act(async () => tree.controller.answer(new KeyboardEvent("keydown", { key: "y" })));
+      await waitFor(() => expect(tree.notify.mock.calls).toEqual([[message, "error"]]));
+      expect(tree.api.projects.mock.calls.length - loaded).toBe(reloaded);
+      act(() => tree.stop());
+    },
+  );
+
   it("Space h・home・lsで一覧へ移り、projectは前方一致が一つのときだけ開く", async () => {
     const { store, api } = inboxFixture();
     const navigate = vi.fn();
@@ -250,8 +404,24 @@ describe("左のツリー", () => {
     api.projects.mockResolvedValue({
       urgent: [],
       projects: [
-        { id: "p", name: "shop-api", flowPaused: false, counts, conversations: [], issues: [] },
-        { id: "q", name: "shop-web", flowPaused: false, counts, conversations: [], issues: [] },
+        {
+          id: "p",
+          name: "shop-api",
+          flowPaused: false,
+          counts,
+          conversations: [],
+          issues: [],
+          terminals: [],
+        },
+        {
+          id: "q",
+          name: "shop-web",
+          flowPaused: false,
+          counts,
+          conversations: [],
+          issues: [],
+          terminals: [],
+        },
       ],
     });
     await controller.command("project shop");

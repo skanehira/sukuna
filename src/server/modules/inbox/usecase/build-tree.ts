@@ -14,6 +14,7 @@ export function buildTree(snapshot: InboxSnapshot, deps: InboxDependencies): Pro
     const card = cards.find((entry) => entry.card.key === key)?.card;
     return { sign: card?.sign ?? ("waiting" as CardSign), unread: card?.unread ?? false };
   };
+  const terminals = deps.terminals?.() ?? [];
   return {
     urgent: boards
       .flatMap(({ cards }) => cards.filter(({ column }) => column === "urgent"))
@@ -49,6 +50,9 @@ export function buildTree(snapshot: InboxSnapshot, deps: InboxDependencies): Pro
           state: i.state,
           ...signOf(cards, `issue:${i.id}`),
         })),
+      terminals: terminals
+        .filter((terminal) => terminal.projectId === p.id)
+        .map(({ id, worktreeId, name }) => ({ id, worktreeId, name })),
     })),
   };
 }

@@ -5,6 +5,7 @@ import { createStockApi } from "../../lib/stock/api";
 import { createWorktreeLocation, worktreeSelection } from "../../lib/worktree-location";
 import { createWorktreeApi } from "../../lib/worktree-api";
 import { createWorktreeWorkspace } from "../../lib/worktree-workspace";
+import { parseRoute } from "../../lib/routes";
 import type { TerminalOutputFrame } from "../../../shared/api/terminal";
 import { Layout } from "../../buffer/Layout";
 import { BufferController } from "../../buffer/controller";
@@ -1016,4 +1017,83 @@ it("プロジェクトが決まらない一覧で worktree の一覧を開こう
   } finally {
     unregister();
   }
+});
+
+function treeWorkspace(terminalResponse: () => Promise<Response>) {
+  const controller = new BufferController({ url: "/projects/p" });
+  const requests: unknown[] = [];
+  const fetcher = vi.fn<typeof fetch>(async (path, init) => {
+    if (typeof path !== "string") throw new Error("URL は文字列で指定します");
+    if (path !== "/api/terminals" || typeof init?.body !== "string")
+      throw new Error(`予定外の取得先: ${path}`);
+    requests.push(JSON.parse(init.body));
+    return terminalResponse();
+  });
+  const workspace = createWorktreeWorkspace({
+    browser: window,
+    controller,
+    api: createWorktreeApi(fetcher),
+    conversations: createConversationApi(fetcher),
+    stock: createStockApi(fetcher),
+  });
+  const urlsAtJump: (string | undefined)[] = [];
+  const pushJump = () => {
+    urlsAtJump.push(controller.options.url);
+  };
+  return { controller, requests, workspace, urlsAtJump, pushJump };
+}
+
+it("（US-068）ツリーの worktree のターミナルの行から開くと、その worktree を渡して開き、移る前の画面で位置を積んでからターミナルの画面へ移る", async () => {
+  const storageKey = "sukuna:terminal:term";
+  window.sessionStorage.removeItem(storageKey);
+  const tree = treeWorkspace(async () => Response.json(record.opened, { status: 201 }));
+  try {
+    await tree.workspace.openFromTree(
+      { projectId: "p", projectName: "demo", worktreeId: "w" },
+      tree.pushJump,
+    );
+    expect({
+      requests: tree.requests,
+      url: tree.controller.options.url,
+      project: tree.workspace.screenProject(parseRoute("/terminals/term")),
+      urlsAtJump: tree.urlsAtJump,
+    }).toEqual({
+      requests: [{ projectId: "p", worktreeId: "w", conversationId: null, cols: 120, rows: 40 }],
+      url: "/terminals/term",
+      project: { id: "p", name: "demo" },
+      urlsAtJump: ["/projects/p"],
+    });
+  } finally {
+    window.sessionStorage.removeItem(storageKey);
+  }
+});
+
+it("ツリーの行からターミナルを開く応答を待つあいだに別の画面へ移ると、応答の後もターミナルの画面へ移らず、位置も積まない", async () => {
+  let respond!: (response: Response) => void;
+  const tree = treeWorkspace(() => new Promise<Response>((resolve) => (respond = resolve)));
+  const opening = tree.workspace.openFromTree(
+    { projectId: "p", projectName: "demo", worktreeId: null },
+    tree.pushJump,
+  );
+  try {
+    await waitFor(() => expect(tree.requests).toHaveLength(1));
+    await tree.controller.navigate("/");
+    respond(Response.json(record.opened, { status: 201 }));
+    await opening;
+    expect({ url: tree.controller.options.url, urlsAtJump: tree.urlsAtJump }).toEqual({
+      url: "/",
+      urlsAtJump: [],
+    });
+  } finally {
+    window.sessionStorage.removeItem("sukuna:terminal:term");
+  }
+});
+
+it("（US-068）ターミナルを終える口は DELETE /api/terminals/:id を送り、204 の応答で何も返さない", async () => {
+  const fetcher = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
+  const result = await createWorktreeApi(fetcher).endTerminal("t1");
+  expect({
+    result,
+    requests: fetcher.mock.calls.map(([path, init]) => [path, init?.method]),
+  }).toEqual({ result: undefined, requests: [["/api/terminals/t1", "DELETE"]] });
 });

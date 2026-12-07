@@ -152,25 +152,32 @@ function NormalOverlay({ normal, surface }: { normal: TerminalNormal; surface: T
   const { row, col } = normal.cursor;
   const cell = rows.at(row)?.cells[col];
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-      {normal.matches().map((match) => (
-        <span
-          key={`${match.row}:${match.col}`}
-          data-terminal-match=""
-          className="absolute bg-sel mix-blend-multiply"
-          style={box(match.row, match.col, match.width)}
-        />
-      ))}
-      {row >= top && row < top + height ? (
-        <span
-          data-terminal-cursor=""
-          className="absolute bg-accent text-center font-mono text-[13px] text-surface"
-          style={box(row, col, Math.max(1, cell?.width ?? 1))}
-        >
-          {cell?.char ?? ""}
-        </span>
-      ) : null}
-    </div>
+    <>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-10 overflow-hidden mix-blend-screen"
+      >
+        {normal.matches().map((match) => (
+          <span
+            key={`${match.row}:${match.col}`}
+            data-terminal-match=""
+            className="absolute bg-sel"
+            style={box(match.row, match.col, match.width)}
+          />
+        ))}
+      </div>
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+        {row >= top && row < top + height ? (
+          <span
+            data-terminal-cursor=""
+            className="absolute bg-accent text-center font-mono text-[13px] text-surface"
+            style={box(row, col, Math.max(1, cell?.width ?? 1))}
+          >
+            {cell?.char ?? ""}
+          </span>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -558,69 +565,71 @@ export function TerminalPage({
   };
 
   return (
-    <Frame
-      title={title}
-      side="main"
-      aside={mode === "input" ? normalKeyHint(controller, entries) : undefined}
-    >
-      <div
-        ref={keys}
-        tabIndex={-1}
-        aria-label="ターミナルの出力"
-        className="relative flex min-h-0 flex-1 flex-col outline-none"
-        onKeyDown={(event) => {
-          if (mode !== "normal" || !normal) return;
-          const native = event.nativeEvent;
-          const snapshot = controller.snapshot();
-          if (
-            status.kind === "failed" &&
-            !snapshot.prefix &&
-            !snapshot.number &&
-            eventKey(native) === "<CR>"
-          ) {
-            event.preventDefault();
-            retry.current();
-            return;
-          }
-          controller.receiveItemKey(native, "main", viewName, normal.target);
-        }}
-        onMouseDown={(event) => {
-          if (mode !== "normal" || !normal) return;
-          controller.focus("main");
-          const point = pointAt(event);
-          if (point) normal.click(point);
-        }}
-        onMouseUp={() => {
-          if (mode === "normal") keys.current?.focus();
-        }}
+    <div className="terminal-dark flex min-h-0 min-w-0 flex-1 flex-col bg-surface text-ink">
+      <Frame
+        title={title}
+        side="main"
+        aside={mode === "input" ? normalKeyHint(controller, entries) : undefined}
       >
         <div
-          ref={host}
+          ref={keys}
           tabIndex={-1}
-          className="min-h-0 flex-1 overflow-hidden px-3 pb-2"
-          onFocus={() => {
-            if (mode === "input" && controller.snapshot().mode !== "TERMINAL")
-              controller.update({ active: "main", mode: "TERMINAL" });
+          aria-label="ターミナルの出力"
+          className="relative flex min-h-0 flex-1 flex-col outline-none"
+          onKeyDown={(event) => {
+            if (mode !== "normal" || !normal) return;
+            const native = event.nativeEvent;
+            const snapshot = controller.snapshot();
+            if (
+              status.kind === "failed" &&
+              !snapshot.prefix &&
+              !snapshot.number &&
+              eventKey(native) === "<CR>"
+            ) {
+              event.preventDefault();
+              retry.current();
+              return;
+            }
+            controller.receiveItemKey(native, "main", viewName, normal.target);
           }}
-        />
-        {mode === "normal" && normal && surface.current ? (
-          <NormalOverlay normal={normal} surface={surface.current} />
-        ) : null}
-      </div>
-      {guide ? (
-        <div className="flex shrink-0 items-center gap-3 border-t border-line px-3 py-1 text-[13px] text-muted">
-          <span>{guide}</span>
-          {status.kind === "failed" ? (
-            <button
-              type="button"
-              className="rounded-md border border-accent bg-accent px-3 py-0.5 font-bold text-surface"
-              onClick={() => retry.current()}
-            >
-              再読み込み
-            </button>
+          onMouseDown={(event) => {
+            if (mode !== "normal" || !normal) return;
+            controller.focus("main");
+            const point = pointAt(event);
+            if (point) normal.click(point);
+          }}
+          onMouseUp={() => {
+            if (mode === "normal") keys.current?.focus();
+          }}
+        >
+          <div
+            ref={host}
+            tabIndex={-1}
+            className="min-h-0 flex-1 overflow-hidden px-3 pb-2"
+            onFocus={() => {
+              if (mode === "input" && controller.snapshot().mode !== "TERMINAL")
+                controller.update({ active: "main", mode: "TERMINAL" });
+            }}
+          />
+          {mode === "normal" && normal && surface.current ? (
+            <NormalOverlay normal={normal} surface={surface.current} />
           ) : null}
         </div>
-      ) : null}
-    </Frame>
+        {guide ? (
+          <div className="flex shrink-0 items-center gap-3 border-t border-line px-3 py-1 text-[13px] text-muted">
+            <span>{guide}</span>
+            {status.kind === "failed" ? (
+              <button
+                type="button"
+                className="rounded-md border border-accent bg-accent px-3 py-0.5 font-bold text-surface"
+                onClick={() => retry.current()}
+              >
+                再読み込み
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </Frame>
+    </div>
   );
 }

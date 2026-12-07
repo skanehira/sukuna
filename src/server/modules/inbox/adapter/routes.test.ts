@@ -397,6 +397,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       counts: { decision: 0, instruction: 1, working: 0 },
       conversations: [{ id: "q-chat", title: "q-chat", ...instruction }],
       issues: [],
+      terminals: [],
     };
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
       urgent: [urgentRow("z", "p"), urgentRow("q-chat", "q"), urgentRow("a", "p")],
@@ -428,6 +429,7 @@ describe("一覧のHTTP APIとSQLite", () => {
               unread: false,
             },
           ],
+          terminals: [],
         },
         qProject,
       ],
@@ -472,9 +474,9 @@ describe("一覧のHTTP APIとSQLite", () => {
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
       urgent: [],
       projects: [
-        { id: "p", name: "project-p", ...empty, conversations: [], issues: [] },
-        { id: "q", name: "project-q", ...empty, conversations: [], issues: [] },
-        { id: "a", name: "last", ...empty, conversations: [], issues: [] },
+        { id: "p", name: "project-p", ...empty, conversations: [], issues: [], terminals: [] },
+        { id: "q", name: "project-q", ...empty, conversations: [], issues: [], terminals: [] },
+        { id: "a", name: "last", ...empty, conversations: [], issues: [], terminals: [] },
       ],
     });
   });

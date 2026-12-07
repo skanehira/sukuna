@@ -32,6 +32,8 @@ export function createWorktreeApi(fetcher: typeof fetch) {
       issueLocation.parse(await request(`/issues/${encodeURIComponent(id)}`)).issue,
     openTerminal: async (input: OpenTerminalInput) =>
       terminalOpenedSchema.parse(await request("/terminals", "POST", input)),
+    endTerminal: (id: string) =>
+      request<undefined>(`/terminals/${encodeURIComponent(id)}`, "DELETE"),
     terminalExists: async (id: string, signal: AbortSignal) => {
       const response = await fetcher(`/api/terminals/${encodeURIComponent(id)}`, {
         method: "HEAD",

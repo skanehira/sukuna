@@ -137,13 +137,14 @@ export function createApp(options: AppOptions): Hono {
   if (options.settings) app.route("/api", createSettingsRoutes(options.settings));
   if (options.inbox) {
     const progress = options.progress;
+    const sessions = options.worktrees?.terminals?.sessions;
     app.route(
       "/api",
-      createInboxRoutes(
-        progress
-          ? { ...options.inbox, progress: (id) => treeProgress(id, progress) }
-          : options.inbox,
-      ),
+      createInboxRoutes({
+        ...options.inbox,
+        ...(progress && { progress: (id: string) => treeProgress(id, progress) }),
+        ...(sessions && { terminals: () => sessions.running() }),
+      }),
     );
   }
   if (options.projects) app.route("/api", createProjectRoutes(options.projects));

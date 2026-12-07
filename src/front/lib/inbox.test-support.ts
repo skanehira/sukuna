@@ -60,6 +60,7 @@ export function inboxFixture(data = board({ urgent: [card()] })) {
         counts: { decision: 1, instruction: 0, working: 0 },
         conversations: [{ id: "c", title: "予約 API の壁打ち", sign: "decision", unread: true }],
         issues: [],
+        terminals: [],
       },
     ],
   };

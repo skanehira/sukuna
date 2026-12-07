@@ -12,7 +12,11 @@ import { ConversationApiError } from "./conversation/api";
 import { parseRoute, type Route } from "./routes";
 import type { StockApi } from "./stock/api";
 import type { StartProject } from "./conversation/start-modal";
-import { openTerminalSchema, terminalOpenedSchema } from "../../shared/api/terminal";
+import {
+  openTerminalSchema,
+  terminalOpenedSchema,
+  type OpenTerminalInput,
+} from "../../shared/api/terminal";
 import type { WorktreeApi } from "./worktree-api";
 import { createWorktreeLocation, worktreeSelection } from "./worktree-location";
 import {
@@ -139,23 +143,46 @@ export function createWorktreeWorkspace({
   }
 
   const compose = createTerminalComposer(controller, findDestination, stock);
+  const openTerminal = async (input: OpenTerminalInput) => {
+    const opened = await api.openTerminal(input);
+    if (input.conversationId || !opened.conversationId) return opened;
+    const destination = await findDestination(opened.conversationId).catch(() => undefined);
+    return destination === null ? { ...opened, conversationId: null } : opened;
+  };
+  const showTerminal = (record: TerminalRecord) => {
+    remember(record.opened.id, record);
+    return controller.navigate(`/terminals/${encodeURIComponent(record.opened.id)}`);
+  };
 
   return {
     selection,
+    openFromTree: async (
+      target: {
+        projectId: string;
+        projectName: string;
+        worktreeId: string | null;
+      },
+      beforeShow: () => void,
+    ) => {
+      const opening = controller.screenOpening();
+      const input = {
+        projectId: target.projectId,
+        worktreeId: target.worktreeId,
+        conversationId: null,
+        cols: 120,
+        rows: 40,
+      };
+      const opened = await openTerminal(input);
+      if (controller.screenOpening() !== opening) return;
+      beforeShow();
+      await showTerminal({ opened, input, projectName: target.projectName });
+    },
     start() {
       const terminalOpen = registerTerminalOpen(
         controller,
         locate,
-        async (input) => {
-          const opened = await api.openTerminal(input);
-          if (input.conversationId || !opened.conversationId) return opened;
-          const destination = await findDestination(opened.conversationId).catch(() => undefined);
-          return destination === null ? { ...opened, conversationId: null } : opened;
-        },
-        (record) => {
-          remember(record.opened.id, record);
-          return controller.navigate(`/terminals/${encodeURIComponent(record.opened.id)}`);
-        },
+        openTerminal,
+        showTerminal,
         read,
       );
       const worktreeList = controller.actions.register({

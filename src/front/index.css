@@ -19,6 +19,17 @@
   --font-mono: "Cica", "JetBrains Mono", ui-monospace, monospace;
 }
 
+.terminal-dark {
+  --color-ground: #16181d;
+  --color-surface: #16181d;
+  --color-raised: #23272f;
+  --color-line: #2c313a;
+  --color-ink: #e1e4ea;
+  --color-muted: #9aa1ae;
+  --color-accent: #8b93ff;
+  --color-sel: #3b4282;
+}
+
 @keyframes buffer-pulse {
   50% {
     opacity: 0.5;
