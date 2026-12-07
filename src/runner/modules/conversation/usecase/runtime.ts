@@ -115,7 +115,8 @@ type ConversationPart =
   | "draft"
   | "background_tasks"
   | "background_wait"
-  | "status_line";
+  | "status_line"
+  | "stage";
 export type RuntimeOptions = {
   store: ConversationStore;
   agent: AgentPort;

@@ -98,23 +98,23 @@ const implementing = working({
 
 describe("一覧のボード", () => {
   it("（US-002）どのカードにも題名とプロジェクト名を出し、要対応のカードには記号と段階と最後の更新からの経過を出す", async () => {
-    mount(inboxFixture(board({ urgent: [card()], chat: [working({})] })));
+    mount(inboxFixture(board({ urgent: [card()], reply: [working({})] })));
     await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
     expect({
       urgent: cardOf("会話: 予約 API の壁打ち").textContent,
-      chat: cardOf("会話: 作業").textContent,
+      reply: cardOf("会話: 作業").textContent,
       unread: within(cardOf("会話: 予約 API の壁打ち")).getByLabelText("未読").textContent,
       sign: within(cardOf("会話: 予約 API の壁打ち")).getByRole("img").getAttribute("aria-label"),
     }).toEqual({
-      urgent: "●会話: 予約 API の壁打ちshop-api?質問 1 件: 期限は?判断待ち 会話1分前",
-      chat: "会話: 作業shop-api·応答 2分 · Read(src/app.ts)",
+      urgent: "●会話: 予約 API の壁打ちshop-api?質問 1 件: 期限は?判断待ち 応答1分前",
+      reply: "会話: 作業shop-api·応答 2分 · Read(src/app.ts)",
       unread: "●",
       sign: "判断待ち",
     });
   });
 
   it("（US-002）要対応が 1 件も無いときは、要対応のカラムに「要対応はありません」を出す", async () => {
-    mount(inboxFixture(board({ chat: [working({})] })));
+    mount(inboxFixture(board({ reply: [working({})] })));
     await screen.findByText("会話: 作業", { exact: true });
     expect(
       within(screen.getByRole("group", { name: "要対応" })).getByText(/はありません$/).textContent,
@@ -159,7 +159,7 @@ describe("一覧のボード", () => {
       card({ key: "issue:i", kind: "issue", id: "i", title: "#42 決済" }),
       "/issues/i",
     ],
-    ["（US-078）作業中の会話のカード", "chat", working({}), "/conversations/work?tail=1"],
+    ["（US-078）作業中の会話のカード", "reply", working({}), "/conversations/work?tail=1"],
     ["（US-078）作業中の issue のカード", "implementing", implementing, "/issues/i?tail=1"],
   ] as const)("%s で Enter を押すと、その画面を開く", async (_, column, value, url) => {
     const { navigate, boardElement } = mount(inboxFixture(board({ [column]: [value] })));
@@ -199,7 +199,7 @@ describe("一覧のボード", () => {
     fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
     const before = boardElement();
     api.inbox.mockResolvedValue(
-      board({ urgent: [next], chat: [working({ key: "conversation:c" })] }),
+      board({ urgent: [next], reply: [working({ key: "conversation:c" })] }),
     );
     await act(() => store.reload());
     await waitFor(() =>
@@ -208,7 +208,7 @@ describe("一覧のボード", () => {
           .getByRole("option", { selected: true })
           .closest("[data-column]")
           ?.getAttribute("data-column"),
-      ).toBe("chat"),
+      ).toBe("reply"),
     );
     expect({ cursor: controller.currentLine()?.id, same: boardElement() === before }).toEqual({
       cursor: "conversation:c",
@@ -270,7 +270,7 @@ describe("一覧のボード", () => {
     fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
     press(boardElement(), "yy");
     await waitFor(() =>
-      expect(copied).toEqual(["会話: 予約 API の壁打ち\n質問 1 件: 期限は?\n判断待ち 会話 1分前"]),
+      expect(copied).toEqual(["会話: 予約 API の壁打ち\n質問 1 件: 期限は?\n判断待ち 応答 1分前"]),
     );
   });
 
@@ -320,6 +320,25 @@ describe("一覧のボードの dd", () => {
       expect(openClosing.mock.calls).toEqual([["c", "予約 API の壁打ち", "main"]]),
     );
     expect(navigate.mock.calls).toEqual([]);
+  });
+
+  it("（US-002）完了のカラムの会話のカードの dd は、締めくくりの確認を開かずに、消し方を知らせる", async () => {
+    const { boardElement, notify, openClosing } = mount(
+      inboxFixture(
+        board({
+          done: [card({ sign: "done", section: null, reason: null, stage: null, closedAt: 0 })],
+        }),
+      ),
+    );
+    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
+    fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
+    press(boardElement(), "dd");
+    await waitFor(() =>
+      expect(notify.mock.calls).toEqual([
+        ["閉じた会話です。消すときは、会話とスレッドの一覧 (Space b) で dd を押します", "error"],
+      ]),
+    );
+    expect(openClosing.mock.calls).toEqual([]);
   });
 
   it("スレッドが判断を待つ完了の issue のカードの dd は、確認を出さずに閉じていることを知らせる", async () => {

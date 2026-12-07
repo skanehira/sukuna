@@ -92,7 +92,7 @@ async function open({
     env,
   );
   await session.load();
-  const progress: ProgressResponse = {
+  let progress: ProgressResponse = {
     conversationId: "c",
     activity: issueStage
       ? {
@@ -146,6 +146,10 @@ async function open({
     session,
     receive,
     receiveEvent,
+    monitor,
+    answer(activity: ProgressResponse["activity"]) {
+      progress = { ...progress, activity };
+    },
     text: () => view.container.textContent,
   };
 }
@@ -224,6 +228,31 @@ it("開発者が始めた会話では、動き・番の経過・トークンの�
   });
   receive({ seq: 1, type: "output_tokens", payload: { tokens: 120 } });
   expect(text()).toBe("✻ 考え中… (8秒 · ↓ 120 トークン)");
+});
+
+it("（US-078）開発者が始めた会話の AI が実装を始めたことを知らせると、工程の変化を受けて読み直し、工程「実装」とその経過を続ける", async () => {
+  const { monitor, text, ...progress } = await open({
+    events: [message(1, start - 8000)],
+    reducedMotion: true,
+  });
+  expect(text()).toBe("✻ 考え中… (8秒)");
+  progress.answer({
+    stage: "implement",
+    stageLabel: "実装",
+    stageStartedAt: start - 3 * 60_000,
+    lastAction: "応答を作成中",
+    lastActionAt: null,
+  });
+  await act(async () => {
+    monitor.receive({
+      topic: "conversation:c",
+      seq: 1,
+      type: "changed",
+      payload: { parts: ["stage"] },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(text()).toBe("✻ 考え中… (8秒) / 実装 3分");
 });
 
 it("issue では工程とその経過を続け、結果の届いていないツールの実行があるあいだはツールを実行中と出す", async () => {

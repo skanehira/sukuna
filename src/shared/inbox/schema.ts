@@ -50,7 +50,7 @@ export const inboxRowSchema = z.strictObject({
 export const columnNames = [
   "draft",
   "urgent",
-  "chat",
+  "reply",
   "prepare",
   "waiting",
   "implementing",

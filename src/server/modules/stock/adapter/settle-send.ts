@@ -1,5 +1,5 @@
 import { setTimeout } from "node:timers/promises";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { err, ok } from "neverthrow";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { conversations } from "../../../../shared/db/schema";
@@ -51,6 +51,23 @@ function settle(
           },
         }));
         const closedAt = saved?.closedAt ?? null;
+        const stageCleared =
+          closedAt !== null &&
+          tx
+            .update(conversations)
+            .set({ stage: null, stageChangedAt: null })
+            .where(
+              and(
+                eq(conversations.id, id),
+                eq(conversations.closedAt, closedAt),
+                isNotNull(conversations.stage),
+                or(
+                  isNull(conversations.stageChangedAt),
+                  lte(conversations.stageChangedAt, closedAt),
+                ),
+              ),
+            )
+            .run().changes === 1;
         const reopened =
           closedAt !== null &&
           tx
@@ -58,7 +75,7 @@ function settle(
             .set({ closedAt: null })
             .where(and(eq(conversations.id, id), eq(conversations.closedAt, closedAt)))
             .run().changes === 1;
-        return { recovered: saved?.response ?? null, reopened };
+        return { recovered: saved?.response ?? null, reopened, stageCleared };
       },
       { behavior: "immediate" },
     );

@@ -8,7 +8,7 @@ import type { BoardColumnView, BoardItem } from "./Board";
 export const columnLabels: Record<ColumnName, string> = {
   draft: "下書き",
   urgent: "要対応",
-  chat: "会話",
+  reply: "応答",
   prepare: "精査・設計",
   waiting: "実装待ち",
   implementing: "実装中",
@@ -252,13 +252,13 @@ export function boardColumns(
       items.push(
         actionItem("expand:done", `ほか ${total - cards.length} 件を表示する`, "board.expand"),
       );
-    if (name === "chat" && extras.start) items.push(extras.start);
+    if (name === "reply" && extras.start) items.push(extras.start);
     return {
       name,
       label: columnLabels[name],
       count: total,
       hot: name === "urgent" && total > 0,
-      empty: name === "chat" && extras.start ? null : `${columnLabels[name]}はありません`,
+      empty: name === "reply" && extras.start ? null : `${columnLabels[name]}はありません`,
       items,
     };
   });

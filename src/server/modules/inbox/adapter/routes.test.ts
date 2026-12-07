@@ -42,7 +42,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       status: 200,
       columns: [
         ["urgent", 2],
-        ["chat", 1],
+        ["reply", 1],
         ["prepare", 0],
         ["waiting", 1],
         ["implementing", 0],
@@ -68,7 +68,7 @@ describe("一覧のHTTP APIとSQLite", () => {
           }),
           expectedCard({ unread: true, status: "応答", notice: "応答" }),
         ],
-        chat: [
+        reply: [
           expectedCard({
             key: "conversation:work",
             id: "work",
@@ -137,7 +137,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     expect(boardOf(body)).toEqual({
       ...emptyBoard,
       urgent: [expectedCard({ ...unreadInstruction, status: "応答", notice: "応答" })],
-      chat: [
+      reply: [
         expectedCard({
           key: "conversation:work",
           id: "work",
@@ -177,7 +177,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     expect(boardOf(body)).toEqual({
       ...emptyBoard,
       urgent: [expectedCard({ status: "応答", notice: "応答" })],
-      chat: [
+      reply: [
         expectedCard({
           key: "conversation:work",
           id: "work",
@@ -209,7 +209,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()));
     expect(await board()).toEqual({
       ...emptyBoard,
-      chat: [
+      reply: [
         expectedCard({
           ...working,
           section: "working",
@@ -255,7 +255,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       urgent: [expectedCard({ status: "済みました", notice: "済みました" })],
     });
   });
-  it("（US-078）開発者が始めた会話で、終わった裏のタスクが残って AI が続きを進めているあいだは、会話のカラムに作業中として返す", async () => {
+  it("（US-078）開発者が始めた会話で、終わった裏のタスクが残って AI が続きを進めているあいだは、応答のカラムに作業中として返す", async () => {
     f.conversation("c", { runState: "idle", lastSeq: 2, recapSeq: 2, backgroundTasks: 1 });
     f.event("c", 1, "user_message", { text: "実装して", origin: "developer" });
     f.event("c", 2, "turn_end");
@@ -264,7 +264,7 @@ describe("一覧のHTTP APIとSQLite", () => {
 
     expect(boardOf(body)).toEqual({
       ...emptyBoard,
-      chat: [
+      reply: [
         expectedCard({
           ...working,
           section: "working",
@@ -620,7 +620,7 @@ describe("一覧のHTTP APIとSQLite", () => {
               runState !== "working"
                 ? "urgent"
                 : state === null
-                  ? "chat"
+                  ? "reply"
                   : state === "implementing"
                     ? "implementing"
                     : "prepare",
@@ -637,7 +637,7 @@ describe("一覧のHTTP APIとSQLite", () => {
                   }),
               status,
               notice: runState === "working" || runState === "stopped" ? "" : status,
-              stage: runState === "working" ? null : state === null ? "会話" : stageNames[state],
+              stage: runState === "working" ? null : state === null ? "応答" : stageNames[state],
               unread: runState !== "working",
               lastActivityAt: 100,
               activity,
@@ -872,7 +872,7 @@ describe("一覧のHTTP APIとSQLite", () => {
               unread: true,
             }),
           ],
-          chat: [
+          reply: [
             expectedCard({
               key: "conversation:w",
               id: "w",
@@ -932,7 +932,7 @@ describe("一覧のHTTP APIとSQLite", () => {
             unread: true,
           }),
         ],
-        chat: [
+        reply: [
           expectedCard({
             key: "conversation:w",
             id: "w",
@@ -1274,7 +1274,7 @@ describe("プロジェクトのボード", () => {
     const expected = (shown: number) => [
       ["draft", 1, [issueCard("draft", 1, "draft")]],
       ["urgent", 0, []],
-      ["chat", 0, []],
+      ["reply", 0, []],
       [
         "prepare",
         2,

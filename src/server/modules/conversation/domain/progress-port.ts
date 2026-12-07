@@ -1,5 +1,5 @@
 import type { Result } from "neverthrow";
-import type { ActivityEvent } from "../../../../shared/activity/stage";
+import type { ActivityEvent, ConversationStage } from "../../../../shared/activity/stage";
 import type { TimelineFilePort } from "./timeline/file-port";
 
 export type ProgressEvent = ActivityEvent & { seq: number };
@@ -9,6 +9,8 @@ export type ProgressConversation = {
   sessionId: string | null;
   cwd: string;
   runState: string;
+  stage: ConversationStage | null;
+  stageChangedAt: number | null;
 };
 export type ProgressIssue = { id: string; state: string };
 export type ProgressError = { code: "not_found" | "internal"; message: string };

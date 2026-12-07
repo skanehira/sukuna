@@ -70,6 +70,7 @@ it("書き込みロックが回復の期限まで続く場合は内部エラー�
   }
   expect((await reconcile("c", attempt, true))._unsafeUnwrap()).toEqual({
     reopened: true,
+    stageCleared: false,
     recovered: { instructions: instruction, questions: [] },
   });
 });
@@ -95,6 +96,7 @@ it("書き込みの制約違反は待たずに内部エラーを返し、その�
   runner.sqlite.exec("DROP TRIGGER unsettled");
   expect((await reconcile("c", attempt, true))._unsafeUnwrap()).toEqual({
     reopened: true,
+    stageCleared: false,
     recovered: { instructions: instruction, questions: [] },
   });
 });

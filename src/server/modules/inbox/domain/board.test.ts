@@ -5,7 +5,6 @@ describe("ボードのカラムと記号", () => {
   it.each([
     ["issue", "design_review", "decision", "design_review", "urgent", "decision"],
     ["conversation", null, "instruction", "turn_ended", "urgent", "instruction"],
-    ["conversation", null, "working", "working", "chat", "working"],
     ["issue", "triage", "working", "flow_waiting", "prepare", "waiting"],
     ["issue", "design", "working", "working", "prepare", "working"],
     ["issue", "implementing", "working", "flow_waiting", "implementing", "waiting"],
@@ -22,8 +21,27 @@ describe("ボードのカラムと記号", () => {
       ).toEqual({ column, sign });
     },
   );
-  it("一覧に載らない会話はカードにしない", () => {
-    expect(boardPlacement("conversation", null, null)).toBeNull();
+  it.each([
+    ["応答", "reply", "reply"],
+    ["設計", "design", "prepare"],
+    ["実装", "implement", "implementing"],
+  ] as const)(
+    "工程の分類が%sの作業中の会話のカードは、%s の工程のカラム %s に作業中として出る",
+    (_label, category, column) => {
+      expect(
+        boardPlacement(
+          "conversation",
+          null,
+          { section: "working", reason: "background_waiting" },
+          { category, closed: false },
+        ),
+      ).toEqual({ column, sign: "working" });
+    },
+  );
+  it("一覧に載らない開いた会話は、工程が実装でもカードにしない", () => {
+    expect(
+      boardPlacement("conversation", null, null, { category: "implement", closed: false }),
+    ).toBeNull();
   });
 });
 
@@ -39,7 +57,10 @@ describe("要対応のカードの止まっている段階", () => {
   ] as const)("issue の状態 %s (停止前 %s) は %s と出す", (state, active, expected) => {
     expect(urgentStage({ state, activeState: active })).toBe(expected);
   });
-  it("会話のカードは「会話」と出す", () => {
-    expect(urgentStage(null)).toBe("会話");
+  it.each([
+    ["reply", "応答"],
+    ["design", "設計"],
+  ] as const)("工程の分類が %s の会話のカードは %s と出す", (category, expected) => {
+    expect(urgentStage(null, category)).toBe(expected);
   });
 });

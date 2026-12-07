@@ -865,6 +865,26 @@ it.each([
     });
   },
 );
+it("AI が実装を始めたと知らせた開発者が始めた会話は、工程を実装、始まりを知らせた時刻で返す", async () => {
+  seedConversation();
+  database.db
+    .update(conversations)
+    .set({ stage: "implement", stageChangedAt: 150 })
+    .where(eq(conversations.id, "chat"))
+    .run();
+  const response = await app().request(
+    "/api/conversations/chat/progress",
+    {},
+    incomingWith("127.0.0.1", 1234),
+  );
+  expect({ status: response.status, body: await response.json() }).toEqual({
+    status: 200,
+    body: {
+      ...absent,
+      activity: { ...absent.activity, stage: "implement", stageLabel: "実装", stageStartedAt: 150 },
+    },
+  });
+});
 it("停止前の記録がないissueは会話なしの進捗を返す", async () => {
   database.db
     .insert(issues)

@@ -124,7 +124,7 @@ export function expectedCard(values: Partial<InboxCard>): InboxCard {
   return {
     ...expectedRow({}),
     sign: "instruction",
-    stage: "会話",
+    stage: "応答",
     closedAt: null,
     progress: null,
     children: null,
@@ -137,7 +137,7 @@ export function boardOf(body: InboxResponse): Record<string, InboxCard[]> {
 }
 export const emptyBoard = {
   urgent: [],
-  chat: [],
+  reply: [],
   prepare: [],
   waiting: [],
   implementing: [],

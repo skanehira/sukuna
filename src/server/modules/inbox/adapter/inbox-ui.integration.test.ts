@@ -87,7 +87,7 @@ describe("一覧のHTTP・SQLite・WebSocketの接続", () => {
             .data?.columns.map((column) => [column.name, column.cards.map((card) => card.key)]),
         ).toEqual([
           ["urgent", []],
-          ["chat", ["conversation:c"]],
+          ["reply", ["conversation:c"]],
           ["prepare", []],
           ["waiting", []],
           ["implementing", []],
@@ -121,7 +121,7 @@ describe("一覧のHTTP・SQLite・WebSocketの接続", () => {
             .data?.columns.map((column) => [column.name, column.cards.map((card) => card.key)]),
         ).toEqual([
           ["urgent", ["conversation:c"]],
-          ["chat", []],
+          ["reply", []],
           ["prepare", []],
           ["waiting", []],
           ["implementing", []],

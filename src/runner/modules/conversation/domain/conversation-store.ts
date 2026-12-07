@@ -11,6 +11,7 @@ import type {
   StoredEvent,
 } from "../../../../shared/events";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
+import type { ConversationStage } from "../../../../shared/activity/stage";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
 import type { ConversationStatusLine, UsageWindows } from "../../../../shared/status-line";
 export type ConversationKind = "chat" | "triage" | "design" | "impl" | "thread";
@@ -91,6 +92,10 @@ export interface ConversationStore {
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[];
   firstInstruction(id: string, seq: number): string | null;
   replaceTitle(id: string, from: string, to: string): boolean;
+  conversationStage(
+    id: string,
+  ): { stage: ConversationStage | null; closedAt: number | null } | null;
+  saveConversationStage(id: string, stage: ConversationStage, at: number): void;
   latestStopSeq(id: string): number | null;
   append(id: string, event: ConversationEvent, now: number): StoredEvent | null;
   stageAccepted(instruction: AcceptedInstruction): void;

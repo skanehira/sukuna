@@ -29,6 +29,9 @@ export function confirmWithdraw(
   });
 }
 
+export const closedConversationNotice =
+  "閉じた会話です。消すときは、会話とスレッドの一覧 (Space b) で dd を押します";
+
 export const closedIssueNotice = (number: number) =>
   `#${number} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`;
 
@@ -79,7 +82,8 @@ export function registerCardActions(
         const { card, column } = found;
         const issue = card.issue;
         if (issue === null) {
-          actions.openClosing(card.id, card.title.replace(/^会話: /, ""), context.window);
+          if (column === "done") controller.notify(closedConversationNotice, "error");
+          else actions.openClosing(card.id, card.title.replace(/^会話: /, ""), context.window);
           return true;
         }
         if (issue.state !== "done" && issue.state !== "withdrawn") {

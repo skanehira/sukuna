@@ -556,7 +556,7 @@ it.each([
     const inboxTitle = "会話: 作業中の予約 API";
     const { store } = inboxFixture(
       board({
-        chat: [
+        reply: [
           card({
             id: "c1",
             key: "conversation:c1",

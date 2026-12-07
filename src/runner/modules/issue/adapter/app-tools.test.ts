@@ -44,6 +44,29 @@ describe("issue のアプリツール", () => {
     if (result?.type !== "tool_result") throw new Error("ツール結果がありません");
     return { id, payload: result.payload };
   }
+  it("開発者が始めた会話の AI が工程を知らせると、工程を保存して、会話の工程の変化を知らせる", async () => {
+    const { id, payload } = await callTool("report_conversation_stage", { stage: "implement" });
+    expectReply(payload, "記録しました");
+    const stageNotices = () =>
+      f.notices.filter(
+        (notice) =>
+          notice.kind === "conversation_parts" &&
+          notice.conversation_id === id &&
+          notice.parts.includes("stage"),
+      );
+    await f.waitNotice(() => stageNotices().length > 0);
+    expect({
+      stage: f.db
+        .select({ stage: conversations.stage })
+        .from(conversations)
+        .where(eq(conversations.id, id))
+        .get(),
+      notices: stageNotices(),
+    }).toEqual({
+      stage: { stage: "implement" },
+      notices: [{ kind: "conversation_parts", conversation_id: id, parts: ["stage"] }],
+    });
+  });
   it.each([true, false])(
     "AI の作成はプロジェクトの merge 既定 %s を使い、会話と created の記録を残す",
     async (confirmBeforeMergeDefault) => {
@@ -585,7 +608,17 @@ describe("issue のアプリツール", () => {
     ]);
   });
   it.each([
-    ["chat", ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"]],
+    [
+      "chat",
+      [
+        "issue_get",
+        "issue_list",
+        "issue_create",
+        "issue_update",
+        "issue_comment",
+        "report_conversation_stage",
+      ],
+    ],
     ["thread", ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"]],
     [
       "triage",

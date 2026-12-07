@@ -35,6 +35,7 @@ export async function assembleProgress(
     issueState: issue?.state ?? null,
     events: issue?.events ?? [],
     turnStartedAt,
+    conversation: { stage: conversation.stage, changedAt: conversation.stageChangedAt },
   });
   const read =
     conversation.sessionId === null

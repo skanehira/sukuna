@@ -20,6 +20,7 @@ import { testEnvironment } from "../../../../test/directories";
 import type { LogEntry } from "../../../../shared/log";
 import { issueInstructions } from "../../issue/domain/issue-instructions";
 import { questionGuidance } from "../domain/question-guidance";
+import { stageInstructions } from "../../conversation/domain/stage-instructions";
 import type { Origin } from "../../../../shared/events";
 import type { RuntimeSignal } from "../../conversation/usecase/runtime";
 import type { SummaryInput } from "../domain/summarizer-port";
@@ -187,7 +188,7 @@ it("US-073: AI の番が、何を決めるか分かる文章の質問で終わ�
       additionalDirectories: f.agent.opened[0]?.additionalDirectories,
     }).toEqual({
       sent: ["最初の相談"],
-      appendSystemPrompt: `${issueInstructions()}\n\n${questionGuidance()}`,
+      appendSystemPrompt: `${issueInstructions()}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}`,
       additionalDirectories: undefined,
     });
     expect(f.notices).toContainEqual({

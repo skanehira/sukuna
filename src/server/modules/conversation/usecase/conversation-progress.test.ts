@@ -32,7 +32,15 @@ it("木の割合は、会話のイベントを読まずに、タイムライン�
   const deps: ProgressDependencies = {
     repository: {
       findConversation: () =>
-        ok({ id: "impl", kind: "impl", sessionId: "s", cwd: "/p", runState: "working" }),
+        ok({
+          id: "impl",
+          kind: "impl",
+          sessionId: "s",
+          cwd: "/p",
+          runState: "working",
+          stage: null,
+          stageChangedAt: null,
+        }),
       findIssue: () => ok(null),
       listIssueConversations: () => ok([]),
       conversationEvents: () => err({ code: "internal", message: "読まない" }),

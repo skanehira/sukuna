@@ -141,7 +141,7 @@ describe("プロジェクトのボード", () => {
       urgent: within(columnOf("要対応")).getByRole("option").textContent,
       draft: within(columnOf("下書き")).getByRole("option").textContent,
     }).toEqual({
-      columns: ["下書き", "要対応", "会話", "精査・設計", "実装待ち", "実装中", "完了"],
+      columns: ["下書き", "要対応", "応答", "精査・設計", "実装待ち", "実装中", "完了"],
       urgent: "#2 項目 2?設計の承認判断待ち 設計レビュー1分前",
       draft: "#9 項目 9~下書き · 1分前",
     });
@@ -189,15 +189,15 @@ describe("プロジェクトのボード", () => {
     expect(notify.mock.calls).toEqual([["依存する #43、#45 を停止中にしました", "info"]]);
   });
 
-  it("何も無いときは、どのカラムも空のまま会話のカラムに「会話を始める」だけを出し、404 では一覧に戻れる", async () => {
+  it("何も無いときは、どのカラムも空のまま応答のカラムに「会話を始める」だけを出し、404 では一覧に戻れる", async () => {
     const { store, api } = fixture();
     await screen.findByText("＋ 会話を始める", { exact: true });
     expect({
-      chat: within(columnOf("会話"))
+      reply: within(columnOf("応答"))
         .getAllByRole("option")
         .map((o) => o.textContent),
       empty: within(columnOf("精査・設計")).getByText("精査・設計はありません").textContent,
-    }).toEqual({ chat: ["＋ 会話を始める"], empty: "精査・設計はありません" });
+    }).toEqual({ reply: ["＋ 会話を始める"], empty: "精査・設計はありません" });
     const { InboxApiError } = await import("../lib/inbox-store");
     api.inbox.mockRejectedValue(
       new InboxApiError("not_found", "プロジェクトが見つかりません。読み直してください。"),
@@ -209,14 +209,14 @@ describe("プロジェクトのボード", () => {
     expect(screen.getByRole("button", { name: "一覧へ戻る" })).toBeEnabled();
   });
 
-  it("会話のカラムの最後の「会話を始める」の Enter で、プロジェクトのディレクトリの会話を始めて開き、メッセージは出さない", async () => {
+  it("応答のカラムの最後の「会話を始める」の Enter で、プロジェクトのディレクトリの会話を始めて開き、メッセージは出さない", async () => {
     const { boardElement, navigate, notify, startConversation } = fixture(
       projectBoard({
-        chat: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
+        reply: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
       }),
     );
     await screen.findByText("＋ 会話を始める", { exact: true });
-    expect(within(columnOf("会話")).getAllByRole("option").at(-1)?.textContent).toBe(
+    expect(within(columnOf("応答")).getAllByRole("option").at(-1)?.textContent).toBe(
       "＋ 会話を始める",
     );
     placeCursor("＋ 会話を始める");
@@ -253,7 +253,7 @@ describe("プロジェクトのボード", () => {
     api.inbox.mockResolvedValue(
       projectBoard({
         prepare: [issueCard("i", 42)],
-        chat: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
+        reply: [card({ key: "conversation:w", id: "w", title: "会話: 作業", sign: "working" })],
       }),
     );
     await act(() => store.reload());

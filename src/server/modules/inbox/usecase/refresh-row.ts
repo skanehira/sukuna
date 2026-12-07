@@ -77,6 +77,7 @@ export function refreshRow(
         issueState: issue === null ? null : issueActiveState(issue),
         events: issue?.events ?? [],
         turnStartedAt,
+        conversation: { stage: conversation.stage, changedAt: conversation.stageChangedAt },
       }),
       ...action,
     };

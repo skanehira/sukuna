@@ -4,6 +4,7 @@ import {
   formatStageElapsed,
   formatTurnElapsed,
   resolveStage,
+  stageCategory,
   type ActivityEvent,
 } from "./stage";
 
@@ -48,6 +49,23 @@ describe("作業の工程", () => {
       stageStartedAt,
     });
   });
+
+  it.each<[string, "implement" | "reply", string, string, number]>([
+    ["AI が実装を始めたと知らせた", "implement", "implement", "実装", 300],
+    ["AI が応答に戻したと知らせた", "reply", "reply", "応答", 500],
+  ])(
+    "開発者が始めた会話で%s後に、開発者の発言で番が始まっても、工程と始まりは知らせた工程で決まる",
+    (_case, conversationStage, stage, stageLabel, stageStartedAt) => {
+      expect(
+        resolveStage({
+          issueState: null,
+          events: [],
+          turnStartedAt: 500,
+          conversation: { stage: conversationStage, changedAt: 300 },
+        }),
+      ).toEqual({ stage, stageLabel, stageStartedAt });
+    },
+  );
 
   it("再実装の開始が古い段階より新しければ開始時刻を使う", () => {
     expect(
@@ -96,6 +114,10 @@ it("状態変更と段階変更は対応する種類と状態の記録だけを�
       ],
     }),
   ).toEqual({ stage: "review", stageLabel: "レビュー", stageStartedAt: 10 });
+});
+
+it("開発者が始めた会話で AI が応答に戻したと知らせた工程は、応答に分類する", () => {
+  expect(stageCategory("reply")).toBe("reply");
 });
 
 it.each([
