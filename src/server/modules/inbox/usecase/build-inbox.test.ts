@@ -173,6 +173,67 @@ describe("ボードの組み立て", () => {
       ],
     ]);
   });
+  it("（US-002）一覧を開いたまま、AI が作業を進めても、開発者が要対応のカードを開いて読んでも、カラムと判断待ちか指示待ちかと優先度のどれも変わらないカードの並びは変わらない", async () => {
+    const chat = (id: string, runState: string, lastReadSeq: number, lastActivityAt: number) =>
+      implConversation({
+        id,
+        kind: "chat",
+        issueId: null,
+        runState,
+        lastSeq: 1,
+        lastReadSeq,
+        lastActivityAt,
+        events: [{ seq: 1, type: "assistant_text", payload: {}, createdAt: 10 }],
+      });
+    const columns = async (conversations: InboxConversation[]) => {
+      const board = await buildInbox(
+        { flowPaused: false, projects: [project({ conversations })] },
+        deps,
+        { allClosed: false },
+      );
+      return ["urgent", "chat"].map((name) =>
+        columnOf(board, name)?.cards.map((c) => [c.key, c.section, c.unread, c.lastActivityAt]),
+      );
+    };
+    const before = await columns([
+      chat("c1", "idle", 1, 10),
+      chat("c2", "idle", 1, 10),
+      chat("c3", "idle", 1, 10),
+      chat("c4", "working", 1, 10),
+      chat("c5", "working", 1, 10),
+    ]);
+    const after = await columns([
+      chat("c1", "idle", 0, 10),
+      chat("c2", "idle", 1, 50),
+      chat("c3", "idle", 1, 10),
+      chat("c4", "working", 1, 60),
+      chat("c5", "working", 1, 10),
+    ]);
+    expect([before, after]).toEqual([
+      [
+        [
+          ["conversation:c3", "instruction", false, 10],
+          ["conversation:c2", "instruction", false, 10],
+          ["conversation:c1", "instruction", false, 10],
+        ],
+        [
+          ["conversation:c5", "working", false, 10],
+          ["conversation:c4", "working", false, 10],
+        ],
+      ],
+      [
+        [
+          ["conversation:c3", "instruction", false, 10],
+          ["conversation:c2", "instruction", false, 50],
+          ["conversation:c1", "instruction", true, 10],
+        ],
+        [
+          ["conversation:c5", "working", false, 10],
+          ["conversation:c4", "working", false, 60],
+        ],
+      ],
+    ]);
+  });
   it("完了と取り下げのカードは、閉じた時刻と、残した worktree のうち消していないものの id とパスを持ち、ほかの状態のカードは持たない", async () => {
     const board = await buildInbox(
       {
