@@ -41,7 +41,10 @@ test("ツリーで題名が幅に収まらない会話の行は 1 行のまま�
 }) => {
   await page.goto("/");
   const tree = page.getByRole("region", { name: "sukuna", exact: true });
-  const row = tree.locator('[role="option"]').filter({ hasText: longTitle });
+  const row = tree
+    .locator('[role="option"]')
+    .filter({ hasText: longTitle })
+    .filter({ hasText: /tt$/ });
   await expect(row).toHaveCount(1);
   const rowText = row.locator(".item-text");
   expect(await row.evaluate((element) => element.getBoundingClientRect().height)).toBe(26);
