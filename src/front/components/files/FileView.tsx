@@ -7,7 +7,13 @@ import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
 import type { FileScope, FileViewContext } from "../../lib/files/context";
-import { fileSyntax, isMarkdown, singleLine, sizeLabel } from "../../lib/files/display";
+import {
+  fileSyntax,
+  fileViewName,
+  isMarkdown,
+  singleLine,
+  sizeLabel,
+} from "../../lib/files/display";
 import { markdownPreview } from "../../lib/files/markdown-decorations";
 import { markdownImageBase } from "../../lib/files/markdown-images";
 import { relativeFilePath } from "../../lib/files/path-at-cursor";
@@ -79,7 +85,7 @@ export function FileView({
   const opening = useRef(initialContent === undefined ? null : scope);
   const markdown = isMarkdown(path);
   const { data, error, isValidating, mutate } = useSWR(
-    ["file-content", id, path],
+    ["file-content", files.range, id, path],
     async () => {
       try {
         return await files.api.content(id, path);
@@ -99,7 +105,7 @@ export function FileView({
   );
   const compare = useSWR(
     data && !error && !isValidating && !changed && checksRequested > dismissedCheck
-      ? ["file-change-check", id, path, checksRequested]
+      ? ["file-change-check", files.range, id, path, checksRequested]
       : null,
     async () => {
       comparison.current?.abort();
@@ -137,8 +143,15 @@ export function FileView({
   });
   const lines = useMemo(() => contentLines(data, error), [data, error]);
   const preview = useMemo(
-    () => [markdownPreview, markdownImageBase.of({ conversation: id, file: watchedPath })],
-    [id, watchedPath],
+    () => [
+      markdownPreview,
+      markdownImageBase.of(
+        files.range === "project"
+          ? { project: id, file: watchedPath }
+          : { conversation: id, file: watchedPath },
+      ),
+    ],
+    [files.range, id, watchedPath],
   );
   const available = error ? false : data !== undefined ? true : undefined;
   useEffect(() => {
@@ -193,7 +206,7 @@ export function FileView({
       : null;
   const title = `${singleLine(path)}  ${data && !error ? `${sizeLabel(data.size)}  ` : ""}読み取り専用`;
   const initial = Math.min(startLine, lines.length - 1);
-  const view = markdown ? "markdown-file" : "file";
+  const view = fileViewName(files.range, path);
   return (
     <Frame title={title} side="main" active>
       {updateNotice ? (

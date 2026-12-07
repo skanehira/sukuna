@@ -43,6 +43,8 @@ export type ScreenContent =
 export type ScreenLoader = (route: Route) => Promise<ScreenContent>;
 
 const openingCache = { provider: () => new Map() };
+const opensFile = (route: Route) =>
+  route.view === "file" && (route.kind === "conversation" || route.kind === "project");
 class ScreenNetworkError extends Error {
   readonly cached: ReadyScreen | undefined;
   constructor(message: string, cached?: ReadyScreen) {
@@ -90,7 +92,7 @@ export function App({
   const statusText = useStatusLine(statusLine);
   const cache = requestsConversationTail(route)
     ? openingCache
-    : route.kind === "conversation" && route.view === "file"
+    : opensFile(route)
       ? fileVisit
       : undefined;
   const screen = (
@@ -241,7 +243,7 @@ function MainWindow({
             message={serverRecovery?.message ?? failure.message}
             onHome={onHome}
             onReload={reload}
-            keyboardBuffer={route.kind === "conversation" && route.view === "file"}
+            keyboardBuffer={opensFile(route)}
           />
         ) : isLoading ? (
           requestsConversationTail(route) ? (

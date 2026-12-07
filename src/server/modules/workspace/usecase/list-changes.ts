@@ -9,7 +9,7 @@ export async function listChanges(
   id: string,
   deps: WorkspaceDependencies,
 ): Promise<Result<ChangesResponse, WorkspaceError>> {
-  const context = await workspaceContext(id, deps);
+  const context = await workspaceContext({ kind: "conversation", id }, deps);
   if (context.isErr()) return err(context.error);
   const events = deps.repository.diffs(id);
   if (events.isErr()) return err(events.error);

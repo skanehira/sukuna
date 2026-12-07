@@ -7,6 +7,7 @@ import { listChanges } from "../usecase/list-changes";
 import { readFile } from "../usecase/read-file";
 import { readLocalImage, readWorkspaceImage, type ImageFile } from "../usecase/read-image";
 import { searchContent } from "../usecase/search-content";
+import type { WorkspaceScope } from "../usecase/workspace-context";
 
 function response<T>(c: Context, result: Result<T, WorkspaceError>) {
   const status = { invalid_input: 400, not_found: 404, conflict: 409, internal: 500 } as const;
@@ -51,30 +52,39 @@ export function createLocalImageRoutes(deps: WorkspaceDependencies): Hono {
   return app;
 }
 
-export function createWorkspaceRoutes(deps: WorkspaceDependencies): Hono {
-  const app = new Hono();
-  app.get("/:id/files", async (c) => {
-    return response(c, await listFiles(c.req.param("id"), deps));
-  });
+function addFileRoutes(app: Hono, kind: WorkspaceScope["kind"], deps: WorkspaceDependencies) {
+  const scope = (c: Context): WorkspaceScope => ({ kind, id: c.req.param("id") ?? "" });
+  app.get("/:id/files", async (c) => response(c, await listFiles(scope(c), deps)));
   app.get("/:id/files/content", async (c) =>
-    response(c, await readFile(c.req.param("id"), c.req.query("path") ?? "", deps)),
+    response(c, await readFile(scope(c), c.req.query("path") ?? "", deps)),
   );
   app.get("/:id/files/image", (c) =>
-    imageResponse(c, () => readWorkspaceImage(c.req.param("id"), c.req.query("path") ?? "", deps)),
+    imageResponse(c, () => readWorkspaceImage(scope(c), c.req.query("path") ?? "", deps)),
   );
-  app.get("/:id/directory", async (c) =>
-    response(c, await listDirectory(c.req.param("id"), c.req.query("path") ?? "", deps)),
-  );
-  app.get("/:id/changes", async (c) => response(c, await listChanges(c.req.param("id"), deps)));
   app.get("/:id/search", async (c) =>
     response(
       c,
       await searchContent(
-        c.req.param("id"),
+        scope(c),
         { mode: c.req.query("mode") ?? "", q: c.req.query("q") ?? "" },
         deps,
       ),
     ),
   );
+}
+
+export function createWorkspaceRoutes(deps: WorkspaceDependencies): Hono {
+  const app = new Hono();
+  addFileRoutes(app, "conversation", deps);
+  app.get("/:id/directory", async (c) =>
+    response(c, await listDirectory(c.req.param("id"), c.req.query("path") ?? "", deps)),
+  );
+  app.get("/:id/changes", async (c) => response(c, await listChanges(c.req.param("id"), deps)));
+  return app;
+}
+
+export function createProjectFileRoutes(deps: WorkspaceDependencies): Hono {
+  const app = new Hono();
+  addFileRoutes(app, "project", deps);
   return app;
 }

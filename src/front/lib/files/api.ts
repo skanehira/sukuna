@@ -28,14 +28,17 @@ export type FilesApi = {
   threads(this: void, id: string, signal: AbortSignal): Promise<Thread[]>;
 };
 
-export function createFilesApi(fetcher: typeof fetch): FilesApi {
+export function createFilesApi(
+  fetcher: typeof fetch,
+  collection: "conversations" | "projects" = "conversations",
+): FilesApi {
   async function get<T>(
     id: string,
     suffix: string,
     schema: z.ZodType<T>,
     signal?: AbortSignal,
   ): Promise<T> {
-    const response = await fetcher(`/api/conversations/${encodeURIComponent(id)}${suffix}`, {
+    const response = await fetcher(`/api/${collection}/${encodeURIComponent(id)}${suffix}`, {
       signal,
     });
     const value = await response.json().catch(() => null);

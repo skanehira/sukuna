@@ -7,10 +7,13 @@ export type RightView = {
   title?: string;
 };
 export type RightState = { current: RightView | null; stack: RightView[] };
+export const projectFileTreeView = "project-file-tree";
 export const isThreadRight = (view: RightView) =>
   view.view === "thread" || view.view === "stock-thread";
 export const isSubagentRight = (view: RightView) =>
   view.view === "subagents" || view.view === "subagent";
+const isFileTree = (view: RightView) =>
+  view.view === "file-tree" || view.view === projectFileTreeView;
 const followsConversation = (view: RightView) => isThreadRight(view) || isSubagentRight(view);
 export const isTimelineView = (view: string): view is "timeline" | "timeline-task" =>
   view === "timeline" || view === "timeline-task";
@@ -53,8 +56,15 @@ export class RightWindow {
   }
   navigate(kind: string, target: string): void {
     this.revision++;
+    if (kind === "project-file") {
+      this.current =
+        this.current && isFileTree(this.current) ? { view: projectFileTreeView, target } : null;
+      this.stack = [];
+      return;
+    }
     const related = (view: RightView) =>
       !transient(view) &&
+      !(kind === "issue" && isFileTree(view)) &&
       (!followsConversation(view) ||
         ((kind === "conversation" ||
           kind === "file" ||
@@ -70,7 +80,12 @@ export class RightWindow {
       this.close();
       return;
     }
-    const retarget = (view: RightView) => (followsConversation(view) ? view : { ...view, target });
+    const retarget = (view: RightView) =>
+      isFileTree(view)
+        ? { view: "file-tree", target }
+        : followsConversation(view)
+          ? view
+          : { ...view, target };
     this.current = retarget(this.current);
     this.stack = this.stack.map(retarget);
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { RightWindow } from "./right-window";
+import { projectFileTreeView, RightWindow } from "./right-window";
 import { BufferController } from "./controller";
 import { PositionStore } from "./position-store";
 import { JumpHistory } from "./jump-history";
@@ -39,6 +39,31 @@ describe("右のウィンドウ", () => {
       stack: [{ view: "toc", target: "c1" }, list],
     });
     right.navigate("conversation", "c2");
+    expect(right.state()).toEqual({ current: null, stack: [] });
+  });
+  it("（US-066）ファイルツリーを開いたまま issue の画面へ移ると、ツリーが閉じる", () => {
+    const right = new RightWindow();
+    right.open({ view: "file-tree", target: "c1" });
+    right.open({ view: "toc", target: "c1" });
+    right.navigate("issue", "i1");
+    expect(right.state()).toEqual({ current: { view: "toc", target: "i1" }, stack: [] });
+    right.open({ view: projectFileTreeView, target: "p1" });
+    right.navigate("issue", "i2");
+    expect(right.state()).toEqual({ current: null, stack: [] });
+  });
+  it("プロジェクトのファイルの画面へ移るとツリーだけをそのプロジェクトのツリーにして保ち、会話へ移ると会話のツリーにする", () => {
+    const right = new RightWindow();
+    right.open({ view: "toc", target: "c1" });
+    right.open({ view: "file-tree", target: "c1" });
+    right.navigate("project-file", "p1");
+    expect(right.state()).toEqual({
+      current: { view: projectFileTreeView, target: "p1" },
+      stack: [],
+    });
+    right.navigate("conversation", "c2");
+    expect(right.state()).toEqual({ current: { view: "file-tree", target: "c2" }, stack: [] });
+    right.open({ view: "toc", target: "c2" });
+    right.navigate("project-file", "p1");
     expect(right.state()).toEqual({ current: null, stack: [] });
   });
   it("issue の会話のサブエージェントの表示は、同じ issue の再読み込みでは保ち、別の issue へ移ると閉じる", () => {

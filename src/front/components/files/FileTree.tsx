@@ -34,18 +34,19 @@ export function FileTree({
   currentPath?: string;
 }) {
   const { id, cwd } = scope;
+  const conversation = files.range === "conversation";
   const [lastSeq] = useState(scope.lastSeq);
   const [expanded, setExpanded] = useState(() => revealParents(files.treeFolders(id), currentPath));
   const [placement, select] = useState(() => (currentPath ? { id: currentPath } : undefined));
   const [diffs, setDiffs] = useState<ReadonlySet<string>>(() => new Set());
-  const { data, error, mutate } = useSWR(["file-tree", id], () => files.api.list(id), {
+  const { data, error, mutate } = useSWR(["file-tree", files.range, id], () => files.api.list(id), {
     revalidateOnMount: true,
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     shouldRetryOnError: false,
     dedupingInterval: 0,
   });
-  const { data: changes, mutate: reloadChanges } = useFileChanges(files.api, id);
+  const { data: changes, mutate: reloadChanges } = useFileChanges(files.api, id, conversation);
   const root = useMemo(() => buildFileTree(data?.files ?? []), [data]);
   const rows = useMemo(() => visibleFileTree(root, expanded), [root, expanded]);
   const toggle = useCallback(
@@ -120,11 +121,15 @@ export function FileTree({
       totalChanges.add(path);
     });
     return [
-      {
-        kind: "menu",
-        text: `AI が変えた箇所 (${totalChanges.size} ファイル)`,
-        open: () => files.openChanges(id),
-      },
+      ...(conversation
+        ? [
+            {
+              kind: "menu" as const,
+              text: `AI が変えた箇所 (${totalChanges.size} ファイル)`,
+              open: () => files.openChanges(id),
+            },
+          ]
+        : []),
       ...(data?.truncated
         ? [
             {
@@ -152,18 +157,18 @@ export function FileTree({
         kind: "tree",
         id: path,
         text: `${"  ".repeat(depth)}${folder ? (expanded.has(path) ? "▾ " : "▸ ") : "  "}${singleLine(name)}`,
-        ...(changed.has(path) && !folder ? { mark: "●" } : {}),
+        ...(conversation && changed.has(path) && !folder ? { mark: "●" } : {}),
         open: folder ? () => toggle(path, !expanded.has(path)) : () => files.openFile(id, path, 1),
       })),
     ];
-  }, [data, changes, diffs, error, expanded, files, id, rows, toggle]);
+  }, [conversation, data, changes, diffs, error, expanded, files, id, rows, toggle]);
   return (
     <Frame title="ファイル" side="right">
       <ItemWindow
         lines={lines}
         viewName="file-tree"
         side="right"
-        posKey={`/conversations/${id}:right:file-tree`}
+        posKey={`/${conversation ? "conversations" : "projects"}/${id}:right:file-tree`}
         placement={placement}
         ready={data !== undefined}
         onReady={() => {}}

@@ -19,7 +19,11 @@ export function createStockQuoteCheck(db: OpenedDatabase["db"]) {
   const workspace = createWorkspaceDependencies(() => db);
   return async ({ quote, conversationId }: OutgoingStock) => {
     if (quote.kind !== "file") return false;
-    const result = await readFile(conversationId, quote.path, workspace);
+    const result = await readFile(
+      { kind: "conversation", id: conversationId },
+      quote.path,
+      workspace,
+    );
     return isStale(
       quote,
       result.isOk() && result.value.kind === "text" ? result.value.content : undefined,

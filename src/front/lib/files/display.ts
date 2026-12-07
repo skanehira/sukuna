@@ -9,6 +9,18 @@ export function isMarkdown(path: string): boolean {
   return /\.(md|markdown)$/i.test(path);
 }
 
+export const fileViewNames: readonly string[] = [
+  "file",
+  "markdown-file",
+  "project-file",
+  "project-markdown-file",
+];
+
+export function fileViewName(range: "conversation" | "project", path: string): string {
+  const view = isMarkdown(path) ? "markdown-file" : "file";
+  return range === "project" ? `project-${view}` : view;
+}
+
 export async function fileSyntax(path: string): Promise<Extension> {
   const { languages } = await import("@codemirror/language-data");
   const language = LanguageDescription.matchFilename(languages, path.split("/").at(-1) ?? "");

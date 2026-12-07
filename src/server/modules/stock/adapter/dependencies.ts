@@ -51,7 +51,7 @@ export function createStockDependencies(options: {
   };
   return {
     repository: createStockRepository(() => options.database().db),
-    readFile: (id, path) => readFile(id, path, options.workspace),
+    readFile: (id, path) => readFile({ kind: "conversation", id }, path, options.workspace),
     stockSendAttempt: randomUUID,
     send: (id, input, attemptId) =>
       forward(`/conversations/${encodeURIComponent(id)}/stock/send`, stockSendResponseSchema, {

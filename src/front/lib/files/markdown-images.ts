@@ -22,7 +22,7 @@ const IMAGE_ROW = "cm-md-images";
 const BAND_CLASS: Record<Band, string> = { ai: "cm-md-images-ai", you: "cm-md-images-you" };
 const CELL_IMAGE = "cm-md-cell-image";
 
-export type ImageBase = { conversation: string; file?: string };
+export type ImageBase = { conversation: string; file?: string } | { project: string; file: string };
 export type MarkdownImage = {
   alt: string;
   url: string | null;
@@ -65,7 +65,11 @@ export function imageUrl(location: string, base: ImageBase | null): string | nul
     return `/api/local-images?path=${encodeURIComponent(path)}`;
   if (!base) return null;
   const relative = normalize(base.file ? `${folder(base.file)}/${path}` : path);
-  return `/api/conversations/${encodeURIComponent(base.conversation)}/files/image?path=${encodeURIComponent(relative)}`;
+  const scope =
+    "project" in base
+      ? `projects/${encodeURIComponent(base.project)}`
+      : `conversations/${encodeURIComponent(base.conversation)}`;
+  return `/api/${scope}/files/image?path=${encodeURIComponent(relative)}`;
 }
 
 type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];

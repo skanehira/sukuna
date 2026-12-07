@@ -3,17 +3,22 @@ import type { FilesResponse } from "../../../../shared/files";
 import { guardPath } from "../domain/path-guard";
 import type { WorkspaceDependencies, WorkspaceError } from "../domain/ports";
 import { normalizeDiffs } from "./normalize-diffs";
-import { workspaceContext } from "./workspace-context";
+import { workspaceContext, type WorkspaceScope } from "./workspace-context";
 
 export async function listFiles(
-  id: string,
+  scope: WorkspaceScope,
   deps: WorkspaceDependencies,
 ): Promise<Result<FilesResponse, WorkspaceError>> {
-  const context = await workspaceContext(id, deps);
+  const context = await workspaceContext(scope, deps);
   if (context.isErr()) return err(context.error);
   const result = await deps.search.files(context.value.cwd);
   if (result.isErr()) return err(result.error);
-  const events = deps.repository.diffs(id);
+  const listed = {
+    files: result.value.slice(0, 20_000),
+    truncated: result.value.length > 20_000,
+  };
+  if (scope.kind === "project") return ok({ ...listed, changed: [] });
+  const events = deps.repository.diffs(scope.id);
   if (events.isErr()) return err(events.error);
   const normalized = await normalizeDiffs(context.value.cwd, events.value, deps.fs);
   if (normalized.isErr()) return err(normalized.error);
@@ -31,9 +36,5 @@ export async function listFiles(
     }
     if (!info.value.directory) changed.push(path);
   }
-  return ok({
-    files: result.value.slice(0, 20_000),
-    truncated: result.value.length > 20_000,
-    changed,
-  });
+  return ok({ ...listed, changed });
 }

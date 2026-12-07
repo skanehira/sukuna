@@ -3,7 +3,7 @@ import { queuedStockIds } from "../../../shared/conversation/api";
 import { conversationActionHelp, conversationCommands } from "./keymap";
 import type { ReadyScreen, ScreenLoader } from "../../App";
 import type { ServerMessage } from "../../../shared/ws";
-import { isTimelineView, type RightView } from "../../buffer/right-window";
+import { isTimelineView, projectFileTreeView, type RightView } from "../../buffer/right-window";
 import { listDeleteAction } from "../../components/lifecycle/ConversationList";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { createLifecycleWorkspace, type LifecycleOptions } from "../lifecycle/workspace";
@@ -49,6 +49,7 @@ export function createConversationWorkspace(
   {
     recap,
     files: filesApi,
+    projectFiles,
     lifecycle: lifecycleOptions,
     settingsChanged,
     inbox,
@@ -65,6 +66,7 @@ export function createConversationWorkspace(
     inbox?: Pick<InboxStore, "reload" | "receive">;
     notifications?: { receive(message: ServerMessage): void; reload(): Promise<void> };
     files?: FilesApi;
+    projectFiles?: FilesApi;
     verifyConnection?: (signal: AbortSignal) => Promise<boolean>;
     stock?: StockApi;
     screenProject?: (route: Route) => StartProject | null;
@@ -256,6 +258,7 @@ export function createConversationWorkspace(
     fileRealtime &&
     createFilesWorkspace({
       api: filesApi,
+      projectApi: projectFiles,
       controller,
       scope: (id) => {
         const conversation = storedConversation(id);
@@ -475,6 +478,8 @@ export function createConversationWorkspace(
           />
         ),
       };
+    const projectFiles = files?.renderProject(route);
+    if (projectFiles) return projectFiles;
     if (
       route.kind !== "conversation" ||
       !route.id ||
@@ -656,7 +661,8 @@ export function createConversationWorkspace(
       if (stockPanel) return stockPanel;
       const subagentPanel = subagents.right(view);
       if (subagentPanel) return subagentPanel;
-      if (view.view === "file-tree") return files?.tree(view.target) ?? null;
+      if (view.view === "file-tree" || view.view === projectFileTreeView)
+        return files?.tree(view) ?? null;
       if (isTimelineView(view.view)) {
         const route = parseRoute(controller.options.url ?? "/");
         if (route.kind === "issue") {

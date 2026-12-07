@@ -35,7 +35,11 @@ import {
   type RestoreGeneration,
 } from "../shared/settings/restore-schema";
 import { createMeHandler } from "./modules/settings/adapter/server-state";
-import { createLocalImageRoutes, createWorkspaceRoutes } from "./modules/workspace/adapter/http";
+import {
+  createLocalImageRoutes,
+  createProjectFileRoutes,
+  createWorkspaceRoutes,
+} from "./modules/workspace/adapter/http";
 import type { WorkspaceDependencies } from "./modules/workspace/domain/ports";
 
 import { createStockRoutes } from "./modules/stock/adapter/http";
@@ -158,6 +162,7 @@ export function createApp(options: AppOptions): Hono {
   if (options.workspace) {
     app.route("/api/conversations", createWorkspaceRoutes(options.workspace));
     app.route("/api", createLocalImageRoutes(options.workspace));
+    app.route("/api/projects", createProjectFileRoutes(options.workspace));
   }
 
   if (options.lifecycle) app.route("/api", createLifecycleRoutes(options.lifecycle));
