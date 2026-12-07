@@ -72,6 +72,7 @@ export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose" | "escHi
 export type WindowHandle = {
   focus(): void;
   lines(): LineInfo[];
+  markdownImages?(): { urls: string[]; index: number } | null;
   position(): SavedPosition;
   selectionLines?(): [number, number] | undefined;
   selectedQuote?(): SelectedQuote | undefined;
@@ -936,6 +937,9 @@ export class BufferController {
       if (this.options.openTarget?.(line.target, this.context(side))) return;
       this.pushJump(side, handle.position().line);
       void this.navigate(line.target.url);
+    } else if (!number && line.kind !== "menu") {
+      const images = handle.markdownImages?.();
+      if (images) this.openImageModal(images.urls, images.index);
     }
   }
   private stepMenu(direction: 1 | -1): void {

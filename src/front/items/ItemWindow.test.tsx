@@ -1323,4 +1323,48 @@ describe("設計と差分の表示の部品のウィンドウ", () => {
       onError: 1,
     });
   });
+
+  it("（US-077）Markdown のかたまりで Enter を押すと、かたまりの画像をモーダルに並べ、Enter の動きを持つかたまりでは、その動きを先にする", async () => {
+    const opened = vi.fn();
+    const md = (value: string, id: string, extra: Partial<LineInfo> = {}): LineInfo => ({
+      kind: "text",
+      text: value,
+      id,
+      markdown: true,
+      ...extra,
+    });
+    const { controller, window } = setup([
+      md("変更前 ![前](https://example.test/before.png)", "a"),
+      md("変更後 ![後](https://example.test/after.png)", "a"),
+      md("質問 ![問](https://example.test/question.png)", "b", { open: opened }),
+    ]);
+
+    press(window, "<CR>");
+    const first = controller.snapshot().imageModal;
+    act(() => controller.closeImageModal());
+    press(window, "j<CR>");
+    await flush();
+
+    expect({
+      first,
+      opened: opened.mock.calls.length,
+      after: controller.snapshot().imageModal,
+    }).toEqual({
+      first: {
+        urls: ["https://example.test/before.png", "https://example.test/after.png"],
+        index: 0,
+      },
+      opened: 1,
+      after: null,
+    });
+
+    act(() => {
+      fireEvent.doubleClick(window.querySelector('img[alt="問"]')!);
+    });
+    await flush();
+    expect({ opened: opened.mock.calls.length, modal: controller.snapshot().imageModal }).toEqual({
+      opened: 1,
+      modal: { urls: ["https://example.test/question.png"], index: 0 },
+    });
+  });
 });

@@ -1,6 +1,16 @@
-import { render } from "@testing-library/react";
-import { describe, expect, it } from "vite-plus/test";
+import { act, fireEvent, render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { MarkdownBlock } from "./MarkdownBlock";
+
+function failureRecord() {
+  const failed = new Set<string>();
+  return {
+    failed: (url: string) => failed.has(url),
+    markFailed: (url: string) => {
+      failed.add(url);
+    },
+  };
+}
 
 describe("部品のウィンドウの Markdown のかたまり", () => {
   it("HTML のタグは文字のまま出て、要素として作られない", () => {
@@ -75,6 +85,7 @@ describe("部品のウィンドウの Markdown のかたまり", () => {
         "a@example.com",
         "www.example.com",
         "説明",
+        "[画像: 図]",
       ],
     );
   });
@@ -101,5 +112,105 @@ describe("部品のウィンドウの Markdown のかたまり", () => {
     expect(container.textContent).toBe(
       "https://shop.example.com/ashop code<section>html shop</section>",
     );
+  });
+
+  it("（US-077）定期レポートや直近の質問のように部品のウィンドウで描く Markdown でも、画像を含む段落の下に画像が表示される", () => {
+    const shownWhenSettled: (string | null)[] = [];
+    const settled = vi.fn(() =>
+      shownWhenSettled.push(document.querySelector("p + div")?.textContent ?? null),
+    );
+    const opened = vi.fn();
+    const { container } = render(
+      <MarkdownBlock
+        source={
+          "前置きの段落\n\n変更前 ![前](/tmp/before.png) 変更後 ![後](https://example.com/after.png)\n\n" +
+          "| 画面 |\n| --- |\n| ![表](/tmp/cell.png) |"
+        }
+        images={{ base: null, onSettled: settled, onOpen: opened, ...failureRecord() }}
+      />,
+    );
+    const paragraph = [...container.querySelectorAll("p")].find((p) =>
+      p.textContent?.startsWith("変更前"),
+    )!;
+    const row = paragraph.nextElementSibling!;
+    const frames = [...row.querySelectorAll("img")];
+
+    expect(paragraph.textContent).toBe("変更前 [画像: 前] 変更後 [画像: 後]");
+    expect(
+      frames.map((image) => [
+        image.alt,
+        image.getAttribute("src"),
+        image.getAttribute("referrerpolicy"),
+      ]),
+    ).toEqual([
+      ["前", `/api/local-images?path=${encodeURIComponent("/tmp/before.png")}`, null],
+      ["後", "https://example.com/after.png", "no-referrer"],
+    ]);
+    expect(container.querySelector("td")?.textContent).toBe("[画像: 表]");
+
+    act(() => {
+      fireEvent.error(frames[0]);
+    });
+    expect(row.textContent).toBe("画像が見つかりません");
+    expect(shownWhenSettled).toEqual(["画像が見つかりません"]);
+
+    const cell = container.querySelector<HTMLImageElement>("td img")!;
+    act(() => {
+      fireEvent.load(cell);
+    });
+    expect(container.querySelector("td")?.textContent).toBe("");
+
+    act(() => {
+      fireEvent.doubleClick(row.querySelector("img")!);
+    });
+    expect(opened).toHaveBeenCalledWith(
+      [
+        "https://example.com/after.png",
+        `/api/local-images?path=${encodeURIComponent("/tmp/cell.png")}`,
+      ],
+      0,
+    );
+
+    act(() => {
+      fireEvent.doubleClick(container.querySelector("td img")!);
+    });
+    expect(opened).toHaveBeenLastCalledWith(
+      [
+        "https://example.com/after.png",
+        `/api/local-images?path=${encodeURIComponent("/tmp/cell.png")}`,
+      ],
+      1,
+    );
+  });
+
+  it("読み込めなかった画像は、同じウィンドウで描き直しても読み込み直さず、別のウィンドウでは読み込む", () => {
+    const source =
+      "図 ![前](/tmp/gone-block.png)\n\n| 表 |\n| --- |\n| ![セル](/tmp/gone-block-cell.png) |";
+    const images = { base: null, onSettled: () => {}, onOpen: () => {}, ...failureRecord() };
+    const sources = (container: HTMLElement) =>
+      Array.from(container.querySelectorAll("img[src]"), (image) => image.getAttribute("src"));
+    const first = render(<MarkdownBlock source={source} images={images} />);
+    const shown = sources(first.container);
+    act(() => {
+      for (const image of first.container.querySelectorAll("img")) fireEvent.error(image);
+    });
+    first.unmount();
+
+    const again = render(<MarkdownBlock source={source} images={images} />);
+
+    expect(shown).toEqual([
+      `/api/local-images?path=${encodeURIComponent("/tmp/gone-block.png")}`,
+      `/api/local-images?path=${encodeURIComponent("/tmp/gone-block-cell.png")}`,
+    ]);
+    expect({
+      sources: sources(again.container),
+      row: again.container.querySelector("p + div")?.textContent,
+      cell: again.container.querySelector("td")?.textContent,
+    }).toEqual({ sources: [], row: "画像が見つかりません", cell: "[画像: セル]" });
+    again.unmount();
+    const other = render(
+      <MarkdownBlock source={source} images={{ ...images, ...failureRecord() }} />,
+    );
+    expect(sources(other.container)).toEqual(shown);
   });
 });

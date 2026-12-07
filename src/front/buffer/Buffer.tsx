@@ -59,6 +59,8 @@ import {
 } from "./tail";
 import { bufferGutters } from "./gutters";
 import { messageMarkdown } from "./markdown";
+import { imageResized } from "./image-item";
+import { imagesAtCursor, imagesAtElement, isMarkdownImage } from "../lib/files/markdown-images";
 import { refreshMarks, type BufferMarks } from "./marks";
 import {
   bufferTheme,
@@ -432,6 +434,7 @@ export function Buffer({
       gutters.of(bufferGutters()),
       bufferTheme(config.side),
       messageMarkdown,
+      imageResized.of(revealTailAfterResize),
       display.of(config.display ?? []),
       tailFollowing.of(config.followTail),
       EditorView.contentAttributes.of({ tabindex: "0", "aria-label": "バッファ" }),
@@ -582,6 +585,7 @@ export function Buffer({
         controller?.update({ mode: vimMode(view), number: vimCount(view) });
       },
       lines: () => view.state.field(bufferField).lines,
+      markdownImages: () => imagesAtCursor(view),
       flush: () => flushNow(),
       position: () => {
         const line = view.state.doc.lineAt(view.state.selection.main.head);
@@ -651,6 +655,11 @@ export function Buffer({
     const onButton = (event: Event) =>
       event.target instanceof Element ? event.target.closest(`.${MENU_BUTTON}`) : null;
     const doubleClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && isMarkdownImage(event.target)) {
+        const images = imagesAtElement(view, event.target);
+        if (images) controller?.openImageModal(images.urls, images.index);
+        return;
+      }
       if (!onButton(event)) controller?.open();
     };
     const click = (event: MouseEvent) => {

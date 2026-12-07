@@ -151,5 +151,20 @@ agent.rules.push(
     ],
   },
 );
+const screenshot = agent.rules.find(
+  ({ match }) => match === "^画面のスクリーンショットを 3 枚撮って$",
+).steps[0].images[0].data;
+const markdownShot = join(root, "markdown-image", "shot.png");
+mkdirSync(join(root, "markdown-image"));
+writeFileSync(markdownShot, Buffer.from(screenshot, "base64"));
+agent.rules.push({
+  match: "^撮った画面を Markdown で報告して$",
+  steps: [
+    {
+      text: `変更後の画面を撮りました。\n\n![変更後の画面](${markdownShot})\n\n確かめてください。`,
+    },
+    { end: "success" },
+  ],
+});
 writeFileSync(join(root, "agent.json"), JSON.stringify(agent));
 writeFileSync(join(root, "pr-review.json"), JSON.stringify({ cwd, tree, branch, base, head, url }));

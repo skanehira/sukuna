@@ -1,8 +1,24 @@
-import { Fragment, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import useSWR from "swr";
+import {
+  findImages,
+  imageLabel,
+  imageOf,
+  inCell,
+  recordSize,
+  type ImageBase,
+} from "../lib/files/markdown-images";
 import { markdown } from "../lib/files/markdown-syntax";
 import { renderMermaid } from "../lib/files/markdown-mermaid";
-import { imageLabel } from "../lib/files/markdown-table";
 import { highlighted } from "./highlighted";
 
 type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];
@@ -23,6 +39,144 @@ const HIDDEN = new Set([
 ]);
 
 const LINK_PARENTS = new Set(["Link", "Image"]);
+const WEB = /^https?:\/\//i;
+
+export type MarkdownImages = {
+  base: ImageBase | null;
+  onSettled: () => void;
+  onOpen: (urls: string[], index: number) => void;
+  failed: (url: string) => boolean;
+  markFailed: (url: string) => void;
+};
+type ImagesContext = MarkdownImages & { source: string };
+
+const noImages: MarkdownImages = {
+  base: null,
+  onSettled: () => {},
+  onOpen: () => {},
+  failed: () => false,
+  markFailed: () => {},
+};
+const ImagesOfBlock = createContext<ImagesContext>({ ...noImages, source: "" });
+
+function openFrom(context: ImagesContext, from: number): void {
+  const list = findImages(context.source, context.base).filter(
+    (image): image is typeof image & { url: string } =>
+      image.url !== null && !context.failed(image.url),
+  );
+  const index = list.findIndex((image) => image.from === from);
+  if (index >= 0)
+    context.onOpen(
+      list.map(({ url }) => url),
+      index,
+    );
+}
+
+function BlockImage({
+  url,
+  alt,
+  from,
+  framed,
+}: {
+  url: string;
+  alt: string;
+  from: number;
+  framed: boolean;
+}) {
+  const context = useContext(ImagesOfBlock);
+  const { onSettled, failed, markFailed } = context;
+  const [state, setState] = useState<"loading" | "loaded" | "missing">(() =>
+    failed(url) ? "missing" : "loading",
+  );
+  useLayoutEffect(() => {
+    if (state !== "loading") onSettled();
+  }, [state, onSettled]);
+  const settle = (image: HTMLImageElement | null) => {
+    if (image) recordSize(url, image);
+    else markFailed(url);
+    setState(image ? "loaded" : "missing");
+  };
+  const image = (
+    <img
+      src={url}
+      alt={alt}
+      referrerPolicy={WEB.test(url) ? "no-referrer" : undefined}
+      onLoad={(event) => settle(event.currentTarget)}
+      onError={() => settle(null)}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        openFrom(context, from);
+      }}
+      className={
+        framed
+          ? `block max-h-[16rem] max-w-[calc(100cqw-18px)] object-contain ${state === "loading" ? "absolute" : ""}`
+          : `${state === "loaded" ? "inline-block" : "hidden"} max-h-[16rem] max-w-full rounded-md border border-line align-top object-contain`
+      }
+    />
+  );
+  if (!framed)
+    return (
+      <>
+        {state === "loaded" ? null : <span className="text-accent">{imageLabel(alt)}</span>}
+        {state === "missing" ? null : image}
+      </>
+    );
+  return (
+    <span
+      className={`relative mr-2 inline-block cursor-pointer overflow-hidden rounded-md border border-line align-top leading-none last:mr-4 ${state === "loading" ? "box-border h-16 w-24" : ""}`}
+    >
+      {state === "missing" ? (
+        <span className="box-border inline-flex h-16 min-w-24 items-center px-3 text-[13px] leading-normal text-muted">
+          画像が見つかりません
+        </span>
+      ) : (
+        image
+      )}
+    </span>
+  );
+}
+
+function ParagraphImages({ node, source }: { node: SyntaxNode; source: string }) {
+  const { base } = useContext(ImagesOfBlock);
+  const images: { url: string; alt: string; from: number }[] = [];
+  const slice = (from: number, to: number) => source.slice(from, to);
+  node.toTree().iterate({
+    enter(ref) {
+      if (ref.name !== "Image") return undefined;
+      const { url, alt } = imageOf(
+        ref.node,
+        (from, to) => slice(from + node.from, to + node.from),
+        base,
+      );
+      if (url !== null) images.push({ url, alt, from: ref.from + node.from });
+      return false;
+    },
+  });
+  if (images.length === 0) return null;
+  return (
+    <div className="overflow-x-auto overflow-y-hidden pt-1 pb-2 pl-4 leading-none whitespace-nowrap [container-type:inline-size]">
+      {images.map((image) => (
+        <BlockImage key={`${image.from}:${image.url}`} {...image} framed />
+      ))}
+    </div>
+  );
+}
+
+function InlineImage({
+  node,
+  source,
+  query,
+}: {
+  node: SyntaxNode;
+  source: string;
+  query: string | null;
+}) {
+  const { base } = useContext(ImagesOfBlock);
+  const { url, alt } = imageOf(node, (from, to) => source.slice(from, to), base);
+  if (url === null || !inCell(node))
+    return <span className="text-accent">{highlighted(imageLabel(alt), query)}</span>;
+  return <BlockImage url={url} alt={alt} from={node.from} framed={false} />;
+}
 
 const HEADING_CLASS = [
   "text-[15px] font-bold",
@@ -131,10 +285,13 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
   switch (name) {
     case "Paragraph":
       return (
-        <p key={key} className="whitespace-pre-wrap">
-          {children(node, source, query)}
-        </p>
+        <Fragment key={key}>
+          <p className="whitespace-pre-wrap">{children(node, source, query)}</p>
+          <ParagraphImages node={node} source={source} />
+        </Fragment>
       );
+    case "Image":
+      return <InlineImage key={key} node={node} source={source} query={query} />;
     case "Emphasis":
       return <em key={key}>{children(node, source, query)}</em>;
     case "StrongEmphasis":
@@ -185,11 +342,6 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
       );
     case "HorizontalRule":
       return <hr key={key} className="my-2 border-line" />;
-    case "Image": {
-      const [opening, closing] = node.getChildren("LinkMark");
-      const alt = opening && closing ? source.slice(opening.to, closing.from) : "";
-      return imageLabel(alt);
-    }
     case "Link":
       return (
         <span key={key} className="text-accent underline">
@@ -239,6 +391,27 @@ function blocks(source: string, query: string | null): ReactNode[] {
   return marked(parts, query);
 }
 
-export function MarkdownBlock({ source, query = null }: { source: string; query?: string | null }) {
-  return <div className="flex flex-col gap-1 py-0.5">{blocks(source, query)}</div>;
+export function MarkdownBlock({
+  source,
+  query = null,
+  images,
+}: {
+  source: string;
+  query?: string | null;
+  images?: MarkdownImages;
+}) {
+  const failures = useRef(new Set<string>());
+  const [own] = useState<MarkdownImages>(() => ({
+    ...noImages,
+    failed: (url) => failures.current.has(url),
+    markFailed: (url) => {
+      failures.current.add(url);
+    },
+  }));
+  const context = useMemo(() => ({ ...(images ?? own), source }), [images, own, source]);
+  return (
+    <ImagesOfBlock value={context}>
+      <div className="flex flex-col gap-1 py-0.5">{blocks(source, query)}</div>
+    </ImagesOfBlock>
+  );
 }

@@ -4,6 +4,7 @@ import {
   useContext,
   useId,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -29,7 +30,8 @@ import { findSeqLine } from "../buffer/seq-index";
 import type { BufferSide } from "../buffer/theme";
 import { FieldRow } from "./FieldRow";
 import { ItemModel } from "./item-model";
-import { MarkdownBlock } from "./MarkdownBlock";
+import { MarkdownBlock, type MarkdownImages } from "./MarkdownBlock";
+import { findImages, type ImageBase } from "../lib/files/markdown-images";
 import { highlighted, partMarker } from "./highlighted";
 import { menuRun } from "../buffer/menu";
 import { settleLine, unitEnd } from "./motions";
@@ -53,6 +55,7 @@ export type ItemWindowProps = {
   initialPosition?: { line: number };
   onReady: (handle: BufferHandle) => void;
   onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
+  imageBase?: ImageBase;
 };
 
 const METRICS: Record<BufferSide, { fontSize: number; lineHeight: number; markWidth: number }> = {
@@ -192,6 +195,10 @@ type RowProps = {
   fieldState: string;
   source: string;
   numbered: boolean;
+  imageBase: ImageBase | null;
+  imageFailed: (url: string) => boolean;
+  markImageFailed: (url: string) => void;
+  onOpenImages: (urls: string[], index: number) => void;
   onPick: (index: number) => void;
   onOpen: () => void;
   onHover: (key: string) => void;
@@ -214,6 +221,10 @@ const Row = memo(function Row({
   mark,
   source,
   numbered,
+  imageBase,
+  imageFailed,
+  markImageFailed,
+  onOpenImages,
   onPick,
   onOpen,
   onHover,
@@ -225,6 +236,16 @@ const Row = memo(function Row({
     if (rowElement.current) model.measure(index, rowElement.current.offsetHeight);
     model.refresh();
   }, [model, index]);
+  const images = useMemo<MarkdownImages>(
+    () => ({
+      base: imageBase,
+      onSettled: remeasure,
+      onOpen: onOpenImages,
+      failed: imageFailed,
+      markFailed: markImageFailed,
+    }),
+    [imageBase, remeasure, onOpenImages, imageFailed, markImageFailed],
+  );
   const pad = side === "tree" || side === "right" ? "4px" : "8px";
   const background = lineGround(line, selected, cursor && active);
   const hang = line.kind === "pair" && (def?.widths[0] ?? 0) > 0 ? def!.widths[0] : 0;
@@ -241,7 +262,7 @@ const Row = memo(function Row({
         query={query}
       />
     );
-  else if (line.markdown) content = <MarkdownBlock source={source} query={query} />;
+  else if (line.markdown) content = <MarkdownBlock source={source} query={query} images={images} />;
   else if (line.kind === "skeleton")
     content = (
       <span
@@ -578,6 +599,7 @@ export function ItemWindow({
   initialPosition,
   onReady,
   onFieldSave,
+  imageBase,
 }: ItemWindowProps) {
   const controller = useContext(BufferControllerContext);
   const frameTitle = useContext(FrameContext);
@@ -607,6 +629,13 @@ export function ItemWindow({
   const identity = useRef({});
   const saveRef = useRef(onFieldSave);
   saveRef.current = onFieldSave;
+  const failedImages = useRef(new Set<string>());
+  const imageFailed = useCallback((url: string) => failedImages.current.has(url), []);
+  const markImageFailed = useCallback((url: string) => {
+    failedImages.current.add(url);
+  }, []);
+  const baseRef = useRef(imageBase ?? null);
+  baseRef.current = imageBase ?? null;
   const logicalSide = windowId(side);
   const view = viewName ?? side;
   const windowKey = useRef("");
@@ -665,6 +694,7 @@ export function ItemWindow({
       model.moveCursor(settleLine(model.lines, model.cursor, picked));
     },
     open: () => controller?.open(),
+    openImages: (urls: string[], index: number) => controller?.openImageModal(urls, index),
     hover: (key: string) => setHovered(key),
     leave: (key: string) => setHovered((current) => (current === key ? null : current)),
   }));
@@ -698,6 +728,18 @@ export function ItemWindow({
         });
       },
       lines: () => model.lines,
+      markdownImages: () => {
+        const at = model.cursor;
+        if (model.lines[at]?.markdown !== true) return null;
+        const source = model.lines
+          .slice(at, unitEnd(model.lines, at))
+          .map((value) => value.text)
+          .join("\n");
+        const urls = findImages(source, baseRef.current).flatMap(({ url }) =>
+          url !== null && !failedImages.current.has(url) ? [url] : [],
+        );
+        return urls.length > 0 ? { urls, index: 0 } : null;
+      },
       flush: () => {},
       position: () => model.position(),
       selectionLines: () => model.selection(),
@@ -836,6 +878,10 @@ export function ItemWindow({
             : ""
         }
         numbered={numbered}
+        imageBase={imageBase ?? null}
+        imageFailed={imageFailed}
+        markImageFailed={markImageFailed}
+        onOpenImages={pointer.openImages}
         onPick={pointer.pick}
         onOpen={pointer.open}
         onHover={pointer.hover}

@@ -19,12 +19,13 @@ export function createWorkspaceDependencies(
   options: { home?: string; wait?: ReadWait; git?: GitRunner } = {},
 ): WorkspaceDependencies {
   const wait = options.wait ?? nodeWait;
+  const home = options.home ?? homedir();
   return {
-    fs: createFileSystem(),
+    fs: createFileSystem(home),
     repository: createWorkspaceRepository(database),
     search: createRg(clock),
     directories: {
-      home: options.home ?? homedir(),
+      home,
       read: (path) => readDirectoryItems(nodeDirectories, path),
       withinLimit: (work, timedOut) => withinReadLimit(wait, work, timedOut),
     },

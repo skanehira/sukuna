@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { fireEvent, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { ChangeSet, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { getCM } from "@replit/codemirror-vim";
@@ -905,6 +905,47 @@ describe("AI の発言の Markdown の表示", () => {
 
       expect(only.map((cell) => cell.textContent)).toEqual(["[画像: 図]", "x"]);
       expect(edge.map((cell) => cell.textContent)).toEqual(["説明 [画像: 図]", "y"]);
+    });
+
+    it("（US-077）表のセルの画像は、読み込むまで代わりの文を出し、読み込めたらセルの中に出して、高さ 16rem に縮めた幅で列を測り直す", async () => {
+      const { view } = mount({
+        lines: [
+          ai("前置き", 1),
+          ai("| 画面 | 説明 |", 1),
+          ai("| --- | --- |", 1),
+          ai("| ![設定](/tmp/settings.png) | 設定の画面 |", 1),
+          ai("| 短 | ![外](https://example.com/x.png) |", 1),
+        ],
+      });
+      const [, before] = rows(view);
+      const textWidth = widthEm(before[0]);
+
+      expect(before[0].textContent).toBe("[画像: 設定]");
+      expect(
+        [...view.contentDOM.querySelectorAll(".cm-md-cell-image > img")].map((cell) =>
+          cell.getAttribute("referrerpolicy"),
+        ),
+      ).toEqual([null, "no-referrer"]);
+      expect(view.contentDOM.querySelector(".cm-md-images")).toBeNull();
+
+      const image = before[0].querySelector<HTMLImageElement>("img[src]")!;
+      expect(image.getAttribute("src")).toBe(
+        `/api/local-images?path=${encodeURIComponent("/tmp/settings.png")}`,
+      );
+      Object.defineProperty(image, "naturalWidth", { value: 1024 });
+      Object.defineProperty(image, "naturalHeight", { value: 512 });
+      act(() => {
+        fireEvent.load(image);
+      });
+      await nextFrame();
+      const [, loaded, short] = rows(view);
+
+      expect(loaded[0].textContent).toBe("");
+      expect(loaded[0].querySelector("img[src]")?.getAttribute("alt")).toBe("設定");
+      const lineSize = Number.parseFloat(getComputedStyle(loaded[0].closest(".cm-line")!).fontSize);
+      expect(widthEm(loaded[0])).toBeCloseTo(512 / lineSize + 1.1, 6);
+      expect(widthEm(short[0])).toBe(widthEm(loaded[0]));
+      expect(textWidth).toBeLessThan(widthEm(loaded[0]));
     });
 
     it("見出しの行のセルは太字にし、区切りの行の寄せを列に当てる", () => {
