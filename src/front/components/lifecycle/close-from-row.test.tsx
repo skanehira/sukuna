@@ -112,7 +112,7 @@ function initialData(): Data {
     project: board(
       {
         urgent: [issueCard("i1", 42, "在庫の引き当て")],
-        chat: [c1, { ...c2, title: "会話: (題名なし)" }],
+        reply: [c1, { ...c2, title: "会話: (題名なし)" }],
         done: [
           closedCard("d1", 7, "済んだ件", "done"),
           closedCard("w1", 8, "やめた件", "withdrawn"),
@@ -414,7 +414,7 @@ it("ツリーの行から開いた締めくくりで閉じると、プロジェ�
   expect(
     app.controller
       .windowLines("main")
-      .filter((line) => line.group === "chat")
+      .filter((line) => line.group === "reply")
       .map((line) => line.id),
   ).toEqual(["conversation:c2", "start"]);
   expect(location.pathname).toBe("/projects/p");

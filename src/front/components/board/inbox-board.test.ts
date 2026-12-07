@@ -68,4 +68,9 @@ describe("カードの開く先", () => {
   ])("%s", (_, column, patch, expected) => {
     expect(cardUrl(issue(patch), column)).toBe(expected);
   });
+  it("完了のカラムの閉じた会話は、末尾を付けずに会話を開く", () => {
+    expect(
+      cardUrl(card({ sign: "done", section: null, reason: null, closedAt: now }), "done"),
+    ).toBe("/conversations/c");
+  });
 });

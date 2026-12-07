@@ -1,4 +1,4 @@
-import { objectOf } from "../../../../shared/activity/stage";
+import { objectOf, stageCategory } from "../../../../shared/activity/stage";
 import {
   compareClosedCards,
   compareInboxRows,
@@ -15,6 +15,7 @@ import {
   assignedConversation,
   issueActiveState,
   issueLastActivity,
+  lastActivity,
   threadAnswerCount,
 } from "../domain/conversation";
 import type {
@@ -51,15 +52,17 @@ function placeCard(
   flowPaused: boolean,
 ): PlacedCard | null {
   const issue = "state" in target ? target : null;
+  const chat = issue === null ? (target as InboxConversation) : null;
+  const category = stageCategory(chat?.stage ?? null);
   const row = refreshRow(project, target, deps, flowPaused);
   const placement = boardPlacement(
     issue === null ? "conversation" : "issue",
     issue?.state ?? null,
     row,
+    { category, closed: chat?.closedAt != null },
   );
   if (placement === null) return null;
-  const conversation =
-    issue === null ? (target as InboxConversation) : assignedConversation(issue, project);
+  const conversation = chat ?? assignedConversation(issue!, project);
   const closed = placement.sign === "done" || placement.sign === "withdrawn";
   const threadAnswers = row?.threadAnswers ?? threadAnswerCount(conversation, project);
   const children = issue === null ? [] : project.issues.filter((i) => i.parentId === issue.id);
@@ -71,7 +74,11 @@ function placeCard(
       kind: issue === null ? "conversation" : "issue",
       id: target.id,
       project: { id: project.id, name: project.name },
-      title: row?.title ?? `#${issue!.number} ${issue!.title}`,
+      title:
+        row?.title ??
+        (chat === null
+          ? `#${issue!.number} ${issue!.title}`
+          : `会話: ${chat.title || "(題名なし)"}`),
       sign: placement.sign,
       section: row?.section ?? null,
       reason: row?.reason ?? null,
@@ -86,12 +93,15 @@ function placeCard(
         placement.column === "urgent"
           ? urgentStage(
               issue === null ? null : { state: issue.state, activeState: issueActiveState(issue) },
+              category,
             )
           : null,
       unread: row?.unread ?? false,
       priority: issue?.priority ?? null,
-      lastActivityAt: row?.lastActivityAt ?? issueLastActivity(issue!, project),
-      closedAt: closed ? (issue?.closedAt ?? null) : null,
+      lastActivityAt:
+        row?.lastActivityAt ??
+        (chat === null ? issueLastActivity(issue!, project) : lastActivity(chat, project)),
+      closedAt: closed ? (issue ?? chat!).closedAt : null,
       threadAnswers,
       activity: row?.activity ?? null,
       progress: null,
@@ -102,7 +112,7 @@ function placeCard(
               total: children.length,
             }
           : null,
-      keptWorktree: closed ? findKeptWorktree(issue!, project) : null,
+      keptWorktree: closed && issue !== null ? findKeptWorktree(issue, project) : null,
       issue:
         issue === null
           ? null

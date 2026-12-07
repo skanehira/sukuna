@@ -1,5 +1,6 @@
 import type { NotificationItem } from "../../../../shared/inbox/notification";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
+import type { ConversationStage } from "../../../../shared/activity/stage";
 import type { Result } from "neverthrow";
 import type { IssueState, IssueStopReason } from "../../../../shared/issue/state";
 import type { ProgressEvent } from "../../conversation/domain/progress-port";
@@ -20,6 +21,8 @@ export type InboxConversation = {
   recapFailedAt: number | null;
   lastActivityAt: number | null;
   closedAt: number | null;
+  stage: ConversationStage | null;
+  stageChangedAt: number | null;
   backgroundWait: BackgroundWait | null;
   backgroundTasks: number;
   events: ProgressEvent[];

@@ -28,6 +28,8 @@ function implementing(backgroundWait: BackgroundWait | null): InboxProject {
     recapFailedAt: null,
     lastActivityAt: 100,
     closedAt: null,
+    stage: null,
+    stageChangedAt: null,
     backgroundWait,
     backgroundTasks: 0,
     events: [

@@ -14,7 +14,7 @@ export async function sendStock(id: string, input: StockSendInput, deps: StockDe
 
   const reconciled = await deps.settleSend(id, attempt, result.isErr());
   if (reconciled.isErr()) return err(reconciled.error);
-  const { recovered, reopened } = reconciled.value;
-  if (reopened) deps.changed(id, []);
+  const { recovered, reopened, stageCleared } = reconciled.value;
+  if (reopened) deps.changed(id, stageCleared ? ["stage"] : []);
   return result.isErr() && recovered ? ok(recovered) : result;
 }

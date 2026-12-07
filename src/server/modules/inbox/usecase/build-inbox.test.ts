@@ -59,12 +59,17 @@ function implConversation(values: Partial<InboxConversation> = {}): InboxConvers
     recapFailedAt: null,
     lastActivityAt: 10,
     closedAt: null,
+    stage: null,
+    stageChangedAt: null,
     backgroundWait: null,
     backgroundTasks: 0,
     events: [],
     questions: [],
     ...values,
   };
+}
+function chatConversation(id: string, values: Partial<InboxConversation>): InboxConversation {
+  return implConversation({ id, kind: "chat", issueId: null, title: id, ...values });
 }
 function project(values: Partial<InboxProject>): InboxProject {
   return {
@@ -131,7 +136,7 @@ describe("ボードの組み立て", () => {
       board.columns.map(({ name, total, cards }) => [name, total, cards.map((c) => c.key)]),
     ).toEqual([
       ["urgent", 0, []],
-      ["chat", 0, []],
+      ["reply", 0, []],
       ["prepare", 0, []],
       ["waiting", 1, ["issue:i1"]],
       ["implementing", 0, []],
@@ -160,7 +165,7 @@ describe("ボードの組み立て", () => {
     ).toEqual([
       ["draft", [["issue:i3", "draft"]]],
       ["urgent", []],
-      ["chat", []],
+      ["reply", []],
       ["prepare", []],
       ["waiting", []],
       ["implementing", []],
@@ -191,7 +196,7 @@ describe("ボードの組み立て", () => {
         deps,
         { allClosed: false },
       );
-      return ["urgent", "chat"].map((name) =>
+      return ["urgent", "reply"].map((name) =>
         columnOf(board, name)?.cards.map((c) => [c.key, c.section, c.unread, c.lastActivityAt]),
       );
     };
@@ -352,6 +357,78 @@ describe("ボードの組み立て", () => {
       [37.5],
       [null],
       ["impl", "impl"],
+    ]);
+  });
+  it("（US-002）会話のカードは工程でカラムが決まり、要対応では補足に工程を出し、実装の工程のまま閉じた会話だけを完了に出す", async () => {
+    const board = await buildInbox(
+      {
+        flowPaused: false,
+        projects: [
+          project({
+            issues: [issue(2, "done", { closedAt: 60 })],
+            conversations: [
+              chatConversation("waiting-impl", { runState: "idle", stage: "implement" }),
+              chatConversation("working-design", { stage: "design", stageChangedAt: 30 }),
+              chatConversation("closed-impl", { closedAt: 50, stage: "implement" }),
+              chatConversation("closed-design", { closedAt: 50, stage: "design" }),
+              chatConversation("closed-reply", { closedAt: 50 }),
+            ],
+          }),
+        ],
+      },
+      deps,
+      { allClosed: false },
+    );
+    expect(
+      board.columns.map(({ name, cards }) => [
+        name,
+        cards.map((c) => [c.key, c.sign, c.stage, c.activity?.stageLabel ?? null]),
+      ]),
+    ).toEqual([
+      ["urgent", [["conversation:waiting-impl", "instruction", "実装中", null]]],
+      ["reply", []],
+      ["prepare", [["conversation:working-design", "working", null, "設計"]]],
+      ["waiting", []],
+      ["implementing", []],
+      [
+        "done",
+        [
+          ["issue:i2", "done", null, null],
+          ["conversation:closed-impl", "done", null, null],
+        ],
+      ],
+    ]);
+  });
+  it("実装の工程のまま閉じた会話の完了のカードは、会話の閉じた時刻と最後の更新を持ち、状況の文を持たない", async () => {
+    const board = await buildInbox(
+      {
+        flowPaused: false,
+        projects: [
+          project({
+            conversations: [
+              chatConversation("closed-impl", {
+                closedAt: 50,
+                lastActivityAt: 40,
+                stage: "review",
+                stageChangedAt: 30,
+              }),
+            ],
+          }),
+        ],
+      },
+      deps,
+      { allClosed: false },
+    );
+    expect(columnOf(board, "done")?.cards).toEqual([
+      card(0, {
+        key: "conversation:closed-impl",
+        kind: "conversation",
+        id: "closed-impl",
+        title: "会話: closed-impl",
+        lastActivityAt: 40,
+        closedAt: 50,
+        issue: null,
+      }),
     ]);
   });
   it("子のある実装待ちのカードは、閉じた子と子の数を持つ", async () => {

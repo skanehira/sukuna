@@ -2,6 +2,7 @@ import {
   backgroundWaitSchema,
   type BackgroundWait,
 } from "../../../../shared/activity/background-wait";
+import type { ConversationStage } from "../../../../shared/activity/stage";
 import { queuedStockIds, queueDeliveryContextSchema } from "../../../../shared/conversation/api";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
 import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
@@ -373,6 +374,18 @@ export class SqliteConversationStore implements ConversationStore {
         .prepare("UPDATE conversations SET title=? WHERE id=? AND title=?")
         .run(to, id, from).changes === 1
     );
+  }
+  conversationStage(id: string): ReturnType<ConversationStore["conversationStage"]> {
+    return (
+      (this.sqlite
+        .prepare("SELECT stage, closed_at AS closedAt FROM conversations WHERE id = ?")
+        .get(id) as ReturnType<ConversationStore["conversationStage"]> | undefined) ?? null
+    );
+  }
+  saveConversationStage(id: string, stage: ConversationStage, at: number): void {
+    this.sqlite
+      .prepare("UPDATE conversations SET stage = ?, stage_changed_at = ? WHERE id = ?")
+      .run(stage, at, id);
   }
   latestStopSeq(id: string): number | null {
     const stop = this.sqlite

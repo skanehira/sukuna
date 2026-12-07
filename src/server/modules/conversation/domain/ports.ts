@@ -58,7 +58,7 @@ export interface ConversationRepository {
   backgroundWait(id: string): BackgroundWait | null;
   statusLine(id: string): PublicStatusLine;
   saveAnswers(id: string, pending: PendingAnswers, now: number): void;
-  reopen(id: string): string[];
+  reopen(id: string): { reopened: string[]; stageCleared: string[] };
 }
 export type ImageStorage = {
   save(
@@ -79,7 +79,7 @@ export type ConversationDependencies = {
   id(): string;
   workspaceSwitchAttempt(): WorkspaceSwitchAttempt;
   now(): number;
-  changed(id: string, parts: ("draft" | "queue" | "answers" | "stock")[]): void;
+  changed(id: string, parts: ("draft" | "queue" | "answers" | "stock" | "stage")[]): void;
   reopened(ids: string[]): void;
 };
 export const emptyDraft = (draft: ConversationDraft | null): ConversationDraft | null =>

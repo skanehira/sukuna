@@ -186,15 +186,25 @@ export function createConversationRepository(sqlite: Database.Database): Convers
           "SELECT parent_conversation_id AS parent FROM conversations WHERE id=? AND kind='thread'",
         )
         .get(id) as { parent: string | null } | undefined;
-      const changed: string[] = [];
-      for (const target of [id, ...(row?.parent ? [row.parent] : [])])
+      const reopened: string[] = [];
+      const stageCleared: string[] = [];
+      for (const target of [id, ...(row?.parent ? [row.parent] : [])]) {
+        if (
+          sqlite
+            .prepare(
+              "UPDATE conversations SET stage=NULL, stage_changed_at=NULL WHERE id=? AND closed_at IS NOT NULL AND stage IS NOT NULL AND (stage_changed_at IS NULL OR stage_changed_at <= closed_at)",
+            )
+            .run(target).changes
+        )
+          stageCleared.push(target);
         if (
           sqlite
             .prepare("UPDATE conversations SET closed_at=NULL WHERE id=? AND closed_at IS NOT NULL")
             .run(target).changes
         )
-          changed.push(target);
-      return changed;
+          reopened.push(target);
+      }
+      return { reopened, stageCleared };
     },
   };
 }

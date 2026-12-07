@@ -2,6 +2,7 @@ import type { QueueDeliveryContext } from "../conversation/api";
 import type { TimelineAnchor } from "../progress/draft";
 import { sql } from "drizzle-orm";
 import type { IssueState, IssueStopReason } from "../issue/state";
+import type { ConversationStage } from "../activity/stage";
 import {
   index,
   integer,
@@ -91,6 +92,8 @@ export const conversations = sqliteTable(
     backgroundTasks: integer("background_tasks").notNull().default(0),
     backgroundWait: text("background_wait"),
     statusLine: text("status_line"),
+    stage: text("stage").$type<ConversationStage>(),
+    stageChangedAt: integer("stage_changed_at"),
     closedAt: integer("closed_at"),
   },
   (table) => [

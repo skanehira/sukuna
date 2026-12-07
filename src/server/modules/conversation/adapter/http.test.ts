@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSyn
 import { err, ok } from "neverthrow";
 import { issueInstructions } from "../../../../runner/modules/issue/domain/issue-instructions";
 import { questionGuidance } from "../../../../runner/modules/recap/domain/question-guidance";
+import { stageInstructions } from "../../../../runner/modules/conversation/domain/stage-instructions";
 import {
   createTempHome,
   openMigratedDatabase,
@@ -396,8 +397,15 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions()}\n\n${questionGuidance()}`,
-        tools: ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"],
+        instructions: `${issueInstructions()}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}`,
+        tools: [
+          "issue_get",
+          "issue_list",
+          "issue_create",
+          "issue_update",
+          "issue_comment",
+          "report_conversation_stage",
+        ],
       },
     });
     await f.restart();
@@ -1156,8 +1164,15 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions()}\n\n${questionGuidance()}\n\n追加の指示`,
-    tools: ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"],
+    instructions: `${issueInstructions()}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}\n\n追加の指示`,
+    tools: [
+      "issue_get",
+      "issue_list",
+      "issue_create",
+      "issue_update",
+      "issue_comment",
+      "report_conversation_stage",
+    ],
     resume: false,
     sent: ["/dev-spec 要件を整理\n次の行"],
   });

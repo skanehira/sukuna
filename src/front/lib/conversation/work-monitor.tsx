@@ -219,6 +219,7 @@ export class WorkMonitor {
       (message.type === "changed" &&
         message.payload.parts?.includes("timeline") &&
         this.visible()) ||
+      (message.type === "changed" && message.payload.parts?.includes("stage")) ||
       (message.type === "state" &&
         message.payload.run_state === "working" &&
         this.conversation.snapshot().data?.conversation.runState !== "working")

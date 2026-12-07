@@ -58,7 +58,7 @@ function listingData(version: number) {
       ],
     }),
     board: inboxResponseSchema.parse(
-      board({ chat: [card({ title: `会話: 作業-${version}` })] }, { draft: true }),
+      board({ reply: [card({ title: `会話: 作業-${version}` })] }, { draft: true }),
     ),
   };
 }
@@ -328,7 +328,7 @@ describe("一覧の読み直し", () => {
     ];
     await Promise.all([store.inbox.load(), store.projects.load(), view.load()]);
     const next = board({ urgent: [card()] });
-    const nextBoard = board({ chat: [card({ title: "会話: 更新後" })] }, { draft: true });
+    const nextBoard = board({ reply: [card({ title: "会話: 更新後" })] }, { draft: true });
     api.inbox.mockImplementation(async (query) => (query.project === undefined ? next : nextBoard));
     const boardCalls = () => api.inbox.mock.calls.filter(([query]) => query.project === "p");
     store.receive({ topic: "inbox", seq: 0, type: "changed", payload: { project_ids: ["q"] } });

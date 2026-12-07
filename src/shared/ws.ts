@@ -69,6 +69,7 @@ export const serverMessageSchema = z
                 "background_wait",
                 "status_line",
                 "title",
+                "stage",
               ]),
             )
             .optional(),

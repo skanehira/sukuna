@@ -16,7 +16,7 @@ function row(section: InboxCard["section"], unread: boolean): InboxCard {
 function data(rows: InboxCard[]): InboxResponse {
   return board({
     urgent: rows.filter((r) => r.section === "decision" || r.section === "instruction"),
-    chat: rows.filter((r) => r.section === "working"),
+    reply: rows.filter((r) => r.section === "working"),
   });
 }
 function timers() {

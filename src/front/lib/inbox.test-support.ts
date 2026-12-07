@@ -22,7 +22,7 @@ export function card(patch: Partial<InboxCard> = {}): InboxCard {
     reason: "question",
     status: "質問 1 件: 期限は?",
     notice: "期限は?",
-    stage: "会話",
+    stage: "応答",
     unread: true,
     priority: null,
     lastActivityAt: 60000,
@@ -36,7 +36,7 @@ export function card(patch: Partial<InboxCard> = {}): InboxCard {
     ...patch,
   };
 }
-const homeColumns: ColumnName[] = ["urgent", "chat", "prepare", "waiting", "implementing", "done"];
+const homeColumns: ColumnName[] = ["urgent", "reply", "prepare", "waiting", "implementing", "done"];
 export function board(
   columns: Partial<Record<ColumnName, InboxCard[]>>,
   options: { draft?: boolean; totals?: Partial<Record<ColumnName, number>> } = {},

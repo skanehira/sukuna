@@ -11,6 +11,8 @@ import type { IssueNotice } from "./modules/flow/domain/ports";
 import { createDesignIpc } from "./modules/flow/adapter/design-ipc";
 import { CommandCache } from "./modules/conversation/adapter/command-cache";
 import { issueInstructions } from "./modules/issue/domain/issue-instructions";
+import { stageInstructions } from "./modules/conversation/domain/stage-instructions";
+import { registerStageTool } from "./modules/conversation/adapter/stage-tool";
 import { createRunnerAllowMerge } from "./modules/flow/adapter/allow-merge-dependencies";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -212,6 +214,7 @@ export async function startRunnerApp(options: {
     });
     runtime.runOptions.registerInstructions(issueInstructions);
     runtime.runOptions.registerInstructions(questionGuidance);
+    runtime.runOptions.registerInstructions(stageInstructions);
     runtime.subscribe((signal) => {
       const conversation = runtime.store.get(signal.conversationId);
       if (signal.type === "parts")
@@ -331,6 +334,11 @@ export async function startRunnerApp(options: {
       data: createIssueDataUnitOfWork(database.db),
       flow: issueOps,
       reports: options.issueReports ?? flow.reports,
+    });
+    registerStageTool(runtime.tools, {
+      store,
+      now: () => clock.now(),
+      changed: (id) => runtime.partsChanged(id, ["stage"]),
     });
     await flow.recoverBeforeConversations();
     recover(runtime);

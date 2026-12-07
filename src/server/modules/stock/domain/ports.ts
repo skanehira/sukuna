@@ -66,13 +66,18 @@ export type StockDependencies = {
     id: string,
     attemptId: string,
     interrupted: boolean,
-  ): Promise<Result<{ recovered: StockSendResponse | null; reopened: boolean }, StockError>>;
+  ): Promise<
+    Result<
+      { recovered: StockSendResponse | null; reopened: boolean; stageCleared: boolean },
+      StockError
+    >
+  >;
   propose(id: string): Promise<Result<{ runState: "working"; proposalSeq?: number }, StockError>>;
   release(
     id: string,
     idleOnly?: boolean,
   ): Promise<Result<{ token: string; complete(): Promise<void> }, StockError>>;
-  changed(id: string, parts: ("stock" | "threads")[]): void;
+  changed(id: string, parts: ("stock" | "threads" | "stage")[]): void;
   id(): string;
   now(): number;
 };

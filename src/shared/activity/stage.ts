@@ -10,19 +10,43 @@ export const STAGE_LABELS = {
 } as const;
 export type Stage = keyof typeof STAGE_LABELS;
 export type ActivityEvent = { type: string; payload: unknown; createdAt: number };
+export const conversationStages = [
+  "reply",
+  "design",
+  "implement",
+  "review",
+  "pr",
+  "ci",
+  "merge",
+] as const;
+export type ConversationStage = (typeof conversationStages)[number];
+export type StageCategory = "reply" | "design" | "implement";
+export type ConversationStageRecord = {
+  stage: ConversationStage | null;
+  changedAt: number | null;
+};
+
+export function stageCategory(stage: ConversationStage | null): StageCategory {
+  if (stage === null || stage === "reply") return "reply";
+  return stage === "design" ? "design" : "implement";
+}
 
 export function resolveStage(input: {
   issueState: string | null;
   events: readonly ActivityEvent[];
   turnStartedAt: number;
+  conversation?: ConversationStageRecord;
 }): { stage: Stage; stageLabel: string; stageStartedAt: number } {
-  const { issueState, events, turnStartedAt } = input;
+  const { issueState, events, turnStartedAt, conversation } = input;
   const changes = events.filter((event) => event.type === "state_changed");
   const entered = changes.findLast((event) => objectOf(event.payload).to === issueState);
   const enteredAt = entered?.createdAt ?? turnStartedAt;
   let stage: Stage = "reply";
   let stageStartedAt = turnStartedAt;
-  if (issueState === "triage" || issueState === "design") {
+  if (conversation?.stage && conversation.stage !== "reply" && conversation.changedAt !== null) {
+    stage = conversation.stage;
+    stageStartedAt = conversation.changedAt;
+  } else if (issueState === "triage" || issueState === "design") {
     stage = issueState;
     stageStartedAt = enteredAt;
   } else if (issueState === "implementing") {
