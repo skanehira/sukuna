@@ -1232,8 +1232,8 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 | 項目 | 決まり |
 | --- | --- |
 | 明るさ | ライトだけ。明暗の切り替えは作らない。例外はターミナルの画面で、主のウィンドウの枠の内側をいつも暗い配色で描く (`features/worktree-terminal.md`「ターミナルの画面」の「配色」) |
-| 書体 | 画面の文字は Zen Kaku Gothic New (無ければ Hiragino Sans)。等幅は Cica、無ければ JetBrains Mono で、コード・キー・プロジェクト名・行番号にだけ使う |
-| 書体の読み込み | Zen Kaku Gothic New (400 / 500 / 700) と JetBrains Mono (400 / 600) はアプリに同梱し、外へ取りに行かない。Cica は端末に入っていれば使う |
+| 書体 | 画面の文字は Zen Kaku Gothic New (無ければ Hiragino Sans)。等幅は Cica、無ければ JetBrains Mono で、コード・キー・プロジェクト名・行番号にだけ使う。ターミナルの端末の文字は JetBrains Mono で描く。JetBrains Mono に無い Nerd Fonts のアイコン (`ls` のファイルの種類のアイコンなど) は、Symbols Nerd Font Mono で描く |
+| 書体の読み込み | Zen Kaku Gothic New (400 / 500 / 700) と JetBrains Mono (400 / 600) はアプリに同梱し、外へ取りに行かない。Cica は端末に入っていれば使う。例外は Symbols Nerd Font Mono で、アイコンの文字を描くときだけ jsDelivr から読む。約 2.6 MB あり、同梱するとアプリが大きくなるためである。読めないとき (オフラインなど) は、アイコンだけが豆腐になる |
 | 地と文字の色 | ground #f4f5f7、surface #ffffff、raised #eceef2、line #e1e4ea、ink #1a1d24、muted #646c7c |
 | 状態の色 | 強調と選んだもの accent #4753d6、選択の地 sel #dde1ff、完了 done #1c8650、作業中 doing #946200、判断待ちと失敗 wait #b8264c、差分の追加 add #e0f4e7、差分の削除 del #fde4e9 |
 | 色の使い方 | 色は状態にだけ使う。それ以外は ink と muted だけで、強弱は文字の太さと大きさで付ける |
@@ -1316,7 +1316,8 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 | 画面の URL と、URL から画面を開く | UI | `src/front/lib/routes.ts` | 足す |
 | ブラウザの履歴、タブごとの保存、ページを離れるときの保存をつなぐ | UI | `src/front/lib/browser.ts` | 足す |
 | コピー | UI (土台) | `src/front/buffer/clipboard.ts` | 足す |
-| 書体の同梱 | UI | `src/front/styles/fonts.css` | 足す |
+| 書体の同梱と、Symbols Nerd Font Mono の読み込み先 | UI | `src/front/styles/fonts.css` | 足す |
+| ターミナルの端末の書体 | UI | `src/front/pages/terminal/terminal-surface.ts` | 足す |
 | ツリーの行の省略の規則 (「…」で切る行か、全文を出す行か、全文の表示の左端の位置と切るかの計算。入出力を持たない関数) | UI (土台) | `src/front/items/truncated-line.ts` | 作る |
 | ツリーとファイルツリーの行を「…」で切る描画、切れているかの測り直し (ウィンドウの幅の変化を監視し、行の文字が変わったときも測る)、マウスを乗せた行を行の `id` で持つこと、全文の表示の描画と重ねる順、全文の表示の上のクリックとダブルクリック | UI | `src/front/items/ItemWindow.tsx` | 足す |
 
