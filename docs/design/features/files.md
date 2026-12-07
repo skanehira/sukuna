@@ -500,10 +500,10 @@ DESIGN.md「API 一覧」のうち、本機能の 10 本を持つ。エラーの
 | プロジェクトの範囲の一覧・中身・画像・検索 (`changed` は空、パスの検査の文を範囲で替える) | ユースケース、ドメイン | `src/server/modules/workspace/usecase/list-files.ts`、`src/server/modules/workspace/usecase/read-file.ts`、`src/server/modules/workspace/usecase/read-image.ts`、`src/server/modules/workspace/usecase/search-content.ts`、`src/server/modules/workspace/usecase/search-names.ts`、`src/server/modules/workspace/domain/path-guard.ts` | 足す |
 | プロジェクトのディレクトリを引く口 (WorkspaceRepositoryPort にプロジェクトの取得を足す) → projects | インフラ (Repository) | `src/server/modules/workspace/domain/ports.ts`、`src/server/modules/workspace/adapter/repository.ts` | 足す |
 | プロジェクトの範囲の API ハンドラ (`/api/projects/:id/files`、`files/content`、`files/image`、`search` を `/api` に載せる) | API ハンドラ | `src/server/modules/workspace/adapter/http.ts`、`src/server/app.ts` | 足す |
-| ファイルの範囲の決め方 (画面の URL から、範囲・対象の識別子・効く操作を決める純粋な関数。「ファイルの範囲」の表) | UI | `src/front/lib/files/scope.ts` | 作る |
+| ファイルの範囲の決め方 (画面の URL から範囲の種類と対象の識別子を決める純粋な関数。効く操作は範囲の種類で決まる。「ファイルの範囲」の表) | UI | `src/front/lib/files/scope.ts` | 作る |
 | 範囲ごとの API の呼び分け、Space e・検索・:changes・:e の範囲での振る舞い、プロジェクトの範囲のファイルと検索の画面を描く | UI | `src/front/lib/files/api.ts`、`src/front/lib/files/context.ts`、`src/front/lib/files/workspace.tsx`、`src/front/lib/conversation/workspace.tsx`、`src/front/main.tsx` | 足す |
-| プロジェクトの範囲のファイルの表示を、会話の範囲と別の表示の種類にし、ストックの動作を効かせない。ツリーのメニューの行と `●` を範囲で出し分ける。相対パスの画像をプロジェクトの範囲の API で読む | UI | `src/front/components/files/FileView.tsx`、`src/front/components/files/FileTree.tsx`、`src/front/lib/files/markdown-images.ts` | 足す |
-| プロジェクトの範囲のファイルの表示の画面へ移ったときに、右のウィンドウのファイルツリーだけを保ってそのプロジェクトのツリーに切り替え、ほかの右の表示は閉じる。ツリーを開いたまま issue の画面へ移ると閉じ、積んだ順のツリーも外す | UI | `src/front/lib/browser.ts`、`src/front/buffer/right-window.ts` | 足す |
+| プロジェクトの範囲のファイルの表示を、会話の範囲と別の表示の種類にし、ストックの動作を効かせない。ツリーのメニューの行と `●` を範囲で出し分け、プロジェクトの範囲では AI が変えた箇所を読まない。相対パスの画像をプロジェクトの範囲の API で読む | UI | `src/front/components/files/FileView.tsx`、`src/front/components/files/FileTree.tsx`、`src/front/lib/files/display.ts`、`src/front/lib/files/use-changes.ts`、`src/front/lib/files/markdown-images.ts` | 足す |
+| プロジェクトの範囲のファイルの表示の画面へ移ったときに、右のウィンドウのファイルツリーだけを保ってそのプロジェクトのツリーに切り替え、ほかの右の表示は閉じる。ツリーを開いたまま issue の画面へ移ると閉じ、積んだ順のツリーも外す。プロジェクトのツリーを、再読み込みで戻す右の表示に加える | UI | `src/front/lib/browser.ts`、`src/front/buffer/right-window.ts`、`src/front/lib/right-views.ts` | 足す |
 | ツリーの位置の記憶・一覧のキャッシュ・フォルダの開閉の鍵に、範囲の種類 (会話かプロジェクト) を含める | UI | `src/front/components/files/FileTree.tsx`、`src/front/lib/files/workspace.tsx` | 足す |
 | 訪問ごとのキャッシュとキーボードで読めるエラーの表示を、会話の範囲と同じくプロジェクトの範囲の `/file` にも当てる (開き直すたびに中身を読む) | UI | `src/front/App.tsx` | 足す |
 
