@@ -34,6 +34,8 @@ import { resolveDirectories } from "../shared/env";
 import { dictionaryCandidates } from "./modules/ime/adapter/dictionary";
 import type { ImeDependencies } from "./modules/ime/adapter/routes";
 import { createPtySessions, type PtySessions } from "./modules/workspace/adapter/pty-session";
+import { createWorktreeDependencies } from "./modules/workspace/adapter/worktree-dependencies";
+import type { WorktreeGitPort } from "./modules/workspace/domain/worktree-ports";
 import { connectTerminal } from "./modules/workspace/adapter/terminal-ws";
 
 export type UpgradeHandler = (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
@@ -168,6 +170,7 @@ let database: OpenedDatabase | undefined;
 let hub: WsHub | undefined;
 let runner: RunnerLink | undefined;
 let initializing: Promise<Result<void, StartupError>> | undefined;
+let worktreeGit: WorktreeGitPort | undefined;
 const now = () => Date.now();
 let log: Logger = createLogger({
   now: () => Date.now(),
@@ -182,9 +185,15 @@ heartbeat.unref();
 
 export async function initializeRuntime(
   options?: Partial<StartupOptions>,
-  connection?: { socket?: string; log?: Logger; notificationPush?: NotificationPush },
+  connection?: {
+    socket?: string;
+    log?: Logger;
+    notificationPush?: NotificationPush;
+    worktreeGit?: WorktreeGitPort;
+  },
 ): Promise<Result<void, StartupError>> {
   if (database !== undefined) return ok(undefined);
+  worktreeGit = connection?.worktreeGit;
   if (initializing) return initializing;
   initializing = (async () => {
     const directories = options?.directories ?? resolveDirectories(process.env, homedir());
@@ -206,8 +215,7 @@ export async function initializeRuntime(
           component: "server.inbox",
           message: "一覧のお知らせの記録を更新できませんでした。",
         }),
-      autoClosed: (id, at) =>
-        void withdrawAutoClosedNotifications(id, at, getLifecycleDependencies()),
+      autoClosed: (id, at) => void closeAutoClosed(id, at),
       timeline: createTimelineWatch({
         clock: {
           setTimeout: (callback, ms) => {
@@ -319,12 +327,23 @@ export function getPrDependencies(): PrDependencies {
 
 let lifecycleDependencies: LifecycleDependencies | undefined;
 
+async function closeAutoClosed(id: string, at: number): Promise<void> {
+  const lifecycle = getLifecycleDependencies();
+  await withdrawAutoClosedNotifications(id, at, lifecycle);
+  await lifecycle.serial(id, () => lifecycle.worktree.removeClosed(id, false));
+}
+
 export function getLifecycleDependencies(): LifecycleDependencies {
   lifecycleDependencies ??= createLifecycleDependencies({
     database: getDatabase,
     home: getDatabase().directories.data,
     runner: getRunnerLink(),
     workspace: createWorkspaceDependencies(() => getDatabase().db),
+    worktrees: createWorktreeDependencies(getDatabase, {
+      ...(worktreeGit && { git: worktreeGit }),
+      terminals: terminalSessions,
+      inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds),
+    }),
     gh: createGhRunner(process.env.SUKUNA_GH ?? null),
     log: writeRuntimeLog,
     now,

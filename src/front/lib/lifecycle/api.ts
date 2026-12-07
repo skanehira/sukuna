@@ -1,5 +1,6 @@
 import type { RunState } from "../../../shared/events";
 import type { IssueState } from "../../../shared/issue/state";
+import type { ClosedConversation, ClosingWorktreePlan } from "../../../shared/lifecycle";
 import { createConversationRequest } from "../conversation/api";
 import type { Project } from "../conversation/types";
 
@@ -50,6 +51,7 @@ export type ClosingSummary = {
     stock: { questions: number; instructions: number };
     runningThreads: { id: string; title: string; runState: RunState }[];
   };
+  worktree: ClosingWorktreePlan | null;
   git: boolean;
 };
 
@@ -61,7 +63,7 @@ export function createLifecycleApi(fetcher: typeof fetch) {
   return {
     closingSummary: (id: string) => request<ClosingSummary>(conversation(id) + "/closing-summary"),
     close: (id: string, stopIfWorking: boolean) =>
-      request<{ closedAt: number }>(conversation(id) + "/close", "POST", { stopIfWorking }),
+      request<ClosedConversation>(conversation(id) + "/close", "POST", { stopIfWorking }),
     remove: (id: string) => request<{ deleted: string[] }>(conversation(id), "DELETE"),
     projectConversations: (id: string) =>
       request<ProjectConversations>("/projects/" + encodeURIComponent(id) + "/conversations"),

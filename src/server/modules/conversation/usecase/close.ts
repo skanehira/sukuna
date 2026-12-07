@@ -8,40 +8,56 @@ import {
   type LifecycleDependencies,
   type LifecycleError,
 } from "../domain/lifecycle";
+import type { ClosedConversation } from "../../../../shared/lifecycle";
 import { withFamilyReservations } from "./reserve-family";
 
 export function closeConversation(
   id: string,
   stopIfWorking: boolean,
   deps: LifecycleDependencies,
-): Promise<Result<{ closedAt: number }, LifecycleError>> {
+): Promise<Result<ClosedConversation, LifecycleError>> {
   return deps.serial(id, async () => {
     const current = deps.repository.conversation(id);
     if (!current) return err(lifecycleMissing);
     if (current.kind !== "chat") return err(closingConflict);
     if (current.closedAt !== null) {
       await withdrawClosedNotifications(id, current.closedAt, deps);
-      return ok({ closedAt: current.closedAt });
+      return ok({
+        closedAt: current.closedAt,
+        worktree: await deps.worktree.removeClosed(id, false),
+      });
     }
     if (!stopIfWorking && isWorking(current.runState)) return err(workingConflict);
-    return withFamilyReservations([id], !stopIfWorking, deps, (parent) => {
-      const ids = deps.repository
-        .threads(id)
-        .filter((thread) => thread.projectId === current.projectId)
-        .map(({ id }) => id);
-      return withFamilyReservations(ids, false, deps, async (children) => {
-        const result = deps.repository.transaction(() => {
-          if (!deps.repository.activeReservations([...parent, ...children]))
-            return err(lifecycleConflict);
-          const at = deps.now();
-          deps.repository.close(id, at, [id, ...ids]);
-          return ok({ closedAt: at });
-        });
-        if (result.isErr()) return result;
-        deps.changed(current.projectId, [id]);
-        await withdrawClosedNotifications(id, result.value.closedAt, deps);
-        return result;
+    const { background } = deps.worktree.workspace(id);
+    const closed = await closeReserved(id, current.projectId, stopIfWorking, deps);
+    if (closed.isErr()) return err(closed.error);
+    return ok({ ...closed.value, worktree: await deps.worktree.removeClosed(id, background) });
+  });
+}
+
+function closeReserved(
+  id: string,
+  projectId: string,
+  stopIfWorking: boolean,
+  deps: LifecycleDependencies,
+): Promise<Result<{ closedAt: number }, LifecycleError>> {
+  return withFamilyReservations([id], !stopIfWorking, deps, (parent) => {
+    const ids = deps.repository
+      .threads(id)
+      .filter((thread) => thread.projectId === projectId)
+      .map(({ id }) => id);
+    return withFamilyReservations(ids, false, deps, async (children) => {
+      const result = deps.repository.transaction(() => {
+        if (!deps.repository.activeReservations([...parent, ...children]))
+          return err(lifecycleConflict);
+        const at = deps.now();
+        deps.repository.close(id, at, [id, ...ids]);
+        return ok({ closedAt: at });
       });
+      if (result.isErr()) return result;
+      deps.changed(projectId, [id]);
+      await withdrawClosedNotifications(id, result.value.closedAt, deps);
+      return result;
     });
   });
 }

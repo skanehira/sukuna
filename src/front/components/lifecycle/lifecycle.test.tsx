@@ -65,6 +65,7 @@ const emptySummary = {
     stock: { questions: 0, instructions: 0 },
     runningThreads: [],
   },
+  worktree: null,
   git: true,
 };
 type Request = { method: string; path: string; body: unknown };
@@ -173,7 +174,8 @@ function mount(
     if (request.path.startsWith("/api/search?"))
       return Response.json({ results, truncated: false });
     if (request.method === "DELETE") return Response.json({ deleted: ["closed", "t1", "t2"] });
-    if (request.path.endsWith("/close")) return Response.json({ closedAt: 100_000 });
+    if (request.path.endsWith("/close"))
+      return Response.json({ closedAt: 100_000, worktree: null });
     if (request.path.endsWith("/messages"))
       return Response.json({ result: "delivered", queueItem: null }, { status: 202 });
     if (request.path.includes("/events?")) {
@@ -308,8 +310,8 @@ it("作業中・取得できない項目・空の項目を見せ、停止を指�
     expect(body).toContain("取得できませんでした (GitHub に接続できません)");
     expect(body).toContain("なし");
     expect(body.split("\n").slice(-2)).toEqual([
+      "2  やめて会話に戻る",
       "閉じても、会話の内容は残ります。",
-      "worktree とファイルは消しません。",
     ]);
     key(choose(closeTitle, "AI を止めて、この会話を閉じる"), "Enter");
     await screen.findByRole("region", { name: "一覧" });
@@ -317,6 +319,60 @@ it("作業中・取得できない項目・空の項目を見せ、停止を指�
       { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: true } },
     ]);
     expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
+  } finally {
+    app.close();
+  }
+});
+
+it("締めくくりに閉じたときの worktree の扱いを出し、閉じているあいだは押し直しても送らず、閉じたら消したことを出す", async () => {
+  let finish: (response: Response) => void = () => {};
+  const closing = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const app = mount("/conversations/c1", (request) => {
+    if (request.path.endsWith("/closing-summary"))
+      return Response.json({
+        ...emptySummary,
+        worktree: {
+          name: "chat-20261206-2229",
+          branch: "chat-20261206-2229",
+          plan: "remove",
+          reason: null,
+          count: 0,
+          sample: [],
+          terminals: 0,
+        },
+      });
+    if (request.path.endsWith("/close")) return closing;
+  });
+  try {
+    await screen.findByRole("region", { name: mainTitle });
+    key(editor(mainTitle), " ", "z");
+    await find(closeTitle, "この会話を閉じる");
+    expect(editor(closeTitle).state.doc.toString().split("\n").slice(-2)).toEqual([
+      "閉じても、会話の内容は残ります。",
+      "閉じると、worktree chat-20261206-2229 を消します。ブランチ chat-20261206-2229 は残ります。",
+    ]);
+    const view = choose(closeTitle, "この会話を閉じる");
+    key(view, "Enter");
+    expect(screen.getByLabelText("メッセージ")).toHaveTextContent("会話を閉じています");
+    key(view, "Enter");
+    expect(app.requests.filter(({ method }) => method === "POST")).toEqual([
+      { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: false } },
+    ]);
+    await act(async () =>
+      finish(
+        Response.json({
+          closedAt: 100_000,
+          worktree: { name: "chat-20261206-2229", result: "removed", message: null },
+        }),
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("メッセージ")).toHaveTextContent(
+        "会話: 在庫の設計 を閉じ、worktree chat-20261206-2229 を消しました。Space b の一覧から開き直せます",
+      ),
+    );
   } finally {
     app.close();
   }
@@ -958,7 +1014,7 @@ it.each([false, true])(
         expect(app.controller.snapshot().number).toBe("3");
         key(main, "Enter");
         expect(screen.getByRole("alert")).toHaveTextContent("3 番の操作は、この画面にありません");
-        choose(closeTitle, "worktree とファイルは消しません。");
+        choose(closeTitle, "閉じても、会話の内容は残ります。");
       }
       key(view, "Enter");
       expect(app.requests.filter(({ method }) => method === "POST")).toEqual([]);
@@ -1006,7 +1062,7 @@ it("右の締めくくりを更新しても、主の選択が残る", async () =
     await find(mainTitle, "在庫を確認しました");
     key(choose(mainTitle, "在庫を確認しました"), " ", "z");
     await find(closeTitle, "この会話を閉じる");
-    key(choose(closeTitle, "worktree とファイルは消しません。"), "v", "1");
+    key(choose(closeTitle, "閉じても、会話の内容は残ります。"), "v", "1");
     const status = within(screen.getByRole("status"));
     expect(status.getByText("VISUAL LINE", { exact: true })).toBeVisible();
 

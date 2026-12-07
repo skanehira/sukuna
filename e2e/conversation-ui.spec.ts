@@ -81,6 +81,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
       stock: { questions: 0, instructions: 0 },
       runningThreads: [],
     },
+    worktree: null,
   };
   await page.routeWebSocket("**/ws", () => {});
   await page.route(
