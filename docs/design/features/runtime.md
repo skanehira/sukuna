@@ -27,6 +27,15 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - 作業中に届いた指示は、AI の番が正常に終わってから 1 通にまとめて届ける。止めたときと失敗したときは届けずに残す。割り込みで送った指示は、AI を止めてすぐに届ける
 - テストでは本物の Claude を呼ばず、台本どおりに出力を流す偽物を使う
 
+## 部品と設計手法
+
+本書を変える設計が触る部品だけを挙げる。
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| 会話の工程の列の書き手 (ランナーと画面のサーバー) | 不変条件 | 状態機械: 列の値の移り方は `features/work-monitor.md`「開発者が始めた会話の工程」が持つ。本書が守るのは、2 つのプロセスが書いても後の知らせを上書きしない約束だけである |
+| 知らせ `conversation_parts` と配信の `stage` | 契約 | シーケンス: 送る順は既存の `conversation_parts` と同じで、足すのは `parts` の値だけである |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
@@ -96,6 +105,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | --- | --- | --- |
 | `conversations` の行の作成、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_activity_at`、`title`、`background_tasks`、`background_wait` | ランナー | 会話を始められないときに行を残さない。状態は AI の出力から決まる。`cwd` と `worktree_id` は、worktree の削除のときだけ画面のサーバーも書く (表の下の、2 つのプロセスが書く列) |
 | `conversations` の `status_line` | ランナー | 会話の実行の知らせから決まる (`features/status-line.md`「値の持ち方」) |
+| `conversations` の `stage`、`stage_changed_at` | ランナー | AI がアプリのツールで知らせる (`features/work-monitor.md`「開発者が始めた会話の工程」)。開き直すときだけ画面のサーバーも書く (表の下の、2 つのプロセスが書く列) |
 | `conversations` の `recap_seq`、`recap_failed_at`、`no_question_turn_at` | ランナー | 番ごとの更新はランナーで動く (`features/recap.md`「番ごとの更新」、`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | `conversations` の `last_read_seq`、`last_position` | 画面のサーバー | 開発者の操作で決まる |
 | `conversations` の `closed_at` (開発者が閉じる・開き直す) | 画面のサーバー | 開発者の操作で決まる (`features/conversation-lifecycle.md`) |
@@ -144,6 +154,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - `conversations` の `cwd` と `worktree_id`。worktree の削除では、画面のサーバーが `cwd` が消した worktree のパスのときだけ書く。merge のあとの直しなど、自動フローが worktree を用意したときと、開発者が作業場所を切り替えたときはランナーが書く。切り替えでは、読んだときの `cwd` を条件に付ける (`features/worktree-terminal.md`、`features/implementation-flow.md`)
 - `settings` の `runner-workspace-switch:` で始まるキー。ランナーは確定結果を、画面のサーバーは未確定の要求の取消しを書く。どちらも SQLite の書き込みロック内で同じ要求の行が無いことを確かめてから追加する。この名前で始まる期限切れの行だけを掃除する
 - `worktrees` の `removed_at`。どちらのプロセスも、`removed_at` が空のときだけ書く (`features/worktree-terminal.md`「書くプロセス」)
+- `conversations` の `stage` と `stage_changed_at`。ランナーは AI の知らせで書く。画面のサーバーは開き直すときに、`closed_at` を空にするのと同じトランザクションで、`stage_changed_at` が空か `closed_at` 以前のときだけ空にする。ランナーが送信を受け付けた後に知らせた工程を上書きしないためである (`features/work-monitor.md`「開発者が始めた会話の工程」)
 - `conversations` の `closed_at`。ランナーは、会話の最後の番を反映するトランザクションの中で、`closed_at` が空のときだけ書く。開き直しは開発者の送信をランナーが受け付けた後に行う。受け付けた会話は `working` になり、スレッドへの返信ならスレッドが動くので、どちらもランナーの閉じる条件に当たらず、開き直しを上書きしない。画面のサーバーは、閉じる操作では自動で閉じた時刻を上書きしてよい (`features/conversation-lifecycle.md`「エッジケースの決定」の 4)
 
 会話の画像は `<データのディレクトリ>/images/<conversation_id>/<ID>.<拡張子>` に置く (`features/operations.md`「データの置き場所」)。貼り付けた画像は画面のサーバーが書き、ツールの結果の画像はランナーが書く。ランナーは、指示を送るときに貼り付けた画像を読む。画面のサーバーは、画面に表示するために両方を読む (`features/conversation.md`「GET /api/conversations/:id/images/:imageId」)。
@@ -240,7 +251,7 @@ type RunnerNotice =
   | { kind: "conversation"; conversation_id: string; seq: number; run_state: RunState; project_id: string; issue_id: string | null }
   | { kind: "delta"; conversation_id: string; text: string }
   | { kind: "output_tokens"; conversation_id: string; tokens: number }
-  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_tasks" | "background_wait" | "title")[] }
+  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_tasks" | "background_wait" | "title" | "stage")[] }
   | { kind: "conversation_auto_closed"; conversation_id: string; closed_at: number }
   | { kind: "usage_windows"; windows: UsageWindows } // features/status-line.md「値の持ち方」
   | { kind: "issue"; issue_id: string; project_id: string; seq: number }
@@ -253,7 +264,7 @@ type RunnerNotice =
 - `delta` は、AI の発言の書きかけの文字である。保存しない。会話ごとに 100 ミリ秒の間の分をまとめて 1 件にする
 - `delta` を出すのは、サブエージェントでない AI の発言 (`parent_tool_use_id` が無いもの) だけにする。1 つの会話で同時に書きかけになる発言は 1 つである
 - `output_tokens` は、作業中の表示に出す、AI が出力したトークンの数である。数え方は「番の途中の出力トークンの数」に従う。保存しない。会話ごとに 500 ミリ秒の間に変わった分を、最後の値の 1 件にまとめる
-- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、バックグラウンドのタスクの数、待っている内訳、要約した題名)
+- `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、バックグラウンドのタスクの数、待っている内訳、要約した題名、開発者が始めた会話の工程)
 - `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げ、続けて会話の worktree を消す (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」「閉じた会話の worktree を消す」)
 - `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
 - 番ごとの更新 (`features/recap.md`) が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
@@ -823,6 +834,7 @@ type ClientMessage =
 | `background_tasks` | バックグラウンドのタスクの数 (本書「数の変わり方」) | ランナー |
 | `background_wait` | 待っている内訳 (本書「待っている内訳」) | ランナー |
 | `title` | 要約した会話の題名 (`features/conversation.md`「会話の題名」) | ランナー |
+| `stage` | 開発者が始めた会話の工程 (`features/work-monitor.md`「開発者が始めた会話の工程」) | ランナー、画面のサーバー (開き直しで工程を空にしたとき) |
 
 `app` の `notification` と `notification_dismissed` の `payload` の形は `features/notices.md`「配信」が正本である。
 
@@ -921,7 +933,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | --- | --- |
 | 会話の開始 | `query({ prompt: <非同期の入力の流れ>, options })` で開く。`options.sessionId` に UUID を渡す。`conversations.session_id` は `init` を受けるまで空にし、受け取った識別子を保存する。`init` より前に失敗した実行は、新しい会話として開き直す |
 | 再開 | `options.resume` に保存した `session_id`、`cwd` に `conversations.cwd` を渡す。許可の設定・アプリのツールは毎回同じものを渡す |
-| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは該当するツールが無い)。`settingSources` は渡さない (端末と同じ設定を読む) |
+| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `report_conversation_stage` だけである。`features/issue.md`「AI に渡すツール」)。`settingSources` は渡さない (端末と同じ設定を読む) |
 | 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い。Port と登録の口は、ほかの機能が使えるように残す |
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |

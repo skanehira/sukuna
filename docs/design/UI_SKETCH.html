@@ -159,8 +159,8 @@ function useKept(k, d) { const [v, set] = useState(() => load(k, d)); useEffect(
  * 見本データ (架空のプロジェクト)
  * ------------------------------------------------------------------ */
 const PROJECTS = [
-  { id: "shop-api", auto: true, terminals: ["main", "try-cache"], worktrees: [["main", "main", "会話 2 件"], ["issue-42", "feat/stock", "#42"], ["try-cache", "try-cache", "会話なし"]], convs: ["予約 API の壁打ち", "エラー処理の調査", "決済の調査"] },
-  { id: "booking-web", auto: true, worktrees: [["main", "main", "会話 1 件"]], convs: ["画面の相談"] },
+  { id: "shop-api", auto: true, terminals: ["main", "try-cache"], worktrees: [["main", "main", "会話 2 件"], ["issue-42", "feat/stock", "#42"], ["try-cache", "try-cache", "会話なし"]], convs: ["予約 API の壁打ち", "エラー処理の調査", "決済の二重確定を直す"] },
+  { id: "booking-web", auto: true, worktrees: [["main", "main", "会話 2 件"]], convs: ["画面の相談", "確認メールの文面を直す"] },
   { id: "notes-cli", auto: false, worktrees: [["main", "main", "会話 1 件"]], convs: ["README の見直し"] },
 ];
 /* 会話を始めるモーダルの候補: 欄の文字を名前に含むプロジェクトを、一致・前方一致・それ以外の順に、同じ組の中は登録の順に並べる */
@@ -271,7 +271,7 @@ const at = (id) => CONV.findIndex((l) => l.id === id);
 const convKey = (pid, n) => `conv-${pid}--${n}`;
 const CLOSED0 = [convKey("shop-api", 2)];
 const OTHER = {
-  "決済の調査": ["決済が二重に走る条件を調べて。", "再試行と Webhook の両方で確定していました。Webhook の側だけで確定する形に直せます。"],
+  "決済の二重確定を直す": ["決済が二重に確定するのを直して。", "再試行と Webhook の両方で確定していました。Webhook の側だけで確定する形に直しました。", "● Update(src/payment/confirm.ts)  追加 8 行、削除 5 行", "テストを足し、PR を merge しました。"],
   "エラー処理の調査": ["決済 API のエラーが続く原因を調べて。", "原因は再試行の上限でした。3 回で打ち切っていて、一時的な障害でも失敗になります。", "● Read(src/payment/retry.ts)  62 行", "上限を 5 回にし、間隔を倍々に伸ばす案を用意しました。"],
   "README の見直し": ["README が古いので、構成から見直したい。", "構成の案を 3 つ出しました。", "A: 使い方を先頭に置く / B: 導入手順を先頭に置く / C: 目的と設計を先頭に置く", "A を勧めます。"],
   "画面の相談": ["予約の変更画面は、1 画面にまとめたい。", "日付と人数を同じ画面で変えられる形にします。確認の画面は別に出します。"],
@@ -322,11 +322,13 @@ const listLines = (seen, hidden = [], waiting = null) => SECTIONS.flatMap(([name
 const listMarks = (lines) => Object.fromEntries(lines.map((l, n) => [n, l.unread ? "●" : ""]).filter((x) => x[1]));
 /* 一覧のボード (カンバン)。左端の要対応に判断待ちと指示待ちを置き、残りを工程のカラムに分ける。
    プロジェクトの画面は同じボードをそのプロジェクトで絞り、左端に下書きのカラムを足す。取り下げは完了のカラムに混ぜる */
-const BOARD_COLS = ["要対応", "会話", "精査・設計", "実装待ち", "実装中", "完了"];
+/* 会話も issue も、工程でカラムが決まる。会話の工程は AI が知らせる (inbox.md「ボードのカラム」) */
+const BOARD_COLS = ["要対応", "応答", "精査・設計", "実装待ち", "実装中", "完了"];
 /* 要対応のカードの 3 行目に出す、止まっている工程 */
-const STAGE_NOW = { "issue-shop-api-42-": "設計レビュー", "issue-booking-web-8-": "実装中", "issue-shop-api-44-": "実装中で停止" };
+/* 会話のカードは、その会話の工程 (応答・設計・実装中) を出す */
+const STAGE_NOW = { "issue-shop-api-42-": "設計レビュー", "issue-booking-web-8-": "実装中", "issue-shop-api-44-": "実装中で停止", "conv-shop-api--0": "設計" };
 const BOARD_REST = [
-  { col: "会話", project: "booking-web", title: "会話: 画面の相談", l2: "応答 2分 · Read(src/pages/reserve.tsx)", ago: "10秒前", go: { s: "conv", project: "booking-web", conv: 0 } },
+  { col: "応答", project: "booking-web", title: "会話: 画面の相談", l2: "応答 2分 · Read(src/pages/reserve.tsx)", ago: "10秒前", go: { s: "conv", project: "booking-web", conv: 0 }, change: "conv-stage:応答のカラム" },
   { col: "精査・設計", issue: 7, l2: "設計 4分 · Read(docs/design/DESIGN.md)" },
   { col: "精査・設計", issue: 47, l2: "精査 1分未満 · Grep(refund)" },
   { col: "精査・設計", issue: 3, l2: "自動で処理しない段階です" },
@@ -335,6 +337,8 @@ const BOARD_REST = [
   { col: "実装待ち", issue: 10, l2: "実装の空きを待つ" },
   { col: "実装中", issue: 43, l2: "実装 11分 · 37.50%", l3: "Bash(npm test -- csv)", pct: 37.5, tool: true },
   { col: "実装中", issue: 11, l2: "CI 待ち 3分 · 62.50%", l3: "Bash(gh pr checks 31)", pct: 62.5, tool: true },
+  { col: "実装中", project: "booking-web", title: "会話: 確認メールの文面を直す", l2: "実装 6分 · 40.00%", l3: "Edit(src/mail.ts)", pct: 40, tool: true, ago: "20秒前", go: { s: "conv", project: "booking-web", conv: 1 }, change: "conv-stage:実装中の会話" },
+  { col: "完了", project: "shop-api", title: "会話: 決済の二重確定を直す", l2: "完了 1時間前", ago: "1時間前", go: { s: "conv", project: "shop-api", conv: 2 }, change: "conv-stage:実装を終えた会話" },
   { col: "完了", issue: 41, l2: "完了 2時間前" },
   { col: "完了", issue: 39, l2: "取り下げ 1日前", projectOnly: true },
   { col: "完了", issue: 9, l2: "完了 1日前" },
@@ -350,14 +354,15 @@ const toneOf = (col, l2) => col === "実装待ち" ? "idle" : col === "完了" ?
 const boardLines = (seen, hidden = [], waiting = null, only = null, keptGone = []) => {
   const urgent = LIST.filter((x) => (x.sect === "判断待ち" || x.sect === "指示待ち") && !hidden.includes(goKey(x.go)) && (!only || x.project === only)).map((x) => {
     const i = x.go.s === "issue" ? ISSUES.find((y) => y.id === x.go.issue && y.project === x.project) : null;
-    return card({ col: "要対応", project: x.project, title: x.title, pri: i?.pri, l2: x.why, state: x.sect, l3: STAGE_NOW[goKey(x.go)] || "会話", ago: x.ago, showAgo: true, tone: x.sect === "判断待ち" ? "wait" : "ask", unread: x.unread && !seen.has(goKey(x.go)), go: x.go });
+    return card({ col: "要対応", project: x.project, title: x.title, pri: i?.pri, l2: x.why, state: x.sect, l3: STAGE_NOW[goKey(x.go)] || "応答", ago: x.ago, showAgo: true, tone: x.sect === "判断待ち" ? "wait" : "ask", unread: x.unread && !seen.has(goKey(x.go)), go: x.go });
   });
   const rest = BOARD_REST.filter((x) => (only ? true : !x.projectOnly)).map((x) => {
     const i = x.issue ? ISSUES.find((y) => y.id === x.issue) : null, go = i ? issueGo(i) : x.go;
     const waits = waiting && x.issue === 43;
     const kept = i?.why?.startsWith("worktree を残しました: ") && !keptGone.includes(i.id) ? i.why : null;
-    return card({ col: x.col, project: i ? i.project : x.project, title: i ? `#${i.id} ${i.title}` : x.title, pri: i?.pri, l2: waits ? WAITING_WHY[waiting] : x.l2, l3: waits ? x.l2 : kept || x.l3, kept, ago: i ? i.ago : x.ago, go, tone: toneOf(x.col, x.l2), pct: x.pct, tool: !!x.tool, ...(waits ? { change: "28:裏の作業を待つ行" } : {}) });
-  }).filter((c) => (!only || c.project === only) && !hidden.includes(goKey(c.go)));
+    return card({ col: x.col, project: i ? i.project : x.project, title: i ? `#${i.id} ${i.title}` : x.title, pri: i?.pri, l2: waits ? WAITING_WHY[waiting] : x.l2, l3: waits ? x.l2 : kept || x.l3, kept, ago: i ? i.ago : x.ago, go, tone: toneOf(x.col, x.l2), pct: x.pct, tool: !!x.tool, ...(waits ? { change: "28:裏の作業を待つ行" } : x.change ? { change: x.change } : {}) });
+    /* 閉じた会話も、実装の工程のまま閉じたものは完了のカラムに残す */
+  }).filter((c) => (!only || c.project === only) && (c.col === "完了" || !hidden.includes(goKey(c.go))));
   /* カラムの中は、判断待ち・指示待ちの順 (要対応だけ)、優先度の高い順に並べる。同じなら見本の順のまま (見本は、要対応の中を作った時刻の新しい順に並べてある)。未読は並びに使わない。完了は閉じた順のまま */
   const rank = (c) => [c.tone === "ask" ? 1 : 0, { 高: 0, 低: 2 }[c.pri] ?? 1];
   const before = (a, b) => { const x = rank(a), y = rank(b); for (let n = 0; n < x.length; n++) if (x[n] !== y[n]) return x[n] - y[n]; return 0; };
@@ -365,7 +370,7 @@ const boardLines = (seen, hidden = [], waiting = null, only = null, keptGone = [
   /* プロジェクトで絞ったボードでは、どのカードも同じプロジェクトなので名札を出さない */
   const cards = sorted.map((c) => (only ? { ...c, noTag: true } : c));
   const cols = only ? ["下書き", ...BOARD_COLS] : BOARD_COLS;
-  return cols.flatMap((c) => [...cards.filter((x) => x.col === c), ...(only && c === "会話" ? [{ k: "action", col: "会話", t: "会話を始める", d: "プロジェクトのディレクトリで始める", act: "newconv:" + only + ":main" }] : [])]);
+  return cols.flatMap((c) => [...cards.filter((x) => x.col === c), ...(only && c === "応答" ? [{ k: "action", col: "応答", t: "会話を始める", d: "プロジェクトのディレクトリで始める", act: "newconv:" + only + ":main" }] : [])]);
 };
 const boardCols = (only) => (only ? ["下書き", ...BOARD_COLS] : BOARD_COLS);
 
@@ -2633,8 +2638,8 @@ function Phone() {
  * 文書のページ
  * ------------------------------------------------------------------ */
 const SCREENS = [
-  ["PC", "一覧", "全プロジェクトの会話と issue をカードにし、要対応・会話・精査・設計・実装待ち・実装中・完了のカラムに並べたボード。左のツリーに要対応とプロジェクトごとの件数", "UC-001"],
-  ["PC", "プロジェクト", "一覧と同じボードをそのプロジェクトに絞り、左端に下書きのカラムを足す。会話のカラムの最後に「会話を始める」", "US-003, 018, 064, 065"],
+  ["PC", "一覧", "全プロジェクトの会話と issue をカードにし、要対応・応答・精査・設計・実装待ち・実装中・完了のカラムに、会話も issue も工程で並べたボード。左のツリーに要対応とプロジェクトごとの件数", "UC-001"],
+  ["PC", "プロジェクト", "一覧と同じボードをそのプロジェクトに絞り、左端に下書きのカラムを足す。応答のカラムの最後に「会話を始める」", "US-003, 018, 064, 065"],
   ["PC", "issue", "会話・設計・差分を切り替える", "US-009, 014〜016, 063"],
   ["PC", "issue の作成・編集", "下書きと確定、親子・依存・優先度、merge 前の確認の指定", "US-004〜007"],
   ["PC", "会話", "issue にしない壁打ち。/dev-spec を起動する", "US-018, 064"],

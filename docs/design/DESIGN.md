@@ -164,7 +164,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | テーブル | 主な列 | 役割 |
 | --- | --- | --- |
 | `projects` | `id`、`name`、`path`、`uses_github`、`default_branch`、`permission_mode`、`model`、`design_merge_mode`、`auto_stages`、`impl_concurrency`、`confirm_before_merge_default`、`flow_paused`、`removed_at` | 登録したプロジェクトと、自動フローの設定。`auto_stages` は自動で処理する段階 (`triage` / `design` / `impl`) の配列。`confirm_before_merge_default` は新しい issue の merge 前の確認の初めの値 |
-| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`no_question_turn_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread`。`no_question_turn_at` は判断待ちの質問なしで終わった最後の番の時刻で、issue を作った会話を自動で閉じる判定に使う (`features/conversation-lifecycle.md`) |
+| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`session_id`、`cwd`、`worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`no_question_turn_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`stage`、`stage_changed_at`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread`。`stage` と `stage_changed_at` は、開発者が始めた会話の工程と、それを AI が知らせた時刻である (`features/work-monitor.md`「開発者が始めた会話の工程」)。`no_question_turn_at` は判断待ちの質問なしで終わった最後の番の時刻で、issue を作った会話を自動で閉じる判定に使う (`features/conversation-lifecycle.md`) |
 | `conversation_events` | `conversation_id`、`seq`、`type`、`payload`、`sdk_uuid`、`created_at` | 会話のイベントの記録。画面はこの記録を表示する |
 | `drafts` | `conversation_id`、`text`、`images`、`updated_at`、`updated_by`、`timeline_anchors` | 書きかけの入力。会話ごとに 1 つ |
 | `queued_instructions` | `id`、`conversation_id`、`text`、`images`、`position`、`stock_item_id`、`client_id`、`created_at`、`timeline_comments`、`timeline_anchors`、`delivery_context` | 届く前の指示。`client_id` は二重の送信を見分ける値。ストックから送った指示は、元のストックを指す。相談の配列の扱いは `features/work-monitor.md`「相談コメントの保存と抽出」に従う |
@@ -186,6 +186,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 - 会話の画像 (貼り付けた画像とツールの結果の画像) はデータのディレクトリ (`features/operations.md`「データの置き場所」) の下のファイルで持つ。`drafts.images`、`queued_instructions.images`、`tool_result` の記録の `images` は画像の識別子で指す
 - どの列をどちらのプロセスが書くかは `features/runtime.md`「書くプロセスの分担」が正本である。同じ列を 2 つのプロセスが書くのは、分担の表に挙げた列だけとし、その更新は元の値を条件にして、前の変化を上書きしないようにする
 - `conversations.run_state` は `idle` / `working` / `waiting_answer` / `waiting_permission` / `stopped` / `failed` / `usage_limited` とする。一覧のセクション (判断待ち・指示待ち・作業中) は、この値と `questions`、裏のタスクの数 (`background_tasks`) と待っている内訳 (`background_wait`)、issue の状態から求める (決まりは `features/inbox.md`)
+- `conversations.stage` は、空か `reply` / `design` / `implement` / `review` / `pr` / `ci` / `merge` とする。開発者が始めた会話のカードのカラムは、この値から求める (決まりは `features/inbox.md`「ボードのカラム」)
 - `conversations.background_tasks` は、生きているか、終わってその後の番の終わりをまだ迎えていないバックグラウンドのタスクの数 (0 以上の整数、既定は 0) とする。反応しないタスクは数えない。数え方は `features/runtime.md`「バックグラウンドのタスクの数」が正本である
 - `conversations.background_wait` は、待っているバックグラウンドのタスクの内訳 (JSON の文字列。持っているタスクが無ければ null) とする。形は `features/runtime.md`「待っている内訳」が正本である
 - タイムラインは、タイムラインのプラグインが `~/.claude/timeline/sessions/<session_id>.json` に保存するファイルを読む。アプリのデータベースには写さない

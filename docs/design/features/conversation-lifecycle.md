@@ -12,8 +12,8 @@
 **流れ**:
 
 1. 会話で締めくくりの操作をするか、一覧・ツリー・プロジェクトの画面の会話の行で dd を押すと、右のウィンドウに成果 (issue、変えたファイル、コミット、PR) と残り (未コミットの変更、未 push のコミット、未送信のストック、動いているスレッド) が出る
-2. 確かめて閉じると、会話は一覧から外れる。会話が使っていた worktree は、ほかの会話が使っておらず、変更が残っていなければ消える。閉じずに元の画面へ戻ることもできる
-3. AI が会話の中で issue を作り、応答を質問なしで終えると、会話は自動で閉じて一覧から外れる。会話の末尾には、作った issue の番号と閉じたことが出る
+2. 確かめて閉じると、会話は一覧から外れる。実装の工程のまま閉じた会話は、完了のカラムに移る。会話が使っていた worktree は、ほかの会話が使っておらず、変更が残っていなければ消える。閉じずに元の画面へ戻ることもできる
+3. AI が会話の中で issue を作り、応答を質問なしで終えると、会話は自動で閉じて一覧から外れる (実装の工程なら完了のカラムに移る)。会話の末尾には、作った issue の番号と閉じたことが出る
 4. 会話とスレッドの一覧か語の検索で、閉じたものを含めて探す。閉じた会話を開いて続きを送ると、会話が再開して一覧に戻る
 5. 要らない会話は、会話とスレッドの一覧で確認に答えて削除する
 
@@ -29,12 +29,20 @@
 - 削除は取り消せないので、確認を挟む。会話とそのスレッドをまとめて消す (BR-031)
 - 締めくくるのは開発者が始めた会話だけである。issue は一覧・ツリー・プロジェクトの画面で取り下げ、スレッドはスレッドの表示で終える
 
+## 部品と設計手法
+
+本書を変える設計が触る部品だけを挙げる。
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| 開き直す (会話の工程を応答に戻すこと) | 不変条件 | 状態機械: 開き直しの移り先は開いた会話の 1 つだけで、出来事ごとに結果が分かれない。守る約束は「閉じる前に知らせた工程だけを消し、ランナーが受け付けた後の知らせは消さない」である |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
 
-- 閉じた会話とは、`conversations.closed_at` が入った会話である。一覧とツリーには出さない (BR-030。一覧とツリーの作りは `features/inbox.md`)
-- 閉じる・開き直すで変わるのは `closed_at` だけで、`run_state` は変えない。`closed_at` は、開発者の操作では画面のサーバーが、自動で閉じるときはランナーが書く (`features/runtime.md`「書くプロセスの分担」)
+- 閉じた会話とは、`conversations.closed_at` が入った会話である。一覧とツリーには出さない。ただし、実装の工程のまま閉じた会話は一覧の完了のカラムに出す (BR-030。一覧とツリーの作りは `features/inbox.md`)
+- 閉じるで変わるのは `closed_at` だけである。開き直すでは、`closed_at` と、閉じる前に AI が知らせた会話の工程が変わる (「開き直す (再開)」)。どちらも `run_state` は変えない。`closed_at` は、開発者の操作では画面のサーバーが、自動で閉じるときはランナーが書く (`features/runtime.md`「書くプロセスの分担」)
 - スレッドを終える・開き直すも同じ `closed_at` で表す。スレッドを終える操作は `features/stock-thread.md` が持つ
 - 画面は UI_SKETCH.html の `pc-conv--close` (締めくくり)、`pc-home--close` (一覧のカードから開いた締めくくり)、`pc-convs` (会話とスレッドの一覧)、`pc-search` (issue と会話の検索) を手本にする
 - 締めくくりの確認、会話とスレッドの一覧、issue と会話の検索の結果は、行を選んで開くか操作するだけなので、部品のウィンドウで作る (`features/buffer-ui.md`「ウィンドウの作り分け」)。行番号は出さず、カーソルは行の単位で動く
@@ -99,7 +107,7 @@ worktree の行は、閉じたときにその会話の worktree を消すかを�
 
 一覧・ツリー・プロジェクトの画面に並ぶ会話の行で `dd` を押すと、その会話を開かずに締めくくりの確認を開く。作業を終えた会話を、1 件ずつ開かずに続けて片付けられるようにするためである。
 
-- 対象は、一覧とプロジェクトのボードの会話のカードと、ツリーの `会話: <題名>` の行である。どれも開発者が始めた会話 (`kind` が `chat`) だけが並ぶ (`features/inbox.md`)
+- 対象は、一覧とプロジェクトのボードの会話のカードと、ツリーの `会話: <題名>` の行である。どれも開発者が始めた会話 (`kind` が `chat`) だけが並ぶ (`features/inbox.md`)。完了のカラムの会話のカード (閉じた会話) は対象にせず、`dd` でメッセージだけを出す (`features/inbox.md`「一覧の操作」)
 - issue のカードと行の `dd` は取り下げの確認を出す (`features/issue.md`「取り下げ」)。ただし、完了のカラムの完了と取り下げのカードの `dd` は、残した worktree を消す (`features/inbox.md`「閉じた issue のカードの dd」)。そのほかのカードと行の `dd` の扱いは `features/inbox.md`「一覧の操作」「左のツリー」「プロジェクトの画面」に従う
 - 右のウィンドウの題名は「会話を締めくくる: <題名>」にする。主のウィンドウにその会話が出ていないので、どの会話を閉じるかを題名で示す
 - 右のウィンドウの題名とメッセージの `<題名>` には、`dd` を押した行の会話の題名を使う。一覧から開いたときは、会話の中身を読み込んでいないためである。一覧の行の題名は先頭に `会話: ` が付くので、これを除いて使う。題名が空の会話は `(題名なし)` とする
@@ -127,6 +135,7 @@ worktree の行は、閉じたときにその会話の worktree を消すかを�
 ### 開き直す (再開)
 
 - 閉じた会話かスレッドに開発者が何かを送ると、ランナーがそれを受け付けたあとに `closed_at` を空にする
+- 開発者が始めた会話を開き直すときは、同じトランザクションで会話の工程を応答に戻す。消すのは、閉じる前に知らせた工程だけである。条件と、工程を空にしたときの配信は `features/work-monitor.md`「開発者が始めた会話の工程」に従う (BR-120)。開き直す経路は 2 つある。指示の送信などは下の `reopen.ts` を通る。ストックの送信は、ランナーが受け付けたあとに `src/server/modules/stock/adapter/settle-send.ts` で開き直す (`features/stock-thread.md`)。どちらも同じ条件で工程を空にし、空にしたら `conversation:<id>` の `changed` (`stage`) を出す
 - 送るとは、指示の送信、ストックの指示の送信、回答をまとめて送る、届く前の指示を送る、再開の操作である
 - ランナーが受け付けなかったとき (503、409 など) は、`closed_at` を書き換えず、閉じたままにする
 - 閉じた会話のスレッドに返信したときは、スレッドとあわせて元の会話も開き直す。一覧では、開き直した元の会話の行で扱う
@@ -138,11 +147,11 @@ worktree の行は、閉じたときにその会話の worktree を消すかを�
 - 閉じた会話に入力欄から指示を送ったときは、メッセージ「会話を再開し、一覧に戻しました」を出す。送った発言は会話に出るので「送りました」は言わない。一覧へ移る理由は画面のほかに手がかりが無いので、メッセージで伝える
 - 開き直したあとの最初の指示は、保存した `session_id` で会話を再開して届ける (`features/runtime.md`「Agent SDK を包む Port」の再開)。Claude Code が記録を消していて再開できなければ、会話は失敗で止まり、その理由を会話の末尾に出す
 
-開き直す処理は `src/server/modules/conversation/usecase/reopen.ts` に置き、送る操作を持つ API (`features/conversation.md` と `features/stock-thread.md`) が、ランナーが受け付けたあとに呼ぶ。
+開き直す処理は `src/server/modules/conversation/usecase/reopen.ts` に置き、送る操作を持つ API (`features/conversation.md`) が、ランナーが受け付けたあとに呼ぶ。ストックの送信 (`features/stock-thread.md`) は、ランナーが受け付けたあとに `settle-send.ts` が同じ取引の中で開き直す。
 
 ### issue を作った会話を自動で閉じる
 
-開発者が始めた会話 (`chat`) で AI が issue を作り、その後の番が判断待ちの質問なしで終わると、ランナーがその会話を閉じる (BR-113)。相談して issue を作った会話は、そこで作業が済むためである。閉じた後の扱いは「閉じる」と同じで、会話は一覧から外れ、続きを送ると開き直す。
+開発者が始めた会話 (`chat`) で AI が issue を作り、その後の番が判断待ちの質問なしで終わると、ランナーがその会話を閉じる (BR-113)。相談して issue を作った会話は、そこで作業が済むためである。閉じた後の扱いは「閉じる」と同じで、会話は一覧から外れ (実装の工程のまま閉じた会話は完了のカラムに移る。`features/inbox.md`「ボードのカラム」)、続きを送ると開き直す。
 
 判定は、番ごとの更新 (`features/recap.md`「番ごとの更新」) が会話の最後の番を反映するときに行う。ランナーは `questions`・`recap_seq` を書くトランザクションの中で判定し、閉じるときは同じトランザクションで `closed_at` も書く。更新が失敗した番では判定しない。失敗した番を、次の番の終わりのやり直し (`features/recap.md`「番ごとの更新」の「失敗したとき」) で後から反映したときは、その番が最後の番なら判定する。
 
@@ -417,7 +426,9 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | Git の出力 (`git log`、`git status`、`git rev-list`) と gh の出力の読み取り | ドメイン | `src/server/modules/conversation/domain/closing-summary.ts` | 足す |
 | 締めくくりの確認 → conversations、conversation_events、issues、stock_items | ユースケース | `src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
 | 閉じる → conversations (`closed_at`)、notifications | ユースケース | `src/server/modules/conversation/usecase/close.ts` | 足す |
-| 開き直す → conversations (`closed_at`) | ユースケース | `src/server/modules/conversation/usecase/reopen.ts` | 足す |
+| 開き直す。閉じる前に知らせた会話の工程を空にし、工程を空にしたら `conversation:<id>` の `changed` (`stage`) を出す → conversations (`closed_at`、`stage`、`stage_changed_at`) | ユースケース・Repository | `src/server/modules/conversation/usecase/reopen.ts`, `src/server/modules/conversation/adapter/repository.ts` | 足す |
+| ストックの送信で開き直すときも、同じ条件で会話の工程を空にし、空にしたかを返す → conversations (`closed_at`、`stage`、`stage_changed_at`) | アダプター | `src/server/modules/stock/adapter/settle-send.ts` | 足す |
+| ストックの送信で開き直して工程を空にしたら、`conversation:<id>` の `changed` を `parts` に `stage` を入れて出す | ユースケース | `src/server/modules/stock/usecase/send-stock.ts` | 足す |
 | 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`)。コミットのあとに画像のディレクトリを消す | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
 | 削除で消す画像のディレクトリの口と、その実物の配線 | ドメイン、インフラ | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
 | 閉じた会話の worktree を消すか決めて消す (「閉じた会話の worktree を消す」の表の 1 と、`remove-worktree.ts` の結果から `result` を決める)。締めくくりの確認のための、消さずに判定だけを返す口も持つ → worktrees、conversations | ユースケース | `src/server/modules/workspace/usecase/remove-closed-worktree.ts` | 作る |

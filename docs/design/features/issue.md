@@ -27,6 +27,14 @@
 - 優先度は高・中・低の 3 つで、指定しなければ精査の採点から付く。開発者はあとから変えられる (BR-038)
 - 取り下げると、動いている AI を止めて issue を閉じる。取り下げは y / n の確認を挟む
 
+## 部品と設計手法
+
+本書を変える設計が触る部品だけを挙げる。
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| AI に渡すツール (`report_conversation_stage` と、会話の種類ごとに渡すツール) | 契約, デシジョンテーブル | 状態機械: ツールは受けた値を記録するだけで、記録の移り方は `features/work-monitor.md` が持つ |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
@@ -419,11 +427,21 @@ issue を読み書きするツール:
 - `report_design` の `policy` が空白だけなら受け付けない (`features/design-review.md`)
 - 承認のツールは作らない。承認は開発者だけが行う (BR-045)
 
+会話の工程を知らせるツール:
+
+| 名前 | 引数 | 戻り | 主な失敗 | 正本 |
+| --- | --- | --- | --- | --- |
+| `report_conversation_stage` | `stage` (`reply` / `design` / `implement` / `review` / `pr` / `ci` / `merge`) | 「記録しました」 | 範囲の外の `stage` | `features/work-monitor.md`「開発者が始めた会話の工程」 |
+
+- `report_conversation_stage` は issue を扱わず、呼び出した会話の工程だけを記録する。上の「共通の決まり」のうち、issue についての決まりは当てない
+- `report_conversation_stage` は `autoAllow` を真にする (`features/runtime.md`「アプリのツールの受け渡し」)。一覧の表示だけを変え、ファイルにも issue にも触れないので、許可の確認で開発者を待たせない
+
 #### 会話の種類ごとに渡すツール
 
 | 会話の種類 (`conversations.kind`) | 渡すツール |
 | --- | --- |
-| `chat` / `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment` |
+| `chat` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_conversation_stage` |
+| `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment` |
 | `triage` | `issue_get`、`issue_list`、`issue_update`、`issue_comment`、`report_triage`、`report_needs_human` |
 | `design` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_design`、`report_needs_human` |
 | `impl` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_stage`、`report_ready_for_merge`、`report_ci_failed`、`report_implementation_done`、`report_needs_human` |
