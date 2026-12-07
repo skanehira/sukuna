@@ -104,3 +104,74 @@ describe("ファイルのプレビューの表の幅", () => {
     expect(widths[1]).toBeCloseTo(25 * 0.6 * 1.05 + 1.1, 6);
   });
 });
+
+describe("表の行の境の横線", () => {
+  let view: EditorView | null = null;
+  afterEach(() => {
+    view?.destroy();
+    view = null;
+  });
+
+  function open(lines: string[], cursorLine: number): HTMLElement[] {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    const doc = Text.of(lines);
+    view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc,
+        selection: { anchor: doc.line(cursorLine).from },
+        extensions: [markdownPreview],
+      }),
+    });
+    return [...view.contentDOM.querySelectorAll<HTMLElement>(".cm-line")];
+  }
+
+  const declarations = (line: HTMLElement, property: string) =>
+    [
+      ...(line.getAttribute("style") ?? "").matchAll(new RegExp(`${property}:\\s*([^;]+)`, "g")),
+    ].map((match) => match[1].trim());
+
+  it("見出しの上と区切りと各行の下に表の幅の線を引き、カーソルの行には引かない", () => {
+    const lines = open(
+      ["| 見出し | 説明 |", "| --- | --- |", "| 1 | 長い説明 |", "| 2 | 二 |", "| 3 | 三 |"],
+      4,
+    );
+
+    expect(
+      lines.map((line) =>
+        declarations(line, "background-position").map((position) => position.split(" ").at(-1)),
+      ),
+    ).toEqual([["top"], ["center"], ["bottom"], [], ["bottom"]]);
+    const tableWidth = [...lines[0].querySelectorAll(".cm-file-table-cell")].reduce(
+      (sum, cell) =>
+        sum + Number(/--cell-width:\s*([\d.]+)em/.exec(cell.getAttribute("style") ?? "")?.[1]),
+      0,
+    );
+    expect(lines.flatMap((line) => declarations(line, "background-size"))).toEqual(
+      Array.from({ length: 4 }, () => `${tableWidth}em 1px`),
+    );
+  });
+
+  it("引用の中の表の行は、引用の縦の線を残したまま、文の頭から横線を引く", () => {
+    const [, head, rule, body] = open(
+      ["カーソルの行", "> | a | b |", "> | --- | --- |", "> | c | d |"],
+      1,
+    );
+    const bar = "calc(var(--line-pad, 0px) + 0.25em) 0";
+    const start = "calc(var(--line-pad, 0px) + 1em)";
+
+    expect(
+      [head, rule, body].map((line) => [
+        declarations(line, "background-image").map(
+          (value) => value.match(/linear-gradient/g)?.length,
+        ),
+        declarations(line, "background-position"),
+      ]),
+    ).toEqual([
+      [[2], [`${bar},${start} top`]],
+      [[2], [`${bar},${start} center`]],
+      [[2], [`${bar},${start} bottom`]],
+    ]);
+  });
+});

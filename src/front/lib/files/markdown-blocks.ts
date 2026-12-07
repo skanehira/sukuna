@@ -1,6 +1,7 @@
 import type { Range, Text } from "@codemirror/state";
 import { Decoration, WidgetType } from "@codemirror/view";
 import type { markdown } from "./markdown-syntax";
+import { ruleLayer, type QuotedRules, type Rule } from "./markdown-table";
 
 type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];
 
@@ -65,15 +66,22 @@ class Marker extends WidgetType {
 type Item = { level: ListLevel; markerLine: number; column: number };
 type LineState = { quotes: number; items: Item[]; quoteEnd: number; contentStart: number | null };
 
-function lineStyle(layout: BlockLayout): string {
+function lineStyle(layout: BlockLayout, rule: Rule | undefined): string {
   const styles = [`padding-left:calc(${LINE_PAD} + ${layout.indent}em)`];
   if (layout.hang > 0) styles.push(`text-indent:-${layout.hang}em`);
-  if (layout.bars.length > 0) {
+  const layers = layout.bars.map((bar) => ({
+    image: BAR,
+    position: `calc(${LINE_PAD} + ${bar}em) 0`,
+    size: "3px 100%",
+  }));
+  if (rule !== undefined) layers.push(ruleLayer(rule, `calc(${LINE_PAD} + ${layout.indent}em)`));
+  if (layers.length > 0) {
     styles.push(
-      `background-image:${layout.bars.map(() => BAR).join(",")}`,
-      `background-position:${layout.bars.map((bar) => `calc(${LINE_PAD} + ${bar}em) 0`).join(",")}`,
-      `background-size:${layout.bars.map(() => "3px 100%").join(",")}`,
+      `background-image:${layers.map((layer) => layer.image).join(",")}`,
+      `background-position:${layers.map((layer) => layer.position).join(",")}`,
+      `background-size:${layers.map((layer) => layer.size).join(",")}`,
       "background-repeat:no-repeat",
+      "background-origin:padding-box",
     );
   }
   return styles.join(";");
@@ -95,6 +103,7 @@ export function blockRanges(
   tree: ReturnType<typeof markdown.parse>,
   offset: number,
   active: number,
+  quotedRules: QuotedRules,
 ): Range<Decoration>[] {
   const states = new Map<number, LineState>();
   const state = (number: number) => {
@@ -169,7 +178,7 @@ export function blockRanges(
     ranges.push(
       Decoration.line({
         class: line.quotes > 0 ? "cm-file-block cm-file-quote" : "cm-file-block",
-        attributes: { style: lineStyle(layout) },
+        attributes: { style: lineStyle(layout, quotedRules.get(number)) },
       }).range(from),
     );
   }

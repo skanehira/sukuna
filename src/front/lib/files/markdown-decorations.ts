@@ -9,10 +9,12 @@ import {
 } from "@codemirror/view";
 import {
   estimateWidth,
+  inQuote,
   relayoutTables,
   TableLayout,
   tableRanges,
   tableTheme,
+  type QuotedRules,
   type TextWidth,
 } from "./markdown-table";
 import { blockRanges, blockTheme } from "./markdown-blocks";
@@ -98,7 +100,7 @@ export function markdownRanges(
   };
 
   const offset = from;
-  ranges.push(...blockRanges(doc, tree, offset, active));
+  const quotedRules: QuotedRules = new Map();
   tree.iterate({
     enter(ref) {
       const name = ref.name;
@@ -106,7 +108,9 @@ export function markdownRanges(
       const to = ref.to + offset;
       if (name === "HTMLBlock" || name === "HTMLTag") return false;
       if (name === "Table")
-        ranges.push(...tableRanges(doc, ref.node, offset, active, width, available, cellWidth));
+        ranges.push(
+          ...tableRanges(doc, ref.node, offset, active, width, available, cellWidth, quotedRules),
+        );
       if (/^(ATX|Setext)Heading[1-6]$/.test(name)) {
         ranges.push(
           Decoration.line({ class: `cm-file-heading cm-file-heading-${name.at(-1)}` }).range(
@@ -146,8 +150,11 @@ export function markdownRanges(
           mark(opening.to, closing.from, linkClass);
         }
       } else if (name === "HorizontalRule") {
-        if (doc.lineAt(from).number !== active)
-          ranges.push(Decoration.line({ class: "cm-file-rule" }).range(doc.lineAt(from).from));
+        const line = doc.lineAt(from);
+        if (line.number !== active) {
+          ranges.push(Decoration.line({ class: "cm-file-rule" }).range(line.from));
+          if (inQuote(ref.node)) quotedRules.set(line.number, { edge: "middle", width: "full" });
+        }
         hide(from, to);
       } else if (name === "Escape") {
         hide(from, from + 1);
@@ -163,7 +170,7 @@ export function markdownRanges(
       return undefined;
     },
   });
-  return ranges;
+  return [...blockRanges(doc, tree, offset, active, quotedRules), ...ranges];
 }
 
 function decorations(view: EditorView, tree: MarkdownTree, layout: TableLayout): DecorationSet {
