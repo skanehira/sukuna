@@ -28,6 +28,7 @@ import { incomingWith } from "../../identity/test-support";
 import { createInboxRepository } from "../../inbox/adapter/inbox-repository";
 import { createRecapDependencies } from "../../recap/adapter/dependencies";
 import type { DismissNotification } from "../../inbox/domain/push-port";
+import { FakeGit } from "../../../../test/fake-git";
 import { z } from "zod";
 
 const issueTool = (title: string) => ({
@@ -95,6 +96,7 @@ const home = createTempHome();
 const runnerDatabase = openMigratedDatabase(home);
 const environment = testEnvironment(home);
 const pushes: DismissNotification[] = [];
+const git = new FakeGit();
 let runner: Awaited<ReturnType<typeof startRunnerApp>>;
 let app: ReturnType<typeof createApp>;
 
@@ -115,6 +117,7 @@ beforeAll(async () => {
       notificationPush: async (message) => {
         if (message.type === "dismiss") pushes.push(message);
       },
+      worktreeGit: git.worktreePort(),
     },
   );
   expect(started.isOk()).toBe(true);
@@ -325,4 +328,48 @@ it("自動で閉じると、閉じた時刻より前に出した会話とスレ�
       thread: withdrawn(`conversation:${thread}`),
     }))
     .toEqual({ conversation: [mine.open, mine.dismissed].sort(), thread: [mine.thread] });
+});
+
+it("（US-084）issue を作って自動で閉じた会話の worktree も、閉じたときと同じ条件で消える", async () => {
+  const projectId = ulid();
+  const projectPath = join(home, projectId);
+  const worktreePath = join(projectPath, ".claude/worktrees/chat-20261206-2229");
+  git.init(projectPath);
+  git.addWorktree(projectPath, worktreePath, {
+    branch: "chat-20261206-2229",
+    start: "refs/heads/main",
+  });
+  const { sqlite } = getDatabase();
+  sqlite
+    .prepare(
+      "INSERT INTO projects (id,name,path,default_branch,auto_stages) VALUES (?,?,?,'main','[]')",
+    )
+    .run(projectId, projectId, projectPath);
+  const worktreeId = ulid();
+  sqlite
+    .prepare(
+      "INSERT INTO worktrees (id,project_id,path,branch,origin) VALUES (?,?,?,'chat-20261206-2229','user')",
+    )
+    .run(worktreeId, projectId, worktreePath);
+
+  const id = (
+    await runner.runtime.start({
+      projectId,
+      cwd: worktreePath,
+      worktreeId,
+      kind: "chat",
+      title: "会話",
+      message: "issue を作って終える",
+    })
+  )._unsafeUnwrap().conversationId;
+
+  await expect.poll(() => git.worktreePaths(projectPath)).toEqual([projectPath]);
+  expect(git.branches(projectPath)).toEqual(["chat-20261206-2229", "main"]);
+  expect(
+    sqlite
+      .prepare(
+        "SELECT cwd, worktree_id, closed_at IS NOT NULL AS closed FROM conversations WHERE id=?",
+      )
+      .get(id),
+  ).toEqual({ cwd: projectPath, worktree_id: null, closed: 1 });
 });

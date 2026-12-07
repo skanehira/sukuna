@@ -29,6 +29,12 @@ export type WorktreeRecord = {
 export type WorktreeConversation = WorktreeItem["conversations"][number] & {
   cwd: string;
   closedAt: number | null;
+  parentId: string | null;
+  liveBackground: boolean;
+};
+export type ConversationWorkspace = {
+  worktreeId: string | null;
+  liveBackground: boolean;
 };
 export type WorktreeIssue = NonNullable<WorktreeItem["issue"]> & { prUrls: string[] };
 export type WorktreeSnapshot = {
@@ -40,6 +46,7 @@ export type WorktreeSnapshot = {
 export interface WorktreeRepositoryPort {
   snapshot(projectId: string): Result<WorktreeSnapshot, WorktreeError>;
   find(id: string, includeRemoved?: boolean): Result<WorktreeRecord, WorktreeError>;
+  conversationWorkspace(id: string): Result<ConversationWorkspace | null, WorktreeError>;
   discover(record: WorktreeRecord): Result<WorktreeRecord, WorktreeError>;
   reserve(record: WorktreeRecord): Result<void, WorktreeError>;
   abandon(id: string, now: number): Result<void, WorktreeError>;

@@ -2,8 +2,10 @@ import type { Result } from "neverthrow";
 import { closeWhileWorkingMessage } from "../../../../shared/lifecycle";
 import type { RunState } from "../../../../shared/events";
 import type {
+  ClosedWorktree,
   ClosingIssue,
   ClosingSummary,
+  ClosingWorktreePlan,
   ListedConversation,
   SearchResult,
 } from "../../../../shared/lifecycle";
@@ -77,8 +79,20 @@ export type WithdrawalTarget =
   | { kind: "conversations"; ids: string[] }
   | { kind: "notifications"; ids: string[]; includeDismissed?: true };
 
+export type ClosingWorkspace = { worktreeId: string | null; background: boolean };
+export interface ClosedWorktreePort {
+  workspace(conversationId: string): ClosingWorkspace;
+  removeClosed(conversationId: string, background: boolean): Promise<ClosedWorktree | null>;
+  removeDeleted(
+    conversationId: string,
+    workspace: ClosingWorkspace,
+  ): Promise<ClosedWorktree | null>;
+  plan(conversationId: string): Promise<ClosingWorktreePlan | null>;
+}
+
 export interface LifecycleDependencies {
   repository: LifecycleRepository;
+  worktree: ClosedWorktreePort;
   git(
     cwd: string,
     project: ClosingSource["project"],

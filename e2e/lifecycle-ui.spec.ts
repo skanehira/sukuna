@@ -77,6 +77,15 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
       stock: { questions: 0, instructions: 1 },
       runningThreads: [],
     },
+    worktree: {
+      name: "chat-20261206-2229",
+      branch: "chat-20261206-2229",
+      plan: "blocked",
+      reason: "uncommitted",
+      count: 1,
+      sample: ["docs/design/reserve.md"],
+      terminals: 0,
+    },
   };
   await page.routeWebSocket("**/ws", () => {});
   await page.route(

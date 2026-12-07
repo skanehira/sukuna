@@ -9,6 +9,7 @@ import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
 import type { ClosingSummary, LifecycleApi } from "../../lib/lifecycle/api";
+import { closedMessage, closingWorktreeLine } from "../../lib/lifecycle/closing-worktree";
 import { issueUrl, singleLine } from "../../lib/lifecycle/rows";
 import { parseRoute } from "../../lib/routes";
 import { useLifecycleData, type LifecycleFeed } from "./use-lifecycle";
@@ -166,7 +167,8 @@ function createClosingContent(
     },
   );
   lines.push({ kind: "note", id: safeRow, text: draftNote });
-  note("worktree とファイルは消しません。");
+  const worktreeLine = closingWorktreeLine(summary.worktree);
+  if (worktreeLine !== null) note(worktreeLine);
   return { lines, actions };
 }
 
@@ -216,8 +218,10 @@ export function ClosingWindow({
         run,
       });
     const close = async (stopIfWorking: boolean) => {
+      controller.notify("会話を閉じています");
+      let closed: Awaited<ReturnType<LifecycleApi["close"]>>;
       try {
-        await api.close(id, stopIfWorking);
+        closed = await api.close(id, stopIfWorking);
       } catch (error) {
         if (error instanceof ConversationApiError && error.status === 409) {
           await mutate().catch(() => {});
@@ -234,9 +238,7 @@ export function ClosingWindow({
           await controller.navigate("/");
       }
       if (origin) await reloadListings?.();
-      controller.notify(
-        "会話: " + conversationTitle + " を閉じました。Space b の一覧から開き直せます",
-      );
+      controller.notify(closedMessage(conversationTitle, closed.worktree));
     };
     const removers = [
       register(confirmClose, "この会話を閉じる", () => close(false)),

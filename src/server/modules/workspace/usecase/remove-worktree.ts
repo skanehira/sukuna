@@ -7,11 +7,40 @@ import {
   WORKTREE_CHANGED,
   type WorktreeDependencies,
   type WorktreeError,
+  type WorktreeRecord,
   type WorktreeRemovalPlan,
+  type WorktreeSnapshot,
 } from "../domain/worktree-ports";
 import { describeWorktree } from "./list-worktrees";
 
-export async function removeWorktree(id: string, deps: WorktreeDependencies) {
+export type RemovedWorktree = { removedBranch: false; movedConversationIds: string[] };
+export type ClosingCheck = {
+  conversationId: string;
+  background: boolean;
+  requireClosed: boolean;
+  planOnly: boolean;
+};
+export type ClosingOutcome =
+  | { kind: "removed" }
+  | { kind: "reopened" }
+  | { kind: "shared" }
+  | { kind: "background" }
+  | { kind: "planned"; branch: string | null; conflict: WorktreeError | null };
+
+export function removeWorktree(
+  id: string,
+  deps: WorktreeDependencies,
+): Promise<Result<RemovedWorktree, WorktreeError>>;
+export function removeWorktree(
+  id: string,
+  deps: WorktreeDependencies,
+  closing: ClosingCheck,
+): Promise<Result<ClosingOutcome, WorktreeError>>;
+export async function removeWorktree(
+  id: string,
+  deps: WorktreeDependencies,
+  closing?: ClosingCheck,
+): Promise<Result<RemovedWorktree | ClosingOutcome, WorktreeError>> {
   const found = deps.repository.find(id, true);
   if (found.isErr()) return err(found.error);
   const record = found.value;
@@ -23,17 +52,26 @@ export async function removeWorktree(id: string, deps: WorktreeDependencies) {
   if (access.isErr()) return err(access.error);
   try {
     const removed = await removeReserved();
-    if (removed.isOk()) deps.inboxChanged([record.projectId]);
+    if (removed.isOk() && ("removedBranch" in removed.value || removed.value.kind === "removed"))
+      deps.inboxChanged([record.projectId]);
     return removed;
   } finally {
     access.value.release();
   }
-  async function removeReserved() {
+  async function removeReserved(): Promise<
+    Result<RemovedWorktree | ClosingOutcome, WorktreeError>
+  > {
     const stored = await deps.removals.load(project, id);
     if (stored.isErr()) return err(stored.error);
     let plan = stored.value;
     if (record.removedAt != null && !plan)
       return err({ code: "not_found" as const, message: "worktree がありません" });
+    if (closing) {
+      const current = deps.repository.snapshot(project.id);
+      if (current.isErr()) return err(current.error);
+      const stop = closingStop(current.value, record, closing);
+      if (stop) return ok(stop);
+    }
     const listed = await deps.git.list(project.path);
     if (listed.isErr()) return err(listed.error);
     const entry = listed.value.find((entry) => entry.path === record.path);
@@ -80,8 +118,21 @@ export async function removeWorktree(id: string, deps: WorktreeDependencies) {
         (conversation) => conversation.cwd === record.path,
       ),
     };
-    const safety = worktreeSafety(input);
-    if (safety.conflict && (!gone || !plan)) return err(safety.conflict);
+    const safety = worktreeSafety(
+      closing?.planOnly
+        ? {
+            ...input,
+            conversations: latest.value.conversations.filter(
+              (conversation) =>
+                conversation.cwd === record.path && !inClosingFamily(conversation, closing),
+            ),
+          }
+        : input,
+    );
+    const conflict = safety.conflict && (!gone || !plan) ? safety.conflict : null;
+    if (closing?.planOnly)
+      return ok({ kind: "planned", branch: current ? current.branch : record.branch, conflict });
+    if (conflict) return err(conflict);
     const protectedRefs = await deps.git.protect(project, current);
     if (protectedRefs.isErr()) return err(protectedRefs.error);
     let moved: Result<string[], WorktreeError>;
@@ -139,6 +190,41 @@ export async function removeWorktree(id: string, deps: WorktreeDependencies) {
     if (moved.isErr()) return err(moved.error);
     const cleared = await deps.removals.clear(project, id);
     if (cleared.isErr()) return err(cleared.error);
-    return ok({ removedBranch: false as const, movedConversationIds: moved.value });
+    return ok(
+      closing
+        ? { kind: "removed" as const }
+        : { removedBranch: false as const, movedConversationIds: moved.value },
+    );
   }
+}
+
+function inClosingFamily(
+  conversation: { id: string; parentId: string | null },
+  closing: ClosingCheck,
+) {
+  return (
+    conversation.id === closing.conversationId || conversation.parentId === closing.conversationId
+  );
+}
+
+function closingStop(
+  snapshot: WorktreeSnapshot,
+  record: WorktreeRecord,
+  closing: ClosingCheck,
+): ClosingOutcome | null {
+  const byId = new Map(
+    snapshot.conversations.map((conversation) => [conversation.id, conversation]),
+  );
+  const target = byId.get(closing.conversationId);
+  if (closing.requireClosed && target?.closedAt === null) return { kind: "reopened" };
+  const shared = snapshot.conversations.some(
+    (conversation) =>
+      conversation.cwd === record.path &&
+      conversation.closedAt === null &&
+      !inClosingFamily(conversation, closing) &&
+      (conversation.parentId === null || byId.get(conversation.parentId)?.closedAt === null),
+  );
+  if (shared) return { kind: "shared" };
+  if (closing.background || target?.liveBackground) return { kind: "background" };
+  return null;
 }

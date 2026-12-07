@@ -26,6 +26,7 @@ import {
 } from "../../workspace/adapter/worktree-conversation-test-support";
 import { createRecapDependencies } from "../../recap/adapter/dependencies";
 import { createWorkspaceDependencies } from "../../workspace/adapter/dependencies";
+import { createWorktreeDependencies } from "../../workspace/adapter/worktree-dependencies";
 import { createLifecycleDependencies } from "./lifecycle-dependencies";
 import { FakeGit } from "../../../../test/fake-git";
 import type { LifecycleDependencies } from "../domain/lifecycle";
@@ -161,6 +162,10 @@ async function fixture(
       },
       git: options.closing ?? fake.closingPort(),
       workspace: createWorkspaceDependencies(() => database.db),
+      worktrees: createWorktreeDependencies(() => database, {
+        git: fake.worktreePort(),
+        inboxChanged: () => {},
+      }),
       log: () => {},
       gh: {
         run: async () => {
@@ -377,6 +382,7 @@ it("締めくくりに会話の成果と Git・ストック・スレッドの残
           { id: "active-thread", title: "active-thread", runState: "waiting_permission" },
         ],
       },
+      worktree: null,
       git: true,
     },
   });
@@ -415,8 +421,8 @@ it("閉じた会話を一覧とツリーから外し、開いて読んだあと�
   }
   const close = () => f.request("POST", "/conversations/chat/close", { stopIfWorking: false });
   expect(await Promise.all([close(), close()])).toEqual([
-    { status: 200, body: { closedAt } },
-    { status: 200, body: { closedAt } },
+    { status: 200, body: { closedAt, worktree: null } },
+    { status: 200, body: { closedAt, worktree: null } },
   ]);
   expect(f.withdrawals).toEqual([
     { ids: ["chat", "thread"], present: [{ id: "chat" }, { id: "thread" }] },
@@ -487,7 +493,7 @@ it("作業中に止める指定がないと拒み、指定があると会話と�
   ).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
   expect(await f.request("POST", "/conversations/chat/close", { stopIfWorking: true })).toEqual({
     status: 200,
-    body: { closedAt },
+    body: { closedAt, worktree: null },
   });
   expect(
     f.sqlite.prepare("SELECT id,run_state,closed_at FROM conversations ORDER BY id").all(),
@@ -760,7 +766,7 @@ it("閉じる直前に別の送信で作業中になった会話を、停止指�
   expect(f.sdk.closed).toEqual([]);
   expect(await f.request("POST", "/conversations/chat/close", { stopIfWorking: true })).toEqual({
     status: 200,
-    body: { closedAt },
+    body: { closedAt, worktree: null },
   });
   expect(f.sdk.closed).toEqual([0]);
 });
@@ -801,6 +807,7 @@ it("Git 管理外の会話には Git の4項目を返さず、既定ブランチ
       git: false,
       outputs: { issues: { ok: true, items: [] }, files: { ok: true, items: [] } },
       remaining: { stock: { questions: 0, instructions: 0 }, runningThreads: [] },
+      worktree: null,
     },
   });
   f.addConversation("main");
@@ -847,7 +854,7 @@ it("Git の取得が締切を越えても他の項目を返し、会話を閉じ
   });
   expect(await f.request("POST", "/conversations/chat/close", {})).toEqual({
     status: 200,
-    body: { closedAt },
+    body: { closedAt, worktree: null },
   });
 });
 
@@ -972,7 +979,7 @@ it.each(["close", "delete", "untouched", "successful-close"] as const)(
     if (operation === "successful-close") {
       expect(
         await f.request("POST", "/conversations/parent/close", { stopIfWorking: false }),
-      ).toMatchObject({ status: 200, body: { closedAt } });
+      ).toMatchObject({ status: 200, body: { closedAt, worktree: null } });
       expect(f.sqlite.prepare("SELECT id,closed_at FROM conversations ORDER BY id").all()).toEqual([
         { id: "a", closed_at: null },
         { id: "b", closed_at: null },
@@ -1081,7 +1088,7 @@ it("閉じた親がスレッドへの通常の返信で開く", async () => {
     .toEqual({ run_state: "working" });
   expect(await f.request("POST", "/conversations/parent/close", { stopIfWorking: true })).toEqual({
     status: 200,
-    body: { closedAt },
+    body: { closedAt, worktree: null },
   });
   expect(
     f.sqlite.prepare("SELECT id,run_state,closed_at FROM conversations ORDER BY id").all(),
@@ -1173,7 +1180,7 @@ it.each(["start", "fork"] as const)(
       await expect.poll(() => f.runnerRequests.includes("POST " + path)).toBe(true);
       release();
       await blocked;
-      expect(await closing).toEqual({ status: 200, body: { closedAt } });
+      expect(await closing).toEqual({ status: 200, body: { closedAt, worktree: null } });
       expect((await append).status).toBe(409);
       expect(f.sqlite.prepare("SELECT id,closed_at FROM conversations ORDER BY id").all()).toEqual([
         { id: "existing", closed_at: null },
@@ -1213,7 +1220,7 @@ it("閉鎖後に取り下げが失敗しても一覧へ配信し、再試行で�
     { id: "chat", dismissed_at: null },
     { id: "thread", dismissed_at: null },
   ]);
-  expect(first).toEqual({ status: 200, body: { closedAt } });
+  expect(first).toEqual({ status: 200, body: { closedAt, worktree: null } });
   expect(f.inboxChanges).toEqual([["chat"]]);
   expect(await Promise.all([close(), close()])).toEqual([first, first]);
   expect(notices()).toEqual([
@@ -1324,7 +1331,7 @@ it("閉鎖の保存に失敗した場合は通知を取り下げず、一覧に�
   expect(f.withdrawals).toEqual([]);
   expect(f.inboxChanges).toEqual([]);
   f.sqlite.exec("DROP TRIGGER fail_chat_close");
-  expect(await close()).toEqual({ status: 200, body: { closedAt } });
+  expect(await close()).toEqual({ status: 200, body: { closedAt, worktree: null } });
   expect(f.inboxChanges).toEqual([["chat"]]);
 });
 
@@ -1364,7 +1371,7 @@ it.each(["現行ランナー", "再起動したランナー"])(
         f.sqlite.prepare("SELECT closed_at FROM conversations WHERE id='parent'").get(),
       ).toEqual({ closed_at: null });
       proceed();
-      expect(await closed).toEqual({ status: 200, body: { closedAt } });
+      expect(await closed).toEqual({ status: 200, body: { closedAt, worktree: null } });
       if (backend === "再起動したランナー") await f.restartRunner();
       await clock.advance(60_100);
       expect(await f.request("GET", "/conversations/parent/events")).toMatchObject({
@@ -1518,7 +1525,7 @@ it.each([false, true])(
       throw new Error("一時的な通知保存失敗");
     });
     const first = await close();
-    expect(first).toEqual({ status: 200, body: { closedAt } });
+    expect(first).toEqual({ status: 200, body: { closedAt, worktree: null } });
     let release = () => {};
     const holding = new Promise<void>((resolve) => {
       release = resolve;
@@ -1651,7 +1658,7 @@ it("親に先に届いたストックは後から並んだ閉鎖より先に受�
     unblock();
 
     expect(await sending).toMatchObject({ status: 200, body: { questions: [{ ok: true }] } });
-    expect(await closing).toEqual({ status: 200, body: { closedAt } });
+    expect(await closing).toEqual({ status: 200, body: { closedAt, worktree: null } });
     expect(pendingStock(f)).toEqual([
       { kind: "instruction", state: "stocked" },
       { kind: "question", state: "sent" },
@@ -1817,7 +1824,7 @@ it.each(ordinaryCases)(
     if (closed) {
       expect(
         await f.request("POST", "/conversations/parent/close", { stopIfWorking: true }),
-      ).toEqual({ status: 200, body: { closedAt } });
+      ).toEqual({ status: 200, body: { closedAt, worktree: null } });
     }
     const sendQuestions = kinds !== "instructions";
     const sendInstructions = kinds !== "questions";

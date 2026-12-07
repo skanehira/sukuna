@@ -9,7 +9,12 @@ import type { Logger } from "../../../../shared/log";
 import { runnerUnavailable, type RunnerLink } from "../../../runner-link";
 import { createClosingGitCli, createGitCli } from "../../workspace/adapter/git-cli";
 import type { WorkspaceDependencies } from "../../workspace/domain/ports";
+import type { WorktreeDependencies } from "../../workspace/domain/worktree-ports";
 import { listChanges } from "../../workspace/usecase/list-changes";
+import {
+  planClosedWorktree,
+  removeClosedWorktree,
+} from "../../workspace/usecase/remove-closed-worktree";
 import {
   lifecycleConflict,
   lifecycleMissing,
@@ -24,6 +29,8 @@ export function createLifecycleDependencies(options: {
   home: string;
   runner: Pick<RunnerLink, "forward">;
   workspace: WorkspaceDependencies;
+  worktrees: WorktreeDependencies;
+  worktreeDeadline?: () => AbortSignal;
   gh: GhRunner;
   git?: LifecycleDependencies["git"];
   log: Logger;
@@ -33,8 +40,26 @@ export function createLifecycleDependencies(options: {
 }): LifecycleDependencies {
   const running = new Map<string, Promise<unknown>>();
   const repository = createLifecycleRepository(options.database);
+  const worktrees = options.worktrees;
+  const deadline = options.worktreeDeadline ?? (() => AbortSignal.timeout(10_000));
   return {
     repository,
+    worktree: {
+      workspace(conversationId) {
+        const current = worktrees.repository.conversationWorkspace(conversationId);
+        return current.isOk() && current.value
+          ? { worktreeId: current.value.worktreeId, background: current.value.liveBackground }
+          : { worktreeId: null, background: false };
+      },
+      removeClosed: (conversationId, background) =>
+        removeClosedWorktree({ kind: "closed", conversationId, background }, worktrees),
+      removeDeleted: (conversationId, { worktreeId, background }) =>
+        removeClosedWorktree(
+          { kind: "deleted", conversationId, worktreeId, background },
+          worktrees,
+        ),
+      plan: (conversationId) => planClosedWorktree(conversationId, worktrees, deadline()),
+    },
     git: options.git ?? createClosingGitCli(createGitCli(), options.gh),
     changedFiles: async (id) =>
       (await listChanges(id, options.workspace)).map(({ files }) => files.map(({ path }) => path)),

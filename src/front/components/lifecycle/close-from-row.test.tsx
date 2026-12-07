@@ -43,6 +43,7 @@ const emptySummary = {
     stock: { questions: 0, instructions: 0 },
     runningThreads: [],
   },
+  worktree: null,
   git: true,
 };
 type Request = { method: string; path: string };
@@ -190,7 +191,7 @@ function mount(
     if (path.endsWith("/closing-summary")) return Response.json(emptySummary);
     if (method === "POST" && path.endsWith("/close")) {
       removeConversation(data, path.split("/")[3]);
-      return Response.json({ closedAt: 100_000 });
+      return Response.json({ closedAt: 100_000, worktree: null });
     }
     if (method === "POST" && path.endsWith("/withdraw")) {
       removeIssue(data, path.split("/")[3]);

@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { err, ok, Result } from "neverthrow";
 import { z } from "zod";
+import { backgroundWaitSchema } from "../../../../shared/activity/background-wait";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
   conversations,
@@ -14,6 +15,12 @@ import {
   type WorktreeError,
   type WorktreeRepositoryPort,
 } from "../domain/worktree-ports";
+
+function hasLiveBackground(wait: string | null) {
+  return (
+    wait !== null && backgroundWaitSchema.parse(JSON.parse(wait)).tasks.some((task) => task.alive)
+  );
+}
 
 const prEvent = z.object({ prUrl: z.string().optional(), previousPrUrl: z.string().optional() });
 
@@ -54,11 +61,17 @@ export function createWorktreeRepository(
               title: conversations.title,
               runState: conversations.runState,
               closedAt: conversations.closedAt,
+              parentId: conversations.parentConversationId,
+              backgroundWait: conversations.backgroundWait,
             })
             .from(conversations)
             .where(eq(conversations.projectId, projectId))
             .orderBy(asc(conversations.id))
-            .all(),
+            .all()
+            .map(({ backgroundWait, ...conversation }) => ({
+              ...conversation,
+              liveBackground: hasLiveBackground(backgroundWait),
+            })),
           issues: db
             .select()
             .from(issues)
@@ -111,6 +124,21 @@ export function createWorktreeRepository(
       return result.value
         ? ok(result.value)
         : err({ code: "not_found", message: "worktree がありません" });
+    },
+    conversationWorkspace(id) {
+      return safe(() => {
+        const row = database()
+          .select({
+            worktreeId: conversations.worktreeId,
+            backgroundWait: conversations.backgroundWait,
+          })
+          .from(conversations)
+          .where(eq(conversations.id, id))
+          .get();
+        if (!row) return null;
+        const { backgroundWait, ...workspace } = row;
+        return { ...workspace, liveBackground: hasLiveBackground(backgroundWait) };
+      });
     },
     discover(record) {
       return safe(() => {

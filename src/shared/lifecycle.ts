@@ -74,7 +74,27 @@ export const closingSummarySchema = z.object({
       .pick({ id: true, title: true, runState: true })
       .array(),
   }),
+  worktree: z
+    .object({
+      name: z.string(),
+      branch: z.string().nullable(),
+      plan: z.enum(["remove", "shared", "blocked", "unknown"]),
+      reason: z.enum(["uncommitted", "unpushed", "locked", "background"]).nullable(),
+      count: z.number(),
+      sample: z.array(z.string()),
+      terminals: z.number(),
+    })
+    .nullable(),
   git: z.boolean(),
+});
+export const closedWorktreeSchema = z.object({
+  name: z.string(),
+  result: z.enum(["removed", "shared", "blocked", "unknown"]),
+  message: z.string().nullable(),
+});
+export const closedConversationSchema = z.object({
+  closedAt: z.number(),
+  worktree: closedWorktreeSchema.nullable(),
 });
 export type ListedConversation = z.infer<typeof listedConversationSchema>;
 export type ProjectConversations = z.infer<typeof projectConversationsSchema>;
@@ -82,3 +102,6 @@ export type LifecycleSearchResponse = z.infer<typeof lifecycleSearchResponseSche
 export type SearchResult = LifecycleSearchResponse["results"][number];
 export type ClosingIssue = z.infer<typeof closingIssueSchema>;
 export type ClosingSummary = z.infer<typeof closingSummarySchema>;
+export type ClosingWorktreePlan = NonNullable<ClosingSummary["worktree"]>;
+export type ClosedWorktree = z.infer<typeof closedWorktreeSchema>;
+export type ClosedConversation = z.infer<typeof closedConversationSchema>;
