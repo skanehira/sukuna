@@ -85,7 +85,6 @@ function treeLines(
   openTerminal: (project: ProjectsResponse["projects"][number], worktreeId: string | null) => void,
 ): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
-  const urgentKeys = new Set(data?.urgent.map((row) => row.key));
   const row = (
     id: string,
     title: string,
@@ -144,7 +143,7 @@ function treeLines(
     ...(urgent.length
       ? urgent.map((value) =>
           row(
-            value.key,
+            `urgent:${value.key}`,
             value.title,
             `/${value.kind === "issue" ? "issues" : "conversations"}/${encodeURIComponent(value.id)}`,
             { sign: value.sign, unread: value.unread, project: value.project.name },
@@ -197,26 +196,22 @@ function treeLines(
           ),
           ...(url === current ? { current: true as const } : {}),
         },
-        ...project.conversations
-          .filter((conversation) => !urgentKeys.has(`conversation:${conversation.id}`))
-          .map((conversation) =>
-            row(
-              `conversation:${conversation.id}`,
-              `会話: ${conversation.title || "(題名なし)"}`,
-              `/conversations/${encodeURIComponent(conversation.id)}`,
-              conversation,
-            ),
+        ...project.conversations.map((conversation) =>
+          row(
+            `conversation:${conversation.id}`,
+            `会話: ${conversation.title || "(題名なし)"}`,
+            `/conversations/${encodeURIComponent(conversation.id)}`,
+            conversation,
           ),
-        ...project.issues
-          .filter((issue) => !urgentKeys.has(`issue:${issue.id}`))
-          .map((issue) =>
-            row(
-              `issue:${issue.id}`,
-              `#${issue.number} ${issue.title}`,
-              `/issues/${encodeURIComponent(issue.id)}`,
-              issue,
-            ),
+        ),
+        ...project.issues.map((issue) =>
+          row(
+            `issue:${issue.id}`,
+            `#${issue.number} ${issue.title}`,
+            `/issues/${encodeURIComponent(issue.id)}`,
+            issue,
           ),
+        ),
         ...project.terminals.map((terminal) =>
           terminalRow(terminal, routeUrl({ kind: "terminal", id: terminal.id }) === current, () =>
             openTerminal(project, terminal.worktreeId),
@@ -343,9 +338,10 @@ export function registerTreeActions(
   const remove = controller.registerActionInterceptor("item.delete", {
     views: ["tree"],
     run(context) {
-      const id = controller.windowLines(context.window)[context.line]?.id;
+      const line = controller.windowLines(context.window)[context.line]?.id;
       const data = store.projects.snapshot().data;
-      const urgent = data?.urgent.find((value) => value.key === id);
+      const urgent = data?.urgent.find((value) => `urgent:${value.key}` === line);
+      const id = urgent?.key ?? line;
       const conversation = data?.projects
         .flatMap((project) => project.conversations)
         .find((value) => `conversation:${value.id}` === id);

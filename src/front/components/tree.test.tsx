@@ -4,6 +4,8 @@ import { Layout } from "../buffer/Layout";
 import { BufferController } from "../buffer/controller";
 import { ConversationApiError } from "../lib/conversation/api";
 import { inboxFixture } from "../lib/inbox.test-support";
+import type { ProjectsResponse } from "../../shared/inbox/schema";
+import type { Route } from "../lib/routes";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./tree";
 import { lineView, press } from "../items/item-window.test-support";
 
@@ -57,13 +59,7 @@ async function cursorOnTerminal(
   text = "  $ ターミナル: try-2",
 ) {
   await screen.findByText("ターミナル: try-2", { exact: true });
-  const view = lineView(tree.result.container);
-  const line = tree.controller.windowLines("tree").findIndex((value) => value.text === text);
-  act(() => {
-    tree.controller.focus("tree");
-    view.dispatch({ selection: { anchor: view.state.doc.line(line + 1).from } });
-  });
-  return view;
+  return cursorOn(tree, text);
 }
 
 function searchMarks(
@@ -78,6 +74,100 @@ function searchMarks(
   const found = [...document.querySelectorAll("mark")].map((mark) => mark.textContent);
   fireEvent.keyDown(input, { key: "Escape" });
   return found;
+}
+
+function urgentData(): ProjectsResponse {
+  return {
+    urgent: [
+      {
+        key: "issue:i",
+        kind: "issue",
+        id: "i",
+        project: { id: "p", name: "shop-api" },
+        title: "#42 在庫",
+        sign: "decision",
+        unread: true,
+        issue: { number: 42, state: "design_review" },
+      },
+      {
+        key: "conversation:c",
+        kind: "conversation",
+        id: "c",
+        project: { id: "p", name: "shop-api" },
+        title: "会話: 壁打ち",
+        sign: "instruction",
+        unread: false,
+        issue: null,
+      },
+    ],
+    projects: [
+      {
+        id: "p",
+        name: "shop-api",
+        flowPaused: false,
+        counts: { decision: 1, instruction: 1, working: 2 },
+        conversations: [
+          { id: "c", title: "壁打ち", sign: "instruction", unread: false },
+          { id: "w", title: "調査", sign: "working", unread: false },
+        ],
+        issues: [
+          {
+            id: "i",
+            number: 42,
+            title: "在庫",
+            state: "design_review",
+            sign: "decision",
+            unread: true,
+          },
+          {
+            id: "j",
+            number: 43,
+            title: "CSV",
+            state: "implementing",
+            sign: "working",
+            unread: false,
+          },
+        ],
+        terminals: [],
+      },
+    ],
+  };
+}
+
+function urgentTree(route: Route = { kind: "home" }) {
+  const { store, api } = inboxFixture();
+  api.projects.mockResolvedValue(urgentData());
+  const navigate = vi.fn();
+  const openClosing = vi.fn();
+  const controller = new BufferController({ navigate });
+  const stop = registerTreeActions(
+    controller,
+    store,
+    { openClosing, withdraw: vi.fn() },
+    noTerminals,
+  );
+  const result = render(
+    <Layout
+      controller={controller}
+      tree={<Tree store={store} route={route} terminals={noTerminals} />}
+      main={<p>主</p>}
+    />,
+  );
+  return { store, api, controller, navigate, openClosing, stop, result };
+}
+
+function cursorOn(
+  tree: { result: { container: HTMLElement }; controller: BufferController },
+  text: string,
+) {
+  const view = lineView(tree.result.container);
+  const line = tree.controller.windowLines("tree").findIndex((value) => value.text === text);
+  expect(line).toBeGreaterThanOrEqual(0);
+  act(() => {
+    tree.controller.focus("tree");
+    view.dispatch({ selection: { anchor: view.state.doc.line(line + 1).from } });
+  });
+  return view;
 }
 
 describe("左のツリー", () => {
@@ -137,87 +227,28 @@ describe("左のツリー", () => {
     await waitFor(() => expect(controller.currentLine()?.text).toBe("  設定"));
   });
 
-  it("（US-002）判断待ちと指示待ちの会話と issue を要対応の下へ移し、プロジェクトの見出しに判断待ち・指示待ち・作業中の件数を出す", async () => {
-    const { store, api } = inboxFixture();
-    api.projects.mockResolvedValue({
-      urgent: [
-        {
-          key: "issue:i",
-          kind: "issue",
-          id: "i",
-          project: { id: "p", name: "shop-api" },
-          title: "#42 在庫",
-          sign: "decision",
-          unread: true,
-          issue: { number: 42, state: "design_review" },
-        },
-        {
-          key: "conversation:c",
-          kind: "conversation",
-          id: "c",
-          project: { id: "p", name: "shop-api" },
-          title: "会話: 壁打ち",
-          sign: "instruction",
-          unread: false,
-          issue: null,
-        },
-      ],
-      projects: [
-        {
-          id: "p",
-          name: "shop-api",
-          flowPaused: false,
-          counts: { decision: 1, instruction: 1, working: 2 },
-          conversations: [
-            { id: "c", title: "壁打ち", sign: "instruction", unread: false },
-            { id: "w", title: "調査", sign: "working", unread: false },
-          ],
-          issues: [
-            {
-              id: "i",
-              number: 42,
-              title: "在庫",
-              state: "design_review",
-              sign: "decision",
-              unread: true,
-            },
-            {
-              id: "j",
-              number: 43,
-              title: "CSV",
-              state: "implementing",
-              sign: "working",
-              unread: false,
-            },
-          ],
-          terminals: [],
-        },
-      ],
-    });
-    const controller = new BufferController({});
-    render(
-      <Layout
-        controller={controller}
-        tree={<Tree store={store} route={{ kind: "home" }} terminals={noTerminals} />}
-        main={<p>主</p>}
-      />,
-    );
-    await screen.findByText("#42 在庫", { exact: true });
+  it("（US-002）判断待ちと指示待ちの会話と issue を要対応の下とプロジェクトの下の両方に出し、開いている issue は両方の行を地と太字で示し、プロジェクトの見出しに判断待ち・指示待ち・作業中の件数を出す", async () => {
+    const tree = urgentTree({ kind: "issue", id: "i" });
+    await screen.findAllByText("#42 在庫", { exact: true });
     expect({
-      lines: controller.windowLines("tree").map((line) => [line.text, line.strong ?? false]),
+      lines: tree.controller
+        .windowLines("tree")
+        .map((line) => [line.text, line.strong ?? false, line.current ?? false]),
       counts: screen.getByTitle("作業中 2 件").textContent,
     }).toEqual({
       lines: [
-        ["一覧", false],
-        ["要対応  2", false],
-        ["  ? #42 在庫  shop-api", true],
-        ["  › 会話: 壁打ち  shop-api", false],
-        ["shop-api  ?1  ›1  ✻2", false],
-        ["  ✻ 会話: 調査", false],
-        ["  ✻ #43 CSV", false],
-        ["アプリ", false],
-        ["  設定", false],
-        ["  ヘルプ", false],
+        ["一覧", false, false],
+        ["要対応  2", false, false],
+        ["  ? #42 在庫  shop-api", true, true],
+        ["  › 会話: 壁打ち  shop-api", false, false],
+        ["shop-api  ?1  ›1  ✻2", false, false],
+        ["  › 会話: 壁打ち", false, false],
+        ["  ✻ 会話: 調査", false, false],
+        ["  ? #42 在庫", true, true],
+        ["  ✻ #43 CSV", false, false],
+        ["アプリ", false, false],
+        ["  設定", false, false],
+        ["  ヘルプ", false, false],
       ],
       counts: "✻2",
     });
@@ -226,18 +257,83 @@ describe("左のツリー", () => {
       Object.fromEntries(
         ["在庫", "shop", "要対応", "?", "✻2", "2"].map((query) => [
           query,
-          searchMarks(controller, view, query),
+          searchMarks(tree.controller, view, query),
         ]),
       ),
     ).toEqual({
-      在庫: ["在庫"],
+      在庫: ["在庫", "在庫"],
       shop: ["shop", "shop", "shop"],
       要対応: ["要対応"],
-      "?": ["?", "?"],
+      "?": ["?", "?", "?"],
       "✻2": ["✻", "2"],
-      "2": ["2", "2", "2"],
+      "2": ["2", "2", "2", "2"],
     });
+    act(() => tree.stop());
   });
+
+  it.each([
+    { side: "要対応の下", text: "  › 会話: 壁打ち  shop-api", line: 4 },
+    { side: "プロジェクトの下", text: "  › 会話: 壁打ち", line: 6 },
+  ])(
+    "$side の会話の行にカーソルを置いたまま読み直すと、行がずれても $side の同じ行に残る",
+    async ({ text, line }) => {
+      const tree = urgentTree();
+      await screen.findAllByText("会話: 壁打ち", { exact: true });
+      cursorOn(tree, text);
+      const data = urgentData();
+      data.urgent.unshift({
+        key: "issue:j",
+        kind: "issue",
+        id: "j",
+        project: { id: "p", name: "shop-api" },
+        title: "#43 CSV",
+        sign: "decision",
+        unread: false,
+        issue: { number: 43, state: "implementing" },
+      });
+      const [project] = data.projects;
+      project!.counts = { decision: 2, instruction: 1, working: 1 };
+      project!.issues[1]!.sign = "decision";
+      tree.api.projects.mockResolvedValue(data);
+      await act(() => tree.store.reload());
+      await waitFor(() => expect(tree.controller.windowLines("tree")).toHaveLength(13));
+      expect({
+        text: tree.controller.currentLine()?.text,
+        line: tree.controller.windowPosition("tree")?.line,
+      }).toEqual({ text, line });
+      act(() => tree.stop());
+    },
+  );
+
+  it.each([
+    {
+      text: "  › 会話: 壁打ち  shop-api",
+      url: "/conversations/c",
+      closing: [["c", "壁打ち", "tree"]],
+      confirmation: null,
+    },
+    {
+      text: "  ? #42 在庫  shop-api",
+      url: "/issues/i",
+      closing: [],
+      confirmation: "#42 在庫 を取り下げて閉じますか?",
+    },
+  ])(
+    "要対応の下の行 $text で Enter を押すと $url を開き、dd を押すとプロジェクトの下の同じ行と同じ操作を出す",
+    async ({ text, url, closing, confirmation }) => {
+      const tree = urgentTree();
+      await screen.findAllByText("#42 在庫", { exact: true });
+      const view = cursorOn(tree, text);
+      fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+      press(view.contentDOM, "dd");
+      expect({
+        navigate: tree.navigate.mock.calls,
+        closing: tree.openClosing.mock.calls,
+        confirmation: tree.controller.snapshot().confirmation?.text ?? null,
+      }).toEqual({ navigate: [[url]], closing, confirmation });
+      act(() => tree.stop());
+    },
+  );
 
   it("スレッドが判断を待つ完了の issue の要対応の行で dd を押すと、取り下げの確認を出さずに閉じていることを知らせる", async () => {
     const { store, api } = inboxFixture();
@@ -288,7 +384,7 @@ describe("左のツリー", () => {
       controller.focus("tree");
       view.dispatch({ selection: { anchor: view.state.doc.line(3).from } });
     });
-    expect(controller.currentLine()?.id).toBe("issue:d");
+    expect(controller.currentLine()?.id).toBe("urgent:issue:d");
     press(view.contentDOM, "dd");
     await waitFor(() =>
       expect(notify.mock.calls).toEqual([
