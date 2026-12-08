@@ -8,6 +8,7 @@ import type { ProjectsResponse } from "../../shared/inbox/schema";
 import type { Route } from "../lib/routes";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./tree";
 import { lineView, press } from "../items/item-window.test-support";
+import { fullMotion, type Schedule } from "./working-line";
 
 const noTerminals = { open: vi.fn(), end: vi.fn() };
 
@@ -47,7 +48,15 @@ function terminalTree(terminals: { open?: () => Promise<void>; end?: () => Promi
   const result = render(
     <Layout
       controller={controller}
-      tree={<Tree store={store} route={{ kind: "terminal", id: "t2" }} terminals={actions} />}
+      tree={
+        <Tree
+          store={store}
+          route={{ kind: "terminal", id: "t2" }}
+          terminals={actions}
+          motion={fullMotion}
+          schedule={() => () => {}}
+        />
+      }
       main={<p>主</p>}
     />,
   );
@@ -134,7 +143,27 @@ function urgentData(): ProjectsResponse {
   };
 }
 
-function urgentTree(route: Route = { kind: "home" }) {
+function manualTimers() {
+  const pending = new Set<() => void>();
+  return {
+    schedule: (fn: () => void) => {
+      pending.add(fn);
+      return () => pending.delete(fn);
+    },
+    tick: () =>
+      act(() => {
+        const due = [...pending];
+        pending.clear();
+        due.forEach((fn) => fn());
+      }),
+    count: () => pending.size,
+  };
+}
+
+function urgentTree(
+  route: Route = { kind: "home" },
+  working: { reduced?: boolean; schedule?: Schedule } = {},
+) {
   const { store, api } = inboxFixture();
   api.projects.mockResolvedValue(urgentData());
   const navigate = vi.fn();
@@ -149,7 +178,15 @@ function urgentTree(route: Route = { kind: "home" }) {
   const result = render(
     <Layout
       controller={controller}
-      tree={<Tree store={store} route={route} terminals={noTerminals} />}
+      tree={
+        <Tree
+          store={store}
+          route={route}
+          terminals={noTerminals}
+          motion={{ subscribe: () => () => {}, snapshot: () => working.reduced ?? false }}
+          schedule={working.schedule ?? (() => () => {})}
+        />
+      }
       main={<p>主</p>}
     />,
   );
@@ -194,7 +231,15 @@ describe("左のツリー", () => {
     const result = render(
       <Layout
         controller={controller}
-        tree={<Tree store={store} route={{ kind: "project", id: "p" }} terminals={noTerminals} />}
+        tree={
+          <Tree
+            store={store}
+            route={{ kind: "project", id: "p" }}
+            terminals={noTerminals}
+            motion={fullMotion}
+            schedule={() => () => {}}
+          />
+        }
         main={<p>主</p>}
       />,
     );
@@ -268,6 +313,49 @@ describe("左のツリー", () => {
       "✻2": ["✻", "2"],
       "2": ["2", "2", "2", "2"],
     });
+    act(() => tree.stop());
+  });
+
+  it("作業中の会話と issue の行の記号を一覧のカードと同じ字の順で回し、見出しの件数の ✻ は回さない", async () => {
+    const timers = manualTimers();
+    const tree = urgentTree({ kind: "home" }, { schedule: timers.schedule });
+    await screen.findAllByText("会話: 調査", { exact: true });
+    const signs = () =>
+      screen.getAllByRole("img", { name: "作業中" }).map((sign) => sign.textContent);
+    const frames = [signs()];
+    timers.tick();
+    frames.push(signs());
+    timers.tick();
+    frames.push(signs());
+    expect({ frames, counts: screen.getByTitle("作業中 2 件").textContent }).toEqual({
+      frames: [
+        ["·", "·"],
+        ["✢", "✢"],
+        ["✳", "✳"],
+      ],
+      counts: "✻2",
+    });
+    act(() => tree.stop());
+  });
+
+  it("動きを減らす設定のときは、作業中の行の記号を ✻ で止めて回さない", async () => {
+    const timers = manualTimers();
+    const tree = urgentTree({ kind: "home" }, { reduced: true, schedule: timers.schedule });
+    await screen.findAllByText("会話: 調査", { exact: true });
+    expect({
+      signs: screen.getAllByRole("img", { name: "作業中" }).map((sign) => sign.textContent),
+      timers: timers.count(),
+    }).toEqual({ signs: ["✻", "✻"], timers: 0 });
+    act(() => tree.stop());
+  });
+
+  it("検索の語が作業中の行の記号に当たったときは、記号を ✻ で止めて強調する", async () => {
+    const timers = manualTimers();
+    const tree = urgentTree({ kind: "home" }, { schedule: timers.schedule });
+    await screen.findAllByText("会話: 調査", { exact: true });
+    timers.tick();
+    const view = lineView(document.body);
+    expect(searchMarks(tree.controller, view, "✻ 会話: 調査")).toEqual(["✻", "会話: 調査"]);
     act(() => tree.stop());
   });
 
@@ -374,7 +462,15 @@ describe("左のツリー", () => {
     const result = render(
       <Layout
         controller={controller}
-        tree={<Tree store={store} route={{ kind: "home" }} terminals={noTerminals} />}
+        tree={
+          <Tree
+            store={store}
+            route={{ kind: "home" }}
+            terminals={noTerminals}
+            motion={fullMotion}
+            schedule={() => () => {}}
+          />
+        }
         main={<p>主</p>}
       />,
     );

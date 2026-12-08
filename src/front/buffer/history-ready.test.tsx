@@ -18,6 +18,7 @@ import { createNavigation } from "../shell/navigation";
 import type { ProjectsResponse } from "../../shared/inbox/schema";
 import { lineView } from "../items/item-window.test-support";
 import { ConversationLinks, linksKey, linksTitle, linksView } from "./right-links.test-support";
+import { fullMotion } from "../components/working-line";
 
 const counts = { decision: 0, instruction: 0, working: 0 };
 const projects: ProjectsResponse = {
@@ -111,7 +112,13 @@ it.each([
               controller={controller}
               navigation={navigation}
               renderTree={(route) => (
-                <Tree store={store} route={route} terminals={{ open: async () => {} }} />
+                <Tree
+                  store={store}
+                  route={route}
+                  terminals={{ open: async () => {} }}
+                  motion={fullMotion}
+                  schedule={() => () => {}}
+                />
               )}
               renderRight={(view) =>
                 view.view === linksView ? <ConversationLinks api={api} /> : null

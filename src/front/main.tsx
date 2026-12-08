@@ -361,7 +361,15 @@ createRoot(document.getElementById("root")!).render(
             notifications={<NotificationCenter center={center} area={notificationArea} />}
             serverRecovery={serverRecovery}
             loadScreen={loadScreen}
-            renderTree={(route) => <Tree store={inbox} route={route} terminals={treeTerminals} />}
+            renderTree={(route) => (
+              <Tree
+                store={inbox}
+                route={route}
+                terminals={treeTerminals}
+                motion={motion}
+                schedule={timer.schedule}
+              />
+            )}
             renderRight={(view) =>
               renderMessagesRight(view, messages) ??
               restore.right(view) ??

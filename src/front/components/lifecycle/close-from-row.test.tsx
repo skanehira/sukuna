@@ -278,7 +278,13 @@ function mount(
         navigation={navigation}
         loadScreen={loadScreen}
         renderTree={(route) => (
-          <Tree store={inbox} route={route} terminals={{ open: async () => {} }} />
+          <Tree
+            store={inbox}
+            route={route}
+            terminals={{ open: async () => {} }}
+            motion={fullMotion}
+            schedule={() => () => {}}
+          />
         )}
         renderRight={workspace.renderRight}
       />

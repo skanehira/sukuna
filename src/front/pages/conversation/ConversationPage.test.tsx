@@ -22,6 +22,7 @@ import type { ConversationApi, Event, Snapshot } from "../../lib/conversation/ty
 import { ConversationPage } from "./ConversationPage";
 import { createConversationWorkspace } from "../../lib/conversation/workspace";
 import { lineView } from "../../items/item-window.test-support";
+import { fullMotion } from "../../components/working-line";
 
 const snapshot: Snapshot = {
   conversation: {
@@ -618,7 +619,13 @@ it.each([
                 : workspace.loadScreen(route)
             }
             renderTree={(route) => (
-              <Tree store={store} route={route} terminals={{ open: async () => {} }} />
+              <Tree
+                store={store}
+                route={route}
+                terminals={{ open: async () => {} }}
+                motion={fullMotion}
+                schedule={() => () => {}}
+              />
             )}
           />
         </SWRConfig>
