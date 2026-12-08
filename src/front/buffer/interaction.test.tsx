@@ -22,6 +22,7 @@ import type { KeymapConfig, KeymapEntry } from "./keymap/registry";
 import type { LineInfo } from "./line";
 import { lineView } from "../items/item-window.test-support";
 import { ConversationLinks, linksTitle, linksView } from "./right-links.test-support";
+import { fullMotion } from "../components/working-line";
 
 const lines: LineInfo[] = [
   { kind: "text", text: "本文" },
@@ -1283,7 +1284,13 @@ it("左のツリーでプロジェクトを開き、別の行へ移動してか�
           controller={controller}
           navigation={navigation}
           renderTree={(route) => (
-            <Tree store={store} route={route} terminals={{ open: async () => {} }} />
+            <Tree
+              store={store}
+              route={route}
+              terminals={{ open: async () => {} }}
+              motion={fullMotion}
+              schedule={() => () => {}}
+            />
           )}
           loadScreen={async (route) =>
             route.kind === "home"
@@ -1395,7 +1402,15 @@ it("（US-068）左のツリーのターミナルの行で Enter を押してタ
         <App
           controller={controller}
           navigation={navigation}
-          renderTree={(route) => <Tree store={store} route={route} terminals={terminals} />}
+          renderTree={(route) => (
+            <Tree
+              store={store}
+              route={route}
+              terminals={terminals}
+              motion={fullMotion}
+              schedule={() => () => {}}
+            />
+          )}
           loadScreen={async (route) =>
             route.kind === "home"
               ? {

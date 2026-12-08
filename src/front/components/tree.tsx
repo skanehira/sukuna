@@ -11,6 +11,7 @@ import type { RowActions } from "../pages/inbox";
 import { closedIssueNotice, confirmWithdraw } from "./board/board-actions";
 import { signWords } from "./board/inbox-board";
 import { ListingBuffer } from "./listing-buffer";
+import { WorkingMark, type MotionPreference, type Schedule } from "./working-line";
 
 const treeSigns: Record<CardSign, { mark: string; tone: string }> = {
   decision: { mark: "?", tone: "text-wait" },
@@ -27,14 +28,18 @@ const counted = [
   ["working", "作業中"],
 ] as const;
 
-function Sign({ sign, children }: { sign: CardSign; children: ReactNode }) {
+type TreeMotion = { motion: MotionPreference; schedule: Schedule };
+
+function Sign({ sign, marked, motion }: { sign: CardSign; marked: ReactNode; motion: TreeMotion }) {
+  const still = useSyncExternalStore(motion.motion.subscribe, motion.motion.snapshot);
+  const spinning = sign === "working" && typeof marked === "string";
   return (
     <span
       role="img"
       aria-label={signWords[sign]}
       className={`mr-1.5 inline-block w-[1em] text-center font-mono font-bold ${treeSigns[sign].tone}`}
     >
-      {children}
+      {spinning ? <WorkingMark still={still} schedule={motion.schedule} /> : marked}
     </span>
   );
 }
@@ -83,6 +88,7 @@ function treeLines(
   data: ProjectsResponse | null,
   route: Route,
   openTerminal: (project: ProjectsResponse["projects"][number], worktreeId: string | null) => void,
+  motion: TreeMotion,
 ): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
   const row = (
@@ -102,7 +108,7 @@ function treeLines(
       node: (mark) => (
         <span className="flex items-center gap-2 pl-3.5">
           <span data-clip="" className="min-w-0 flex-1 overflow-hidden text-ellipsis">
-            {state ? <Sign sign={state.sign}>{mark(sign, at[1]!)}</Sign> : null}
+            {state ? <Sign sign={state.sign} marked={mark(sign, at[1]!)} motion={motion} /> : null}
             {mark(title, at[3]!)}
           </span>
           {project ? (
@@ -254,11 +260,13 @@ export function Tree({
   store,
   route,
   terminals,
+  motion,
+  schedule,
 }: {
   store: InboxStore;
   route: Route;
   terminals: Pick<TreeTerminalActions, "open">;
-}) {
+} & TreeMotion) {
   const state = useSyncExternalStore(store.projects.subscribe, store.projects.snapshot);
   const controller = useContext(BufferControllerContext);
   const openTerminal = (
@@ -279,7 +287,7 @@ export function Tree({
         side="tree"
         viewName="tree"
         posKey="tree"
-        lines={treeLines(state.data, route, openTerminal)}
+        lines={treeLines(state.data, route, openTerminal, { motion, schedule })}
       />
       {state.error ? (
         <div role="alert" className="px-3 py-2 text-xs text-wait">
