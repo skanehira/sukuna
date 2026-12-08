@@ -1186,7 +1186,7 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
    回数を付けると、その数だけ動き、端を越える分は端で止まる (Vim と同じ)。gg / G はカラムの最初 / 最後のカード、
    0 / ^ / $ は最初 / 最後のカラム、Ctrl+d / Ctrl+u はカラムの中を半画面分動く */
 const SIGN = { wait: "?", ask: "›", idle: "○", done: "✓", draft: "~", gone: "✕" };
-/* ツリーの記号はボードと同じ。作業中はスピナーを回さずに止めた字にする (ツリーは画面の端にあり、動くものが並ぶと目を引きすぎるため) */
+/* ツリーの記号はボードと同じ。行の作業中の記号はボードと同じくスピナーを回し、見出しの件数の記号は止めた字にする */
 const TREE_SIGN = { ...SIGN, doing: "✻" };
 const TREE_WORD = { wait: "判断待ち", ask: "指示待ち", doing: "作業中", idle: "順番や開始を待つ", done: "完了", draft: "下書き", gone: "取り下げ" };
 /* AI が作業中のカードの記号。会話の作業中の表示 (WorkingStrip) と同じ字を回す。動きを減らす設定では止める */
@@ -1751,7 +1751,7 @@ function PC() {
     const c = l.go && stateOf[goKey(l.go)], cls = [isNow(l) ? "tr-now" : "", c?.unread ? "tr-unread" : "", l.k === "head" && l.go?.s === "project" ? "tr-proj" : ""].filter(Boolean).join(" ");
     const pid = l.k === "head" && l.go?.s === "project" ? l.go.project : null;
     /* 一段右に下げた行は、状態の記号を印の桁ではなく題名の直前に置き、記号ごと下げる */
-    const sign = l.term ? <span className="tr-sign tr-csign tr-term" title="ターミナル">$</span> : <span className={`tr-sign tr-csign tr-${c?.tone || ""}`} title={c ? TREE_WORD[c.tone] : undefined}>{c ? TREE_SIGN[c.tone] : ""}</span>;
+    const sign = l.term ? <span className="tr-sign tr-csign tr-term" title="ターミナル">$</span> : <span className={`tr-sign tr-csign tr-${c?.tone || ""}`} title={c ? TREE_WORD[c.tone] : undefined}>{c ? (c.tone === "doing" ? <Spin /> : TREE_SIGN[c.tone]) : ""}</span>;
     const node = l.urgent ? <span className="tr-row tr-ch"><span>{sign}{l.t}</span><span className="tr-where">{l.urgent}</span></span>
       : child && l.term ? <span data-sketch-change="term:ターミナルの行" className="tr-ch">{sign}{l.t}</span>
       : child ? <span className="tr-ch">{sign}{l.t}</span>
@@ -1764,7 +1764,7 @@ function PC() {
     ...(urgentCards.length ? urgentCards.map((c) => ({ k: "item", t: c.title, go: c.go, urgent: c.project })) : [{ k: "note", t: "要対応はありません", node: <span className="tr-ch"><span className="tr-csign" />要対応はありません</span> }]),
     ...treeLines0.slice(1),
   ].map(deco);
-  const treeMarks = {}; treeLines.forEach((l, n) => { if (l.k === "head" && l.go?.s === "project") treeMarks[n] = <span className="tr-psq" style={{ "--pc": PROJECT_COLOR[l.go.project] || "var(--muted)" }} />; if (l.tone) treeMarks[n] = <span className={`tr-sign tr-${l.tone}`} title={TREE_WORD[l.tone]}>{TREE_SIGN[l.tone]}</span>; });
+  const treeMarks = {}; treeLines.forEach((l, n) => { if (l.k === "head" && l.go?.s === "project") treeMarks[n] = <span className="tr-psq" style={{ "--pc": PROJECT_COLOR[l.go.project] || "var(--muted)" }} />; if (l.tone) treeMarks[n] = <span className={`tr-sign tr-${l.tone}`} title={TREE_WORD[l.tone]}>{l.tone === "doing" ? <Spin /> : TREE_SIGN[l.tone]}</span>; });
   const proj = PROJECTS.find((p) => p.id === project) || PROJECTS[0];
   const live = threadsHere.filter((t) => !t.done);
   const span = (s) => `${s.line + 1}${s.line2 > s.line ? "-" + (s.line2 + 1) : ""}`;
