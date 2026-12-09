@@ -512,7 +512,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | 会話とスレッドの一覧と検索の結果。どちらも部品のウィンドウ (`src/front/items/` の `ItemWindow`) で描く | UI | `src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
 | 閉じたあとのメッセージの文を `result` から決める | UI | `src/front/lib/lifecycle/closing-worktree.ts` | 作る |
 | 閉じる操作の口 (Space z と `:close`、一覧・ツリー・プロジェクトの画面の会話の行の `dd` から呼ぶ口)。遷移の関数で確かめと閉じる要求を進め、確かめ中は溜めるあいだ (`features/buffer-ui.md`「画面を切り替えるあいだのキー」) を始めて終える。閉じたあとに一覧を開くか元の画面を読み直す | UI | `src/front/lib/lifecycle/workspace.tsx` | 足す |
-| 一覧・ツリー・プロジェクトの画面に、閉じる操作の口と取り下げの API を渡す | UI | `src/front/main.tsx` | 足す |
+| 一覧・ツリー・プロジェクトの画面に、閉じる操作の口と取り下げの API を渡す | UI | `src/front/desktop.tsx` | 足す |
 | 自動で閉じるかの判定 (閉じる条件の表)、`no_question_turn_at` を書くかの判定、数える issue の番号の求め方 | ドメイン | `src/runner/modules/conversation/domain/auto-close.ts` | 作る |
 | 番ごとの更新の Repository の口に、判定に要る値の読み出しと閉じる書き込みを足す | ドメイン | `src/runner/modules/recap/domain/repository.ts` | 足す |
 | 番ごとの更新の保存のトランザクションで、判定に要る値 (会話とスレッドの状態・番ごとの更新の反映の位置・判断待ちの質問・届く前の指示・裏のタスク・この会話が作った issue) を読み、`closed_at`・`no_question_turn_at` を書く。記録 `auto_closed` は、sqlite-conversation-store に足す、作業場所の予約と確かめを行わない記録の追加の口で足す → conversations、conversation_events、questions、issues、queued_instructions | インフラ (Repository) | `src/runner/modules/recap/adapter/repository.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |

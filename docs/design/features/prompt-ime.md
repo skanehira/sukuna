@@ -425,7 +425,7 @@ Mac の anthy-unicode の辞書のファイルを返す。探し方は「辞書�
 | 候補のウィンドウを置く処理 (`measureIme`) で、未確定の文字 (`.cm-ime-preedit`) の上端と下端、注目する文節の左端、本文の見える範囲、画面の下端を読み、`features/buffer-ui.md` の置き場所の計算に渡す。ウィンドウが出ているあいだは、補完のウィンドウと同じきっかけで置き直す (`features/buffer-ui.md`「補完のウィンドウ」の「出す場所」) | UI (土台) | `src/front/buffer/PromptEditor.tsx` | 足す |
 | 候補のウィンドウの縦の位置を、枠の上端に固定せず、置き場所の計算が返した位置で描く (上に出すときは下端の位置で描く)。枠との 1px の間 (`mb-px`) を外し、枠線の幅を引いた位置で描く。重ねる順をメッセージ行 (`src/front/shell/MessageLine.tsx` の `z-30`) より手前にする | UI | `src/front/ime/CandidateWindow.tsx` | 足す |
 | `prompt-ime` の `context` の割り当ての受け口 (`completionAction` と同じ形。入力欄の Insert で引く)、日本語入力の動作の登録 (入力欄の動作 `promptActions` と同じ形)、日本語入力の状態 (オフ・オン・ASCII モード) をモードの札に渡す状態の項目、入力欄を閉じる・差し替える前に未確定の文字を確定させる受け口 | UI (土台) | `src/front/buffer/controller.ts` | 足す |
-| タブに 1 つの部品を作って入力欄に渡し、タブを閉じるときに学習を送る | UI (組み立て) | `src/front/main.tsx` | 足す |
+| タブに 1 つの部品を作って入力欄に渡し、タブを閉じるときに学習を送る | UI (組み立て) | `src/front/desktop.tsx` | 足す |
 | 日本語入力の既定の割り当て | UI (土台) | `src/front/buffer/keymap/defaults.ts` | 足す |
 | `<F7>` などのファンクションキーを、キーの記法と画面の表記で扱う | UI (土台) | `src/front/buffer/keymap/notation.ts` | 足す |
 | `context` に `prompt-ime` を足す | 共有 | `src/shared/settings/keymap-schema.ts` | 足す |

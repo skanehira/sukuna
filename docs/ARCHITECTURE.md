@@ -14,7 +14,10 @@ sukuna は、ブラウザで動く SPA、画面のサーバー、ランナーの
 ```mermaid
 flowchart LR
   subgraph B[ブラウザ src/front]
-    BM[main.tsx<br>依存の組み立て] --> BA[App.tsx と shell/<br>画面の切り替え]
+    BM[main.tsx<br>端末の判定] --> BD[desktop.tsx<br>PC の依存の組み立て]
+    BM --> BF[phone/<br>スマホの組み立てと画面]
+    BD --> BA[App.tsx と shell/<br>画面の切り替え]
+    BF --> BL
     BA --> BP[pages/ と components/]
     BP --> BB[buffer/<br>Vim のバッファ・キー・ウィンドウの並び]
     BP --> BI[items/<br>部品のウィンドウと値の欄]
@@ -91,7 +94,7 @@ flowchart LR
 
 ## 画面 (`src/front`)
 
-`main.tsx` が API の呼び出し、ストア、画面ごとの組み立てを作り、`App.tsx` に渡す。
+`main.tsx` は端末を判定し、PC の組み立て (`desktop.tsx`) かスマホの組み立て (`phone/PhoneApp.tsx`) のどちらか一方だけを呼ぶ。判定の決まりは `features/phone.md`「端末の判定」にある。`desktop.tsx` が API の呼び出し、ストア、画面ごとの組み立てを作り、`App.tsx` に渡す。スマホは `App.tsx` を使わず、`phone/` の画面が `lib/` のストアと API を直接使う。
 
 ### 画面の切り替え
 
