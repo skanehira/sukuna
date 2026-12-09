@@ -1,6 +1,11 @@
 import type { AnthyContext, AnthyPort, AnthySegment } from "./anthy-port";
 
-export type FakeAnthy = { port: AnthyPort; commits: string[][]; calls: string[] };
+export type FakeAnthy = {
+  port: AnthyPort;
+  commits: string[][];
+  calls: string[];
+  registered: [string, string][];
+};
 
 export function fakeAnthy(
   words: Record<string, string[]>,
@@ -8,6 +13,7 @@ export function fakeAnthy(
 ): FakeAnthy {
   const commits: string[][] = [];
   const calls: string[] = [];
+  const registered: [string, string][] = [];
   const port: AnthyPort = {
     createContext(): AnthyContext {
       let reading: string[] = [];
@@ -45,6 +51,9 @@ export function fakeAnthy(
         },
       };
     },
+    registerWord(reading, word) {
+      registered.push([reading, word]);
+    },
   };
-  return { port, commits, calls };
+  return { port, commits, calls, registered };
 }

@@ -1,15 +1,30 @@
 import type { AnthyModule } from "./anthy/anthy.mjs";
 import type { AnthyContext, AnthyPort, AnthySegment } from "./anthy-port";
+import { addPrivateWord } from "./private-dictionary";
 
 export type LearningFile = { name: string; content: Uint8Array };
 export type AnthyRuntime = { port: AnthyPort; learningFiles(): LearningFile[] };
 
-export const learningFileNames = ["last-record1_default.utf8", "last-record2_default.utf8"];
+const privateDictionaryName = "private_words_default";
+export const learningFileNames = [
+  "last-record1_default.utf8",
+  "last-record2_default.utf8",
+  privateDictionaryName,
+];
 const home = "/home/sukuna";
 const learningDir = `${home}/.config/anthy`;
+const privateDictionaryPath = `${learningDir}/${privateDictionaryName}`;
 const dictionaryDir = "/usr/share/anthy-unicode";
 const dictionaryPath = `${dictionaryDir}/anthy.dic`;
 const utf8Encoding = 2;
+
+function readPrivateDictionary(module: AnthyModule): string {
+  try {
+    return new TextDecoder().decode(module.FS.readFile(privateDictionaryPath));
+  } catch {
+    return "";
+  }
+}
 
 function createPort(module: AnthyModule): AnthyPort {
   const stat = module._malloc(8);
@@ -62,6 +77,12 @@ function createPort(module: AnthyModule): AnthyPort {
           module._anthy_release_context(context);
         },
       };
+    },
+    registerWord(reading, word) {
+      module.FS.writeFile(
+        privateDictionaryPath,
+        addPrivateWord(readPrivateDictionary(module), reading, word),
+      );
     },
   };
 }

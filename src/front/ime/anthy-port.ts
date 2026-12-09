@@ -7,4 +7,7 @@ export type AnthyContext = {
   release(): void;
 };
 
-export type AnthyPort = { createContext(): AnthyContext };
+export type AnthyPort = {
+  createContext(): AnthyContext;
+  registerWord(reading: string, word: string): void;
+};
