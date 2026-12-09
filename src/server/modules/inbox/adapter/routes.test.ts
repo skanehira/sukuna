@@ -994,6 +994,14 @@ describe("裏の作業を待つ issue の行", () => {
         section: "working",
         reason: "background_waiting",
         status: "裏の作業を待っています: コマンド 1 件",
+        activity: {
+          stage: "implement",
+          stageLabel: "実装",
+          stageStartedAt: 100,
+          lastAction: "応答を作成中",
+          lastActionAt: null,
+        },
+        waitingAlive: true,
         issue: { number: 43, state: "implementing", stopReason: null },
       }),
     ]);
@@ -1142,6 +1150,14 @@ describe("裏の作業を待つ issue の行", () => {
         section: "working",
         reason: "background_waiting",
         status: "裏の作業を待っています: サブエージェント 1 体",
+        activity: {
+          stage: "implement",
+          stageLabel: "実装",
+          stageStartedAt: 100,
+          lastAction: "応答を作成中",
+          lastActionAt: null,
+        },
+        waitingAlive: true,
         issue: { number: 43, state: "implementing", stopReason: null },
       }),
     ]);

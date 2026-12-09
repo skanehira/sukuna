@@ -105,6 +105,8 @@ function placeCard(
       threadAnswers,
       activity: row?.activity ?? null,
       progress: null,
+      tree: null,
+      waitingAlive: row?.waitingAlive ?? null,
       children:
         placement.column === "waiting" && children.length > 0
           ? {
@@ -137,7 +139,10 @@ export async function buildInbox(
       placed
         .filter(({ column, conversationId }) => column === "implementing" && conversationId)
         .map(async (entry) => {
-          entry.card.progress = await progress(entry.conversationId!);
+          const read = await progress(entry.conversationId!);
+          if (read === null) return;
+          entry.card.progress = read.progress;
+          entry.card.tree = { task: read.task, startedAt: read.startedAt };
         }),
     );
   return {

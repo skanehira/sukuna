@@ -4,7 +4,11 @@ import { formatElapsed } from "../../../shared/inbox/elapsed";
 import { compareInboxRows } from "../../../shared/inbox/order";
 import type { ColumnName, InboxCard, InboxResponse } from "../../../shared/inbox/schema";
 import type { IssueState } from "../../../shared/issue/state";
-import { cardStatus } from "../../components/board/inbox-board";
+import {
+  cardStatus,
+  implementingWell,
+  threadAnswersPrefix,
+} from "../../components/board/inbox-board";
 import type { InboxStore } from "../../lib/inbox-store";
 import type { SearchResult } from "../../lib/lifecycle/api";
 import { openTarget } from "../open-target";
@@ -55,6 +59,20 @@ export function inboxSections(data: InboxResponse | null) {
   };
 }
 
+function rowStatus(
+  card: InboxCard,
+  column: ColumnName,
+  now: number,
+): { text: string; tone: "wait" | "muted" } {
+  const unresponsive = column === "implementing" && card.waitingAlive === false;
+  const tone = card.section === "decision" || unresponsive ? "wait" : "muted";
+  if (column !== "implementing") return { text: cardStatus(card, column, now), tone };
+  if (unresponsive) return { text: threadAnswersPrefix(card) + card.status, tone };
+  const well = implementingWell(card, now);
+  const text = well.progress === null ? well.sentence : `${well.progress} · ${well.sentence}`;
+  return { text: threadAnswersPrefix(card) + text, tone };
+}
+
 function CardRow({
   listed: { card, column },
   now,
@@ -74,10 +92,7 @@ function CardRow({
       first={{ title: card.title, aside: formatElapsed(card.lastActivityAt, { now: () => now }) }}
       second={
         <>
-          <RowStatus
-            text={cardStatus(card, column, now)}
-            tone={card.section === "decision" ? "wait" : "muted"}
-          />
+          <RowStatus {...rowStatus(card, column, now)} />
           {showProject ? <RowProject name={card.project.name} /> : null}
         </>
       }

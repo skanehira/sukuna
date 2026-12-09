@@ -116,6 +116,7 @@ export function expectedRow(values: Partial<InboxRow>): InboxRow {
     lastActivityAt: 100,
     threadAnswers: 0,
     activity: null,
+    waitingAlive: null,
     issue: null,
     ...values,
   };
@@ -127,6 +128,7 @@ export function expectedCard(values: Partial<InboxCard>): InboxCard {
     stage: "応答",
     closedAt: null,
     progress: null,
+    tree: null,
     children: null,
     keptWorktree: null,
     ...values,

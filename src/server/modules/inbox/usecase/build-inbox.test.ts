@@ -104,6 +104,8 @@ function card(number: number, values: Partial<InboxCard>): InboxCard {
     threadAnswers: 0,
     activity: null,
     progress: null,
+    tree: null,
+    waitingAlive: null,
     children: null,
     keptWorktree: null,
     issue: { number, state: "done", stopReason: null },
@@ -327,7 +329,7 @@ describe("ボードの組み立て", () => {
       ]);
     },
   );
-  it("（US-078）実装中のカードは、担当の会話のタイムラインの木の進捗の割合を持ち、読めなければ持たない", async () => {
+  it("（US-078）実装中のカードは、担当の会話のタイムラインの木の進捗の割合と、進行中のタスクの題名と木を足した時刻を持ち、読めなければどれも持たない", async () => {
     const read: string[] = [];
     const snapshot = {
       flowPaused: false,
@@ -338,7 +340,9 @@ describe("ボードの組み立て", () => {
         }),
       ],
     };
-    const progressOf = async (value: number | null) =>
+    const progressOf = async (
+      value: Awaited<ReturnType<NonNullable<InboxDependencies["progress"]>>>,
+    ) =>
       columnOf(
         await buildInbox(
           snapshot,
@@ -352,10 +356,14 @@ describe("ボードの組み立て", () => {
           { allClosed: false },
         ),
         "implementing",
-      )?.cards.map((c) => c.progress);
-    expect([await progressOf(37.5), await progressOf(null), read]).toEqual([
-      [37.5],
-      [null],
+      )?.cards.map((c) => [c.progress, c.tree]);
+    expect([
+      await progressOf({ progress: 37.5, task: "レビューと修正", startedAt: 5 }),
+      await progressOf(null),
+      read,
+    ]).toEqual([
+      [[37.5, { task: "レビューと修正", startedAt: 5 }]],
+      [[null, null]],
       ["impl", "impl"],
     ]);
   });

@@ -30,6 +30,8 @@ export function card(patch: Partial<InboxCard> = {}): InboxCard {
     threadAnswers: 0,
     activity: null,
     progress: null,
+    tree: null,
+    waitingAlive: null,
     children: null,
     keptWorktree: null,
     issue: null,
