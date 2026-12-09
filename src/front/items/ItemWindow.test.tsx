@@ -6,7 +6,9 @@ import { Frame } from "../buffer/Frame";
 import type { ClipboardPort } from "../buffer/clipboard";
 import { Layout } from "../buffer/Layout";
 import type { FieldDef, FieldValue, LineInfo } from "../buffer/line";
+import { diagramImageUrl, type MermaidRender } from "../lib/files/markdown-mermaid";
 import { ItemWindow } from "./ItemWindow";
+import { DiagramRenderer } from "./MarkdownBlock";
 import { cursorText, itemRows, itemWindow, press, visualTexts } from "./item-window.test-support";
 
 const text = (value: string, id?: string): LineInfo => ({
@@ -20,6 +22,7 @@ function setup(
   options: {
     onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
     clipboard?: ClipboardPort;
+    diagrams?: MermaidRender;
   } = {},
 ) {
   const controller = new BufferController({ clipboard: options.clipboard });
@@ -29,15 +32,17 @@ function setup(
       controller={controller}
       main={
         <Frame title="一覧" side="main">
-          <ItemWindow
-            side="main"
-            viewName="list"
-            lines={lines}
-            onReady={(ready) => {
-              handle = ready;
-            }}
-            onFieldSave={options.onFieldSave}
-          />
+          <DiagramRenderer value={options.diagrams ?? (async () => "")}>
+            <ItemWindow
+              side="main"
+              viewName="list"
+              lines={lines}
+              onReady={(ready) => {
+                handle = ready;
+              }}
+              onFieldSave={options.onFieldSave}
+            />
+          </DiagramRenderer>
         </Frame>
       }
     />,
@@ -1365,6 +1370,53 @@ describe("設計と差分の表示の部品のウィンドウ", () => {
     expect({ opened: opened.mock.calls.length, modal: controller.snapshot().imageModal }).toEqual({
       opened: 1,
       modal: { urls: ["https://example.test/question.png"], index: 0 },
+    });
+  });
+
+  it("Markdown のかたまりで Enter を押すと、画像が無ければかたまりの最初の描き終えた図からモーダルに出し、画像があれば画像を出す", async () => {
+    const svgs: Record<string, string> = {
+      "graph TD": '<svg width="100%" viewBox="0 0 200 100"><text>TD</text></svg>',
+      "graph LR": '<svg width="100%" viewBox="0 0 300 100"><text>LR</text></svg>',
+    };
+    const md = (value: string, id: string): LineInfo => ({
+      kind: "text",
+      text: value,
+      id,
+      markdown: true,
+    });
+    const { controller, window } = setup(
+      [
+        ...["```mermaid", "graph ??", "```", "```mermaid", "graph TD", "```"].map((line) =>
+          md(line, "a"),
+        ),
+        ...["```mermaid", "graph LR", "```"].map((line) => md(line, "a")),
+        ...["![図](https://example.test/a.png)", "", "```mermaid", "graph TD", "```"].map((line) =>
+          md(line, "b"),
+        ),
+      ],
+      {
+        diagrams: async (code) => {
+          const svg = svgs[code];
+          if (svg === undefined) throw new Error("Parse error");
+          return svg;
+        },
+      },
+    );
+    await flush();
+
+    press(window, "<CR>");
+    const diagrams = controller.snapshot().imageModal;
+    act(() => controller.closeImageModal());
+    press(window, "j<CR>");
+    await flush();
+
+    expect({ diagrams, images: controller.snapshot().imageModal }).toEqual({
+      diagrams: {
+        urls: [diagramImageUrl(svgs["graph TD"]), diagramImageUrl(svgs["graph LR"])],
+        index: 0,
+        kind: "diagram",
+      },
+      images: { urls: ["https://example.test/a.png"], index: 0 },
     });
   });
 });

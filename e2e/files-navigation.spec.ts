@@ -131,12 +131,13 @@ test("会話からキーだけでツリーと検索を開き、一致したフ�
   await capture(page, "検索で一致した5行目にカーソルがあるファイル");
 });
 
-test("Markdown のファイルの Mermaid の図を描き、図の中の HTML は要素にしない", async ({
+test("Markdown のファイルの Mermaid の図を描き、図の中の HTML は要素にせず、縦に長い図はウィンドウに収めてモーダルで読む", async ({
   page,
   fileConversation,
 }) => {
   const home = process.env.SUKUNA_E2E_HOME;
   if (!home) throw new Error("E2E のデータディレクトリがありません。");
+  const steps = Array.from({ length: 26 }, (_, index) => `S${index}[手順 ${index + 1}]`);
   writeFileSync(
     join(home, fileConversation, "DIAGRAM.md"),
     [
@@ -147,15 +148,76 @@ test("Markdown のファイルの Mermaid の図を描き、図の中の HTML �
       '  A["<img src=x onerror=window.mermaidInjected=1>"] --> B[引き当て]',
       "```",
       "",
+      "```mermaid",
+      "graph TD",
+      ...steps.slice(1).map((step, index) => `  ${steps[index]} --> ${step}`),
+      "```",
+      "",
     ].join("\n"),
   );
 
-  await page.goto(`/conversations/${fileConversation}/file?path=DIAGRAM.md&line=1`);
-  const diagram = page.locator(".cm-mermaid svg");
+  await page.goto(`/conversations/${fileConversation}/file?path=DIAGRAM.md&line=4`);
+  const diagram = page.locator(".cm-mermaid svg").first();
   await expect(diagram).toBeVisible();
   await expect(diagram).toContainText("引き当て");
   await capture(page, "Markdown のファイルに描いた Mermaid の図");
 
   await expect(page.locator(".cm-mermaid img")).toHaveCount(0);
   expect(await page.evaluate(() => "mermaidInjected" in window)).toBe(false);
+
+  const tall = page.locator(".cm-mermaid svg").nth(1);
+  await expect(tall).toContainText("手順 26");
+  const inline = () =>
+    tall.evaluate((svg: SVGSVGElement) => {
+      const box = svg.getBoundingClientRect();
+      const window = svg.closest(".cm-scroller")!.clientHeight;
+      const { width, height } = svg.viewBox.baseVal;
+      return {
+        fits: box.height <= window / 2 + 0.5,
+        reaches: Math.abs(box.height - window / 2) < 1,
+        ratio: Math.abs(box.width / box.height - width / height) < 0.01,
+        shrunk: box.height < height,
+      };
+    });
+  const fitted = { fits: true, reaches: true, ratio: true, shrunk: true };
+  expect(await inline()).toEqual(fitted);
+  await tall.scrollIntoViewIfNeeded();
+  await capture(page, "縦に長い図をウィンドウの高さの半分に縮めた表示");
+  await page.setViewportSize({ width: 1440, height: 600 });
+  await expect.poll(inline).toEqual(fitted);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(inline).toEqual(fitted);
+
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("図 1 / 2");
+  const small = dialog.getByRole("img", { name: "図 1 / 2" });
+  await expect
+    .poll(() =>
+      small.evaluate((image: HTMLImageElement) => {
+        const box = image.getBoundingClientRect();
+        return {
+          enlarged: image.naturalWidth > 0 && box.width > image.naturalWidth,
+          ratio: Math.abs(box.width / box.height - image.naturalWidth / image.naturalHeight) < 0.01,
+        };
+      }),
+    )
+    .toEqual({ enlarged: true, ratio: true });
+  await capture(page, "画面に収まる図をモーダルで拡大");
+
+  await page.keyboard.press("Control+n");
+  await expect(dialog).toHaveAccessibleName("図 2 / 2");
+  const scrolled = dialog.getByRole("img", { name: "図 2 / 2" });
+  const natural = () =>
+    scrolled.evaluate((image: HTMLImageElement) => {
+      const box = image.getBoundingClientRect();
+      return {
+        natural: image.naturalHeight > 0 && box.height === image.naturalHeight,
+        moved: image.parentElement!.scrollTop > 0,
+      };
+    });
+  await expect.poll(natural).toEqual({ natural: true, moved: false });
+  await capture(page, "画面に収まらない図を元の大きさでモーダルに表示");
+  await page.keyboard.press("j");
+  await expect.poll(natural).toEqual({ natural: true, moved: true });
 });

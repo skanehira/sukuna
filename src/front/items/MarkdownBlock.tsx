@@ -18,7 +18,15 @@ import {
   type ImageBase,
 } from "../lib/files/markdown-images";
 import { markdown } from "../lib/files/markdown-syntax";
-import { renderMermaid } from "../lib/files/markdown-mermaid";
+import {
+  diagramsInSource,
+  fitDiagram,
+  mermaidBlocks,
+  renderOnce,
+  renderWithMermaid,
+  type MermaidBlock,
+  type MermaidRender,
+} from "../lib/files/markdown-mermaid";
 import { highlighted } from "./highlighted";
 
 type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];
@@ -44,11 +52,12 @@ const WEB = /^https?:\/\//i;
 export type MarkdownImages = {
   base: ImageBase | null;
   onSettled: () => void;
-  onOpen: (urls: string[], index: number) => void;
+  onOpen: (urls: string[], index: number, kind?: "diagram") => void;
   failed: (url: string) => boolean;
   markFailed: (url: string) => void;
+  windowHeight?: number;
 };
-type ImagesContext = MarkdownImages & { source: string };
+type ImagesContext = MarkdownImages & { source: string; diagrams: readonly MermaidBlock[] };
 
 const noImages: MarkdownImages = {
   base: null,
@@ -57,7 +66,8 @@ const noImages: MarkdownImages = {
   failed: () => false,
   markFailed: () => {},
 };
-const ImagesOfBlock = createContext<ImagesContext>({ ...noImages, source: "" });
+const ImagesOfBlock = createContext<ImagesContext>({ ...noImages, source: "", diagrams: [] });
+export const DiagramRenderer = createContext<MermaidRender>(renderWithMermaid);
 
 function openFrom(context: ImagesContext, from: number): void {
   const list = findImages(context.source, context.base).filter(
@@ -187,10 +197,20 @@ const HEADING_CLASS = [
   "text-[13px] font-bold",
 ];
 
-function MermaidFigure({ code }: { code: string }) {
-  const { data, error } = useSWR(["mermaid", code], ([, source]) => renderMermaid(source), {
-    revalidateOnFocus: false,
-  });
+function MermaidFigure({ from, code }: { from: number; code: ReactNode }) {
+  const render = useContext(DiagramRenderer);
+  const context = useContext(ImagesOfBlock);
+  const { onSettled, windowHeight = 0 } = context;
+  const block = context.diagrams.find((item) => item.from === from);
+  const { data, error } = useSWR(
+    block ? ["mermaid", block.code, render] : null,
+    ([, source, renderer]) => renderOnce(renderer, source),
+    { revalidateOnFocus: false },
+  );
+  useLayoutEffect(() => {
+    if (data !== undefined) onSettled();
+  }, [data, windowHeight, onSettled]);
+  if (!block) return code;
   if (error)
     return (
       <div className="py-2 text-muted">
@@ -202,7 +222,15 @@ function MermaidFigure({ code }: { code: string }) {
     <div
       className="overflow-x-auto py-2 [&_svg]:h-auto [&_svg]:max-w-full"
       ref={(element) => {
-        if (element) element.innerHTML = data;
+        if (!element) return;
+        element.innerHTML = data;
+        const svg = element.querySelector("svg");
+        if (svg) fitDiagram(svg, windowHeight);
+      }}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        const diagrams = diagramsInSource(context.source, render, (block) => block.from === from);
+        if (diagrams) context.onOpen(diagrams.urls, diagrams.index, "diagram");
       }}
     />
   );
@@ -308,17 +336,17 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
     case "CodeBlock": {
       const info = node.getChild("CodeInfo");
       const language = info ? source.slice(info.from, info.to).trim().split(/\s+/)[0] : "";
-      const code = codeText(node, source);
-      if (name === "FencedCode" && language.toLowerCase() === "mermaid")
-        return <MermaidFigure key={key} code={code} />;
-      return (
+      const code = (
         <pre
           key={key}
           className="overflow-x-auto rounded bg-raised px-2 py-1 font-mono text-[12px]"
         >
-          <code>{highlighted(code, query)}</code>
+          <code>{highlighted(codeText(node, source), query)}</code>
         </pre>
       );
+      if (name === "FencedCode" && language.toLowerCase() === "mermaid")
+        return <MermaidFigure key={key} from={node.from} code={code} />;
+      return code;
     }
     case "BulletList":
       return (
@@ -408,7 +436,10 @@ export function MarkdownBlock({
       failures.current.add(url);
     },
   }));
-  const context = useMemo(() => ({ ...(images ?? own), source }), [images, own, source]);
+  const context = useMemo(
+    () => ({ ...(images ?? own), source, diagrams: mermaidBlocks(source) }),
+    [images, own, source],
+  );
   return (
     <ImagesOfBlock value={context}>
       <div className="flex flex-col gap-1 py-0.5">{blocks(source, query)}</div>

@@ -61,6 +61,11 @@ import { bufferGutters } from "./gutters";
 import { messageMarkdown } from "./markdown";
 import { imageResized } from "./image-item";
 import { imagesAtCursor, imagesAtElement, isMarkdownImage } from "../lib/files/markdown-images";
+import {
+  diagramsAtCursor,
+  diagramsAtElement,
+  isMermaidDiagram,
+} from "../lib/files/markdown-mermaid";
 import { refreshMarks, type BufferMarks } from "./marks";
 import {
   bufferTheme,
@@ -587,6 +592,7 @@ export function Buffer({
       },
       lines: () => view.state.field(bufferField).lines,
       markdownImages: () => imagesAtCursor(view),
+      markdownDiagrams: () => diagramsAtCursor(view),
       flush: () => flushNow(),
       position: () => {
         const line = view.state.doc.lineAt(view.state.selection.main.head);
@@ -659,6 +665,11 @@ export function Buffer({
       if (event.target instanceof Element && isMarkdownImage(event.target)) {
         const images = imagesAtElement(view, event.target);
         if (images) controller?.openImageModal(images.urls, images.index);
+        return;
+      }
+      if (event.target instanceof Element && isMermaidDiagram(event.target)) {
+        const diagrams = diagramsAtElement(view, event.target);
+        if (diagrams) controller?.openImageModal(diagrams.urls, diagrams.index, "diagram");
         return;
       }
       if (!onButton(event)) controller?.open();

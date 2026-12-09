@@ -30,8 +30,9 @@ import { findSeqLine } from "../buffer/seq-index";
 import type { BufferSide } from "../buffer/theme";
 import { FieldRow } from "./FieldRow";
 import { ItemModel } from "./item-model";
-import { MarkdownBlock, type MarkdownImages } from "./MarkdownBlock";
+import { DiagramRenderer, MarkdownBlock, type MarkdownImages } from "./MarkdownBlock";
 import { findImages, type ImageBase } from "../lib/files/markdown-images";
+import { diagramsInSource } from "../lib/files/markdown-mermaid";
 import { highlighted, partMarker } from "./highlighted";
 import { menuRun } from "../buffer/menu";
 import { settleLine, unitEnd } from "./motions";
@@ -178,6 +179,15 @@ function progressStyle(parts: number[]): string {
   return `linear-gradient(to right,${stops.join(",")}) center / 100% 6px no-repeat`;
 }
 
+function cursorMarkdown(model: ItemModel): string | null {
+  const at = model.cursor;
+  if (model.lines[at]?.markdown !== true) return null;
+  return model.lines
+    .slice(at, unitEnd(model.lines, at))
+    .map((value) => value.text)
+    .join("\n");
+}
+
 type RowProps = {
   model: ItemModel;
   line: LineInfo;
@@ -196,9 +206,10 @@ type RowProps = {
   source: string;
   numbered: boolean;
   imageBase: ImageBase | null;
+  windowHeight: number;
   imageFailed: (url: string) => boolean;
   markImageFailed: (url: string) => void;
-  onOpenImages: (urls: string[], index: number) => void;
+  onOpenImages: (urls: string[], index: number, kind?: "diagram") => void;
   onPick: (index: number) => void;
   onOpen: () => void;
   onHover: (key: string) => void;
@@ -222,6 +233,7 @@ const Row = memo(function Row({
   source,
   numbered,
   imageBase,
+  windowHeight,
   imageFailed,
   markImageFailed,
   onOpenImages,
@@ -243,8 +255,9 @@ const Row = memo(function Row({
       onOpen: onOpenImages,
       failed: imageFailed,
       markFailed: markImageFailed,
+      windowHeight,
     }),
-    [imageBase, remeasure, onOpenImages, imageFailed, markImageFailed],
+    [imageBase, remeasure, onOpenImages, imageFailed, markImageFailed, windowHeight],
   );
   const pad = side === "tree" || side === "right" ? "4px" : "8px";
   const background = lineGround(line, selected, cursor && active);
@@ -611,10 +624,13 @@ export function ItemWindow({
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const measuring = useRef(false);
+  const [windowHeight, setWindowHeight] = useState(0);
   const [observeScroller] = useState(() => (element: HTMLDivElement | null) => {
     scrollerRef.current = element;
     if (!element) return;
+    setWindowHeight(element.clientHeight);
     const observer = new ResizeObserver(() => {
+      setWindowHeight(element.clientHeight);
       if (measuring.current) rerender();
     });
     observer.observe(element);
@@ -636,6 +652,9 @@ export function ItemWindow({
   }, []);
   const baseRef = useRef(imageBase ?? null);
   baseRef.current = imageBase ?? null;
+  const renderDiagram = useContext(DiagramRenderer);
+  const renderDiagramRef = useRef(renderDiagram);
+  renderDiagramRef.current = renderDiagram;
   const logicalSide = windowId(side);
   const view = viewName ?? side;
   const windowKey = useRef("");
@@ -694,7 +713,8 @@ export function ItemWindow({
       model.moveCursor(settleLine(model.lines, model.cursor, picked));
     },
     open: () => controller?.open(),
-    openImages: (urls: string[], index: number) => controller?.openImageModal(urls, index),
+    openImages: (urls: string[], index: number, kind?: "diagram") =>
+      controller?.openImageModal(urls, index, kind),
     hover: (key: string) => setHovered(key),
     leave: (key: string) => setHovered((current) => (current === key ? null : current)),
   }));
@@ -730,16 +750,18 @@ export function ItemWindow({
       },
       lines: () => model.lines,
       markdownImages: () => {
-        const at = model.cursor;
-        if (model.lines[at]?.markdown !== true) return null;
-        const source = model.lines
-          .slice(at, unitEnd(model.lines, at))
-          .map((value) => value.text)
-          .join("\n");
+        const source = cursorMarkdown(model);
+        if (source === null) return null;
         const urls = findImages(source, baseRef.current).flatMap(({ url }) =>
           url !== null && !failedImages.current.has(url) ? [url] : [],
         );
         return urls.length > 0 ? { urls, index: 0 } : null;
+      },
+      markdownDiagrams: () => {
+        const source = cursorMarkdown(model);
+        return source === null
+          ? null
+          : diagramsInSource(source, renderDiagramRef.current, () => true);
       },
       flush: () => {},
       position: () => model.position(),
@@ -880,6 +902,7 @@ export function ItemWindow({
         }
         numbered={numbered}
         imageBase={imageBase ?? null}
+        windowHeight={line.markdown ? windowHeight : 0}
         imageFailed={imageFailed}
         markImageFailed={markImageFailed}
         onOpenImages={pointer.openImages}

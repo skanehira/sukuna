@@ -1,17 +1,26 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
-import { afterEach, expect, it } from "vite-plus/test";
+import { afterEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../App";
 import { Buffer, type BufferHandle } from "./Buffer";
 import { BufferController } from "./controller";
 import type { KeymapEntry } from "./keymap/registry";
 import type { LineInfo } from "./line";
+import { diagramImageUrl, mermaidRenderer } from "../lib/files/markdown-mermaid";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const urls = ["/images/a.png", "/images/b.png", "/images/c.png"];
 
-async function mount(images: string[], index: number, entries: KeymapEntry[] = []) {
+async function mount(
+  images: string[],
+  index: number,
+  entries: KeymapEntry[] = [],
+  kind: "image" | "diagram" = "image",
+) {
   const controller = new BufferController({
     keymap: {
       load: async () => ({ version: 1, entries }),
@@ -26,7 +35,7 @@ async function mount(images: string[], index: number, entries: KeymapEntry[] = [
       kind: "tool",
       text: "画像の行",
       seq: 1,
-      open: () => controller.openImageModal(images, index),
+      open: () => controller.openImageModal(images, index, kind),
     },
     { kind: "text", text: "末尾", seq: 2, seqLine: 0 },
   ];
@@ -251,4 +260,193 @@ it("（US-077）URL の画像はリファラーを送らずに読み、ローカ
   press("n", { ctrlKey: true });
 
   expect([first, policy()]).toEqual(["no-referrer", null]);
+});
+
+const diagrams = ["data:image/svg+xml,a", "data:image/svg+xml,b"];
+
+function areaOf(width: number, height: number) {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(width);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(height);
+}
+
+function loadDiagram(width: number, height: number) {
+  const image = within(screen.getByRole("dialog")).getByRole("img");
+  Object.defineProperty(image, "naturalWidth", { value: width });
+  Object.defineProperty(image, "naturalHeight", { value: height });
+  act(() => {
+    fireEvent.load(image);
+  });
+  return within(screen.getByRole("dialog")).getByRole("img");
+}
+
+it("Mermaid の図 2 つの並びで画像のモーダルを開くと「図 1 / 2」が出て、キーの案内は「Ctrl+n 次の図」「Ctrl+p 前の図」「Esc 閉じる」になり、図は ground の地の上に出る", async () => {
+  areaOf(1000, 600);
+  const { shown } = await mount(diagrams, 0, [], "diagram");
+  const loading = screen.getByRole("dialog").textContent;
+  const image = loadDiagram(200, 100);
+
+  expect({
+    loading,
+    shown: shown(),
+    hint: hint(),
+    size: [image.style.width, image.style.height],
+    ground: image.classList.contains("bg-ground"),
+  }).toEqual({
+    loading: "図 1 / 2Ctrl+n 次の図　Ctrl+p 前の図　Esc 閉じる",
+    shown: { name: "図 1 / 2", src: diagrams[0] },
+    hint: "Ctrl+n 次の図　Ctrl+p 前の図　Esc 閉じる",
+    size: ["1000px", "500px"],
+    ground: true,
+  });
+});
+
+it("出す範囲に収まらない図をモーダルで開くと、図の上端が元の大きさで出て、j / l で下と右へ動き、Ctrl+n で次の図に替えると最初の位置に戻る", async () => {
+  areaOf(1000, 600);
+  const { press, shown } = await mount(diagrams, 0, [], "diagram");
+  const image = loadDiagram(200, 1000);
+  const scroller = image.parentElement!;
+  const opened = {
+    hint: hint(),
+    image: [image.style.width, image.style.height],
+    scroller: [scroller.style.width, scroller.style.height, scroller.scrollTop],
+    ground: scroller.classList.contains("bg-ground"),
+  };
+  press("j");
+  press("l");
+  const moved = [scroller.scrollTop, scroller.scrollLeft];
+  press("n", { ctrlKey: true });
+  const next = loadDiagram(200, 1000).parentElement!;
+
+  expect({ opened, moved, next: [shown().name, next.scrollTop, next.scrollLeft] }).toEqual({
+    opened: {
+      hint: "Ctrl+n 次の図　Ctrl+p 前の図　j / k / h / l 動かす　Esc 閉じる",
+      image: ["200px", "1000px"],
+      scroller: ["1000px", "600px", 0],
+      ground: true,
+    },
+    moved: [64, 64],
+    next: ["図 2 / 2", 0, 0],
+  });
+});
+
+it("図を画像として読み込めなければ、図の場所に「図を出せませんでした」を出す", async () => {
+  await mount(diagrams.slice(0, 1), 0, [], "diagram");
+  const dialog = screen.getByRole("dialog");
+  act(() => {
+    fireEvent.error(within(dialog).getByRole("img"));
+  });
+
+  expect({ text: dialog.textContent, hint: hint() }).toEqual({
+    text: "図 1 / 1Esc 閉じる図を出せませんでした",
+    hint: "Esc 閉じる",
+  });
+});
+
+const svgOf: Record<string, string> = {
+  "graph TD\nA-->B": '<svg width="100%" viewBox="0 0 200 100"><text>A</text></svg>',
+  "graph TB": '<svg width="100%" viewBox="0 0 200 1000"><text>TB</text></svg>',
+  "graph LR": '<svg width="100%" viewBox="0 0 300 100"><text>LR</text></svg>',
+};
+
+async function mountDiagrams() {
+  const controller = new BufferController();
+  const md = (text: string, seq: number): LineInfo => ({ kind: "text", text, seq, markdown: true });
+  const lines: LineInfo[] = [
+    ...["```mermaid", "graph TD", "A-->B", "```", "間の文"].map((text) => md(text, 1)),
+    ...["```mermaid", "graph TB", "```", "```mermaid", "graph ??", "```"].map((text) =>
+      md(text, 1),
+    ),
+    ...["```mermaid", "graph LR", "```"].map((text) => md(text, 2)),
+  ];
+  render(
+    <App
+      controller={controller}
+      main={<Buffer side="main" lines={[{ kind: "text", text: "主" }]} onReady={() => {}} />}
+      right={
+        <Buffer
+          side="right"
+          lines={lines}
+          onReady={() => {}}
+          display={mermaidRenderer.of(async (code) => {
+            const svg = svgOf[code];
+            if (svg === undefined) throw new Error("Parse error");
+            return svg;
+          })}
+        />
+      }
+    />,
+  );
+  const view = EditorView.findFromDOM(
+    screen.getByRole("region", { name: "関連情報" }).querySelector<HTMLElement>(".cm-editor")!,
+  )!;
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const enterAt = async (line: number) => {
+    act(() => {
+      controller.focus("right");
+      controller.place("right", line, 0);
+    });
+    await act(async () => {
+      fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+    });
+  };
+  const press = (key: string, extra = {}) =>
+    act(() => {
+      fireEvent.keyDown(view.contentDOM, { key, ...extra });
+    });
+  return { controller, view, enterAt, press };
+}
+
+it("（US-077）Mermaid のブロックの行で Enter を押すと、その図が画面に重ねたモーダルに大きく出て、画面に収まらない図はスクロールして読め、Ctrl+n / Ctrl+p で同じ発言かファイルのほかの図に替わる", async () => {
+  const { controller, enterAt, press } = await mountDiagrams();
+  const urls = [diagramImageUrl(svgOf["graph TD\nA-->B"]), diagramImageUrl(svgOf["graph TB"])];
+
+  await enterAt(5);
+  const entered = controller.snapshot().imageModal;
+  areaOf(1000, 600);
+  const scroller = loadDiagram(200, 1000).parentElement!;
+  press("j");
+  const scrolled = scroller.scrollTop;
+  press("p", { ctrlKey: true });
+  const previous = screen.getByRole("dialog").getAttribute("aria-label");
+  press("n", { ctrlKey: true });
+
+  expect({
+    entered,
+    scrolled,
+    previous,
+    next: screen.getByRole("dialog").getAttribute("aria-label"),
+  }).toEqual({
+    entered: { urls, index: 1, kind: "diagram" },
+    scrolled: 64,
+    previous: "図 1 / 2",
+    next: "図 2 / 2",
+  });
+});
+
+it("図を 1 回クリックすると閉じのフェンスの行へカーソルが移り、その行の Enter でも図のダブルクリックでも、その図からモーダルに出す。描けなかった図の行の Enter ではモーダルを開かない", async () => {
+  const { controller, view, enterAt, press } = await mountDiagrams();
+  const urls = [diagramImageUrl(svgOf["graph TD\nA-->B"]), diagramImageUrl(svgOf["graph TB"])];
+  await enterAt(9);
+  const failedLine = controller.snapshot().imageModal;
+  const diagram = (index: number) => view.contentDOM.querySelectorAll(".cm-mermaid")[index];
+
+  act(() => {
+    fireEvent.click(diagram(1));
+  });
+  const clicked = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
+  press("Enter");
+  const entered = controller.snapshot().imageModal;
+  act(() => controller.closeImageModal());
+  act(() => {
+    fireEvent.doubleClick(diagram(0).querySelector("svg")!);
+  });
+
+  expect({ failedLine, clicked, entered, opened: controller.snapshot().imageModal }).toEqual({
+    failedLine: null,
+    clicked: 7,
+    entered: { urls, index: 1, kind: "diagram" },
+    opened: { urls, index: 0, kind: "diagram" },
+  });
 });

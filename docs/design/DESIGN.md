@@ -497,6 +497,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Chromium の標準の選択表示は、複数行を選ぶと改行の右にも色が付く。読み取り専用バッファの文字単位の選択では、CodeMirror の装飾で選んだ文字の背景を塗る
 - jsdom では、本文を置き換える dispatch をまだ受けていない CodeMirror のエディターの外に要素を足すと、`selectionchange` を受けたエディターのカーソルが先頭に移る。Chromium では移らない。カーソルの位置を確かめる単体テストは、本文を dispatch で置き換えた後の位置を見る
 - CodeMirror は、ウィジェットの前後に `img` の要素 (`cm-widgetBuffer`) を置く。単体テストでエディターの中の画像を探すときは、`img[src]` か画像の部品のクラスで絞る
+- jsdom では、CodeMirror が文書の先頭の一部の行しか描かず、それより後ろの行とそのウィジェットの要素は作られない。単体テストでウィジェットの要素を探すときは、その要素を文書の先頭の近くに置く。描かれない範囲で要素が無いことを確かめても、テストの対象の処理を外したまま通る
 - jsdom では、`img` の `referrerPolicy` に代入しても `referrerpolicy` の属性が付かない。リファラーを送らない指定は `setAttribute("referrerpolicy", "no-referrer")` で付け、テストは属性を見る
 - jsdom には `ResizeObserver` が無く、ルートの要素の `getComputedStyle` の `fontSize` は `medium` を返す。単体テストでは `src/test/setup.ts` が何もしない `ResizeObserver` を置く。px から rem に直すときは、数として読めない文字の大きさを 16px とする
 - jsdom では、バッファのウィンドウで `j` を押すと、カーソルが次の行ではなく末尾の行まで動く。単体テストでバッファのカーソルの移動を確かめるときは、`G` や `<数>G` のように、行き先が行の番号で決まるキーを使う
