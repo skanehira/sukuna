@@ -225,6 +225,21 @@ const MD_IMAGES = mk([
   ["text", "[画像: 変更後 (予約の一覧)] [画像: 変更前]", { mdImage: true }],
   ["text", "空き枠が無い日は、欄に「空き枠はありません」と出ます。変更前の画像は消してあります。"],
 ]);
+const MD_MERMAID = mk([
+  ["you", "あなた"],
+  ["text", "予約の確定までの流れを図にして。"],
+  ["ai", "AI"],
+  ["text", "予約の確定までの流れです。"],
+  ["code", "```mermaid"],
+  ["code", "graph TD"],
+  ["code", "  A[空き枠を検索] --> B[枠を選ぶ]"],
+  ["code", "  B --> C[在庫を引き当てる]"],
+  ["code", "  C --> D[支払いを受ける]"],
+  ["code", "  D --> E[予約を確定する]"],
+  ["code", "  E --> F[確認のメールを送る]"],
+  ["code", "```", { mermaid: true }],
+  ["text", "在庫を引き当ててから 30 分のうちに支払いが無ければ、引き当てを戻します。"],
+]);
 const CONV = mk([
   ["you", "あなた"],
   ["text", "予約 API を作りたい。まず必要な機能を整理して。"],
@@ -819,6 +834,26 @@ class MdImageWidget extends WidgetType {
     return box;
   }
 }
+/* Mermaid の図。縦に 6 段の図を、元の大きさの SVG で描く */
+const MERMAID_STEPS = ["空き枠を検索", "枠を選ぶ", "在庫を引き当てる", "支払いを受ける", "予約を確定する", "確認のメールを送る"];
+function mermaidSvg(steps = MERMAID_STEPS) {
+  const w = 240, box = 36, gap = 40, h = steps.length * (box + gap) - gap + 32;
+  const parts = steps.map((t, i) => {
+    const y = 16 + i * (box + gap);
+    const arrow = i === 0 ? "" : `<line x1="${w / 2}" y1="${y - gap}" x2="${w / 2}" y2="${y - 6}" stroke="#333" stroke-width="1.5"/><path d="M${w / 2 - 5} ${y - 10} L${w / 2} ${y - 2} L${w / 2 + 5} ${y - 10} Z" fill="#333"/>`;
+    return `${arrow}<rect x="30" y="${y}" width="${w - 60}" height="${box}" rx="4" fill="#eee" stroke="#999"/><text x="${w / 2}" y="${y + box / 2 + 5}" text-anchor="middle" font-size="14" fill="#333">${t}</text>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${parts}</svg>`;
+}
+class MermaidWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() {
+    const box = document.createElement("div");
+    box.className = "app-mermaid";
+    box.innerHTML = mermaidSvg();
+    return box;
+  }
+}
 function decorate(lines, doc, demo) {
   const b = new RangeSetBuilder();
   let mine = false;
@@ -854,6 +889,7 @@ function decorate(lines, doc, demo) {
     if (demo === "normal" && l.id === "d1") b.add(line.from + 4, line.from + 5, Decoration.mark({ attributes: { "data-sketch-change": "165:カーソル" } }));
     if (l.mdImage && line.length) b.add(line.from, line.to, Decoration.mark({ class: "text-accent" }));
     if (l.mdImage) b.add(line.to, line.to, Decoration.widget({ widget: new MdImageWidget("変更後 (予約の一覧)"), block: true, side: 1 }));
+    if (l.mermaid) b.add(line.to, line.to, Decoration.widget({ widget: new MermaidWidget(), block: true, side: 1 }));
     if ((l.k === "you" || l.k === "ai") && line.length) b.add(line.from, line.to, Decoration.mark({ class: "inline-block rounded px-1.5 leading-4 text-[12px] font-bold " + (l.k === "you" ? "bg-accent text-surface" : "bg-raised text-ink") }));
     if (l.k === "bar") { let p = line.from; l.parts.forEach((w, m) => { if (w) b.add(p, p + w, Decoration.mark({ class: BAR[m] })); p += w; }); }
     else if (l.k === "flow") { let p = line.from; l.parts.forEach(([st, t]) => { b.add(p, p + t.length + 2, Decoration.mark({ class: st === "doing" ? "text-ink font-bold" : st === "done" ? "text-ink" : "" })); b.add(p, p + 1, Decoration.mark({ class: ST[st][1] })); p += t.length + 2 + 5; }); }
@@ -901,6 +937,8 @@ const THEME = (side) => EditorView.theme({
   ".app-shot-item img": { display: "block", maxHeight: "16rem", maxWidth: "calc(100cqw - 10px)" },
   ".app-shot-item.app-shot-sel": { boxShadow: "0 0 0 2px var(--accent)" },
   ".app-shot-num": { position: "absolute", left: "0", top: "0", backgroundColor: "var(--raised)", fontFamily: MONO, fontSize: "11px", lineHeight: "16px", padding: "0 4px", borderBottomRightRadius: "4px" },
+  ".app-mermaid": { display: "flex", padding: "8px 0", overflowX: "auto", marginLeft: "8px", paddingLeft: "16px", boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--ink) 28%, transparent)" },
+  ".app-mermaid svg": { maxWidth: "100%", height: "auto" },
   ".app-mdimage-missing": { height: "4rem", lineHeight: "4rem", padding: "0 12px", fontSize: "13px", color: "var(--muted)", verticalAlign: "top" },
   ".app-mdimage::-webkit-scrollbar": { height: "8px" }, ".app-mdimage::-webkit-scrollbar-thumb": { backgroundColor: "var(--line)", borderRadius: "4px" },
   ".app-mdimage": { whiteSpace: "nowrap", overflowX: "auto", lineHeight: "0", padding: "4px 16px 8px 16px", marginLeft: "8px", containerType: "inline-size", boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--ink) 28%, transparent)" },
@@ -1601,6 +1639,7 @@ function PC() {
   const [thinking] = useState(() => once("pc.thinking") ?? false);
   const [showToolResults] = useState(() => once("pc.toolResults") ?? false);
   const [showMdImages] = useState(() => once("pc.mdImages") ?? false);
+  const [showMermaid] = useState(() => once("pc.mermaid") ?? false);
   const [openResults, setOpenResults] = useState(() => once("pc.openResults") ?? {});
   const resultOpen = (l) => Boolean(openResults[l.resultKey]);
   const [bufferDemo] = useState(() => once("pc.bufferDemo"));
@@ -1697,7 +1736,8 @@ function PC() {
   const stopped = v.s === "issue" && (v.tab || 0) === 0 && issueOf(v)?.why === "利用枠切れで停止";
   const toolResultsDemo = showToolResults && v.s === "conv";
   const mdImagesDemo = showMdImages && v.s === "conv";
-  const rich = chat && !toolResultsDemo && !mdImagesDemo && !working && !waitingShown && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
+  const mermaidDemo = showMermaid && v.s === "conv";
+  const rich = chat && !toolResultsDemo && !mdImagesDemo && !mermaidDemo && !working && !waitingShown && !stopped && (v.s === "issue" || (v.s === "conv" && v.project === "shop-api" && !v.conv));
   /* 質問と指示の送り先。会話か issue を開いていればそれ、ファイルなどを開いていれば、開く前の会話 */
   const chatV = [...hist].reverse().find((x) => x.s === "conv" || x.s === "issue");
   const dest = chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") ? (chatV.s === "conv" ? `会話: ${convName(chatV)}` : issueName(chatV)) : "";
@@ -1725,6 +1765,7 @@ function PC() {
     : working ? [...(chatWorking && v.s === "conv" ? WORKING_CHAT : thinking ? WORKING_THINKING : WORKING), ...queue.map((q) => ({ k: "queued", t: `届く前の指示: ${q.text}`, queued: q.id }))]
     : toolResultsDemo ? TOOL_RESULTS
     : mdImagesDemo ? MD_IMAGES
+    : mermaidDemo ? MD_MERMAID
     : rich ? [...CONV.flatMap((l) => (l.id === "q2" ? [l, ...(answers.q2 ? [{ k: "text", t: `→ あなたの回答${ansSent ? "" : " (まだ送っていない)"}: ${answers.q2}` }] : [])]
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
@@ -2253,7 +2294,7 @@ function PC() {
                   range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
                   startLine={fieldStart ?? (v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined)}
                   onFieldText={(t) => setFieldEdit((e) => (e ? { ...e, text: t } : e))} onFieldSave={saveEdit} onFieldCancel={cancelEdit} {...bufProps("main")} />
-              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo || mdImagesDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
+              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo || mdImagesDemo || mermaidDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
           {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
@@ -2803,6 +2844,7 @@ const SKETCH_VIEWS = {
   "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { convtools: true, screenshot: true } } }),
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
   "pc-conv--markdown-image": pc(CONV_V, null, { once: { "pc.mdImages": true } }),
+  "pc-conv--mermaid": pc(CONV_V, null, { once: { "pc.mermaid": true } }),
   "pc-conv--tool-group-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true } } }),
   "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true, bash: true } } }),
   "pc-conv--visual": pc(CONV_V, null, { once: { "pc.bufferDemo": "visual" } }),
