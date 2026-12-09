@@ -14,7 +14,7 @@ import {
   type ImageSpan,
 } from "../lib/files/markdown-images";
 import { bandOf } from "./band";
-import { findMermaid, mermaidField, mermaidWidget } from "../lib/files/markdown-mermaid";
+import { findMermaid, mermaidField, type MermaidBlock } from "../lib/files/markdown-mermaid";
 import { TableLayout } from "../lib/files/markdown-table";
 import type { LineInfo } from "./line";
 import { bufferField } from "./state";
@@ -57,21 +57,22 @@ function build(view: EditorView, layout: TableLayout): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
-function messageMermaid(state: EditorState): Range<Decoration>[] {
+function messageMermaid(state: EditorState): MermaidBlock[][] {
   const { doc } = state;
   const lines = state.field(bufferField).lines;
   const limit = Math.min(lines.length, doc.lines);
-  const ranges: Range<Decoration>[] = [];
+  const chunks: MermaidBlock[][] = [];
   for (let index = 0; index < limit;) {
     const line = lines[index];
     let end = index;
     if (line.markdown === true) {
       while (end + 1 < limit && sameMessage(lines[end + 1], line)) end += 1;
-      ranges.push(...findMermaid(doc, index + 1, end + 1).map(mermaidWidget));
+      const blocks = findMermaid(doc, index + 1, end + 1);
+      if (blocks.length > 0) chunks.push(blocks);
     }
     index = end + 1;
   }
-  return ranges;
+  return chunks;
 }
 
 function messageImageSpans(state: EditorState): ImageSpan[] {

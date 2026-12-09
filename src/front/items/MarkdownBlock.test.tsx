@@ -1,6 +1,7 @@
 import { act, fireEvent, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { MarkdownBlock } from "./MarkdownBlock";
+import { diagramImageUrl } from "../lib/files/markdown-mermaid";
+import { DiagramRenderer, MarkdownBlock } from "./MarkdownBlock";
 
 function failureRecord() {
   const failed = new Set<string>();
@@ -212,5 +213,97 @@ describe("部品のウィンドウの Markdown のかたまり", () => {
       <MarkdownBlock source={source} images={{ ...images, ...failureRecord() }} />,
     );
     expect(sources(other.container)).toEqual(shown);
+  });
+
+  describe("Mermaid の図", () => {
+    const svgs: Record<string, string> = {
+      "graph TD": '<svg width="100%" viewBox="0 0 200 1000"><text>TD</text></svg>',
+      "graph LR": '<svg width="100%" viewBox="0 0 300 100"><text>LR</text></svg>',
+      "graph TB\n  A-->B": '<svg width="100%" viewBox="0 0 100 100"><text>TB</text></svg>',
+      "graph BT\nA-->B": '<svg width="100%" viewBox="0 0 100 200"><text>BT</text></svg>',
+    };
+    const renderDiagram = async (code: string) => {
+      const svg = svgs[code];
+      if (svg === undefined) throw new Error("Parse error");
+      return svg;
+    };
+    const show = async (source: string, opened = vi.fn(), settled = vi.fn()) => {
+      const view = render(
+        <DiagramRenderer value={renderDiagram}>
+          <MarkdownBlock
+            source={source}
+            images={{
+              base: null,
+              onSettled: settled,
+              onOpen: opened,
+              windowHeight: 800,
+              ...failureRecord(),
+            }}
+          />
+        </DiagramRenderer>,
+      );
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      return view;
+    };
+
+    it("閉じたブロックはコードを出さずに図だけを出し、閉じていないブロックは図にせずにコードのまま出す", async () => {
+      const { container } = await show("```mermaid\ngraph TD\n```\n\n```mermaid\ngraph LR");
+
+      expect({
+        diagrams: [...container.querySelectorAll("svg")].map((svg) => svg.textContent),
+        code: [...container.querySelectorAll("pre")].map((pre) => pre.textContent),
+      }).toEqual({ diagrams: ["TD"], code: ["graph LR"] });
+    });
+
+    it("図はウィンドウの高さの半分に収まるように縮めて行の高さを測り直させ、ダブルクリックするとかたまりの描き終えた図をその図からモーダルに出す", async () => {
+      const opened = vi.fn();
+      const settled = vi.fn();
+      const { container } = await show(
+        "```mermaid\ngraph TD\n```\n\n```mermaid\ngraph ??\n```\n\n```mermaid\ngraph LR\n```",
+        opened,
+        settled,
+      );
+      const [tall, wide] = container.querySelectorAll("svg");
+      act(() => {
+        fireEvent.doubleClick(wide);
+      });
+
+      expect({
+        maxWidth: tall.style.maxWidth,
+        remeasured: settled.mock.calls.length > 0,
+        opened: opened.mock.calls,
+      }).toEqual({
+        maxWidth: "80px",
+        remeasured: true,
+        opened: [
+          [[diagramImageUrl(svgs["graph TD"]), diagramImageUrl(svgs["graph LR"])], 1, "diagram"],
+        ],
+      });
+    });
+
+    it("引用の中の図とリストの項目の中の図も、ダブルクリックするとかたまりの描き終えた図をその図からモーダルに出す", async () => {
+      const opened = vi.fn();
+      const { container } = await show(
+        "```mermaid\ngraph TD\n```\n\n> ```mermaid\n> graph TB\n>   A-->B\n> ```\n\n- item\n\n  ```mermaid\n  graph BT\n  A-->B\n  ```",
+        opened,
+      );
+      const [, quoted, listed] = container.querySelectorAll("svg");
+      act(() => {
+        fireEvent.doubleClick(quoted);
+      });
+      act(() => {
+        fireEvent.doubleClick(listed);
+      });
+
+      const urls = [svgs["graph TD"], svgs["graph TB\n  A-->B"], svgs["graph BT\nA-->B"]].map(
+        diagramImageUrl,
+      );
+      expect(opened.mock.calls).toEqual([
+        [urls, 1, "diagram"],
+        [urls, 2, "diagram"],
+      ]);
+    });
   });
 });

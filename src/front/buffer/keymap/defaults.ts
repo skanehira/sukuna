@@ -144,6 +144,10 @@ export const defaultKeymap: KeymapEntry[] = [
   { keys: "<C-]>", context: "terminal", to: { action: "terminal.normal" } },
   { keys: "<C-n>", context: "image-modal", to: { action: "image.next" } },
   { keys: "<C-p>", context: "image-modal", to: { action: "image.prev" } },
+  { keys: "j", context: "image-modal", to: { action: "image.down" } },
+  { keys: "k", context: "image-modal", to: { action: "image.up" } },
+  { keys: "h", context: "image-modal", to: { action: "image.left" } },
+  { keys: "l", context: "image-modal", to: { action: "image.right" } },
   { keys: "<Esc>", context: "image-modal", to: { action: "image.close" } },
   { keys: "q", context: "image-modal", to: { action: "image.close" } },
 ];

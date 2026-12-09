@@ -1,25 +1,66 @@
 import {
+  EditorSelection,
   Facet,
   StateField,
+  Text,
   type EditorState,
   type Range,
-  type Text,
   type Transaction,
 } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
+} from "@codemirror/view";
 import { GFM, parser } from "@lezer/markdown";
 import type { Mermaid } from "mermaid";
 
 export type MermaidRender = (code: string) => Promise<string>;
-export type MermaidBlock = { code: string; end: number };
+export type MermaidBlock = { code: string; from: number; end: number };
+export type ModalDiagrams = { urls: string[]; index: number };
+export type DiagramSize = { width: number; height: number };
+
+export function diagramMaxWidth(natural: DiagramSize, maxHeight: number): number {
+  return Math.min(natural.width, (maxHeight * natural.width) / natural.height);
+}
+
+function viewBoxSize(svg: Element): DiagramSize | null {
+  const [, , width, height] = (svg.getAttribute("viewBox") ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+export function fitDiagram(svg: SVGSVGElement, windowHeight: number): void {
+  const natural = viewBoxSize(svg);
+  if (!natural) return;
+  svg.style.width = "100%";
+  svg.style.maxWidth = `${windowHeight > 0 ? diagramMaxWidth(natural, windowHeight / 2) : natural.width}px`;
+}
+
+export function diagramImageUrl(svg: string): string {
+  const element = new DOMParser().parseFromString(svg, "text/html").querySelector("svg")!;
+  const natural = viewBoxSize(element);
+  if (natural) {
+    element.setAttribute("width", String(natural.width));
+    element.setAttribute("height", String(natural.height));
+  }
+  const source = new XMLSerializer().serializeToString(element);
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`;
+}
 
 const markdown = parser.configure(GFM);
+const DIAGRAM = "cm-mermaid";
 const CONTAINER = /^[ \t>]*/;
 
 let loaded: Promise<Mermaid> | null = null;
 let sequence = 0;
 
-const renderWithMermaid: MermaidRender = async (code) => {
+export const renderWithMermaid: MermaidRender = async (code) => {
   loaded ??= import("mermaid").then(({ default: mermaid }) => {
     mermaid.initialize({
       startOnLoad: false,
@@ -41,8 +82,9 @@ export const mermaidRenderer = Facet.define<MermaidRender, MermaidRender>({
 });
 
 const rendered = new WeakMap<MermaidRender, Map<string, Promise<string>>>();
+const drawn = new WeakMap<MermaidRender, Map<string, string>>();
 
-function renderOnce(render: MermaidRender, code: string): Promise<string> {
+export function renderOnce(render: MermaidRender, code: string): Promise<string> {
   let cache = rendered.get(render);
   if (cache === undefined) {
     cache = new Map();
@@ -52,12 +94,32 @@ function renderOnce(render: MermaidRender, code: string): Promise<string> {
   if (svg === undefined) {
     svg = render(code);
     cache.set(code, svg);
+    svg.then(
+      (value) => {
+        let done = drawn.get(render);
+        if (done === undefined) {
+          done = new Map();
+          drawn.set(render, done);
+        }
+        done.set(code, value);
+      },
+      () => {},
+    );
   }
   return svg;
 }
 
-export function renderMermaid(code: string): Promise<string> {
-  return renderOnce(renderWithMermaid, code);
+function diagramsOf(
+  blocks: readonly MermaidBlock[],
+  render: MermaidRender,
+  chosen: (block: MermaidBlock) => boolean,
+): ModalDiagrams | null {
+  const list = blocks.flatMap((block) => {
+    const svg = drawn.get(render)?.get(block.code);
+    return svg === undefined ? [] : [{ block, svg }];
+  });
+  const index = list.findIndex(({ block }) => chosen(block));
+  return index < 0 ? null : { urls: list.map(({ svg }) => diagramImageUrl(svg)), index };
 }
 
 export function findMermaid(doc: Text, first: number, last: number): MermaidBlock[] {
@@ -80,7 +142,7 @@ export function findMermaid(doc: Text, first: number, last: number): MermaidBloc
           const text = doc.line(number).text;
           code.push(text.slice(CONTAINER.exec(text.slice(0, indent))?.[0].length ?? 0));
         }
-        blocks.push({ code: code.join("\n"), end: from + ref.to });
+        blocks.push({ code: code.join("\n"), from: from + ref.from, end: from + ref.to });
       }
       return false;
     },
@@ -103,11 +165,18 @@ class MermaidDiagram extends WidgetType {
   }
   toDOM(view: EditorView): HTMLElement {
     const box = view.dom.ownerDocument.createElement("div");
-    box.className = "cm-mermaid";
+    box.className = DIAGRAM;
+    box.addEventListener("click", () => {
+      const line = view.state.doc.lineAt(view.posAtDOM(box));
+      view.focus();
+      view.dispatch({ selection: EditorSelection.single(line.from), userEvent: "select.pointer" });
+    });
     box.textContent = "Mermaid の図を描いています";
     renderOnce(view.state.facet(mermaidRenderer), this.code).then(
       (svg) => {
         box.innerHTML = svg;
+        const diagram = box.querySelector("svg");
+        if (diagram) fitDiagram(diagram, view.scrollDOM.clientHeight);
         view.requestMeasure();
       },
       (error: unknown) => {
@@ -120,28 +189,99 @@ class MermaidDiagram extends WidgetType {
   }
 }
 
-export function mermaidWidget(block: MermaidBlock): Range<Decoration> {
+function mermaidWidget(block: MermaidBlock): Range<Decoration> {
   return Decoration.widget({ widget: new MermaidDiagram(block.code), block: true, side: 1 }).range(
     block.end,
   );
 }
 
-export function mermaidField(
-  build: (state: EditorState) => Range<Decoration>[],
-  changed: (tr: Transaction) => boolean = (tr) => tr.docChanged,
-) {
-  return StateField.define<DecorationSet>({
-    create: (state) => Decoration.set(build(state), true),
-    update: (value, tr) => (changed(tr) ? Decoration.set(build(tr.state), true) : value),
-    provide: (field) => EditorView.decorations.from(field),
-  });
+type MermaidChunk = readonly MermaidBlock[];
+type MermaidState = { chunks: readonly MermaidChunk[]; decorations: DecorationSet };
+
+const mermaidChunksOf = Facet.define<(state: EditorState) => readonly MermaidChunk[]>();
+
+function mermaidState(chunks: readonly MermaidChunk[]): MermaidState {
+  return { chunks, decorations: Decoration.set(chunks.flat().map(mermaidWidget), true) };
 }
 
-export const mermaidPreview = mermaidField((state) =>
-  findMermaid(state.doc, 1, state.doc.lines).map(mermaidWidget),
+const diagramFit = ViewPlugin.fromClass(
+  class {
+    height = -1;
+    update(update: ViewUpdate) {
+      if (!update.geometryChanged) return;
+      update.view.requestMeasure({
+        key: this,
+        read: (view) => view.scrollDOM.clientHeight,
+        write: (height, view) => {
+          if (height === this.height) return;
+          this.height = height;
+          for (const svg of view.contentDOM.querySelectorAll<SVGSVGElement>(`.${DIAGRAM} > svg`))
+            fitDiagram(svg, height);
+          view.requestMeasure();
+        },
+      });
+    }
+  },
 );
+
+export function mermaidField(
+  build: (state: EditorState) => readonly MermaidChunk[],
+  changed: (tr: Transaction) => boolean = (tr) => tr.docChanged,
+) {
+  const field = StateField.define<MermaidState>({
+    create: (state) => mermaidState(build(state)),
+    update: (value, tr) => (changed(tr) ? mermaidState(build(tr.state)) : value),
+    provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
+  });
+  return [field, mermaidChunksOf.of((state) => state.field(field).chunks), diagramFit];
+}
+
+export const mermaidPreview = mermaidField((state) => [findMermaid(state.doc, 1, state.doc.lines)]);
+
+function blockAt(
+  state: EditorState,
+  found: (block: MermaidBlock) => boolean,
+): ModalDiagrams | null {
+  for (const chunksOf of state.facet(mermaidChunksOf))
+    for (const chunk of chunksOf(state)) {
+      const block = chunk.find(found);
+      if (block) return diagramsOf(chunk, state.facet(mermaidRenderer), (item) => item === block);
+    }
+  return null;
+}
+
+export function diagramsAtCursor(view: EditorView): ModalDiagrams | null {
+  const { doc, selection } = view.state;
+  const line = doc.lineAt(selection.main.head);
+  return blockAt(view.state, (block) => block.from <= line.to && line.from <= block.end);
+}
+
+export function isMermaidDiagram(target: Element): boolean {
+  return target.closest(`.${DIAGRAM}`) !== null;
+}
+
+export function diagramsAtElement(view: EditorView, target: Element): ModalDiagrams | null {
+  const box = target.closest(`.${DIAGRAM}`);
+  if (!box) return null;
+  const { doc } = view.state;
+  const line = doc.lineAt(view.posAtDOM(box)).number;
+  return blockAt(view.state, (block) => doc.lineAt(block.end).number === line);
+}
 
 export const mermaidTheme = {
   ".cm-mermaid": { padding: "8px 0", overflowX: "auto", color: "var(--color-muted)" },
   ".cm-mermaid svg": { maxWidth: "100%", height: "auto" },
 };
+
+export function mermaidBlocks(source: string): MermaidBlock[] {
+  const doc = Text.of(source.split("\n"));
+  return findMermaid(doc, 1, doc.lines);
+}
+
+export function diagramsInSource(
+  source: string,
+  render: MermaidRender,
+  chosen: (block: MermaidBlock) => boolean,
+): ModalDiagrams | null {
+  return diagramsOf(mermaidBlocks(source), render, chosen);
+}
