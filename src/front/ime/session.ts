@@ -15,13 +15,28 @@ export type CandidateWindowModel = {
 };
 
 const isUpper = (char: string) => /^[A-Z]$/.test(char);
-const isAllHiragana = (text: string) => /^[ぁ-ゖ]+$/.test(text);
+const isKanaReading = (text: string) => /^[ぁ-ゖー]+$/.test(text);
+
+export function registrable(reading: string, text: string, baseline: string): boolean {
+  const length = Array.from(reading).length;
+  return (
+    text !== baseline &&
+    text !== reading &&
+    !/\s/.test(text) &&
+    !text.startsWith("#") &&
+    length >= 2 &&
+    length <= 12 &&
+    isKanaReading(reading)
+  );
+}
 
 export class ImeSession {
   private pieces: Piece[] = [];
   private asciiMode = false;
   private conversion: {
     piece: number;
+    reading: string;
+    baseline: string;
     segments: AnthySegment[];
     focus: number;
     choices: number[];
@@ -244,7 +259,9 @@ export class ImeSession {
     const reading = this.reading();
     if (reading === "") return "";
     const katakana = toKatakana(reading);
+    const baseline = this.ordinaryText(reading);
     this.learnSingle(reading, katakana);
+    if (baseline !== null) this.register(reading, katakana, baseline);
     this.reset();
     return katakana;
   }
@@ -331,6 +348,8 @@ export class ImeSession {
     const segments = anthy.convert(reading);
     this.conversion = {
       piece: index,
+      reading,
+      baseline: segments.map(({ candidates }) => candidates[0]).join(""),
       segments,
       focus: 0,
       choices: segments.map(() => 0),
@@ -344,6 +363,7 @@ export class ImeSession {
     if (!conversion) return;
     const text = this.selectedTexts().join("");
     this.anthy()?.commit(conversion.choices);
+    this.register(conversion.reading, text, conversion.baseline);
     this.pieces[conversion.piece] = { kind: "confirmed", text };
     this.conversion = null;
   }
@@ -399,8 +419,17 @@ export class ImeSession {
     return segments;
   }
 
+  private ordinaryText(reading: string): string | null {
+    const segments = this.anthy()?.convert(reading);
+    return segments ? segments.map(({ candidates }) => candidates[0]).join("") : null;
+  }
+
+  private register(reading: string, text: string, baseline: string): void {
+    if (registrable(reading, text, baseline)) this.port()?.registerWord(reading, text);
+  }
+
   private learnSingle(reading: string, text: string): void {
-    if (!isAllHiragana(reading)) return;
+    if (!isKanaReading(reading)) return;
     const segments = this.singleSegment(reading);
     if (segments.length !== 1) return;
     const index = segments[0].candidates.indexOf(text);
@@ -432,8 +461,10 @@ export class ImeSession {
     const completion = this.completion;
     if (!completion || completion.index === 0) return "";
     const item = completion.items[completion.index - 1];
-    if (item.single) this.learnSingle(completion.reading, item.text);
-    else {
+    if (item.single) {
+      this.learnSingle(completion.reading, item.text);
+      this.register(completion.reading, item.text, completion.items[0].text);
+    } else {
       const segments = this.anthy()?.convert(completion.reading) ?? [];
       this.anthy()?.commit(segments.map(() => 0));
     }

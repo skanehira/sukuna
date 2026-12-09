@@ -118,6 +118,10 @@ export function createImeEngine(deps: ImeEngineDependencies): ImeEngine {
         release: () => context.release(),
       };
     },
+    registerWord(reading, word) {
+      anthy.registerWord(reading, word);
+      changed();
+    },
   });
 
   const readLearning = async (): Promise<LearningFile[] | null> => {

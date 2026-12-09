@@ -8,6 +8,7 @@ import { dictionaryCandidates } from "./dictionary";
 
 const record1 = "last-record1_default.utf8";
 const record2 = "last-record2_default.utf8";
+const privateWords = "private_words_default";
 const missingMessage = "日本語入力の辞書が見つかりません。Mac に anthy-unicode を入れてください";
 
 describe("日本語入力の API", () => {
@@ -167,6 +168,18 @@ describe("日本語入力の API", () => {
       expect(await (await app.request("/api/ime/learning")).json()).toEqual({ files });
     });
 
+    it("私的辞書のファイルを送ると保存し、次の読み出しで返す", async () => {
+      const files = [
+        {
+          name: privateWords,
+          content: Buffer.from("すまほ #T35*1000 スマホ\n").toString("base64"),
+        },
+      ];
+      const { app } = fixture();
+      expect((await putLearning(app, { files })).status).toBe(204);
+      expect(await (await app.request("/api/ime/learning")).json()).toEqual({ files });
+    });
+
     it("本文に無い名前のファイルは、保存したものを消す", async () => {
       const { app } = fixture();
       const one = { name: record1, content: Buffer.from("one").toString("base64") };
@@ -203,7 +216,7 @@ describe("日本語入力の API", () => {
     });
 
     it.each([
-      ["許していない名前", { files: [{ name: "private_words_default", content: "" }] }],
+      ["許していない名前", { files: [{ name: "private_words_default.lock", content: "" }] }],
       [
         "重なる名前",
         {

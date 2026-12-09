@@ -28,7 +28,19 @@ function setup({
   let recordName = "last-record2_default.utf8";
   const runtime: AnthyRuntime = {
     port: anthy.port,
-    learningFiles: () => [{ name: recordName, content: encoder.encode(record) }],
+    learningFiles: () => [
+      { name: recordName, content: encoder.encode(record) },
+      ...(anthy.registered.length > 0
+        ? [
+            {
+              name: "private_words_default",
+              content: encoder.encode(
+                anthy.registered.map((pair) => `${pair.join(" ")}\n`).join(""),
+              ),
+            },
+          ]
+        : []),
+    ],
   };
   const engine = createImeEngine({
     request: async (input, init) => {
@@ -185,6 +197,27 @@ describe("学習の保存", () => {
         url: "/api/ime/learning",
         body: JSON.stringify({
           files: [{ name: "last-record2_default.utf8", content: base64("second") }],
+        }),
+      },
+    ]);
+  });
+
+  it("私的辞書に登録すると、2 秒後に私的辞書を含む学習を送る", async () => {
+    const { engine, calls, timers, settle, fire } = setup();
+    engine.toggle();
+    await settle();
+    engine.port()!.registerWord("すまほ", "スマホ");
+    expect(timers.map(({ ms }) => ms)).toEqual([2000]);
+    await fire();
+    expect(puts(calls)).toEqual([
+      {
+        method: "PUT",
+        url: "/api/ime/learning",
+        body: JSON.stringify({
+          files: [
+            { name: "last-record2_default.utf8", content: base64("old") },
+            { name: "private_words_default", content: base64("すまほ スマホ\n") },
+          ],
         }),
       },
     ]);

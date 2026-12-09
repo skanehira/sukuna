@@ -66,7 +66,7 @@ test("（US-085）入力欄の Insert で Ctrl+j を押し、nihongo と打っ�
   await capture(page, "送った文が会話の開発者の発言に出た状態");
 });
 
-test("（US-085）変換で 2 番目の候補を選んで確定し、画面を読み込み直してから同じ読みを変換すると、その候補が先頭に出る", async ({
+test("（US-085）変換で文節を伸ばして 1 文節にし、候補を選び直して確定してから、画面を読み込み直して同じ読みを変換すると、確定したときと同じ文が 1 つの文節で出る", async ({
   page,
 }) => {
   const saved: string[] = [];
@@ -74,22 +74,39 @@ test("（US-085）変換で 2 番目の候補を選んで確定し、画面を�
     if (request.method() === "PUT" && request.url().endsWith("/api/ime/learning"))
       saved.push(request.postData() ?? "");
   });
+  const reading = "すまほ";
+  const segments = preedit(page).locator(":scope > span");
   const conversation = await openConversationPrompt(page);
   await page.keyboard.press("Control+j");
-  await page.keyboard.type("kanji");
+  await page.keyboard.type("sumaho");
   await expect(candidates(page)).toBeVisible();
   await page.keyboard.press("Space");
-  await page.keyboard.press("Control+n");
-  const second = candidates(page).getByRole("option", { selected: true });
-  await expect(second).toBeVisible();
-  const chosen = (await second.locator("span").nth(1).textContent()) ?? "";
-  await capture(page, "2 番目の候補を選んだ状態");
+  await expect(candidates(page)).toBeHidden();
+  await expect.poll(() => segments.count()).toBeGreaterThan(1);
+  const ordinary = (await preedit(page).textContent()) ?? "";
+  await capture(page, "sumaho を変換し、2 つ以上の文節に分かれた状態");
+  for (let press = 0; press < reading.length && (await segments.count()) > 1; press++)
+    await page.keyboard.press("Control+o");
+  await expect(segments).toHaveCount(1);
+
+  await page.keyboard.press("Space");
+  const options = candidates(page).getByRole("option");
+  let chosen = reading;
+  for (let index = 1; chosen === reading || chosen === ordinary; index++) {
+    if (index > 1) await page.keyboard.press("Control+n");
+    await expect(options.nth(index)).toHaveAttribute("aria-selected", "true");
+    chosen = (await preedit(page).textContent()) ?? "";
+  }
+  await capture(page, "1 文節にして候補を選び直した状態");
   await page.keyboard.press("Enter");
+  await expect(preedit(page)).toHaveCount(0);
   await expect
     .poll(() =>
       saved.some((body) =>
-        (JSON.parse(body) as { files: { content: string }[] }).files.some(({ content }) =>
-          Buffer.from(content, "base64").toString("utf8").includes(chosen),
+        (JSON.parse(body) as { files: { name: string; content: string }[] }).files.some(
+          ({ name, content }) =>
+            name === "private_words_default" &&
+            Buffer.from(content, "base64").toString("utf8").includes(chosen),
         ),
       ),
     )
@@ -103,11 +120,12 @@ test("（US-085）変換で 2 番目の候補を選んで確定し、画面を�
   await page.keyboard.press("i");
   await expect(page.getByRole("textbox", { name: "指示", exact: true })).toBeFocused();
   await page.keyboard.press("Control+j");
-  await page.keyboard.type("kanji");
+  await page.keyboard.type("sumaho");
   await expect(candidates(page)).toBeVisible();
   await page.keyboard.press("Space");
   await expect(preedit(page)).toHaveText(chosen);
-  await capture(page, "読み込み直した後、学習した候補が先頭に出た状態");
+  await expect(segments).toHaveCount(1);
+  await capture(page, "読み込み直した後、確定した文が 1 つの文節で出た状態");
 });
 
 test("（US-085）入力欄に 3 行書き、3 行目の末尾で日本語入力をオンにして hontou と打つと、候補のウィンドウが 3 行目のすぐ上に出て、ウィンドウの下端が 3 行目の上端にそろい、1 行目と 2 行目に重なる", async ({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { fakeAnthy } from "./anthy.test-support";
-import { ImeSession } from "./session";
+import { ImeSession, registrable } from "./session";
 
 const words = {
   にほんご: ["日本語", "にほんご", "ニホンゴ"],
@@ -12,8 +12,13 @@ const words = {
   んご: ["ンご"],
   かんじ: ["漢字", "感じ"],
   こんや: ["今夜", "コンヤ"],
+  す: ["酢", "巣"],
+  まほ: ["真帆", "魔法"],
+  すまほ: ["スマホ", "すまほ"],
+  さーばー: ["サーバー", "さーばー"],
+  めーる: ["メール", "めーる"],
 };
-const splits = { きょうは: [3, 1], にほんご: [2, 2] };
+const splits = { きょうは: [3, 1], にほんご: [2, 2], すまほ: [1, 2] };
 
 function setup(initiallyReady = true) {
   const anthy = fakeAnthy(words, splits);
@@ -445,5 +450,133 @@ describe("ほかのキーの前の確定", () => {
     mixed.session.convert();
     mixed.session.convert();
     expect(mixed.session.commitAll()).toBe("感じX今日");
+  });
+});
+
+describe("私的辞書への登録", () => {
+  it.each([
+    {
+      name: "候補を選び直して確定する",
+      act: (session: ImeSession) => session.nextCandidate(),
+      committed: "巣真帆",
+      registered: [["すまほ", "巣真帆"]],
+    },
+    {
+      name: "文節を伸ばして 1 文節にしただけで確定する",
+      act: (session: ImeSession) => {
+        session.expand();
+        session.expand();
+      },
+      committed: "スマホ",
+      registered: [["すまほ", "スマホ"]],
+    },
+    {
+      name: "文節を伸ばしてから縮め、ふつうに変換した結果と同じ文で確定する",
+      act: (session: ImeSession) => {
+        session.expand();
+        session.shrink();
+      },
+      committed: "酢真帆",
+      registered: [],
+    },
+  ])(
+    "変換中に$name と、ふつうに変換した結果と違うときだけ読みと文の組を登録する",
+    ({ act, committed, registered }) => {
+      const { anthy, session, type } = setup();
+      type("sumaho");
+      session.convert();
+      act(session);
+      expect(session.commit()).toBe(committed);
+      expect(anthy.registered).toEqual(registered);
+    },
+  );
+
+  it("複数の読みを変換したときは、読みごとに読みと文の組を登録する", () => {
+    const { anthy, session, type } = setup();
+    type("kyou");
+    session.toggleAscii();
+    session.toggleAscii();
+    type("ha");
+    session.convert();
+    session.nextCandidate();
+    expect(session.commit()).toBeNull();
+    expect(session.commit()).toBe("京は");
+    expect(anthy.registered).toEqual([["きょう", "京"]]);
+  });
+
+  it("F7 でカタカナで確定すると、読みとカタカナの組を登録する", () => {
+    const { anthy, session, type } = setup();
+    type("sumaho");
+    expect(session.katakana()).toBe("スマホ");
+    expect(anthy.registered).toEqual([["すまほ", "スマホ"]]);
+  });
+
+  it("F7 のカタカナが、読みをふつうに変換した結果と同じなら登録しない", () => {
+    const { anthy, session, type } = setup();
+    type("me-ru");
+    expect(session.katakana()).toBe("メール");
+    expect(anthy.commits.at(-1)).toEqual(["メール"]);
+    expect(anthy.registered).toEqual([]);
+  });
+
+  it("自動の候補の 2 番目以降を選んで確定すると、読みと候補の組を登録する", () => {
+    const { anthy, session, type } = setup();
+    type("sumaho");
+    expect(session.window()?.candidates).toEqual(["酢真帆", "スマホ", "すまほ"]);
+    session.nextCandidate();
+    session.nextCandidate();
+    expect(session.commit()).toBe("スマホ");
+    expect(anthy.registered).toEqual([["すまほ", "スマホ"]]);
+  });
+
+  it("自動の候補で、読みに「ー」を含む語の 2 番目以降の候補を選んで確定すると、その候補を学習させる", () => {
+    const { anthy, session, type } = setup();
+    type("sa-ba-");
+    expect(session.window()?.candidates).toEqual(["サーバー", "さーばー"]);
+    session.nextCandidate();
+    session.nextCandidate();
+    expect(session.commit()).toBe("さーばー");
+    expect(anthy.commits.at(-1)).toEqual(["さーばー"]);
+  });
+
+  it.each([
+    { name: "読みのまま確定する", act: (session: ImeSession) => session.commit(), text: "すまほ" },
+    { name: "F10 で確定する", act: (session: ImeSession) => session.alphabet(), text: "sumaho" },
+    {
+      name: "自動の候補の先頭を確定する",
+      act: (session: ImeSession) => {
+        session.nextCandidate();
+        return session.commit();
+      },
+      text: "酢真帆",
+    },
+  ])("$name ときは登録しない", ({ act, text }) => {
+    const { anthy, session, type } = setup();
+    type("sumaho");
+    expect(act(session)).toBe(text);
+    expect(anthy.registered).toEqual([]);
+  });
+
+  it("部品の読み込みが終わる前に F7 で確定すると、カタカナを返して登録しない", () => {
+    const { anthy, session, type } = setup(false);
+    type("sumaho");
+    expect(session.katakana()).toBe("スマホ");
+    expect(anthy.registered).toEqual([]);
+  });
+
+  it.each([
+    { name: "読みが 1 文字", reading: "す", text: "巣", registered: false },
+    { name: "読みが 2 文字", reading: "すま", text: "スマ", registered: true },
+    { name: "読みが 12 文字", reading: "あ".repeat(12), text: "亜", registered: true },
+    { name: "読みが 13 文字", reading: "あ".repeat(13), text: "亜", registered: false },
+    { name: "読みが「ー」を含む", reading: "さーばー", text: "鯖", registered: true },
+    { name: "読みが英字を含む", reading: "かtて", text: "カtテ", registered: false },
+    { name: "文が半角の空白を含む", reading: "すまほ", text: "ス マホ", registered: false },
+    { name: "文が全角の空白を含む", reading: "すまほ", text: "ス　マホ", registered: false },
+    { name: "文が改行を含む", reading: "すまほ", text: "ス\nマホ", registered: false },
+    { name: "文が # で始まる", reading: "すまほ", text: "#スマホ", registered: false },
+    { name: "文が読みと同じ", reading: "すまほ", text: "すまほ", registered: false },
+  ])("$name ときに登録するか: $registered", ({ reading, text, registered }) => {
+    expect(registrable(reading, text, "酢真帆")).toBe(registered);
   });
 });
