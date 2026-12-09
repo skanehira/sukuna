@@ -212,7 +212,7 @@ export async function startRunnerApp(options: {
           error,
         }),
     });
-    runtime.runOptions.registerInstructions(issueInstructions);
+    runtime.runOptions.registerInstructions(() => issueInstructions());
     runtime.runOptions.registerInstructions(questionGuidance);
     runtime.runOptions.registerInstructions(stageInstructions);
     runtime.subscribe((signal) => {
