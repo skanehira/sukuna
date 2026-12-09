@@ -3,12 +3,14 @@ import { createRoot } from "react-dom/client";
 import useSWR from "swr";
 import { ulid } from "ulid";
 import { meResponseSchema } from "../../shared/api";
-import type { IssueView } from "../../shared/issue/schema";
+import type { WorktreeItem } from "../../shared/api/worktree";
 import type { UsageWindows } from "../../shared/status-line";
 import { reducedMotionPreference } from "../components/working-line";
 import { createBuildCheck } from "../lib/build-check";
 import { createConversationActions } from "../lib/conversation/actions";
-import { createConversationApi } from "../lib/conversation/api";
+import { createConversationApi, createConversationRequest } from "../lib/conversation/api";
+import type { Conversation } from "../lib/conversation/types";
+import type { ConversationWorkspaceChoice } from "../../shared/conversation/api";
 import { ConversationStore } from "../lib/conversation/conversation-store";
 import { createProgressApi } from "../lib/conversation/work-monitor";
 import { createInboxApi, InboxStore } from "../lib/inbox-store";
@@ -20,15 +22,30 @@ import { createRestoreConnection } from "../lib/restore-connection";
 import { createUsageWindowsApi } from "../lib/status-line/api";
 import { formatStatusLine } from "../lib/status-line/format";
 import { createStatusLineSource } from "../lib/status-line/use-status-line";
-import { assignedIssueConversation } from "../pages/issue/issue-head-lines";
-import { createIssueApi, IssueApiError } from "../pages/issue/issue-api";
-import { notFoundMessage, ScreenMessage, TabBar, TopBar } from "./parts";
+import { createDesignApi, type DesignApi } from "../pages/issue/design-api";
+import { createIssueApi, type IssueApi } from "../pages/issue/issue-api";
+import { createPrApi, type PrApi } from "../pages/issue/pr-api";
+import { createFilesApi } from "../lib/files/api";
+import { createStockApi } from "../lib/stock/api";
+import { createWorktreeApi } from "../lib/worktree-api";
+import { createFlash, FlashLine, TabBar, type Flash } from "./parts";
 import {
   createHistoryNavigation,
+  issuePage,
   phoneScreen,
+  type FileScope,
   type PhoneNavigation,
+  type PhoneOverlay,
   type PhoneTab,
 } from "./routes";
+import { documentSelection } from "./stock";
+import {
+  CreateButton,
+  IssueNewScreen,
+  StartButton,
+  StartConversationScreen,
+} from "./screens/CreateScreens";
+import { IssueScreen } from "./screens/IssueScreens";
 import {
   ConversationScreen,
   threadTitle,
@@ -41,7 +58,13 @@ import {
   ProjectsScreen,
   SearchScreen,
 } from "./screens/ListScreens";
-import { UnavailableScreen } from "./screens/ReadScreens";
+import {
+  FileScreen,
+  FilesScreen,
+  TimelineScreen,
+  UnavailableScreen,
+  type PhoneFilesApi,
+} from "./screens/ReadScreens";
 import { StatusRow } from "./StatusRow";
 import { createUnsentStore } from "./unsent-store";
 
@@ -53,8 +76,18 @@ export type PhoneServices = {
   navigation: PhoneNavigation;
   inbox: InboxStore;
   search: (query: string) => Promise<{ results: SearchResult[] }>;
-  issues: { get(this: void, id: string): Promise<IssueView> };
+  issues: Pick<IssueApi, "get" | "project" | "create" | "update" | "confirm">;
+  design: Pick<DesignApi, "get" | "approve" | "reject">;
+  pr: Pick<PrApi, "get" | "allowMerge">;
+  files: (collection: FileScope["collection"]) => PhoneFilesApi;
+  worktrees: (project: string) => Promise<WorktreeItem[]>;
+  watchIssue: (id: string, changed: () => void) => () => void;
+  startConversation: (
+    projectId: string,
+    workspace: ConversationWorkspaceChoice,
+  ) => Promise<{ conversation: Conversation; notice: string | null }>;
   conversations: PhoneConversationServices;
+  flash: Flash;
   update: Flag;
   reload: () => void;
 };
@@ -84,54 +117,6 @@ class PhoneBoundary extends Component<
       </div>
     );
   }
-}
-
-function IssueConversation({
-  id,
-  tail,
-  services,
-}: {
-  id: string;
-  tail: boolean;
-  services: PhoneServices;
-}) {
-  const { data: issue, error } = useSWR(["phone-issue", id], () => services.issues.get(id));
-  if (error)
-    return (
-      <>
-        <TopBar title="issue" onBack={services.navigation.back} />
-        <ScreenMessage
-          message={
-            error instanceof IssueApiError && error.code === "not_found"
-              ? notFoundMessage
-              : (error as Error).message
-          }
-          navigation={services.navigation}
-          onReload={services.reload}
-        />
-      </>
-    );
-  if (!issue)
-    return (
-      <>
-        <TopBar title="issue" onBack={services.navigation.back} />
-        <p role="status" className="flex-1 p-4 text-[13px] text-muted">
-          読み込んでいます
-        </p>
-      </>
-    );
-  const conversation = assignedIssueConversation(issue);
-  if (!conversation) return <UnavailableScreen navigation={services.navigation} />;
-  return (
-    <ConversationScreen
-      key={conversation.id}
-      id={conversation.id}
-      tail={tail}
-      services={services.conversations}
-      navigation={services.navigation}
-      title={() => `#${issue.number} ${issue.title}`}
-    />
-  );
 }
 
 function AppStatusRow({ services }: { services: PhoneConversationServices }) {
@@ -172,20 +157,47 @@ function TabScreen({
   );
 }
 
-function Screen({ url, services }: { url: string; services: PhoneServices }) {
-  const screen = phoneScreen(url);
+function Screen({
+  url,
+  overlay,
+  services,
+}: {
+  url: string;
+  overlay: PhoneOverlay | null;
+  services: PhoneServices;
+}) {
   const { navigation, inbox } = services;
+  if (overlay?.kind === "start")
+    return <StartConversationScreen project={overlay.project} services={services} />;
+  if (overlay?.kind === "issue-new") return <IssueNewScreen project={null} services={services} />;
+  if (overlay?.kind === "timeline")
+    return (
+      <TimelineScreen
+        target={overlay.target}
+        progress={services.conversations.progress}
+        navigation={navigation}
+      />
+    );
+  const screen = phoneScreen(url);
   switch (screen.kind) {
     case "inbox":
       return (
         <TabScreen tab="inbox" services={services}>
-          <InboxScreen inbox={inbox} navigation={navigation} />
+          <InboxScreen
+            inbox={inbox}
+            navigation={navigation}
+            actions={<CreateButton navigation={navigation} />}
+          />
         </TabScreen>
       );
     case "projects":
       return (
         <TabScreen tab="projects" services={services}>
-          <ProjectsScreen inbox={inbox} navigation={navigation} />
+          <ProjectsScreen
+            inbox={inbox}
+            navigation={navigation}
+            actions={<CreateButton navigation={navigation} />}
+          />
         </TabScreen>
       );
     case "search":
@@ -203,7 +215,12 @@ function Screen({ url, services }: { url: string; services: PhoneServices }) {
     case "project":
       return (
         <>
-          <ProjectScreen inbox={inbox} id={screen.id} navigation={navigation} />
+          <ProjectScreen
+            inbox={inbox}
+            id={screen.id}
+            navigation={navigation}
+            actions={<StartButton navigation={navigation} project={screen.id} />}
+          />
           <AppStatusRow services={services.conversations} />
         </>
       );
@@ -214,20 +231,53 @@ function Screen({ url, services }: { url: string; services: PhoneServices }) {
           tail={screen.tail}
           services={services.conversations}
           navigation={navigation}
-          {...(screen.thread ? { title: threadTitle } : {})}
+          {...(screen.thread ? { title: threadTitle, parent: screen.id } : {})}
         />
       );
     case "issue":
-      return <IssueConversation id={screen.id} tail={screen.tail} services={services} />;
+      return (
+        <IssueScreen id={screen.id} page={issuePage(url)} tail={screen.tail} services={services} />
+      );
+    case "issue-new":
+      return <IssueNewScreen project={screen.project} services={services} />;
+    case "files":
+      return (
+        <FilesScreen
+          scope={screen.scope}
+          query={screen.query}
+          files={services.files(screen.scope.collection)}
+          navigation={navigation}
+        />
+      );
+    case "file":
+      return (
+        <FileScreen
+          scope={screen.scope}
+          path={screen.path}
+          line={screen.line}
+          files={services.files(screen.scope.collection)}
+          stock={services.conversations.stock}
+          selection={services.conversations.selection}
+          notify={services.flash.show}
+          navigation={navigation}
+        />
+      );
     case "unavailable":
       return <UnavailableScreen navigation={navigation} />;
   }
 }
 
-const screenKey = (url: string) => (phoneScreen(url).kind === "search" ? "search" : url);
+function screenKey(url: string, overlay: PhoneOverlay | null): string {
+  if (overlay) return overlay.kind === "issue-new" ? "issue-new" : `overlay:${overlay.kind}`;
+  const screen = phoneScreen(url);
+  if (screen.kind === "search" || screen.kind === "issue-new") return screen.kind;
+  if (screen.kind === "files") return `files:${screen.scope.collection}:${screen.scope.id}`;
+  return url;
+}
 
 export function PhoneApp({ services }: { services: PhoneServices }) {
   const url = useSyncExternalStore(services.navigation.subscribe, services.navigation.current);
+  const overlay = useSyncExternalStore(services.navigation.subscribe, services.navigation.overlay);
   const updated = useSyncExternalStore(services.update.subscribe, services.update.snapshot);
   return (
     <div className="flex h-full flex-col bg-ground text-ink">
@@ -242,7 +292,8 @@ export function PhoneApp({ services }: { services: PhoneServices }) {
           </button>
         </div>
       ) : null}
-      <Screen key={screenKey(url)} url={url} services={services} />
+      <Screen key={screenKey(url, overlay)} url={url} overlay={overlay} services={services} />
+      <FlashLine flash={services.flash} />
     </div>
   );
 }
@@ -362,6 +413,8 @@ export function mountPhone(): void {
   });
   const unsent = createUnsentStore(window.localStorage, { now });
   unsent.prune();
+  const flash = createFlash(schedule);
+  const lifecycle = createLifecycleApi(request);
   const conversations: PhoneConversationServices = {
     store: (id) => {
       const existing = stores.get(id);
@@ -416,15 +469,48 @@ export function mountPhone(): void {
       subscribe: statusLine.subscribe,
     },
     motion: reducedMotionPreference(window),
+    flash: flash.show,
+    stock: {
+      api: createStockApi(request),
+      watch: (id, receive) => routing.subscribe(`conversation:${id}`, receive),
+    },
+    selection: documentSelection(document),
+    lifecycle,
   };
-  const lifecycle = createLifecycleApi(request);
   const issues = createIssueApi(request);
+  const files = {
+    conversations: createFilesApi(request, "conversations"),
+    projects: createFilesApi(request, "projects"),
+  };
+  const worktrees = createWorktreeApi(request);
   const services: PhoneServices = {
-    navigation: createHistoryNavigation(window),
+    navigation: createHistoryNavigation(window, ulid()),
     inbox,
     search: lifecycle.search,
-    issues: { get: issues.get },
+    issues,
+    design: createDesignApi(request),
+    pr: createPrApi(request),
+    files: (collection) => files[collection],
+    worktrees: worktrees.list,
+    watchIssue: (id, changed) => {
+      const topic = `issue:${id}`;
+      const unsubscribe = routing.subscribe(topic, (message) => {
+        if (!message || message.type === "event" || message.type === "changed") changed();
+      });
+      const unshow = routing.show(topic);
+      return () => {
+        unsubscribe();
+        unshow();
+      };
+    },
+    startConversation: (projectId, workspace) =>
+      createConversationRequest(request)<{ conversation: Conversation; notice: string | null }>(
+        "/conversations",
+        "POST",
+        { projectId, workspace },
+      ),
     conversations,
+    flash,
     update,
     reload,
   };

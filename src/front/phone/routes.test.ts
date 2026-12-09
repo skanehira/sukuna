@@ -1,5 +1,8 @@
 import { expect, it } from "vite-plus/test";
-import { createHistoryNavigation, phoneScreen } from "./routes";
+import type { IssueView } from "../../shared/issue/schema";
+import { issueView } from "../pages/issue/issue.test-support";
+import { memoryWindow } from "./phone.test-support";
+import { createHistoryNavigation, issuePage, issueScreen, phoneScreen } from "./routes";
 
 it.each([
   { url: "/", screen: { kind: "inbox" } },
@@ -88,4 +91,106 @@ it.each([
   navigation.back();
 
   expect({ url: navigation.current(), backs }).toEqual(expected);
+});
+
+it.each([
+  {
+    url: "/projects/p1/issue-new",
+    screen: { kind: "issue-new", project: "p1" },
+  },
+  {
+    url: "/conversations/c1/files?q=stock",
+    screen: { kind: "files", scope: { collection: "conversations", id: "c1" }, query: "stock" },
+  },
+  {
+    url: "/projects/p1/files",
+    screen: { kind: "files", scope: { collection: "projects", id: "p1" }, query: "" },
+  },
+  {
+    url: "/conversations/c1/file?path=src%2Fa.ts&line=12",
+    screen: {
+      kind: "file",
+      scope: { collection: "conversations", id: "c1" },
+      path: "src/a.ts",
+      line: 12,
+    },
+  },
+  {
+    url: "/projects/p1/file?path=README.md",
+    screen: {
+      kind: "file",
+      scope: { collection: "projects", id: "p1" },
+      path: "README.md",
+      line: null,
+    },
+  },
+])("作る画面と読む画面の URL $url をスマホの画面に振り分ける", ({ url, screen }) => {
+  expect(phoneScreen(url)).toEqual(screen);
+});
+
+it.each([
+  { url: "/issues/i1", page: "state" },
+  { url: "/issues/i1/design", page: "design" },
+  { url: "/issues/i1/diff", page: "diff" },
+  { url: "/issues/i1/conversation", page: "conversation" },
+  { url: "/issues/i1/edit", page: "edit" },
+  { url: "/issues/i1/terminal", page: "unavailable" },
+])("issue の URL $url は、$page の画面を開く", ({ url, page }) => {
+  expect(issuePage(url)).toBe(page);
+});
+
+it.each([
+  { label: "設計レビュー", issue: { state: "design_review" }, screen: "design" },
+  {
+    label: "merge 前の確認で停止中",
+    issue: { state: "stopped", stopReason: "merge_confirm" },
+    screen: "diff",
+  },
+  ...(["usage_limit", "failed", "ci_failed", "dependency_withdrawn"] as const).map((reason) => ({
+    label: `${reason} で停止中`,
+    issue: { state: "stopped", stopReason: reason },
+    screen: "stopped",
+  })),
+  { label: "下書き", issue: { state: "draft" }, screen: "new" },
+  {
+    label: "質問で停止中で、担当の会話がある",
+    issue: {
+      state: "stopped",
+      stopReason: "question",
+      stoppedFrom: "design",
+      conversations: [{ id: "c2", kind: "design", runState: "waiting_answer" }],
+    },
+    screen: "conversation",
+  },
+  { label: "実装待ちで、担当の会話が無い", issue: { state: "ready" }, screen: "summary" },
+] as const)("issue の状態が「$label」なら、$screen の画面を出す", ({ issue, screen }) => {
+  expect(issueScreen(issueView(issue as Partial<IssueView>))).toBe(screen);
+});
+
+it("URL を持たない画面を開いた後に読み込み直すと、その画面を出さずに下の画面に戻る", () => {
+  const { browser } = historyWindow("/conversations/c1");
+  const overlay = { kind: "timeline", target: { kind: "conversation", id: "c1" } } as const;
+  const opened = createHistoryNavigation(browser, "first-load");
+  opened.openOverlay(overlay);
+
+  const reloaded = createHistoryNavigation(browser, "second-load");
+
+  expect({ opened: opened.overlay(), reloaded: reloaded.overlay() }).toEqual({
+    opened: overlay,
+    reloaded: null,
+  });
+});
+
+it("URL を持たない画面を開いたまま読み込み直してから「戻る」を押すと、下の画面の 1 つ前の画面へ戻る", () => {
+  const browser = memoryWindow("/");
+  const opened = createHistoryNavigation(browser, "first-load");
+  opened.open("/projects/p1");
+  opened.openOverlay({ kind: "start", project: "p1" });
+  const reloaded = createHistoryNavigation(browser, "second-load");
+  const stop = reloaded.subscribe(() => {});
+
+  reloaded.back();
+
+  stop();
+  expect(reloaded.current()).toBe("/");
 });

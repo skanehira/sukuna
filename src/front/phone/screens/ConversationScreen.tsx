@@ -13,7 +13,7 @@ import type {
   QuestionEvent,
 } from "../../lib/conversation/conversation-store";
 import { DraftSync } from "../../lib/conversation/draft-sync";
-import { eventLines, stoppedText } from "../../lib/conversation/lines";
+import { eventLines, stoppedText, type ConversationLine } from "../../lib/conversation/lines";
 import type { ConversationApi, Event } from "../../lib/conversation/types";
 import type { ProgressApi } from "../../lib/conversation/work-monitor";
 import type { RecapApi } from "../../lib/recap/api";
@@ -25,7 +25,24 @@ import {
   type TabStorage,
 } from "../../lib/recap/read-tracking";
 import { formatStatusLine, statusLineElements } from "../../lib/status-line/format";
+import type { ClosingSummary, LifecycleApi } from "../../lib/lifecycle/api";
+import { stockMarks, type StockMark } from "../../lib/stock/marks";
+import { completedProposal } from "../../lib/stock/proposal";
+import type { StockSession } from "../../lib/stock/session";
 import { Markdown } from "../Markdown";
+import { quoteLineAttribute, type QuoteLines } from "../quote";
+import {
+  openThreads,
+  SelectionBar,
+  stockCount,
+  StockPromptSheet,
+  StockSheet,
+  ThreadSheet,
+  usePhoneStock,
+  type PhoneSelection,
+  type PhoneStockServices,
+  type SelectionTracker,
+} from "../stock";
 import { notFoundMessage, ScreenMessage, Sheet, SheetButton, TopBar } from "../parts";
 import type { PhoneNavigation } from "../routes";
 import { ConversationWorking, StatusRow, StatusSheet } from "../StatusRow";
@@ -53,9 +70,20 @@ export type PhoneConversationServices = {
     subscribe(this: void, listener: () => void): () => void;
   };
   motion: MotionPreference;
+  flash: (text: string) => void;
+  stock: PhoneStockServices;
+  selection: PhoneSelection;
+  lifecycle: Pick<LifecycleApi, "closingSummary" | "close">;
 };
 type Opening = ReturnType<typeof openPosition>;
 type Item = { kind: "event"; event: Event } | { kind: "tools"; events: Event[] };
+type Prepared = { item: Item; lines: ConversationLine[]; indexes: (number | undefined)[] };
+type EventPrepared = Prepared & { item: Extract<Item, { kind: "event" }> };
+type Quoting = {
+  marks: ReadonlyMap<number, StockMark>;
+  expanded: ReadonlySet<string>;
+  toggle: (key: string) => void;
+};
 
 const toolTypes = new Set(["tool_use", "tool_result", "permission_decision"]);
 const messageMs = 3000;
@@ -551,16 +579,76 @@ function Speaker({
   hint?: string;
 }) {
   return (
-    <p className="text-xs text-muted">
+    <p className="text-xs text-muted select-none">
       {who} · {formatElapsed(at, { now })}
       {hint ? ` · ${hint}` : ""}
     </p>
   );
 }
 
-function ToolGroup({ events, id, cwd }: { events: Event[]; id: string; cwd: string }) {
-  const [open, setOpen] = useState(false);
-  const uses = events.filter((event) => event.type === "tool_use");
+const itemKey = (item: Item) =>
+  item.kind === "tools" ? `tools:${item.events[0].seq}` : `event:${item.event.seq}`;
+
+function itemLines(item: Item, id: string, cwd: string, expanded: ReadonlySet<string>) {
+  if (item.kind === "tools")
+    return expanded.has(itemKey(item))
+      ? item.events.flatMap((event) => eventLines(event, id, cwd))
+      : [];
+  const { event } = item;
+  if (event.type === "assistant_text") return eventLines(event, id, cwd);
+  if (event.type !== "diff") return [];
+  const lines = eventLines(event, id, cwd, null, true);
+  return lines.length > 25 && !expanded.has(itemKey(item))
+    ? [...lines.slice(0, 10), { kind: "menu" as const, text: `残り ${lines.length - 10} 行` }]
+    : lines;
+}
+
+const quotableKinds = new Set(["text", "tool", "add", "del", "code"]);
+const quotable = (line: ConversationLine) =>
+  line.seq !== undefined &&
+  line.seqLine !== undefined &&
+  line.noQuote !== true &&
+  quotableKinds.has(line.kind);
+
+function QuotedLine({
+  line,
+  index,
+  mark,
+  number,
+}: {
+  line: ConversationLine;
+  index: number | undefined;
+  mark: string | undefined;
+  number: boolean;
+}) {
+  const split = number ? line.text.indexOf(" ") + 1 : 0;
+  return (
+    <div className="relative" {...(index === undefined ? {} : { [quoteLineAttribute]: index })}>
+      {mark ? <span className="absolute -left-3 select-none text-accent">{mark}</span> : null}
+      {split > 0 ? (
+        <span data-col={0} data-col-end={split} className="select-none text-muted">
+          {line.text.slice(0, split)}
+        </span>
+      ) : null}
+      <span data-col={split}>{line.text.slice(split)}</span>
+    </div>
+  );
+}
+
+function ToolGroup({
+  prepared: { item, lines, indexes },
+  quoting,
+  id,
+  cwd,
+}: {
+  prepared: Prepared;
+  quoting: Quoting;
+  id: string;
+  cwd: string;
+}) {
+  if (item.kind !== "tools") return null;
+  const open = quoting.expanded.has(itemKey(item));
+  const uses = item.events.filter((event) => event.type === "tool_use");
   const first = uses[0] ? (eventLines(uses[0], id, cwd)[0]?.text ?? "") : "";
   const label = `${first || "● ツールの結果"}${uses.length > 1 ? ` ほか ${uses.length - 1} 件` : ""}`;
   return (
@@ -568,55 +656,66 @@ function ToolGroup({ events, id, cwd }: { events: Event[]; id: string; cwd: stri
       <button
         type="button"
         aria-expanded={open}
-        className="min-h-11 w-full truncate text-left font-mono text-[13px] text-muted"
-        onClick={() => setOpen(!open)}
+        className="min-h-11 w-full truncate text-left font-mono text-[13px] text-muted select-none"
+        onClick={() => quoting.toggle(itemKey(item))}
       >
         {label}
       </button>
       {open ? (
-        <pre className="overflow-x-auto font-mono text-xs text-muted">
-          {events
-            .flatMap((event) => eventLines(event, id, cwd))
-            .map((line) => line.text)
-            .join("\n")}
-        </pre>
+        <div className="overflow-x-auto font-mono text-xs whitespace-pre text-muted">
+          {lines.map((line, index) => (
+            <QuotedLine
+              key={index}
+              line={line}
+              index={indexes[index]}
+              mark={quoteMark(quoting, indexes[index])}
+              number={false}
+            />
+          ))}
+        </div>
       ) : null}
     </div>
   );
 }
 
+const quoteMark = (quoting: Quoting, index: number | undefined) =>
+  index === undefined ? undefined : quoting.marks.get(index)?.symbol;
+
 function DiffBlock({
-  event,
-  id,
-  cwd,
+  prepared: { item, lines, indexes },
+  quoting,
 }: {
-  event: Extract<Event, { type: "diff" }>;
-  id: string;
-  cwd: string;
+  prepared: Prepared;
+  quoting: Quoting;
 }) {
-  const [open, setOpen] = useState(false);
-  const lines = eventLines(event, id, cwd, null, true);
-  const shown = lines.length > 25 && !open ? lines.slice(0, 10) : lines;
+  if (item.kind !== "event" || item.event.type !== "diff") return null;
   const tone = { add: "bg-add", del: "bg-del" } as Record<string, string>;
   return (
     <div className="px-4 py-1">
-      <p className="truncate font-mono text-xs font-bold">{event.payload.path}</p>
-      <pre className="overflow-x-auto font-mono text-xs">
-        {shown.map((line, index) => (
-          <div key={index} className={tone[line.kind] ?? ""}>
-            {line.text}
-          </div>
-        ))}
-      </pre>
-      {shown.length < lines.length ? (
-        <button
-          type="button"
-          className="min-h-11 text-[13px] text-accent"
-          onClick={() => setOpen(true)}
-        >
-          残り {lines.length - 10} 行
-        </button>
-      ) : null}
+      <p className="truncate font-mono text-xs font-bold select-none">{item.event.payload.path}</p>
+      <div className="overflow-x-auto font-mono text-xs whitespace-pre">
+        {lines.map((line, index) =>
+          line.kind === "menu" ? (
+            <button
+              key={index}
+              type="button"
+              className="min-h-11 font-sans text-[13px] text-accent select-none"
+              onClick={() => quoting.toggle(itemKey(item))}
+            >
+              {line.text}
+            </button>
+          ) : (
+            <div key={index} className={tone[line.kind] ?? ""}>
+              <QuotedLine
+                line={line}
+                index={indexes[index]}
+                mark={quoteMark(quoting, indexes[index])}
+                number
+              />
+            </div>
+          ),
+        )}
+      </div>
     </div>
   );
 }
@@ -636,21 +735,25 @@ function eventItems(events: readonly Event[]): Item[] {
 }
 
 function EventView({
-  event,
+  prepared,
+  quoting,
   conversation,
   now,
   answered,
   firstUnread,
 }: {
-  event: Event;
+  prepared: EventPrepared;
+  quoting: Quoting;
   conversation: PhoneConversation;
   now: () => number;
   answered: Map<string, Answers>;
   firstUnread: boolean;
 }) {
+  const event = prepared.item.event;
   const store = conversation.store;
   const { id } = store;
   const cwd = store.state.data?.conversation.cwd ?? "";
+  const bodyIndex = (line: number) => prepared.indexes[line + 1];
   if (event.type === "assistant_text")
     return (
       <div id={`event-${event.seq}`} className="mx-4 my-2 border-l-2 border-line pl-3">
@@ -660,7 +763,11 @@ function EventView({
           now={now}
           {...(firstUnread ? { hint: "文字を長押しで選ぶと質問・指示を書けます" } : {})}
         />
-        <Markdown text={event.payload.text} />
+        <Markdown
+          text={event.payload.text}
+          quoteLine={bodyIndex}
+          markOf={(line) => quoteMark(quoting, bodyIndex(line))}
+        />
       </div>
     );
   if (event.type === "question") {
@@ -675,7 +782,7 @@ function EventView({
       />
     );
   }
-  if (event.type === "diff") return <DiffBlock event={event} id={id} cwd={cwd} />;
+  if (event.type === "diff") return <DiffBlock prepared={prepared} quoting={quoting} />;
   const lines = eventLines(event, id, cwd);
   if (lines.length === 0) return null;
   if (lines[0].kind === "separator") return <Separator text={lines[0].text} />;
@@ -723,14 +830,20 @@ function ResumeRow({ conversation }: { conversation: PhoneConversation }) {
   );
 }
 
-function Composer({ conversation }: { conversation: PhoneConversation }) {
+function Composer({
+  conversation,
+  navigation,
+}: {
+  conversation: PhoneConversation;
+  navigation: PhoneNavigation;
+}) {
   const store = conversation.store;
-  const [sheet, setSheet] = useState<"add" | "skills" | null>(null);
+  const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
   const content = store.draft.content();
   const working = store.working();
   const lines = content.text.split("\n").length;
   const upload = async (files: FileList | null) => {
-    setSheet(null);
+    navigation.closeSheet();
     for (const file of files ?? [])
       try {
         const { image } = await conversation.services.api.upload(store.id, file);
@@ -751,7 +864,7 @@ function Composer({ conversation }: { conversation: PhoneConversation }) {
           type="button"
           aria-label="足す"
           className="h-11 min-w-11 text-xl text-accent"
-          onClick={() => setSheet("add")}
+          onClick={() => navigation.openSheet("add")}
         >
           +
         </button>
@@ -793,7 +906,7 @@ function Composer({ conversation }: { conversation: PhoneConversation }) {
         <p className="px-1 pt-1 text-[13px] text-muted">画像は添え直してください</p>
       ) : null}
       {sheet === "add" ? (
-        <Sheet title="足す" onClose={() => setSheet(null)}>
+        <Sheet title="足す" onClose={navigation.closeSheet}>
           <label className="block min-h-11 border-b border-line px-4 py-3 text-[15px]">
             画像
             <input
@@ -804,11 +917,11 @@ function Composer({ conversation }: { conversation: PhoneConversation }) {
               onChange={(event) => void upload(event.target.files)}
             />
           </label>
-          <SheetButton label="スキル" onPress={() => setSheet("skills")} />
+          <SheetButton label="スキル" onPress={() => navigation.openSheet("skills")} />
         </Sheet>
       ) : null}
       {sheet === "skills" ? (
-        <SkillSheet conversation={conversation} onClose={() => setSheet(null)} />
+        <SkillSheet conversation={conversation} onClose={navigation.closeSheet} />
       ) : null}
     </div>
   );
@@ -843,7 +956,13 @@ function SkillSheet({
   );
 }
 
-function QuestionBand({ conversation }: { conversation: PhoneConversation }) {
+function QuestionBand({
+  conversation,
+  stocked,
+}: {
+  conversation: PhoneConversation;
+  stocked: number;
+}) {
   const store = conversation.store;
   const [open, setOpen] = useState(false);
   const lastSeq = store.receivedThrough();
@@ -852,9 +971,10 @@ function QuestionBand({ conversation }: { conversation: PhoneConversation }) {
   );
   const questions = data?.questions ?? [];
   const drafting = store.draft.content().text.trim() !== "";
-  if (questions.length === 0 && !drafting) return null;
+  if (questions.length === 0 && stocked === 0 && !drafting) return null;
   const label = [
     questions.length ? `判断すること ${questions.length}` : null,
+    stocked ? `ストック ${stocked}` : null,
     drafting ? "書きかけあり" : null,
   ]
     .filter(Boolean)
@@ -931,12 +1051,18 @@ function ConversationStatus({
 function Timeline({
   conversation,
   opening,
+  stock,
+  tracker,
 }: {
   conversation: PhoneConversation;
   opening: Opening;
+  stock: StockSession;
+  tracker: SelectionTracker;
 }) {
   const store = conversation.store;
   const data = store.state.data!;
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const stockState = useSyncExternalStore(stock.subscribe, stock.snapshot);
   const now = () => conversation.services.env.now();
   const answered = new Map<string, Answers>();
   for (const event of store.events)
@@ -945,6 +1071,29 @@ function Timeline({
   const scrollTo = opening.tail ? null : opening.recent ? "unread" : lastUser;
   const queue = [...data.queue].sort((a, b) => a.position - b.position);
   const items = eventItems(store.events);
+  const texts: string[] = [];
+  const positions: { seq: number; line: number }[] = [];
+  const prepared = items.map((item): Prepared => {
+    const lines = itemLines(item, store.id, data.conversation.cwd, expanded);
+    const indexes = lines.map((line) => {
+      if (!quotable(line)) return undefined;
+      texts.push(line.text);
+      positions.push({ seq: line.seq!, line: line.seqLine! });
+      return texts.length - 1;
+    });
+    return { item, lines, indexes };
+  });
+  const lines: QuoteLines = { source: { kind: "conversation", positions }, texts, mode: "char" };
+  const quoting: Quoting = {
+    marks: stockMarks(lines.source, texts, stockState.items, stockState.draft?.quote),
+    expanded,
+    toggle: (key) =>
+      setExpanded((current) => {
+        const next = new Set(current);
+        if (!next.delete(key)) next.add(key);
+        return next;
+      }),
+  };
   const unreadSeq = opening.tail ? null : opening.unreadSeq;
   const unreadIndex =
     unreadSeq === null
@@ -960,36 +1109,47 @@ function Timeline({
       : (items.slice(unreadIndex).find((item) => item.kind === "event")?.event.seq ?? null);
   return (
     <>
-      {items.map((item, index) => {
-        const unread = index === unreadIndex;
-        const seq = item.kind === "event" ? item.event.seq : null;
-        return (
-          <div
-            key={item.kind === "tools" ? `tools:${item.events[0].seq}` : item.event.seq}
-            ref={!unread && seq !== null && scrollTo === seq ? conversation.scrollOnce : undefined}
-          >
-            {unread ? (
-              <div
-                ref={scrollTo === "unread" ? conversation.scrollOnce : undefined}
-                className="mx-4 my-2 border-t border-accent pt-1 text-center text-xs font-bold text-accent"
-              >
-                ここから未読
-              </div>
-            ) : null}
-            {item.kind === "tools" ? (
-              <ToolGroup events={item.events} id={store.id} cwd={data.conversation.cwd} />
-            ) : (
-              <EventView
-                event={item.event}
-                conversation={conversation}
-                now={now}
-                answered={answered}
-                firstUnread={item.event.seq === hintSeq}
-              />
-            )}
-          </div>
-        );
-      })}
+      <div ref={tracker.area(() => lines)}>
+        {prepared.map((entry, index) => {
+          const { item } = entry;
+          const unread = index === unreadIndex;
+          const seq = item.kind === "event" ? item.event.seq : null;
+          return (
+            <div
+              key={itemKey(item)}
+              ref={
+                !unread && seq !== null && scrollTo === seq ? conversation.scrollOnce : undefined
+              }
+            >
+              {unread ? (
+                <div
+                  ref={scrollTo === "unread" ? conversation.scrollOnce : undefined}
+                  className="mx-4 my-2 border-t border-accent pt-1 text-center text-xs font-bold text-accent select-none"
+                >
+                  ここから未読
+                </div>
+              ) : null}
+              {item.kind === "tools" ? (
+                <ToolGroup
+                  prepared={entry}
+                  quoting={quoting}
+                  id={store.id}
+                  cwd={data.conversation.cwd}
+                />
+              ) : (
+                <EventView
+                  prepared={entry as EventPrepared}
+                  quoting={quoting}
+                  conversation={conversation}
+                  now={now}
+                  answered={answered}
+                  firstUnread={item.event.seq === hintSeq}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
       {store.reply ? (
         <div className="mx-4 my-2 border-l-2 border-doing pl-3">
           <p className="text-xs text-muted">AI · 書いています</p>
@@ -1059,33 +1219,200 @@ function Timeline({
   );
 }
 
+export type ClosingRow = { name: string; value: string };
+
+const counted = (count: number, first: string | undefined) =>
+  `${count} 件${first === undefined ? "" : ` (${first}${count > 1 ? ` ほか ${count - 1} 件` : ""})`}`;
+const unchecked = (error: string) => `確かめられませんでした (${error})`;
+
+export function closingRows(summary: ClosingSummary, runState: string): ClosingRow[] {
+  const rows: ClosingRow[] = [];
+  const { remaining } = summary;
+  if (summary.working)
+    rows.push({
+      name: "AI の作業",
+      value:
+        runState === "working"
+          ? "作業中です。閉じると止めます"
+          : "判断を待っています。閉じると止めます",
+    });
+  const uncommitted = summary.git ? remaining.uncommitted : undefined;
+  if (uncommitted && !uncommitted.ok)
+    rows.push({ name: "未コミットの変更", value: unchecked(uncommitted.error) });
+  else if (uncommitted && uncommitted.items.length > 0)
+    rows.push({
+      name: "未コミットの変更",
+      value: counted(uncommitted.items.length + (uncommitted.more ?? 0), uncommitted.items[0]),
+    });
+  const unpushed = summary.git ? remaining.unpushed : undefined;
+  if (unpushed && !unpushed.ok)
+    rows.push({ name: "未 push のコミット", value: unchecked(unpushed.error) });
+  else if (unpushed && unpushed.count > 0)
+    rows.push({
+      name: "未 push のコミット",
+      value: `${unpushed.count} 件${unpushed.upstream ? "" : " (上流のブランチなし)"}`,
+    });
+  const { questions, instructions } = remaining.stock;
+  if (questions + instructions > 0)
+    rows.push({
+      name: "未送信のストック",
+      value: [
+        questions ? `質問 ${questions} 件` : null,
+        instructions ? `指示 ${instructions} 件` : null,
+      ]
+        .filter(Boolean)
+        .join("、"),
+    });
+  const threads = remaining.runningThreads;
+  if (threads.length > 0)
+    rows.push({
+      name: "動いているスレッド",
+      value: `${counted(threads.length, threads[0].title)}。閉じると止めます`,
+    });
+  return rows;
+}
+
+const closedMessage = "会話を閉じました。検索から開き直せます";
+
 function ConversationView({
   conversation,
   opening,
   navigation,
   title,
+  parent,
 }: {
   conversation: PhoneConversation;
   opening: Opening;
   navigation: PhoneNavigation;
   title: (data: NonNullable<ConversationStore["state"]["data"]>) => string;
+  parent: string | null;
 }) {
   const { store, services } = conversation;
-  const [sheet, setSheet] = useState<"more" | "status" | null>(null);
+  const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
+  const [closing, setClosing] = useState<ClosingRow[]>([]);
+  const [busy, setBusy] = useState(false);
+  const notify = (text: string) => conversation.notify(text);
+  const { session, host, tracker } = usePhoneStock(store.id, services, notify, navigation);
+  const stock = session!;
   const connected = useSyncExternalStore(
     services.connection.subscribe,
     services.connection.snapshot,
   );
   const windows = useSyncExternalStore(services.windows.subscribe, services.windows.snapshot);
   const data = store.state.data!;
+  const heading = title(data);
+  const working = store.working();
+  const proposal = parent ? completedProposal(store.events)?.text : undefined;
+  const act = async (operation: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await operation();
+    } catch (error) {
+      notify(reason(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const close = (stop: boolean) =>
+    act(async () => {
+      await services.lifecycle.close(store.id, stop);
+      services.flash(closedMessage);
+      navigation.home();
+    });
+  const conclude = () =>
+    act(async () => {
+      try {
+        const rows = closingRows(
+          await services.lifecycle.closingSummary(store.id),
+          data.conversation.runState,
+        );
+        if (rows.length === 0) {
+          await services.lifecycle.close(store.id, false);
+          services.flash(closedMessage);
+          navigation.home();
+          return;
+        }
+        setClosing(rows);
+        navigation.openSheet("close");
+      } catch (error) {
+        navigation.closeSheet();
+        throw error;
+      }
+    });
+  const leaveThread = (operation: () => Promise<unknown>, message: string | null) =>
+    act(async () => {
+      await operation();
+      if (message) services.flash(message);
+      navigation.back();
+    });
+  const more = parent
+    ? [
+        {
+          label: "確定事項の案を求める",
+          press: () =>
+            void act(async () => {
+              navigation.closeSheet();
+              await services.stock.api.propose(store.id);
+              await store.refresh();
+            }),
+        },
+        ...(proposal
+          ? [
+              {
+                label: "案をストックに入れて終える",
+                press: () =>
+                  void leaveThread(() => services.stock.api.finish(store.id, proposal), null),
+              },
+            ]
+          : []),
+        {
+          label: "閉じるだけ",
+          press: () =>
+            void leaveThread(
+              () => services.stock.api.close(store.id),
+              "スレッドを閉じました。元の箇所の印から開けます",
+            ),
+        },
+        { label: "状況", press: () => navigation.openSheet("status") },
+      ]
+    : [
+        {
+          label: "タイムライン",
+          press: () =>
+            navigation.openOverlay({
+              kind: "timeline",
+              target: { kind: "conversation", id: store.id },
+            }),
+        },
+        {
+          label: "ファイル",
+          press: () => navigation.open(`/conversations/${encodeURIComponent(store.id)}/files`),
+        },
+        { label: `ストック (${stockCount(stock)} 件)`, press: () => navigation.openSheet("stock") },
+        {
+          label: `スレッド (${openThreads(stock).length} 件)`,
+          press: () => navigation.openSheet("threads"),
+        },
+        { label: "状況", press: () => navigation.openSheet("status") },
+        ...(data.conversation.kind === "chat"
+          ? [
+              {
+                label: "会話を締めくくる",
+                press: () => {
+                  if (!busy) void conclude();
+                },
+              },
+            ]
+          : []),
+      ];
   return (
     <>
       <TopBar
-        title={title(data)}
+        title={heading}
         onBack={navigation.back}
         actions={
           <>
-            {store.working() ? (
+            {working ? (
               <button
                 type="button"
                 className="h-11 min-w-11 px-2 text-[15px] font-bold text-wait"
@@ -1098,19 +1425,20 @@ function ConversationView({
               type="button"
               aria-label="この会話"
               className="h-11 min-w-11 text-xl"
-              onClick={() => setSheet("more")}
+              onClick={() => navigation.openSheet("more")}
             >
               …
             </button>
           </>
         }
       />
-      <QuestionBand conversation={conversation} />
+      <QuestionBand conversation={conversation} stocked={stockCount(stock)} />
       <main
         className="flex-1 overflow-y-auto"
         onScroll={(event) => conversation.scrolledBy(event.currentTarget)}
+        onClick={tracker.clearOnTap}
       >
-        <Timeline conversation={conversation} opening={opening} />
+        <Timeline conversation={conversation} opening={opening} stock={stock} tracker={tracker} />
       </main>
       {conversation.message ? (
         <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
@@ -1119,10 +1447,17 @@ function ConversationView({
       ) : null}
       <ConversationStatus conversation={conversation} connected={connected} />
       <UndoBar controller={conversation.undo} />
-      <Composer conversation={conversation} />
+      <SelectionBar
+        tracker={tracker}
+        onCompose={parent ? null : (kind, quote) => stock.compose(kind, heading, quote)}
+      />
+      <Composer conversation={conversation} navigation={navigation} />
+      <StockPromptSheet host={host} onStocked={tracker.clear} />
       {sheet === "more" ? (
-        <Sheet title="この会話" onClose={() => setSheet(null)}>
-          <SheetButton label="状況" onPress={() => setSheet("status")} />
+        <Sheet title={parent ? "このスレッド" : "この会話"} onClose={navigation.closeSheet}>
+          {more.map((item) => (
+            <SheetButton key={item.label} label={item.label} onPress={item.press} />
+          ))}
         </Sheet>
       ) : null}
       {sheet === "status" ? (
@@ -1132,8 +1467,59 @@ function ConversationView({
             windows,
             now: services.env.now(),
           })}
-          onClose={() => setSheet(null)}
+          onClose={navigation.closeSheet}
         />
+      ) : null}
+      {sheet === "stock" ? (
+        <StockSheet
+          session={stock}
+          title={heading}
+          notify={notify}
+          onClose={navigation.closeSheet}
+        />
+      ) : null}
+      {sheet === "threads" ? (
+        <ThreadSheet
+          session={stock}
+          latestAnswer={async (id) => {
+            const thread = services.store(id);
+            await thread.load();
+            const answer = thread.events.findLast((event) => event.type === "assistant_text");
+            return answer?.type === "assistant_text" ? answer.payload.text.split("\n", 1)[0] : null;
+          }}
+          onClose={navigation.closeSheet}
+          onOpen={(thread) =>
+            navigation.open(
+              `/conversations/${encodeURIComponent(store.id)}?thread=${encodeURIComponent(thread.id)}`,
+            )
+          }
+        />
+      ) : null}
+      {sheet === "close" ? (
+        <Sheet title="会話を閉じますか?" closeLabel="やめる" onClose={navigation.closeSheet}>
+          <div className="flex flex-col gap-1 px-4 py-2 text-[14px]">
+            <p>残っているものがあります。</p>
+            <ul aria-label="残っているもの">
+              {closing.map((row) => (
+                <li key={row.name} className="flex justify-between gap-2">
+                  <span className="text-muted">{row.name}</span>
+                  <span className="text-right">{row.value}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="pt-2 text-xs text-muted">
+              閉じても、会話の内容と未送信のストックは残ります。
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              className="h-12 rounded bg-accent font-bold text-surface disabled:opacity-50"
+              onClick={() => void close(working)}
+            >
+              {working ? "AI を止めて、この会話を閉じる" : "この会話を閉じる"}
+            </button>
+          </div>
+        </Sheet>
       ) : null}
     </>
   );
@@ -1148,12 +1534,14 @@ export function ConversationScreen({
   services,
   navigation,
   title = conversationTitle,
+  parent = null,
 }: {
   id: string;
   tail: boolean;
   services: PhoneConversationServices;
   navigation: PhoneNavigation;
   title?: (data: NonNullable<ConversationStore["state"]["data"]>) => string;
+  parent?: string | null;
 }) {
   const [conversation] = useState(() => new PhoneConversation(services.store(id), services));
   useSyncExternalStore(conversation.subscribe, conversation.snapshot);
@@ -1196,6 +1584,7 @@ export function ConversationScreen({
       opening={opening}
       navigation={navigation}
       title={title}
+      parent={parent}
     />
   );
 }

@@ -1,120 +1,229 @@
-import { Fragment, useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
+import { imageLabel, imageOf } from "../lib/files/markdown-images";
+import { markdownSpans, plainDoc, type InlineFormat } from "../lib/files/markdown-ranges";
 import { markdown } from "../lib/files/markdown-syntax";
+import { quoteLineAttribute } from "./quote";
 
-type SyntaxNode = ReturnType<typeof markdown.parse>["topNode"];
+type Interval = { from: number; to: number };
+type Atom = Interval & { label: string };
+type Segment =
+  | { kind: "text"; from: number; text: string; formats: InlineFormat[] }
+  | ({ kind: "atom" } & Atom);
+type LineStyle = { heading: number; code: boolean; rule: boolean; quote: boolean };
+export type MarkdownLine = { text: string; segments: Segment[]; style: LineStyle };
 
-const hiddenMarks = new Set([
-  "HeaderMark",
-  "EmphasisMark",
-  "CodeMark",
-  "CodeInfo",
-  "ListMark",
-  "QuoteMark",
-  "LinkMark",
-  "LinkTitle",
-  "LinkLabel",
-  "StrikethroughMark",
-  "TaskMarker",
-]);
-const linkParents = new Set(["Link", "Image"]);
-const blockClass: Record<string, string> = {
-  ATXHeading1: "text-[17px] font-bold",
-  ATXHeading2: "text-[16px] font-bold",
-  ATXHeading3: "text-[15px] font-bold",
-  ATXHeading4: "font-bold",
-  ATXHeading5: "font-bold",
-  ATXHeading6: "font-bold",
-  SetextHeading1: "text-[17px] font-bold",
-  SetextHeading2: "text-[16px] font-bold",
-  Paragraph: "",
+const formatClass: Record<InlineFormat, string> = {
+  strong: "font-bold",
+  emphasis: "italic",
+  "inline-code": "rounded bg-raised px-0.5 font-mono text-[13px]",
+  strike: "line-through",
+  link: "text-accent",
 };
+const headingClass = [
+  "",
+  "text-[17px] font-bold",
+  "text-[16px] font-bold",
+  "text-[15px] font-bold",
+];
 
-function children(node: SyntaxNode): SyntaxNode[] {
-  const list: SyntaxNode[] = [];
-  for (let child = node.firstChild; child; child = child.nextSibling) list.push(child);
-  return list;
+function structuralAtoms(tree: ReturnType<typeof markdown.parse>, text: string): Atom[] {
+  const atoms: Atom[] = [];
+  const spacesAfter = (to: number, limit: number) => {
+    let end = to;
+    while (end - to < limit && (text[end] === " " || text[end] === "\t")) end += 1;
+    return end;
+  };
+  tree.iterate({
+    enter(ref) {
+      const mark = text.slice(ref.from, ref.to);
+      if (ref.name === "ListMark") {
+        const ordered = ref.node.parent?.parent?.name === "OrderedList";
+        atoms.push({
+          from: ref.from,
+          to: spacesAfter(ref.to, Infinity),
+          label: ordered ? mark : "•",
+        });
+      } else if (ref.name === "TaskMarker") {
+        atoms.push({
+          from: ref.from,
+          to: spacesAfter(ref.to, Infinity),
+          label: /x/i.test(mark) ? "☑" : "☐",
+        });
+      } else if (ref.name === "QuoteMark") {
+        atoms.push({ from: ref.from, to: spacesAfter(ref.to, 1), label: "" });
+      } else if (ref.name === "TableDelimiter") {
+        atoms.push({ from: ref.from, to: ref.to, label: mark.includes("-") ? "" : "│" });
+      }
+    },
+  });
+  return atoms;
 }
 
-function inline(node: SyntaxNode, source: string, from = node.from, to = node.to): ReactNode[] {
-  const parts: ReactNode[] = [];
-  let at = from;
-  for (const child of children(node)) {
-    if (child.from > at) parts.push(source.slice(at, child.from));
-    at = child.to;
-    if (hiddenMarks.has(child.name) || (child.name === "URL" && linkParents.has(node.name)))
-      continue;
-    const content = inline(child, source);
-    const key = `${child.from}:${child.name}`;
-    if (child.name === "StrongEmphasis") parts.push(<strong key={key}>{content}</strong>);
-    else if (child.name === "Emphasis") parts.push(<em key={key}>{content}</em>);
-    else if (child.name === "Strikethrough") parts.push(<s key={key}>{content}</s>);
-    else if (child.name === "InlineCode")
-      parts.push(
-        <code key={key} className="rounded bg-raised px-1 font-mono text-[13px]">
-          {content}
-        </code>,
+export function markdownLines(text: string): MarkdownLine[] {
+  const tree = markdown.parse(text);
+  const doc = plainDoc(text);
+  const spans = markdownSpans(doc, 0, 0, text.length, tree);
+  const slice = (from: number, to: number) => text.slice(from, to);
+  const hidden: Interval[] = [];
+  const atoms: Atom[] = structuralAtoms(tree, text);
+  const marks: (Interval & { format: InlineFormat })[] = [];
+  const styles = new Map<number, Partial<LineStyle>>();
+  const style = (number: number, patch: Partial<LineStyle>) =>
+    styles.set(number, { ...styles.get(number), ...patch });
+  for (const span of spans) {
+    if (span.kind === "hide") {
+      if (span.image)
+        atoms.push({
+          from: span.from,
+          to: span.to,
+          label: imageLabel(imageOf(span.image, slice, null).alt),
+        });
+      else hidden.push(span);
+    } else if (span.kind === "mark") marks.push(span);
+    else if (span.kind === "line")
+      style(
+        span.number,
+        span.format === "heading"
+          ? { heading: span.level ?? 1 }
+          : span.format === "code"
+            ? { code: true }
+            : { rule: true },
       );
-    else if (child.name === "Link")
-      parts.push(
-        <span key={key} className="text-accent">
-          {content}
-        </span>,
-      );
-    else parts.push(<Fragment key={key}>{content}</Fragment>);
   }
-  if (at < to) parts.push(source.slice(at, to));
-  return parts;
+  for (const atom of atoms) {
+    if (atom.label === "" && text.slice(atom.from, atom.to).startsWith(">"))
+      style(doc.lineAt(atom.from).number, { quote: true });
+  }
+  return text.split("\n").map((lineText, index) => {
+    const line = doc.line(index + 1);
+    const local = <T extends Interval>(items: T[]) =>
+      items
+        .filter((item) => item.from < line.to && item.to > line.from)
+        .map((item) => ({
+          ...item,
+          from: Math.max(item.from, line.from) - line.from,
+          to: Math.min(item.to, line.to) - line.from,
+        }));
+    const lineAtoms = local(atoms);
+    const lineHidden = local(hidden);
+    const lineMarks = local(marks);
+    const cuts = new Set([0, lineText.length]);
+    for (const item of [...lineAtoms, ...lineHidden, ...lineMarks]) {
+      cuts.add(item.from);
+      cuts.add(item.to);
+    }
+    const points = [...cuts].sort((a, b) => a - b);
+    const segments: Segment[] = [];
+    const placed = new Set<Atom>();
+    for (let index = 0; index + 1 < points.length; index++) {
+      const from = points[index];
+      const to = points[index + 1];
+      const atom = lineAtoms.find((item) => item.from <= from && to <= item.to);
+      if (atom) {
+        if (!placed.has(atom)) {
+          placed.add(atom);
+          segments.push({ kind: "atom", ...atom });
+        }
+        continue;
+      }
+      if (lineHidden.some((item) => item.from <= from && to <= item.to)) continue;
+      const formats = lineMarks
+        .filter((item) => item.from <= from && to <= item.to)
+        .map((item) => item.format);
+      const last = segments.at(-1);
+      if (
+        last?.kind === "text" &&
+        last.from + last.text.length === from &&
+        last.formats.join() === formats.join()
+      )
+        last.text += lineText.slice(from, to);
+      else segments.push({ kind: "text", from, text: lineText.slice(from, to), formats });
+    }
+    const found = styles.get(index + 1) ?? {};
+    return {
+      text: lineText,
+      segments,
+      style: {
+        heading: found.heading ?? 0,
+        code: found.code ?? false,
+        rule: found.rule ?? false,
+        quote: found.quote ?? false,
+      },
+    };
+  });
 }
 
-function block(node: SyntaxNode, source: string): ReactNode {
-  const key = `${node.from}:${node.name}`;
-  if (node.name in blockClass)
-    return (
-      <p key={key} className={`my-1 break-words ${blockClass[node.name]}`}>
-        {inline(node, source)}
-      </p>
-    );
-  if (node.name === "FencedCode" || node.name === "CodeBlock") {
-    const text = children(node)
-      .filter((child) => child.name === "CodeText")
-      .map((child) => source.slice(child.from, child.to))
-      .join("");
-    return (
-      <pre key={key} className="my-1 overflow-x-auto rounded bg-raised p-2 font-mono text-[13px]">
-        {text}
-      </pre>
-    );
-  }
-  if (node.name === "BulletList" || node.name === "OrderedList") {
-    const List = node.name === "BulletList" ? "ul" : "ol";
-    return (
-      <List key={key} className={`my-1 pl-5 ${List === "ul" ? "list-disc" : "list-decimal"}`}>
-        {children(node).map((item) => (
-          <li key={`${item.from}:li`}>{children(item).map((child) => block(child, source))}</li>
-        ))}
-      </List>
-    );
-  }
-  if (node.name === "Blockquote")
-    return (
-      <blockquote key={key} className="my-1 border-l-2 border-line pl-2 text-muted">
-        {children(node).map((child) => block(child, source))}
-      </blockquote>
-    );
-  if (node.name === "HorizontalRule") return <hr key={key} className="my-2 border-line" />;
-  if (hiddenMarks.has(node.name)) return null;
+function lineClass({ heading, code, rule, quote }: LineStyle): string {
+  if (code) return "whitespace-pre overflow-x-auto bg-raised px-2 font-mono text-[13px]";
+  if (rule) return "my-2 h-px bg-line";
+  return [
+    "min-h-[1em] whitespace-pre-wrap break-words",
+    heading ? (headingClass[heading] ?? "font-bold") : "",
+    quote ? "border-l-2 border-line pl-2 text-muted" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function MarkdownLineView({
+  line,
+  quoteLine,
+  mark,
+}: {
+  line: MarkdownLine;
+  quoteLine?: number;
+  mark?: string;
+}) {
   return (
-    <p key={key} className="my-1 whitespace-pre-wrap break-words">
-      {source.slice(node.from, node.to)}
-    </p>
+    <div
+      className={`relative ${lineClass(line.style)}`}
+      {...(quoteLine === undefined ? {} : { [quoteLineAttribute]: quoteLine })}
+    >
+      {mark ? <span className="absolute -left-4 select-none text-accent">{mark}</span> : null}
+      {line.segments.map((segment) =>
+        segment.kind === "atom" ? (
+          <span
+            key={segment.from}
+            data-col={segment.from}
+            data-col-end={segment.to}
+            className="select-none text-muted"
+          >
+            {segment.label ? `${segment.label} ` : ""}
+          </span>
+        ) : (
+          <span
+            key={segment.from}
+            data-col={segment.from}
+            className={segment.formats.map((format) => formatClass[format]).join(" ")}
+          >
+            {segment.text}
+          </span>
+        ),
+      )}
+    </div>
   );
 }
 
-export function Markdown({ text }: { text: string }) {
-  const tree = useMemo(() => markdown.parse(text), [text]);
+export function Markdown({
+  text,
+  quoteLine,
+  markOf,
+}: {
+  text: string;
+  quoteLine?: (line: number) => number | undefined;
+  markOf?: (line: number) => string | undefined;
+}) {
+  const lines = useMemo(() => markdownLines(text), [text]);
   return (
     <div className="text-[15px] leading-relaxed">
-      {children(tree.topNode).map((node) => block(node, text))}
+      {lines.map((line, index) => (
+        <MarkdownLineView
+          key={index}
+          line={line}
+          quoteLine={quoteLine?.(index)}
+          mark={markOf?.(index)}
+        />
+      ))}
     </div>
   );
 }
