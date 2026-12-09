@@ -77,7 +77,7 @@ function fixture(data: InboxResponse = projectBoard(), right?: (c: BufferControl
             controller={controller}
             rows={{
               withdraw,
-              openClosing: () => {
+              closeConversation: () => {
                 throw Error("not used");
               },
             }}

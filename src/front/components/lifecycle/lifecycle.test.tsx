@@ -4,11 +4,13 @@ import { SWRConfig } from "swr";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { createLifecycleSearchFixture } from "../../../test/lifecycle-search-fixture";
 import { App } from "../../App";
+import type { BufferController } from "../../buffer/controller";
 import { createBrowserController } from "../../lib/browser";
 import { createConversationApi } from "../../lib/conversation/api";
 import type { ConversationEnvironment } from "../../lib/conversation/session";
 import type { Snapshot } from "../../lib/conversation/types";
 import { createConversationWorkspace } from "../../lib/conversation/workspace";
+import type { ClosingSummary } from "../../../shared/lifecycle";
 import { createLifecycleApi } from "../../lib/lifecycle/api";
 import type { RealtimeSocket } from "../../lib/realtime";
 import { parseRoute } from "../../lib/routes";
@@ -18,7 +20,6 @@ import { lineView } from "../../items/item-window.test-support";
 vi.setConfig({ testTimeout: 15_000 });
 
 const mainTitle = "会話: 在庫の設計";
-const closeTitle = "会話を締めくくる";
 const listTitle = "会話とスレッドの一覧";
 const searchTitle = "issue と会話を検索";
 
@@ -51,23 +52,21 @@ function conversation(id: string): Snapshot {
   };
 }
 
-const emptySummary = {
-  working: false,
-  outputs: {
-    issues: { ok: true, items: [] },
-    files: { ok: true, items: [] },
-    commits: { ok: true, items: [], more: 0 },
-    prs: { ok: false, error: "GitHub に接続できません" },
-  },
+const emptySummary: ClosingSummary = {
+  runState: "idle",
   remaining: {
     uncommitted: { ok: true, items: [], more: 0 },
     unpushed: { ok: true, count: 0, upstream: true },
     stock: { questions: 0, instructions: 0 },
     runningThreads: [],
   },
-  worktree: null,
   git: true,
 };
+const leftover: ClosingSummary = {
+  ...emptySummary,
+  remaining: { ...emptySummary.remaining, stock: { questions: 0, instructions: 1 } },
+};
+const footer = "閉じても、会話の内容と未送信のストックは残ります。続きを送ると再開します。";
 type Request = { method: string; path: string; body: unknown };
 const thread = (id: string, title: string, closedAt: number | null, lastActivityAt: number) => ({
   id,
@@ -205,7 +204,6 @@ function mount(
     send,
     close: vi.fn(),
   };
-  const openExternal = vi.fn<(url: string) => void>();
   const workspace = createConversationWorkspace(
     createConversationApi(fetcher),
     browser.controller,
@@ -220,7 +218,7 @@ function mount(
       ...environment,
     },
     () => socket,
-    { lifecycle: { api: createLifecycleApi(fetcher), openExternal } },
+    { lifecycle: { api: createLifecycleApi(fetcher) } },
   );
   const stop = workspace.start();
   const ui = render(
@@ -238,7 +236,6 @@ function mount(
     requests,
     socket,
     send,
-    openExternal,
     close() {
       ui.unmount();
       stop();
@@ -268,96 +265,90 @@ function choose(region: string, text: string) {
   });
   return view;
 }
+const dialog = () => screen.queryByRole("dialog", { name: "会話を閉じますか?" });
+function press(value: string) {
+  act(() => {
+    fireEvent.keyDown(dialog()!, { key: value });
+  });
+}
+const closeRequests = (requests: Request[]) =>
+  requests.filter(({ method, path }) => method === "POST" && path.endsWith("/close"));
 async function find(region: string, text: string) {
   await screen.findByRole("region", { name: region });
   await waitFor(() => expect(editor(region).state.doc.toString()).toContain(text));
 }
 
-it.each(["Enter", "q"])("締めくくりを %s でやめ、閉じずに指示を書ける", async (cancel) => {
-  const app = mount();
+it("（US-076）残りのある会話のモーダルで n を押すと、閉じずに会話へ戻り、指示を書ける", async () => {
+  const app = mount("/conversations/c1", (request) =>
+    request.path.endsWith("/closing-summary") ? Response.json(leftover) : undefined,
+  );
   try {
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "やめて会話に戻る");
-    const view = choose(closeTitle, "やめて会話に戻る");
-    key(view, cancel);
-    expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    press("n");
+    expect(dialog()).toBeNull();
+    expect(editor(mainTitle).hasFocus).toBe(true);
     key(editor(mainTitle), "i");
     expect(screen.getByRole("textbox", { name: "指示" })).toBeVisible();
-    expect(app.requests.filter((r) => r.method === "POST" && r.path.endsWith("/close"))).toEqual(
-      [],
-    );
+    expect(closeRequests(app.requests)).toEqual([]);
   } finally {
     app.close();
   }
 });
 
-it("作業中・取得できない項目・空の項目を見せ、停止を指定して閉じる", async () => {
+it("（US-076）AI が作業中で確かめられなかった項目がある会話では、残りだけを並べたモーダルが出て、y で止める指定を付けて閉じ、一覧へ移る", async () => {
   const app = mount("/conversations/c1", (request) =>
     request.path.endsWith("/closing-summary")
-      ? Response.json({ ...emptySummary, working: true })
+      ? Response.json({
+          ...emptySummary,
+          runState: "working",
+          remaining: {
+            ...emptySummary.remaining,
+            uncommitted: { ok: false, error: "10 秒で取得を打ち切りました" },
+          },
+        })
       : undefined,
   );
   try {
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "AI を止めて、この会話を閉じる");
-    const body = editor(closeTitle).state.doc.toString();
-    expect(
-      screen.getByRole("region", { name: closeTitle }).querySelectorAll(".cm-editor"),
-    ).toHaveLength(0);
-    expect(body.split("\n")[0]).toBe("AI が作業中です。閉じるには AI を止めます");
-    expect(body).toContain("取得できませんでした (GitHub に接続できません)");
-    expect(body).toContain("なし");
-    expect(body.split("\n").slice(-2)).toEqual([
-      "2  やめて会話に戻る",
-      "閉じても、会話の内容は残ります。",
-    ]);
-    key(choose(closeTitle, "AI を止めて、この会話を閉じる"), "Enter");
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toBe(
+      "会話を閉じますか?y AI を止めて閉じるn やめる" +
+        "会話: 在庫の設計 に、残っているものがあります。" +
+        "AI の作業作業中です。閉じると止めます" +
+        "未コミットの変更確かめられませんでした (10 秒で取得を打ち切りました)" +
+        footer,
+    );
+    press("y");
     await screen.findByRole("region", { name: "一覧" });
     expect(app.requests.filter((r) => r.method === "POST")).toEqual([
       { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: true } },
     ]);
-    expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
+    expect(dialog()).toBeNull();
   } finally {
     app.close();
   }
 });
 
-it("締めくくりに閉じたときの worktree の扱いを出し、閉じているあいだは押し直しても送らず、閉じたら消したことを出す", async () => {
+it("（US-076）残りの無い会話は確認を出さずに閉じ、閉じているあいだにもう一度閉じる操作をしても送らず、閉じたら一覧へ移って worktree を消したことを出す", async () => {
   let finish: (response: Response) => void = () => {};
   const closing = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  const app = mount("/conversations/c1", (request) => {
-    if (request.path.endsWith("/closing-summary"))
-      return Response.json({
-        ...emptySummary,
-        worktree: {
-          name: "chat-20261206-2229",
-          branch: "chat-20261206-2229",
-          plan: "remove",
-          reason: null,
-          count: 0,
-          sample: [],
-          terminals: 0,
-        },
-      });
-    if (request.path.endsWith("/close")) return closing;
-  });
+  const app = mount("/conversations/c1", (request) =>
+    request.path.endsWith("/close") ? closing : undefined,
+  );
   try {
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "この会話を閉じる");
-    expect(editor(closeTitle).state.doc.toString().split("\n").slice(-2)).toEqual([
-      "閉じても、会話の内容は残ります。",
-      "閉じると、worktree chat-20261206-2229 を消します。ブランチ chat-20261206-2229 は残ります。",
-    ]);
-    const view = choose(closeTitle, "この会話を閉じる");
-    key(view, "Enter");
+    await waitFor(() => expect(closeRequests(app.requests)).toHaveLength(1));
+    expect(dialog()).toBeNull();
     expect(screen.getByLabelText("メッセージ")).toHaveTextContent("会話を閉じています");
-    key(view, "Enter");
-    expect(app.requests.filter(({ method }) => method === "POST")).toEqual([
+    key(editor(mainTitle), " ", "z");
+    await act(async () => {});
+    expect(closeRequests(app.requests)).toEqual([
       { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: false } },
     ]);
     await act(async () =>
@@ -373,6 +364,7 @@ it("締めくくりに閉じたときの worktree の扱いを出し、閉じて
         "会話: 在庫の設計 を閉じ、worktree chat-20261206-2229 を消しました。Space b の一覧から開き直せます",
       ),
     );
+    expect(location.pathname).toBe("/");
   } finally {
     app.close();
   }
@@ -494,62 +486,127 @@ it("会話とスレッドの一覧の issue の行で dd を押すと、取り�
   }
 });
 
-it("作業開始で close が 409 のときに最新の確認を表示し、閉じるには改めて選ぶ", async () => {
-  let working = false;
+it("閉じる要求が 409 になると、状態が変わったことを出して会話に残り、残りを確かめ直さない", async () => {
   const app = mount("/conversations/c1", (request) => {
-    if (request.path.endsWith("/closing-summary"))
-      return Response.json({ ...emptySummary, working });
-    if (request.path.endsWith("/close")) {
-      working = true;
+    if (request.path.endsWith("/closing-summary")) return Response.json(leftover);
+    if (request.path.endsWith("/close"))
       return Response.json(
         { error: { code: "conflict", message: "AI が作業中です。止めて閉じるか、やめてください" } },
         { status: 409 },
       );
-    }
   });
   try {
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "この会話を閉じる");
-    key(choose(closeTitle, "この会話を閉じる"), "Enter");
-    await find(closeTitle, "AI を止めて、この会話を閉じる");
-    expect(app.requests.filter(({ path }) => path.endsWith("/close"))).toEqual([
-      { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: false } },
-    ]);
-    expect(location.pathname).toBe("/conversations/c1");
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    press("y");
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "! 会話の状態が変わったので、閉じませんでした。もう一度閉じる操作をすると、残りを確かめ直します",
+      ),
+    );
+    expect({
+      summaries: app.requests.filter(({ path }) => path.endsWith("/closing-summary")).length,
+      path: location.pathname,
+    }).toEqual({ summaries: 1, path: "/conversations/c1" });
   } finally {
     app.close();
   }
 });
 
-it("Git の管理外でも締めくくりの操作ができ、503 では元の会話と確認を残す", async () => {
+it(":close で Git の管理外の会話を閉じる操作をすると、ストックの残りだけを並べ、閉じる要求が 503 なら会話に残ってエラーを出す", async () => {
   const app = mount("/conversations/c1", (request) => {
     if (request.path.endsWith("/closing-summary"))
       return Response.json({
-        ...emptySummary,
+        runState: "idle",
         git: false,
-        outputs: { issues: emptySummary.outputs.issues, files: emptySummary.outputs.files },
         remaining: { stock: { questions: 2, instructions: 1 }, runningThreads: [] },
       });
     if (request.path.endsWith("/close"))
       return Response.json(
-        {
-          error: { code: "runner_unavailable", message: "ランナーにつながりません" },
-        },
+        { error: { code: "runner_unavailable", message: "ランナーにつながりません" } },
         { status: 503 },
       );
   });
   try {
     await screen.findByRole("region", { name: mainTitle });
     await act(async () => app.controller.command("close"));
-    await find(closeTitle, "この会話を閉じる");
-    const body = editor(closeTitle).state.doc.toString();
-    expect(body.match(/Git の管理外/g)).toHaveLength(4);
-    expect(body).toContain("指示 1 件 / 質問 2 件");
-    key(choose(closeTitle, "この会話を閉じる"), "Enter");
-    expect(await screen.findByRole("alert")).toHaveTextContent("ランナーにつながりません");
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    expect(dialog()!.textContent).toBe(
+      "会話を閉じますか?y 閉じるn やめる" +
+        "会話: 在庫の設計 に、残っているものがあります。" +
+        "未送信のストック質問 2 件、指示 1 件" +
+        footer,
+    );
+    press("y");
+    expect((await screen.findByRole("alert")).textContent).toBe("! ランナーにつながりません");
     expect(location.pathname).toBe("/conversations/c1");
-    expect(screen.getByRole("region", { name: closeTitle })).toBeVisible();
+  } finally {
+    app.close();
+  }
+});
+
+it.each<{ label: string; open: (controller: BufferController) => void }>([
+  {
+    label: "ほかの確認",
+    open: (controller) => controller.confirm("ほかの確認", controller.context(), () => {}),
+  },
+  { label: "画像のモーダル", open: (controller) => controller.openImageModal(["/a.png"], 0) },
+  {
+    label: "機能のモーダル",
+    open: (controller) => controller.openModal({ content: null, receiveKey() {} }),
+  },
+])(
+  "残りを確かめているあいだに「$label」が開かれると、残りがあってもモーダルを出さずに閉じず、閉じなかったことを出す",
+  async ({ open }) => {
+    let resolveSummary: (response: Response) => void = () => {};
+    const summary = new Promise<Response>((resolve) => {
+      resolveSummary = resolve;
+    });
+    const app = mount("/conversations/c1", (request) =>
+      request.path.endsWith("/closing-summary") ? summary : undefined,
+    );
+    try {
+      await screen.findByRole("region", { name: mainTitle });
+      key(editor(mainTitle), " ", "z");
+      act(() => open(app.controller));
+      await act(async () => resolveSummary(Response.json(leftover)));
+      expect({
+        dialog: dialog(),
+        message: app.controller.snapshot().notice,
+        closes: closeRequests(app.requests),
+      }).toEqual({
+        dialog: null,
+        message: { message: "残っているものがあるので、閉じませんでした", kind: "info" },
+        closes: [],
+      });
+    } finally {
+      app.close();
+    }
+  },
+);
+
+it("残りを確かめているあいだに別の画面へ移ると、確かめをやめてキーを溜めず、あとから届いた残りではモーダルを出さない", async () => {
+  let resolveSummary: (response: Response) => void = () => {};
+  const summary = new Promise<Response>((resolve) => {
+    resolveSummary = resolve;
+  });
+  const app = mount("/conversations/c1", (request) =>
+    request.path.endsWith("/closing-summary") ? summary : undefined,
+  );
+  try {
+    await screen.findByRole("region", { name: mainTitle });
+    key(editor(mainTitle), " ", "z");
+    await act(async () => app.controller.navigate("/convs"));
+    await find(listTitle, "会話: 新しい相談");
+    const list = choose(listTitle, "会話: 新しい相談");
+    key(list, "j");
+    expect(app.controller.currentLine()?.text).toContain("#1 issue の親");
+    await act(async () => resolveSummary(Response.json(leftover)));
+    expect({ dialog: dialog(), notice: app.controller.snapshot().notice }).toEqual({
+      dialog: null,
+      notice: null,
+    });
   } finally {
     app.close();
   }
@@ -563,7 +620,7 @@ it("issue の会話を締めくくるキーは取り下げ先を案内し、確�
     expect(screen.getByRole("alert").textContent).toBe(
       "! 締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
     );
-    expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
+    expect(dialog()).toBeNull();
     expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([]);
   } finally {
     app.close();
@@ -573,6 +630,7 @@ it("issue の会話を締めくくるキーは取り下げ先を案内し、確�
 it("閉じた会話を開いても読み取りだけで、入力欄から送ったときに再開を知らせる", async () => {
   const app = mount("/conversations/closed", (request) => {
     if (request.path.endsWith("/draft")) return Response.json({ draft: null, applied: true });
+    if (request.path.endsWith("/closing-summary")) return Response.json(leftover);
   });
   try {
     await screen.findByRole("region", { name: mainTitle });
@@ -581,8 +639,8 @@ it("閉じた会話を開いても読み取りだけで、入力欄から送っ�
     );
     expect(app.requests.map(({ method }) => method).every((method) => method === "GET")).toBe(true);
     key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "やめて会話に戻る");
-    key(editor(closeTitle), "q");
+    await waitFor(() => expect(dialog()).not.toBeNull());
+    press("n");
     expect(app.requests.map(({ method }) => method).every((method) => method === "GET")).toBe(true);
     key(editor(mainTitle), "i");
     const input = EditorView.findFromDOM(screen.getByRole("textbox", { name: "指示" }))!;
@@ -711,12 +769,7 @@ it("（US-047）右のスレッドの記録でも発言の画像を並びに出�
       urls[1],
     );
     key(choose(threadTitle, "画像 2 / 2"), "Enter");
-    await waitFor(() =>
-      expect({
-        modal: app.controller.snapshot().imageModal,
-        opened: app.openExternal.mock.calls,
-      }).toEqual({ modal: { urls, index: 1 }, opened: [] }),
-    );
+    await waitFor(() => expect(app.controller.snapshot().imageModal).toEqual({ urls, index: 1 }));
   } finally {
     app.close();
   }
@@ -854,72 +907,7 @@ it("検索を開いたまま inbox の配信だけを受けて結果を読み直
   }
 });
 
-it("締めくくりの成果の行からコミットをコピーして PR を開く", async () => {
-  const url = "https://github.com/example/project/pull/4";
-  const app = mount("/conversations/c1", (request) => {
-    if (request.path.endsWith("/closing-summary"))
-      return Response.json({
-        ...emptySummary,
-        outputs: {
-          ...emptySummary.outputs,
-          commits: { ok: true, items: [{ hash: "a7a8a9", subject: "入力をそろえる" }], more: 1 },
-          prs: { ok: true, items: [{ number: 4, title: "変更を確認", url, state: "OPEN" }] },
-        },
-      });
-  });
-  const write = vi.fn<(value: string) => Promise<void>>(async () => {});
-  app.controller.options.clipboard = {
-    secure: true,
-    write,
-    fallback: () => false,
-    notify: vi.fn(),
-  };
-  try {
-    await screen.findByRole("region", { name: mainTitle });
-    key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "ほか 1 件");
-    key(choose(closeTitle, "入力をそろえる"), "Enter");
-    await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith("a7a8a9"));
-    key(choose(closeTitle, "変更を確認"), "Enter");
-    expect(app.openExternal).toHaveBeenCalledExactlyOnceWith(url);
-    expect(location.pathname).toBe("/conversations/c1");
-  } finally {
-    app.close();
-  }
-});
-
-it("確認を表示中に stock と threads の配信を受け、作業の残りを読み直す", async () => {
-  let instructions = 0;
-  const app = mount("/conversations/c1", (request) => {
-    if (request.path.endsWith("/closing-summary"))
-      return Response.json({
-        ...emptySummary,
-        remaining: { ...emptySummary.remaining, stock: { questions: 0, instructions } },
-      });
-  });
-  try {
-    act(() => app.socket.onopen?.());
-    await screen.findByRole("region", { name: mainTitle });
-    key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "ストック  なし");
-    instructions = 2;
-    act(() =>
-      app.socket.onmessage?.({
-        data: JSON.stringify({
-          topic: "conversation:c1",
-          seq: 0,
-          type: "changed",
-          payload: { parts: ["stock", "threads"] },
-        }),
-      }),
-    );
-    await find(closeTitle, "ストック  指示 2 件 / 質問 0 件");
-  } finally {
-    app.close();
-  }
-});
-
-it("確認を読み込む間はメニュー番号を表示せず q で会話へ戻れる", async () => {
+it("残りを確かめているあいだに Esc を押すと、確かめをやめ、あとから届いた応答では閉じない", async () => {
   let resolveSummary: (response: Response) => void = () => {};
   const summary = new Promise<Response>((resolve) => {
     resolveSummary = resolve;
@@ -930,162 +918,16 @@ it("確認を読み込む間はメニュー番号を表示せず q で会話へ�
   try {
     await screen.findByRole("region", { name: mainTitle });
     key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "q で会話に戻る");
-    expect(screen.getByRole("region", { name: closeTitle }).querySelector(".cm-menu")).toBeNull();
-    key(editor(closeTitle), "q");
+    expect(screen.getByLabelText("メッセージ")).toHaveTextContent(
+      "残っているものを確かめています (Esc でやめる)",
+    );
+    key(editor(mainTitle), "Escape");
+    expect(app.controller.snapshot().notice).toBeNull();
     await act(async () => resolveSummary(Response.json(emptySummary)));
-    expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
-    expect(app.requests.filter(({ method }) => method === "POST")).toEqual([]);
-  } finally {
-    app.close();
-  }
-});
-
-it.each([true, false])("作業状態が %s に変わる配信でも、選択した取消しを実行する", async (next) => {
-  let working = !next;
-  const app = mount("/conversations/c1", (request) =>
-    request.path.endsWith("/closing-summary")
-      ? Response.json({ ...emptySummary, working })
-      : undefined,
-  );
-  try {
-    act(() => app.socket.onopen?.());
-    await find(mainTitle, "");
-    key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "やめて会話に戻る");
-    const view = choose(closeTitle, "やめて会話に戻る");
-    working = next;
-    act(() =>
-      app.socket.onmessage?.({
-        data: JSON.stringify({
-          topic: "conversation:c1",
-          seq: 0,
-          type: "changed",
-          payload: { parts: ["stock"] },
-        }),
-      }),
-    );
-    await waitFor(() => expect(view.state.doc.toString().includes("AI が作業中です")).toBe(next));
-    key(view, "Enter");
-    expect(screen.queryByRole("region", { name: closeTitle })).toBeNull();
-    expect(app.requests.filter(({ method }) => method === "POST")).toEqual([]);
-  } finally {
-    app.close();
-  }
-});
-
-it.each([false, true])(
-  "作業開始の配信で古い停止番号を無効にし、押し直すと実行する（主へ移動: %s）",
-  async (moveToMain) => {
-    let working = false;
-    const app = mount("/conversations/c1", (request) =>
-      request.path.endsWith("/closing-summary")
-        ? Response.json({ ...emptySummary, working })
-        : undefined,
-    );
-    try {
-      act(() => app.socket.onopen?.());
-      await find(mainTitle, "");
-      key(editor(mainTitle), " ", "z");
-      await find(closeTitle, "この会話を閉じる");
-      const view = choose(closeTitle, "この会話を閉じる");
-      key(view, "1");
-      expect(app.controller.snapshot().number).toBe("1");
-      const main = editor(mainTitle);
-      if (moveToMain) {
-        act(() => main.contentDOM.focus());
-        key(main, "3");
-        expect(app.controller.snapshot().number).toBe("3");
-      }
-      working = true;
-      act(() =>
-        app.socket.onmessage?.({
-          data: JSON.stringify({
-            topic: "conversation:c1",
-            seq: 0,
-            type: "changed",
-            payload: { parts: ["stock"] },
-          }),
-        }),
-      );
-      await find(closeTitle, "AI を止めて、この会話を閉じる");
-      if (moveToMain) {
-        expect(main.contentDOM).toHaveFocus();
-        expect(app.controller.snapshot().number).toBe("3");
-        key(main, "Enter");
-        expect(screen.getByRole("alert")).toHaveTextContent("3 番の操作は、この画面にありません");
-        choose(closeTitle, "閉じても、会話の内容は残ります。");
-      }
-      key(view, "Enter");
-      expect(app.requests.filter(({ method }) => method === "POST")).toEqual([]);
-      expect(screen.getByRole("region", { name: closeTitle })).toBeVisible();
-      key(view, "1", "Enter");
-      await waitFor(() =>
-        expect(app.requests.filter(({ method }) => method === "POST")).toEqual([
-          { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: true } },
-        ]),
-      );
-    } finally {
-      app.close();
-    }
-  },
-);
-
-it("右の締めくくりを更新しても、主の選択が残る", async () => {
-  let working = false;
-  const app = mount("/conversations/c1", (request) => {
-    if (request.path.endsWith("/closing-summary"))
-      return Response.json({ ...emptySummary, working });
-    if (request.path.includes("/events?"))
-      return Response.json({
-        lastSeq: 1,
-        hasMore: false,
-        events: [
-          {
-            seq: 1,
-            type: "assistant_text",
-            payload: { text: "在庫を確認しました", parent_tool_use_id: null },
-            createdAt: 1,
-          },
-        ],
-      });
-  });
-  const write = vi.fn<(value: string) => Promise<void>>(async () => {});
-  app.controller.options.clipboard = {
-    secure: true,
-    write,
-    fallback: () => false,
-    notify: vi.fn(),
-  };
-  try {
-    act(() => app.socket.onopen?.());
-    await find(mainTitle, "在庫を確認しました");
-    key(choose(mainTitle, "在庫を確認しました"), " ", "z");
-    await find(closeTitle, "この会話を閉じる");
-    key(choose(closeTitle, "閉じても、会話の内容は残ります。"), "v", "1");
-    const status = within(screen.getByRole("status"));
-    expect(status.getByText("VISUAL LINE", { exact: true })).toBeVisible();
-
-    const main = choose(mainTitle, "在庫を確認しました");
-    key(main, "v", "l");
-    expect(status.getByText("VISUAL", { exact: true })).toBeVisible();
-    working = true;
-    act(() =>
-      app.socket.onmessage?.({
-        data: JSON.stringify({
-          topic: "conversation:c1",
-          seq: 1,
-          type: "state",
-          payload: { run_state: "working", stop_reason: null, resets_at: null },
-        }),
-      }),
-    );
-    await find(closeTitle, "AI を止めて、この会話を閉じる");
-    expect(main.contentDOM).toHaveFocus();
-    expect(status.getByText("VISUAL", { exact: true })).toBeVisible();
-    key(main, "y");
-    await waitFor(() => expect(write).toHaveBeenCalledExactlyOnceWith("在庫"));
-    expect(status.getByText("NORMAL", { exact: true })).toBeVisible();
+    expect({ dialog: dialog(), closes: closeRequests(app.requests) }).toEqual({
+      dialog: null,
+      closes: [],
+    });
   } finally {
     app.close();
   }
@@ -1111,28 +953,6 @@ it.each([
     const head = view.state.selection.main.head;
     expect(view.state.doc.lineAt(head).text).toContain(target);
     expect(head - view.state.doc.lineAt(head).from).toBe(column);
-  } finally {
-    second.close();
-  }
-});
-
-it("締めくくりを開いたまま再読込すると主に戻り、すぐ指示を書ける", async () => {
-  const first = mount();
-  try {
-    await find(mainTitle, "");
-    key(editor(mainTitle), " ", "z");
-    await find(closeTitle, "やめて会話に戻る");
-    expect(editor(closeTitle).contentDOM).toHaveFocus();
-  } finally {
-    first.close();
-  }
-  const second = mount();
-  try {
-    await find(mainTitle, "");
-    const main = editor(mainTitle);
-    expect(main.contentDOM).toHaveFocus();
-    key(main, "i");
-    expect(screen.getByRole("textbox", { name: "指示" })).toBeVisible();
   } finally {
     second.close();
   }

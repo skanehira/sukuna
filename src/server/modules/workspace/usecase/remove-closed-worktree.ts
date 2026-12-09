@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import type { ClosedWorktree, ClosingWorktreePlan } from "../../../../shared/lifecycle";
+import type { ClosedWorktree } from "../../../../shared/lifecycle";
 import type { WorktreeDependencies, WorktreeError, WorktreeRecord } from "../domain/worktree-ports";
 import { removeWorktree } from "./remove-worktree";
 
@@ -30,7 +30,6 @@ export async function removeClosedWorktree(
     conversationId: target.conversationId,
     background: target.background,
     requireClosed: target.kind === "closed",
-    planOnly: false,
   });
   if (removed.isErr()) {
     if (removed.error.code === "not_found") return null;
@@ -47,69 +46,7 @@ export async function removeClosedWorktree(
     case "background":
       return { name, result: "blocked", message: backgroundRetainedMessage };
     case "reopened":
-    case "planned":
       return null;
-  }
-}
-
-export async function planClosedWorktree(
-  conversationId: string,
-  deps: WorktreeDependencies,
-  deadline: AbortSignal,
-): Promise<ClosingWorktreePlan | null> {
-  const record = closedWorktreeRecord(conversationWorktree(conversationId, deps), deps);
-  if (!record) return null;
-  const base: Omit<ClosingWorktreePlan, "plan"> = {
-    name: basename(record.path),
-    branch: record.branch,
-    reason: null,
-    count: 0,
-    sample: [],
-    terminals: deps.terminals?.sessions.runningId(record.path) ? 1 : 0,
-  };
-  const unknown: ClosingWorktreePlan = { ...base, plan: "unknown" };
-  let abort = () => {};
-  const timeout = new Promise<null>((resolve) => {
-    abort = () => resolve(null);
-  });
-  deadline.addEventListener("abort", abort, { once: true });
-  try {
-    const planned = await Promise.race([
-      removeWorktree(record.id, deps, {
-        conversationId,
-        background: false,
-        requireClosed: false,
-        planOnly: true,
-      }),
-      timeout,
-    ]);
-    if (!planned) return unknown;
-    if (planned.isErr()) return planned.error.code === "not_found" ? null : unknown;
-    switch (planned.value.kind) {
-      case "planned": {
-        const headed = { ...base, branch: planned.value.branch };
-        const { conflict } = planned.value;
-        if (!conflict) return { ...headed, plan: "remove" };
-        const reason = retainedReason(conflict);
-        if (!reason || reason === "running") return unknown;
-        const details = conflict.details!;
-        return {
-          ...headed,
-          plan: "blocked",
-          reason,
-          ...(reason === "uncommitted" && { count: details.count, sample: details.sample }),
-        };
-      }
-      case "shared":
-        return { ...base, plan: "shared" };
-      case "background":
-        return { ...base, plan: "blocked", reason: "background" };
-      case "removed":
-      case "reopened":
-        return unknown;
-    }
-  } finally {
-    deadline.removeEventListener("abort", abort);
   }
 }
 

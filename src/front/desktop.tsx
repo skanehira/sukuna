@@ -188,19 +188,17 @@ export function mountDesktop(): void {
         issues.screenProject(route) ??
         worktrees.screenProject(route) ??
         settingsProject(inbox.projects, route),
-      lifecycle: {
-        api: createLifecycleApi(request),
-        openExternal: (url) => {
-          window.open(url, "_blank", "noopener,noreferrer");
-        },
-      },
+      lifecycle: { api: createLifecycleApi(request) },
       notifications: center,
       settingsChanged: () => {
         void settings.refresh().catch(reportSettingsError);
       },
     },
   );
-  const rowActions = { openClosing: conversations.openClosing, withdraw: inboxApi.withdraw };
+  const rowActions = {
+    closeConversation: conversations.closeConversation,
+    withdraw: inboxApi.withdraw,
+  };
   const stopBoardActions = registerBoardActions(controller, ["inbox", "project"]);
   const motion = reducedMotionPreference(window);
   const worktreeApi = createWorktreeApi(request);

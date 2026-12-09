@@ -728,3 +728,73 @@ it("ツリーにフォーカスがあるあいだに画面を移ると、ツリ�
   fireEvent.keyDown(tree, { key: "j" });
   expect(cursorText(tree)).toBe("t2");
 });
+
+it("機能が始めた溜めるあいだに押したキーは、フォーカスのある場所に届かずに溜まり、1 秒たっても捨てられず、渡すと押した順に渡る", async () => {
+  const app = await mount(tail("a"));
+  const hold = app.controller.holdKeys(() => {});
+  app.press({ key: "2" });
+  app.press(lastLine);
+  app.clock.now = 5000;
+  expect(app.cursor("画面 a")).toBe("a1");
+  await act(async () => hold.end(true));
+  await waitFor(() => expect(app.cursor("画面 a")).toBe("a2"));
+});
+
+it.each([
+  { label: "Esc", init: { key: "Escape" } },
+  { label: "Ctrl+[", init: { key: "[", ctrlKey: true } },
+])(
+  "機能が始めた溜めるあいだの $label は溜めずに始めた機能へ渡り、捨てて終えると溜めたキーは渡らず、その後のキーはフォーカスのある場所に届く",
+  async ({ init }) => {
+    const app = await mount(tail("a"));
+    let escaped = 0;
+    const hold = app.controller.holdKeys(() => (escaped += 1));
+    app.press(lastLine);
+    app.press(init);
+    await act(async () => hold.end(false));
+    app.press({ key: "2" });
+    app.press(lastLine);
+    await act(async () => {});
+    expect({ escaped, cursor: app.cursor("画面 a") }).toEqual({ escaped: 1, cursor: "a2" });
+  },
+);
+
+it("溜めたキーを渡している途中に、渡したキーで新しい溜めるあいだが始まると、まだ渡していないキーは新しいあいだに引き継がれる", async () => {
+  const app = await mount(tail("a"), {
+    keymap: [{ keys: "X", context: "normal", to: { action: "test.hold" } }],
+  });
+  const holds: { end(deliver: boolean): void }[] = [];
+  act(() => {
+    app.controller.actions.register({
+      name: "test.hold",
+      label: "溜める",
+      group: "そのほか",
+      where: "会話",
+      run: () => {
+        holds.push(app.controller.holdKeys(() => {}));
+      },
+    });
+  });
+  holds.push(app.controller.holdKeys(() => {}));
+  app.press({ key: "X" });
+  app.press({ key: "2" });
+  app.press(lastLine);
+  await act(async () => holds[0]!.end(true));
+  await waitFor(() => expect(holds).toHaveLength(2));
+  app.clock.now = 5000;
+  await act(async () => {});
+  expect(app.cursor("画面 a")).toBe("a1");
+  await act(async () => holds[1]!.end(true));
+  await waitFor(() => expect(app.cursor("画面 a")).toBe("a2"));
+});
+
+it("機能が始めた溜めるあいだにポインターで押すと、溜めたキーは捨てられ、溜めるあいだは続く", async () => {
+  const app = await mount(tail("a"));
+  const hold = app.controller.holdKeys(() => {});
+  app.press({ key: "3" });
+  fireEvent.pointerDown(document.body);
+  app.press(lastLine);
+  expect(app.cursor("画面 a")).toBe("a1");
+  await act(async () => hold.end(true));
+  await waitFor(() => expect(app.cursor("画面 a")).toBe("a5"));
+});

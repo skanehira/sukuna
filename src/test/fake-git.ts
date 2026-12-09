@@ -44,8 +44,6 @@ import { acquireRecordedGitLock, type LockObserver } from "../shared/workspace/r
 import { designStale, type DesignFile, type DesignReflectionPlan } from "../shared/api/design";
 import { diffLines, mergeLines } from "./line-merge";
 
-type ClosingPr = { number: number; title: string; url: string; state: string };
-
 const GITLINK = "\0gitlink ";
 export const gitlink = (sha: string) => `${GITLINK}${sha}`;
 
@@ -109,7 +107,6 @@ export class FakeGit {
   private anyBefore: ((method: string, args: unknown[]) => void | Promise<void>) | undefined;
   private anyAfter: ((method: string, args: unknown[]) => void | Promise<void>) | undefined;
   private prHeads = new Map<string, { state: string; head: string }>();
-  private closingPrs = new Map<string, ClosingPr[]>();
   private ignored = new Map<string, string[]>();
   private heldRefs = new Set<string>();
   private sequence = 0;
@@ -479,10 +476,6 @@ export class FakeGit {
     return this.filesAt(this.repository(repositoryPath), revision)?.[path] ?? null;
   }
 
-  scriptClosingPrs(branch: string, prs: ClosingPr[]): void {
-    this.closingPrs.set(branch, prs);
-  }
-
   scriptPrHead(url: string, state: string, head: string): void {
     this.prHeads.set(url, { state, head });
   }
@@ -669,42 +662,27 @@ export class FakeGit {
   }
 
   closingPort(): LifecycleDependencies["git"] {
-    return async (cwd, project, firstEventAt) => {
-      this.calls.push({ method: "closing", args: [cwd, project, firstEventAt] });
+    return async (cwd) => {
+      this.calls.push({ method: "closing", args: [cwd] });
       const tree = this.liveTrees()
         .filter((t) => cwd === t.path || cwd.startsWith(`${t.path}/`))
         .sort((a, b) => b.path.length - a.path.length)[0];
-      if (!tree) return { git: false, outputs: {}, remaining: {} };
+      if (!tree) return { git: false, remaining: {} };
       const head = this.headOf(tree);
-      const since = firstEventAt === null ? null : Math.floor(firstEventAt / 1000) + 1;
-      const commits =
-        since === null
-          ? []
-          : [...this.ancestors(head)]
-              .map((sha) => this.commits.get(sha)!)
-              .filter((commit) => commit.time >= since)
-              .sort((a, b) => b.time - a.time)
-              .map(({ sha, message }) => ({ hash: sha, subject: message }));
-      const prs =
-        !project.usesGithub || firstEventAt === null || tree.branch === project.defaultBranch
-          ? []
-          : this.scriptedClosingPrs(tree.branch);
       const known = new Set(
         [...tree.repository.remoteRefs.values()].flatMap((sha) => [...this.ancestors(sha)]),
       );
       return {
         git: true,
-        outputs: {
-          commits: { ok: true, ...limitClosingItems(commits, 50) },
-          prs: { ok: true, items: prs },
-        },
         remaining: {
           uncommitted: { ok: true, ...limitClosingItems(tree.uncommitted, 20) },
-          unpushed: {
-            ok: true,
-            count: [...this.ancestors(head)].filter((sha) => !known.has(sha)).length,
-            upstream: false,
-          },
+          ...(tree.repository.remote && {
+            unpushed: {
+              ok: true,
+              count: [...this.ancestors(head)].filter((sha) => !known.has(sha)).length,
+              upstream: false,
+            },
+          }),
         },
       };
     };
@@ -1127,12 +1105,6 @@ export class FakeGit {
       },
       recoverLocks: cleanup.recoverLocks,
     };
-  }
-
-  private scriptedClosingPrs(branch: string | null): ClosingPr[] {
-    const prs = branch === null ? undefined : this.closingPrs.get(branch);
-    if (!prs) throw new Error(`台本に無い PR の一覧です: ${branch}`);
-    return prs;
   }
 
   private instrument<T extends object>(port: T, prefix = ""): T {

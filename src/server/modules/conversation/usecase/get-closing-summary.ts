@@ -19,22 +19,10 @@ export async function getClosingSummary(
     .threads(id)
     .filter(({ runState }) => isWorking(runState))
     .map(({ id, title, runState }) => ({ id, title, runState }));
-  const [git, files, worktree] = await Promise.all([
-    deps.git(source.conversation.cwd, source.project, source.firstEventAt),
-    deps.changedFiles(id),
-    deps.worktree.plan(id),
-  ]);
+  const git = await deps.git(source.conversation.cwd);
   return ok({
-    working: isWorking(source.conversation.runState),
-    outputs: {
-      issues: { ok: true, items: source.createdIssues },
-      files: files.isOk()
-        ? { ok: true, items: files.value }
-        : { ok: false, error: files.error.message },
-      ...git.outputs,
-    },
+    runState: source.conversation.runState,
     remaining: { stock: source.stock, runningThreads, ...git.remaining },
-    worktree,
     git: git.git,
   });
 }

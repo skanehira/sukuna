@@ -3,18 +3,12 @@ import { join, resolve } from "node:path";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
 import type { OpenedDatabase } from "../../../../shared/db/open";
-import type { GhRunner } from "../../../../shared/gh/gh-runner";
 import { releaseReservationSchema } from "../../../../shared/ipc";
 import type { Logger } from "../../../../shared/log";
 import { runnerUnavailable, type RunnerLink } from "../../../runner-link";
 import { createClosingGitCli, createGitCli } from "../../workspace/adapter/git-cli";
-import type { WorkspaceDependencies } from "../../workspace/domain/ports";
 import type { WorktreeDependencies } from "../../workspace/domain/worktree-ports";
-import { listChanges } from "../../workspace/usecase/list-changes";
-import {
-  planClosedWorktree,
-  removeClosedWorktree,
-} from "../../workspace/usecase/remove-closed-worktree";
+import { removeClosedWorktree } from "../../workspace/usecase/remove-closed-worktree";
 import {
   lifecycleConflict,
   lifecycleMissing,
@@ -28,10 +22,7 @@ export function createLifecycleDependencies(options: {
   database: () => OpenedDatabase;
   home: string;
   runner: Pick<RunnerLink, "forward">;
-  workspace: WorkspaceDependencies;
   worktrees: WorktreeDependencies;
-  worktreeDeadline?: () => AbortSignal;
-  gh: GhRunner;
   git?: LifecycleDependencies["git"];
   log: Logger;
   now: LifecycleDependencies["now"];
@@ -41,7 +32,6 @@ export function createLifecycleDependencies(options: {
   const running = new Map<string, Promise<unknown>>();
   const repository = createLifecycleRepository(options.database);
   const worktrees = options.worktrees;
-  const deadline = options.worktreeDeadline ?? (() => AbortSignal.timeout(10_000));
   return {
     repository,
     worktree: {
@@ -58,11 +48,8 @@ export function createLifecycleDependencies(options: {
           { kind: "deleted", conversationId, worktreeId, background },
           worktrees,
         ),
-      plan: (conversationId) => planClosedWorktree(conversationId, worktrees, deadline()),
     },
-    git: options.git ?? createClosingGitCli(createGitCli(), options.gh),
-    changedFiles: async (id) =>
-      (await listChanges(id, options.workspace)).map(({ files }) => files.map(({ path }) => path)),
+    git: options.git ?? createClosingGitCli(createGitCli()),
     async reserve(id, onlyIdle) {
       const path = `/conversations/${encodeURIComponent(id)}/release`;
       const response = await options.runner.forward("POST", path + "/reserve", {

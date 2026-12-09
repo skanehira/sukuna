@@ -91,7 +91,7 @@ export function pageOptions(store: InboxStore, controller: BufferController): Bo
     store,
     controller,
     rows: {
-      openClosing: () => {
+      closeConversation: () => {
         throw Error("not used");
       },
       withdraw: async () => {

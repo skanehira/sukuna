@@ -42,7 +42,7 @@ function terminalTree(terminals: { open?: () => Promise<void>; end?: () => Promi
   const stop = registerTreeActions(
     controller,
     store,
-    { openClosing: vi.fn(), withdraw: vi.fn() },
+    { closeConversation: vi.fn(), withdraw: vi.fn() },
     actions,
   );
   const result = render(
@@ -167,12 +167,12 @@ function urgentTree(
   const { store, api } = inboxFixture();
   api.projects.mockResolvedValue(urgentData());
   const navigate = vi.fn();
-  const openClosing = vi.fn();
+  const closeConversation = vi.fn();
   const controller = new BufferController({ navigate });
   const stop = registerTreeActions(
     controller,
     store,
-    { openClosing, withdraw: vi.fn() },
+    { closeConversation, withdraw: vi.fn() },
     noTerminals,
   );
   const result = render(
@@ -190,7 +190,7 @@ function urgentTree(
       main={<p>主</p>}
     />,
   );
-  return { store, api, controller, navigate, openClosing, stop, result };
+  return { store, api, controller, navigate, closeConversation, stop, result };
 }
 
 function cursorOn(
@@ -397,7 +397,7 @@ describe("左のツリー", () => {
     {
       text: "  › 会話: 壁打ち  shop-api",
       url: "/conversations/c",
-      closing: [["c", "壁打ち", "tree"]],
+      closing: [["c", "壁打ち"]],
       confirmation: null,
     },
     {
@@ -416,7 +416,7 @@ describe("左のツリー", () => {
       press(view.contentDOM, "dd");
       expect({
         navigate: tree.navigate.mock.calls,
-        closing: tree.openClosing.mock.calls,
+        closing: tree.closeConversation.mock.calls,
         confirmation: tree.controller.snapshot().confirmation?.text ?? null,
       }).toEqual({ navigate: [[url]], closing, confirmation });
       act(() => tree.stop());
@@ -456,7 +456,7 @@ describe("左のツリー", () => {
     const stop = registerTreeActions(
       controller,
       store,
-      { openClosing: vi.fn(), withdraw },
+      { closeConversation: vi.fn(), withdraw },
       noTerminals,
     );
     const result = render(

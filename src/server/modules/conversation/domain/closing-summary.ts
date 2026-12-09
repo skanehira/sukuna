@@ -1,30 +1,3 @@
-import { z } from "zod";
-import { closingPrSchema } from "../../../../shared/lifecycle";
-
-export function parseClosingCommits(output: string): { hash: string; subject: string }[] {
-  return output
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => {
-      const dateEnd = line.indexOf("\t");
-      const hashEnd = line.indexOf("\t", dateEnd + 1);
-      const timestamp = line.slice(0, dateEnd);
-      const at = Number(timestamp);
-      const hash = line.slice(dateEnd + 1, hashEnd);
-      if (
-        dateEnd < 0 ||
-        hashEnd < 0 ||
-        !/^\d+$/.test(timestamp) ||
-        !Number.isSafeInteger(at) ||
-        !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(hash)
-      )
-        throw new Error("git log の結果を読み取れませんでした");
-      return { at, hash, subject: line.slice(hashEnd + 1) };
-    })
-    .sort((a, b) => b.at - a.at)
-    .map(({ hash, subject }) => ({ hash, subject }));
-}
-
 export function parseUncommittedPaths(output: string): string[] {
   const tokens = output.split("\0");
   const paths: string[] = [];
@@ -44,21 +17,6 @@ export function parseClosingCount(output: string): number {
   if (!/^\d+$/.test(value) || !Number.isSafeInteger(count))
     throw new Error("git rev-list の結果を読み取れませんでした");
   return count;
-}
-
-const closingPrRows = z.array(
-  closingPrSchema.extend({ createdAt: z.iso.datetime({ offset: true }) }),
-);
-export function parseClosingPrs(output: string, firstEventAt: number) {
-  const rows = closingPrRows.safeParse(JSON.parse(output));
-  if (!rows.success) throw new Error("gh の結果を読み取れませんでした");
-  return {
-    received: rows.data.length,
-    reachedStart: rows.data.some(({ createdAt }) => Date.parse(createdAt) <= firstEventAt),
-    items: rows.data
-      .filter(({ createdAt }) => Date.parse(createdAt) > firstEventAt)
-      .map(({ number, title, url, state }) => ({ number, title, url, state })),
-  };
 }
 
 export function limitClosingItems<T>(items: T[], limit: number) {

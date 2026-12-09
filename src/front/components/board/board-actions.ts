@@ -4,7 +4,7 @@ import type { ActionContext } from "../../buffer/keymap/registry";
 import { ConversationApiError } from "../../lib/conversation/api";
 
 export type CardActions = {
-  openClosing: (id: string, title: string, origin: string) => void;
+  closeConversation: (id: string, title: string) => void;
   withdraw: (id: string) => Promise<{ stoppedDependents: number[] }>;
   removeWorktree: (id: string) => Promise<unknown>;
   forgetWorktree: (projectId: string, worktreeId: string) => void;
@@ -83,7 +83,7 @@ export function registerCardActions(
         const issue = card.issue;
         if (issue === null) {
           if (column === "done") controller.notify(closedConversationNotice, "error");
-          else actions.openClosing(card.id, card.title.replace(/^会話: /, ""), context.window);
+          else actions.closeConversation(card.id, card.title.replace(/^会話: /, ""));
           return true;
         }
         if (issue.state !== "done" && issue.state !== "withdrawn") {

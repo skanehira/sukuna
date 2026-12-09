@@ -5,7 +5,6 @@ import type {
   ClosedWorktree,
   ClosingIssue,
   ClosingSummary,
-  ClosingWorktreePlan,
   ListedConversation,
   SearchResult,
 } from "../../../../shared/lifecycle";
@@ -41,17 +40,12 @@ export type ConversationRecord = ListedConversation & {
 };
 export type ClosingSource = {
   conversation: ConversationRecord;
-  firstEventAt: number | null;
-  createdIssues: ClosingIssue[];
   stock: ClosingSummary["remaining"]["stock"];
-  project: { defaultBranch: string; usesGithub: boolean };
 };
 
-type NonGitOutputs = Pick<ClosingSummary["outputs"], "issues" | "files">;
 type NonGitRemaining = Pick<ClosingSummary["remaining"], "stock" | "runningThreads">;
 export type ClosingGitSummary = {
   git: boolean;
-  outputs: Omit<ClosingSummary["outputs"], keyof NonGitOutputs>;
   remaining: Omit<ClosingSummary["remaining"], keyof NonGitRemaining>;
 };
 export type Reservation = { id: string; token: string; complete(): Promise<void> };
@@ -87,18 +81,12 @@ export interface ClosedWorktreePort {
     conversationId: string,
     workspace: ClosingWorkspace,
   ): Promise<ClosedWorktree | null>;
-  plan(conversationId: string): Promise<ClosingWorktreePlan | null>;
 }
 
 export interface LifecycleDependencies {
   repository: LifecycleRepository;
   worktree: ClosedWorktreePort;
-  git(
-    cwd: string,
-    project: ClosingSource["project"],
-    firstEventAt: number | null,
-  ): Promise<ClosingGitSummary>;
-  changedFiles(id: string): Promise<Result<string[], { message: string }>>;
+  git(cwd: string): Promise<ClosingGitSummary>;
   reserve(id: string, onlyIdle: boolean): Promise<Result<Reservation, LifecycleError>>;
   withdraw(target: WithdrawalTarget): Promise<void>;
   removeImages(id: string): Promise<void>;

@@ -1,21 +1,6 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vite-plus/test";
-import { limitClosingItems, parseClosingCommits, parseUncommittedPaths } from "./closing-summary";
-
-const hash = fc
-  .array(fc.constantFrom(..."0123456789abcdef".split("")), { minLength: 40, maxLength: 40 })
-  .map((characters) => characters.join(""));
-const subject = fc.stringMatching(/^[a-zA-Z\d \t]*$/);
-
-test.prop([fc.array(fc.record({ at: fc.nat(), hash, subject }), { minLength: 1, maxLength: 20 })])(
-  "git log の出力から全件のハッシュと件名を時刻の新しい順で返す",
-  (commits) => {
-    const lines = commits.map(({ at, hash, subject }) => `${at}\t${hash}\t${subject}\n`).join("");
-    expect(parseClosingCommits(lines)).toEqual(
-      commits.toSorted((a, b) => b.at - a.at).map(({ hash, subject }) => ({ hash, subject })),
-    );
-  },
-);
+import { limitClosingItems, parseUncommittedPaths } from "./closing-summary";
 
 const path = fc.stringMatching(/^[a-zA-Z\d/_ .-]{1,20}$/);
 const changed = fc

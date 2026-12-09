@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { InboxCard, InboxResponse, ProjectsResponse } from "../../../shared/inbox/schema";
+import type { ClosingSummary } from "../../../shared/lifecycle";
 import { App, type ScreenLoader } from "../../App";
 import { createBrowserController } from "../../lib/browser";
 import { createConversationApi } from "../../lib/conversation/api";
@@ -21,31 +22,27 @@ import { ProjectPage } from "../../pages/project";
 import { createNavigation } from "../../shell/navigation";
 import { Tree, registerTreeActions } from "../tree";
 import { lineView } from "../../items/item-window.test-support";
-import { itemRows } from "../../items/item-window.test-support";
 
 vi.setConfig({ testTimeout: 15_000 });
 
 const tree = "sukuna";
 const inboxTitle = "一覧";
 const projectTitle = "shop-api";
-const closing = (title: string) => "会話を締めくくる: " + title;
-const emptySummary = {
-  working: false,
-  outputs: {
-    issues: { ok: true, items: [] },
-    files: { ok: true, items: [] },
-    commits: { ok: true, items: [], more: 0 },
-    prs: { ok: true, items: [] },
-  },
+const emptySummary: ClosingSummary = {
+  runState: "idle",
   remaining: {
     uncommitted: { ok: true, items: [], more: 0 },
     unpushed: { ok: true, count: 0, upstream: true },
     stock: { questions: 0, instructions: 0 },
     runningThreads: [],
   },
-  worktree: null,
   git: true,
 };
+const leftover: ClosingSummary = {
+  ...emptySummary,
+  remaining: { ...emptySummary.remaining, stock: { questions: 1, instructions: 0 } },
+};
+const dialog = () => screen.queryByRole("dialog", { name: "会話を閉じますか?" });
 type Request = { method: string; path: string };
 type Data = { inbox: InboxResponse; projects: ProjectsResponse; project: InboxResponse };
 
@@ -174,7 +171,7 @@ afterEach(() => {
 function mount(
   url: string,
   data = initialData(),
-  respond?: (request: Request) => Response | undefined,
+  respond?: (request: Request) => Response | Promise<Response> | undefined,
 ) {
   window.history.replaceState({}, "", url);
   const requests: Request[] = [];
@@ -182,7 +179,7 @@ function mount(
     const path = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = init?.method ?? "GET";
     requests.push({ method, path });
-    const custom = respond?.({ method, path });
+    const custom = await respond?.({ method, path });
     if (custom) return custom;
     if (path === "/api/inbox") return Response.json(structuredClone(data.inbox));
     if (path === "/api/projects") return Response.json(structuredClone(data.projects));
@@ -228,9 +225,12 @@ function mount(
     browser.controller,
     { clientId: "test", id: () => "msg", now: () => 120_000, schedule: timer },
     () => socket,
-    { inbox, lifecycle: { api: createLifecycleApi(fetcher), openExternal: () => {} } },
+    { inbox, lifecycle: { api: createLifecycleApi(fetcher) } },
   );
-  const rowActions = { openClosing: workspace.openClosing, withdraw: inboxApi.withdraw };
+  const rowActions = {
+    closeConversation: workspace.closeConversation,
+    withdraw: inboxApi.withdraw,
+  };
   const stops = [
     workspace.start(),
     registerBoardActions(browser.controller, ["inbox", "project"]),
@@ -327,84 +327,114 @@ const closeRequests = (requests: Request[]) =>
   requests.filter(({ method, path }) => method === "POST" && path.endsWith("/close"));
 
 it.each([
-  ["一覧", "/", inboxTitle, "会話: 予約 API の壁打ち", "予約 API の壁打ち"],
-  ["ツリー", "/", tree, "会話: (題名なし)", "(題名なし)"],
-  ["プロジェクトの画面", "/projects/p", projectTitle, "会話: (題名なし)", "(題名なし)"],
+  ["一覧", "/", inboxTitle, "main", "会話: 予約 API の壁打ち", "c1", "予約 API の壁打ち"],
+  ["ツリー", "/", tree, "tree", "会話: (題名なし)", "c2", "(題名なし)"],
+  [
+    "プロジェクトの画面",
+    "/projects/p",
+    projectTitle,
+    "main",
+    "会話: (題名なし)",
+    "c2",
+    "(題名なし)",
+  ],
 ])(
-  "%s の会話の行で dd を押すと、主の画面を変えずに右に「会話を締めくくる: <題名>」を開く",
-  async (_place, url, region, line, title) => {
+  "（US-076）%s の、残りの無い会話の行で dd を押すと、会話を開かずに確認を出さずに閉じ、その画面のまま行が外れる",
+  async (_place, url, region, side, line, id, title) => {
     const app = mount(url);
     await find(region, line);
     key(choose(region, line), "d", "d");
-    const right = await screen.findByRole("region", { name: closing(title) });
-    await waitFor(() => expect(editor(closing(title)).hasFocus).toBe(true));
-    expect(right).toBeVisible();
-    expect(location.pathname).toBe(url);
-    expect(app.requests.filter(({ path }) => path.startsWith("/api/conversations/"))).toEqual([
-      {
-        method: "GET",
-        path: `/api/conversations/${title === "(題名なし)" ? "c2" : "c1"}/closing-summary`,
-      },
-    ]);
+    await waitFor(() =>
+      expect(app.notify).toHaveBeenCalledWith(
+        `会話: ${title} を閉じました。Space b の一覧から開き直せます`,
+        "info",
+      ),
+    );
+    await waitFor(() => expect(lines(region)).not.toContainEqual(expect.stringContaining(line)));
+    expect({
+      requests: app.requests.filter(({ path }) => path.startsWith("/api/conversations/")),
+      dialog: dialog(),
+      url: location.pathname,
+      active: app.controller.snapshot().active,
+    }).toEqual({
+      requests: [
+        { method: "GET", path: `/api/conversations/${id}/closing-summary` },
+        { method: "POST", path: `/api/conversations/${id}/close` },
+      ],
+      dialog: null,
+      url,
+      active: side,
+    });
   },
 );
-
-function menuTexts(region: string) {
-  const window = editor(region).contentDOM;
-  return itemRows(window)
-    .filter((row) => row.dataset.kind === "menu")
-    .map((row) => row.querySelector(".item-text")?.textContent ?? "");
-}
-
-it("（US-076）一覧の行から開いた締めくくりで「やめて戻る」を選ぶと、閉じずに一覧の行へカーソルを戻す", async () => {
-  const app = mount("/");
-  await find(inboxTitle, "会話: 予約 API の壁打ち");
-  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "やめて戻る");
-  expect(menuTexts(right)).toEqual(["1  この会話を閉じる", "2  やめて戻る"]);
-  key(choose(right, "やめて戻る"), "Enter");
-  await waitFor(() => expect(app.controller.right.current).toBeNull());
-  expect(app.controller.snapshot().active).toBe("main");
-  expect(app.controller.currentLine()?.id).toBe("conversation:c1");
-  expect(closeRequests(app.requests)).toEqual([]);
-});
-
-it("一覧の行から開いた締めくくりで閉じると、一覧のまま読み直して行を外し、お知らせに行の題名を出す", async () => {
-  const app = mount("/");
-  await find(inboxTitle, "会話: 予約 API の壁打ち");
-  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "この会話を閉じる");
-  key(choose(right, "この会話を閉じる"), "Enter");
-  await waitFor(() =>
-    expect(app.notify).toHaveBeenCalledWith(
-      "会話: 予約 API の壁打ち を閉じました。Space b の一覧から開き直せます",
-      "info",
-    ),
+it("（US-076）一覧の会話の行の dd で出たモーダルで n を押すと、閉じずに一覧に残り、カーソルが一覧の行に戻る", async () => {
+  const app = mount("/", initialData(), ({ path }) =>
+    path.endsWith("/closing-summary") ? Response.json(leftover) : undefined,
   );
-  expect(closeRequests(app.requests)).toEqual([
-    { method: "POST", path: "/api/conversations/c1/close" },
+  await find(inboxTitle, "会話: 予約 API の壁打ち");
+  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  act(() => {
+    fireEvent.keyDown(dialog()!, { key: "n" });
+  });
+  expect({
+    dialog: dialog(),
+    active: app.controller.snapshot().active,
+    line: app.controller.currentLine()?.id,
+    closes: closeRequests(app.requests),
+  }).toEqual({ dialog: null, active: "main", line: "conversation:c1", closes: [] });
+});
+it("モーダルを出したまま別の画面へ移っても、移った先の会話の行の dd で残りを確かめ直す", async () => {
+  const app = mount("/", initialData(), ({ path }) =>
+    path.endsWith("/closing-summary") ? Response.json(leftover) : undefined,
+  );
+  await find(inboxTitle, "会話: 予約 API の壁打ち");
+  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  await act(async () => app.controller.navigate("/projects/p"));
+  await find(projectTitle, "会話: (題名なし)");
+  key(choose(projectTitle, "会話: (題名なし)"), "d", "d");
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([
+    { method: "GET", path: "/api/conversations/c1/closing-summary" },
+    { method: "GET", path: "/api/conversations/c2/closing-summary" },
   ]);
-  expect(location.pathname).toBe("/");
-  await waitFor(() =>
-    expect(app.controller.windowLines("main").map((line) => line.id)).toEqual([
-      "conversation:c2",
-      "issue:i1",
-    ]),
+});
+it("残りを確かめているあいだに別のウィンドウへ移っても、モーダルでやめると dd を押したウィンドウの行へ戻る", async () => {
+  let resolveSummary: (response: Response) => void = () => {};
+  const app = mount("/", initialData(), ({ path }) =>
+    path.endsWith("/closing-summary")
+      ? new Promise<Response>((resolve) => {
+          resolveSummary = resolve;
+        })
+      : undefined,
   );
-  expect(app.controller.right.current).toBeNull();
-  expect(app.controller.snapshot().active).toBe("main");
+  await find(inboxTitle, "会話: 予約 API の壁打ち");
+  await find(tree, "会話: 予約 API の壁打ち");
+  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
+  act(() => app.controller.focus("tree"));
+  await act(async () => resolveSummary(Response.json(leftover)));
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  act(() => {
+    fireEvent.keyDown(dialog()!, { key: "n" });
+  });
+  expect({
+    active: app.controller.snapshot().active,
+    line: app.controller.currentLine()?.id,
+  }).toEqual({ active: "main", line: "conversation:c1" });
 });
 
-it("ツリーの行から開いた締めくくりで閉じると、プロジェクトの画面とツリーを読み直し、カーソルをツリーへ戻す", async () => {
-  const app = mount("/projects/p");
+it("ツリーの会話の行の dd で出たモーダルで y を押すと閉じ、プロジェクトの画面とツリーを読み直し、カーソルをツリーへ戻す", async () => {
+  const app = mount("/projects/p", initialData(), ({ path }) =>
+    path.endsWith("/closing-summary") ? Response.json(leftover) : undefined,
+  );
   await find(projectTitle, "会話: 予約 API の壁打ち");
   await find(tree, "会話: 予約 API の壁打ち");
   key(choose(tree, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "この会話を閉じる");
-  key(choose(right, "この会話を閉じる"), "Enter");
+  await waitFor(() => expect(dialog()).not.toBeNull());
+  act(() => {
+    fireEvent.keyDown(dialog()!, { key: "y" });
+  });
   await waitFor(() => expect(lines(tree)).not.toContain("?会話: 予約 API の壁打ち"));
   expect(lines(tree)).toEqual([
     "一覧",
@@ -426,15 +456,11 @@ it("ツリーの行から開いた締めくくりで閉じると、プロジェ�
   expect(location.pathname).toBe("/projects/p");
   expect(app.controller.snapshot().active).toBe("tree");
 });
-
 it("ツリーの行から、主に開いている会話を閉じると一覧へ移る", async () => {
   const app = mount("/conversations/c1");
   await screen.findByRole("region", { name: "会話: 予約 API の壁打ち" });
   await find(tree, "会話: 予約 API の壁打ち");
   key(choose(tree, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "この会話を閉じる");
-  key(choose(right, "この会話を閉じる"), "Enter");
   await waitFor(() => expect(location.pathname).toBe("/"));
   await screen.findByRole("region", { name: inboxTitle });
   expect(closeRequests(app.requests)).toEqual([
@@ -442,51 +468,50 @@ it("ツリーの行から、主に開いている会話を閉じると一覧へ�
   ]);
 });
 
-it("締めくくりを開いたまま別の会話の行で dd を押すと右を切り替え、Ctrl+h で前の会話の締めくくりへ戻らない", async () => {
-  const app = mount("/");
-  await find(inboxTitle, "会話: 予約 API の壁打ち");
-  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
-  await find(closing("予約 API の壁打ち"), "この会話を閉じる");
-  key(choose(inboxTitle, "会話: 在庫の相談"), "d", "d");
-  const next = closing("在庫の相談");
-  await find(next, "この会話を閉じる");
-  expect(app.controller.right.current).toMatchObject({ view: "closing", target: "c2" });
-  act(() => {
-    fireEvent.keyDown(editor(next).contentDOM, { key: "h", ctrlKey: true });
-  });
-  await waitFor(() => expect(app.controller.right.current).toBeNull());
-  expect(closeRequests(app.requests)).toEqual([]);
-});
-
-it("一覧の行から開いた締めくくりを、ツリーの同じ会話の行の dd で開き直してからやめると、カーソルをツリーへ戻す", async () => {
-  const app = mount("/");
-  await find(inboxTitle, "会話: 予約 API の壁打ち");
-  await find(tree, "会話: 予約 API の壁打ち");
-  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "やめて戻る");
-  key(choose(tree, "会話: 予約 API の壁打ち"), "d", "d");
-  await waitFor(() => expect(editor(right).hasFocus).toBe(true));
-  key(choose(right, "やめて戻る"), "Enter");
-  await waitFor(() => expect(app.controller.right.current).toBeNull());
-  expect(app.controller.snapshot().active).toBe("tree");
-  expect(closeRequests(app.requests)).toEqual([]);
-});
-
-it("ツリーの行の dd で締めくくりの確認を開き、Space m でツリーを閉じてから q で確認を閉じると、主のウィンドウが操作中になる", async () => {
-  const app = mount("/");
-  await find(tree, "会話: 予約 API の壁打ち");
-  key(choose(tree, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "やめて戻る");
-  await waitFor(() => expect(editor(right).hasFocus).toBe(true));
-  key(editor(right), " ", "m");
-  expect(screen.queryByRole("region", { name: tree })).toBeNull();
-  key(editor(right), "q");
-  await waitFor(() => expect(app.controller.right.current).toBeNull());
-  expect(app.controller.snapshot().active).toBe("main");
-  expect(closeRequests(app.requests)).toEqual([]);
-});
+it.each([
+  {
+    label: "閉じ終えた",
+    reply: () => Response.json({ closedAt: 100_000, worktree: null }),
+    notice: ["会話: 予約 API の壁打ち を閉じました。Space b の一覧から開き直せます", "info"],
+  },
+  {
+    label: "閉じられなかった",
+    reply: () =>
+      Response.json(
+        { error: { code: "runner_unavailable", message: "ランナーにつながりません" } },
+        { status: 503 },
+      ),
+    notice: ["ランナーにつながりません", "error"],
+  },
+])(
+  "一覧で dd j dd と続けて押すと、確かめるあいだのキーは溜まって次の会話の確かめに移り、前の会話を「$label」の応答はメッセージだけで伝わる",
+  async ({ reply, notice }) => {
+    const summaries = new Map<string, (response: Response) => void>();
+    const closes = new Map<string, (response: Response) => void>();
+    const app = mount("/", initialData(), ({ method, path }) => {
+      const id = path.split("/")[3]!;
+      if (path.endsWith("/closing-summary"))
+        return new Promise<Response>((resolve) => summaries.set(id, resolve));
+      if (method === "POST" && path.endsWith("/close"))
+        return new Promise<Response>((resolve) => closes.set(id, resolve));
+    });
+    await find(inboxTitle, "会話: 予約 API の壁打ち");
+    key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d", "j", "d", "d");
+    await waitFor(() => expect([...summaries.keys()]).toEqual(["c1"]));
+    await act(async () => summaries.get("c1")!(Response.json(emptySummary)));
+    await waitFor(() => expect([...summaries.keys()]).toEqual(["c1", "c2"]));
+    await act(async () => closes.get("c1")!(reply()));
+    await waitFor(() => expect(app.notify).toHaveBeenLastCalledWith(...notice));
+    await act(async () => summaries.get("c2")!(Response.json(emptySummary)));
+    await waitFor(() =>
+      expect(closeRequests(app.requests)).toEqual([
+        { method: "POST", path: "/api/conversations/c1/close" },
+        { method: "POST", path: "/api/conversations/c2/close" },
+      ]),
+    );
+    expect(location.pathname).toBe("/");
+  },
+);
 
 it.each([
   ["一覧", inboxTitle, "#42 在庫の引き当て"],
@@ -570,7 +595,7 @@ it.each([
     "会話: 予約 API の壁打ち",
   ],
 ])(
-  "%s の会話と issue 以外の行の dd では何も起きず、会話の行の dd では締めくくりを開く",
+  "%s の会話と issue 以外の行の dd では何も起きず、会話の行の dd ではその会話を閉じる",
   async (_place, url, region, rows, conversation) => {
     const app = mount(url);
     await find(region, conversation);
@@ -586,12 +611,16 @@ it.each([
       }).toEqual({ confirmation: null, right: null, notices: [], url });
     }
     key(choose(region, conversation), "d", "d");
-    await screen.findByRole("region", { name: closing("予約 API の壁打ち") });
+    await waitFor(() =>
+      expect(closeRequests(app.requests)).toEqual([
+        { method: "POST", path: "/api/conversations/c1/close" },
+      ]),
+    );
   },
 );
 
-it("行から開いた締めくくりを取得できないときは、q で dd を押した画面へ戻れることを示す", async () => {
-  mount("/", initialData(), ({ path }) =>
+it("一覧の会話の行の dd で残りを確かめられないときは、エラーのメッセージに応答の理由を出し、閉じない", async () => {
+  const app = mount("/", initialData(), ({ path }) =>
     path.endsWith("/closing-summary")
       ? Response.json(
           { error: { code: "runner_unavailable", message: "ランナーにつながりません" } },
@@ -601,7 +630,8 @@ it("行から開いた締めくくりを取得できないときは、q で dd �
   );
   await find(inboxTitle, "会話: 予約 API の壁打ち");
   key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
-  const right = closing("予約 API の壁打ち");
-  await find(right, "ランナーにつながりません");
-  expect(lines(right)).toEqual(["ランナーにつながりません", "q で戻る"]);
+  await waitFor(() =>
+    expect(app.notify).toHaveBeenLastCalledWith("ランナーにつながりません", "error"),
+  );
+  expect(closeRequests(app.requests)).toEqual([]);
 });

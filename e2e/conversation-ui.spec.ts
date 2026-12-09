@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import type { Event, Snapshot } from "../src/front/lib/conversation/types";
-import type { ClosingSummary } from "../src/front/lib/lifecycle/api";
+import type { StockItem } from "../src/shared/stock";
 import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
@@ -66,29 +66,36 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
       },
     },
   ];
-  const summary: ClosingSummary = {
-    working: false,
-    git: true,
-    outputs: {
-      issues: { ok: true, items: [] },
-      files: { ok: true, items: [] },
-      commits: { ok: true, items: [], more: 0 },
-      prs: { ok: true, items: [] },
-    },
-    remaining: {
-      uncommitted: { ok: true, items: [], more: 0 },
-      unpushed: { ok: true, count: 0, upstream: true },
-      stock: { questions: 0, instructions: 0 },
-      runningThreads: [],
-    },
-    worktree: null,
+  const quote: StockItem["quote"] = {
+    kind: "conversation",
+    mode: "line",
+    text: "確認したいことがあります。",
+    start: { line: 0, col: 0, seq: 1 },
+    end: { line: 0, col: 13, seq: 1 },
   };
+  const stocked = (id: string, kind: StockItem["kind"], text: string): StockItem => ({
+    id,
+    conversationId: "c1",
+    kind,
+    text,
+    quote,
+    state: "stocked",
+    stale: false,
+    sentAt: null,
+    sentSeq: null,
+    thread: null,
+    githubCommentUrl: null,
+  });
+  const stock = [
+    stocked("s1", "question", "定期処理で足りる?"),
+    stocked("s2", "instruction", "次の処理で戻す"),
+  ];
   await page.routeWebSocket("**/ws", () => {});
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {
       const path = new URL(route.request().url()).pathname;
-      if (path === "/api/conversations/c1/stock") return route.fulfill({ json: { items: [] } });
+      if (path === "/api/conversations/c1/stock") return route.fulfill({ json: { items: stock } });
       if (path === "/api/conversations/c1/threads") return route.fulfill({ json: { threads: [] } });
       if (
         path === "/api/me" ||
@@ -105,7 +112,6 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
             ],
           },
         });
-      if (path === "/api/conversations/c1/closing-summary") return route.fulfill({ json: summary });
       if (path === "/api/conversations/c1/read") return route.fulfill({ status: 204 });
       if (path === "/api/conversations/c1/recap")
         return route.fulfill({
@@ -114,7 +120,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
             pendingPermission: null,
             backgroundWait: null,
             draft: { exists: false },
-            counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
+            counts: { stock: 2, threads: 0, activeThreads: 0, queue: 0 },
             lastReadSeq: 2,
             lastPosition: null,
           },
@@ -171,28 +177,26 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
   await expect(choice).toHaveText(/^4\s+回答をまとめて送る/);
 
   await page.keyboard.press("Space");
-  await page.keyboard.press("z");
-  const closing = page.getByRole("region", { name: "会話を締めくくる", exact: true });
-  const buttons = closing.locator('[role="option"][data-kind="menu"]');
-  await expect(buttons).toHaveCount(2);
-  const selected = closing.locator('[role="option"][aria-selected="true"]');
-  const onButton = closing.locator('[role="option"][data-kind="menu"][aria-selected="true"]');
+  await page.keyboard.press("l");
+  const stockWindow = page.getByRole("region", { name: "ストック: 在庫の戻し方", exact: true });
+  const buttons = stockWindow.locator('[role="option"][data-kind="menu"]');
+  await expect(buttons).toHaveCount(3);
+  const selected = stockWindow.locator('[role="option"][aria-selected="true"]');
+  const onButton = stockWindow.locator('[role="option"][data-kind="menu"][aria-selected="true"]');
   await expect(selected).toHaveCount(1);
-  const opened = (await selected.getAttribute("data-line")) ?? "";
   await page.keyboard.press("g");
   await page.keyboard.press("g");
-  await expect(selected).not.toHaveAttribute("data-line", opened);
   while ((await onButton.count()) === 0) {
     const before = (await selected.textContent()) ?? "";
     await page.keyboard.press("j");
     await expect(selected).not.toHaveText(before);
   }
   await page.keyboard.press("l");
-  await expect(onButton).toHaveText("2  やめて会話に戻る");
+  await expect(onButton).toHaveText(/^2\s+質問だけ送る/);
   expect([await style(buttons.nth(1)), await style(buttons.nth(0))]).toEqual([
     { selBackground: true, accentOutline: true },
     { selBackground: false, accentOutline: false },
   ]);
-  await capture(page, "締めくくりの確認のボタンの並び");
+  await capture(page, "ストックの送るボタンの並び");
   expect(errors).toEqual([]);
 });

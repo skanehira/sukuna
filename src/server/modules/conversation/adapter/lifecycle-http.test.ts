@@ -110,16 +110,6 @@ async function fixture(
   await expect.poll(() => connected).toBe(true);
   const inboxChanges: string[][] = [];
   const withdrawals: { ids: string[]; present: unknown[] }[] = [];
-  const pull = {
-    number: 7,
-    title: "変更",
-    url: "https://github.com/example/project/pull/7",
-    state: "OPEN",
-    createdAt: committedAt,
-  };
-  fake.scriptClosingPrs("topic", [
-    { number: pull.number, title: pull.title, url: pull.url, state: pull.state },
-  ]);
   let beforeReserve: (() => Promise<void>) | undefined;
   let beforeComplete: ((path: string) => Promise<void>) | undefined;
   let beforeWithdraw: (() => Promise<void>) | undefined;
@@ -161,17 +151,11 @@ async function fixture(
         },
       },
       git: options.closing ?? fake.closingPort(),
-      workspace: createWorkspaceDependencies(() => database.db),
       worktrees: createWorktreeDependencies(() => database, {
         git: fake.worktreePort(),
         inboxChanged: () => {},
       }),
       log: () => {},
-      gh: {
-        run: async () => {
-          throw new Error("gh は git の Port の偽物が受け持つ");
-        },
-      },
       withdraw: async ({ kind, ids }) => {
         const present = sqlite.prepare("SELECT id FROM notifications ORDER BY id").all();
         withdrawals.push({ ids, present });
@@ -310,7 +294,6 @@ async function fixture(
     inboxChanges,
     withdrawals,
     fake,
-    pull,
     beforeComplete(callback: (path: string) => Promise<void>) {
       beforeComplete = callback;
     },
@@ -333,30 +316,12 @@ async function fixture(
   };
 }
 
-it("締めくくりに会話の成果と Git・ストック・スレッドの残りを返す", async () => {
+it("閉じる前の確認に、会話の AI の状態と、未コミット・未 push・未送信のストック・動いているスレッドの残りを返す", async () => {
   const f = await fixture();
-  f.addConversation("chat");
+  f.fake.setOrigin(f.project, "https://example.test/project.git");
+  f.addConversation("chat", { runState: "working" });
   f.addConversation("active-thread", { parentId: "chat", runState: "waiting_permission" });
   f.addConversation("idle-thread", { parentId: "chat" });
-  f.addIssue("created", 47, "作った issue", "", "chat");
-  f.addIssue("unrelated", 48, "別の issue", "");
-  f.event("chat", 1, "user_message", { text: "指示", images: [], origin: "developer" });
-  f.event("chat", 2, "diff", {
-    tool_use_id: "tool-1",
-    path: "created.txt",
-    change: "create",
-    content: "hello\n",
-    hunks: [],
-    truncated: false,
-  });
-  f.event("idle-thread", 1, "diff", {
-    tool_use_id: "tool-2",
-    path: "thread.txt",
-    change: "create",
-    content: "other",
-    hunks: [],
-    truncated: false,
-  });
   f.stock("i", "chat", "instruction");
   f.stock("q", "chat", "question");
   f.stock("sent", "chat", "instruction", "sent");
@@ -364,16 +329,7 @@ it("締めくくりに会話の成果と Git・ストック・スレッドの残
   expect(await f.request("GET", "/conversations/chat/closing-summary")).toEqual({
     status: 200,
     body: {
-      working: false,
-      outputs: {
-        issues: {
-          ok: true,
-          items: [{ id: "created", number: 47, title: "作った issue", state: "draft" }],
-        },
-        files: { ok: true, items: ["created.txt"] },
-        commits: { ok: true, items: [{ hash: f.hash, subject: "確認用の変更" }], more: 0 },
-        prs: { ok: true, items: [{ number: 7, title: "変更", url: f.pull.url, state: "OPEN" }] },
-      },
+      runState: "working",
       remaining: {
         uncommitted: { ok: true, items: ["unfinished.txt"], more: 0 },
         unpushed: { ok: true, count: 1, upstream: false },
@@ -382,7 +338,6 @@ it("締めくくりに会話の成果と Git・ストック・スレッドの残
           { id: "active-thread", title: "active-thread", runState: "waiting_permission" },
         ],
       },
-      worktree: null,
       git: true,
     },
   });
@@ -797,27 +752,15 @@ it("ランナーに接続できない場合は閉じず、削除の前処理に�
   expect(f.withdrawals).toEqual([]);
 });
 
-it("Git 管理外の会話には Git の4項目を返さず、既定ブランチの会話は gh を呼ばない", async () => {
+it("Git 管理外の会話には Git の 2 項目を返さない", async () => {
   const f = await fixture();
   f.addConversation("plain", { cwd: f.home });
   expect(await f.request("GET", "/conversations/plain/closing-summary")).toEqual({
     status: 200,
     body: {
-      working: false,
+      runState: "idle",
       git: false,
-      outputs: { issues: { ok: true, items: [] }, files: { ok: true, items: [] } },
       remaining: { stock: { questions: 0, instructions: 0 }, runningThreads: [] },
-      worktree: null,
-    },
-  });
-  f.addConversation("main");
-  f.event("main", 1, "user_message", { text: "確認", images: [], origin: "developer" });
-  f.fake.checkout(f.project, { branch: "main" });
-  expect(await f.request("GET", "/conversations/main/closing-summary")).toMatchObject({
-    status: 200,
-    body: {
-      git: true,
-      outputs: { prs: { ok: true, items: [] }, commits: { ok: true, items: [{ hash: f.hash }] } },
     },
   });
 });
@@ -826,10 +769,6 @@ it("Git の取得が締切を越えても他の項目を返し、会話を閉じ
   const f = await fixture({
     closing: async () => ({
       git: true,
-      outputs: {
-        commits: { ok: true, items: [{ hash: "a".repeat(40), subject: "確認用の変更" }], more: 0 },
-        prs: { ok: false, error: "gh が GitHub にログインしていません" },
-      },
       remaining: {
         uncommitted: { ok: false, error: "10 秒で取得を打ち切りました" },
         unpushed: { ok: true, count: 1, upstream: false },
@@ -842,10 +781,6 @@ it("Git の取得が締切を越えても他の項目を返し、会話を閉じ
     status: 200,
     body: {
       git: true,
-      outputs: {
-        commits: { ok: true, items: [{ hash: "a".repeat(40) }] },
-        prs: { ok: false, error: "gh が GitHub にログインしていません" },
-      },
       remaining: {
         uncommitted: { ok: false, error: "10 秒で取得を打ち切りました" },
         unpushed: { ok: true, count: 1, upstream: false },

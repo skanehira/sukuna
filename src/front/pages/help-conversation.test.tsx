@@ -157,9 +157,7 @@ async function start(
             storage: { getItem: () => null, setItem() {}, removeItem() {} },
           }
         : undefined,
-      lifecycle: options.withLifecycle
-        ? { api: createLifecycleApi(fetcher), openExternal: () => {} }
-        : undefined,
+      lifecycle: options.withLifecycle ? { api: createLifecycleApi(fetcher) } : undefined,
     },
   );
   stops.push(workspace.start());

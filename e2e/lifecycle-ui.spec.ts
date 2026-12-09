@@ -1,11 +1,13 @@
 import { expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/front/lib/conversation/types";
-import type { ClosingSummary } from "../src/front/lib/lifecycle/api";
+import type { ClosingSummary } from "../src/shared/lifecycle";
 import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-test("締めくくりをやめて指示を書き、一覧と検索からスレッドの記録を開く", async ({ page }) => {
+test("残りのある会話で閉じる前の確認を n でやめて指示を書き、一覧と検索からスレッドの記録を開く", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => {
@@ -56,35 +58,13 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
     lastActivityAt: now - 30_000,
   };
   const summary: ClosingSummary = {
-    working: false,
+    runState: "idle",
     git: true,
-    outputs: {
-      issues: {
-        ok: true,
-        items: [{ id: "i1", number: 42, title: "在庫の引き当てを追加する", state: "triage" }],
-      },
-      files: { ok: true, items: ["src/order/stock.ts"] },
-      commits: {
-        ok: true,
-        items: [{ hash: "3f2a9c1", subject: "引き当ての入力を検査する" }],
-        more: 0,
-      },
-      prs: { ok: true, items: [] },
-    },
     remaining: {
       uncommitted: { ok: true, items: ["docs/design/reserve.md"], more: 0 },
       unpushed: { ok: true, count: 1, upstream: false },
       stock: { questions: 0, instructions: 1 },
       runningThreads: [],
-    },
-    worktree: {
-      name: "chat-20261206-2229",
-      branch: "chat-20261206-2229",
-      plan: "blocked",
-      reason: "uncommitted",
-      count: 1,
-      sample: ["docs/design/reserve.md"],
-      terminals: 0,
     },
   };
   await page.routeWebSocket("**/ws", () => {});
@@ -215,12 +195,11 @@ test("締めくくりをやめて指示を書き、一覧と検索からスレ�
   await capture(page, "会話の表示（API fixture）");
   await page.keyboard.press("Space");
   await page.keyboard.press("z");
-  const closing = page.getByRole("region", { name: "会話を締めくくる", exact: true });
-  await expect(closing.getByText("やめて会話に戻る")).toBeVisible();
-  await capture(page, "成果、残っているものと締めくくりの選択");
-  await page.keyboard.press("2");
-  await page.keyboard.press("Enter");
-  await expect(closing).toHaveCount(0);
+  const confirm = page.getByRole("dialog", { name: "会話を閉じますか?" });
+  await expect(confirm).toBeVisible();
+  await capture(page, "残っているものを並べた閉じる前の確認");
+  await page.keyboard.press("n");
+  await expect(confirm).toHaveCount(0);
   await page.keyboard.press("i");
   const prompt = page.getByRole("textbox", { name: "指示", exact: true });
   await expect(prompt).toBeVisible();
