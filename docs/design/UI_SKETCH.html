@@ -509,7 +509,7 @@ const TASK_DETAIL = [
 /* ヘルプの名前の桁 (buffer-ui.md「ヘルプの中身」)。:map <キー> <名前> で使う動作の名前。組み込みのキーとコマンドは — */
 const HELP_NAME_BY_DESC = { "開く・選ぶ": "open", "その番号の操作を実行する (例: 2 Enter)": "open", "送る": "prompt.submit", "その選択肢で答える": "open" };
 const HELP_NAME_BY_KEY = { "-": "back", "Ctrl+l / Ctrl+h": "view.next / view.prev", "Ctrl+o": "jump.back", "Ctrl+h": "view.prev", "Space h": "home", "Space n": "conversation.new", "Space b": "conversation.list", "Space z": "conversation.close",
-  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Space x": "agent.stop",
+  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "Space m": "tree.toggle", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Space x": "agent.stop",
   "Space q": "stock.question", "Space c": "stock.instruct", "Space l": "stock.list", "cc / dd": "item.edit / item.delete", "u": "item.undo", "]c / [c": "mark.next / mark.prev", "Space s a": "stock.send.all", "Space s q / Space s c": "stock.send.questions / stock.send.instructions",
   "Space r": "thread.list", "Space a": "subagent.list", "Space i": "recap.recent", "Space o": "issue.new", "Space t": "timeline.open", "Space e": "files.tree", "Space /": "files.grep", "Space f": "search.open",
   "Space k": "worktree.list", "Space g": "terminal.open", "Ctrl+]": "terminal.normal" };
@@ -523,7 +523,7 @@ const HELP = [
   hk("Enter", "開く・選ぶ"), hk("番号 + Enter", "その番号の操作を実行する (例: 2 Enter)", "操作の一覧がある画面"), hk("-", "1 つ前の画面へ戻る"), hk("Ctrl+l / Ctrl+h", "issue の中の次 / 前の表示へ", "issue (主のウィンドウ)"),
   hk("Ctrl+o", "飛ぶ前の位置へ戻る", "会話"), hk("Space h", "一覧を開く"), hk("Space n", "会話を始める"), hk("Space b", "会話とスレッドの一覧 (閉じたものを含む)"), hk("Space z", "会話を締めくくる", "会話"),
   { k: "head", t: "ウィンドウ" },
-  hk("Ctrl+w h / l", "左 / 右のウィンドウへ"), hk("Ctrl+w j / k", "入力欄へ / 会話へ", "入力欄を開いているとき"), hk("Ctrl+h", "1 つ前の表示へ戻る", "右のウィンドウ"), hk("q", "閉じる", "右のウィンドウ"),
+  hk("Ctrl+w h / l", "左 / 右のウィンドウへ"), hk("Ctrl+w j / k", "入力欄へ / 会話へ", "入力欄を開いているとき"), hk("Ctrl+h", "1 つ前の表示へ戻る", "右のウィンドウ"), hk("q", "閉じる", "右のウィンドウ"), hk("Space m", "ツリーを開く・閉じる"),
   { k: "head", t: "会話" },
   hk("i", "入力欄を開く (Vim と同じモードで編集する)", "会話"), hk("Enter", "送る", "入力欄 (Normal)"), hk("Esc / Ctrl+[", "Insert から Normal へ。Normal で押すと閉じる", "入力欄"),
   hk("Ctrl+Enter / Alt+Enter", "すぐ送る (AI が作業中なら止めて送る)", "入力欄"), hk("↑ / ↓", "届く前の指示を選んで直す", "入力欄 (先頭 / 末尾の行)"), hk("Tab", "候補を入れる", "入力欄 (開いた機能が候補の出し方を渡したとき)"), hk("Space x", "AI を止める", "会話"), hk("Enter", "その選択肢で答える", "選択肢の行"),
@@ -730,7 +730,7 @@ const KEYS = [
   ["<Space>q", "question"], ["<Space>c", "instruct"], ["<Space>sq", "sendq"], ["<Space>sc", "sendc"], ["<Space>sa", "senda"],
   ["<Space>i", "recent"],
   ["<Space>l", "stock"], ["<Space>r", "thread"], ["<Space>a", "subagents"], ["<Space>t", "timeline"], ["<Space>e", "files"], ["<Space>b", "convs"], ["<Space>z", "closeconv"], ["<Space>k", "worktree"],
-  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "starter"], ["<Space>u", "notifications"], ["<Space>x", "stop"],
+  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "starter"], ["<Space>u", "notifications"], ["<Space>m", "treeToggle"], ["<Space>x", "stop"],
 ];
 Vim.unmap("<Space>");
 Vim.unmap("<C-w>", "normal");
@@ -738,7 +738,7 @@ KEYS.forEach(([k, name, ctx]) => { Vim.defineAction("app_" + name, (cm, args) =>
 /* Space に続けて押せるキー。Space を押すと、ステータス行の上に候補として出す */
 const WHICH = {
   " ": [["q", "質問"], ["c", "指示"], ["l", "ストック"], ["s", "+送る"], ["r", "スレッド"], ["a", "サブエージェント"], ["i", "直近"], ["t", "タイムライン"], ["e", "ファイル"], ["/", "中身を検索"], ["f", "issue と会話を検索"],
-    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["u", "通知", "0:通知を開くキー"], ["x", "AI を止める"]],
+    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["u", "通知", "0:通知を開くキー"], ["m", "ツリーを開く・閉じる", "tree-toggle:開閉のキー"], ["x", "AI を止める"]],
   " s": [["a", "全部送る"], ["q", "質問だけ送る"], ["c", "指示だけ送る"]],
 };
 
@@ -1483,7 +1483,7 @@ function WaitingStrip({ unresponsive }) {
 
 function Frame({ title, focused, right, children, edge, sub, change, handle, dark }) {
   return (
-    <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${handle ? "relative" : ""} ${edge ? "border-l border-line" : "bg-ground"} ${dark ? "term-dark" : ""}`} style={{ containerType: "inline-size" }} aria-label={title}>
+    <section {...(change ? { "data-sketch-change": change } : {})} className={`flex flex-col min-w-0 min-h-0 ${handle ? "relative" : ""} ${edge === "bare" ? "" : edge ? "border-l border-line" : "bg-ground"} ${dark ? "term-dark" : ""}`} style={{ containerType: "inline-size" }} aria-label={title}>
       {handle}
       <div className={`relative h-9 shrink-0 pl-4 pr-2 text-[13px] flex items-center justify-between gap-3 ${focused ? "text-ink font-bold" : "text-muted font-medium"}`}>
         {focused && <span className="absolute left-[5px] top-1/2 -mt-[3px] w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />}
@@ -1497,11 +1497,12 @@ function Frame({ title, focused, right, children, edge, sub, change, handle, dar
 /* 右のウィンドウの幅を変える境目。下限 16rem、主のウィンドウに 30rem を残す幅が上限。ダブルクリックで既定の 23rem に戻す。
    覚えた幅 (rightW) と出す幅 (fitRight で窓の幅に収めた幅) を分け、窓を広げ直すと覚えた幅に戻る */
 const RIGHT_W = { base: 23, min: 16, mainMin: 30, tree: 15 };
-const fitRight = (w, rowRem) => Math.max(RIGHT_W.min, Math.min(w, rowRem - RIGHT_W.tree - RIGHT_W.mainMin));
-function WidthHandle({ setWidth }) {
+/* ツリーを閉じているあいだは、ツリーの幅を 0 として上限を求める (buffer-ui.md「左のツリーの開閉」) */
+const fitRight = (w, rowRem, tree = RIGHT_W.tree) => Math.max(RIGHT_W.min, Math.min(w, rowRem - tree - RIGHT_W.mainMin));
+function WidthHandle({ setWidth, tree }) {
   const [drag, setDrag] = useState(false);
   const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize);
-  const follow = (e) => { const row = e.currentTarget.closest("[data-window-row]").getBoundingClientRect(); setWidth(fitRight((row.right - e.clientX) / rem(), row.width / rem())); };
+  const follow = (e) => { const row = e.currentTarget.closest("[data-window-row]").getBoundingClientRect(); setWidth(fitRight((row.right - e.clientX) / rem(), row.width / rem(), tree)); };
   return (
     <div role="separator" aria-orientation="vertical" aria-label="右のウィンドウの幅" data-sketch-change="11:幅を変える境目" className="group absolute -left-1 top-0 bottom-0 z-10 w-2 cursor-col-resize"
       onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); setDrag(true); }}
@@ -1586,9 +1587,11 @@ function PC() {
   const longTitle = load("pc.longTitle", false);
   const [right, setRight] = useKept("pc.right", null);
   const [rightW, setRightW] = useKept("pc.rightW", RIGHT_W.base);
+  /* 左のツリーを開いているか。タブごとに覚え、既定は開く (buffer-ui.md「左のツリーの開閉」) */
+  const [treeOpen, setTreeOpen] = useKept("pc.treeOpen", true);
   const windowRow = useRef(null), [rowRem, setRowRem] = useState(null);
   useEffect(() => { const el = windowRow.current; if (!el) return; const ro = new ResizeObserver(() => setRowRem(el.getBoundingClientRect().width / parseFloat(getComputedStyle(document.documentElement).fontSize))); ro.observe(el); return () => ro.disconnect(); }, []);
-  const shownW = rowRem === null ? rightW : fitRight(rightW, rowRem);
+  const shownW = rowRem === null ? rightW : fitRight(rightW, rowRem, treeOpen ? RIGHT_W.tree : 0);
   const [rstack, setRstack] = useKept("pc.rstack", []);
   const [mode, setMode] = useState(() => (load("once.pc.fieldEdit", null) ? "INSERT" : load("pc.hist", [{}]).slice(-1)[0].s === "terminal" && !load("pc.termDemo", false) ? "TERMINAL" : load("pc.termDemo", false) === "visual" ? "VISUAL" : "NORMAL"));
   const [stock, setStock] = useKept("pc.stock", []);
@@ -1991,7 +1994,7 @@ function PC() {
     if (l.conv && closed.includes(l.conv)) showMessage("閉じた会話です。続きを書いて送ると再開します");
     if (l.go) { setTermAt(l.term ?? null); open(l.go); } else act(l.act);
   };
-  const move = (d) => { const order = ["tree", "main", ...(right ? ["right"] : [])]; setFocus((f) => order[Math.max(0, Math.min(order.length - 1, order.indexOf(f === "prompt" ? "main" : f) + d))]); };
+  const move = (d) => { const order = [...(treeOpen ? ["tree"] : []), "main", ...(right ? ["right"] : [])]; setFocus((f) => order[Math.max(0, Math.min(order.length - 1, order.indexOf(f === "prompt" ? "main" : f) + d))]); };
   const jumpMark = (d) => {
     /* 印から印へは、1 件の先頭の行どうしで移る */
     const ms = [...new Set([...stockHere, ...threadsHere].filter((x) => x.key === key).map((x) => x.line))].sort((a, b) => a - b), c = lineNo("main");
@@ -2066,6 +2069,8 @@ function PC() {
       grep: () => { setCmd("rg "); setMode("COMMAND"); }, search: () => { setCmd("find "); setMode("COMMAND"); }, stop: () => act("stop"),
       starter: () => { const own = ["conv", "issue", "project", "issueForm", "terminal"].includes(v.s); setStarter({ text: own ? project : "", focus: own ? "btn" : "field", btn: 0, sel: 0, note: null }); },
       notifications: () => openNotes(),
+      /* Space m: ツリーを閉じるときにツリーを操作中なら主のウィンドウへ移る。開くときは操作中のウィンドウを変えない */
+      treeToggle: () => { if (treeOpen && where === "tree") setFocus("main"); setTreeOpen(!treeOpen); },
     };
     if (where === "prompt" && !["cmd", "winUp", "winLeft", "winRight", "stock", "thread", "recent"].includes(name)) return;
     (M[name] || (() => openRight(name)))();
@@ -2233,11 +2238,11 @@ function PC() {
 
   return (
     <div ref={box} data-app-frame tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
-      <div ref={windowRow} data-window-row className="relative flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: right ? `15rem minmax(0,1fr) ${shownW}rem` : "15rem minmax(0,1fr)" }}>
-        <Frame title="プロジェクト" focused={focus === "tree"}>
+      <div ref={windowRow} data-window-row className="relative flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: [...(treeOpen ? ["15rem"] : []), "minmax(0,1fr)", ...(right ? [`${shownW}rem`] : [])].join(" ") }}>
+        {treeOpen && <Frame title="プロジェクト" focused={focus === "tree"}>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
-        </Frame>
-        <Frame edge dark={v.s === "terminal"} title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
+        </Frame>}
+        <Frame edge={treeOpen ? true : "bare"} change={treeOpen ? undefined : "tree-toggle:ツリーの幅まで広がる"} dark={v.s === "terminal"} title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0">{wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}</span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal"
               ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
@@ -2252,7 +2257,7 @@ function PC() {
           {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
         {right && (
-          <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : right === "messages" ? "0:メッセージの一覧" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
+          <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} tree={treeOpen ? RIGHT_W.tree : 0} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : right === "messages" ? "0:メッセージの一覧" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
             <Boundary scope="ウィンドウ">{right === "thread" || right === "subagent"
               ? <Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} />
               : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={right === "messages" ? rightMenu.length - 1 : rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : longTitle && right === "files" ? rightMenu.findIndex((l) => l.long) : undefined} {...bufProps("right")} />}</Boundary>
@@ -2758,6 +2763,7 @@ const SKETCH_VIEWS = {
   "pc-home--closed": pc({ s: "home" }, null, { keep: { "pc.closed": [...CLOSED0, convKey("shop-api", 1)] } }),
   "pc-home--tree-long": pc({ s: "home" }, null, { keep: { "pc.longTitle": true }, once: { "pc.focus": "tree" } }),
   "pc-conv--cursor": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal" } }),
+  "pc-conv--tree-closed": pc({ s: "conv", project: "shop-api", conv: 1, tab: 0 }, null, { keep: { "pc.treeOpen": false } }),
   "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { convtools: true, screenshot: true } } }),
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
   "pc-conv--markdown-image": pc(CONV_V, null, { once: { "pc.mdImages": true } }),
