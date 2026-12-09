@@ -1362,7 +1362,7 @@ const DIRS = {
   "~/src/shop-api/": [["docs", false], ["src", false]],
 };
 /* 入力欄。Vim と同じくモードを持ち、Vim の操作で編集できる */
-function PromptEditor({ label, initial, initialImages, imageSel, working, stocking, plain, plainVerb, pathComplete, initialClosed, onSubmit, onClose, onMode, onView, onFocus, act, recall, onRecall, nowVerb, verbOverride }) {
+function PromptEditor({ label, initial, initialImages, imageSel, working, stocking, plain, plainVerb, pathComplete, skillComplete, initialClosed, onSubmit, onClose, onMode, onView, onFocus, act, recall, onRecall, nowVerb, verbOverride }) {
   const host = useRef(null), view = useRef(null), latest = useRef({}), imgs = useRef(0);
   /* 本文の全体の語で Ctrl+e を押したときと語を終える候補を入れたときは、次に本文が変わるまでウィンドウを出さない */
   const [pathClosed, setPathClosed] = useState(Boolean(initialClosed)), keepClosed = useRef(false);
@@ -1403,7 +1403,8 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
     return () => { onView?.(null); view.current.destroy(); view.current = null; };
   }, []);
   /* 補完のウィンドウ: Insert で、カーソルが / か @ の語の中にあり、候補が 1 件以上あるときだけ出す */
-  const tok = (!plain || pathComplete) && pmode === "INSERT" ? completionToken(text, cur, pathComplete) : null;
+  /* / と @ の補完は、会話とスレッドの返信の入力欄、届く前の指示を直す入力欄、ストックの質問・指示の入力欄 (stock-thread.md「質問と指示の入力欄の補完」) に渡す */
+  const tok = (skillComplete || pathComplete) && pmode === "INSERT" ? completionToken(text, cur, pathComplete) : null;
   const shown = tok && (tok.kind === "path" ? !pathClosed : closedAt !== tok.start) ? completionCands(tok) : [];
   if (closedAt != null && (!tok || tok.start !== closedAt)) queueMicrotask(() => setClosedAt(null));
   const pick = (n) => {
@@ -1447,7 +1448,7 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
       {images > 0 && <div aria-label="貼った画像" data-sketch-change="154:縮小と番号" className="mt-1 flex flex-wrap gap-2">{Array.from({ length: images }, (_, n) => <div key={n} {...(n === imageSel ? { "data-sketch-change": "154:選んだ画像" } : {})} className={`relative h-[80px] w-[142px] overflow-hidden rounded bg-surface ${n === imageSel ? "border-2 border-accent" : "border border-line"}`}><img src={SHOTS[n % SHOTS.length]} alt={`貼った画像 ${n + 1}`} className="h-full w-full object-cover" /><span className="absolute left-0 top-0 rounded-br bg-raised px-1 font-mono text-[11px]">{n + 1}</span></div>)}</div>}
       <div data-sketch-change={plain && !verbOverride ? undefined : "148:すぐ送る・↑ の案内"} className="text-[12px] text-muted mt-1 flex flex-wrap gap-x-4 items-center">
         <span className="inline-flex min-w-0">{pmode === "IMAGE" ? <Hint items={[["h l", "選ぶ"], ["d", "外す"], ["Enter", "開く"], ["Ctrl+w k", "本文へ"]]} /> : pmode === "INSERT" ? (pathComplete ? <span data-sketch-change={shown.length ? "path-window:候補のあいだは Enter の案内なし" : "path-window:Enter で登録"} className="inline-flex"><Hint items={[["Esc", "Normal へ"], ...(shown.length ? [] : [["Enter", verb]])]} /></span> : <Hint items={[["Esc", "Normal へ"], ["Ctrl+Enter", now], ...(!plain ? [["Cmd+V", "貼り付け"]] : []), ...up]} />) : <Hint items={[["Enter", verb], ...((working && !stocking) || nowVerb ? [["Ctrl+Enter", now]] : []), ["Esc", verbOverride ? "閉じる (直した内容は残る)" : "閉じる (書きかけは残る)"], ...up]} />}</span>
-        {!plain && pmode === "INSERT" && <span data-sketch-change="completion:@ の案内" className="inline-flex"><Hint items={[["/", "スキル"], ["@", "ファイル"]]} /></span>}
+        {skillComplete && pmode === "INSERT" && <span data-sketch-change={plain ? "83:ストックの入力欄の / と @ の案内" : "completion:@ の案内"} className="inline-flex"><Hint items={[["/", "スキル"], ["@", "ファイル"]]} /></span>}
         {images > 0 && <span className="text-accent">画像 {images} 件 (送信時に一緒に送る)</span>}
         {images > 0 && pmode === "NORMAL" && <span>Ctrl+w j 画像を選ぶ</span>}
         {!plain && <button type="button" tabIndex={-1} className="underline" onClick={() => setImages((n) => n + 1)}>画像を貼る (見本)</button>}
@@ -2270,7 +2271,7 @@ function PC() {
           <div className="text-[12px] mb-1"><span className="text-ink font-bold">{input.kind === "項目" ? `${input.field}を書く` : input.id && (input.kind === "質問" || input.kind === "指示") ? `${input.kind}を直す` : input.kind === "預けた指示の編集" ? <span data-sketch-change="148:直している指示">{`預けた指示を直す (${queue.findIndex((x) => x.id === input.id) + 1} / ${queue.length} 件目)`}</span> : KIND[input.kind]}</span>
             <span className="text-muted ml-3">{input.kind === "プロンプト" || input.kind === "預けた指示の編集" ? `送り先: ${dest}${working ? " (AI が作業中)" : ""}` : input.kind === "質問" ? `送り先: ${dest}。送るとスレッドが始まる。送るまではストックに置く` : input.kind === "指示" ? `送り先: ${dest}。ほかの指示とまとめて送る。送るまではストックに置く` : input.kind === "確定事項" ? "AI の案です。直してから指示としてストックに入れる" : input.kind === "パス" ? "Git リポジトリ" : ""}</span>
             {input.quote && <div className="mt-1 font-mono text-muted border-l-2 border-line pl-2">{input.quote.slice(0, 5).map((q, n) => <div key={n} className="truncate"><span className="inline-block w-6 text-right mr-2">{input.line + 1 + n}</span>{q}</div>)}{input.quote.length > 5 && <div>…ほか {input.quote.length - 5} 行</div>}</div>}</div>
-          <PromptEditor key={input.uid} label={KIND[input.kind]} initial={input.text} initialImages={input.images} imageSel={input.sel} working={working && input.kind === "プロンプト"} stocking={["質問", "指示", "確定事項"].includes(input.kind)} plain={input.kind !== "プロンプト"} plainVerb={input.kind === "パス" ? "登録する" : null} pathComplete={input.kind === "パス"} initialClosed={input.closed}
+          <PromptEditor key={input.uid} label={KIND[input.kind]} initial={input.text} initialImages={input.images} imageSel={input.sel} working={working && input.kind === "プロンプト"} stocking={["質問", "指示", "確定事項"].includes(input.kind)} plain={input.kind !== "プロンプト"} skillComplete={["プロンプト", "スレッドへの返信", "預けた指示の編集", "質問", "指示"].includes(input.kind)} plainVerb={input.kind === "パス" ? "登録する" : null} pathComplete={input.kind === "パス"} initialClosed={input.closed}
             recall={input.kind === "プロンプト" && queue.length ? "届く前の指示を直す" : input.kind === "預けた指示の編集" && queue.findIndex((x) => x.id === input.id) > 0 ? "前の指示へ" : null}
             onRecall={input.kind === "プロンプト" || input.kind === "預けた指示の編集" ? recallQueue : null}
             nowVerb={input.kind === "預けた指示の編集" ? (working ? "AI を止めて届く前の指示をすぐ送る" : "届く前の指示をすぐ送る") : null} verbOverride={input.kind === "預けた指示の編集" ? "直す" : null}

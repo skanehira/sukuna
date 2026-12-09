@@ -752,7 +752,7 @@ type KeymapEntry = {
 | Ctrl+Enter、Alt+Enter | `prompt.interrupt` | すぐ送る。AI が作業中の会話への指示では、AI を止めてすぐ送る | 入力欄 (Insert、Normal) | `buffer-ui` (呼ぶ)、`conversation` (割り込む) |
 | ↑ / ↓ | `prompt.prev` / `prompt.next` | 開いた機能が持つ前 / 次の項目を入力欄に出す。会話では届く前の指示を選んで直す | 入力欄 (Insert、Normal。↑ はカーソルが先頭の行、↓ は末尾の行にあるとき) | `buffer-ui` (呼ぶ)、`conversation` (項目を出す) |
 | Ctrl+n、↓ / Ctrl+p、↑ | `prompt.completion.next` / `prompt.completion.prev` | 次 / 前の候補を選ぶ | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` |
-| Enter、Tab | `prompt.completion.accept` | 選んでいる候補を入れる | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` (入れる)、`conversation` (スキルとファイルの候補)、`project-settings` (登録のパスの候補) |
+| Enter、Tab | `prompt.completion.accept` | 選んでいる候補を入れる | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` (入れる)、`conversation` (スキルとファイルの候補)、`stock-thread` (ストックの入力欄に候補を渡す)、`project-settings` (登録のパスの候補) |
 | Ctrl+e | `prompt.completion.close` | 補完のウィンドウを閉じる | 入力欄の補完のウィンドウ (候補が 1 件以上並んでいるとき) | `buffer-ui` |
 | Ctrl+j | `prompt.ime.toggle` | 日本語入力のオンとオフを切り替える (`context` は `prompt-ime`) | 入力欄 (Insert) | `prompt-ime` |
 | `;`、Space、Enter、Esc、Ctrl+g、Ctrl+n / Ctrl+p、Ctrl+f / Ctrl+b、Ctrl+o / Ctrl+i、F7、F10、Backspace、Ctrl+h、Ctrl+w、Ctrl+u | `prompt.ime.` で始まる動作 | ASCII モードを切り替える、変換する、確定する、候補と文節を選ぶなど。キーごとの動作と働く状態は `features/prompt-ime.md`「日本語入力のキー」の表にある | 入力欄の日本語入力 (日本語入力がオンのとき) | `prompt-ime` |
@@ -1013,11 +1013,12 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 
 ### 入力欄の補完
 
-入力欄の補完は、開いた機能が補完のウィンドウを渡した欄でだけ働く。渡す欄は次の 2 つである。
+入力欄の補完は、開いた機能が補完のウィンドウを渡した欄でだけ働く。渡す欄は次の 3 つである。
 
 | 渡す欄 | 語の種類 |
 | --- | --- |
 | 会話の入力欄 (`features/conversation.md`「スキルとファイルの候補」) | `/` で始まるスキルの語と、`@` で始まるファイルの語 |
+| ストックの質問と指示の入力欄 (`features/stock-thread.md`「質問と指示の入力欄の補完」) | 会話の入力欄と同じ 2 種類。候補は送り先の会話のもの |
 | プロジェクトの登録の欄 (`features/project-settings.md`「登録のパスの補完」) | 本文の全体をパスとして読む語 |
 
 決定: 入力欄の補完は補完のウィンドウの 1 つだけにする
