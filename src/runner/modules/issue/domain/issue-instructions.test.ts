@@ -2,24 +2,30 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 import { issueInstructions } from "./issue-instructions";
 
-const read = (name: string) =>
-  readFileSync(new URL(`../../../../../docs/design/features/${name}`, import.meta.url), "utf8");
+const read = (path: string) =>
+  readFileSync(new URL(`../../../../../docs/design/features/${path}`, import.meta.url), "utf8");
+const expected = read("issue.md")
+  .split("### issue の扱いの追加の指示\n")[1]!
+  .split("```text\n")[1]!
+  .split("\n```")[0]!;
+const harnessRow = (current: "ある" | "無い") =>
+  read("harness.md")
+    .split("\n")
+    .find((line) => line.startsWith(`| ${current} | 会話の実行`))!
+    .split(" | ")
+    .at(-1)!
+    .replace(/ \|$/, "");
 
-it("issue の追加の指示は設計書の文と完全に一致する", () => {
-  const template = read("issue.md")
-    .split("### issue の扱いの追加の指示\n")[1]!
-    .split("```text\n")[1]!
-    .split("\n```")[0]!;
-  expect(issueInstructions("<issue の型のファイル>")).toBe(template);
+it("ハーネスの版があるとき、issue の型のファイルを版のディレクトリの絶対パスで指す", () => {
+  const path = "/state/harness/versions/abc";
+  const file = harnessRow("ある")
+    .replace(/^`(.*)`$/, "$1")
+    .replace("<版のディレクトリ>", path);
+  expect(issueInstructions({ path })).toBe(expected.replace("<issue の型のファイル>", file));
 });
 
-it("ハーネスの版が無いときは、issue の型のファイルを設計書の文で指す", () => {
-  const row = read("harness.md")
-    .split("\n")
-    .find((line) => line.startsWith("| 無い | 会話の実行 |"))!;
-  const cell = row.split("|").at(-2)!.trim();
-  const withoutHarness = cell.slice("文「".length, -"」".length);
-  expect(issueInstructions()).toContain(
-    `2 件以上に分ける前に、${withoutHarness} の「issue の分け方」`,
+it("ハーネスの版が無いとき、issue の型のファイルを dev-spec のスキルのディレクトリで指す", () => {
+  expect(issueInstructions(null)).toBe(
+    expected.replace("<issue の型のファイル>", harnessRow("無い").replace(/^文「(.*)」$/, "$1")),
   );
 });

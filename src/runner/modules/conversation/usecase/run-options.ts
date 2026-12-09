@@ -3,6 +3,7 @@ import type { AppToolRegistry } from "./app-tool-registry";
 import { err, ok, type Result } from "neverthrow";
 import type { Conversation, ConversationStore } from "../domain/conversation-store";
 import type { OpenParams } from "../domain/agent-port";
+import type { HarnessCurrent } from "../../../../shared/settings/harness";
 import {
   conflict,
   type DeliveryError,
@@ -70,7 +71,8 @@ export class RunOptions {
   private queuePreparer?: QueuePreparer;
   private designReview?: DesignReviewDelivery;
   private stockBatch?: StockBatchPreparer;
-  private providers: ((conversation: Conversation) => string)[] = [];
+  private providers: ((conversation: Conversation, harness: HarnessCurrent | null) => string)[] =
+    [];
   private directories: ((conversation: Conversation) => string[])[] = [];
   private guards: ((
     conversation: Conversation,
@@ -82,7 +84,9 @@ export class RunOptions {
     this.store = store;
     this.tools = tools;
   }
-  registerInstructions(provider: (conversation: Conversation) => string): void {
+  registerInstructions(
+    provider: (conversation: Conversation, harness: HarnessCurrent | null) => string,
+  ): void {
     this.providers.push(provider);
   }
   registerAdditionalDirectories(provider: (conversation: Conversation) => string[]): void {
@@ -160,20 +164,28 @@ export class RunOptions {
   }
   build(
     conversation: Conversation,
+    harness: HarnessCurrent | null = null,
   ): Pick<
     OpenParams,
-    "cwd" | "model" | "permissionMode" | "appendSystemPrompt" | "appTools" | "additionalDirectories"
+    | "cwd"
+    | "model"
+    | "permissionMode"
+    | "appendSystemPrompt"
+    | "appTools"
+    | "additionalDirectories"
+    | "harness"
   > {
     const directories = [
       ...new Set(this.directories.flatMap((provider) => provider(conversation))),
     ];
     return {
       ...(directories.length ? { additionalDirectories: directories } : {}),
+      ...(harness ? { harness: { path: harness.path } } : {}),
       cwd: conversation.cwd,
       appTools: this.tools.all(conversation.kind),
       ...this.store.projectOptions(conversation.projectId),
       appendSystemPrompt: this.providers
-        .map((provider) => provider(conversation))
+        .map((provider) => provider(conversation, harness))
         .filter(Boolean)
         .join("\n\n"),
     };

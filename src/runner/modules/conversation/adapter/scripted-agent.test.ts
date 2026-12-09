@@ -57,7 +57,7 @@ async function drain(iterator: AsyncIterator<AgentOutput>): Promise<AgentOutput[
 }
 
 describe("台本型の AI", () => {
-  it("最初に一致した規則・fallback・停止・1 回きりの呼び出しで台本を使う", async () => {
+  it("最初に一致した規則・fallback・停止・1 回きりの呼び出しで台本を使い、番の始めごとに init を流す", async () => {
     const agent = new ScriptedAgent({
       rules: [
         { match: "^hi", steps: [{ text: "hello" }, { end: "success" }] },
@@ -84,7 +84,7 @@ describe("台本型の AI", () => {
     session.send({ text: "other", images: [] });
     await session.interrupt();
     expect((await turn(iterator)).map((o) => (o.kind === "turn_end" ? o.subtype : o.kind))).toEqual(
-      ["error_during_execution"],
+      ["init", "error_during_execution"],
     );
     expect(
       await agent.complete({
@@ -232,7 +232,7 @@ it("台本の連続出力を指定回数だけ送り、停止した場合は残�
 
     session.send({ text: "cancel", images: [] });
     await session.interrupt();
-    expect((await turn(output)).map((event) => event.kind)).toEqual(["turn_end"]);
+    expect((await turn(output)).map((event) => event.kind)).toEqual(["init", "turn_end"]);
   } finally {
     session.close();
   }
@@ -269,6 +269,7 @@ it("background の段でタスクを始め、finishBackground で終えると指
     expect(await turn(output)).toEqual([
       edge("t1", false),
       { kind: "background_tasks", tasks: [entry("t2", true)] },
+      initOutput("session"),
       { kind: "message_start", parentToolUseId: null },
       { kind: "text_delta", text: "終わりました", parentToolUseId: null },
       { kind: "message_usage", outputTokens: 2, parentToolUseId: null },
@@ -433,6 +434,7 @@ describe("番の途中で終わったタスクの after_background", () => {
       turnEnd("success"),
     ]);
     expect(second.map((event) => event.kind)).toEqual([
+      "init",
       "message_start",
       "text_delta",
       "message_usage",
@@ -628,6 +630,7 @@ describe("subagent の段", () => {
       ]);
       session.send({ text: "続き", images: [] });
       expect(await turn(output)).toEqual([
+        initOutput("session"),
         {
           kind: "tool_use",
           uuid: "u11",
@@ -808,6 +811,8 @@ describe("ステータスラインの値の台本", () => {
         modelDisplayName: "Opus 5.5",
         thinking: true,
         fast: true,
+        plugins: [],
+        pluginErrors: [],
       },
       { kind: "context_usage", model: "claude-opus-5-5", tokens: 152_000 },
       { kind: "effort", level: "high" },
@@ -833,6 +838,8 @@ describe("ステータスラインの値の台本", () => {
         modelDisplayName: null,
         thinking: null,
         fast: false,
+        plugins: [],
+        pluginErrors: [],
       },
       {
         kind: "turn_end",

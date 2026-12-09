@@ -11,6 +11,7 @@ type SettingsRead = Settings & { keymapRevision?: string };
 type SettingsApi = {
   load(): Promise<SettingsRead>;
   replace(entries: KeymapEntry[], revision?: string): Promise<KeymapConfig | null>;
+  saveHarness(repository: string | null): Promise<void>;
 };
 
 const apiMessage = z.object({ error: z.object({ message: z.string() }) });
@@ -39,6 +40,14 @@ export function createSettingsApi(fetcher: typeof fetch): SettingsApi {
       });
       if (revision !== undefined && response.status === 412) return null;
       return keymapSchema.parse(await body(response, "キーの割り当てを保存できませんでした。"));
+    },
+    async saveHarness(repository) {
+      const response = await fetcher("/api/settings/harness", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repository }),
+      });
+      await body(response, "ハーネスの設定を保存できませんでした。");
     },
   };
 }
@@ -135,7 +144,11 @@ export function createSettingsStore(
       }
     },
   };
-  return { snapshot: () => current, subscribe, refresh, keymap };
+  const saveHarness = async (repository: string | null) => {
+    await api.saveHarness(repository);
+    await refresh().catch(onReadError);
+  };
+  return { snapshot: () => current, subscribe, refresh, keymap, saveHarness };
 }
 
 export type SettingsStore = ReturnType<typeof createSettingsStore>;

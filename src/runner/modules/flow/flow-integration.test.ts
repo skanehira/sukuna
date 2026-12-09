@@ -318,7 +318,7 @@ it("人の判断が要る報告から同じ会話への回答で戻り、実行�
     f.agent.opened
       .filter((open) => open.context.conversationId === id)
       .map((open) => open.appendSystemPrompt.split("\n\n")[0]),
-  ).toEqual([issueInstructions(), issueInstructions()]);
+  ).toEqual([issueInstructions(null), issueInstructions(null)]);
 });
 
 it("選択式の質問を記録すると停止し、回答で止まった段階へ戻る", async () => {

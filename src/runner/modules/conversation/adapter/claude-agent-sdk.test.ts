@@ -117,6 +117,7 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
     cwd: captured.options?.cwd,
     additionalDirectories: captured.options?.additionalDirectories,
     settings: captured.options?.settings,
+    plugins: captured.options?.plugins,
     settingSources: captured.options?.settingSources,
     systemPrompt: captured.options?.systemPrompt,
     forwardSubagentText: captured.options?.forwardSubagentText,
@@ -125,6 +126,7 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
     cwd: "/repo",
     additionalDirectories: ["/project"],
     settings: { cleanupPeriodDays: 36500 },
+    plugins: undefined,
     settingSources: undefined,
     systemPrompt: { type: "preset", preset: "claude_code", append: "追加" },
     forwardSubagentText: true,
@@ -188,6 +190,49 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
   expect(actions).toEqual(["interrupt", "task"]);
   expect(await session.commands()).toEqual([{ name: "dev-spec", description: "設計" }]);
   session.close();
+});
+
+it("ハーネスの版を渡す実行と一覧だけを取る呼び出しには、版のディレクトリをプラグインとして渡し、端末用の harness@harness を止める", async () => {
+  const options: (Options | undefined)[] = [];
+  const messages = new AsyncQueue<unknown>();
+  const sdk = new ClaudeAgentSdk({
+    query: (args) => {
+      options.push(args.options);
+      return {
+        [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+        interrupt: () => Promise.resolve(),
+        stopTask: () => Promise.resolve(),
+        supportedCommands: () => Promise.resolve([]),
+        close: () => messages.close(),
+      };
+    },
+    forkSession: () => Promise.resolve({ sessionId: "fork" }),
+  });
+  const harness = { path: "/state/harness/versions/abc" };
+  const session = sdk.open({
+    sessionId: "session",
+    resume: false,
+    cwd: "/repo",
+    model: null,
+    permissionMode: "bypassPermissions",
+    appendSystemPrompt: "",
+    harness,
+    appTools: [],
+    context: { conversationId: "c", projectId: "p", issueId: null },
+    onQuestion: () => Promise.resolve({}),
+    onPermission: () => Promise.resolve({ behavior: "allow" }),
+  });
+  session.close();
+  await sdk.commands({ cwd: "/repo", harness });
+
+  const plugins = [{ type: "local", path: "/state/harness/versions/abc" }];
+  const enabledPlugins = { "harness@harness": false };
+  expect(
+    options.map((option) => ({ plugins: option?.plugins, settings: option?.settings })),
+  ).toEqual([
+    { plugins, settings: { cleanupPeriodDays: 36500, enabledPlugins } },
+    { plugins, settings: { enabledPlugins } },
+  ]);
 });
 
 it("確認なしで使わせるアプリのツールだけを options.allowedTools に渡す", () => {
@@ -528,6 +573,8 @@ describe("ステータスラインの値", () => {
       modelDisplayName: "Opus 5.5",
       thinking: false,
       fast: false,
+      plugins: [],
+      pluginErrors: [],
     });
     expect(run.warnings).toEqual([]);
     run.session.close();

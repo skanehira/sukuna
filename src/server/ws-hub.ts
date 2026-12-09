@@ -322,6 +322,7 @@ export class WsHub {
     } else if (notice.kind === "project") this.inbox([], [], [notice.project_id]);
     else if (notice.kind === "conversation_auto_closed")
       this.autoClosed?.(notice.conversation_id, notice.closed_at);
+    else if (notice.kind === "harness") this.settingsChanged();
     else if (notice.kind === "usage_windows") {
       const message: ServerMessage = {
         topic: "app",

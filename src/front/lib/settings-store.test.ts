@@ -10,6 +10,7 @@ const defaults: Settings = {
   backup: { schedule: "03:00", lastAt: null, lastError: null, items: [] },
   lastRestore: null,
   push: { vapidPublicKey: null },
+  harness: { repository: null, status: "none", current: null, error: null },
 };
 const entry = (keys: string): KeymapEntry => ({ keys, context: "normal", to: { action: "open" } });
 const config = (keys: string): KeymapConfig => ({ version: 1, entries: [entry(keys)] });
@@ -32,7 +33,11 @@ describe("端末間の設定", () => {
       .mockImplementationOnce(() => stale.promise)
       .mockImplementationOnce(() => remote.promise);
     const local = config("Q");
-    const store = createSettingsStore({ load: read, replace: async () => local });
+    const store = createSettingsStore({
+      load: read,
+      replace: async () => local,
+      saveHarness: async () => {},
+    });
     await store.refresh();
     const olderRequest = store.refresh();
     await store.keymap.replace(local.entries);
@@ -57,7 +62,11 @@ describe("端末間の設定", () => {
     const reads = [deferred<Settings>(), deferred<Settings>(), deferred<Settings>()];
     const load = vi.fn(async () => defaults).mockResolvedValueOnce(defaults);
     for (const read of reads) load.mockImplementationOnce(() => read.promise);
-    const store = createSettingsStore({ load, replace: async () => defaults.keymap });
+    const store = createSettingsStore({
+      load,
+      replace: async () => defaults.keymap,
+      saveHarness: async () => {},
+    });
     await store.refresh();
 
     const beforeApproval = store.keymap.loadLatest!();
@@ -83,7 +92,11 @@ describe("端末間の設定", () => {
       .mockResolvedValueOnce(defaults)
       .mockImplementationOnce(() => earlier.promise)
       .mockRejectedValueOnce(error);
-    const store = createSettingsStore({ load, replace: async () => defaults.keymap });
+    const store = createSettingsStore({
+      load,
+      replace: async () => defaults.keymap,
+      saveHarness: async () => {},
+    });
     await store.refresh();
     const fresh = store.keymap.loadLatest!();
     await expect(store.refresh()).rejects.toThrow(error.message);

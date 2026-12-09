@@ -39,6 +39,7 @@ const initial = {
   backup: { schedule: "03:00", lastAt: null, lastError: null, items: [] },
   lastRestore: null,
   push: { vapidPublicKey: null },
+  harness: { repository: null, status: "none", current: null, error: null },
 };
 
 describe("設定と配信", () => {
@@ -47,7 +48,11 @@ describe("設定と配信", () => {
     for (const dispose of cleanup.splice(0).reverse()) await dispose();
   });
 
-  async function fixture(restoreGeneration?: RestoreGeneration) {
+  async function fixture(
+    restoreGeneration?: RestoreGeneration,
+    runner: (method: string, path: string) => Promise<Response> = () =>
+      Promise.resolve(new Response(null, { status: 204 })),
+  ) {
     const home = createTempHome();
     const database = openMigratedDatabase(home);
     cleanup.push(
@@ -62,6 +67,8 @@ describe("設定と配信", () => {
         () => database.db,
         directoriesIn(home),
         () => hub.settingsChanged(),
+        undefined,
+        { runner: () => ({ forward: runner }), inboxChanged: () => {} },
       ),
     });
     const serve = async (address: string) => {
@@ -99,7 +106,13 @@ describe("設定と配信", () => {
         },
         body: JSON.stringify(body),
       });
-    return { home, database, hub, owner, peer, lan, connect, read, save };
+    const saveHarness = (body: unknown) =>
+      fetch(owner + "/api/settings/harness", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    return { home, database, hub, owner, peer, lan, connect, read, save, saveHarness };
   }
 
   it("初期値と、保存済み設定・稼働中の件数・新しい順のバックアップ・公開鍵を返す", async () => {
@@ -193,6 +206,85 @@ describe("設定と配信", () => {
     expect(await reset.json()).toEqual(initial.keymap);
     expect(await f.read()).toEqual(initial);
   });
+
+  it("ハーネスのリポジトリを保存すると、空白を除いて書き、ランナーに取得を頼み、設定の変更を配信して取得中を返す", async () => {
+    const requests: string[] = [];
+    const f = await fixture(undefined, (method, path) => {
+      requests.push(`${method} ${path}`);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const ws = f.connect(f.owner);
+    await once(ws, "open");
+    const event = nextMessage(ws);
+
+    const response = await f.saveHarness({ repository: "  skanehira/harness " });
+
+    const preparing = {
+      repository: "skanehira/harness",
+      status: "preparing",
+      current: null,
+      error: null,
+    };
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ harness: preparing });
+    expect(requests).toEqual(["POST /harness/refresh"]);
+    await expect(event).resolves.toMatchObject({ topic: "app", type: "settings_changed" });
+    const current = { name: "harness", version: "0.1.0", commit: "c".repeat(40), preparedAt: 10 };
+    f.database.db
+      .insert(settings)
+      .values({
+        key: "harness_state",
+        value: {
+          repository: "skanehira/harness",
+          status: "ready",
+          current: { ...current, path: "/state/harness/versions/c" },
+          error: null,
+        },
+      })
+      .run();
+    expect(await f.read()).toEqual({
+      ...initial,
+      harness: { repository: "skanehira/harness", status: "ready", current, error: null },
+    });
+
+    expect((await f.saveHarness({ repository: " " })).status).toBe(200);
+    expect(await f.read()).toEqual(initial);
+    expect(requests).toEqual(["POST /harness/refresh", "POST /harness/refresh"]);
+  });
+
+  it("ランナーに取得を頼めなくても、ハーネスのリポジトリを保存して 200 を返す", async () => {
+    const f = await fixture(undefined, () => Promise.reject(new Error("つながりません")));
+
+    const response = await f.saveHarness({ repository: "/Users/me/harness" });
+
+    expect(response.status).toBe(200);
+    expect((await f.read()).harness).toEqual({
+      repository: "/Users/me/harness",
+      status: "preparing",
+      current: null,
+      error: null,
+    });
+  });
+
+  it.each([[{ repository: "./harness" }], [{ repository: 1 }], [{}]])(
+    "ハーネスのリポジトリに書けない値 (%j) は 400 で、保存した値を残す",
+    async (body) => {
+      const f = await fixture();
+      expect((await f.saveHarness({ repository: "me/harness" })).status).toBe(200);
+
+      const response = await f.saveHarness(body);
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: {
+          code: "invalid_input",
+          message:
+            "ハーネスのリポジトリは、owner/repo、git の URL、/ か ~/ で始まる絶対パスのどれかで書いてください。",
+        },
+      });
+      expect((await f.read()).harness.repository).toBe("me/harness");
+    },
+  );
 
   it("取得後に別の保存があれば古い版の置き換えを拒み、最新の版では保存する", async () => {
     const f = await fixture();

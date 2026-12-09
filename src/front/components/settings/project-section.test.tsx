@@ -46,6 +46,7 @@ const settingsSeed: Settings = {
   backup: { schedule: "03:00", lastAt: null, lastError: null, items: [] },
   lastRestore: null,
   push: { vapidPublicKey: null },
+  harness: { repository: null, status: "none", current: null, error: null },
 };
 
 const listed = (entries: [string, boolean][], repository = false): PathCandidates => ({
@@ -141,6 +142,7 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
   const store = createSettingsStore({
     load,
     replace: async (entries) => ({ version: 1, entries }),
+    saveHarness: async () => {},
   });
   const projectIndex = async (): Promise<ProjectsResponse> => ({
     urgent: [],

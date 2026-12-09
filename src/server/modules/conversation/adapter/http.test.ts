@@ -1,4 +1,5 @@
 import { getRequestListener } from "@hono/node-server";
+import { harnessInstructions } from "../../../../runner/modules/settings/domain/harness-instructions";
 import { Hono } from "hono";
 import { createServer } from "node:http";
 import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
@@ -397,7 +398,7 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions()}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}`,
+        instructions: `${issueInstructions(null)}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}\n\n${harnessInstructions(null)}`,
         tools: [
           "issue_get",
           "issue_list",
@@ -1164,7 +1165,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions()}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}\n\n追加の指示`,
+    instructions: `${issueInstructions(null)}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}\n\n${harnessInstructions(null)}\n\n追加の指示`,
     tools: [
       "issue_get",
       "issue_list",

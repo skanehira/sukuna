@@ -480,6 +480,47 @@ describe("停止理由", () => {
   );
 });
 
+it("init の plugins と plugin_errors を写し、version と path が無ければ null にする", () => {
+  expect(
+    mapSdkMessage({
+      type: "system",
+      subtype: "init",
+      session_id: "session",
+      model: "claude-opus-5-5",
+      plugins: [
+        {
+          name: "harness",
+          path: "/state/harness/versions/abc",
+          source: "harness@inline",
+          version: "0.1.0",
+        },
+        { name: "other", path: "/plugins/other", source: "other@market" },
+      ],
+      plugin_errors: [
+        { plugin: "broken", type: "load", message: "読めません", path: "/plugins/broken" },
+        { plugin: "lost", type: "load", message: "見つかりません" },
+      ],
+    }),
+  ).toEqual([
+    {
+      kind: "init",
+      sessionId: "session",
+      model: "claude-opus-5-5",
+      modelDisplayName: null,
+      thinking: null,
+      fast: false,
+      plugins: [
+        { name: "harness", path: "/state/harness/versions/abc", version: "0.1.0" },
+        { name: "other", path: "/plugins/other", version: null },
+      ],
+      pluginErrors: [
+        { path: "/plugins/broken", message: "読めません" },
+        { path: null, message: "見つかりません" },
+      ],
+    },
+  ]);
+});
+
 it("init・逐次出力・利用枠とバックグラウンドの見本を写す", () => {
   expect(
     mapSdkMessage({
@@ -499,6 +540,8 @@ it("init・逐次出力・利用枠とバックグラウンドの見本を写す
       modelDisplayName: null,
       thinking: null,
       fast: true,
+      plugins: [],
+      pluginErrors: [],
     },
   ]);
   expect(
