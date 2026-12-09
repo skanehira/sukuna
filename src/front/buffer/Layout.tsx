@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
-// oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: キー設定の配信購読を開始し、Layout の破棄時に解除する
+// oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: キー設定の配信と、ページ全体のキー入力・ポインターの購読を開始し、Layout の破棄時に解除する。溜めたキーを渡す DOM のフォーカスの場所は、子の部品の effect の登録で決まるので、その後に次のキーを渡す
 import { useEffect } from "react";
 import { BufferController, BufferControllerContext } from "./controller";
 import type { RightView } from "./right-window";
@@ -21,6 +21,7 @@ const TREE_WIDTH = 15;
 const rootFontSize = (): number =>
   parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 const RESIZED_WINDOWS = ["main", "right"];
+const focusNowhere = (target: EventTarget | null): boolean => target === document.body;
 export type LayoutProps = {
   tree?: ReactNode;
   main: ReactNode;
@@ -51,13 +52,47 @@ export function Layout({
     controller.snapshot,
   );
   useEffect(() => controller.start(), [controller]);
+  const edge = useRef<HTMLDivElement | null>(null);
+  const [renders, setRenders] = useState(0);
+  const afterRender = useRef<(() => void)[]>([]);
+  useEffect(() => {
+    afterRender.current.splice(0).forEach((run) => run());
+  }, [renders]);
+  useEffect(() => {
+    const unregister = controller.registerKeyDelivery({
+      deliver: (key) =>
+        (document.activeElement ?? document.body).dispatchEvent(
+          new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }),
+        ),
+      focusInField: () => document.activeElement instanceof HTMLInputElement,
+      afterRender: (run) => {
+        afterRender.current.push(run);
+        setRenders((count) => count + 1);
+      },
+    });
+    const keydown = (event: KeyboardEvent) => {
+      if (!controller.holdKey(event, focusNowhere(event.target))) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    const pointerdown = (event: PointerEvent) => {
+      if (!(event.target instanceof Node && edge.current?.contains(event.target)))
+        controller.discardHeldKeys();
+    };
+    window.addEventListener("keydown", keydown, true);
+    window.addEventListener("pointerdown", pointerdown, true);
+    return () => {
+      unregister();
+      window.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("pointerdown", pointerdown, true);
+    };
+  }, [controller]);
   const treeShown = tree !== undefined && state.treeOpen;
   const treeWidth = treeShown ? TREE_WIDTH : 0;
   const [remembered, setRemembered] = useState(() => controller.positions.rightWidth());
   const [rowWidth, setRowWidth] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const row = useRef<HTMLDivElement | null>(null);
-  const edge = useRef<HTMLDivElement | null>(null);
   const stopDrag = useRef<(() => void) | null>(null);
   const pane = useRef<HTMLDivElement | null>(null);
   const shown = rowWidth === null ? remembered : shownRightWidth(remembered, rowWidth, treeWidth);

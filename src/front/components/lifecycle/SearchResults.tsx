@@ -86,6 +86,7 @@ export function SearchResults({
         lines={lines}
         columns={lifecycleColumns}
         temporary={!data}
+        ready={!query || data !== undefined || error !== undefined}
       />
     </Frame>
   );

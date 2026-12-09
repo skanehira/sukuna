@@ -149,6 +149,7 @@ export function ThreadPreview({
         lines={lines}
         display={conversationDisplay(id)}
         temporary={!displayed}
+        ready={displayed || error !== undefined}
       />
     </Frame>
   );

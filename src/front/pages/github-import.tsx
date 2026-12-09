@@ -134,7 +134,13 @@ export function GithubImportPage({
   }
   return (
     <Frame title={githubImportTitle} side="main" columns={columns}>
-      <LifecycleBuffer side="main" viewName="github-import" columns={columns} lines={lines} />
+      <LifecycleBuffer
+        side="main"
+        viewName="github-import"
+        columns={columns}
+        lines={lines}
+        ready={data !== undefined || error !== undefined}
+      />
     </Frame>
   );
 }

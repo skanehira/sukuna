@@ -31,6 +31,7 @@ export function createBrowserController(
     rightViews,
     url: `${browser.location.pathname}${browser.location.search}`,
     entry: initial?.sukunaEntry,
+    now: () => browser.performance.now(),
     navigate(url, entry, replace) {
       const current = parseRoute(`${browser.location.pathname}${browser.location.search}`);
       const next = parseRoute(url);
