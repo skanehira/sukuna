@@ -5,6 +5,7 @@ export type Route = {
   thread?: string;
   query?: string;
   entry?: string;
+  tab?: string;
 };
 export function requestsConversationTail(route: Route): boolean {
   return (
@@ -24,7 +25,8 @@ export function parseRoute(url: string): Route {
     issues: "issue",
     terminals: "terminal",
   };
-  if (parts.length === 0) return { kind: "home" };
+  if (parts.length === 0)
+    return params.has("tab") ? { kind: "home", tab: params.get("tab")! } : { kind: "home" };
   if (kinds[parts[0]] && parts[1]) {
     return {
       kind: kinds[parts[0]],

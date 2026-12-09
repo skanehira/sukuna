@@ -21,7 +21,8 @@ import type { TabStorage } from "../recap/read-tracking";
 import type { FilesApi } from "../files/api";
 import { createFileRealtime } from "../files/realtime";
 import { createFilesWorkspace, filesRouteViews } from "../files/workspace";
-import { Realtime, type RealtimeSocket } from "../realtime";
+import type { RealtimeSocket } from "../realtime";
+import { createRealtimeRouting } from "../realtime-routing";
 import { parseRoute, requestsConversationTail, screenKey, type Route } from "../routes";
 import { ConversationApiError } from "./api";
 import { ConversationSession, type ConversationEnvironment } from "./session";
@@ -80,10 +81,6 @@ export function createConversationWorkspace(
   const reviewDrafts = new Set<ConversationSession>();
   let stopReviewDraftFeed: (() => void) | undefined;
   const rightTimelines = new Set<ConversationSession>();
-  const shown = new Map<string, number>();
-  const listeners = new Set<() => void>();
-  const changes = new Map<string, Set<(message?: ServerMessage) => void>>();
-  let connected = true;
   let visible = true;
   const threadReads = new Set<ShownRead>();
   let currentSession: ConversationSession | null = null;
@@ -112,7 +109,6 @@ export function createConversationWorkspace(
       settingsChanged?.();
       void notifications?.reload();
     }
-    changes.get(topic)?.forEach((receive) => receive());
     if (topic === "inbox") void inbox?.reload();
     fileRealtime?.reload(topic);
     for (const session of active)
@@ -126,60 +122,32 @@ export function createConversationWorkspace(
             ),
           );
   };
-  const realtime = new Realtime({
+  const routing = createRealtimeRouting({
     connect: socket,
     verifyConnection,
-    setTimeout: (callback, ms) => env.schedule(callback, ms),
+    schedule: (callback, ms) => env.schedule(callback, ms),
     unavailable: (value) => {
-      connected = !value;
       if (!value) fileRealtime?.connected();
       for (const session of new Set([...active, ...rightTimelines, ...reviewDrafts]))
-        session.connection(connected);
+        session.connection(!value);
       if (!value) for (const session of active) session.expectReplay();
-      listeners.forEach((listener) => listener());
     },
     reload,
-    gap: reload,
     message: (message) => {
       inbox?.receive(message);
       notifications?.receive(message);
       if (message.topic === "app" && message.type === "settings_changed") settingsChanged?.();
       active.forEach((session) => session.receive(message));
       fileRealtime?.receive(message);
-      if (message.type !== "resync")
-        changes.get(message.topic)?.forEach((receive) => receive(message));
     },
+    receivedThrough: (topic) =>
+      sessions.get(topic.slice("conversation:".length))?.receivedThrough(),
   });
+  const realtime = routing.realtime;
+  const connected = () => routing.connected();
   const projectForConversation = (id: string) => storedConversation(id)?.projectId;
-  const subscribeChanges: LifecycleFeed = (topic, receive, from) => {
-    const receivers = changes.get(topic) ?? new Set();
-    receivers.add(receive);
-    changes.set(topic, receivers);
-    const after = topic.startsWith("conversation:")
-      ? sessions.get(topic.slice("conversation:".length))?.receivedThrough()
-      : undefined;
-    const unsubscribe = realtime.subscribe(topic, from ?? after);
-    return () => {
-      receivers.delete(receive);
-      if (receivers.size === 0) changes.delete(topic);
-      unsubscribe();
-    };
-  };
-  const showConversation = (id: string) => {
-    const topic = `conversation:${id}`;
-    const count = shown.get(topic) ?? 0;
-    shown.set(topic, count + 1);
-    if (count === 0) realtime.shown([...shown.keys()]);
-    return () => {
-      const count = shown.get(topic) ?? 0;
-      if (count > 1) {
-        shown.set(topic, count - 1);
-      } else {
-        shown.delete(topic);
-        realtime.shown([...shown.keys()]);
-      }
-    };
-  };
+  const subscribeChanges: LifecycleFeed = routing.subscribe;
+  const showConversation = (id: string) => routing.show(`conversation:${id}`);
   type OpenFile = (id: string, path: string, line: number, col: number) => void | Promise<void>;
   let openStockFile: OpenFile | undefined;
   const stock =
@@ -285,18 +253,10 @@ export function createConversationWorkspace(
       stock: stock?.session,
     });
   openStockFile = files?.openFile;
-  const connection = {
-    snapshot: () => connected,
-    subscribe: (listener: () => void) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
+  const connection = routing.connection;
   const subscribe = (session: ConversationSession) => {
     active.add(session);
-    session.connection(connected);
+    session.connection(connected());
     session.expectReplay();
     const unsubscribe = realtime.subscribe(`conversation:${session.id}`, session.receivedThrough());
     void session.settleReplay().catch(() => {});
@@ -376,7 +336,7 @@ export function createConversationWorkspace(
     const disconnect = monitor.connect();
     if (session) {
       rightTimelines.add(session);
-      if (!active.has(session)) session.connection(connected);
+      if (!active.has(session)) session.connection(connected());
     }
     const unsubscribe = subscribeChanges(`conversation:${id}`, (message) => {
       if (session && active.has(session)) return;
@@ -620,7 +580,7 @@ export function createConversationWorkspace(
     trackReviewDraft(this: void, session: ConversationSession) {
       if (!reviewDrafts.has(session)) {
         reviewDrafts.add(session);
-        if (!active.has(session) && !rightTimelines.has(session)) session.connection(connected);
+        if (!active.has(session) && !rightTimelines.has(session)) session.connection(connected());
       }
       const { promptId } = controller.snapshot();
       const opening = controller.screenOpening();
@@ -761,7 +721,7 @@ export function createConversationWorkspace(
       const stopFiles = files?.start();
       const stopStock = stock?.start();
       const stopSubagents = subagents.start();
-      realtime.start();
+      routing.start();
       return () => {
         unregister();
         unregisterTimeline?.();
@@ -775,7 +735,7 @@ export function createConversationWorkspace(
         stopStock?.();
         stopSubagents();
         stopReviewDraftFeed?.();
-        realtime.stop();
+        routing.stop();
       };
     },
     pagehide: () => {
@@ -786,7 +746,7 @@ export function createConversationWorkspace(
       visible = value;
       currentSession?.recap?.visibility(value);
       threadReads.forEach((read) => read.visibility(value));
-      realtime.visibility(value);
+      routing.visibility(value);
     },
   };
 }

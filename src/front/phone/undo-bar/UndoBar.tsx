@@ -1,0 +1,121 @@
+import { useSyncExternalStore } from "react";
+import {
+  emptyUndoBar,
+  transitionUndoBar,
+  undoBarText,
+  type UndoBarEffect,
+  type UndoBarEvent,
+  type UndoBarState,
+  type UndoOperation,
+} from "./transition";
+
+type Schedule = (callback: () => void, ms: number) => () => void;
+export type UndoRequests = {
+  send: Partial<Record<UndoOperation, () => Promise<unknown>>>;
+  undo: Partial<Record<"resume" | "retract", () => Promise<unknown>>>;
+};
+type UndoBarView = { state: UndoBarState; message: string | null };
+
+const undoMs = 5000;
+const messageMs = 3000;
+const reason = (error: unknown) => (error instanceof Error ? error.message : "操作に失敗しました");
+
+export class UndoController {
+  private view: UndoBarView = { state: emptyUndoBar, message: null };
+  private readonly listeners = new Set<() => void>();
+  private cancelTimer: (() => void) | null = null;
+  private cancelMessage: (() => void) | null = null;
+  private visible = true;
+  private heldMessage: string | null = null;
+  private readonly requests: UndoRequests;
+  private readonly schedule: Schedule;
+  constructor(requests: UndoRequests, schedule: Schedule) {
+    this.requests = requests;
+    this.schedule = schedule;
+  }
+  snapshot = () => this.view;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+  dispatch = (event: UndoBarEvent): void => {
+    const { state, effects } = transitionUndoBar(this.view.state, event);
+    this.view = { ...this.view, state };
+    effects.forEach((effect) => this.apply(effect));
+    this.listeners.forEach((listener) => listener());
+  };
+  visibility = (visible: boolean): void => {
+    this.visible = visible;
+    const held = this.heldMessage;
+    if (!visible || held === null) return;
+    this.heldMessage = null;
+    this.showMessage(held);
+    this.listeners.forEach((listener) => listener());
+  };
+  private showMessage(text: string): void {
+    this.cancelMessage?.();
+    this.view = { ...this.view, message: text };
+    this.cancelMessage = this.schedule(() => {
+      this.cancelMessage = null;
+      this.view = { ...this.view, message: null };
+      this.listeners.forEach((listener) => listener());
+    }, messageMs);
+  }
+  private request(
+    operation: UndoOperation | "resume" | "retract",
+    run: (() => Promise<unknown>) | undefined,
+  ) {
+    void run?.().then(
+      () => this.dispatch({ type: "response", operation }),
+      (error: unknown) => this.dispatch({ type: "failure", operation, message: reason(error) }),
+    );
+  }
+  private apply(effect: UndoBarEffect): void {
+    if (effect.type === "send")
+      this.request(effect.operation, this.requests.send[effect.operation]);
+    else if (effect.type === "undo")
+      this.request(effect.operation, this.requests.undo[effect.operation]);
+    else if (effect.type === "start_timer")
+      this.cancelTimer = this.schedule(() => {
+        this.cancelTimer = null;
+        this.dispatch({ type: "timeout" });
+      }, undoMs);
+    else if (effect.type === "stop_timer") {
+      this.cancelTimer?.();
+      this.cancelTimer = null;
+    } else if (this.visible) this.showMessage(effect.text);
+    else this.heldMessage = effect.text;
+  }
+}
+
+export function UndoBar({ controller }: { controller: UndoController }) {
+  const { state, message } = useSyncExternalStore(controller.subscribe, controller.snapshot);
+  return (
+    <>
+      {message ? (
+        <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
+          {message}
+        </p>
+      ) : null}
+      {state.kind === "accepting" ? (
+        <div
+          role="status"
+          aria-label="取り消しの帯"
+          className="flex min-h-11 shrink-0 items-center gap-2 bg-ink px-4 text-[13px] text-surface"
+        >
+          <span className="flex-1">{undoBarText[state.operation]}</span>
+          <button
+            type="button"
+            className="h-11 min-w-11 px-2 font-bold text-sel disabled:opacity-50"
+            disabled={!state.acknowledged}
+            onClick={() => controller.dispatch({ type: "close" })}
+          >
+            取り消す
+          </button>
+        </div>
+      ) : null}
+    </>
+  );
+}

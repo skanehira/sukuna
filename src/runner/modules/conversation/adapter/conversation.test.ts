@@ -516,6 +516,65 @@ it.each(["developer", "usage_limit", "flow"] as const)(
   },
 );
 
+describe("開発者が止めた会話の再開 (スマホの停止の取り消し)", () => {
+  const stoppedByDeveloper = async (f: ReturnType<typeof fixture>) => {
+    f.database.sqlite
+      .prepare(
+        "INSERT INTO projects(id,name,path,default_branch) VALUES('p','project','/tmp','main')",
+      )
+      .run();
+    const id = await f.start("chat", "hold");
+    await f.until(id, () => f.store.events(id).some((e) => e.type === "assistant_text"));
+    (await f.runtime.stop(id))._unsafeUnwrap();
+    return id;
+  };
+
+  it("開発者が止めた会話に再開を送ると、AI に再開の文が届いて作業中に戻る", async () => {
+    const f = fixture(holdScript);
+    const id = await stoppedByDeveloper(f);
+
+    (await f.runtime.resume(id))._unsafeUnwrap();
+
+    expect({
+      runState: f.store.get(id)?.runState,
+      sent: f.agent.sent.at(-1)?.text,
+      after: f.store
+        .events(id)
+        .map((e) => e.type)
+        .slice(f.store.events(id).findIndex((e) => e.type === "stopped")),
+    }).toEqual({
+      runState: "working",
+      sent: "中断したところから続けてください。",
+      after: ["stopped", "resumed", "user_message", "assistant_text"],
+    });
+  });
+
+  it("自動フローからの再開は、開発者が止めた会話を動かさない", async () => {
+    const f = fixture(holdScript);
+    const id = await stoppedByDeveloper(f);
+
+    const result = await f.runtime.resume(id, "flow");
+
+    expect({ error: result._unsafeUnwrapErr(), runState: f.store.get(id)?.runState }).toEqual({
+      error: { code: "conflict", message: "会話の状態が変わりました。もう一度操作してください。" },
+      runState: "stopped",
+    });
+  });
+
+  it("登録を解除したプロジェクトの、開発者が止めた会話の再開は断る", async () => {
+    const f = fixture(holdScript);
+    const id = await stoppedByDeveloper(f);
+    f.database.sqlite.prepare("UPDATE projects SET removed_at=1 WHERE id='p'").run();
+
+    const result = await f.runtime.resume(id);
+
+    expect(result._unsafeUnwrapErr()).toEqual({
+      code: "conflict",
+      message: "プロジェクトの登録が解除されています",
+    });
+  });
+});
+
 it.each(["event", "runStateChanged", "turnEnded"] as const)(
   "%s の受け手から送信しても空の指示を預けない",
   async (type) => {

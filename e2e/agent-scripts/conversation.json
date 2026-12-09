@@ -228,6 +228,30 @@
       ]
     },
     {
+      "match": "^スマホで期限を決める$",
+      "steps": [
+        {
+          "ask": [
+            {
+              "question": "予約の期限はどうしますか?",
+              "header": "期限",
+              "multi_select": false,
+              "options": [
+                { "label": "30 分", "description": "短く切る" },
+                { "label": "1 時間", "description": "長めに待つ" }
+              ]
+            }
+          ]
+        },
+        { "text": "期限を 30 分にして進めます。" },
+        { "end": "success" }
+      ]
+    },
+    {
+      "match": "^スマホから続きを頼む$",
+      "steps": [{ "text": "続きを進めました。" }, { "end": "success" }]
+    },
+    {
       "match": "^ストックの確認を始める$",
       "steps": [
         { "text": "在庫を記録します。\n期限を検査します。\n結果を返します。" },

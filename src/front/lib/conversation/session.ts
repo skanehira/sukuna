@@ -25,18 +25,8 @@ import {
 } from "../../../shared/progress/draft";
 import { consultationContent, mapTimelineAnchors, replaceRange } from "./timeline-draft";
 import { consultationPrefix, continueWork } from "../work-actions";
-import {
-  endsPartialReply,
-  eventSchema,
-  startsAssistantResponse,
-  type Answers,
-} from "../../../shared/events";
-import {
-  isLaunchTool,
-  isSubagentRecord,
-  SubagentOwners,
-} from "../../../shared/conversation/subagents";
-import { countsFromEvent, turnProgress } from "../../../shared/activity/last-action";
+import { endsPartialReply, type Answers } from "../../../shared/events";
+import { isLaunchTool, isSubagentRecord } from "../../../shared/conversation/subagents";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferHandle } from "../../buffer/Buffer";
 import type {
@@ -52,6 +42,13 @@ import type { RecapSession } from "../recap/session";
 import type { ShownRead } from "../recap/shown-read";
 import { DraftSync, sameDraftContent } from "./draft-sync";
 import {
+  ConversationStore,
+  type ArchivedQuestion,
+  type ConversationEnvironment,
+  type QuestionEvent,
+} from "./conversation-store";
+import { createConversationActions, type ConversationActions } from "./actions";
+import {
   appendCancelledDraft,
   mapCancelledDraft,
   ownsCancelledDraft,
@@ -59,7 +56,6 @@ import {
   type CancelledDraft,
 } from "./queue-undo";
 import { ConversationApiError } from "./api";
-import { addOutputSample, outputRate, type OutputSample } from "./output-rate";
 import { bandAfter, type Band } from "../../buffer/band";
 import {
   conversationImageUrl,
@@ -83,19 +79,7 @@ import type {
   Snapshot,
 } from "./types";
 
-export type ConversationEnvironment = {
-  clientId: string;
-  id(): string;
-  now(): number;
-  schedule(callback: () => void, ms: number): () => void;
-};
-type QuestionEvent = Extract<Event, { type: "question" }>;
-type WorkingSignals = {
-  online: boolean;
-  outputTokens: number | null;
-  samples: readonly OutputSample[];
-  heldRate: number | null;
-};
+export type { ConversationEnvironment };
 type QuestionDisplay = "pending" | "answered" | "retired";
 type Block = {
   event: Event;
@@ -208,31 +192,19 @@ export class ConversationSession {
   private activeMonitor?: WorkMonitor;
   unreadSeq: number | null = null;
   private tailLines: Record<string, LineInfo[]> = {};
-  private state: { data: Snapshot | null; version: number };
-  private listeners = new Set<() => void>();
+  readonly store: ConversationStore;
   private handle: BufferHandle | null = null;
   private head: LineInfo[] = [];
   private footer: LineInfo[] = [];
   private blocks: Block[] = [];
   private openResults = new Set<number>();
   private openGroups = new Set<number>();
-  private events: Event[] = [];
-  private owners = new SubagentOwners();
   private subagentSeqs = new Set<number>();
   private recordOwners = new Map<number, string>();
   openSubagent?: (agentId: string, record?: RecordTarget) => void;
-  private contiguousSeq = 0;
-  private pendingEvents = new Map<number, Event>();
-  private question: QuestionEvent | null = null;
-  private responseInputSeq: number | null = null;
-  private reply = "";
   private removers: (() => void)[] = [];
   private removeRecordOpener: (() => void) | null = null;
   private removeUnfoldedLines: (() => void) | null = null;
-  private latestRefresh: Promise<void> | undefined;
-  private draft: DraftSync;
-  private nextFetch = 0;
-  private appliedFetch = 0;
   private finishingDraft = false;
   private readonly draftWrites = new Set<Promise<boolean>>();
   private cancelSave: (() => void) | null = null;
@@ -245,18 +217,10 @@ export class ConversationSession {
   private heldDraftNotice: string | null = null;
   private readonly uploads = new Set<Promise<unknown>>();
   private readonly mainPrompts = new WeakMap<PromptSpec["close"], string[] | undefined>();
-  private online = true;
-  private signals: WorkingSignals = {
-    online: true,
-    outputTokens: null,
-    samples: [],
-    heldRate: null,
-  };
-  private replay: { through: number } | null = null;
-  private workingListeners = new Set<() => void>();
   private viewConnection: symbol | null = null;
   readonly id: string;
   readonly api: ConversationApi;
+  private readonly actions: ConversationActions;
   readonly controller: BufferController;
   private env: ConversationEnvironment;
   private readonly questionRemovers: (() => void)[] = [];
@@ -280,58 +244,73 @@ export class ConversationSession {
   ) {
     this.id = id;
     this.api = api;
+    this.actions = createConversationActions(api);
     this.controller = controller;
     this.env = env;
-    this.state = { data: initial ?? null, version: 0 };
-    this.draft = new DraftSync(env.clientId, initial?.draft ?? null);
+    this.store = new ConversationStore(id, api, env, {
+      initial,
+      hooks: {
+        adopt: (data, preserveDraft, readVersion) => this.adopt(data, preserveDraft, readVersion),
+        event: (event, owner, archived) => this.applyEvent(event, owner, archived),
+        received: () => {
+          this.recap?.received();
+          this.shownRead?.received(this.store.receivedThrough());
+        },
+        delta: () => this.showReply(),
+        changed: () =>
+          void this.refresh().catch((error: unknown) =>
+            this.controller.notify(this.reason(error), "error"),
+          ),
+      },
+    });
     this.view = view;
     this.completion = completion;
   }
-  snapshot = () => this.state;
-  workingSnapshot = () => this.signals;
-  subscribeWorking = (listener: () => void): (() => void) => {
-    this.workingListeners.add(listener);
-    return () => {
-      this.workingListeners.delete(listener);
-    };
-  };
-  private updateWorking(change: Partial<WorkingSignals>): void {
-    this.signals = { ...this.signals, ...change };
-    this.workingListeners.forEach((listener) => listener());
+  private get state() {
+    return this.store.state;
   }
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  private set state(value: { data: Snapshot | null; version: number }) {
+    this.store.state = value;
+  }
+  private get draft(): DraftSync {
+    return this.store.draft;
+  }
+  private set draft(value: DraftSync) {
+    this.store.draft = value;
+  }
+  private get events(): Event[] {
+    return this.store.events;
+  }
+  private get online(): boolean {
+    return this.store.online;
+  }
+  private get question() {
+    return this.store.question;
+  }
+  get snapshot() {
+    return this.store.snapshot;
+  }
+  get workingSnapshot() {
+    return this.store.workingSnapshot;
+  }
+  get subscribeWorking() {
+    return this.store.subscribeWorking;
+  }
+  get subscribe() {
+    return this.store.subscribe;
+  }
   private emit(): void {
-    this.state = { ...this.state, version: this.state.version + 1 };
-    this.listeners.forEach((listener) => listener());
+    this.store.emit();
   }
   async load(current?: () => boolean): Promise<string> {
-    const replay = this.replay;
-    await this.refresh(false, current);
-    if (current && !current()) return this.id;
-    let after = this.contiguousSeq;
-    let more = true;
-    while (more) {
-      const page = await this.api.events(this.id, after);
-      if (current && !current()) return this.id;
-      for (const event of [...page.events].sort((a, b) => a.seq - b.seq)) this.receiveEvent(event);
-      more = page.hasMore;
-      const next = page.events.at(-1)?.seq ?? after;
-      if (more && next <= after) throw new Error("会話の続きが読み込めませんでした");
-      after = next;
-    }
-    if (replay?.through === Infinity) replay.through = after;
+    if (!(await this.store.read(current))) return this.id;
     this.refreshTail();
     this.recap?.loaded(this.state.data!, this.events);
     (this.activeMonitor ?? this.monitor)?.loaded();
     this.emit();
     return this.id;
   }
-  private adopt(data: Snapshot, preserveDraft = false, readVersion?: number): void {
+  private adopt(data: Snapshot, preserveDraft: boolean, readVersion: number): void {
     this.state = { ...this.state, data };
     const result =
       preserveDraft || this.undo?.pending
@@ -347,36 +326,11 @@ export class ConversationSession {
     this.emit();
   }
   refresh(preserveDraft = false, current?: () => boolean): Promise<void> {
-    const request = ++this.nextFetch;
-    const draft = this.draft;
-    const version = draft.readVersion();
-    const pending = this.api.get(this.id).then((data) => {
-      if (request < this.appliedFetch || (current && !current())) return;
-      this.appliedFetch = request;
-      if (
-        !this.state.data &&
-        !preserveDraft &&
-        this.draft === draft &&
-        draft.readVersion() === version &&
-        !draft.dirty()
-      )
-        draft.loadInitial(data.draft);
-      this.adopt(data, preserveDraft || this.draft !== draft, version);
-    });
-    this.latestRefresh = pending;
-    return pending;
+    return this.store.refresh(preserveDraft, current);
   }
 
-  async settleRefresh(current: () => boolean): Promise<void> {
-    while (current()) {
-      const latest = this.latestRefresh;
-      try {
-        await latest;
-      } catch (error) {
-        if (latest === this.latestRefresh && current()) throw error;
-      }
-      if (latest === this.latestRefresh) return;
-    }
+  settleRefresh(current: () => boolean): Promise<void> {
+    return this.store.settleRefresh(current);
   }
   connect(monitor = this.monitor): () => void {
     this.viewConnection = Symbol();
@@ -398,17 +352,12 @@ export class ConversationSession {
     const disconnectMonitor = main ? (monitor?.connect() ?? this.registerStop()) : undefined;
     if (!main) this.bindAction(conversationActions.stop, () => this.stopAgent());
     this.bindAction(conversationActions.resume, async () => {
-      await this.api.resume(this.id);
+      await this.actions.resume(this.id);
       await this.refresh();
     });
     this.bindAction(conversationActions.sendQueue, async () => {
       this.requireUndoResult();
-      await this.api.send(this.id, {
-        text: "",
-        images: [],
-        mode: "send",
-        clientMessageId: this.env.id(),
-      });
+      await this.actions.sendQueue(this.id, this.env.id());
       await this.refresh();
     });
     this.bindAction(conversationActions.deleteItem, () => this.deleteQueue());
@@ -485,7 +434,7 @@ export class ConversationSession {
     };
   }
   private async stopAgent(): Promise<void> {
-    await this.api.stop(this.id);
+    await this.actions.stop(this.id);
     await this.refresh();
   }
   private action(
@@ -704,63 +653,27 @@ export class ConversationSession {
     return true;
   }
   receiveEvent(event: Event): void {
-    if (event.seq <= this.contiguousSeq || this.pendingEvents.has(event.seq)) return;
-    this.pendingEvents.set(event.seq, event);
-    let next = this.pendingEvents.get(this.contiguousSeq + 1);
-    while (next) {
-      this.pendingEvents.delete(next.seq);
-      this.contiguousSeq = next.seq;
-      this.applyEvent(next);
-      next = this.pendingEvents.get(this.contiguousSeq + 1);
-    }
-    this.recap?.received();
-    this.shownRead?.received(this.contiguousSeq);
+    this.store.receiveEvent(event);
   }
   receivedThrough(): number {
-    return this.contiguousSeq;
+    return this.store.receivedThrough();
   }
-  private applyEvent(event: Event): void {
-    this.events.push(event);
-    const owner = this.owners.owner(event);
+  private applyEvent(event: Event, owner: string | null, archived: readonly ArchivedQuestion[]) {
     if (owner !== null) this.recordOwners.set(event.seq, owner);
     if (isSubagentRecord(event, owner)) {
       this.subagentSeqs.add(event.seq);
       this.emit();
       return;
     }
-    if (event.type === "user_message")
-      this.responseInputSeq = event.payload.origin === "answer_text" ? null : event.seq;
-    else if (event.type === "turn_end" || event.type === "stopped") this.responseInputSeq = null;
-    else if (
-      this.question &&
-      this.responseInputSeq !== null &&
-      this.question.seq < this.responseInputSeq &&
-      startsAssistantResponse(event.type)
-    )
-      this.archiveQuestion(undefined, true);
-
+    archived.forEach((question) => this.archiveQuestion(question));
     if (event.type === "question") {
-      this.archiveQuestion();
-      this.question = event;
       this.installQuestionActions();
       this.refreshTail();
       this.emit();
       return;
     }
-    if (event.type === "answer" && event.payload.request_id === this.question?.payload.request_id)
-      this.archiveQuestion(event.payload.answers);
-    if (endsPartialReply(event)) this.reply = "";
     const data = this.state.data;
     if (!data) return;
-    if (
-      event.type === "auto_closed" &&
-      event.seq > data.conversation.lastSeq &&
-      data.conversation.closedAt === null
-    )
-      this.state.data = {
-        ...data,
-        conversation: { ...data.conversation, closedAt: event.createdAt },
-      };
     let source: ResultSource | undefined;
     if (event.type === "tool_result") {
       const { use, follows } = resultSource(this.blocks, event);
@@ -838,12 +751,7 @@ export class ConversationSession {
   private withImageOpeners(lines: ConversationLine[]): LineInfo[] {
     return withImageModal(lines, (urls, index) => this.controller.openImageModal(urls, index));
   }
-  private archiveQuestion(answers?: Answers, chronological = false): void {
-    const question = this.question;
-    if (!question) return;
-    this.question = null;
-    const data = this.state.data;
-    if (data?.pendingAnswers?.questionSeq === question.seq) data.pendingAnswers = null;
+  private archiveQuestion({ question, answers, chronological }: ArchivedQuestion): void {
     this.installQuestionActions();
     this.setTail("question", []);
     const lines = this.questionLines(question, answers ?? {}, answers ? "answered" : "retired");
@@ -857,8 +765,10 @@ export class ConversationSession {
     this.insertBlock(index, question, lines);
   }
   delta(text: string): void {
+    this.store.appendReply(text);
+  }
+  private showReply(): void {
     if (!this.blocks.length) this.handle?.replaceAll(this.head);
-    this.reply += text;
     this.refreshTail();
     if (this.view === "stock-thread") this.emit();
   }
@@ -972,16 +882,15 @@ export class ConversationSession {
     });
   }
   private answersForCurrentQuestion(): Answers {
-    const pending = this.state.data?.pendingAnswers;
-    return pending && pending.questionSeq === this.question?.seq ? pending.answers : {};
+    return this.store.pendingAnswers();
   }
   private async saveAnswers(questionSeq: number, answers: Answers): Promise<boolean> {
     if (this.question?.seq !== questionSeq)
       throw new Error("回答する質問が変わりました。読み直してください。");
     if (!this.state.data) return false;
-    const result = await this.api.saveAnswers(this.id, questionSeq, answers);
+    const pendingAnswers = await this.actions.saveAnswers(this.id, questionSeq, answers);
     if (this.question?.seq !== questionSeq) return false;
-    this.state.data = { ...this.state.data, pendingAnswers: result.pendingAnswers };
+    this.state.data = { ...this.state.data, pendingAnswers };
     this.refreshTail();
     this.emit();
     return true;
@@ -1020,11 +929,7 @@ export class ConversationSession {
       return this.confirmAnswerSend(context, questionSeq, missing, answers);
     const viewConnection = this.viewConnection;
     try {
-      await this.api.sendAnswers(this.id, {
-        questionSeq,
-        confirmUnanswered: confirmedAnswers !== undefined,
-        ...(confirmedAnswers && { confirmedAnswers }),
-      });
+      await this.actions.sendAnswers(this.id, questionSeq, confirmedAnswers);
     } catch (error) {
       if (
         !(error instanceof ConversationApiError) ||
@@ -1050,10 +955,10 @@ export class ConversationSession {
     if (!data) return;
     this.setTail(
       "reply",
-      this.reply
+      this.store.reply
         ? [
             { kind: "speaker", text: "AI" },
-            ...this.reply
+            ...this.store.reply
               .split("\n")
               .map((text): LineInfo => ({ kind: "text", text, markdown: true })),
           ]
@@ -1076,7 +981,7 @@ export class ConversationSession {
       ] as const;
       for (const [index, [decision, label]] of choices.entries()) {
         this.action(`conversation.permission.${decision}`, label, async () => {
-          await this.api.permission(this.id, permission.requestId, decision);
+          await this.actions.answerPermission(this.id, permission.requestId, decision);
           await this.refresh();
         });
         questionLines.push({
@@ -1118,9 +1023,7 @@ export class ConversationSession {
     this.setTail("queue", queued);
   }
   private working(): boolean {
-    return ["working", "waiting_answer", "waiting_permission"].includes(
-      this.state.data?.conversation.runState ?? "idle",
-    );
+    return this.store.working();
   }
   openReviewPrompt(stockIds: string[]): boolean {
     if (!this.state.data || this.controller.snapshot().prompt) return false;
@@ -1310,7 +1213,7 @@ export class ConversationSession {
       const queueItem = edited?.queueItem;
       if (queueItem?.id === editing.item.id && this.state.data) {
         editing.item = queueItem;
-        this.appliedFetch = ++this.nextFetch;
+        this.store.supersedeFetches();
         this.state = {
           ...this.state,
           data: {
@@ -1858,16 +1761,11 @@ export class ConversationSession {
       sentMessageId = this.messageId;
       const conversation = this.state.data?.conversation;
       const reopening = conversation?.kind === "chat" && conversation.closedAt !== null;
-      await this.api.send(this.id, {
-        text,
-        images,
-        mode: interrupt ? "interrupt" : "send",
-        clientMessageId: sentMessageId,
-        ...(stockIds.length > 0 && { stockIds }),
-        ...(anchors === undefined
-          ? {}
-          : { ...structured, timeline_comments: commentsFromAnchors(text, anchors) }),
-      });
+      await this.actions.send(
+        this.id,
+        { text, images, ...structured },
+        { interrupt, clientMessageId: sentMessageId, stockIds },
+      );
       if (reopening) this.controller.notify("会話を再開し、一覧に戻しました");
       const unchanged = this.draft === draft && draft.version() === version;
       if (unchanged) this.draft = new DraftSync(this.env.clientId, null);
@@ -1953,7 +1851,7 @@ export class ConversationSession {
       const original = queuedDraftContent(item);
       if (original && !(await this.saveDraft())) throw new Error("書きかけを保存できませんでした");
       const previous = this.draft.content();
-      await this.api.deleteQueue(this.id, item.id);
+      await this.actions.deleteQueue(this.id, item.id);
       deleted = true;
       const undo: QueueUndo = { item, draft: null };
       this.undo = undo;
@@ -2205,63 +2103,16 @@ export class ConversationSession {
     )
       return;
     if (message.type === "changed" || message.type === "state") this.recap?.changed();
-    if (message.type === "delta") this.delta(message.payload.text);
-    else if (message.type === "output_tokens")
-      this.updateWorking({
-        outputTokens: message.payload.tokens,
-        samples: addOutputSample(this.signals.samples, {
-          at: this.env.now(),
-          tokens: message.payload.tokens,
-        }),
-      });
-    else if (message.type === "event") {
-      const value = eventSchema.safeParse(message.payload);
-      if (value.success) {
-        const running =
-          value.data.type === "tool_result" &&
-          turnProgress(this.events).action === "ツールを実行中";
-        const thinking =
-          value.data.type === "tool_use" && turnProgress(this.events).action === "考え中";
-        this.receiveEvent({
-          ...value.data,
-          seq: message.seq,
-          createdAt: message.payload.created_at,
-        });
-        if (countsFromEvent(value.data.type))
-          this.updateWorking({
-            outputTokens: null,
-            samples: this.replayed(message.seq) ? [] : [{ at: this.env.now(), tokens: 0 }],
-            heldRate: null,
-          });
-        else if (running && turnProgress(this.events).action === "考え中")
-          this.updateWorking({ samples: [] });
-        else if (thinking && turnProgress(this.events).action === "ツールを実行中")
-          this.updateWorking({
-            heldRate: outputRate(this.signals.samples, this.env.now()) ?? this.signals.heldRate,
-          });
-      }
-    } else if (message.type === "state" || message.type === "changed")
-      void this.refresh().catch((error: unknown) =>
-        this.controller.notify(this.reason(error), "error"),
-      );
-  }
-  private replayed(seq: number): boolean {
-    return this.replay !== null && seq <= this.replay.through;
+    this.store.receive(message);
   }
   expectReplay(): void {
-    this.replay = { through: Infinity };
+    this.store.expectReplay();
   }
-  async settleReplay(): Promise<void> {
-    const replay = this.replay;
-    if (!replay) return;
-    const page = await this.api.events(this.id, this.receivedThrough());
-    replay.through = page.lastSeq;
+  settleReplay(): Promise<void> {
+    return this.store.settleReplay();
   }
   connection(online: boolean): void {
-    this.online = online;
-    this.updateWorking(
-      online ? { online, outputTokens: null, samples: [], heldRate: null } : { online },
-    );
+    this.store.connection(online);
     if (online) void this.saveDraft();
   }
   private reason(error: unknown): string {
