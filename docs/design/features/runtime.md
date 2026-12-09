@@ -1181,8 +1181,8 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 **Port の偽物**: 1 つのテストの中で、画面のサーバーとランナーの Port の偽物は 1 つの状態を共有する。片方が作った worktree やコミットを、もう片方が読むためである。 例外はハーネスの取得の Port (`src/runner/modules/settings/domain/harness-git.ts`) で、偽物をテストの中で作り、この状態を使わない。プロジェクトの worktree やブランチと関わらないためである (`features/harness.md`「テスト方針」)
 
-- 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、時刻、変えたファイルとその中身)、worktree (パス、ブランチか detached、未コミットのファイル、未 push のコミット)、リモートのブランチ
-- worktree は上流のブランチを持たない。閉じる前の要約は、上流の無い状態として答える。上流があるときの未 push の数え方 (`rev-list --count @{u}..HEAD`) は、本物の git で確かめる (下の「本物の git で確かめる呼び出し」の表の、画面のサーバーの `git-cli.ts` の行)
+- 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、時刻、変えたファイルとその中身)、worktree (パス、ブランチか detached、未コミットのファイル、未 push のコミット)、リモートのブランチ、リモートがあるか
+- worktree は上流のブランチを持たない。閉じる前の確認は、上流の無い状態として答える。上流があるときの未 push の数え方 (`rev-list --count @{u}..HEAD`) は、本物の git で確かめる (下の「本物の git で確かめる呼び出し」の表の、画面のサーバーの `git-cli.ts` の行)
 - worktree を作ると、偽物はそのパスにディレクトリを作る。消すと、そのディレクトリを消す。ターミナルとファイルの API は、本物のディレクトリを読むためである
 - 状態から決まらない結果は、テストが台本で渡す。例: merge したときに衝突するか、衝突した中身、push と fetch の失敗、`ls-remote` の答え、直接の反映の失敗
 - テストは、Port のメソッドごとに、呼ばれる前と後に動く処理を登録できる。Port の呼び出しのあいだに worktree が動かされたり消されたりする競合を、この処理で作る
@@ -1222,7 +1222,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 | アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
-| `src/server/modules/workspace/adapter/git-cli.ts` | `fetch`、`worktree prune`、会話を閉じる前の要約の `log` と `rev-list --count @{u}..HEAD` (同じ関数が呼ぶ `symbolic-ref --short`、`status --untracked-files=all`、`rev-parse --verify --quiet`、`rev-list --count HEAD --not --remotes` も一緒に通る)、PR の手元の差分の `diff <既定ブランチ>...<HEAD>`、プロジェクトのブランチの有無を確かめる `rev-parse --verify --quiet <参照>^{commit}` | `src/server/modules/workspace/adapter/git-cli.test.ts` |
+| `src/server/modules/workspace/adapter/git-cli.ts` | `fetch`、`worktree prune`、会話を閉じる前の確認の `rev-list --count @{u}..HEAD` と `remote` (同じ関数が呼ぶ `symbolic-ref --short`、`status --untracked-files=all`、`rev-parse --verify --quiet`、`rev-list --count HEAD --not --remotes` も一緒に通る)、PR の手元の差分の `diff <既定ブランチ>...<HEAD>`、プロジェクトのブランチの有無を確かめる `rev-parse --verify --quiet <参照>^{commit}` | `src/server/modules/workspace/adapter/git-cli.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 未 push の数え方 (`features/worktree-terminal.md`「消す」の 1〜4) の `cherry` と `merge-tree --write-tree`。merge は利用者の merge driver・属性・`merge.default` の設定を使わない | `src/server/modules/workspace/adapter/git-cli.test.ts` |
 | `src/server/modules/workspace/adapter/rg.ts` | `check-ignore --no-index` | `src/server/modules/workspace/adapter/rg.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 入力欄の `@` の候補のディレクトリの API が、作業ディレクトリの中で .gitignore で除く名前を判定する `check-ignore -z --stdin` | `src/server/modules/workspace/adapter/directory-routes.test.ts` |

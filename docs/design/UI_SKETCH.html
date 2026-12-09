@@ -779,7 +779,7 @@ const textOf = (l) => l.cols ? colsOf(l).join("  ") : l.k === "flow" ? l.parts.m
 const colW = (kind, m) => { const ws = W[kind] || [], w = ws[m]; if (!w) return null; return `min(${w}rem, ${((w / ws.reduce((a, b) => a + b, 0)) * (kind === "act" ? 76 : ws.includes(0) ? 55 : 86)).toFixed(1)}cqw)`; };
 /* 操作と選択肢の行を、番号・名前・結果の説明の 3 桁を持つメニューの行に変える */
 const ACT_DESC = { approve: "設計書を反映して、実装を始める", reject: "指摘を書く入力欄が開く", merge: "CI が通ると merge する", senda: "質問はスレッドに、指示は 1 通で届く", sendq: "質問ごとにスレッドが始まる", sendc: "1 通にまとめて届く",
-  finish: "指示としてストックに入る", close: "後で印から開ける", halt: "このスレッドだけ", reopen: "続きを書ける", closeconv: "", backconv: "", resume: "止まった段階から続ける",
+  finish: "指示としてストックに入る", close: "後で印から開ける", halt: "このスレッドだけ", reopen: "続きを書ける", closeconv: "", resume: "止まった段階から続ける",
   submit: "AI が精査を始める", draft: "AI は動かない", pause: "全プロジェクトに効く", restore: "確認のうえ復元する", import: "下書きとして入る", unregister: "確認のうえ解除する", newconv: "プロジェクトのディレクトリで始める",
   newworktree: "名前を付けて作る", continue: "残りのタスクを進める", answer: "入力欄が開く", reload: "もう一度読み込む" };
 const DANGER = new Set(["halt", "unregister"]);
@@ -1700,8 +1700,8 @@ function PC() {
   const [termGone, setTermGone] = useKept("pc.termGone", []);
   /* ツリーのターミナルの行から開いたターミナルの場所。タブの選んだ worktree (wt) は変えない */
   const [termAt, setTermAt] = useKept("pc.termAt", null);
-  /* 一覧・ツリー・プロジェクトの画面の会話の行で dd を押して開いた締めくくりの対象。会話で Space z を押したときは null */
-  const [closeFrom, setCloseFrom] = useKept("pc.closeFrom", null);
+  /* 会話を閉じる前の確認のモーダル ({ go, title, from, items, working })。from は dd を押したウィンドウで、会話で Space z を押したときは null (conversation-lifecycle.md「閉じる前の確認」) */
+  const [closeAsk, setCloseAsk] = useState(() => once("pc.closeAsk"));
   const hidden = [...closed, ...gone];
   const [conf, setConf] = useKept("pc.conf2", CONF0);
   const [form, setForm] = useKept("pc.form2", FORM0);
@@ -1744,7 +1744,7 @@ function PC() {
   const back = () => { if (hist.length < 2) return showMessage("これより前の画面はありません"); setOpenResults({}); setHist((h) => h.slice(0, -1)); setMode("NORMAL"); setInput(null); };
   /* 右のウィンドウは、開いた順を覚えておき、Ctrl+h で 1 つ前の表示へ戻れる */
   const openRight = (r) => { if (right && right !== r) setRstack((x) => [...x.filter((y) => y !== r), right]); setRight(r); setFocus("right"); };
-  const closeRight = () => { setRight(null); setRstack([]); setFocus(closeFrom?.from || "main"); setCloseFrom(null); };
+  const closeRight = () => { setRight(null); setRstack([]); setFocus("main"); };
   const backRight = () => { if (right === "task") return setRight("timeline"); if (!rstack.length) return closeRight(); setRight(rstack[rstack.length - 1]); setRstack((x) => x.slice(0, -1)); };
 
   const key = `${v.s}-${v.project ?? ""}-${v.issue ?? ""}-${v.tab ?? 0}-${v.file ?? ""}-${v.conv ?? ""}-${v.agent ?? ""}`;
@@ -1831,6 +1831,19 @@ function PC() {
   const treeMarks = {}; treeLines.forEach((l, n) => { if (l.k === "head" && l.go?.s === "project") treeMarks[n] = <span className="tr-psq" style={{ "--pc": PROJECT_COLOR[l.go.project] || "var(--muted)" }} />; if (l.tone) treeMarks[n] = <span className={`tr-sign tr-${l.tone}`} title={TREE_WORD[l.tone]}>{l.tone === "doing" ? <Spin /> : TREE_SIGN[l.tone]}</span>; });
   const proj = PROJECTS.find((p) => p.id === project) || PROJECTS[0];
   const live = threadsHere.filter((t) => !t.done);
+  /* 閉じる前に確かめる残り。開いている会話は画面の値から、行から閉じるほかの会話は見本の値から作る。残りが無ければ確かめずに閉じる */
+  const leftoversOf = (g) => {
+    if (goKey(g) !== goKey(v)) return LEFTOVER_DEMO[goKey(g)] || [];
+    const q = stockHere.filter((x) => x.kind === "質問").length, c = stockHere.length - q;
+    return [...(mine.length ? [["AI の作業", "作業中です。閉じると止めます"]] : []), ...(wt === "main" ? [] : [["未コミットの変更", "2 件 (src/order/stock.ts ほか 1 件)"]]),
+      ...(stockHere.length ? [["未送信のストック", [q ? `質問 ${q} 件` : "", c ? `指示 ${c} 件` : ""].filter(Boolean).join("、")]] : []), ...(live.length ? [["動いているスレッド", `${live.length} 件 (${live[0].q || "スレッド"}${live.length > 1 ? ` ほか ${live.length - 1} 件` : ""})。閉じると止めます`]] : [])];
+  };
+  const closeNow = (g, title, from) => {
+    const k = goKey(g); setClosed((x) => [...x.filter((y) => y !== k), k]);
+    if (!from || goKey(v) === k) { setRight(null); setRstack([]); open({ s: "home" }); } else setFocus(from);
+    showMessage(`会話: ${title} を閉じました。Space b の一覧から開き直せます`);
+  };
+  const askClose = (g, title, from) => { const items = leftoversOf(g); if (items.length) setCloseAsk({ go: g, title, from, items, working: items.some(([n]) => n === "AI の作業") }); else closeNow(g, title, from); };
   const span = (s) => `${s.line + 1}${s.line2 > s.line ? "-" + (s.line2 + 1) : ""}`;
   const rightLines = right === "recent"
     ? [{ k: "head", t: "判断すること  2" }, { k: "wait", t: CONV[at("q1")].t, jump: at("q1"), change: "17:Markdown で描く" }, { k: "wait", t: CONV[at("q2")].t, jump: at("q2"), change: "17:Markdown で描く・dd で外す" },
@@ -1848,12 +1861,6 @@ function PC() {
     : right === "subagents"
     ? SUBAGENTS.map((x) => ({ k: "item", t: `${"  ".repeat(x.depth)}${x.d}  ${x.st}  ツール ${x.n} 回  ${x.at}`, sub: x.id }))
     : right === "subagent" ? SUBAGENT_VIEW
-    : right === "close" ? [
-        ...(mine.length ? [{ k: "wait", t: "AI が応答を作成中です。閉じるには、AI を止めます。" }] : []),
-        { k: "head", t: "できたもの" }, rkv("issue", "#47 引き当ての期限を設定値にする"), rkv("ファイル", "docs/design/features/stock.md"), rkv("コミット", "1 件"), rkv("PR", "なし"),
-        { k: "head", t: "残っているもの" }, rkv("未コミット", "なし"), rkv("未 push", "なし"), rkv("ストック", `未送信 ${stockHere.length} 件`), rkv("スレッド", `動いているもの ${live.length} 件`),
-        { k: "head", t: "操作" }, { k: "action", t: mine.length ? "AI を止めて、この会話を閉じる" : "この会話を閉じる", act: "closeconv" }, { k: "action", t: closeFrom ? "やめて戻る" : "やめて会話に戻る", act: "backconv" },
-        { k: "note", t: "閉じても、会話の内容は残ります。" }, ...(wt === "main" ? [] : [{ k: "note", t: `閉じると、worktree ${wt} を消します。ブランチ ${wt} は残ります。`, change: "wt:worktree の行" }])]
     : right === "timeline" ? TASK_TREE
     : right === "task" ? TASK_DETAIL
     : right === "files" ? (longTitle ? [...FILES.slice(0, 6), LONG_FILE, ...FILES.slice(6)] : FILES)
@@ -1956,9 +1963,6 @@ function PC() {
     else if (name === "worktree") setWt(arg);
     else if (a === "newworktree") { /* 何もしない (プロトタイプ) */ }
     else if (a === "rmworktree") showMessage("未 push のコミットがあるため消していません", "error");
-    else if (a === "closeconv" && closeFrom) { const k = goKey(closeFrom.go); setClosed((c) => [...c.filter((x) => x !== k), k]); closeRight(); showMessage(`会話: ${closeFrom.title} を閉じました。Space b の一覧から開き直せます`); }
-    else if (a === "closeconv") { setClosed((c) => [...c.filter((x) => x !== goKey(v)), goKey(v)]); setRight(null); setRstack([]); open({ s: "home" }); showMessage(`会話: ${convName(v)} を閉じました。Space b の一覧から開き直せます`); }
-    else if (a === "backconv") closeRight();
     else if (name === "rmconv") { setGone((g) => [...g, arg]); }
     else if (name === "rmkept") { setKeptGone((g) => [...g, Number(arg)]); }
     else if (name === "endterm") { setTermGone((g) => [...g, arg]); showMessage(`ターミナル: ${arg.split("/")[1]} を終了しました`); }
@@ -2098,12 +2102,12 @@ function PC() {
       drop: () => {
         const q = where === "main" ? mainLines[lineNo("main")]?.queued : null, s = where === "right" && right === "stock" ? stock.find((x) => x.id === cur()?.stock) : where === "main" ? stockAt(lineNo("main")) : null;
         if (where === "right" && right === "worktree" && cur()?.wt) return act("rmworktree");
-        /* 一覧・ツリー・プロジェクトの画面の行の dd: 会話は開かずに締めくくりの確認を、閉じていない issue は取り下げの確認を出す */
+        /* 一覧・ツリー・プロジェクトの画面の行の dd: 会話は開かずに閉じる (残りがあれば閉じる前の確認を出す)。閉じていない issue は取り下げの確認を出す */
         const rowLine = where === "tree" ? treeLines[lineNo("tree")] : where === "main" && ["home", "project"].includes(v.s) ? mainLines[lineNo("main")] : null;
         if (rowLine) {
           const g = rowLine.go, name = where === "tree" ? rowLine.t.trim() : rowLine.cols?.[0] || "";
           if (g?.s === "terminal") setConfirm({ a: `endterm:${g.project}/${rowLine.term}`, t: `ターミナル: ${rowLine.term} を終了しますか? 動いているコマンドも止まります` });
-          else if (g?.s === "conv") { setCloseFrom({ go: g, title: convName(g), from: where }); if (right && right !== "close") setRstack((x) => [...x, right]); setRight("close"); setFocus("right"); }
+          else if (g?.s === "conv") askClose(g, convName(g), where);
           else if (g?.s === "issue" && ["完了", "取り下げ"].includes(ISSUES.find((i) => goKey(issueGo(i)) === goKey(g))?.state)) {
             if (where === "main" && v.s === "home") showMessage(`#${g.issue} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`);
             /* プロジェクトの画面の完了と取り下げの行の dd: 残した worktree を消す確認を出す (inbox.md「閉じた issue の行の dd」) */
@@ -2125,7 +2129,7 @@ function PC() {
       instruct: () => (where === "tree" ? showMessage("ツリーには指示を付けられません") : startStock(where, "指示")),
       sendq: () => send("q"), sendc: () => send("c"), senda: () => send("a"),
       recent: () => (rich ? openRight("recent") : showMessage(chat ? "プロトタイプでは、この会話の直近を用意していません" : "直近は、会話の表示で使えます")),
-      convs: () => open({ s: "convs" }), closeconv: () => (v.s === "conv" ? (setCloseFrom(null), openRight("close")) : showMessage("締めくくれるのは会話です。issue は、一覧かプロジェクトの画面で dd を押して取り下げます")),
+      convs: () => open({ s: "convs" }), closeconv: () => (v.s === "conv" ? askClose(v, convName(v), null) : showMessage("締めくくれるのは会話です。issue は、一覧かプロジェクトの画面で dd を押して取り下げます")),
       home: () => open({ s: "home" }), tree: () => setFocus("tree"), issueForm: () => open({ s: "issueForm" }), terminal: () => { setTermAt(null); open({ s: "terminal" }); },
       grep: () => { setCmd("rg "); setMode("COMMAND"); }, search: () => { setCmd("find "); setMode("COMMAND"); }, stop: () => act("stop"),
       starter: () => { const own = ["conv", "issue", "project", "issueForm", "terminal"].includes(v.s); setStarter({ text: own ? project : "", focus: own ? "btn" : "field", btn: 0, sel: 0, note: null }); },
@@ -2207,6 +2211,8 @@ function PC() {
     if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
     if (msg && !e.nativeEvent?.isComposing) setMsg(null);
     if (confirm) { e.preventDefault(); e.stopPropagation(); const c = confirm; setConfirm(null); if (e.key === "y") act(c.a, true); return; }
+    /* 閉じる前の確認: y で閉じ、ほかのキーでやめる。Command を伴うキーはブラウザに渡す */
+    if (closeAsk) { if (e.metaKey) return; e.preventDefault(); e.stopPropagation(); const c = closeAsk; setCloseAsk(null); if (e.key === "y") closeNow(c.go, c.title, c.from); return; }
     if (starter) {
       if (e.nativeEvent?.isComposing || e.metaKey) return;
       const c = starterCands(starter.text), stop = (p) => { e.preventDefault(); e.stopPropagation(); if (p === null) setStarter(null); else if (p) setStarter((x) => ({ ...x, ...p })); };
@@ -2308,17 +2314,17 @@ function PC() {
             {v.s === "terminal"
               ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
               : v.s === "home" || v.s === "project" ? <Board key={key} posKey={key} lines={mainMenu} columns={boardCols(v.s === "project" ? (PROJECTS.find((x) => x.id === v.project) || PROJECTS[0]).id : null)} crash={crash}
-                  startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined} {...bufProps("main")} />
+                  {...bufProps("main")} />
               : itemMain ? <ItemWindow key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} change={v.s === "settings" || v.s === "issueForm" ? "15:値の欄" : "15:部品のウィンドウ"}
                   range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
-                  startLine={fieldStart ?? (v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : undefined)}
+                  startLine={fieldStart ?? undefined}
                   onFieldText={(t) => setFieldEdit((e) => (e ? { ...e, text: t } : e))} onFieldSave={saveEdit} onFieldCancel={cancelEdit} {...bufProps("main")} />
-              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={v.s === "home" && closeFrom ? Math.max(0, mainLines.findIndex((l) => l.go && goKey(l.go) === goKey(closeFrom.go))) : toolResultsDemo || mdImagesDemo || mermaidDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
+              : <Buffer key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} demo={bufferDemo} startLine={toolResultsDemo || mdImagesDemo || mermaidDemo ? 0 : hasUnread(v) ? at("unread") : working ? WORKING.length - 1 : 0} {...bufProps("main")} />}
           </Boundary>
           {waitingShown && <WaitingStrip unresponsive={waiting === "unresponsive"} />}
         </Frame>
         {right && (
-          <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : right === "close" && closeFrom ? `${RIGHT.close}: ${closeFrom.title}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} tree={treeOpen ? RIGHT_W.tree : 0} />} change={right === "close" && closeFrom ? "row-dd:会話を開かずに締めくくる" : right === "messages" ? "0:メッセージの一覧" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
+          <Frame edge title={right === "stock" || right === "thread" || right === "subagents" ? `${RIGHT[right]}: ${dest || "送り先なし"}` : right === "subagent" ? `${RIGHT.subagent}: ${SUBAGENTS[0].d}` : RIGHT[right]} focused={focus === "right"} handle={<WidthHandle setWidth={setRightW} tree={treeOpen ? RIGHT_W.tree : 0} />} change={right === "messages" ? "0:メッセージの一覧" : undefined} sub={right === "worktree" ? <ColHead kind="wt" side="right" /> : null} right={<span className="flex items-center shrink-0 text-[12px] font-normal">{(rstack.length > 0 || right === "task") && <button tabIndex={-1} onClick={backRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">Ctrl+h</span><span className="text-muted ml-1">戻る</span></button>}<button tabIndex={-1} onClick={closeRight} className="rounded px-1.5 py-0.5 hover:bg-raised"><span className="font-mono text-ink">q</span><span className="text-muted ml-1">閉じる</span></button></span>}>
             <Boundary scope="ウィンドウ">{right === "thread" || right === "subagent"
               ? <Buffer key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} {...bufProps("right")} />
               : <ItemWindow key={right} side="right" posKey={right} lines={rightMenu} marks={rightMarks} change="15:部品のウィンドウ" startLine={right === "messages" ? rightMenu.length - 1 : rightAct ? rightMenu.findIndex((l) => l.k === "act" && l.num === rightAct) : longTitle && right === "files" ? rightMenu.findIndex((l) => l.long) : undefined} {...bufProps("right")} />}</Boundary>
@@ -2392,6 +2398,16 @@ function PC() {
           </div>
         );
       })()}
+      {closeAsk && (
+        <div role="dialog" aria-label="会話を閉じますか?" onMouseDown={(e) => { if (e.target === e.currentTarget) setCloseAsk(null); }} className="absolute inset-x-0 top-0 bottom-7 z-20" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
+          <div data-sketch-change="close-ask:閉じる前の確認" style={{ top: "20%" }} className="absolute left-1/2 -translate-x-1/2 w-[32rem] rounded-lg border border-line bg-surface shadow-float p-4 flex flex-col gap-3">
+            <p className="text-[13px] font-bold flex items-baseline justify-between">会話を閉じますか?<span className="text-[12px] font-normal text-muted">{[["y", closeAsk.working ? "AI を止めて閉じる" : "閉じる"], ["n", "やめる"]].map(([k, d]) => <span key={k} className="ml-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
+            <p className="text-[13px]">会話: {closeAsk.title} に、残っているものがあります。</p>
+            <div className="text-[13px] flex flex-col">{closeAsk.items.map(([n, d]) => <p key={n} className="leading-6 flex gap-3"><span className="w-[9rem] shrink-0 text-muted">{n}</span><span className="min-w-0 truncate">{d}</span></p>)}</div>
+            <p className="text-[12px] text-muted">閉じても、会話の内容と未送信のストックは残ります。続きを送ると再開します。</p>
+          </div>
+        </div>
+      )}
       {/* メッセージ行。確認・コマンド行・メッセージのどれか 1 つを出し、出すものが無いときは場所を取らない (notices.md「メッセージ行」) */}
       {(confirm || mode === "COMMAND" || msg) && <div data-sketch-change="0:メッセージ行" className="h-7 shrink-0 border-t border-line bg-ground flex items-center gap-3 px-3 text-[13px] whitespace-nowrap">
         {confirm ? <span className="flex-1 min-w-0 truncate font-bold" role="alertdialog" aria-label="確認">{confirm.t}<span className="font-mono font-normal ml-3">(y / n)</span></span>
@@ -2409,7 +2425,7 @@ function PC() {
     </div>
   );
 }
-const RIGHT = { messages: "メッセージ", close: "会話を締めくくる", recent: "直近", stock: "ストック", thread: "スレッド", subagents: "サブエージェント", subagent: "サブエージェント", timeline: "タイムライン", task: "タスクの詳細", files: "ファイル", worktree: "worktree" };
+const RIGHT = { messages: "メッセージ", recent: "直近", stock: "ストック", thread: "スレッド", subagents: "サブエージェント", subagent: "サブエージェント", timeline: "タイムライン", task: "タスクの詳細", files: "ファイル", worktree: "worktree" };
 
 
 /* ------------------------------------------------------------------ *
@@ -2431,11 +2447,11 @@ const P_AI = [
   ["p1", "在庫の引き当ては、予約の作成と同じトランザクションで行います。在庫が足りないときは、予約を作らずにエラーを返します。"],
   ["p2", "引き当ての期限は 30 分とし、過ぎたら自動で戻します。"],
 ];
-function PSheet({ title, onClose, children }) {
+function PSheet({ title, onClose, children, closeLabel = "閉じる" }) {
   return (
     <div className="absolute inset-0 z-20 flex flex-col justify-end bg-black/40" onClick={onClose}>
       <div className="rounded-t-2xl bg-surface border-t border-line p-4 pb-6" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={title}>
-        <div className="flex items-center justify-between mb-2"><span className="font-bold text-[15px]">{title}</span><button className="text-[14px] text-muted h-11 px-2" onClick={onClose}>閉じる</button></div>
+        <div className="flex items-center justify-between mb-2"><span className="font-bold text-[15px]">{title}</span><button className="text-[14px] text-muted h-11 px-2" onClick={onClose}>{closeLabel}</button></div>
         {children}
       </div>
     </div>
@@ -2522,6 +2538,11 @@ function Phone() {
     );
   };
   const closeSheet = () => setSheet(null);
+  /* 会話を閉じて一覧へ戻る。残りがあれば、先に「会話を閉じますか?」のシートで確かめる (conversation-lifecycle.md「閉じる前の確認」) */
+  /* 閉じる前に確かめる残り。未コミットの変更は見本の値 */
+  const phoneQ = stock.filter((x) => x.kind === "質問").length, phoneC = stock.length - phoneQ;
+  const phoneLeftovers = [["未コミットの変更", "1 件 (src/order/stock.ts)"], ...(stock.length ? [["未送信のストック", [phoneQ ? `質問 ${phoneQ} 件` : "", phoneC ? `指示 ${phoneC} 件` : ""].filter(Boolean).join("、")]] : []), ...(threads.length ? [["動いているスレッド", `${threads.length} 件。閉じると止めます`]] : [])];
+  const closePhoneConv = () => { setSheet(null); setStack([{ p: "inbox" }]); say("会話を閉じました。検索から開き直せます"); };
   const Item = ({ a, b, onClick }) => <button onClick={onClick} className="w-full h-12 flex items-center justify-between text-left text-[15px] border-b border-line active:bg-raised"><span>{a}</span><span className="text-[12px] text-muted">{b}</span></button>;
   const Diff = ({ file, rows }) => (
     <div className="rounded-lg border border-line overflow-hidden font-mono text-[12px] leading-5">
@@ -2689,7 +2710,7 @@ function Phone() {
       </>)}
       {sheet === "more" && <PSheet onClose={closeSheet} title="この会話">
         {[["timeline", "タイムライン", "50.00%"], ["files", "ファイル", ""]].map(([kind, a, b]) => <Item key={kind} a={a} b={b} onClick={() => { setSheet(null); go({ p: "read", kind, x: s.x }); }} />)}
-        <Item a="ストック" b={`${stock.length} 件`} onClick={() => setSheet("stock")} /><Item a="スレッド" b={`${threads.length} 件`} onClick={() => setSheet("threads")} /><span data-sketch-change="phone:状況のシートを開く" className="block"><Item a="状況" b="料金・コンテキスト・利用枠" onClick={() => setSheet("status")} /></span><Item a="会話を締めくくる" b="" onClick={() => setSheet("close")} />
+        <Item a="ストック" b={`${stock.length} 件`} onClick={() => setSheet("stock")} /><Item a="スレッド" b={`${threads.length} 件`} onClick={() => setSheet("threads")} /><span data-sketch-change="phone:状況のシートを開く" className="block"><Item a="状況" b="料金・コンテキスト・利用枠" onClick={() => setSheet("status")} /></span><span data-sketch-change="close-ask:残りが無ければすぐ閉じる" className="block"><Item a="会話を締めくくる" b="" onClick={() => (phoneLeftovers.length ? setSheet("close") : closePhoneConv())} /></span>
       </PSheet>}
       {sheet === "threads" && <PSheet onClose={closeSheet} title={`スレッド ${threads.length} 件`}>
         {threads.length ? threads.map((t) => <div key={t.id} className="py-2 border-b border-line text-[14px]">
@@ -2698,10 +2719,13 @@ function Phone() {
           <div className="flex gap-2"><button className="flex-1 h-11 rounded-lg border border-line font-bold text-[13px]" onClick={() => { setStock((x) => [...x.filter((y) => y.id !== t.id), { id: t.id, kind: "指示", text: "(確定事項) " + t.text }]); setThreads((x) => x.filter((y) => y.id !== t.id)); say("確定事項を指示としてストックに入れ、スレッドを終えました"); }}>確定事項をストックに入れて終える</button><button className="h-11 px-3 rounded-lg border border-line font-bold text-[13px]" onClick={() => { setThreads((x) => x.filter((y) => y.id !== t.id)); say("スレッドを閉じました"); }}>閉じるだけ</button></div>
         </div>) : <p className="text-[14px] text-muted py-2">スレッドはありません。質問をストックして送ると、質問ごとに始まります。</p>}
       </PSheet>}
-      {sheet === "close" && <PSheet onClose={closeSheet} title="会話を締めくくる">
-        <p className="text-[12px] font-bold text-muted">できたもの</p><p className="text-[14px] mb-2">設計書の変更 1 件 (docs/design/features/stock.md)</p>
-        <p className="text-[12px] font-bold text-muted">残っているもの</p><p className="text-[14px] mb-3">ストック {stock.length} 件 · スレッド {threads.length} 件 · 答えていない質問 2 件</p>
-        <button className="w-full h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => { setSheet(null); setStack([{ p: "inbox" }]); say("会話を閉じました。検索から開き直せます"); }}>この会話を閉じる</button>
+      {sheet === "close" && <PSheet onClose={closeSheet} title="会話を閉じますか?" closeLabel="やめる">
+        <div data-sketch-change="close-ask:残っているものだけを並べる">
+          <p className="text-[14px] mb-2">残っているものがあります。</p>
+          {phoneLeftovers.map(([a, b]) => <p key={a} className="text-[14px] leading-7 flex justify-between"><span className="text-muted">{a}</span><span>{b}</span></p>)}
+          <p className="text-[12px] text-muted mt-2 mb-3">閉じても、会話の内容と未送信のストックは残ります。</p>
+          <button className="w-full h-12 rounded-lg bg-accent text-ground font-bold" onClick={closePhoneConv}>この会話を閉じる</button>
+        </div>
       </PSheet>}
       {sheet === "stock" && <PSheet onClose={closeSheet} title={`ストック ${stock.length} 件 · 送り先: ${s.x?.title || "会話"}`}>
         {stock.length ? stock.map((x) => <div key={x.id} className="py-1 border-b border-line text-[14px] flex items-center gap-1"><div className="flex-1 min-w-0"><p className="text-[12px] text-muted truncate">&gt; {quoteOf(x)}</p><p className="truncate"><span className="font-bold mr-2">{x.kind}</span>{x.text}</p></div>
@@ -2834,6 +2858,8 @@ const PAGES = {
  * ------------------------------------------------------------------ */
 const once = (k) => { const v = load("once." + k, null); try { sessionStorage.removeItem("sketch:once." + k); } catch { /* 無ければ何もしない */ } return v; };
 const CONV_V = { s: "conv", project: "shop-api", conv: 0, tab: 0 };
+/* 行から閉じるときの、ほかの会話の残りの見本。無い会話は確かめずに閉じる */
+const LEFTOVER_DEMO = { [goKey({ s: "conv", project: "shop-api", conv: 1 })]: [["未コミットの変更", "1 件 (src/order/reserve.ts)"], ["未送信のストック", "指示 2 件"]] };
 const issueV = (project, issue, tab) => ({ s: "issue", project, issue, tab });
 const pc = (v, right, extra) => ({ page: "PC", width: 1440, hist: v.s === "home" ? [v] : [{ s: "home" }, v], right: right || null, ...extra });
 const phone = (stack, extra) => ({ page: "スマホ", width: 480, stack: [{ p: "inbox" }, ...stack].slice(stack[0]?.p === "inbox" || ["projects", "search"].includes(stack[0]?.p) ? 1 : 0), ...extra });
@@ -2859,7 +2885,7 @@ const SKETCH_VIEWS = {
   "pc-conv--new-conv": pc(CONV_V, null, { once: { "pc.starter": { text: "shop-api", focus: "btn", btn: 0, sel: 0, note: null } } }),
   "pc-home--notification-banner": pc({ s: "home" }, null, { once: { "pc.noteView": "banner" } }),
   "pc-notifications": pc({ s: "home" }, null, { once: { "pc.noteView": "open", "pc.focus": "notes" } }),
-  "pc-home--close": pc({ s: "home" }, "close", { keep: { "pc.closeFrom": { go: { s: "conv", project: "shop-api", conv: 1 }, title: "エラー処理の調査", from: "main" } }, once: { "pc.focus": "right" } }),
+  "pc-home--close": pc({ s: "home" }, null, { once: { "pc.closeAsk": { go: { s: "conv", project: "shop-api", conv: 1 }, title: "エラー処理の調査", from: "main", items: LEFTOVER_DEMO[goKey({ s: "conv", project: "shop-api", conv: 1 })], working: false } } }),
   "pc-home--closed": pc({ s: "home" }, null, { keep: { "pc.closed": [...CLOSED0, convKey("shop-api", 1)] } }),
   "pc-home--tree-long": pc({ s: "home" }, null, { keep: { "pc.longTitle": true }, once: { "pc.focus": "tree" } }),
   "pc-conv--cursor": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal" } }),
@@ -2892,8 +2918,7 @@ const SKETCH_VIEWS = {
   "pc-conv--images-select": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 } } }),
   "pc-conv--image-modal": pc(CONV_V, null, { once: { "pc.input": { uid: 1, kind: "プロンプト", text: "予約の確認画面でエラーが出る。2 枚目のスクショを見て直して", images: 3, sel: 1 }, "pc.viewer": { k: 2, n: 3 } } }),
   "pc-conv--worktree": pc(CONV_V, "worktree"),
-  "pc-conv--close": pc(CONV_V, "close", { keep: { "pc.wt": "chat-20261206-1530" } }),
-  "pc-conv--close-button": pc(CONV_V, "close", { once: { "pc.focus": "right", "pc.rightAct": 2 } }),
+  "pc-conv--close": pc(CONV_V, null, { keep: { "pc.wt": "chat-20261206-1530" }, once: { "pc.closeAsk": { go: CONV_V, title: "予約 API の壁打ち", from: null, items: [["AI の作業", "作業中です。閉じると止めます"], ["未コミットの変更", "2 件 (src/order/stock.ts ほか 1 件)"], ["未 push のコミット", "1 件"], ["未送信のストック", "質問 1 件、指示 2 件"], ["動いているスレッド", "1 件 (定期処理の負荷は問題ない?)。閉じると止めます"]], working: true } } }),
   "pc-convs": pc({ s: "convs", tab: 0 }),
   "pc-conv-other": pc({ s: "conv", project: "shop-api", conv: 1, tab: 0 }),
   "pc-issue-working": pc(issueV("shop-api", 43, 0)),
