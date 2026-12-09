@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import type { ClosingSummary } from "../../../shared/lifecycle";
-import { createCloseConfirmModal, remainingRows } from "./CloseConfirmModal";
+import { remainingRows } from "../../lib/lifecycle/remaining-rows";
+import { createCloseConfirmModal } from "./CloseConfirmModal";
 
 const nothing: ClosingSummary = {
   runState: "idle",

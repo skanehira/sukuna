@@ -1233,15 +1233,13 @@ it("作業中で残りのある会話を締めくくると、残りを並べた�
     userMessage(1, "始めて"),
   ]);
   fixture.lifecycle.closingSummary.mockResolvedValue({
-    working: true,
-    outputs: { issues: { ok: true, items: [] }, files: { ok: true, items: [] } },
+    runState: "working",
     remaining: {
       uncommitted: { ok: true, items: ["src/a.ts", "src/b.ts"], more: 1 },
       unpushed: { ok: true, count: 2, upstream: false },
       stock: { questions: 1, instructions: 2 },
       runningThreads: [{ id: "t1", title: "期限の質問", runState: "working" }],
     },
-    worktree: null,
     git: true,
   });
   await open(fixture);

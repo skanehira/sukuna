@@ -249,13 +249,8 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
   } satisfies StockApi;
   const lifecycle = {
     closingSummary: vi.fn<LifecycleApi["closingSummary"]>(async () => ({
-      working: false,
-      outputs: {
-        issues: { ok: true, items: [] },
-        files: { ok: true, items: [] },
-      },
+      runState: "idle",
       remaining: { stock: { questions: 0, instructions: 0 }, runningThreads: [] },
-      worktree: null,
       git: false,
     })),
     close: vi.fn<LifecycleApi["close"]>(async () => ({}) as never),

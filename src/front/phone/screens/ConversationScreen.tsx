@@ -25,7 +25,8 @@ import {
   type TabStorage,
 } from "../../lib/recap/read-tracking";
 import { formatStatusLine, statusLineElements } from "../../lib/status-line/format";
-import type { ClosingSummary, LifecycleApi } from "../../lib/lifecycle/api";
+import type { LifecycleApi } from "../../lib/lifecycle/api";
+import { remainingRows, type RemainingRow } from "../../lib/lifecycle/remaining-rows";
 import { stockMarks, type StockMark } from "../../lib/stock/marks";
 import { completedProposal } from "../../lib/stock/proposal";
 import type { StockSession } from "../../lib/stock/session";
@@ -1219,59 +1220,6 @@ function Timeline({
   );
 }
 
-export type ClosingRow = { name: string; value: string };
-
-const counted = (count: number, first: string | undefined) =>
-  `${count} 件${first === undefined ? "" : ` (${first}${count > 1 ? ` ほか ${count - 1} 件` : ""})`}`;
-const unchecked = (error: string) => `確かめられませんでした (${error})`;
-
-export function closingRows(summary: ClosingSummary, runState: string): ClosingRow[] {
-  const rows: ClosingRow[] = [];
-  const { remaining } = summary;
-  if (summary.working)
-    rows.push({
-      name: "AI の作業",
-      value:
-        runState === "working"
-          ? "作業中です。閉じると止めます"
-          : "判断を待っています。閉じると止めます",
-    });
-  const uncommitted = summary.git ? remaining.uncommitted : undefined;
-  if (uncommitted && !uncommitted.ok)
-    rows.push({ name: "未コミットの変更", value: unchecked(uncommitted.error) });
-  else if (uncommitted && uncommitted.items.length > 0)
-    rows.push({
-      name: "未コミットの変更",
-      value: counted(uncommitted.items.length + (uncommitted.more ?? 0), uncommitted.items[0]),
-    });
-  const unpushed = summary.git ? remaining.unpushed : undefined;
-  if (unpushed && !unpushed.ok)
-    rows.push({ name: "未 push のコミット", value: unchecked(unpushed.error) });
-  else if (unpushed && unpushed.count > 0)
-    rows.push({
-      name: "未 push のコミット",
-      value: `${unpushed.count} 件${unpushed.upstream ? "" : " (上流のブランチなし)"}`,
-    });
-  const { questions, instructions } = remaining.stock;
-  if (questions + instructions > 0)
-    rows.push({
-      name: "未送信のストック",
-      value: [
-        questions ? `質問 ${questions} 件` : null,
-        instructions ? `指示 ${instructions} 件` : null,
-      ]
-        .filter(Boolean)
-        .join("、"),
-    });
-  const threads = remaining.runningThreads;
-  if (threads.length > 0)
-    rows.push({
-      name: "動いているスレッド",
-      value: `${counted(threads.length, threads[0].title)}。閉じると止めます`,
-    });
-  return rows;
-}
-
 const closedMessage = "会話を閉じました。検索から開き直せます";
 
 function ConversationView({
@@ -1289,7 +1237,7 @@ function ConversationView({
 }) {
   const { store, services } = conversation;
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
-  const [closing, setClosing] = useState<ClosingRow[]>([]);
+  const [closing, setClosing] = useState<RemainingRow[]>([]);
   const [busy, setBusy] = useState(false);
   const notify = (text: string) => conversation.notify(text);
   const { session, host, tracker } = usePhoneStock(store.id, services, notify, navigation);
@@ -1322,10 +1270,7 @@ function ConversationView({
   const conclude = () =>
     act(async () => {
       try {
-        const rows = closingRows(
-          await services.lifecycle.closingSummary(store.id),
-          data.conversation.runState,
-        );
+        const rows = remainingRows(await services.lifecycle.closingSummary(store.id));
         if (rows.length === 0) {
           await services.lifecycle.close(store.id, false);
           services.flash(closedMessage);
@@ -1500,10 +1445,10 @@ function ConversationView({
           <div className="flex flex-col gap-1 px-4 py-2 text-[14px]">
             <p>残っているものがあります。</p>
             <ul aria-label="残っているもの">
-              {closing.map((row) => (
-                <li key={row.name} className="flex justify-between gap-2">
-                  <span className="text-muted">{row.name}</span>
-                  <span className="text-right">{row.value}</span>
+              {closing.map(([name, value]) => (
+                <li key={name} className="flex justify-between gap-2">
+                  <span className="text-muted">{name}</span>
+                  <span className="text-right">{value}</span>
                 </li>
               ))}
             </ul>
