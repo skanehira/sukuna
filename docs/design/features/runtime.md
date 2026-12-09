@@ -177,6 +177,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/conversations/:id/queue/deliver` | 残った届く前の指示をいま届ける (BR-088) | なし | `seq` |
 | POST | `/conversations/:id/stop` | AI を止める | なし | `run_state` |
 | POST | `/conversations/:id/resume` | 止まった作業を再開する | なし | `seq` |
+| POST | `/conversations/:id/messages/:clientId/retract` | 送った発言を取り消す (`features/conversation.md`「送った発言の取り消し」) | なし | `draft` |
 | POST | `/conversations/:id/fork` | 分岐して新しい会話を作る (スレッド) | `title`、`kind` | `conversation_id` |
 | POST | `/conversations/:id/answers` | 未回答の確認を伴わない回答を送る | `request_id`、`question_seq?`、`answers` (`pending_answers.answers` と同じ形) | `result` (`answered` / `delivered` / `queued`)、`seq?` |
 | POST | `/conversations/:id/answers/checked` | 未回答の確認を受けた回答を照合して送る | `request_id`、`question_seq`、`answers` | `/conversations/:id/answers` と同じ |
@@ -301,6 +302,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 | `stopped` | 作業が止まったとき | `reason`、`detail?`、`resets_at?`、`flow_trigger?`、`previous_run_state?`、`background_tasks?`、`tasks_stopped?` |
 | `resumed` | 止まった作業を再開したとき | `by` (`developer` / `usage_limit` / `flow`) |
 | `background_tasks` | 持っているバックグラウンドのタスクか、その生きているかが変わったとき (本書「タスクの集合の記録」) | `tasks` |
+| `retracted` | 開発者が送った発言を取り消したとき (`features/conversation.md`「送った発言の取り消し」) | `seq` (取り消した `user_message` の `seq`)、`client_id` |
 | `auto_closed` | issue を作った会話をランナーが自動で閉じたとき (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) | `issues` (数えた issue の番号。小さい順) |
 
 ```ts
@@ -312,6 +314,7 @@ type UserMessage = {
   client_ids?: string[]; // 1 通にまとめた指示の client_id (届く前の指示の分を含む)
   queued_ids?: string[]; // まとめて届けた届く前の指示の id
   question_ids?: string[]; // 書き直しを頼んだ質問の id (origin が question_rewrite のときだけ)
+  retract?: { sdk_uuid: string; resume_at: string | null; first: boolean; before: { run_state: string; stop_reason: string | null; resets_at: number | null } }; // 取り消せる発言だけに付ける。resume_at は first が真のときだけ null (本書「送った発言の取り消し」)
 };
 type ToolResult = {
   tool_use_id: string;
@@ -494,8 +497,9 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 | `answer`、`permission_decision`、`resumed` | `working` |
 | `turn_end` (`success`) | `idle` |
 | `stopped` | 上の表の `run_state` |
+| `retracted` | 取り消した `user_message` の `retract.before` の `run_state` |
 
-- `stop_reason` と `resets_at` は `stopped` を書くときに入れ、次の `user_message` か `resumed` で空にする
+- `stop_reason` と `resets_at` は `stopped` を書くときに入れ、次の `user_message` か `resumed` で空にする。`retracted` では `retract.before` の値に戻す
 - `last_activity_at` は、タスクの集合の記録 (`background_tasks`) を除くすべての記録の保存で、その記録の `created_at` にする
 
 ### 番の途中の出力トークンの数
@@ -621,6 +625,7 @@ SDK が始めた番で受け付けたあとの操作と出来事は、ランナ�
 - 番が `success` で終わったとき、`queued_instructions` に行があれば、`position` の順に 1 通にまとめて届ける
 - 画像を準備したあと、配達を確定するトランザクションの中で、控えた指示の ID・本文・画像 ID・順序・受付情報・相談コメント・ストック参照を照合する。一致したときだけ実行を開き、指示の削除と `user_message` の追加、`stock_items.sent_seq` の更新を行う。変わっていれば確定せずにトランザクションを抜け、現在の作業場所と最新の指示・画像でやり直す (DESIGN.md「トランザクション境界」)
 - 番が `stopped` で終わったときは届けない (BR-088)。開発者が `queue/deliver` か、指示の送信で届ける
+- 発言の取り消しで中断した番の後も届けない。`stopped` と同じに扱う (本書「送った発言の取り消し」)
 - SDK の `priority` は使わない。届けるのは番の終わりを受けてからだけにする (FEASIBILITY.md「PoC 結果 > agent-sdk-interrupt」)
 
 ### バックグラウンドのタスクの数
@@ -883,6 +888,7 @@ type CompleteParams = { model: "haiku"; system: string; prompt: string; title: s
 type OpenParams = {
   sessionId: string; // 新しい会話はランナーが作った UUID、再開は保存した session_id
   resume: boolean;
+  resumeAt?: { sessionAt: string; dropsTurn: string }; // 発言の取り消しで、会話を発言の手前から作り直す (本書「送った発言の取り消し」)
   cwd: string;
   model: "opus" | "sonnet" | "haiku" | null; // projects.model。null は Claude Code の既定
   permissionMode: "bypassPermissions" | "default" | "acceptEdits" | "plan";
@@ -895,7 +901,7 @@ type OpenParams = {
 };
 interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
-  send(msg: { text: string; images: { data: Buffer; mediaType: string }[] }): void;
+  send(msg: { text: string; images: { data: Buffer; mediaType: string }[]; uuid?: string }): void; // uuid は SDK の発言の uuid にそのまま渡す
   interrupt(): Promise<void>; // 前景のツールを止め、番を終わらせる。バックグラウンドのタスクも止める
   stopBackgroundTasks(): Promise<void>; // 番を止めずに、動いているバックグラウンドのタスクだけを止める
   commands(): Promise<Command[]>; // 開いている実行の supportedCommands()
@@ -917,6 +923,7 @@ type AgentOutput =
   | { kind: "tool_use"; uuid: string; toolUseId: string; name: string; input: unknown; parentToolUseId: string | null }
   | { kind: "tool_result"; uuid: string; toolUseId: string; isError: boolean; content: string; images: { mediaType: string; data: Buffer }[]; omittedImages: number; diff: DiffOutput | null; parentToolUseId: string | null }
   | { kind: "assistant_error"; error: string }
+  | { kind: "prompt_started"; uuid: string } // uuid を付けて送った発言を SDK が処理し始めた (本書「送った発言の取り消し」)
   | { kind: "rate_limit"; status: "allowed" | "allowed_warning" | "rejected"; resetsAt: number | null; overageStatus: string | null; errorCode: string | null; rateLimitType: string | null; utilization: number | null; raw: unknown } // utilization は 0〜1
   | { kind: "background_task"; taskId: string; running: boolean; toolUseId: string | null; parentTaskId: string | null } // toolUseId と parentTaskId は task_started の値。ほかは null
   | { kind: "background_tasks"; tasks: { taskId: string; taskType: string; subagentType: string | null; parentTaskId: string | null; description: string; ambient: boolean }[] } // background_tasks_changed の集合。ambient が無ければ false
@@ -938,6 +945,8 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
 | 停止 | `Query.interrupt()` を呼ぶ。続けて、動いているバックグラウンドのタスクごとに `stopTask(taskId)` を呼ぶ |
+| 発言の手前からの作り直し | `options.resume` に保存した `session_id`、`options.resumeSessionAt` に `resumeAt.sessionAt`、`options.resumeDropsTurn` に `resumeAt.dropsTurn` を渡して開く。`Query.initializationResult()` を待ち、失敗ならその文を返す。`session_id` は変わらない (同じ記録のファイルに枝分かれして追記される) |
+| 発言の始まりの知らせ | `uuid` を付けて送った発言の `command_lifecycle` (`state` が `started`) を `prompt_started` にする |
 | バックグラウンドのタスクだけを止める | 動いているバックグラウンドのタスク (最後に受けた `background_tasks_changed` の集合のうち、`ambient` が偽のもの) ごとに `stopTask(taskId)` を呼ぶ。`interrupt()` は呼ばない。番が終わったあとの会話で使うためである |
 | 分岐 | `forkSession(元の session_id, { dir: 元の cwd })`。元の会話の履歴が成立していなければ 409 にする。返った ID は成立済みとしてスレッドの会話の行に保存し、最初の指示から `resume` で送る |
 | 質問への回答 | `canUseTool` の `AskUserQuestion` を `onQuestion` が返すまで保留し、`{ behavior: "allow", updatedInput: { questions, answers } }` を返す。`onQuestion` が断ったら、その文で `{ behavior: "deny" }` を返す |
@@ -1261,6 +1270,39 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - 待ちの消えた許可の確認に答えると、409 を返す。`message` は「AI を動かすプロセスが再起動したため、この確認は無効になりました。指示を送って続けてください。」とする
 - 再開は、保存した `session_id` と `cwd` で `open` し、「再開」の文を送る (「再開と利用枠の戻り」)
 - 届く前の指示は、再起動では消さない。止まった会話の分は、開発者が届けるまで残す
+
+### 送った発言の取り消し
+
+`features/conversation.md`「送った発言の取り消し」の、ランナーでの作りを決める。作りは PoC `agent-sdk-retract` (FEASIBILITY.md「PoC 結果」) で確かめた。
+
+- 発言を届けるとき、取り消せる発言 (同書の表の条件に当たるもの) には、ランナーが UUID を作って `AgentSession.send` の `uuid` に渡す。SDK はこの UUID を会話の記録の発言の uuid にそのまま使う。`user_message` の `retract` に次を書く
+  - `sdk_uuid`: 渡した UUID
+  - `resume_at`: 作り直しの位置。その会話の記録のうち、発言より前で最後の主の会話の記録 (`parent_tool_use_id` を持たない `assistant_text`・`tool_use`・`tool_result`) の元の uuid (`sdk_uuid` の `:text:0` などを付ける前の値) とする。`turn_end`、サブエージェントの記録、`subagent_started`・`subagent_ended` の uuid は、SDK の会話の鎖に無いので使わない。記録から求めるので、ランナーを再起動しても変わらない
+  - `first`: 届ける前の `session_id` が空だったか (会話の最初の発言か)
+  - `before`: 届ける前の `run_state`・`stop_reason`・`resets_at`
+- 次の発言は取り消せない種類に入れ、`retract` を書かない
+  - SDK が始めた番の途中に届けた発言 (本書「番の始まりの番号」)
+  - `first` が偽で `resume_at` を求められない発言
+  - 届けたときに、動いているバックグラウンドのタスクがある会話への発言。作り直しで実行を閉じると、SDK がタスクを止めるためである
+
+取り消しの操作を受けたら、ランナーは会話の操作の列の中で、次の順に行う。
+
+1. 判定: `client_id` の発言が `retract` を持ち、受け付けてから 5 秒以内で、その番の AI の最初の記録 (`assistant_text`・`tool_use`・`question`・`permission_request`) が無ければ進む。当たらなければ 409 にする
+2. 中断: その発言の始まりの知らせ (`AgentOutput` の `prompt_started`) が届くのを待ってから、`interrupt()` を呼び、番の出力が終わるのを待つ。知らせの前に中断を呼んでも、SDK は番を止めないためである。中断のあいだの出力は、ふだんどおり記録する。ただし、AI の最初の記録が無いまま届いた `turn_end` は記録しない。取り消した番の料金と経過は数えない
+3. 判定し直し: 中断を待つあいだに 1 の記録を保存していたら、取り消さない。そのあとの `turn_end` と `stopped` は、止める操作と同じに記録し、会話を `stopped` (`user`) にする。409 (「AI が応答を始めたので、取り消せません。AI を止めました」) にする
+4. 作り直し: 実行を閉じる。`first` が偽なら、`resumeAt` に `{ sessionAt: resume_at, dropsTurn: sdk_uuid }` を渡して開き直し、`initializationResult()` を待って作り直しが通ったかを確かめる。`first` が真なら、`session_id` を空にし、次の発言で新しい会話として開く
+5. 作り直しが断られたら (`Resume rejected by --resume-drops-turn:` か `No message found with message.uuid of:` で始まる失敗)、`resume` だけで開き直し、会話を `stopped` (`user`) にして `stopped` を書き、409 にする
+6. 記録: `retracted` を書き、`run_state`・`stop_reason`・`resets_at` を `before` に戻す。`before` が利用枠切れで、戻る時刻が先なら、利用枠の戻りのタイマーを付け直す。`first` が真なら、最初の指示から付けた題名を空に戻す (次に届いた発言から付け直す)
+7. 書きかけへの戻し: 取り消した発言の文と画像を書きかけに戻す。戻し方は、預けた指示を取り消したときと同じにする (`features/conversation.md`「指示を届ける規則」)
+
+- 作り直しは、次の発言を届けるまで SDK の記録に残らない。そのため、会話の最後の `retracted` より後に届けた `user_message` が無いあいだは、実行を開くたびに (ランナーの再起動や手放したあとも) 同じ `resumeAt` を渡す
+- 作り直した直後に SDK が出す、空の `result` (`success`) は番の終わりとして扱わず、記録しない。扱うと、6 で戻した `run_state` が崩れる
+- `retracted` を書いた `client_id` に、同じ `client_id` の送信が届いたら、初回の結果を返さずに 409 にする (`features/conversation.md`「POST /api/conversations/:id/messages」)
+- 取り消したあいだに預けられた指示 (ほかのタブからの送信) は届けずに残す。番が `stopped` で終わったときと同じに、開発者が届ける (本書「届く前の指示と番の終わり」)
+- `retracted` が指す `user_message` は、記録を読むすべての処理で無いものとして扱う。画面の表示、最初の指示と題名 (`features/conversation.md`「会話の題名」)、会話を開いたときの位置 (`features/recap.md`)、番の始まりの番号 (本書「番の始まりの番号」)、一覧のセクション分け (`features/inbox.md`) が当たる
+- 題名の要約は、題名を書く前に、その `user_message` に `retracted` が書かれていないかを確かめる。書かれていれば題名を書かない。次に届いた発言が、新しい最初の指示になる
+- 中断した番の `turn_end` を書かないので、会話の料金と経過時間は取り消す前の値のままである。SDK の累計 (`total_cost_usd`) が取り消した番の分を含めば、次の番の終わりの値に含まれる
+- 一覧の行と通知は、戻した `run_state` から計算し直す。取り消した発言で一覧が作業中に移っていれば、元のセクションに戻る
 
 ### 再開と利用枠の戻り
 

@@ -5,7 +5,7 @@
 
 ## 目的とスコープ
 
-Claude Code のエージェントを、プロジェクト・issue・会話の単位で動かして見張るための Web アプリを作る。Mac Studio に常駐させ、Tailscale につないだ PC のブラウザから、Vim と同じ操作感で使う。使うのは開発者 1 人である。
+Claude Code のエージェントを、プロジェクト・issue・会話の単位で動かして見張るための Web アプリを作る。Mac Studio に常駐させ、Tailscale につないだ PC のブラウザから、Vim と同じ操作感で使う。スマホやタブレットなど、タッチで操作する端末のブラウザからは、スマホ専用の画面で使う。使うのは開発者 1 人である。
 
 作るもの:
 
@@ -13,12 +13,13 @@ Claude Code のエージェントを、プロジェクト・issue・会話の単
 - 全プロジェクトの会話と issue を、要対応と工程のカラムに並べたボードで見る (UC-001)
 - issue を作ると、精査・設計・設計レビュー・実装・merge までを AI が進める自動フロー (UC-007〜UC-012)
 - worktree、ターミナル、プロジェクトの設定、アプリの導入と保守 (UC-013〜UC-015)
+- スマホの画面で、自分待ちの会話と issue を見つけ、返事・承認・停止・issue の作成をする (UC-016、`features/phone.md`)。設定・利用量・ターミナル・worktree・GitHub の取り込み・確定した issue の編集・サブエージェントの表示は PC だけで行う (BR-080)
 
 初期版でやらないこと:
 
-- スマホの画面 (UC-016)。PC の画面を先に作る。サーバーの API とデータの持ち方は、スマホから同じものを使える形にしておく
 - ブラウザの通知 (Web Push と Service Worker)。アプリは `http://macstudio:<port>` で開き、対応が要る変化は、画面の右上の通知の領域とタブの題名の件数で知らせる (`features/notices.md`)。通知を出す判定と記録は作るので、HTTPS で開く構成にしたときは、通知の送信と購読だけを足す
 - iPhone への通知
+- タブレット専用の画面。iPad などのタブレットには、スマホの画面を画面の幅いっぱいに出す (`features/phone.md`「端末の判定」)。スマホより大きい画面に合わせた画面は、別に設計する
 - ダークテーマ (アプリ全体の明暗の切り替え)。ターミナルの画面だけは暗い配色に固定する (`features/worktree-terminal.md`「ターミナルの画面」)
 - 複数人での利用
 
@@ -55,7 +56,7 @@ flowchart LR
 
 | ディレクトリ | 中身 |
 | --- | --- |
-| `src/front` | SPA。`pages`、`components`、`buffer` (画面の土台のうち Vim のバッファ、キー、ウィンドウの並び)、`items` (画面の土台のうち部品のウィンドウと値の欄)、`lib` |
+| `src/front` | SPA。`pages`、`components`、`buffer` (画面の土台のうち Vim のバッファ、キー、ウィンドウの並び)、`items` (画面の土台のうち部品のウィンドウと値の欄)、`phone` (スマホの画面。`buffer` のキーとウィンドウ、`items` を使わない)、`lib` (API・配信・状態と、会話の行の組み立て。PC とスマホが共有する) |
 | `src/server` | 画面のサーバー。`main.ts` (入口)、`app.ts` (組み立て)、`modules/<コンテキスト>/{domain,usecase,adapter}`。プロセスに 1 つだけ置く部品として `runtime.ts` (データベースの接続と WebSocket の受け口)、`ws-hub.ts` (配信)、`runner-link.ts` (ランナーとの接続) |
 | `src/runner` | ランナー。`main.ts` (入口)、`app.ts` (組み立て)、`modules/<コンテキスト>/{domain,usecase,adapter}` |
 | `src/shared` | 画面・サーバー・ランナーが共有する型と Zod のスキーマ (API の入出力、イベント、プロセスの間のやりとり、データベースのスキーマ)。入出力を持たないドメインの関数 (例: 依存の循環の検査) も置く |
@@ -134,6 +135,7 @@ flowchart LR
 - 変異テストの設定は `stryker.config.json` に置き、レポートは `reports/mutation/mutation.html` に出る。`mutation:changed` は `scripts/mutation-changed.sh` を呼び、基準から変えた `src` のソース (テスト・`.d.ts`・`src/test/` を除く) の、変えた行だけを対象にする。行の範囲は、Stryker の `--mutate` に `<パス>:<開始行>-<終了行>` の形で渡す。数行だけ変えたファイルでも、変えていない行は変異させない。対象の行が無ければ流さずに終わる
 - worktree のセットアップ: チェックアウトの直後に `vp install` を実行する。`.env` 系のファイルは使わず、設定は環境変数で渡す
 - Playwright のセットアップ: 初回だけ `vp exec playwright install chromium` を実行してブラウザを入れる。`vp run e2e` は `e2e/start-server.sh` で `vp dev` を起動し、既に動いているサーバーには相乗りしない (`reuseExistingServer: false`)。`XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_RUNTIME_DIR` には実行ごとの一時ディレクトリの下を渡し、終了時に消す。並列で流すときは `PORT=5190 vp run e2e` のようにポートをずらす
+- E2E は Playwright の project を 2 つ持つ。PC の画面は `Desktop Chrome`、スマホの画面は `iPhone 13` の端末設定 (タッチ、画面 390 × 844px) のブラウザを Chromium に差し替えて流す。スマホの spec は `e2e/phone.spec.ts` に置き、スマホの project だけが流す (`features/phone.md`「テスト方針」)
 - ポートは `--port` (開発) と環境変数 `PORT` (本番と E2E) で外から指定する。指定したポートで起動できなければ失敗させる (`--strictPort`)。並列の検証で使う基準のポートは 5180 とし、worktree ごとに 10 ずつずらして使う (5180、5190、5200)
 - データの置き場所は XDG Base Directory の決まりに従い、環境変数 `XDG_DATA_HOME`・`XDG_STATE_HOME`・`XDG_RUNTIME_DIR` で決まる (`features/operations.md`「データの置き場所」)。テストと E2E は、実行ごとに作った一時ディレクトリの下を 3 つに指定する。ソケットのパスが 103 バイトを超えないよう、テストと E2E は `SUKUNA_RUNNER_SOCKET` も短いパスで指定する
 - テストと E2E は、本物の Claude も GitHub も呼ばない。Agent SDK と `gh` は Port の偽物に差し替える。Agent SDK の偽物は、台本どおりにイベントを流し、アプリのツールの呼び出しでは登録した処理を実際に呼ぶ。E2E は、偽物を使う設定で画面のサーバーとランナーを起動する
@@ -232,6 +234,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | GET | `/api/conversations/:id/directory` | 入力欄の `@` の候補のための、ディレクトリの直下の名前の一覧 (作業ディレクトリの外も読む) | `features/conversation.md` |
 | GET | `/api/conversations/:id/events` | 会話のイベント (範囲の指定) | `features/conversation.md` |
 | POST | `/api/conversations/:id/messages` | 指示を送る (預ける、割り込む) | `features/conversation.md` |
+| POST | `/api/conversations/:id/messages/:clientMessageId/retract` | 送った直後の発言を取り消し、書きかけに戻す | `features/conversation.md` |
 | POST | `/api/conversations/:id/stop` | AI を止める | `features/conversation.md` |
 | POST | `/api/conversations/:id/resume` | 止まった作業を再開する | `features/conversation.md` |
 | PUT | `/api/conversations/:id/draft` | 書きかけの入力を保存する | `features/conversation.md` |
@@ -328,7 +331,7 @@ USECASES.md「挙動の方針」の写しである。機能設計書は、エッ
 | P3 | 読んだ・決めたという事実は端末の間で共有する。画面の見え方（カーソル、開いている表示）はブラウザのタブごとに持つ |
 | P4 | 開発者の対応が要る変化は、どこで起きても一覧と通知に出す。いま見ているものには出さない |
 | P5 | AI に直しを頼むと issue は作業中の状態に戻り、直し終えると元の確認に戻る |
-| P6 | 取り返しのつかない操作は、PC では確認、スマホでは 5 秒の猶予を挟む。猶予のあいだは実行しない |
+| P6 | 取り返しのつかない操作は、PC では確認を挟む。スマホでは確認を挟まずにすぐ実行する |
 
 P1 の例外が 1 つある。引用に質問か指示を書いている途中の文は、ストックに入れるまで、ブラウザのタブの中だけに持つ。短い文で、引用の位置と組で意味を持つためである。
 
@@ -382,7 +385,8 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 - ほかのウィンドウ (ツリー、一覧とプロジェクトの画面のボード、設定、右のウィンドウの一覧、設計の表示、差分の表示など) は React の部品で作り、Vim と同じキーで行を選んで操作する。設定の値と issue の項目は、その行の欄で書く
 - ターミナルの Normal モードは、xterm.js の端末の表示の上で、Vim と同じキーで文字か行を選ぶ
 - どの作りも、キーの割り当てとステータス行を共有する。バッファと部品のウィンドウは、行の種類と位置の記憶も共有する。作り分けとそれぞれの作りは `features/buffer-ui.md` が正本である
-- 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、ターミナルの終了、プロジェクトの解除、復元) は、実行の前に y / n の確認を挟む
+- 取り返しのつかない操作 (承認、merge の許可、取り下げ、削除、worktree の削除、ターミナルの終了、プロジェクトの解除、復元) は、PC では実行の前に y / n の確認を挟む。スマホでは確認を挟まず、押したらすぐに実行する (P6)。AI の停止と送った返事は、5 秒のあいだ取り消せる (`features/phone.md`「状態機械: 取り消しの帯」)
+- スマホの画面は Vim のキーとバッファを使わず、タッチで操作する。端末の判定、画面と URL、画面の作りは `features/phone.md` が正本である
 - 会話を閉じたときの worktree の削除は、確認を挟まない。消すのは未コミットの変更と未 push のコミットが無い worktree だけで、追跡しているファイルの変更はブランチと既定ブランチに残るためである。.gitignore で無視するファイルは消える (`features/conversation-lifecycle.md`「閉じた会話の worktree を消す」)
 - 明るさはライトだけとする。例外はターミナルの画面で、いつも暗い配色で描く (`features/buffer-ui.md`「見た目の決まり」)
 
@@ -390,7 +394,7 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 
 | 項目 | 決定 |
 | --- | --- |
-| グローバルレイアウト | ヘッダーは置かない。左にツリー、中央に主のウィンドウ、右のウィンドウは必要なときだけ出す。ツリーは `Space m` で閉じて開く (`features/buffer-ui.md`「左のツリーの開閉」)。下にステータス行を置く。ステータス行には、モードの札、AI の作業中の表示、Claude Code のステータスラインの値を出す (`features/status-line.md`)。入力欄は `i` を押したときだけ出す。主のウィンドウの本文は、ウィンドウの幅いっぱいまで使う |
+| グローバルレイアウト | PC の画面のものである。スマホの画面は、上の帯、本文、下のタブか入力欄、状況の行で組む (`features/phone.md`)。PC はヘッダーを置かない。左にツリー、中央に主のウィンドウ、右のウィンドウは必要なときだけ出す。ツリーは `Space m` で閉じて開く (`features/buffer-ui.md`「左のツリーの開閉」)。下にステータス行を置く。ステータス行には、モードの札、AI の作業中の表示、Claude Code のステータスラインの値を出す (`features/status-line.md`)。入力欄は `i` を押したときだけ出す。主のウィンドウの本文は、ウィンドウの幅いっぱいまで使う |
 | 初回接続 | `/api/me` でサーバーの状態とデータベースの復元世代を確認してから開く |
 | 404 / 権限なし / ネットワークエラー | 主のウィンドウの中に出し、「一覧へ戻る」と「再読み込み」を置く。ツリーは使えるまま残す。サーバーにつながらないあいだは、最後に取得した内容と、つながらないことを表示する |
 | 通知 | 裏で起きた、開発者の対応が要る出来事 (判断待ち・指示待ち、AI 側の失敗、アプリの更新) は、画面の右上の通知の領域に出す。判断待ち・指示待ちは対応するか対象を見ると消え、AI 側の失敗は開くか消すまで残る。どちらもサーバーに残し、どの端末でも同じく並ぶ。`Space u` で通知の領域へ移り、キーボードだけで選び、開き、消せる。中身は `features/notices.md` が正本である |

@@ -664,6 +664,35 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 成功 → ブラウザの中の WASM でかな漢字変換する
 - 失敗 → サーバーで libanthy を呼び、変換の API を作る
 
+### PoC: 送った発言の取り消し
+<!-- POC_STATUS: id=agent-sdk-retract, blocker=false, status=verified, confidence=0.8 -->
+
+**id**: agent-sdk-retract
+**目的**: 送った直後の発言を、Agent SDK の会話から消して続けられることを確かめる (`features/conversation.md`「送った発言の取り消し」)
+**risk**: medium
+**blocker**: false
+
+**スコープ**:
+- 含む: 番の中断のあとに、`resume`・`resumeSessionAt`・`resumeDropsTurn` で会話を発言の手前から作り直すこと。作り直した会話で、AI が取り消した発言を覚えていないか
+- 含まない: AI が変えたファイルの巻き戻し
+
+**実装内容**:
+1. 会話を 1 往復させ、2 通目の発言を送った直後に番を中断する
+2. 1 往復目の最後の記録の uuid を `resumeSessionAt` に、2 通目の uuid を `resumeDropsTurn` に渡して会話を作り直す
+3. 「直前に私が送った発言を繰り返して」と送り、2 通目の内容が出ないことを確かめる
+
+**必要なリソース**:
+- 技術: Claude Agent SDK (TypeScript)
+- 環境: Claude Code にログイン済みの Mac
+
+**成功基準**:
+- 作り直した会話で、AI が 2 通目の発言の内容を答えない
+- 作り直しが `Resume rejected by --resume-drops-turn:` で断られない
+
+**判断**:
+- 成功 → 設計のとおり、取り消した発言を AI の文脈から消す
+- 失敗 → 取り消しを作らずに止め、開発者に、AI を止めて文を入力欄に戻すだけの形にするかを尋ねる
+
 ## 技術スタック（案）
 
 `fullstack-worker-template` の構成を出発点にし、Cloudflare に依存する部分を Node.js の部品に置き換える。
@@ -796,3 +825,13 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 観測した事実: anthy-unicode (`1.0.0.20260213-3-gfc2260c`) の変換のライブラリは、パッチなしで emcc 6.0.9 でビルドできた。手で書いたのは `config.h` と `CONF_DIR` の指定だけである。wasm は 268,373 バイト (gzip で 128,708 バイト)、辞書は 20,239,368 バイト (brotli で 4,786,680 バイト) だった。MEMFS に置いた辞書で `anthy_init` は成功し、初期化の後に辞書のファイルを消しても変換は動いた。MEMFS は mmap のたびにヒープへ写すので、ヒープは約 21MB になった。「きょうはいいてんきだね」の変換、文節の伸び縮み、確定の結果は、vime (ネイティブ) と Node とヘッドレスの Chromium で一致した。10 文の比較では、文節の区切り・第一候補・候補の集合が 33 文節すべてで一致し、同点の候補の並びだけが 3 文節で違った。違いは libc の qsort の実装の差だった。Chromium で、初期化は合わせて約 30ms、10 文字の変換は中央値 1.2ms、伸び縮みは 0.3ms だった。57 文字の読みの変換は Node で 8.9ms だった。emscripten の `getpwuid` は NULL を返すので HOME は環境変数から決まり、`XDG_CONFIG_HOME` を指定すると学習はその下の `anthy/` に書かれた。学習のファイルを取り出して新しいインスタンスに書き戻すと、確定した候補が先頭に出た。変換だけでも学習のファイルに追記された。ファイルのロックは何もせずに成功を返すので、タブをまたいだ排他は無い
 - 結論: 成功基準 4 つを満たした。ライブラリは LGPL 2.1 以降で、辞書は GPL の alt-cannadic などを元にしているので、辞書は同梱せずに Mac のものを配る
 - 推奨アプローチ: 変換のライブラリを WASM にしてリポジトリに入れ、辞書はサーバーが Mac の anthy-unicode の辞書を配る。Anthy はメインスレッドから同期に呼ぶ。学習はファイルを取り出してサーバーに保存し、読み込みのときに書き戻す (`features/prompt-ime.md`)
+
+
+### agent-sdk-retract — verified (confidence 0.8)
+
+- 推奨アプローチ: 送る発言に自分で `uuid` を付け、取り消すときは、その発言の `command_lifecycle` (`started`) を待ってから `interrupt()` を呼ぶ。実行を閉じ、`resume`・`resumeSessionAt` (残す番の最後の主の会話の記録の uuid)・`resumeDropsTurn` (取り消す発言の uuid) で開き直し、`initializationResult()` で通ったかを確かめる。作り直しは次の発言を届けるまで記録に残らないので、それまでは開くたびに同じ指定を渡す
+- 確かめたこと: 付けた `uuid` は会話の記録の発言の uuid になり、`resumeDropsTurn` に使える。作り直した会話で直前の発言を尋ねると、取り消した発言ではなく 1 つ前の発言を答えた (切り詰めずに分岐した対照では、取り消した発言を答えた)。`session_id` は変わらない
+- 使えない値: `result` の uuid、サブエージェントの記録と `task_notification` の uuid は、`No message found with message.uuid of:` で断られる
+- 断られる条件: 切る位置が早すぎるとき (`range does not start with the declared turn prompt`)、中断のあとに裏のタスクの通知で SDK が番を始めたとき (`range contains an externally-sourced user entry`)
+- 送った直後 (`started` の前) の `interrupt()` は番を止めない。実行を閉じると、バックグラウンドのタスクは止まる
+- 版: Agent SDK 0.3.332 (Claude Code 2.1.332)。どの試行も 1 回ずつ

@@ -2381,7 +2381,7 @@ function Phone() {
   const s = stack[stack.length - 1];
   const go = (x) => { setMsg(null); setStack((st) => (["inbox", "projects", "search"].includes(x.p) ? [x] : [...st, x])); };
   const pop = () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st));
-  const [msg, setMsg] = useState(null);
+  const [msg, setMsg] = useState(() => { const t = once("phone.sent"); return t ? { t: "送りました", undo: () => {}, sent: t } : null; });
   const [seen, setSeen] = useState(new Set());
   const [fresh, setFresh] = useKept("phone.fresh", null);
   const [pick, setPick] = useState(null);
@@ -2392,7 +2392,20 @@ function Phone() {
   const [sheet, setSheet] = useState(() => once("phone.sheet"));
   useEffect(() => { syncScreen(); }, [stack]);
   const [note, setNote] = useState("");
-  const [sel, setSel] = useState(null);
+  const [sel, setSel] = useState(() => once("phone.sel"));
+  /* 選んだ範囲: ブラウザの文字選択を、選択が変わるたびに覚える (質問を押すと選択が外れるため) */
+  const [selText, setSelText] = useState(() => once("phone.selText"));
+  useEffect(() => {
+    const on = () => {
+      const g = window.getSelection();
+      const el = g && g.anchorNode && (g.anchorNode.nodeType === 1 ? g.anchorNode : g.anchorNode.parentElement)?.closest("[data-quote]");
+      const t = g ? g.toString().trim() : "";
+      if (el && t) { setSel(el.getAttribute("data-quote")); setSelText(t); }
+    };
+    document.addEventListener("selectionchange", on);
+    return () => document.removeEventListener("selectionchange", on);
+  }, []);
+  const quoteOf = (x) => x.quote || P_AI.find((p) => p[0] === x.id)?.[1] || "";
   const [stock, setStock] = useKept("phone.stock", []);
   const [threads, setThreads] = useKept("phone.threads", []);
   const [moved, setMoved] = useKept("phone.moved", {});
@@ -2403,7 +2416,7 @@ function Phone() {
   const [fold, setFold] = useState(false);
   const [q, setQ] = useState("");
   const timer = useRef(null);
-  /* 取り消せる操作は、5 秒のあいだ「取り消す」を出す。承認と merge の許可は、5 秒が過ぎてから実行する */
+  /* 取り消せる操作 (AI の停止と送った返事) は、5 秒のあいだ「取り消す」を出す。承認と merge の許可は、押したらすぐに実行する */
   const say = (t, undo) => { clearTimeout(timer.current); setMsg({ t, undo }); timer.current = setTimeout(() => setMsg(null), undo ? 5000 : 3000); };
   const openRow = (x) => {
     setFresh(x.unread && !seen.has(goKey(x.go)) ? goKey(x.go) : null);
@@ -2431,6 +2444,18 @@ function Phone() {
     </div>
   );
   const Sect = ({ children }) => <div className="sticky top-0 z-[1] h-8 px-4 flex items-center bg-ground text-[12px] font-bold text-muted border-b border-line">{children}</div>;
+  /* 状況の行: 画面の下端に 1 行。作業中の表示を左に置く。押せない。全部の値は会話の「…」の「状況」のシートで見せる */
+  const StatusRow = ({ conv }) => {
+    const working = conv && conv.sect === "作業中";
+    const line = conv ? "6m37s | $3.57 | ctx:15% | 5h:36% →12/1 18:00, 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8" : "5h:36% →12/1 18:00, 7d:78% →12/6 16:00";
+    return (
+      <div data-sketch-change="phone:状況の行" className="shrink-0 h-6 px-3 flex items-center gap-2 border-t border-line bg-surface text-[12px] min-w-0">
+        {offline && <span className="text-wait font-bold shrink-0">つながりません</span>}
+        {working && <span className="text-doing shrink-0">✻ 考え中… (1分54秒 · ↓ 8.8k トークン · 100 tok/s)</span>}
+        <span className="font-mono text-muted truncate min-w-0">{line}</span>
+      </div>
+    );
+  };
   const closeSheet = () => setSheet(null);
   const Item = ({ a, b, onClick }) => <button onClick={onClick} className="w-full h-12 flex items-center justify-between text-left text-[15px] border-b border-line active:bg-raised"><span>{a}</span><span className="text-[12px] text-muted">{b}</span></button>;
   const Diff = ({ file, rows }) => (
@@ -2440,7 +2465,7 @@ function Phone() {
     </div>
   );
   const H = ({ children }) => <h3 className="text-[12px] font-bold text-muted mt-4 mb-1">{children}</h3>;
-  const Foot = ({ children }) => <div className="p-2 border-t border-line bg-surface flex gap-2 shrink-0">{children}</div>;
+  const Foot = ({ children }) => <><StatusRow /><div className="p-2 border-t border-line bg-surface flex gap-2 shrink-0">{children}</div></>;
   const tabs = [["inbox", "一覧", ICONS.inbox], ["projects", "プロジェクト", ICONS.folder], ["search", "検索", ICONS.search]];
   /* 承認や許可を済ませた行は、判断待ちから作業中へ移る */
   const rowsIn = (name) => LIST.map((x) => (moved[goKey(x.go)] ? { ...x, sect: "作業中", why: moved[goKey(x.go)], unread: false } : x)).filter((x) => x.sect === name);
@@ -2476,8 +2501,7 @@ function Phone() {
         <div className="flex-1 overflow-auto">{q.trim() ? (PROJECTS.flatMap((p) => rowsOf(p.id)).filter((x) => x.title.includes(q.trim())).map((x) => <Row key={x.project + x.title} x={x} />).concat(PROJECTS.flatMap((p) => rowsOf(p.id)).some((x) => x.title.includes(q.trim())) ? [] : [<p key="none" className="px-4 py-3 text-[13px] text-muted">「{q.trim()}」を含む issue と会話はありません</p>])) : <p className="px-4 py-3 text-[13px] text-muted">題名と会話の中身から探します</p>}</div>
       </>)}
       {s.p === "chat" && (<>
-        <Bar title={s.x.title} sub={`${s.x.project} · ${s.x.sect === "作業中" ? "AI が作業中 · " + s.x.why.split(" · ")[0] : "返事を待っています"}`} right={<>{s.x.sect === "作業中" && <button className="h-11 px-3 rounded-lg border border-wait text-wait text-[13px] font-bold shrink-0" onClick={() => say("AI を止めました。作業は保存され、指示待ちになります", () => say("再開しました"))}>止める</button>}<IconBtn label="タイムラインやストックを開く" d={ICONS.more} onClick={() => setSheet("more")} /></>} />
-        {offline && <div className="shrink-0 px-4 py-2 bg-del text-[13px] font-bold" role="status">接続が切れています。書いた内容は残っています</div>}
+        <Bar title={s.x.title} sub={`${s.x.project} · ${s.x.sect === "作業中" ? "AI が作業中 · " + s.x.why.split(" · ")[0] : "返事を待っています"}`} right={<>{s.x.sect === "作業中" && <button className="h-11 px-3 rounded-lg border border-wait text-wait text-[13px] font-bold shrink-0" onClick={() => say("AI を止めました。作業は保存され、指示待ちになります", () => setMsg(null))}>止める</button>}<IconBtn label="タイムラインやストックを開く" d={ICONS.more} onClick={() => setSheet("more")} /></>} />
         {s.x.title === LIST[1].title ? (<>
         <div className="shrink-0 border-b border-line bg-surface text-[13px]">
           <button onClick={() => setFold((f) => !f)} aria-expanded={!fold} className="w-full h-11 px-4 flex items-center gap-2 text-left"><span className="font-bold text-wait">判断すること 2</span>{stock.length > 0 && <span className="text-accent font-bold">· ストック {stock.length}</span>}{draft.trim() && <span className="text-muted">· 書きかけあり</span>}<span className={`ml-auto text-muted ${fold ? "" : "rotate-180"}`}><Icon d={ICONS.down} s={5} /></span></button>
@@ -2488,8 +2512,8 @@ function Phone() {
           <p className="ml-auto w-fit max-w-[85%] rounded-xl rounded-tr-sm bg-sel px-3 py-2">{CONV[at("mine")].t}</p>
           {fresh === goKey(s.x.go) ? <div className="flex items-center gap-3 text-[12px] text-accent font-medium my-3"><span className="h-px flex-1 bg-line" />ここから未読<span className="h-px flex-1 bg-line" /></div> : <div className="h-3" />}
           <div className="border-l-2 border-line pl-3 space-y-2">
-            <div className="text-[12px] text-muted"><span className="font-bold text-ink">AI</span> · 5分前 · 文を押すと質問・指示を書けます</div>
-            {P_AI.map(([id, t]) => <p key={id} onClick={() => setSel(sel === id ? null : id)} className={`rounded ${sel === id ? "bg-sel" : ""} ${stock.some((x) => x.id === id) ? "border-l-2 border-accent pl-2" : ""}`}>{t}</p>)}
+            <div className="text-[12px] text-muted"><span className="font-bold text-ink">AI</span> · 5分前 · 文字を長押しで選ぶと質問・指示を書けます</div>
+            {P_AI.map(([id, t]) => <p key={id} data-quote={id} className={`select-text ${stock.some((x) => x.id === id) ? "border-l-2 border-accent pl-2" : ""}`}>{sel === id && selText && t.includes(selText) ? <>{t.slice(0, t.indexOf(selText))}<mark data-sketch-change="phone:文字を選んだ範囲" className="bg-sel text-ink">{selText}</mark>{t.slice(t.indexOf(selText) + selText.length)}</> : t}</p>)}
             <Diff file="docs/design/features/stock.md" rows={["12 - 在庫は出荷時に減らす。", "12 + 在庫は予約の作成時に引き当て、出荷時に減らす。", "13 + 引き当ては 30 分で期限切れになる。"]} />
             <div id="pq1" className="rounded-lg bg-surface border border-line p-3">
               <p className="font-bold">{CONV[at("q1")].t}</p>
@@ -2503,7 +2527,7 @@ function Phone() {
             </div>
             {ans ? <p className="text-[13px] text-done font-bold">回答をまとめて送りました</p> : (
               <div>
-                <button disabled={!pick && !a2.trim()} onClick={() => { setAns(true); say("回答を 1 通にまとめて送りました", () => setAns(null)); }} className="w-full h-12 rounded-lg bg-accent text-ground font-bold disabled:bg-raised disabled:text-muted">回答をまとめて送る ({(pick ? 1 : 0) + (a2.trim() ? 1 : 0)} / 2 件)</button>
+                <button disabled={!pick && !a2.trim()} onClick={() => { setAns(true); say("回答を 1 通にまとめて送りました"); }} className="w-full h-12 rounded-lg bg-accent text-ground font-bold disabled:bg-raised disabled:text-muted">回答をまとめて送る ({(pick ? 1 : 0) + (a2.trim() ? 1 : 0)} / 2 件)</button>
                 {(pick || a2.trim()) && !(pick && a2.trim()) && <p className="mt-1 text-[12px] text-wait">答えていない質問が 1 件あります。このまま送ることもできます。</p>}
               </div>)}
           </div>
@@ -2518,15 +2542,16 @@ function Phone() {
             {queue.map((t, n) => <div key={n} className="mt-2 rounded-lg border border-line bg-surface px-3 py-1 flex items-center gap-2 text-[14px]"><span className="text-[12px] text-doing font-bold shrink-0">預けた指示</span><span className="flex-1 truncate">{t}</span><button className="h-11 px-2 text-[13px] text-muted font-bold" onClick={() => { setQueue((q) => q.filter((_, m) => m !== n)); say("預けた指示を取り消しました"); }}>取り消す</button></div>)}
           </div>
         )}
-        {offline && <div className="shrink-0 px-3 py-1 border-t border-line text-[13px] flex items-center gap-2"><span className="text-wait font-bold shrink-0">未送信</span><span className="flex-1 truncate">期限は設定で変えられるようにして</span><span className="text-[12px] text-muted shrink-0">つながったら、ここから送れます</span><button className="h-11 px-3 rounded-lg border border-line font-bold" onClick={() => say("まだつながっていません")}>いま送る</button></div>}
-        {sel && <div className="shrink-0 px-3 py-2 border-t border-line bg-raised flex items-center gap-2 text-[13px]"><span className="flex-1 truncate text-muted">選んだ文: {P_AI.find((x) => x[0] === sel)[1]}</span><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("質問")}>質問</button><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("指示")}>指示</button></div>}
+        {offline && <div data-sketch-change="phone:入力欄に残る未送信" className="shrink-0 px-3 py-1 border-t border-line text-[13px] flex items-center gap-2"><span className="text-wait font-bold shrink-0">未送信: つながりません</span><span className="flex-1 truncate text-muted">書いた内容は入力欄に残っています。つながったら送るボタンで送れます</span></div>}
+        {sel && selText && <div data-sketch-change="phone:選んだ範囲の帯" className="shrink-0 px-3 py-2 border-t border-line bg-raised flex items-center gap-2 text-[13px]"><span className="flex-1 truncate text-muted">選んだ範囲: {selText}</span><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("質問")}>質問</button><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("指示")}>指示</button></div>}
+        <StatusRow conv={s.x} />
         <div className="shrink-0 border-t border-line bg-surface p-2">
           {reply && <div className="flex items-center text-[12px] text-accent font-bold px-2 pb-1">{reply} への返事<button aria-label="返事の相手を外す" className="ml-1 text-muted w-11 h-11" onClick={() => setReply(null)}>×</button></div>}
           <div className="flex items-end gap-1">
             <IconBtn label="画像とスキルを足す" d={ICONS.plus} onClick={() => setSheet("attach")} tone="text-muted" />
             <textarea aria-label="返事" rows={Math.min(6, Math.max(1, draft.split("\n").length))} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={reply ? `${reply} に答える` : "返事を書く"} className="flex-1 min-w-0 min-h-[44px] rounded-2xl border border-line bg-ground px-3 py-2.5 text-[16px] leading-6 resize-none" />
             {s.x.sect === "作業中" && draft.trim() && <button className="h-11 px-2 text-[12px] font-bold text-wait shrink-0" onClick={() => { const n = queue.length; setDraft(""); setQueue([]); say(n ? `AI を止めて、届く前の指示 ${n} 件と一緒にすぐに送りました` : "AI を止めて、すぐに送りました"); }}>止めて送る</button>}
-            <button aria-label="送る" disabled={!draft.trim()} onClick={() => { const t = draft.trim(); setDraft(""); setReply(null); if (s.x.sect === "作業中") { setQueue((q) => [...q, t]); say("預けました。今の作業が終わると届きます"); } else say(offline ? "未送信として残しました。つながったら送れます" : "送りました"); }} className="w-11 h-11 rounded-full grid place-items-center bg-accent text-ground disabled:bg-raised disabled:text-muted shrink-0"><Icon d={ICONS.send} /></button>
+            <button aria-label="送る" disabled={!draft.trim()} onClick={() => { const t = draft.trim(); setDraft(""); setReply(null); if (s.x.sect === "作業中") { setQueue((q) => [...q, t]); say("預けました。今の作業が終わると届きます"); } else if (offline) say("未送信として残しました。つながったら送れます"); else say("送りました", () => { setDraft(t); setMsg(null); }); }} className="w-11 h-11 rounded-full grid place-items-center bg-accent text-ground disabled:bg-raised disabled:text-muted shrink-0"><Icon d={ICONS.send} /></button>
           </div>
         </div>
       </>)}
@@ -2540,7 +2565,7 @@ function Phone() {
         </div>
         <Foot>
           <button className="flex-1 h-12 rounded-lg border border-line font-bold" onClick={() => { setNote(""); setSheet("reject"); }}>指摘を書いて差し戻す</button>
-          <button className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => { const k = goKey(s.x.go); setMoved((m) => ({ ...m, [k]: "実装待ち" })); say("承認しました。5 秒後に実装を始めます", () => { setMoved((m) => { const n = { ...m }; delete n[k]; return n; }); say("承認を取り消しました"); }); pop(); }}>承認する</button>
+          <button className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => { const k = goKey(s.x.go); setMoved((m) => ({ ...m, [k]: "実装待ち" })); pop(); }}>承認する</button>
         </Foot>
       </>)}
       {s.p === "pr" && (<>
@@ -2553,7 +2578,7 @@ function Phone() {
         </div>
         <Foot>
           <button className="flex-1 h-12 rounded-lg border border-line font-bold" onClick={() => { setNote(""); setSheet("reject"); }}>指摘を書いて戻す</button>
-          <button className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => { const k = goKey(s.x.go); setMoved((m) => ({ ...m, [k]: "CI を待って merge" })); say("merge を許可しました。CI が通ると merge します", () => { setMoved((m) => { const n = { ...m }; delete n[k]; return n; }); say("許可を取り消しました"); }); pop(); }}>merge を許可する</button>
+          <button className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => { const k = goKey(s.x.go); setMoved((m) => ({ ...m, [k]: "CI を待って merge" })); pop(); }}>merge を許可する</button>
         </Foot>
       </>)}
       {s.p === "stopped" && (<>
@@ -2570,6 +2595,11 @@ function Phone() {
           {s.kind === "timeline" && TASK_TREE.filter((l) => l.k === "task").map((l) => <div key={l.cols[0]} className="min-h-[44px] pr-4 flex items-center gap-2 border-b border-line text-[14px]" style={{ paddingLeft: 16 + l.d * 16 }}><span className={ST[l.st][1]}>{ST[l.st][0]}</span><span className="flex-1 truncate">{l.cols[0].trim().slice(2)}</span><span className={`text-[12px] font-bold ${ST[l.st][1]}`}>{l.cols[1]}</span><span className="w-10 text-right font-mono text-[12px] text-muted">{l.cols[2]}</span></div>)}
           {s.kind === "files" && FILES.map((f) => <button key={f.t} disabled={f.k === "dir"} className="block w-full min-h-[44px] px-4 text-left border-b border-line font-mono text-[13px] whitespace-pre disabled:text-muted" onClick={() => say("プロトタイプでは、ファイルの中身を省略しています")}>{f.t}</button>)}
         </div>
+      </>)}
+      {s.p === "unavailable" && (<>
+        <Bar title="開けない画面" sub="PC だけの画面" />
+        <div data-sketch-change="phone:PC だけの画面" className="flex-1 px-4 py-6 text-[15px] leading-6"><p>この画面はスマホでは開けません。PC で開いてください</p><button className="mt-3 h-11 px-4 rounded-lg border border-line font-bold" onClick={() => setStack([{ p: "inbox" }])}>一覧へ戻る</button></div>
+        <StatusRow />
       </>)}
       {s.p === "newconv" && (<>
         <Bar title="会話を始める" sub="送ると、AI が作業を始めます" />
@@ -2594,11 +2624,11 @@ function Phone() {
       </>)}
       {sheet === "more" && <PSheet onClose={closeSheet} title="この会話">
         {[["timeline", "タイムライン", "50.00%"], ["files", "ファイル", ""]].map(([kind, a, b]) => <Item key={kind} a={a} b={b} onClick={() => { setSheet(null); go({ p: "read", kind, x: s.x }); }} />)}
-        <Item a="ストック" b={`${stock.length} 件`} onClick={() => setSheet("stock")} /><Item a="スレッド" b={`${threads.length} 件`} onClick={() => setSheet("threads")} /><Item a="会話を締めくくる" b="" onClick={() => setSheet("close")} />
+        <Item a="ストック" b={`${stock.length} 件`} onClick={() => setSheet("stock")} /><Item a="スレッド" b={`${threads.length} 件`} onClick={() => setSheet("threads")} /><span data-sketch-change="phone:状況のシートを開く" className="block"><Item a="状況" b="料金・コンテキスト・利用枠" onClick={() => setSheet("status")} /></span><Item a="会話を締めくくる" b="" onClick={() => setSheet("close")} />
       </PSheet>}
       {sheet === "threads" && <PSheet onClose={closeSheet} title={`スレッド ${threads.length} 件`}>
         {threads.length ? threads.map((t) => <div key={t.id} className="py-2 border-b border-line text-[14px]">
-          <p className="text-[12px] text-muted truncate">&gt; {P_AI.find((x) => x[0] === t.id)[1]}</p><p className="font-bold">{t.text}</p>
+          <p className="text-[12px] text-muted truncate">&gt; {quoteOf(t)}</p><p className="font-bold">{t.text}</p>
           <p className="border-l-2 border-line pl-2 my-1"><span className="text-[12px] font-bold mr-2">AI</span>調べた結果を、ここに答えます。</p>
           <div className="flex gap-2"><button className="flex-1 h-11 rounded-lg border border-line font-bold text-[13px]" onClick={() => { setStock((x) => [...x.filter((y) => y.id !== t.id), { id: t.id, kind: "指示", text: "(確定事項) " + t.text }]); setThreads((x) => x.filter((y) => y.id !== t.id)); say("確定事項を指示としてストックに入れ、スレッドを終えました"); }}>確定事項をストックに入れて終える</button><button className="h-11 px-3 rounded-lg border border-line font-bold text-[13px]" onClick={() => { setThreads((x) => x.filter((y) => y.id !== t.id)); say("スレッドを閉じました"); }}>閉じるだけ</button></div>
         </div>) : <p className="text-[14px] text-muted py-2">スレッドはありません。質問をストックして送ると、質問ごとに始まります。</p>}
@@ -2609,23 +2639,27 @@ function Phone() {
         <button className="w-full h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => { setSheet(null); setStack([{ p: "inbox" }]); say("会話を閉じました。検索から開き直せます"); }}>この会話を閉じる</button>
       </PSheet>}
       {sheet === "stock" && <PSheet onClose={closeSheet} title={`ストック ${stock.length} 件 · 送り先: ${s.x?.title || "会話"}`}>
-        {stock.length ? stock.map((x) => <div key={x.id} className="py-1 border-b border-line text-[14px] flex items-center gap-1"><div className="flex-1 min-w-0"><p className="text-[12px] text-muted truncate">&gt; {P_AI.find((p) => p[0] === x.id)[1]}</p><p className="truncate"><span className="font-bold mr-2">{x.kind}</span>{x.text}</p></div>
-          <button className="h-11 px-2 text-[13px] font-bold text-accent" onClick={() => { setSel(x.id); setNote(x.text); setSheet(x.kind); }}>直す</button><button className="h-11 px-2 text-[13px] font-bold text-muted" onClick={() => { setStock((y) => y.filter((z) => z.id !== x.id)); say("取り消しました"); }}>取り消す</button></div>) : <p className="text-[14px] text-muted py-2">ストックはありません。AI の文を押して、質問か指示を書きます。</p>}
+        {stock.length ? stock.map((x) => <div key={x.id} className="py-1 border-b border-line text-[14px] flex items-center gap-1"><div className="flex-1 min-w-0"><p className="text-[12px] text-muted truncate">&gt; {quoteOf(x)}</p><p className="truncate"><span className="font-bold mr-2">{x.kind}</span>{x.text}</p></div>
+          <button className="h-11 px-2 text-[13px] font-bold text-accent" onClick={() => { setSel(x.id); setSelText(x.quote || null); setNote(x.text); setSheet(x.kind); }}>直す</button><button className="h-11 px-2 text-[13px] font-bold text-muted" onClick={() => { setStock((y) => y.filter((z) => z.id !== x.id)); say("取り消しました"); }}>取り消す</button></div>) : <p className="text-[14px] text-muted py-2">ストックはありません。AI の発言の文字を長押しで選んで、質問か指示を書きます。</p>}
         {(() => { const send = (kinds, label) => { const out = stock.filter((x) => kinds.includes(x.kind)); if (!out.length) return say(`送る${label}がありません`); setThreads((t) => [...t, ...out.filter((x) => x.kind === "質問")]); setStock((x) => x.filter((y) => !kinds.includes(y.kind))); setSheet(null); say(`${out.length} 件を送りました。質問はスレッドで答えが返ります`); }; return (
           <div className="mt-3 flex gap-2"><button disabled={!stock.length} className="flex-1 h-12 rounded-lg border border-line font-bold text-[13px] disabled:bg-raised disabled:text-muted" onClick={() => send(["質問"], "質問")}>質問だけ</button><button disabled={!stock.length} className="flex-1 h-12 rounded-lg border border-line font-bold text-[13px] disabled:bg-raised disabled:text-muted" onClick={() => send(["指示"], "指示")}>指示だけ</button><button disabled={!stock.length} className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold disabled:bg-raised disabled:text-muted" onClick={() => send(["質問", "指示"], "もの")}>全部送る</button></div>); })()}
       </PSheet>}
       {(sheet === "質問" || sheet === "指示" || sheet === "reject") && <PSheet onClose={closeSheet} title={sheet === "reject" ? "差し戻す指摘" : `${sheet}を書く`}>
-        {sel && sheet !== "reject" && <p className="text-[12px] text-muted border-l-2 border-line pl-2 mb-2">{P_AI.find((x) => x[0] === sel)[1]}</p>}
+        {sel && sheet !== "reject" && <p className="text-[12px] text-muted border-l-2 border-line pl-2 mb-2">{selText || quoteOf({ id: sel })}</p>}
         <textarea autoFocus aria-label="内容" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={sheet === "reject" ? "直してほしい点を書く (必須)" : "この文について書く"} className="w-full rounded-lg border border-line bg-ground px-3 py-2 text-[16px] leading-6" />
         <button disabled={!note.trim()} className="mt-2 w-full h-12 rounded-lg bg-accent text-ground font-bold disabled:bg-raised disabled:text-muted" onClick={() => {
           if (sheet === "reject") { say("差し戻しました。AI が直します"); pop(); }
-          else { setStock((x) => [...x.filter((y) => y.id !== sel), { id: sel, kind: sheet, text: note.trim() }]); say(`${sheet}をストックしました。続けて別の文にも書けます`); setSel(null); }
+          else { setStock((x) => [...x.filter((y) => y.id !== sel), { id: sel, kind: sheet, text: note.trim(), quote: selText || undefined }]); say(`${sheet}をストックしました。続けて別の箇所にも書けます`); setSel(null); setSelText(null); window.getSelection()?.removeAllRanges(); }
           setNote(""); setSheet(null);
         }}>{sheet === "reject" ? "差し戻す" : "ストックする"}</button>
       </PSheet>}
       {sheet === "attach" && <PSheet onClose={closeSheet} title="足す"><Item a="画像" b="写真・スクリーンショット" onClick={() => setSheet(null)} /><Item a="スキル" b="/dev-spec など" onClick={() => { setDraft("/dev-spec "); setSheet(null); }} /></PSheet>}
+      {sheet === "status" && <PSheet onClose={closeSheet} title="状況">
+        {(s.p === "chat" ? [["経過時間", "6m37s"], ["料金", "$3.57"], ["コンテキスト", "ctx:15%"], ["利用枠", "5h:36% →12/1 18:00, 7d:78% →12/6 16:00"], ["モデル", "Opus 5.5, high, think"], ["セッション", "sid:a02857f8"]] : [["利用枠", "5h:36% →12/1 18:00, 7d:78% →12/6 16:00"]]).map(([a, b]) => <div key={a} className="h-11 flex items-center justify-between border-b border-line text-[14px]"><span>{a}</span><span className="font-mono text-[12px] text-muted">{b}</span></div>)}
+      </PSheet>}
       {sheet === "new" && <PSheet onClose={closeSheet} title="作る"><Item a="会話を始める" b="" onClick={() => { setSheet(null); go({ p: "newconv" }); }} /><Item a="issue を作る" b="" onClick={() => { setSheet(null); go({ p: "new" }); }} /></PSheet>}
-      {msg && <div role="status" className={`absolute left-3 right-3 z-30 ${sheet ? "top-16" : "bottom-24"} rounded-lg bg-ink text-ground px-3 py-2 text-[14px] shadow-float flex items-center gap-2`}><span className="flex-1">{msg.t}</span>{msg.undo && <button className="font-bold underline h-11 px-3" onClick={() => { const u = msg.undo; setMsg(null); u(); }}>取り消す</button>}</div>}
+      {msg && <div role="status" data-sketch-change={msg.undo ? "phone:取り消しの帯" : undefined} className={`absolute left-3 right-3 z-30 ${sheet ? "top-16" : "bottom-24"} rounded-lg bg-ink text-ground px-3 py-2 text-[14px] shadow-float flex items-center gap-2`}><span className="flex-1">{msg.t}</span>{msg.undo && <button className="font-bold underline h-11 px-3" onClick={() => { const u = msg.undo; setMsg(null); u(); }}>取り消す</button>}</div>}
+      {["inbox", "projects", "search"].includes(s.p) && <StatusRow />}
       {["inbox", "projects", "search"].includes(s.p) && (
         <nav className="h-14 border-t border-line bg-surface grid grid-cols-3 shrink-0">
           {tabs.map(([id, label, d]) => (
@@ -2656,10 +2690,11 @@ const SCREENS = [
   ["PC", "エラー", "404、接続切れ、ウィンドウの例外", "US-030"],
   ["PC", "通知 / メッセージ", "右上の通知の領域 (バナーと開いた一覧)、ステータス行のすぐ上のメッセージ行、:messages の一覧 (右のウィンドウ)", "US-024, 034"],
   ["スマホ", "一覧 / プロジェクト / 検索", "判断待ち・指示待ち・作業中の一覧、プロジェクトごとの会話と issue、issue と会話の検索", "US-028"],
-  ["スマホ", "会話", "判断することの帯、会話、選択肢で答える、文を押して質問・指示をストックする", "US-029"],
+  ["スマホ", "会話", "判断することの帯、会話、選択肢で答える、文字を長押しで選んで質問・指示をストックする", "US-029"],
   ["スマホ", "PR の確認 / 止まった issue", "merge の許可、再開", "US-029"],
   ["スマホ", "設計レビュー", "差分を見て承認か差し戻し", "US-029"],
   ["スマホ", "issue の作成", "下書きと確定", "US-004"],
+  ["スマホ", "状況の行 / PC だけの画面", "画面の下の作業中の表示と会話の値、設定・ターミナルなど PC だけの URL を開いたときの案内", "US-081, 083"],
 ];
 const FLOWS = [
   { t: "壁打ちから実装まで", d: "会話で壁打ちし、/dev-spec で設計を固める。作られた issue は精査を通ると実装待ちになり、実装が自動で始まる。", us: "US-018, 008, 010, 063", s: ["会話", "/dev-spec", "issue が作られる", "精査", "実装待ち", "実装", "会話で確認", "完了"] },
@@ -2716,7 +2751,7 @@ const POLICY = [
   ["一覧の行", "題名・状況・プロジェクト・経過の 4 桁を 1 行 (26px) に収め、ウィンドウの見出しに列の見出しを置く。未読は左端の点と題名の太字で示す"],
   ["組の書き方", "キーと動作、項目と値は、1 行に 1 組だけ書いて列を揃える (ヘルプ、設定、issue の作成・編集、タスク)"],
   ["発言の区別", "発言者の小さな札 (あなたは強調色の地、AI は灰色の地) を発言の先頭に置く。発言の全行の左に帯を引き、あなたの発言は強調色の帯と地の色、AI の発言は灰色の帯で示す"],
-  ["スマホ", "一覧を起点にし、全幅の行 (56px) を区切り線で分ける。タップ領域は 44px 以上。自分の発言は選択色の吹き出し、AI の発言は左に帯。選択肢は選んでから「答える」で送り、承認などは 5 秒のあいだ取り消せる"],
+  ["スマホ", "一覧を起点にし、全幅の行 (56px) を区切り線で分ける。タップ領域は 44px 以上。自分の発言は選択色の吹き出し、AI の発言は左に帯。選択肢は選んでから「答える」で送る。承認と merge の許可はすぐに実行し、AI の停止と送った返事は 5 秒のあいだ取り消せる"],
 ];
 const PAGES = {
   "PC": () => <><p className="text-[12px] text-muted mb-2">会話と文書は Vim のバッファ、ほかは部品のウィンドウ。Space で続けて押せるキー、:h でキーの一覧。:404 :offline :loading :crash でエラー・接続切れ・読み込みの表示を確かめられる。</p><PC /></>,
@@ -2836,7 +2871,9 @@ const SKETCH_VIEWS = {
   "phone-search": phone([{ p: "search" }]),
   "phone-chat": phone([{ p: "chat", x: LIST[1] }]),
   "phone-chat--more": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sheet": "more" } }),
-  "phone-chat--offline": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.offline": true } }),
+  "phone-chat--sent": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sent": "期限は設定で変えられるようにして" } }),
+  "phone-chat--select": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sel": "p1", "phone.selText": "在庫が足りないときは、予約を作らずにエラーを返します。" } }),
+  "phone-chat--offline": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.draft": "期限は設定で変えられるようにして" }, once: { "phone.offline": true } }),
   "phone-chat--stock": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.stock": [{ id: "p2", kind: "指示", text: "期限は設定で変えられるようにして" }, { id: "p1", kind: "質問", text: "在庫が足りないときの応答は?" }] }, once: { "phone.sheet": "stock" } }),
   "phone-chat--threads": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.threads": [{ id: "p1", kind: "質問", text: "在庫が足りないときの応答は?" }] }, once: { "phone.sheet": "threads" } }),
   "phone-chat--close": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sheet": "close" } }),
@@ -2849,6 +2886,9 @@ const SKETCH_VIEWS = {
   "phone-stopped": phone([{ p: "stopped", x: LIST[0] }]),
   "phone-new": phone([{ p: "new" }]),
   "phone-inbox--new": phone([{ p: "inbox" }], { once: { "phone.sheet": "new" } }),
+  "phone-chat-working--status": phone([{ p: "chat", x: LIST[6] }], { once: { "phone.sheet": "status" } }),
+  "phone-chat-working--more": phone([{ p: "chat", x: LIST[6] }], { once: { "phone.sheet": "more" } }),
+  "phone-unavailable": phone([{ p: "unavailable" }]),
   "doc-screens": { page: "画面一覧" }, "doc-flows": { page: "ユーザーフロー" }, "doc-ops": { page: "操作" }, "doc-policy": { page: "デザイン方針" }, "doc-shell": { page: "アプリシェル" },
 };
 /* いまの画面を 1 つの文字列にする。画面 ID との照合に使う */
