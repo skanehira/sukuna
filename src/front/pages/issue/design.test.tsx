@@ -5,6 +5,7 @@ import { emptyDesignRejection, type DesignResponse } from "../../../shared/api/d
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
 import { createConversationApi } from "../../lib/conversation/api";
+import { ConversationCompletion } from "../../lib/conversation/completion";
 import { stockMarks } from "../../lib/stock/marks";
 import { createStockApi } from "../../lib/stock/api";
 import { createStockWorkspace } from "../../lib/stock/workspace";
@@ -407,13 +408,16 @@ async function renderReview(
     navigate: vi.fn(),
     notify,
   });
+  const conversations = createConversationApi(async () => new Response(null, { status: 404 }));
+  const env = { now: () => 0, id: () => "tab", clientId: "tab", schedule: noFeed };
   const stock =
     options &&
     createStockWorkspace({
       controller,
       api: createStockApi(options.stockFetch),
-      conversations: createConversationApi(async () => new Response(null, { status: 404 })),
-      env: { now: () => 0, id: () => "tab", clientId: "tab", schedule: noFeed },
+      conversations,
+      env,
+      completion: new ConversationCompletion(conversations, env),
       subscribe: noFeed,
       showConversation: noFeed,
       openFile: () => {},

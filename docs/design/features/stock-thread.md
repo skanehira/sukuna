@@ -513,7 +513,7 @@ DESIGN.md「API 一覧」のうち、本機能の 7 本を持つ。エラーの�
 | 印の計算 (優先の順、古い引用を除く) | UI | `src/front/lib/stock/marks.ts` | 足す |
 | ストックの一覧とスレッドの一覧。`src/front/items/` の部品のウィンドウ (`ItemWindow`) で描く | UI | `src/front/components/stock/StockWindow.tsx`、`src/front/components/stock/ThreadList.tsx` | 足す |
 | スレッドの表示。バッファのウィンドウで描く | UI | `src/front/components/stock/ThreadWindow.tsx` | 足す |
-| 質問と指示の入力欄 (選んで開くものと、直すもの) に、送り先の会話の補完の元を渡す。入力欄を閉じたら、補完の元にそのことを知らせる (問い合わせ直しを続けるかは `features/conversation.md`「スキルの一覧」) | UI | `src/front/lib/stock/session.ts` | 足す |
+| 質問と指示の入力欄 (選んで開くものと、直すもの) に、送り先の会話の補完の元が作った補完を渡す。入力欄を開いたことと閉じたことは、補完の購読を通して補完の元に伝わる (`features/conversation.md`「実装の配置」の `completion.ts` の行) | UI | `src/front/lib/stock/session.ts` | 足す |
 | 会話の画面の組み立てから補完の元を受け取り、ストックの会話ごとに `StockSession` へ渡す。スレッドの表示の `ConversationSession` を組み立てるときにも、同じ補完の元を渡す (スレッドの返信の入力欄の補完を保つ) | UI | `src/front/lib/stock/workspace.tsx`、`src/front/lib/conversation/workspace.tsx` | 足す |
 | ターミナルから開く入力欄に、送り先の会話の補完の元を渡す。会話の画面の組み立てが返す補完の元を、ターミナルの組み立てに渡す | UI と組み立て | `src/front/pages/terminal/terminal-page.tsx`、`src/front/lib/worktree-workspace.tsx`、`src/front/main.tsx` | 足す |
 

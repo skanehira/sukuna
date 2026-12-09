@@ -11,6 +11,7 @@ import { Layout } from "../../buffer/Layout";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { ConversationApiError, createConversationApi } from "../../lib/conversation/api";
 import { ConversationSession } from "../../lib/conversation/session";
+import { ConversationCompletion } from "../../lib/conversation/completion";
 import { createConversationWorkspace } from "../../lib/conversation/workspace";
 import type { RealtimeSocket } from "../../lib/realtime";
 import type { Snapshot } from "../../lib/conversation/types";
@@ -155,6 +156,7 @@ async function fixture(
     controller,
     conversations: conversationApi,
     env,
+    completion: new ConversationCompletion(conversationApi, env),
     subscribe,
     showConversation: () => () => {},
     queuedId: () => undefined,

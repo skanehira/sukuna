@@ -209,6 +209,7 @@ const worktrees = createWorktreeWorkspace({
   api: worktreeApi,
   conversations: conversationApi,
   stock: stockApi,
+  completion: conversations.completion,
 });
 const treeTerminals = { open: worktrees.openFromTree, end: worktreeApi.endTerminal };
 const stopTreeActions = registerTreeActions(controller, inbox, rowActions, treeTerminals);
