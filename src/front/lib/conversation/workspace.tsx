@@ -25,6 +25,7 @@ import { Realtime, type RealtimeSocket } from "../realtime";
 import { parseRoute, requestsConversationTail, screenKey, type Route } from "../routes";
 import { ConversationApiError } from "./api";
 import { ConversationSession, type ConversationEnvironment } from "./session";
+import { ConversationCompletion } from "./completion";
 import type { ConversationApi, Conversation, Snapshot } from "./types";
 import type { StockApi } from "../stock/api";
 import { conversationSource } from "../stock/quote";
@@ -72,6 +73,7 @@ export function createConversationWorkspace(
     screenProject?: (route: Route) => StartProject | null;
   } = {},
 ) {
+  const completion = new ConversationCompletion(api, env);
   const sessions = new Map<string, ConversationSession>();
   const loadedSessions = new WeakSet<ConversationSession>();
   const active = new Set<ConversationSession>();
@@ -187,6 +189,7 @@ export function createConversationWorkspace(
       controller,
       conversations: api,
       env,
+      completion,
       subscribe: subscribeChanges,
       showConversation,
       lookup: (id) => storedConversation(id),
@@ -391,7 +394,7 @@ export function createConversationWorkspace(
   const sessionFor = (id: string, initial?: Snapshot) => {
     const existing = sessions.get(id);
     if (existing) return existing;
-    const session = new ConversationSession(id, api, controller, env, { initial });
+    const session = new ConversationSession(id, api, controller, env, { initial, completion });
     if (recap)
       session.recap = new RecapSession(session, recap.api, recap.storage, (fn, ms) =>
         env.schedule(fn, ms),
@@ -596,6 +599,7 @@ export function createConversationWorkspace(
     },
   };
   return {
+    completion,
     statusLine,
     working,
     loadScreen,

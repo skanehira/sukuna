@@ -11,6 +11,7 @@ import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import { ConversationApiError } from "../conversation/api";
 import type { ConversationApi, Conversation } from "../conversation/types";
 import { ConversationSession, type ConversationEnvironment } from "../conversation/session";
+import type { ConversationCompletion } from "../conversation/completion";
 import { relativeFilePath } from "../files/path-at-cursor";
 import { parseRoute, routeUrl } from "../routes";
 import type { StockApi } from "./api";
@@ -53,6 +54,7 @@ export function createStockWorkspace({
   controller,
   conversations,
   env,
+  completion,
   subscribe,
   showConversation,
   openFile,
@@ -65,6 +67,7 @@ export function createStockWorkspace({
   controller: BufferController;
   conversations: ConversationApi;
   env: ConversationEnvironment;
+  completion: ConversationCompletion;
   subscribe: LifecycleFeed;
   showConversation(this: void, id: string): () => void;
   lookup?(this: void, id: string): Scope | undefined;
@@ -93,7 +96,7 @@ export function createStockWorkspace({
   const session = (id: string) => {
     let value = sessions.get(id);
     if (!value) {
-      value = new StockSession(id, api, controller);
+      value = new StockSession(id, api, controller, completion);
       sessions.set(id, value);
     }
     return value;
@@ -461,6 +464,7 @@ export function createStockWorkspace({
     if (!entries.has(view.target)) {
       const thread = new ConversationSession(view.target, conversations, controller, env, {
         view: stockThreadView,
+        completion,
       });
       prepareThreadSession?.(thread, stock.id);
       entries.set(view.target, thread);

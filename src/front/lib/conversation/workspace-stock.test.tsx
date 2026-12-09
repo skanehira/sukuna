@@ -1,4 +1,5 @@
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import { SWRConfig } from "swr";
 import { afterEach, expect, it } from "vite-plus/test";
 import { App } from "../../App";
@@ -150,4 +151,74 @@ it("外の画面から会話を新しく開き直してサーバーにつなが�
   await reopenAfterLeaving({ status: 503, code: "network_error", message: "つながりません" });
 
   expect(await screen.findByRole("region", { name: "ストック: 決済" })).toBeVisible();
+});
+
+it("会話の表示で受け取ったスキルの一覧は、同じ会話のストックの入力欄でも、問い合わせ直しの応答を待たずに候補に並ぶ", async () => {
+  let asked = 0;
+  const api = createConversationApi(async (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith("/commands")) {
+      asked += 1;
+      return asked === 1
+        ? Response.json({
+            commands: [{ name: "dev-spec", description: "設計を進める" }],
+            loading: false,
+          })
+        : new Promise<Response>(() => {});
+    }
+    return Response.json(
+      url.includes("/events")
+        ? {
+            events: [
+              {
+                seq: 1,
+                createdAt: 1,
+                type: "assistant_text",
+                payload: { text: "調べました", parent_tool_use_id: null },
+              },
+            ],
+            hasMore: false,
+            lastSeq: 1,
+          }
+        : structuredClone(snapshot),
+    );
+  });
+  const navigation = createNavigation({ kind: "home" }, () => {});
+  const controller = new BufferController({ navigate: navigation.navigate });
+  const realtime = socket();
+  const workspace = createConversationWorkspace(
+    api,
+    controller,
+    { clientId: "tab", id: () => "id", now: () => 0, schedule: () => () => {} },
+    () => realtime,
+    { stock: stockApi },
+  );
+  stops.push(workspace.start());
+  realtime.onopen?.();
+  render(
+    <SWRConfig value={{ provider: () => new Map(), revalidateOnFocus: false }}>
+      <App
+        controller={controller}
+        navigation={navigation}
+        loadScreen={workspace.loadScreen}
+        renderRight={workspace.renderRight}
+        connection={workspace.connection}
+      />
+    </SWRConfig>,
+  );
+  await act(async () => controller.navigate("/conversations/c"));
+  await waitFor(() =>
+    expect(controller.windowLines("main").map((line) => line.text)).toContain("調べました"),
+  );
+  const line = controller.windowLines("main").findIndex((entry) => entry.text === "調べました");
+  await act(async () => controller.run("stock.instruct", { ...controller.context("main"), line }));
+  const prompt = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "指示" }))!;
+  act(() => prompt.dispatch({ changes: { from: 0, insert: "/" }, selection: { anchor: 1 } }));
+
+  expect({
+    asked,
+    rows: within(screen.getByLabelText("補完の候補"))
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  }).toEqual({ asked: 2, rows: ["/dev-spec設計を進める"] });
 });

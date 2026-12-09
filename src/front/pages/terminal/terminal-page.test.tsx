@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import { expect, it, vi } from "vite-plus/test";
 import { ConversationApiError, createConversationApi } from "../../lib/conversation/api";
+import { ConversationCompletion, type CompletionApi } from "../../lib/conversation/completion";
 import { createStockApi } from "../../lib/stock/api";
 import { createWorktreeLocation, worktreeSelection } from "../../lib/worktree-location";
 import { createWorktreeApi } from "../../lib/worktree-api";
@@ -20,6 +22,7 @@ import {
   type TerminalRecord,
 } from "./terminal-page";
 
+const noClock = { now: () => 0, schedule: () => () => {} };
 const record: TerminalRecord = {
   opened: {
     id: "term",
@@ -75,6 +78,17 @@ function mount(
     });
   });
   const restart = vi.fn(async () => record);
+  const completion = new ConversationCompletion(
+    {
+      commands: async () => ({ commands: [], loading: false }),
+      files: async (id) => ({
+        files: id === destination ? ["src/order/confirm.ts"] : ["src/other/confirm.ts"],
+        truncated: false,
+      }),
+      directory: async () => ({ entries: [], truncated: false, status: "listed" }),
+    } satisfies CompletionApi,
+    noClock,
+  );
   const key = vi.fn();
   const writes: (() => void)[] = [];
   const pending: Promise<void>[] = [];
@@ -179,7 +193,7 @@ function mount(
           remember={remember}
           initialMode="input"
           rememberMode={vi.fn()}
-          compose={createTerminalComposer(controller, findDestination, stock)}
+          compose={createTerminalComposer(controller, findDestination, stock, completion)}
         />
       }
     />,
@@ -422,6 +436,23 @@ it.each([
   },
 );
 
+it("（US-082）Normal で Space c を押して開いた「指示」の入力欄で @ に続けて名前の一部を打つと、ターミナルの送り先の会話の作業ディレクトリのファイルが候補のウィンドウに並ぶ", async () => {
+  const ui = mount(undefined, "c");
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "command output" });
+  normal(ui);
+  await ui.press({ key: " " }, { key: "c" });
+  const input = EditorView.findFromDOM(await screen.findByRole("textbox", { name: "指示" }))!;
+  act(() => input.dispatch({ changes: { from: 0, insert: "@conf" }, selection: { anchor: 5 } }));
+
+  await waitFor(() =>
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["src/order/confirm.ts"]),
+  );
+});
+
 it("Normal で v と e で選んだ語に Space c を押すと、その語の char の terminal 引用にする", async () => {
   const ui = mount(undefined, "c");
   await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "Error: boom\r\n$ " });
@@ -647,6 +678,7 @@ it.each([
       api: createWorktreeApi(fetcher),
       conversations: createConversationApi(fetcher),
       stock: createStockApi(fetcher),
+      completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
     });
     const storageKey = "sukuna:terminal:term";
     const unregister = workspace.start();
@@ -1003,6 +1035,7 @@ it("プロジェクトが決まらない一覧で worktree の一覧を開こう
     api: createWorktreeApi(fetcher),
     conversations: createConversationApi(fetcher),
     stock: createStockApi(fetcher),
+    completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
   });
   const unregister = workspace.start();
   try {
@@ -1035,6 +1068,7 @@ function treeWorkspace(terminalResponse: () => Promise<Response>) {
     api: createWorktreeApi(fetcher),
     conversations: createConversationApi(fetcher),
     stock: createStockApi(fetcher),
+    completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
   });
   const urlsAtJump: (string | undefined)[] = [];
   const pushJump = () => {

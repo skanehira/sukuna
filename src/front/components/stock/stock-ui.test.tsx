@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EditorView } from "@codemirror/view";
 import { expect, it, vi } from "vite-plus/test";
 import type { StockItem, Thread } from "../../../shared/stock";
 import type { ServerMessage } from "../../../shared/ws";
@@ -8,6 +9,7 @@ import { Layout } from "../../buffer/Layout";
 import { BufferController } from "../../buffer/controller";
 import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError, createConversationApi } from "../../lib/conversation/api";
+import { ConversationCompletion } from "../../lib/conversation/completion";
 import type { Event, Snapshot } from "../../lib/conversation/types";
 import { markdownPreview } from "../../lib/files/markdown-decorations";
 import type { StockApi } from "../../lib/stock/api";
@@ -75,11 +77,13 @@ async function fixture(
   const controller = new BufferController({
     url: file ? "/conversations/c/file?path=readme.md&line=1" : "/conversations/c",
   });
+  const env = { clientId: "test", id: () => "entry", now: () => 0, schedule: () => () => {} };
   const workspace = createStockWorkspace({
     api,
     controller,
     conversations,
-    env: { clientId: "test", id: () => "entry", now: () => 0, schedule: () => () => {} },
+    env,
+    completion: new ConversationCompletion(conversations, env),
     subscribe: (_topic, callback) => {
       callbacks.add(callback);
       return () => {
@@ -176,6 +180,103 @@ async function fixture(
       }),
   };
 }
+
+const skills = [
+  { name: "dev-spec", description: "設計を進める" },
+  { name: "review", description: "レビューする" },
+];
+const workingFiles = ["README.md", "src/order/confirm.ts", "src/order/reconfirm.ts"];
+function completionRoutes(id: string, path: RequestInfo | URL): Response | undefined {
+  if (path === `/api/conversations/${id}/commands`)
+    return Response.json({ commands: skills, loading: false });
+  if (path === `/api/conversations/${id}/files`)
+    return Response.json({ files: workingFiles, truncated: false, changed: [] });
+}
+const conversationsWithCompletion = () =>
+  createConversationApi(
+    async (path) => completionRoutes("c", path) ?? new Response(null, { status: 404 }),
+  );
+async function promptView(name: string): Promise<EditorView> {
+  return EditorView.findFromDOM(await screen.findByRole("textbox", { name }))!;
+}
+function write(view: EditorView, text: string) {
+  act(() => {
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      selection: { anchor: text.length },
+    });
+  });
+}
+function completionRows(): string[] | string | null {
+  const window = screen.queryByLabelText("補完の候補");
+  const list = window && within(window).queryByRole("listbox");
+  if (!list) return window?.textContent ?? null;
+  return within(list)
+    .getAllByRole("option")
+    .map(
+      (option) =>
+        `${option.getAttribute("aria-selected") === "true" ? ">" : " "}${[...option.children].map((child) => child.textContent).join(" ")}`,
+    );
+}
+const skillRows = [">/dev-spec 設計を進める", " /review レビューする"];
+const fileRows = [">README.md ", " src/order/confirm.ts ", " src/order/reconfirm.ts "];
+
+it("（US-082）会話で行を選んで Space c で開いた「指示」の入力欄で @ に続けて名前の一部を打つと、送り先の会話の作業ディレクトリのファイルが並び、Enter で @<パス> を入れる", async () => {
+  const f = await fixture(conversationLines, "conversation", [], conversationsWithCompletion());
+  try {
+    f.focus(0, 0);
+    await f.press({ key: "V", shiftKey: true }, " ", "c");
+    const input = await promptView("指示");
+    write(input, "@conf");
+    await waitFor(() =>
+      expect(completionRows()).toEqual([">src/order/confirm.ts ", " src/order/reconfirm.ts "]),
+    );
+    act(() => {
+      fireEvent.keyDown(input.contentDOM, { key: "Enter" });
+    });
+    expect(input.state.doc.toString()).toBe("@src/order/confirm.ts ");
+  } finally {
+    f.close();
+  }
+});
+
+it("（US-046）ファイルの表示で Space q で開いた「質問」の入力欄の先頭で / を打つと、そのファイルを開いた会話のスキルが並び、Enter で /<スキルの名前> を入れる", async () => {
+  const f = await fixture(fileLines, "file", [], conversationsWithCompletion());
+  try {
+    f.focus(0, 0);
+    await f.press(" ", "q");
+    const input = await promptView("質問");
+    write(input, "/");
+    await waitFor(() => expect(completionRows()).toEqual(skillRows));
+    act(() => {
+      fireEvent.keyDown(input.contentDOM, { key: "Enter" });
+    });
+    expect(input.state.doc.toString()).toBe("/dev-spec ");
+  } finally {
+    f.close();
+  }
+});
+
+it("（US-046）印の行で Space c を押して開いた、ストックの指示を直す入力欄でも、/ と @ で候補のウィンドウが出る", async () => {
+  const f = await fixture(
+    conversationLines,
+    "conversation",
+    [stockSeed("a", "abcd", 0)],
+    conversationsWithCompletion(),
+  );
+  try {
+    f.focus(0, 0);
+    await f.press(" ", "c");
+    const input = await promptView("指示");
+    write(input, "/");
+    await waitFor(() => expect(completionRows()).toEqual(skillRows));
+    write(input, "@");
+    await waitFor(() => expect(completionRows()).toEqual(fileRows));
+    expect(f.controller.snapshot().prompt?.initialText).toBe("abcd");
+  } finally {
+    f.close();
+  }
+});
 
 it("文字の選択を会話の1行から引用して質問を入れる", async () => {
   const f = await fixture();
@@ -445,6 +546,8 @@ async function openThread(
         draft: { text: body.text, images: body.images, updatedAt: 2, updatedBy: "test" },
       });
     }
+    const completion = completionRoutes("thread", path);
+    if (completion) return completion;
     for (const thread of threads) {
       if (path === `/api/conversations/${thread.id}`)
         return Response.json(snapshot(thread.id, thread.title));
@@ -725,41 +828,40 @@ it("右に開いたストックのスレッドで結果を開いたまま確定�
   }
 });
 
+const proposalEvents: Event[] = [
+  {
+    seq: 1,
+    createdAt: 0,
+    type: "user_message",
+    payload: { text: "まとめて", images: [], origin: "finish_proposal" },
+  },
+  {
+    seq: 2,
+    createdAt: 0,
+    type: "assistant_text",
+    payload: { text: "期限は 30 分", parent_tool_use_id: null },
+  },
+  {
+    seq: 3,
+    createdAt: 0,
+    type: "turn_end",
+    payload: {
+      subtype: "success",
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+      cost_usd: 0,
+      duration_ms: 0,
+      permission_denials: 0,
+    },
+  },
+];
+
 it("確定事項を指示としてストックに入れてスレッドを終えると、メッセージは出さない", async () => {
-  const { f, thread } = await openThread(
-    [
-      {
-        seq: 1,
-        createdAt: 0,
-        type: "user_message",
-        payload: { text: "まとめて", images: [], origin: "finish_proposal" },
-      },
-      {
-        seq: 2,
-        createdAt: 0,
-        type: "assistant_text",
-        payload: { text: "期限は 30 分", parent_tool_use_id: null },
-      },
-      {
-        seq: 3,
-        createdAt: 0,
-        type: "turn_end",
-        payload: {
-          subtype: "success",
-          usage: {
-            input_tokens: 0,
-            output_tokens: 0,
-            cache_creation_input_tokens: 0,
-            cache_read_input_tokens: 0,
-          },
-          cost_usd: 0,
-          duration_ms: 0,
-          permission_denials: 0,
-        },
-      },
-    ],
-    { closedAt: null },
-  );
+  const { f, thread } = await openThread(proposalEvents, { closedAt: null });
   try {
     await waitFor(() =>
       expect(lineView(thread).state.doc.toString()).toContain("確定事項をまとめて終える"),
@@ -778,6 +880,33 @@ it("確定事項を指示としてストックに入れてスレッドを終え�
     await waitFor(() => expect(f.api.finish).toHaveBeenCalledOnce());
     await act(async () => {});
     expect(f.controller.snapshot().notice).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+it("（US-046・US-082）スレッドの返信の入力欄では / と @ で候補のウィンドウが出て、「確定事項」の入力欄では出ない", async () => {
+  const { f, thread } = await openThread(proposalEvents, { closedAt: null });
+  try {
+    await f.press("i");
+    const reply = await promptView("返信");
+    write(reply, "/");
+    await waitFor(() => expect(completionRows()).toEqual(skillRows));
+    write(reply, "@");
+    await waitFor(() => expect(completionRows()).toEqual(fileRows));
+    write(reply, "");
+    await f.press("Escape", "Escape");
+    await pressOn(f, thread, "確定事項をまとめて終える", "Enter");
+    await waitFor(() => expect(f.controller.snapshot().confirmation).not.toBeNull());
+    act(() => {
+      f.controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+    });
+    const finish = await promptView("確定事項");
+    write(finish, "/");
+    const afterSlash = completionRows();
+    write(finish, "@");
+    await act(async () => {});
+    expect({ afterSlash, afterAt: completionRows() }).toEqual({ afterSlash: null, afterAt: null });
   } finally {
     f.close();
   }

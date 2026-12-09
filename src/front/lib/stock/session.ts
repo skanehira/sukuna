@@ -1,5 +1,6 @@
 import type { Quote, StockItem, StockSendInput, Thread } from "../../../shared/stock";
 import type { BufferController } from "../../buffer/controller";
+import type { ConversationCompletion } from "../conversation/completion";
 import type { LineInfo } from "../../buffer/line";
 import type { BufferMarks } from "../../buffer/marks";
 import type { StockApi } from "./api";
@@ -36,11 +37,18 @@ export class StockSession {
   readonly id: string;
   readonly api: StockApi;
   private readonly controller: BufferController;
+  private readonly completion?: ConversationCompletion;
 
-  constructor(id: string, api: StockApi, controller: BufferController) {
+  constructor(
+    id: string,
+    api: StockApi,
+    controller: BufferController,
+    completion?: ConversationCompletion,
+  ) {
     this.id = id;
     this.api = api;
     this.controller = controller;
+    this.completion = completion;
   }
 
   snapshot = () => this.state;
@@ -142,6 +150,7 @@ export class StockSession {
       verb: "ストックする",
       initialText: original?.text,
       quote: quote.text.split("\n"),
+      completion: this.completion?.spec(this.id),
       discardOnClose: true,
       allowEmpty: true,
       submit: async (text) => {
