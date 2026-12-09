@@ -133,6 +133,8 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | `settings` のキー `conversation-usage-retired:<会話の id>` | 画面のサーバー | 閉鎖で取り消した利用枠タイマーの記録番号 (「再開と利用枠の戻り」) |
 | `settings` のキー `conversation-close-withdraw:<会話の id>` | 画面のサーバー | 閉鎖時刻と未取り下げの通知 ID (`features/conversation-lifecycle.md`「閉じる」) |
 | `settings` のキー `backup_status` | ランナー | バックアップはランナーがとる (`features/operations.md`) |
+| `settings` のキー `harness_repository` | 画面のサーバー | 開発者の操作で決まる (`features/harness.md`「ハーネスの設定」) |
+| `settings` のキー `harness_state` | ランナー | ハーネスの取得はランナーが行う (`features/harness.md`「ハーネスの取得」) |
 | `settings` のキー `last_restore` と、復元のときの `flow_paused` | 復元の処理と、起動時の後始末 (`db.lock` の中) | 復元時の一時停止はデータベースの置き換えと同時に反映する。復元結果にはサービスの起動状態を含める (`features/operations.md`) |
 | `settings` のキー `restore_generation` | 復元の処理 (`db.lock` の中) | データベースの置き換えを識別する (`features/operations.md`「復元」) |
 | `settings` の `inbox_notification_markers:` で始まるキー | 画面のサーバー | 待機中の通知の契機を再起動後も照合する (`features/inbox.md`「通知を出す条件」) |
@@ -198,6 +200,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/flow/issues/:id/pr/allow-merge` | merge を許可し、実装の会話に merge の指示を届ける (`features/pr-review.md`) | `head_sha` | `state` |
 | POST | `/flow/terminal-cleanup` | 実装 worktree の管理ターミナルの終了依頼を受理し、処理結果を返す | `request_id`、`worktree_id`、`directory_key`、`step` (`claim` / `closed` / `defer`) | `accepted` |
 | POST | `/flow/projects/:id/stop` | プロジェクトの解除の前に、そのプロジェクトの会話を止める (`features/project-settings.md`「解除」) | なし | `stopped_conversation_ids` |
+| POST | `/harness/refresh` | ハーネスの設定が変わったことを知らせ、取得を始めさせる (`features/harness.md`「ランナーとのやりとり」) | なし | なし (204) |
 | POST | `/flow/notify` | issue の項目、プロジェクトの設定、一時停止が変わったことと、PR が GitHub で merge されたのを見たことを自動フローに知らせる | `project_id?`、`issue_id?` | なし |
 | GET | `/health` | 生きているかと版 | なし | `pid`、`started_at`、`version` |
 | GET | `/changes` | ランナーからの変化の知らせを受け続ける | なし | 改行区切りの JSON の流れ |
@@ -257,6 +260,7 @@ type RunnerNotice =
   | { kind: "usage_windows"; windows: UsageWindows } // features/status-line.md「値の持ち方」
   | { kind: "issue"; issue_id: string; project_id: string; seq: number }
   | { kind: "project"; project_id: string }
+  | { kind: "harness" } // features/harness.md「ランナーとのやりとり」
   | { kind: "notice"; level: "info" | "error"; message: string; conversation_id?: string; issue_id?: string }
   | { kind: "worktree_terminal_close"; request_id: string; worktree_id: string; path: string; directory_key: string; expires_at: number };
 ```
@@ -268,6 +272,7 @@ type RunnerNotice =
 - `conversation_parts` は、記録以外のものが変わったときに出す (届く前の指示、送る前の回答、直近と質問の一覧、ストック、スレッド、ステータスラインの値、バックグラウンドのタスクの数、待っている内訳、要約した題名、開発者が始めた会話の工程)
 - `conversation_auto_closed` は、issue を作った会話をランナーが自動で閉じたときに、`auto_closed` の記録の `conversation` より先に出す。画面のサーバーは、会話とスレッドの通知を取り下げ、続けて会話の worktree を消す (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」「閉じた会話の worktree を消す」)
 - `usage_windows` は、`settings` の `usage.windows` を書き替えたときに出す
+- `harness` は、`settings` の `harness_state` を書き替えたときに出す。画面のサーバーは、配信の `app` の `settings_changed` を送る
 - 番ごとの更新 (`features/recap.md`) が済んだときと失敗したときも、`conversation_parts` (`recap`) を出す。一覧は、これを受けて番の終わりの待ちを解く (`features/inbox.md`)
 - `issue` は、`issue_events` に記録を足したときに出す (状態の移り変わり、`worktree_kept` など)。`seq` は `issue_events.seq` である
 - `notice` は、開発者に知らせる AI 側の出来事である。例: 設計書を反映できなかった、預けた指示の画像が見つからず外して届けた。画面のサーバーは、これを AI 側の知らせの通知にする (`features/notices.md`「AI 側の知らせ」)。同じ処理で会話を失敗 (`failed`) か `stopped` (`error`) に移すときは送らない。失敗は判断待ちの通知で知らせるためである
@@ -298,7 +303,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 | `answer` | 開発者の回答を AI に渡したとき | `request_id`、`answers`、`as_message` |
 | `permission_request` | AI がツールの実行の許可を求めたとき | `request_id`、`tool_name`、`input`、`title?`、`reason?`、`blocked_path?` |
 | `permission_decision` | 開発者が許可か拒否をしたとき | `request_id`、`behavior`、`message?` |
-| `turn_end` | AI の番が終わったとき | `subtype`、`usage`、`cost_usd`、`duration_ms`、`permission_denials`、`terminal_reason?` |
+| `turn_end` | AI の番が終わったとき | `subtype`、`usage`、`cost_usd`、`duration_ms`、`permission_denials`、`terminal_reason?`、`harness?` (その番の実行に渡したハーネスの版。形は `features/harness.md`「使った版の記録」) |
 | `stopped` | 作業が止まったとき | `reason`、`detail?`、`resets_at?`、`flow_trigger?`、`previous_run_state?`、`background_tasks?`、`tasks_stopped?` |
 | `resumed` | 止まった作業を再開したとき | `by` (`developer` / `usage_limit` / `flow`) |
 | `background_tasks` | 持っているバックグラウンドのタスクか、その生きているかが変わったとき (本書「タスクの集合の記録」) | `tasks` |
@@ -397,7 +402,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 
 | SDK のメッセージ | `AgentOutput` | 記録 |
 | --- | --- | --- |
-| `system` の `init` | `init` (`session_id`、`model`、`fast_mode_state`) | 書かない。`init` のスキルとコマンドは名前だけで説明が無いので、候補の一覧には使わない。モデルと fast mode は `conversations.status_line` に写す (`features/status-line.md`「値の集め方」) |
+| `system` の `init` | `init` (`session_id`、`model`、`fast_mode_state`、`plugins`、`plugin_errors`。`plugins` の `version` が無ければ `null`) | 書かない。`init` のスキルとコマンドは名前だけで説明が無いので、候補の一覧には使わない。モデルと fast mode は `conversations.status_line` に写す (`features/status-line.md`「値の集め方」) |
 | `stream_event` の `content_block_delta` の `text_delta` | `text_delta` | 書かない。サブエージェントでなければ知らせの `delta` にする。文字数を出力トークンの数の見積もりに足す |
 | `stream_event` の `message_start` | `message_start` | 書かない。出力トークンの数を数える区切りに使う |
 | `stream_event` の `content_block_delta` の `thinking_delta`・`input_json_delta` | `output_chars` (`thinking` か `partial_json` の文字数) | 書かない。出力トークンの数の見積もりに足す |
@@ -882,7 +887,7 @@ interface AgentPort {
   open(params: OpenParams): AgentSession; // 新しい会話も再開も open で行う
   fork(sessionId: string, opts: { dir: string }): Promise<Result<{ sessionId: string }, AgentError>>;
   complete(params: CompleteParams): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, AgentError>>; // ツールを持たない 1 回きりの呼び出し
-  commands(params: { cwd: string }): Promise<Result<Command[], AgentError>>; // 指示を送らずに、スキルとコマンドの一覧だけを取る
+  commands(params: { cwd: string; harness?: { path: string } }): Promise<Result<Command[], AgentError>>; // 指示を送らずに、スキルとコマンドの一覧だけを取る
 }
 type CompleteParams = { model: "haiku"; system: string; prompt: string; title: string; purpose: string; signal?: AbortSignal };
 type OpenParams = {
@@ -894,6 +899,7 @@ type OpenParams = {
   permissionMode: "bypassPermissions" | "default" | "acceptEdits" | "plan";
   appendSystemPrompt: string; // 追加の指示 (features/conversation.md「AI の実行の設定」)
   additionalDirectories?: string[];
+  harness?: { path: string }; // 渡すハーネスの版のディレクトリ。無ければプラグインを渡さない (features/harness.md「実行に渡すもの」)
   appTools: AppTool[];
   context: { conversationId: string; projectId: string; issueId: string | null };
   onQuestion(req: QuestionRequest): Promise<Record<string, string>>; // 回答がそろうまで保留する
@@ -912,7 +918,7 @@ type UsageWindowsAnswer = { available: boolean; fiveHour: UsageWindowAnswer; sev
 type UsageWindowAnswer = { percent: number | null; resetsAt: number | null } | null; // null は窓が無い (値を消す)。percent は 0〜100 で、null は窓があって使用率が無い (値を変えない)。resetsAt は Unix ミリ秒
 type Command = { name: string; description: string }; // name は先頭の / を含まない (例: "dev-spec"、"codex:review")
 type AgentOutput =
-  | { kind: "init"; sessionId: string; model: string; modelDisplayName: string | null; thinking: boolean | null; fast: boolean }
+  | { kind: "init"; sessionId: string; model: string; modelDisplayName: string | null; thinking: boolean | null; fast: boolean; plugins: { name: string; path: string; version: string | null }[]; pluginErrors: { path: string | null; message: string }[] } // plugins と pluginErrors は init の plugins と plugin_errors
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
   | { kind: "message_start"; parentToolUseId: string | null }
   | { kind: "output_chars"; characters: number; parentToolUseId: string | null }
@@ -940,7 +946,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | --- | --- |
 | 会話の開始 | `query({ prompt: <非同期の入力の流れ>, options })` で開く。`options.sessionId` に UUID を渡す。`conversations.session_id` は `init` を受けるまで空にし、受け取った識別子を保存する。`init` より前に失敗した実行は、新しい会話として開き直す |
 | 再開 | `options.resume` に保存した `session_id`、`cwd` に `conversations.cwd` を渡す。許可の設定・アプリのツールは毎回同じものを渡す |
-| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `report_conversation_stage` だけである。`features/issue.md`「AI に渡すツール」)。`settingSources` は渡さない (端末と同じ設定を読む) |
+| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `report_conversation_stage` だけである。`features/issue.md`「AI に渡すツール」)、`settings` (`cleanupPeriodDays: 36500`。ハーネスを渡すときは `enabledPlugins` も入れる)。`OpenParams.harness` があれば `plugins` も渡す (`features/harness.md`「実行に渡すもの」)。`settingSources` は渡さない (端末と同じ設定を読む) |
 | 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い。Port と登録の口は、ほかの機能が使えるように残す |
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
@@ -956,7 +962,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 | effort | `options.hooks.Stop` にフックを 1 つ渡し、入力の `agent_id` が無ければ `effort.level` を `effort` の出力にする。フックは何も返さず、番の終わり方を変えない |
 | 利用量の問い合わせ | `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })` を呼ぶ。関数が無いとき、例外のとき、10 秒で返らないときは失敗にする。`rate_limits_available` を `available` に、`rate_limits.five_hour` / `seven_day` の `utilization` と `resets_at` (ISO 8601 を Unix ミリ秒に直す) を写す |
 | 候補の一覧 | 「候補の一覧の取り方」の表に従う |
-| 一覧だけを取る呼び出し | `query` を、値を出さない入力の流れと、`cwd`、`permissionMode: "bypassPermissions"`、`allowDangerouslySkipPermissions: true` で開く。`supportedCommands()` を待ち、結果が返っても失敗しても `close()` する。指示を送らないので、AI の利用枠を使わず、会話の記録も作らない。30 秒で返らなければ `close()` して失敗にする。子プロセスは会話の実行と同じく `spawnClaudeCodeProcess` で起動し、PID を記録する (「ランナーの再起動」の後始末に入れるため)。PoC `agent-sdk-commands` |
+| 一覧だけを取る呼び出し | `query` を、値を出さない入力の流れと、`cwd`、`permissionMode: "bypassPermissions"`、`allowDangerouslySkipPermissions: true` で開く。`params.harness` があれば、会話の実行と同じ `plugins` と `settings.enabledPlugins` も渡す (`features/harness.md`「実行に渡すもの」)。`supportedCommands()` を待ち、結果が返っても失敗しても `close()` する。指示を送らないので、AI の利用枠を使わず、会話の記録も作らない。30 秒で返らなければ `close()` して失敗にする。子プロセスは会話の実行と同じく `spawnClaudeCodeProcess` で起動し、PID を記録する (「ランナーの再起動」の後始末に入れるため)。PoC `agent-sdk-commands` |
 | 1 回きりの呼び出し | `query` を `tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。番ごとの更新 (`features/recap.md`「番ごとの更新」) と会話の題名の要約 (`features/conversation.md`「会話の題名」) が使う |
 | 1 回きりの呼び出しの中断 | `CompleteParams.signal` があれば SDK の `options.abortController` と結び付ける。要約の期限は `features/recap.md`「番ごとの更新」に従う |
 
@@ -983,6 +989,7 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 
 - `init` を受ける前の実行では `commands()` を呼ばない。SDK の `supportedCommands()` は起動を待つので、応答待ちの 10 秒を超えることがあるためである
 - 実行が `init` を受けたら、ランナーはその実行の `commands()` を呼び、結果をその会話とプロジェクトの一覧として覚える。このとき、同じプロジェクトのほかの会話の一覧は消す。表の 1 行目で覚えるときも同じにする
+- ハーネスの現在の版が替わったら、覚えた一覧をすべて消す (`features/harness.md`「実行に渡すもの」)
 - 覚えた一覧はランナーのメモリに置き、ランナーの再起動で消える。実行の無い会話には覚えた一覧を返し、取り直さない。プロジェクトに足したスキルは、そのプロジェクトのどれかの会話で指示を送って実行が `init` を受けると、同じプロジェクトのどの会話の一覧にも入る
 - 一覧には、Agent SDK が返すもの (プロジェクトとユーザーのスキル、プラグインのスキル、Claude Code の組み込みのコマンド) をすべて入れ、並べ替えない。内部用のコマンドを候補から外すことと、絞り方と並びは画面が決める (`features/conversation.md`「スキルの一覧」)
 - 名前は Agent SDK のまま、先頭の `/` を含めない。画面のサーバーも足さずに渡す
@@ -1011,6 +1018,7 @@ type AppTool = {
 - ランナーは、環境変数 `SUKUNA_AGENT=fake` のときに偽物を使い、`SUKUNA_AGENT_SCRIPT` の台本のファイルを読む (「環境変数」)
 - 台本は JSON で、`e2e/agent-scripts/` と各テストの近くに置く。形は `src/shared/agent-script.ts` の Zod のスキーマが正本である
 - アプリのツールの呼び出しは、登録した処理を実際に通す。精査・設計・実装の報告で issue が移る流れを、結合のテストと E2E で確かめるためである
+- 偽物は、受けた `OpenParams` を順に覚える。`OpenParams.harness` を受けたら、`init` の `plugins` にそのパスの行を入れる。行の `name` と `version` は、そのディレクトリの `.claude-plugin/plugin.json` から読む。台本の最上位の `plugin_load` が `"fail"` なら、`plugins` を空にし、`pluginErrors` にそのパスと「読み込みに失敗しました」の行を入れる (`features/harness.md`「使った版の記録」)
 
 ```json
 {
@@ -1171,7 +1179,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | ルート・ユースケース・結合のテスト | `domain` の git の Port (`WorktreeGitPort`、`PrGitPort`、`ProjectGit`、画面のサーバーの `DesignDependencies` の `git`、`LifecycleDependencies` の `git`、`DesignGit`、`DesignWorkspaceGit`、`ImplementationGit`) | Port の偽物 (`src/test/fake-git.ts`)。状態をメモリに持つ |
 | アダプタのテスト (git の引数の組み立てと出力の読み取り) | git の実行器 `GitRunner` | 実行器の偽物 (`src/test/scripted-git.ts`)。git の出力の文字列を台本で返す |
 
-**Port の偽物**: 1 つのテストの中で、画面のサーバーとランナーの Port の偽物は 1 つの状態を共有する。片方が作った worktree やコミットを、もう片方が読むためである。
+**Port の偽物**: 1 つのテストの中で、画面のサーバーとランナーの Port の偽物は 1 つの状態を共有する。片方が作った worktree やコミットを、もう片方が読むためである。 例外はハーネスの取得の Port (`src/runner/modules/settings/domain/harness-git.ts`) で、偽物をテストの中で作り、この状態を使わない。プロジェクトの worktree やブランチと関わらないためである (`features/harness.md`「テスト方針」)
 
 - 状態に持つもの: リポジトリのパスごとの既定ブランチ、ブランチとその先頭のコミット、コミット (親、メッセージ、時刻、変えたファイルとその中身)、worktree (パス、ブランチか detached、未コミットのファイル、未 push のコミット)、リモートのブランチ
 - worktree は上流のブランチを持たない。閉じる前の要約は、上流の無い状態として答える。上流があるときの未 push の数え方 (`rev-list --count @{u}..HEAD`) は、本物の git で確かめる (下の「本物の git で確かめる呼び出し」の表の、画面のサーバーの `git-cli.ts` の行)
@@ -1210,7 +1218,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
 - ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
 
-いまの対象は次の 32 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
+いまの対象は次の 35 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
 
 | アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
@@ -1219,6 +1227,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | `src/server/modules/workspace/adapter/rg.ts` | `check-ignore --no-index` | `src/server/modules/workspace/adapter/rg.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 入力欄の `@` の候補のディレクトリの API が、作業ディレクトリの中で .gitignore で除く名前を判定する `check-ignore -z --stdin` | `src/server/modules/workspace/adapter/directory-routes.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`.worktreeinclude` の複製の `ls-files --others --ignored --exclude-from` と `check-ignore --quiet`、実装の worktree を元の場所へ戻す `worktree move`、許可した差分の照合 (`sameChange`) の、オブジェクトを一時の置き場に書く `merge-tree`、実装のブランチの先頭を守る (`protectTip`) `symbolic-ref --quiet refs/heads/<ブランチ>` と `rev-parse --path-format=absolute --git-path <参照>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/runner/modules/settings/adapter/harness-git.ts` | ハーネスの取得のうち、E2E が通らない呼び出し。2 回目からの取得の `remote get-url origin` と `fetch --prune` (取得元に足したコミットが `ls-remote --symref origin HEAD` のブランチの `rev-parse` に出る)。取得できない取得元で `clone --mirror` が失敗し、出力の 1 行目を理由として返す | `src/runner/modules/settings/adapter/harness-git.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 未コミットの変更で `read-tree` が失敗する | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 途中で既定ブランチを開く worktree が切り替わる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | 承認のあいだ設計のブランチの先頭を守る処理 (`protectHead`) の失敗: 先頭が承認した版から進んでいれば断る | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
@@ -1228,7 +1237,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | `src/runner/modules/workspace/adapter/git-cli.ts` | 承認した版の先頭が merge のコミットのとき、merge の途中で足した変更を、早送り・既定ブランチとの合成・作り直しのどの経路でも既定ブランチへ入れる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/owned-cleanup.ts` | 実装の worktree の片付けで隔離先へ動かした worktree は、git の登録が元のパスを指したままなので、`worktree list` に出ず、`worktree move` の対象にならない | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 
-- この 4 つのテストのファイルは、本物のリポジトリを一時ディレクトリに作る。リポジトリを用意する `init`・`add`・`commit` などの起動も、このファイルの中だけにある
+- この 5 つのテストのファイルは、本物のリポジトリを一時ディレクトリに作る。リポジトリを用意する `init`・`add`・`commit` などの起動も、このファイルの中だけにある
 - `commit-tree` の本物のテストは、AI が既定ブランチを merge し、merge の途中で設計書を変えた設計 (先頭が merge のコミット) を、衝突を解いたあとの作り直しで反映する。既定ブランチに両方の変更が入り、先頭のコミットの親が 1 つであることを確かめる (`features/design-review.md`「テスト方針」の衝突を解いて反映の行)
 
 **git を使っていたテストの手段**: テストのコードが git を起動して状態を作ったり確かめたりしていた箇所は、次の手段に替える。

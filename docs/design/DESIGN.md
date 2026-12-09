@@ -99,10 +99,11 @@ flowchart LR
 ### AI の実行の作り
 
 - 1 つの会話は、ランナーの中の 1 本の実行として動かす。開発者の指示は、開いたままの入力の流れに足して送る
-- ユーザーの設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks) は、端末の Claude Code と同じに読み込ませる
+- ユーザーの設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks) は、端末の Claude Code と同じに読み込ませる。例外は、ハーネスを渡す実行で止める端末用のハーネスのプラグインだけである
+- 設定したハーネスのリポジトリ (開発の流れのスキル・サブエージェント・規約の一式) は、ランナーが取得してコミットごとに展開し、どの会話の実行にもプラグインとして渡す。端末用に入れた同じプラグインは、その実行の中でだけ止める。どの版を使ったかは番ごとに記録する (`features/harness.md`)
 - 選択式の質問と許可の確認は、ランナーが受け取って保存し、開発者の回答が届くまで待たせる
 - スレッドは、元の会話の分岐として作る。分岐は会話の履歴だけを分け、ファイルは元の会話と共有する
-- 精査・設計・実装の AI も、それぞれ 1 つの会話として動かす。会話の最初の指示で、既存のスキル (`dev-triage`、`dev-feat-spec`、`dev-impl`) の手順を使うことと、issue の読み書きをアプリのツールで行うことを伝える (「横断規約 > 自動フローと既存のスキル」)
+- 精査・設計・実装の AI も、それぞれ 1 つの会話として動かす。会話の最初の指示で、既存のスキル (`dev-triage`、`dev-feat-spec`、`dev-impl`) の手順を使うことと、issue の読み書きをアプリのツールで行うことを伝える (「横断規約 > 自動フローと既存のスキル」)。スキルは名前で指し、ファイルのパスでは指さない
 - 文章の質問の一覧は、AI の番が終わるたびに、ツールを持たない小さいモデルの別の実行で更新する。未回答の文章の質問と新しい番だけを渡し、質問の追加 (行の範囲と、足りているか) と回答済みだけを出させる (PoC `summary-ai-cost`)
 - どの会話の実行にも、判断の求め方の指示をシステムプロンプトの追記で渡す。開発者が始めた会話で、拾った質問だけでは何を決めるか分からないときは、ランナーがその会話に書き直しを 1 回だけ頼む (`features/recap.md`「判断の求め方の指示」「質問の書き直しを頼む」)
 - 開発者が始めた会話の題名は、最初の指示を、同じ小さいモデルの別の実行で要約して付ける (`features/conversation.md`「会話の題名」)
@@ -183,7 +184,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | `pr_snapshots` | `issue_id`、`pr_url`、`payload`、`fetched_at` | 最後に GitHub から取得した PR。取得できないときの表示に使う |
 | `notifications` | `id`、`target_kind`、`target_id`、`reason`、`title`、`body`、`created_at`、`dismissed_at` | 出した通知。判断待ち・指示待ちの通知と、`reason` が `alert_error` か `alert_info` の AI 側の知らせの通知を持つ (`features/notices.md`) |
 | `push_subscriptions` | `id`、`endpoint`、`keys`、`user_agent`、`created_at` | Web Push の購読 |
-| `settings` | `key`、`value` | アプリ全体の設定。キーの割り当て、全体の一時停止、最後に受け取った利用枠の状態と使用率など |
+| `settings` | `key`、`value` | アプリ全体の設定。キーの割り当て、全体の一時停止、ハーネスのリポジトリと取得の状態、最後に受け取った利用枠の状態と使用率など |
 
 - 会話の記録は、Agent SDK が持つ記録とは別に、`conversation_events` に保存する。画面の表示、未読の位置、引用の位置は `seq` で指す。Agent SDK の記録は、AI の文脈を続けるためだけに使う
 - `conversations.stop_reason` は `user` / `restarted` / `api_error` / `error` / `credits_required` / `usage_limit` とする。`run_state` との対応は `features/conversation.md` が正本である
@@ -306,6 +307,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | PUT | `/api/ime/learning` | 日本語入力の学習のファイルを保存する | `features/prompt-ime.md` |
 | GET | `/api/settings` | アプリの設定 (キーの割り当てを含む) | `features/operations.md` |
 | PUT | `/api/settings/keymap` | キーの割り当てを変える | `features/operations.md` |
+| PUT | `/api/settings/harness` | ハーネスのリポジトリを設定する | `features/harness.md` |
 | POST | `/api/backup/restore` | バックアップから復元する | `features/operations.md` |
 | GET | `/api/backup/restore/:requestId` | 依頼した復元の結果を確認する | `features/operations.md` |
 
@@ -360,7 +362,7 @@ P1 の例外が 1 つある。引用に質問か指示を書いている途中�
 ### 自動フローと既存のスキル
 
 - issue の状態を移すのは、ランナーの `flow` だけとする。AI は、アプリのツールで「精査の結果」「設計の完了」「実装の完了」を報告し、`flow` が状態を移す
-- 精査・設計・実装の会話は、最初の指示で次を伝える: 使う手順 (`dev-triage`、`dev-feat-spec`、`dev-impl` のスキルの本文)、対象の issue の番号、issue の読み書きと状態の報告にアプリのツールを使うこと、GitHub の issue・ラベル・Project を操作しないこと
+- 精査・設計・実装の会話は、最初の指示で次を伝える: 使う手順 (`dev-triage`、`dev-feat-spec`、`dev-impl` のスキル。接頭辞の無い名前で指す。ハーネスの版のスキルを使わせる文は、実行ごとの追加の指示で渡す。`features/harness.md`「ハーネスの追加の指示」)、対象の issue の番号、issue の読み書きと状態の報告にアプリのツールを使うこと、GitHub の issue・ラベル・Project を操作しないこと
 - PR・CI・merge は、GitHub を使うプロジェクトでは `gh` のまま行わせる (BR-052)
 - worktree の作成と片付け、同時に実装する件数の制限は、AI ではなく `flow` が行う (BR-042、BR-048、BR-050)。実装の会話は、`flow` が用意した worktree の中で、issue 1 件だけを扱う
 - 開発者が始めた会話にも、アプリのツールを渡す。`/dev-spec` が作る issue は、アプリのツールで登録させる
@@ -432,7 +434,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 
 - 動かす場所: Mac Studio。launchd で、画面のサーバーとランナーを別々のサービスとして常駐させる。Mac の再起動のあとも自動で起動する (UC-015 C)
 - 画面のサーバーは 0.0.0.0 の指定したポートで待ち受け、`http://macstudio:<port>` (Tailscale の MagicDNS の名前) で開く
-- ファイルは XDG Base Directory の決まりに従って置く。データのディレクトリ (既定は `~/.local/share/sukuna`) に SQLite のファイル、会話の画像 (貼り付けた画像とツールの結果の画像)、VAPID の鍵、バックアップを置く。状態のディレクトリ (既定は `~/.local/state/sukuna`) にログ、ロック、子プロセスの記録を置き、ランナーのソケットは実行時のディレクトリに置く。ディレクトリの決め方とファイルの名前は `features/operations.md`「データの置き場所」が正本である
+- ファイルは XDG Base Directory の決まりに従って置く。データのディレクトリ (既定は `~/.local/share/sukuna`) に SQLite のファイル、会話の画像 (貼り付けた画像とツールの結果の画像)、VAPID の鍵、バックアップを置く。状態のディレクトリ (既定は `~/.local/state/sukuna`) にログ、ロック、子プロセスの記録、ハーネスの取得と展開した版を置き、ランナーのソケットは実行時のディレクトリに置く。ディレクトリの決め方とファイルの名前は `features/operations.md`「データの置き場所」が正本である
 - 配置先には `node_modules` が要る。SQLite のドライバと擬似端末の部品は、ビルドの成果物に同梱しない
 - 更新: リポジトリを更新して `vp install` と `vp build` を行い、画面のサーバーだけを入れ替える。ランナーを入れ替えるのは、ランナーのコードが変わったときだけにする
 - バックアップ: SQLite のデータベースを、SQLite のバックアップの機能で写す。会話の画像は含めない。復元は、2 つのプロセスを止めてから行う。手順は `features/operations.md` に書く
@@ -477,6 +479,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - 再開のあとの作業ディレクトリは、渡したディレクトリになる。Agent SDK が返す会話の情報の作業ディレクトリは最初のままなので、いまの作業ディレクトリは `conversations.cwd` で持つ
 - 同じ会話を、同時に 2 つのプロセスで再開しない。画面のサーバーやランナーを強制終了すると、Claude Code の子プロセスが残って作業を続ける
 - Unix ドメインソケットは、待ち受け中でもファイルを削除できる。ランナーは `<ソケットのパス>.lock` の排他のロックで、残ったファイルの確認・削除・待ち受けの確保を直列にする。ロックは確保後に外し、復旧処理の前にほかのランナーの起動を拒む。
+- Agent SDK の `plugins` で渡したプラグインは、端末用に入れたプラグインと同じ名前なら、渡した方だけが読み込まれる。`settings` の `enabledPlugins` で 1 つのキーを `false` にすると、そのプラグインは読み込まれない。読み込んだプラグインは、`init` の `plugins` にパスと `plugin.json` の `version` が並び、読み込めなかったものは `plugin_errors` に出る。`enabledPlugins` で同じ名前のキーを止めても、`plugins` で渡したプラグインは読み込まれる (Agent SDK 0.3.332。FEASIBILITY.md「PoC 結果 > agent-sdk-harness-plugin」、`features/harness.md`)
 - Claude Code の会話の記録は、既定で 30 日後に消える。会話の実行には SDK の `settings: { cleanupPeriodDays: 36500 }` を渡し、保存期間を 36,500 日にする。ユーザーの設定ファイルは書き換えない。`0` は無効なので使わない (PoC `session-retention`)
 - 作業中の会話から分岐すると、実行途中のツールの呼び出しが「中断され結果不明」として分岐した側に写る (PoC `agent-sdk-thread`)
 - 利用枠切れは、利用枠の状態を知らせるイベントの「上限に達した」で判定する。発言に付くエラーの種類だけでは判定しない (クレジット不足にも同じ種類が付く)。超過分の利用が許可されているときは利用枠切れと扱わない。クレジットの購入が要る場合は、時刻を待っても戻らないので自動では再開しない。戻る時刻は秒単位で、省略されることがある。無いときは 15 分ごとに再開を試みる (PoC `usage-limit-detect`)

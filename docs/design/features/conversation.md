@@ -840,7 +840,9 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
   - プロジェクトのモデルと許可の扱い。値の読み方は `features/project-settings.md` が決める
   - アプリのツール (`features/issue.md`「AI に渡すツール」)
   - 追加の指示。`features/issue.md`「issue の扱いの追加の指示」の文と、`features/recap.md`「判断の求め方の指示」の文を、どの会話の実行にも渡す。開発者が始めた会話 (`kind` が `chat`) には、`features/work-monitor.md`「開発者が始めた会話の工程」の追加の指示の文も渡す
-- ユーザー設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks) は、端末の Claude Code と同じに読み込ませる (DESIGN.md「AI の実行の作り」)
+  - ハーネスの現在の版があれば、その版のディレクトリ。渡し方は `features/harness.md`「実行に渡すもの」に従う
+  - `features/harness.md`「ハーネスの追加の指示」の文。版の有無で文が替わり、どの会話の実行にも渡す
+- ユーザー設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks) は、端末の Claude Code と同じに読み込ませる。例外は、ハーネスを渡す実行で止める端末用のハーネスのプラグインだけである (DESIGN.md「AI の実行の作り」)
 - Agent SDK の会話の識別子は、アプリの会話 ID と分けて持つ。通常の新規会話ではアプリが UUID を作って実行に渡し、`init` を受けてから `conversations.session_id` に保存する。分岐で得た識別子は成立済みとして保存する。保存と再開の規則は、`features/runtime.md`「Agent SDK を包む Port」に従う
 
 ## API

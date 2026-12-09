@@ -569,6 +569,7 @@ const HELP = [
 const opts = (...xs) => xs.map((x) => (Array.isArray(x) ? { value: x[0], label: x[1] } : { value: x, label: x }));
 const FIELDS = {
   バックアップ: { type: "text" },
+  ハーネス: { type: "text", allowEmpty: true },
   モデル: { type: "choice", options: opts(["", "Claude Code の既定"], "opus", "sonnet", "haiku") },
   許可の扱い: { type: "choice", options: opts(["bypassPermissions", "確認しない (bypassPermissions)"], ["acceptEdits", "編集だけ確認しない (acceptEdits)"], ["default", "毎回確認する (default)"]) },
   自動で処理する段階: { type: "multi", options: opts("精査", "設計", "実装") },
@@ -583,12 +584,13 @@ const FIELDS = {
   優先度: { type: "choice", options: opts("高", "中", "低", "なし") },
   "merge 前の確認": { type: "choice", options: opts("する", "しない") },
 };
-const CONF0 = { モデル: "opus", 許可の扱い: "bypassPermissions", 自動で処理する段階: ["精査", "設計", "実装"], 実装の同時実行: 5, merge: "自動", 設計書の反映のしかた: "直接", 名前: "shop-api", パス: "/Users/me/src/shop-api", "GitHub を使う": "使う", 既定ブランチ: "main", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)" };
+const CONF0 = { モデル: "opus", 許可の扱い: "bypassPermissions", 自動で処理する段階: ["精査", "設計", "実装"], 実装の同時実行: 5, merge: "自動", 設計書の反映のしかた: "直接", 名前: "shop-api", パス: "/Users/me/src/shop-api", "GitHub を使う": "使う", 既定ブランチ: "main", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)", ハーネス: "skanehira/harness" };
 const FORM0 = { 題名: "在庫の引き当てを追加する", 本文: "## 背景\n予約の作成時に在庫を引き当てる。\n\n- 期限は `30 分`", 親: "#40", 依存: "", 優先度: "高", "merge 前の確認": "しない" };
 const shownOf = (name, value) => {
   const f = FIELDS[name];
   if (f.type === "multi") return value.length ? value.join(" / ") : "なし";
   if (f.options) return f.options.find((o) => o.value === value)?.label ?? String(value);
+  if (name === "ハーネス" && !value) return "未設定";
   return value == null ? "" : String(value);
 };
 /* 値の欄の行。選択肢を開いた欄は、行のすぐ下に選択肢をメニューの行で出す */
@@ -608,6 +610,8 @@ const settingsOf = (paused, conf, ui) => {
   return [
     { k: "head", t: "全体" },
     kv("自動フロー", paused ? "停止中" : "動作中", { of: "field" }), ...row("バックアップ"),
+    /* ハーネスの 2 行 (features/harness.md「設定の画面」)。版の行は書き換えられない */
+    ...row("ハーネス"), kv("ハーネスの版", conf.ハーネス ? "0.1.0 (40c3e04、今日 10:20 から使用)" : "未設定 (端末の Claude Code と同じスキルを使う)", { of: "field" }),
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
     { k: "head", t: "プロジェクト shop-api" },

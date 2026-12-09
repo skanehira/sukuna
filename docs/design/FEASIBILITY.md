@@ -724,6 +724,33 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 成功 → 選び直した確定を私的辞書に登録する
 - 失敗 → Anthy の学習だけに任せ、区切りは覚えない
 
+### PoC: ハーネスのプラグインを実行ごとに渡す
+<!-- POC_STATUS: id=agent-sdk-harness-plugin, blocker=false, status=verified, confidence=0.8 -->
+
+**id**: agent-sdk-harness-plugin
+**目的**: ハーネスのリポジトリを Agent SDK の `plugins` で渡し、`settings` の `enabledPlugins` で `harness@harness` を止めても、渡したプラグインが読み込まれることを確かめる (`features/harness.md`「実行に渡すもの」)
+**risk**: medium
+**blocker**: false
+
+**スコープ**:
+- 含む: `plugins` だけを渡したとき、`plugins` と `enabledPlugins` の `harness@harness: false` を渡したとき、どちらも渡さないときの、スキルとサブエージェントの一覧
+- 含まない: 端末用に入れたハーネスのプラグインが止まること (ハーネスの側の設計書「依拠する外部事実」で確かめ済み)
+
+**実装内容**:
+1. 指示を送らずに `query` を開き、`initializationResult()` の `commands` と `agents` を読む
+2. 3 つの渡し方で 1 回ずつ開き、`dev-triage`・`dev-impl` のスキルと `review-impl`・`dev-impl-implementer` のサブエージェントの名前を比べる
+
+**必要なリソース**:
+- 技術: Claude Agent SDK (TypeScript)、ハーネスのリポジトリの手元の clone
+- 環境: Claude Code にログイン済みの Mac
+
+**成功基準**:
+- `enabledPlugins` で `harness@harness` を止めても、`harness:dev-triage` と `harness:review-impl` が一覧に出る
+
+**判断**:
+- 成功 → 設計のとおり、ハーネスを渡す実行で `harness@harness` を止める
+- 失敗 → `enabledPlugins` を渡さず、`plugins` で同じ名前を渡したときに渡した方だけが読まれることに頼る
+
 ## 技術スタック（案）
 
 `fullstack-worker-template` の構成を出発点にし、Cloudflare に依存する部分を Node.js の部品に置き換える。
@@ -872,3 +899,9 @@ UC-001〜UC-016 の全部を対象にする。Mac Studio に常駐し、Claude C
 - 断られる条件: 切る位置が早すぎるとき (`range does not start with the declared turn prompt`)、中断のあとに裏のタスクの通知で SDK が番を始めたとき (`range contains an externally-sourced user entry`)
 - 送った直後 (`started` の前) の `interrupt()` は番を止めない。実行を閉じると、バックグラウンドのタスクは止まる
 - 版: Agent SDK 0.3.332 (Claude Code 2.1.332)。どの試行も 1 回ずつ
+
+### agent-sdk-harness-plugin — verified (confidence 0.8)
+- 検証日: 2026-12-09
+- 観測した事実: SDK 0.3.332 で、指示を送らずに `query` を開き、`initializationResult()` の一覧を 3 つの渡し方で比べた。`plugins` に skanehira/harness の手元の clone を渡すと、`harness:dev-triage`・`harness:dev-impl` のスキルと `harness:review-impl`・`harness:dev-impl-implementer` のサブエージェントが出た。`settings` の `enabledPlugins` で `harness@harness` を `false` にしても、同じものが出た。どちらも渡さないと、`harness:` の付いた名前は出なかった。この Mac は `~/.claude/skills` にも同じスキルを持つので、どの渡し方でも接頭辞の無い `dev-triage`・`dev-impl` も並んだ
+- 結論: ハーネスを渡す実行で `harness@harness` を止めても、渡したハーネスは読み込まれる。手元のスキルが残る環境では、接頭辞の無い名前と名前の付いた名前のスキルが両方見える
+- 推奨アプローチ: `features/harness.md`「実行に渡すもの」のとおり、`plugins` と `enabledPlugins` を渡す。手元のスキルが残る環境でも渡した版を使わせるため、ハーネスを渡す実行では、プラグインの名前の付いたスキルを使うよう追加の指示で伝える

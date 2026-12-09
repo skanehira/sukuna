@@ -228,12 +228,12 @@
 
 ### 精査の AI
 
-精査の AI は、既存のスキル `dev-triage` の手順で issue を 1 件だけ精査する。最初の指示は次の文とする。`<...>` は送るときに埋める。
+精査の AI は、既存のスキル `dev-triage` の手順で issue を 1 件だけ精査する。最初の指示は次の文とする。`<...>` は送るときに埋める。スキルは接頭辞の無い名前で指す。ハーネスの版のスキルを使わせる文は、実行を開くたびに追加の指示で渡す (`features/harness.md`「ハーネスの追加の指示」)。
 
 ```text
 #<番号>「<題名>」を精査してください。
 
-- 手順は dev-triage のスキル (~/.claude/skills/dev-triage/SKILL.md と references/) に従ってください。扱う issue はこの 1 件だけです。
+- 手順は dev-triage のスキルに従ってください。Skill ツールで読み込んでください。扱う issue はこの 1 件だけです。
 - この issue はアプリ sukuna が管理しています。GitHub の issue・ラベル・Project は使わず、issue の読み書きは mcp__sukuna__ のツールで行ってください。スキルの手順は、下の表のとおりに読み替えてください。
 - 結果は report_triage で報告してください。人の判断が要るときは report_needs_human で報告してください。報告したら、番を終えてください。
 - issue_get で読んだ designed が真なら、設計済みの issue です。採点せず、score を付けずに報告してください。
@@ -301,12 +301,12 @@
 
 ### 設計の AI
 
-設計の AI は、既存のスキル `dev-feat-spec` の設計モードの手順で issue を 1 件だけ設計する。作業場所は設計の worktree である (`features/design-review.md`「設計の作業場所」)。最初の指示は次の文とする。
+設計の AI は、既存のスキル `dev-feat-spec` の設計モードの手順で issue を 1 件だけ設計する。作業場所は設計の worktree である (`features/design-review.md`「設計の作業場所」)。最初の指示は次の文とする。スキルの指し方は精査の AI と同じである。
 
 ```text
 #<番号>「<題名>」を設計してください。
 
-- 手順は dev-feat-spec のスキル (~/.claude/skills/dev-feat-spec/SKILL.md) の設計モードに従ってください。扱う issue はこの 1 件だけです。
+- 手順は dev-feat-spec のスキルの設計モードに従ってください。Skill ツールで読み込んでください。扱う issue はこの 1 件だけです。
 - この issue はアプリ sukuna が管理しています。GitHub の issue・ラベル・Project は使わず、issue の読み書きは mcp__sukuna__ のツールで行ってください。スキルの手順は、下の表のとおりに読み替えてください。
 - 作業ディレクトリ <worktree のパス> は、この issue の設計のための worktree で、ブランチ <ブランチ> を開いています。ブランチを切り替えず、ここで設計書を書いてコミットしてください。push と PR の作成はしないでください。
 - 終えたら、コミットしてから report_design で報告してください。人の判断が要るときは report_needs_human で報告してください。報告したら、番を終えてください。

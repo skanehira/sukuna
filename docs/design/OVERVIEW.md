@@ -46,7 +46,7 @@ flowchart TD
 - **会話で AI に頼む**: 指示を送り、発言・ツールの実行・差分を読み、質問に答える ([会話](features/conversation.md))。別の作業から戻ったときは、未読の先頭と、答える質問から読み始める ([会話の振り返り](features/recap.md))
 - **質問と指示を送る**: 回答やファイルの箇所を選んで、質問か指示をストックにためてから送る。質問は 1 件ごとに、元の会話から分かれたスレッドになる ([ストックとスレッド](features/stock-thread.md)、[ファイル](features/files.md))
 - **issue を作る**: 下書きを書いて確定すると、既定では AI が動き始める ([issue](features/issue.md))
-- **AI が精査して設計する**: 既定では、開発者が起動しなくても、精査、設計の順に進む。設計済みの issue は、精査のあと実装へ進む ([精査と設計の自動フロー](features/issue-flow.md))
+- **AI が精査して設計する**: 既定では、開発者が起動しなくても、精査、設計の順に進む。設計済みの issue は、精査のあと実装へ進む ([精査と設計の自動フロー](features/issue-flow.md))。ハーネスのリポジトリを設定すると、精査・設計・実装の AI はそのスキルを使う ([ハーネスの読み込み](features/harness.md))
 - **設計をレビューする**: 修正方針と設計書の差分を読み、承認するか差し戻す ([設計レビュー](features/design-review.md))
 - **AI が実装して merge する**: issue ごとの worktree で実装し、GitHub を使うプロジェクトでは PR と CI を通して merge する ([実装の自動フロー](features/implementation-flow.md))。動いているあいだは、工程と進み具合を見られる ([作業の見守り](features/work-monitor.md))
 - **成果を確かめる**: PR の差分を読み、指示を送って直させるか、merge を許可する ([PR のレビュー](features/pr-review.md))
@@ -110,6 +110,7 @@ stateDiagram-v2
 | issue を進める | [PR のレビュー](features/pr-review.md) | PR を読み、直させるか merge を許可する |
 | worktree とターミナル | [worktree とターミナル](features/worktree-terminal.md) | worktree を作って消し、ターミナルでコマンドを実行する。動いているターミナルには左のツリーから戻れる |
 | 設定と運用 | [プロジェクトの設定](features/project-settings.md) | プロジェクトを登録し、AI の動かし方と自動フローを設定する |
+| 設定と運用 | [ハーネスの読み込み](features/harness.md) | 設定したハーネスのリポジトリを取得し、AI にプラグインとして渡して、番ごとに使った版を記録する |
 | 設定と運用 | [導入と運用](features/operations.md) | 常駐、接続範囲、更新、バックアップ、キーの割り当て |
 | スマホ | [スマホの画面](features/phone.md) | 外出先のスマホから、自分待ちの会話と issue を見つけ、タッチで返事・承認・停止・issue の作成をする |
 | 土台 | [画面の土台](features/buffer-ui.md) | 文字の位置で選んで引用するウィンドウは Vim のバッファで、一覧・設定・設計と差分の表示は React の部品で作る。ターミナルは端末の表示のまま操作する。どれも Vim と同じキーで動かす |

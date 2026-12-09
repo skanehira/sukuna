@@ -151,6 +151,7 @@ plist の中身:
 | `restore.json` と、それを書くときの一時ファイル `restore-<UUID>.tmp` | 復元の依頼 (復元のあいだだけある) | 画面のサーバーが書き、復元の処理か起動の処理が消す |
 | `restore-worker.lock` と `restore-worker.lock.guard` | 復元の受理・実行・後始末を直列に行うロック | 復元の処理、画面のサーバー、ランナー |
 | `restore-result.json` | 最後に処理した復元の結果 | 復元の処理、起動の処理 |
+| `harness/` | ハーネスのリポジトリの取得 (`repo.git`) と、コミットごとに展開した版のディレクトリ (`versions/`)。中身は `features/harness.md`「ハーネスの取得」 | ランナー |
 
 実行時のディレクトリの中身:
 
@@ -310,13 +311,14 @@ node dist/server/install.js update
 | --- | --- | --- |
 | 全体 | 項目と値の行 (`pair`) `自動フロー  動作中` か `自動フロー  停止中`。書き換えられず、メニューの行で切り替える | `features/project-settings.md` |
 | 全体 | 項目と値の行 (`pair`) `バックアップ  毎日 03:00  (最終: <日時>、<件数> 日分)`。失敗していれば `(最終: 失敗 <日時> <理由>)`。書き換えられない | 本書 |
+| 全体 | 値の欄「ハーネス」と、項目と値の行 (`pair`) 「ハーネスの版」 | `features/harness.md` |
 | 全体 | メニューの行「自動フローを一時停止する」(停止中なら「自動フローを再開する」) | `features/project-settings.md` |
 | 全体 | メニューの行「バックアップから復元する」(説明は「確認のうえ復元する」) | 本書 |
 | 全体 | 項目と値の行 (`pair`) `キーの割り当て  既定から <件数> 件を変更 (:map で変える)` と、メニューの行「キーの割り当てを既定に戻す」。変更が無ければ `既定のまま` | 本書 |
 | 通知 | 通知の状態と、有効にする方法 | `features/inbox.md` |
 | プロジェクト | プロジェクトごとの設定の値の欄、登録と解除 | `features/project-settings.md` |
 
-- 「全体」の節の行は状態を示すだけで、値の欄にしない。自動フローはメニューの行で、キーの割り当ては `:map` で変える
+- 「全体」の節の行は、ハーネスの行のほかは状態を示すだけで、値の欄にしない。自動フローはメニューの行で、キーの割り当ては `:map` で変える
 
 ### エージェントが多いときの応答
 
@@ -367,7 +369,8 @@ BR-072 は、次の作りで満たす。
     ]
   },
   "lastRestore": { "backupId": "2026-11-25", "at": 1764033300000, "status": "done", "message": null },
-  "push": { "vapidPublicKey": "BEl6…" }
+  "push": { "vapidPublicKey": "BEl6…" },
+  "harness": { "repository": "skanehira/harness", "status": "ready", "current": { "name": "harness", "version": "0.1.0", "commit": "40c3e04f…", "preparedAt": 1764093600000 }, "error": null }
 }
 ```
 
@@ -376,6 +379,7 @@ BR-072 は、次の作りで満たす。
 - `backup.items` は新しい順に返す。`id` はバックアップの id (上の「バックアップ」)、`kind` は `daily` か `before_restore` である
 - `lastRestore` は、復元をしたことが無ければ `null` にする。`status` は `done` か `failed` である
 - `push.vapidPublicKey` は、通知の購読に使う VAPID の公開鍵である (`features/inbox.md`)
+- `harness` は、ハーネスのリポジトリと取得の状態である。形と値の決め方は `features/harness.md`「`GET /api/settings` の `harness`」が持つ
 
 ### PUT /api/settings/keymap
 
@@ -410,7 +414,7 @@ BR-072 は、次の作りで満たす。
 
 ### 配信
 
-キーの割り当てを保存したら、`app` の `settings_changed` を送る (`features/runtime.md`「配信」)。画面は `GET /api/settings` を読み直す。
+キーの割り当てを保存したときと、ハーネスの設定か取得の状態が変わったとき (`features/harness.md`「ランナーとのやりとり」) に、`app` の `settings_changed` を送る (`features/runtime.md`「配信」)。画面は `GET /api/settings` を読み直す。
 
 ## 実装の配置
 
