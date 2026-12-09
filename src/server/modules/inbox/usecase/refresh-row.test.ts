@@ -94,20 +94,35 @@ it.each([
     waiting: "生きているタスクがある",
     tasks: [task(true), task(true), task(false)],
     status: "裏の作業を待っています: サブエージェント 2 体",
+    waitingAlive: true,
   },
   {
     waiting: "どのタスクも反応しない",
     tasks: [task(false)],
     status: "裏の作業が反応しません: サブエージェント 1 体",
+    waitingAlive: false,
   },
 ])(
-  "（US-078）裏の作業を待つ issue は、番の終わりのあとに記録が足されて最後の番号が進んでも、$waiting ときは作業中に内訳を添えて出る",
-  ({ tasks, status }) => {
+  "（US-078）裏の作業を待つ issue は、番の終わりのあとに記録が足されて最後の番号が進んでも、$waiting ときは作業中に内訳と工程と生きている作業の有無を添えて出る",
+  ({ tasks, status, waitingAlive }) => {
     const project = implementing({ tasks });
 
     const row = refreshRow(project, project.issues[0]!, deps, false);
 
-    expect(row).toEqual(issueRow({ reason: "background_waiting", status }));
+    expect(row).toEqual(
+      issueRow({
+        reason: "background_waiting",
+        status,
+        activity: {
+          stage: "implement",
+          stageLabel: "実装",
+          stageStartedAt: 10,
+          lastAction: "応答を作成中",
+          lastActionAt: null,
+        },
+        waitingAlive,
+      }),
+    );
   },
 );
 

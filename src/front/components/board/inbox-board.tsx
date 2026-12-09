@@ -53,6 +53,11 @@ const signTones: Record<CardSign, { sign: string; well: string; text: string }> 
   draft: { sign: "text-muted", well: "", text: "text-muted" },
 };
 const percent = (value: number) => `${value.toFixed(2)}%`;
+const footTones: Record<ImplementingWell["footTone"], string> = {
+  tool: "font-mono text-[11.5px]",
+  muted: "",
+  wait: "text-wait",
+};
 const clipStyle = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
 const clock = (now: number) => ({ now: () => now });
 
@@ -64,21 +69,52 @@ export type CardEnvironment = {
   schedule: Schedule;
 };
 
+const stageText = (activity: NonNullable<InboxCard["activity"]>, now: number) =>
+  `${activity.stageLabel} ${formatStageElapsed(activity.stageStartedAt, clock(now))}`;
+
+export function threadAnswersPrefix(card: InboxCard): string {
+  return card.threadAnswers > 0 ? `スレッドの回答 ${card.threadAnswers} 件 · ` : "";
+}
+
+export type ImplementingWell = {
+  sentence: string;
+  progress: string | null;
+  foot: string;
+  footTone: "tool" | "muted" | "wait";
+};
+
+export function implementingWell(card: InboxCard, now: number): ImplementingWell {
+  const busy = card.reason === "working" || card.reason === "background_waiting";
+  const stage = busy && card.activity ? stageText(card.activity, now) : null;
+  const startedAt = card.tree?.startedAt ?? null;
+  return {
+    sentence: busy ? (card.tree?.task ?? stage ?? card.status) : card.status,
+    progress:
+      card.progress === null
+        ? null
+        : startedAt === null
+          ? percent(card.progress)
+          : `${percent(card.progress)} · ${formatStageElapsed(startedAt, clock(now))}`,
+    foot:
+      card.reason === "working"
+        ? (card.activity?.lastAction ?? "")
+        : card.reason === "background_waiting"
+          ? card.status
+          : "",
+    footTone: card.reason === "working" ? "tool" : card.waitingAlive === false ? "wait" : "muted",
+  };
+}
+
 export function cardStatus(card: InboxCard, column: ColumnName, now: number): string {
-  const prefix = card.threadAnswers > 0 ? `スレッドの回答 ${card.threadAnswers} 件 · ` : "";
   const activity = card.reason === "working" ? card.activity : null;
-  const stage = activity
-    ? `${activity.stageLabel} ${formatStageElapsed(activity.stageStartedAt, clock(now))}`
-    : null;
   let status = card.status;
   if (column === "done")
     status = `${card.sign === "withdrawn" ? "取り下げ" : "完了"} ${formatElapsed(card.closedAt ?? 0, clock(now))}`;
   else if (column === "draft")
     status = `下書き · ${formatElapsed(card.lastActivityAt, clock(now))}`;
-  else if (stage !== null && column === "implementing")
-    status = card.progress === null ? stage : `${stage} · ${percent(card.progress)}`;
-  else if (stage !== null) status = `${stage} · ${activity!.lastAction}`;
-  return prefix + status;
+  else if (column === "implementing") status = implementingWell(card, now).sentence;
+  else if (activity) status = `${stageText(activity, now)} · ${activity.lastAction}`;
+  return threadAnswersPrefix(card) + status;
 }
 
 function cardFoot(card: InboxCard, column: ColumnName, now: number): string {
@@ -88,8 +124,7 @@ function cardFoot(card: InboxCard, column: ColumnName, now: number): string {
       .join(" ");
   if (column === "waiting" && card.children)
     return `子 ${card.children.closed}/${card.children.total} 完了`;
-  if (column === "implementing" && card.reason === "working")
-    return card.activity?.lastAction ?? "";
+  if (column === "implementing") return implementingWell(card, now).foot;
   if (column === "done" && card.keptWorktree)
     return `worktree を残しました: ${card.keptWorktree.path}`;
   return "";
@@ -124,6 +159,7 @@ function CardContent({
   const tone = signTones[card.sign];
   const status = cardStatus(card, column, env.now);
   const foot = cardFoot(card, column, env.now);
+  const well = column === "implementing" ? implementingWell(card, env.now) : null;
   const bar =
     column === "implementing" && card.progress !== null
       ? card.progress
@@ -176,6 +212,15 @@ function CardContent({
             {status}
           </span>
         </div>
+        {well?.progress ? (
+          <div
+            className="mt-0.5 ml-[calc(1em+7px)] text-[12px] leading-[18px] text-muted"
+            style={clipStyle}
+            title={well.progress}
+          >
+            {well.progress}
+          </div>
+        ) : null}
         {bar === null ? null : (
           <div
             role="progressbar"
@@ -195,7 +240,7 @@ function CardContent({
       {foot || column === "urgent" ? (
         <div className="mt-1.5 flex items-baseline gap-2.5 text-[12px] leading-[18px] text-muted">
           <span
-            className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${column === "implementing" ? "font-mono text-[11.5px]" : ""}`}
+            className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${well ? footTones[well.footTone] : ""}`}
           >
             {column === "urgent" ? (
               <>
@@ -219,6 +264,7 @@ function CardContent({
 export function cardItem(card: InboxCard, column: ColumnName, env: CardEnvironment): BoardItem {
   const status = cardStatus(card, column, env.now);
   const foot = cardFoot(card, column, env.now);
+  const progress = column === "implementing" ? implementingWell(card, env.now).progress : null;
   return {
     line: {
       kind: "row",
@@ -226,7 +272,7 @@ export function cardItem(card: InboxCard, column: ColumnName, env: CardEnvironme
       text: `${card.title}  ${status}`,
       target: { url: cardUrl(card, column) },
     },
-    copy: [card.title, status, foot].filter(Boolean).join("\n"),
+    copy: [card.title, status, progress, foot].filter(Boolean).join("\n"),
     dashed: card.sign === "withdrawn" || card.sign === "draft",
     content: <CardContent card={card} column={column} env={env} />,
   };

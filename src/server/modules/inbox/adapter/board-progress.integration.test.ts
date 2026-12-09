@@ -74,10 +74,10 @@ async function implementingCards() {
   );
   return body.columns
     .find((c) => c.name === "implementing")
-    ?.cards.map((c) => [c.key, c.sign, c.progress]);
+    ?.cards.map((c) => [c.key, c.sign, c.progress, c.tree]);
 }
 
-it("（US-078）実装中の issue のカードは、担当の会話のタイムラインのファイルから、進行中の木の割合を返す", async () => {
+it("（US-078）実装中の issue のカードは、担当の会話のタイムラインのファイルから、進行中の木の割合と、進行中のタスクの題名と木を足した時刻を返す", async () => {
   database.db
     .insert(issues)
     .values({
@@ -103,7 +103,9 @@ it("（US-078）実装中の issue のカードは、担当の会話のタイム
     })
     .run();
   writeTimeline();
-  expect(await implementingCards()).toEqual([["issue:i", "working", 37.5]]);
+  expect(await implementingCards()).toEqual([
+    ["issue:i", "working", 37.5, { task: "b", startedAt: 1 }],
+  ]);
 });
 
 it("（US-002）issue を作らずに会話で実装を頼み、AI が実装を始めたことを知らせると、その会話のカードは実装中のカラムに作業中として出て、タイムラインの木の割合を返す", async () => {
@@ -121,5 +123,7 @@ it("（US-002）issue を作らずに会話で実装を頼み、AI が実装を�
     })
     .run();
   writeTimeline();
-  expect(await implementingCards()).toEqual([["conversation:chat", "working", 37.5]]);
+  expect(await implementingCards()).toEqual([
+    ["conversation:chat", "working", 37.5, { task: "b", startedAt: 1 }],
+  ]);
 });

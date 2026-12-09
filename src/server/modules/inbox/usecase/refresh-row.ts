@@ -70,7 +70,8 @@ export function refreshRow(
           ),
   });
   let activity: InboxRow["activity"] = null;
-  if (placement.reason === "working" && conversation !== null) {
+  const waiting = placement.reason === "background_waiting";
+  if ((placement.reason === "working" || waiting) && conversation !== null) {
     const { turnStartedAt, ...action } = lastActionInTurn(conversation.events, conversation.cwd);
     activity = {
       ...resolveStage({
@@ -106,6 +107,9 @@ export function refreshRow(
         : issueLastActivity(issue, project),
     threadAnswers,
     activity,
+    waitingAlive: waiting
+      ? (conversation?.backgroundWait?.tasks.some((task) => task.alive) ?? false)
+      : null,
     issue:
       issue === null
         ? null

@@ -1,7 +1,7 @@
 import { err, ok, type Result } from "neverthrow";
 import { lastActionInTurn } from "../../../../shared/activity/last-action";
 import { resolveStage, type ActivityEvent } from "../../../../shared/activity/stage";
-import type { ProgressResponse } from "../../../../shared/progress/schema";
+import type { ProgressResponse, Timeline } from "../../../../shared/progress/schema";
 import type {
   ProgressConversation,
   ProgressDependencies,
@@ -63,12 +63,36 @@ export async function assembleProgress(
   };
 }
 
-export async function treeProgress(id: string, deps: ProgressDependencies): Promise<number | null> {
+export type TreeProgress = { progress: number; task: string | null; startedAt: number | null };
+
+export async function treeProgress(
+  id: string,
+  deps: ProgressDependencies,
+): Promise<TreeProgress | null> {
   const conversation = deps.repository.findConversation(id);
   if (conversation.isErr() || conversation.value?.sessionId == null) return null;
   const read = await deps.timeline.read(conversation.value.sessionId);
   if (read.readError !== null || read.file === null) return null;
   const timeline = replayTimeline(read.file);
   const tree = timeline.trees.find((t) => t.id === timeline.defaultTreeId);
-  return tree === undefined ? null : tree.completed * 100;
+  if (tree === undefined) return null;
+  return {
+    progress: tree.completed * 100,
+    task: activeLeafTask(timeline.tasks, tree.id),
+    startedAt: tree.startedAt,
+  };
+}
+
+function activeLeafTask(tasks: Timeline["tasks"], treeId: string): string | null {
+  const inTree = new Set([treeId]);
+  const parents = new Set(tasks.flatMap((task) => (task.parent === null ? [] : [task.parent])));
+  for (const task of tasks) {
+    if (task.parent === null || !inTree.has(task.parent)) continue;
+    inTree.add(task.id);
+  }
+  return (
+    tasks.find(
+      (task) => inTree.has(task.id) && !parents.has(task.id) && task.status === "in_progress",
+    )?.title ?? null
+  );
 }

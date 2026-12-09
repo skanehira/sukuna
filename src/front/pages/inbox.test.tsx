@@ -86,6 +86,7 @@ const implementing = working({
   id: "i",
   title: "#43 注文 CSV",
   progress: 37.5,
+  tree: { task: "レビューと修正", startedAt: 0 },
   activity: {
     stage: "implement",
     stageLabel: "実装",
@@ -121,7 +122,7 @@ describe("一覧のボード", () => {
     ).toBe("要対応はありません");
   });
 
-  it("（US-078）実装中のカードに工程・その経過・進捗の割合と、最後にしたことと進捗の棒を出す", async () => {
+  it("（US-078）実装中のカードに、文・進捗の行・進捗の棒の順で欄を出し、その下に最後にしたことを出す", async () => {
     mount(inboxFixture(board({ implementing: [implementing] })));
     await screen.findByText("#43 注文 CSV", { exact: true });
     const value = cardOf("#43 注文 CSV");
@@ -129,9 +130,26 @@ describe("一覧のボード", () => {
       text: value.textContent,
       bar: within(value).getByRole("progressbar").getAttribute("aria-valuenow"),
     }).toEqual({
-      text: "#43 注文 CSVshop-api·実装 2分 · 37.50%Bash(npm test)",
+      text: "#43 注文 CSVshop-api·レビューと修正37.50% · 2分Bash(npm test)",
       bar: "37.5",
     });
+  });
+
+  it("（US-078）反応しない裏の作業だけが残る実装中のカードは、補足の内訳を判断待ちと同じ色で出す", async () => {
+    const status = "裏の作業が反応しません: サブエージェント 1 体";
+    mount(
+      inboxFixture(
+        board({
+          implementing: [
+            { ...implementing, reason: "background_waiting", status, waitingAlive: false },
+          ],
+        }),
+      ),
+    );
+
+    const foot = await screen.findByText(status, { exact: true });
+
+    expect(foot.classList.contains("text-wait")).toBe(true);
   });
 
   it("スレッドの回答があるカードは、状況の前に件数を付ける", async () => {

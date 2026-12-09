@@ -39,6 +39,7 @@ export const inboxRowSchema = z.strictObject({
   lastActivityAt: z.number(),
   threadAnswers: z.number(),
   activity: progressResponseSchema.shape.activity,
+  waitingAlive: z.boolean().nullable(),
   issue: z
     .strictObject({
       number: z.number(),
@@ -85,6 +86,10 @@ export const inboxCardSchema = z.strictObject({
   threadAnswers: z.number(),
   activity: progressResponseSchema.shape.activity,
   progress: z.number().nullable(),
+  tree: z
+    .strictObject({ task: z.string().nullable(), startedAt: z.number().nullable() })
+    .nullable(),
+  waitingAlive: inboxRowSchema.shape.waitingAlive,
   children: z.strictObject({ closed: z.number(), total: z.number() }).nullable(),
   keptWorktree: z.strictObject({ id: z.string(), path: z.string() }).nullable(),
   issue: inboxRowSchema.shape.issue,

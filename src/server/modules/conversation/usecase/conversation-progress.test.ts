@@ -12,24 +12,24 @@ const add = (id: string, parent: string | null, status: string, weight = 1) => (
   status,
   weight,
 });
-const file = {
-  version: 1,
-  journal: [
-    {
-      at: 1,
-      toolUseId: "t1",
-      ops: [
-        add("tree", null, "in_progress"),
-        add("a", "tree", "completed", 3),
-        add("b", "tree", "in_progress", 5),
-      ],
-    },
-  ],
-  reports: [],
-} as unknown as TimelineFile;
-
-it("木の割合は、会話のイベントを読まずに、タイムラインのファイルだけから求める", async () => {
-  const deps: ProgressDependencies = {
+const fileOf = (journal: { at: number; ops: object[] }[]) =>
+  ({
+    version: 1,
+    journal: journal.map((entry, index) => ({ ...entry, toolUseId: `t${index}` })),
+    reports: [],
+  }) as unknown as TimelineFile;
+const file = fileOf([
+  {
+    at: 1,
+    ops: [
+      add("tree", null, "in_progress"),
+      add("a", "tree", "completed", 3),
+      add("b", "tree", "in_progress", 5),
+    ],
+  },
+]);
+const progressOf = (timeline: TimelineFile) =>
+  treeProgress("impl", {
     repository: {
       findConversation: () =>
         ok({
@@ -46,8 +46,42 @@ it("木の割合は、会話のイベントを読まずに、タイムライン�
       conversationEvents: () => err({ code: "internal", message: "読まない" }),
       issueEvents: () => ok([]),
     },
-    timeline: { read: async () => ({ file, readError: null }) },
-  };
+    timeline: { read: async () => ({ file: timeline, readError: null }) },
+  } satisfies ProgressDependencies);
 
-  expect(await treeProgress("impl", deps)).toBe(37.5);
+it("木の割合は、会話のイベントを読まずに、タイムラインのファイルだけから求める", async () => {
+  expect(await progressOf(file)).toEqual({ progress: 37.5, task: "b", startedAt: 1 });
+});
+
+it("（US-078）進行中の末端のタスクが 2 件あれば、木の中を深さ優先にたどって最初のものの題名を返す", async () => {
+  const timeline = fileOf([
+    {
+      at: 5,
+      ops: [
+        add("tree", null, "pending"),
+        add("review", "tree", "pending"),
+        add("fix", "tree", "in_progress"),
+      ],
+    },
+    { at: 9, ops: [add("check", "review", "in_progress")] },
+  ]);
+
+  expect(await progressOf(timeline)).toEqual({ progress: 0, task: "check", startedAt: 5 });
+});
+
+it("（US-078）選んだ木に進行中の末端が無ければ、ほかの木に進行中の末端があっても題名を返さない", async () => {
+  const timeline = fileOf([
+    {
+      at: 5,
+      ops: [
+        add("first", null, "pending"),
+        add("done", "first", "completed"),
+        add("next", "first", "pending"),
+        add("second", null, "pending"),
+        add("other", "second", "in_progress"),
+      ],
+    },
+  ]);
+
+  expect(await progressOf(timeline)).toEqual({ progress: 50, task: null, startedAt: 5 });
 });

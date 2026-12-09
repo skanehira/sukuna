@@ -63,6 +63,62 @@ it("（US-028）スマホで判断待ちの会話の行を押すと、その会�
   expect(navigation.current()).toBe("/conversations/c");
 });
 
+it("（US-028）スマホの一覧で、実装中の行にタスクの木があると、行の文の前に進捗の割合と木を足してからの経過を付け、反応しない裏の作業だけが残る issue の行には付けずに状況の文を wait の色で出す", async () => {
+  const implementing = (id: string, patch: Parameters<typeof card>[0]) =>
+    card({
+      id,
+      key: `issue:${id}`,
+      kind: "issue",
+      title: `#${id}`,
+      sign: "working",
+      section: "working",
+      reason: "working",
+      status: "",
+      unread: false,
+      activity: {
+        stage: "implement",
+        stageLabel: "実装",
+        stageStartedAt: 0,
+        lastAction: "Bash(npm test)",
+        lastActionAt: 0,
+      },
+      issue: { number: 1, state: "implementing", stopReason: null },
+      ...patch,
+    });
+  const tree = { progress: 53.846, tree: { task: "レビューと修正", startedAt: 0 } };
+  await mountInbox(
+    inboxFixture(
+      board({
+        implementing: [
+          implementing("i1", { ...tree, threadAnswers: 1 }),
+          implementing("i2", {}),
+          implementing("i3", {
+            ...tree,
+            reason: "background_waiting",
+            status: "裏の作業が反応しません: サブエージェント 1 体",
+            waitingAlive: false,
+          }),
+        ],
+      }),
+    ),
+  );
+
+  const working = within(screen.getByRole("region", { name: "作業中" }));
+  expect({
+    rows: working.getAllByRole("link").map((row) => row.textContent),
+    unresponsiveWait: working
+      .getByText("裏の作業が反応しません: サブエージェント 1 体", { exact: true })
+      .classList.contains("text-wait"),
+  }).toEqual({
+    rows: [
+      "#i31分前裏の作業が反応しません: サブエージェント 1 体shop-api",
+      "#i21分前実装 2分shop-api",
+      "#i11分前スレッドの回答 1 件 · 53.85% · 2分 · レビューと修正shop-api",
+    ],
+    unresponsiveWait: true,
+  });
+});
+
 async function mountProject(fixture: ReturnType<typeof inboxFixture>) {
   await act(async () => {
     render(

@@ -62,11 +62,12 @@ export type InboxTerminal = {
   worktreeId: string | null;
   name: string;
 };
+export type CardProgress = { progress: number; task: string | null; startedAt: number | null };
 export type InboxDependencies = {
   repository: InboxRepositoryPort;
   terminals?: () => InboxTerminal[];
   resetTime(at: number): string;
-  progress?: (conversationId: string) => Promise<number | null>;
+  progress?: (conversationId: string) => Promise<CardProgress | null>;
   closedShown?: number;
   notifications?: {
     list(limit: number): NotificationItem[];
