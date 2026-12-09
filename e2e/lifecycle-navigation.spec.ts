@@ -56,7 +56,9 @@ async function chooseConversation(page: Page, region: Locator) {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("閉じた会話を一覧で選び、続きを送ってキーボードだけで再開する", async ({ page }) => {
+test("（US-024）残りの無い会話を Space z で閉じ、一覧で選んで続きを送り、キーボードだけで再開する", async ({
+  page,
+}) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
   const row = (region: Locator) => region.getByText("会話: " + title, { exact: true });
@@ -68,13 +70,8 @@ test("閉じた会話を一覧で選び、続きを送ってキーボードだ�
   await expect(chat.getByRole("textbox", { name: "バッファ", exact: true })).toBeFocused();
   await page.keyboard.press("Space");
   await page.keyboard.press("z");
-  const closing = page.getByRole("region", { name: "会話を締めくくる", exact: true });
-  await expect(closing.getByText("この会話を閉じる", { exact: true })).toBeVisible();
-  await expect(closing.getByRole("listbox")).toBeFocused();
-  await capture(page, "締めくくりの確認を開いた状態");
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
   await expect(page).toHaveURL("/");
+  await expect(page.getByRole("dialog", { name: "会話を閉じますか?" })).toHaveCount(0);
   await expect(inbox.getByRole("listbox")).toBeFocused();
   await expect(row(inbox)).toHaveCount(0);
   await capture(page, "閉じた会話が外れた一覧");

@@ -269,77 +269,34 @@ describe("画面のサーバーの git のアダプタ (本物の git)", () => {
     }).toEqual({ pruned: true, listed: [project] });
   });
 
-  it.each([
-    { label: "単調な履歴", clockRollback: false },
-    { label: "コミッター時刻が一時的に戻った履歴", clockRollback: true },
-  ])(
-    "会話を閉じる前の要約は $label でも会話開始後のコミットを全件返す",
-    async ({ clockRollback }) => {
-      const project = join(root, "project");
-      run(root, ["init", "-q", "-b", "topic", project]);
-      run(project, ["commit", "-q", "--allow-empty", "-m", "確認用の変更"], "2026-03-01T12:01:00Z");
-      if (clockRollback)
-        run(
-          project,
-          ["commit", "-q", "--allow-empty", "-m", "時刻が戻った変更"],
-          "2026-03-01T11:59:59Z",
-        );
-      run(project, ["commit", "-q", "--allow-empty", "-m", "新しい変更"], "2026-03-01T12:02:00Z");
-
-      const summary = await createClosingGitCli(serverGit(), offlineGh)(
-        project,
-        { defaultBranch: "topic", usesGithub: false },
-        Date.parse("2026-03-01T12:00:00Z"),
-      );
-
-      const commits = summary.outputs.commits;
-      expect(commits?.ok && commits.items.map(({ subject }) => subject)).toEqual([
-        "新しい変更",
-        "確認用の変更",
-      ]);
-    },
-  );
-
-  it("会話を閉じる前の要約は、開始後のコミットを時計が戻った場合も時刻の新しい順に返す", async () => {
+  it("会話を閉じる前の確認は、上流があれば上流にないコミットを数える", async () => {
     const project = join(root, "project");
     run(root, ["init", "-q", "-b", "topic", project]);
-    run(project, ["commit", "-q", "--allow-empty", "-m", "確認用の変更"], "2026-03-01T12:01:00Z");
-    run(project, ["commit", "-q", "--allow-empty", "-m", "日時は新しい親"], "2026-03-01T12:02:00Z");
-    run(
-      project,
-      ["commit", "-q", "--allow-empty", "-m", "日時が戻った先端"],
-      "2026-03-01T12:01:30Z",
-    );
-
-    const summary = await createClosingGitCli(serverGit(), offlineGh)(
-      project,
-      { defaultBranch: "topic", usesGithub: false },
-      Date.parse("2026-03-01T12:00:00Z"),
-    );
-
-    const commits = summary.outputs.commits;
-    expect(commits?.ok && commits.items.map(({ subject }) => subject)).toEqual([
-      "日時は新しい親",
-      "日時が戻った先端",
-      "確認用の変更",
-    ]);
-  });
-
-  it("会話を閉じる前の要約は、上流があれば上流にないコミットを数える", async () => {
-    const project = join(root, "project");
-    run(root, ["init", "-q", "-b", "topic", project]);
+    run(project, ["remote", "add", "origin", join(root, "origin.git")]);
     run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
     run(project, ["branch", "upstream"]);
     run(project, ["branch", "--set-upstream-to=upstream"]);
     run(project, ["commit", "-q", "--allow-empty", "-m", "変更1"]);
     run(project, ["commit", "-q", "--allow-empty", "-m", "変更2"]);
 
-    const summary = await createClosingGitCli(serverGit(), offlineGh)(
-      project,
-      { defaultBranch: "topic", usesGithub: false },
-      null,
-    );
+    const summary = await createClosingGitCli(serverGit())(project);
 
     expect(summary.remaining.unpushed).toEqual({ ok: true, count: 2, upstream: true });
+  });
+
+  it("会話を閉じる前の確認は、リモートがあって上流が無ければ、どのリモートにも無いコミットを数える", async () => {
+    const remote = join(root, "origin.git");
+    const project = join(root, "project");
+    run(root, ["init", "-q", "--bare", "-b", "topic", remote]);
+    run(root, ["init", "-q", "-b", "topic", project]);
+    run(project, ["remote", "add", "origin", remote]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    run(project, ["push", "-q", "origin", "topic"]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "変更1"]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "変更2"]);
+
+    const summary = await createClosingGitCli(serverGit())(project);
+
+    expect(summary.remaining.unpushed).toEqual({ ok: true, count: 2, upstream: false });
   });
 });

@@ -24,7 +24,7 @@ function mount(
 ) {
   const { navigate, notify } = spies;
   disposals.push(registerBoardActions(controller, ["inbox"]));
-  const openClosing = vi.fn();
+  const closeConversation = vi.fn();
   const withdraw = vi.fn(async () => ({ stoppedDependents: [] }));
   const removeWorktree = vi.fn(async (_id: string) => ({}));
   const result = render(
@@ -35,7 +35,7 @@ function mount(
           <InboxPage
             store={fixture.store}
             controller={controller}
-            rows={{ openClosing, withdraw }}
+            rows={{ closeConversation, withdraw }}
             removeWorktree={removeWorktree}
             worktreeSelection={worktreeSelection(window.sessionStorage)}
             motion={fullMotion}
@@ -53,7 +53,7 @@ function mount(
     controller,
     navigate,
     notify,
-    openClosing,
+    closeConversation,
     removeWorktree,
     boardElement,
   };
@@ -311,19 +311,8 @@ describe("一覧のボードの dd", () => {
       ...patch,
     });
 
-  it("会話のカードの dd は、会話を開かずに締めくくりの確認を開く", async () => {
-    const { boardElement, openClosing, navigate } = mount();
-    await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
-    fireEvent.mouseDown(cardOf("会話: 予約 API の壁打ち"));
-    press(boardElement(), "dd");
-    await waitFor(() =>
-      expect(openClosing.mock.calls).toEqual([["c", "予約 API の壁打ち", "main"]]),
-    );
-    expect(navigate.mock.calls).toEqual([]);
-  });
-
-  it("（US-002）完了のカラムの会話のカードの dd は、締めくくりの確認を開かずに、消し方を知らせる", async () => {
-    const { boardElement, notify, openClosing } = mount(
+  it("（US-002）完了のカラムの会話のカードの dd は、閉じる操作を呼ばずに、消し方を知らせる", async () => {
+    const { boardElement, notify, closeConversation } = mount(
       inboxFixture(
         board({
           done: [card({ sign: "done", section: null, reason: null, stage: null, closedAt: 0 })],
@@ -338,7 +327,7 @@ describe("一覧のボードの dd", () => {
         ["閉じた会話です。消すときは、会話とスレッドの一覧 (Space b) で dd を押します", "error"],
       ]),
     );
-    expect(openClosing.mock.calls).toEqual([]);
+    expect(closeConversation.mock.calls).toEqual([]);
   });
 
   it("スレッドが判断を待つ完了の issue のカードの dd は、確認を出さずに閉じていることを知らせる", async () => {

@@ -5,9 +5,7 @@ import { parseDesignDiff } from "./design-diff";
 import type { ClosingGitSummary, LifecycleDependencies } from "../../conversation/domain/lifecycle";
 import {
   limitClosingItems,
-  parseClosingCommits,
   parseClosingCount,
-  parseClosingPrs,
   parseUncommittedPaths,
 } from "../../conversation/domain/closing-summary";
 
@@ -480,7 +478,6 @@ export function createDesignGit(git: GitRunner) {
 
 export function createClosingGitCli(
   git: GitRunner,
-  gh: GhRunner,
   deadline = () => AbortSignal.timeout(10_000),
 ): LifecycleDependencies["git"] {
   const timed = async <T extends object>(operation: (signal: AbortSignal) => Promise<T>) => {
@@ -508,65 +505,17 @@ export function createClosingGitCli(
       throw new Error(result.stderr.trim().split(/\r?\n/)[0] || "コマンドを実行できませんでした");
     return result.stdout;
   };
-  return async (cwd, project, firstEventAt): Promise<ClosingGitSummary> => {
+  return async (cwd): Promise<ClosingGitSummary> => {
     const repo = await timed(async (signal) => {
       const result = await git.run(["rev-parse", "--is-inside-work-tree"], { cwd, signal });
       if (result.exitCode !== 0 && /not a git repository/i.test(result.stderr))
         return { git: false };
       return { git: output(result).trim() === "true" };
     });
-    if (repo.ok && !repo.git) return { git: false, outputs: {}, remaining: {} };
-    if (!repo.ok)
-      return {
-        git: true,
-        outputs: { commits: repo, prs: repo },
-        remaining: { uncommitted: repo, unpushed: repo },
-      };
+    if (repo.ok && !repo.git) return { git: false, remaining: {} };
+    if (!repo.ok) return { git: true, remaining: { uncommitted: repo, unpushed: repo } };
     const run = (signal: AbortSignal, args: string[]) => git.run(args, { cwd, signal });
-    const [commits, prs, uncommitted, unpushed] = await Promise.all([
-      timed(async (signal) => {
-        if (firstEventAt === null) return { items: [], more: 0 };
-        const since = Math.floor(firstEventAt / 1000) + 1;
-        const result = await run(signal, [
-          "log",
-          `--since-as-filter=@${since}`,
-          "--format=%ct%x09%H%x09%s",
-          "HEAD",
-        ]);
-        if (
-          result.exitCode !== 0 &&
-          /does not have any commits yet|bad revision 'HEAD'/.test(result.stderr)
-        )
-          return { items: [], more: 0 };
-        return limitClosingItems(parseClosingCommits(output(result)), 50);
-      }),
-      timed(async (signal) => {
-        if (!project.usesGithub || firstEventAt === null) return { items: [] };
-        const symbolic = await run(signal, ["symbolic-ref", "--short", "--quiet", "HEAD"]);
-        if (symbolic.exitCode === 1) return { items: [] };
-        const branch = output(symbolic).trim();
-        if (branch === project.defaultBranch) return { items: [] };
-        for (let limit = 100; ; limit *= 2) {
-          signal.throwIfAborted();
-          const result = await gh.run(
-            [
-              "pr",
-              "list",
-              "--head",
-              branch,
-              "--state",
-              "all",
-              "--json",
-              "number,title,url,state,createdAt",
-              "--limit",
-              String(limit),
-            ],
-            { cwd, signal },
-          );
-          const { received, reachedStart, items } = parseClosingPrs(output(result), firstEventAt);
-          if (received < limit || reachedStart) return { items };
-        }
-      }),
+    const [uncommitted, unpushed] = await Promise.all([
       timed(async (signal) => {
         const result = await run(signal, [
           "status",
@@ -576,7 +525,9 @@ export function createClosingGitCli(
         ]);
         return limitClosingItems(parseUncommittedPaths(output(result)), 20);
       }),
-      timed(async (signal) => {
+      timed(async (signal): Promise<{ count: number; upstream: boolean } | { remote: false }> => {
+        const remotes = await run(signal, ["remote"]);
+        if (output(remotes).trim() === "") return { remote: false };
         const head = await run(signal, ["rev-parse", "--verify", "--quiet", "HEAD"]);
         if (head.exitCode === 1) return { count: 0, upstream: false };
         output(head);
@@ -596,6 +547,9 @@ export function createClosingGitCli(
         return { count: parseClosingCount(output(result)), upstream: false };
       }),
     ]);
-    return { git: true, outputs: { commits, prs }, remaining: { uncommitted, unpushed } };
+    return {
+      git: true,
+      remaining: { uncommitted, ...("remote" in unpushed ? {} : { unpushed }) },
+    };
   };
 }

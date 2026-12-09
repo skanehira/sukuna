@@ -18,14 +18,12 @@ export type ClosingCheck = {
   conversationId: string;
   background: boolean;
   requireClosed: boolean;
-  planOnly: boolean;
 };
 export type ClosingOutcome =
   | { kind: "removed" }
   | { kind: "reopened" }
   | { kind: "shared" }
-  | { kind: "background" }
-  | { kind: "planned"; branch: string | null; conflict: WorktreeError | null };
+  | { kind: "background" };
 
 export function removeWorktree(
   id: string,
@@ -118,20 +116,8 @@ export async function removeWorktree(
         (conversation) => conversation.cwd === record.path,
       ),
     };
-    const safety = worktreeSafety(
-      closing?.planOnly
-        ? {
-            ...input,
-            conversations: latest.value.conversations.filter(
-              (conversation) =>
-                conversation.cwd === record.path && !inClosingFamily(conversation, closing),
-            ),
-          }
-        : input,
-    );
+    const safety = worktreeSafety(input);
     const conflict = safety.conflict && (!gone || !plan) ? safety.conflict : null;
-    if (closing?.planOnly)
-      return ok({ kind: "planned", branch: current ? current.branch : record.branch, conflict });
     if (conflict) return err(conflict);
     const protectedRefs = await deps.git.protect(project, current);
     if (protectedRefs.isErr()) return err(protectedRefs.error);

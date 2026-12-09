@@ -362,7 +362,7 @@ export function registerTreeActions(
       if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
         controller.notify(closedIssueNotice(urgent.issue.number), "error");
       else if (conversation)
-        rows.openClosing(conversation.id, conversation.title || "(題名なし)", context.window);
+        rows.closeConversation(conversation.id, conversation.title || "(題名なし)");
       else if (issue)
         confirmWithdraw(
           controller,

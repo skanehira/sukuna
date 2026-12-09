@@ -47,44 +47,17 @@ export const lifecycleSearchResponseSchema = z.object({
 const failureSchema = z.object({ ok: z.literal(false), error: z.string() });
 const available = <S extends z.ZodRawShape>(fields: S) =>
   z.union([z.object({ ...fields, ok: z.literal(true) }), failureSchema]);
-const items = <S extends z.ZodType>(item: S) => available({ items: z.array(item) });
-const limitedItems = <S extends z.ZodType>(item: S) =>
-  available({ items: z.array(item), more: z.number() });
 export const closingIssueSchema = listedIssueSchema.extend({ state: issueStateSchema });
-export const closingCommitSchema = z.object({ hash: z.string(), subject: z.string() });
-export const closingPrSchema = z.object({
-  number: z.number(),
-  title: z.string(),
-  url: z.string(),
-  state: z.string(),
-});
 export const closingSummarySchema = z.object({
-  working: z.boolean(),
-  outputs: z.object({
-    issues: items(closingIssueSchema),
-    files: items(z.string()),
-    commits: limitedItems(closingCommitSchema).optional(),
-    prs: items(closingPrSchema).optional(),
-  }),
+  runState: runStateSchema,
   remaining: z.object({
-    uncommitted: limitedItems(z.string()).optional(),
+    uncommitted: available({ items: z.array(z.string()), more: z.number() }).optional(),
     unpushed: available({ count: z.number(), upstream: z.boolean() }).optional(),
     stock: z.object({ questions: z.number(), instructions: z.number() }),
     runningThreads: listedConversationSchema
       .pick({ id: true, title: true, runState: true })
       .array(),
   }),
-  worktree: z
-    .object({
-      name: z.string(),
-      branch: z.string().nullable(),
-      plan: z.enum(["remove", "shared", "blocked", "unknown"]),
-      reason: z.enum(["uncommitted", "unpushed", "locked", "background"]).nullable(),
-      count: z.number(),
-      sample: z.array(z.string()),
-      terminals: z.number(),
-    })
-    .nullable(),
   git: z.boolean(),
 });
 export const closedWorktreeSchema = z.object({
@@ -102,6 +75,5 @@ export type LifecycleSearchResponse = z.infer<typeof lifecycleSearchResponseSche
 export type SearchResult = LifecycleSearchResponse["results"][number];
 export type ClosingIssue = z.infer<typeof closingIssueSchema>;
 export type ClosingSummary = z.infer<typeof closingSummarySchema>;
-export type ClosingWorktreePlan = NonNullable<ClosingSummary["worktree"]>;
 export type ClosedWorktree = z.infer<typeof closedWorktreeSchema>;
 export type ClosedConversation = z.infer<typeof closedConversationSchema>;

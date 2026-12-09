@@ -667,8 +667,7 @@ export function createConversationWorkspace(
     },
     projectForConversation,
     subscribeChanges,
-    openClosing: (id: string, title: string, origin: string) =>
-      lifecycle?.openFromRow(id, title, origin),
+    closeConversation: (id: string, title: string) => lifecycle?.closeFromRow(id, title),
     start() {
       const unregister = registerConversationStart(controller, api, () => {
         const route = parseRoute(controller.options.url ?? "/");

@@ -47,7 +47,9 @@ test.afterAll(() =>
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("一覧の会話の行の dd から締めくくって閉じると、一覧のまま行が外れる", async ({ page }) => {
+test("（US-076）一覧で残りの無い会話の行の dd を押すと、会話を開かずに閉じ、一覧のまま行が外れる", async ({
+  page,
+}) => {
   await page.goto("/");
   const inbox = page.getByRole("region", { name: "一覧", exact: true });
   const buffer = inbox.getByRole("listbox");
@@ -63,16 +65,8 @@ test("一覧の会話の行の dd から締めくくって閉じると、一覧�
   await expect(buffer).toBeFocused();
   await page.keyboard.press("d");
   await page.keyboard.press("d");
-  const closing = page.getByRole("region", { name: "会話を締めくくる: " + title, exact: true });
-  await expect(closing.getByText("この会話を閉じる", { exact: true })).toBeVisible();
-  await expect(closing.getByRole("listbox")).toBeFocused();
-  await expect(page).toHaveURL("/");
-  await capture(page, "一覧の行から開いた締めくくりの確認");
-
-  await page.keyboard.press("1");
-  await page.keyboard.press("Enter");
-  await expect(closing).toHaveCount(0);
   await expect(row).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "会話を閉じますか?" })).toHaveCount(0);
   await expect(page).toHaveURL("/");
   await expect(buffer).toBeFocused();
   await capture(page, "閉じた会話の行が外れた一覧");

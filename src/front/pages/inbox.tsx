@@ -15,7 +15,7 @@ import type { WorktreeSelection } from "../lib/worktree-location";
 import { Skeleton } from "../shell/loading";
 import { WindowError } from "../shell/ShellBoundary";
 
-export type RowActions = Pick<CardActions, "openClosing" | "withdraw">;
+export type RowActions = Pick<CardActions, "closeConversation" | "withdraw">;
 export type BoardPageOptions = {
   store: InboxStore;
   controller: BufferController;

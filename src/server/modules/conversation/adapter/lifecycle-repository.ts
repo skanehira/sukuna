@@ -3,7 +3,6 @@ import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
   conversations,
-  conversationEvents,
   issues,
   notifications,
   projects,
@@ -69,25 +68,6 @@ export function createLifecycleRepository(database: () => OpenedDatabase): Lifec
       const current = conversation(id);
       if (!current) return;
       const { db } = database();
-      const project = db
-        .select({ usesGithub: projects.usesGithub, defaultBranch: projects.defaultBranch })
-        .from(projects)
-        .where(eq(projects.id, current.projectId))
-        .get();
-      if (!project) return;
-      const firstEventAt =
-        db
-          .select({ createdAt: conversationEvents.createdAt })
-          .from(conversationEvents)
-          .where(eq(conversationEvents.conversationId, id))
-          .orderBy(asc(conversationEvents.seq))
-          .get()?.createdAt ?? null;
-      const createdIssues = db
-        .select(issueFields)
-        .from(issues)
-        .where(eq(issues.createdConversationId, id))
-        .orderBy(asc(issues.number))
-        .all();
       const stocked = db
         .select({ kind: stockItems.kind })
         .from(stockItems)
@@ -96,9 +76,6 @@ export function createLifecycleRepository(database: () => OpenedDatabase): Lifec
       const questions = stocked.filter(({ kind }) => kind === "question").length;
       return {
         conversation: current,
-        firstEventAt,
-        createdIssues,
-        project,
         stock: { questions, instructions: stocked.length - questions },
       };
     },

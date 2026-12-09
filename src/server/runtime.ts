@@ -2,7 +2,6 @@ import { allowsRequestAuthority } from "./network-access";
 import { createLifecycleDependencies } from "./modules/conversation/adapter/lifecycle-dependencies";
 import type { LifecycleDependencies } from "./modules/conversation/domain/lifecycle";
 import { withdrawAutoClosedNotifications } from "./modules/conversation/usecase/close";
-import { createWorkspaceDependencies } from "./modules/workspace/adapter/dependencies";
 import { ulid } from "ulid";
 import { createConversationDependencies } from "./modules/conversation/adapter/dependencies";
 import type { ConversationDependencies } from "./modules/conversation/domain/ports";
@@ -338,13 +337,11 @@ export function getLifecycleDependencies(): LifecycleDependencies {
     database: getDatabase,
     home: getDatabase().directories.data,
     runner: getRunnerLink(),
-    workspace: createWorkspaceDependencies(() => getDatabase().db),
     worktrees: createWorktreeDependencies(getDatabase, {
       ...(worktreeGit && { git: worktreeGit }),
       terminals: terminalSessions,
       inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds),
     }),
-    gh: createGhRunner(process.env.SUKUNA_GH ?? null),
     log: writeRuntimeLog,
     now,
     withdraw: (target) => getWsHub().withdrawNotifications(target),

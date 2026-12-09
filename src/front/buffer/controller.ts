@@ -141,7 +141,7 @@ export type FeatureModal = {
   content: ReactNode;
   receiveKey(this: void, event: KeyboardEvent): void;
 };
-type ModalReturn = { side: string; position?: SavedPosition; line?: LineInfo };
+export type ReturnPoint = { side: string; position?: SavedPosition; line?: LineInfo };
 export type ControllerOptions = {
   positions?: PositionStore;
   rightViews?: ReadonlySet<string>;
@@ -163,6 +163,7 @@ export type ControllerOptions = {
   now?(): number;
 };
 export type HeldKey = Pick<KeyboardEventInit, "key" | "code" | "ctrlKey" | "shiftKey" | "altKey">;
+export type KeyHold = { end(deliver: boolean): void };
 export type KeyDelivery = {
   deliver(key: HeldKey): void;
   focusInField(): boolean;
@@ -176,6 +177,13 @@ const HOLD_LIMIT_MS = 1000;
 const DIAGRAM_STEP = 64;
 const TYPING_MODES: readonly Mode[] = ["INSERT", "COMMAND", "TERMINAL"];
 const hasLines = (handle: WindowHandle) => handle.ready?.() !== false;
+const heldKey = (event: KeyboardEvent): HeldKey => ({
+  key: event.key,
+  code: event.code,
+  ctrlKey: event.ctrlKey,
+  shiftKey: event.shiftKey,
+  altKey: event.altKey,
+});
 const passesThrough = (event: KeyboardEvent) =>
   event.metaKey || event.isComposing || ["Shift", "Control", "Alt"].includes(event.key);
 export type TabNotification = {
@@ -263,14 +271,15 @@ export class BufferController {
   private opening = 0;
   private interaction = 0;
   private restoration: PendingJump | null = null;
-  private imageReturn: ModalReturn | null = null;
+  private imageReturn: ReturnPoint | null = null;
   private diagramScroller: HTMLElement | null = null;
-  private modalReturn: ModalReturn | null = null;
+  private modalReturn: ReturnPoint | null = null;
   private treeResize: ((change: () => void) => void) | null = null;
   private switching: Switching | null = null;
   private held: HeldKey[] = [];
   private deliveringKeys = false;
   private waiting: KeyWait | null = null;
+  private featureHold: { escape: () => void } | null = null;
   private operations: Promise<void>[] = [];
   private keyDelivery: KeyDelivery | null = null;
   constructor(options: ControllerOptions = {}) {
@@ -1117,7 +1126,7 @@ export class BufferController {
   busy(side: string): boolean {
     return this.pending.has(side);
   }
-  private returnPoint(): ModalReturn {
+  returnPoint(): ReturnPoint {
     const side = this.state.active;
     const handle = side === "prompt" ? undefined : this.window(side);
     const position = handle?.position();
@@ -1142,9 +1151,9 @@ export class BufferController {
     this.diagramScroller.scrollLeft += left;
     this.diagramScroller.scrollTop += top;
   }
-  openModal(modal: FeatureModal): boolean {
+  openModal(modal: FeatureModal, back = this.returnPoint()): boolean {
     if (this.state.confirmation || this.state.imageModal || this.state.modal) return false;
-    this.modalReturn = this.returnPoint();
+    this.modalReturn = back;
     this.update({ modal, modalInsert: false });
     return true;
   }
@@ -1172,7 +1181,7 @@ export class BufferController {
     this.update({ imageModal: null });
     this.returnTo(back);
   }
-  private returnTo(back: ModalReturn | null): void {
+  private returnTo(back: ReturnPoint | null): void {
     if (back?.side === "prompt") {
       if (!this.state.prompt) this.focusMain();
       else if (this.state.promptImage !== null) this.promptImagesFocus?.();
@@ -1466,15 +1475,12 @@ export class BufferController {
     return side === "tree" && !this.state.treeOpen;
   }
   closeRight(): void {
-    const origin = this.right.current?.origin;
     this.cancelWindowRestoration("right");
     this.rightClosed = true;
     this.right.close();
     this.positions.setRight(this.right.state());
     this.update({});
-    if (origin && origin !== "main" && this.state.command === null && this.window(origin))
-      this.focus(origin);
-    else this.focusMain();
+    this.focusMain();
   }
   focusMainFromRight(): void {
     this.rightUnavailable = true;
@@ -1632,19 +1638,30 @@ export class BufferController {
       if (this.keyDelivery === delivery) this.keyDelivery = null;
     };
   }
+  holdKeys(escape: () => void): KeyHold {
+    const hold = { escape };
+    this.featureHold = hold;
+    return {
+      end: (deliver) => {
+        if (this.featureHold !== hold) return;
+        this.featureHold = null;
+        if (deliver) this.queueDelivery();
+        else this.held = [];
+      },
+    };
+  }
   holdKey(event: KeyboardEvent, focusNowhere: boolean): boolean {
     if (this.deliveringKeys || passesThrough(event)) return false;
+    if (this.featureHold) {
+      if (event.key === "Escape" || (event.ctrlKey && event.key === "[")) this.featureHold.escape();
+      else this.held.push(heldKey(event));
+      return true;
+    }
     this.expireWaiting();
     this.expireSwitching();
     const focus = focusNowhere ? "nowhere" : this.keyFocus(event.target);
     if (!holdsKey(this.switching !== null, this.held.length > 0, focus)) return false;
-    this.held.push({
-      key: event.key,
-      code: event.code,
-      ctrlKey: event.ctrlKey,
-      shiftKey: event.shiftKey,
-      altKey: event.altKey,
-    });
+    this.held.push(heldKey(event));
     return true;
   }
   discardHeldKeys(): void {
@@ -1689,6 +1706,7 @@ export class BufferController {
     );
   }
   private deliverHeld(): void {
+    if (this.featureHold) return;
     this.expireSwitching();
     if (this.switching && !this.atDeliveryPoint()) return;
     this.switching = null;

@@ -1,6 +1,6 @@
 import type { RunState } from "../../../shared/events";
 import type { IssueState } from "../../../shared/issue/state";
-import type { ClosedConversation, ClosingWorktreePlan } from "../../../shared/lifecycle";
+import type { ClosedConversation, ClosingSummary } from "../../../shared/lifecycle";
 import { createConversationRequest } from "../conversation/api";
 import type { Project } from "../conversation/types";
 
@@ -32,28 +32,6 @@ export type SearchResult =
     }
   | ({ type: "conversation"; projectId: string } & ListedConversation &
       ({ kind: "chat" } | { kind: "thread"; parentId: string }));
-
-type Available<T> = ({ ok: true } & T) | { ok: false; error: string };
-type Items<T> = Available<{ items: T[]; more?: number }>;
-
-export type ClosingIssue = { id: string; number: number; title: string; state: IssueState };
-export type ClosingSummary = {
-  working: boolean;
-  outputs: {
-    issues: Items<ClosingIssue>;
-    files: Items<string>;
-    commits?: Items<{ hash: string; subject: string }>;
-    prs?: Items<{ number: number; title: string; url: string; state: string }>;
-  };
-  remaining: {
-    uncommitted?: Items<string>;
-    unpushed?: Available<{ count: number; upstream: boolean }>;
-    stock: { questions: number; instructions: number };
-    runningThreads: { id: string; title: string; runState: RunState }[];
-  };
-  worktree: ClosingWorktreePlan | null;
-  git: boolean;
-};
 
 export type LifecycleApi = ReturnType<typeof createLifecycleApi>;
 

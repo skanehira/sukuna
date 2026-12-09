@@ -16,8 +16,6 @@ import { FakeGit } from "../../../../test/fake-git";
 import { createApp } from "../../../app";
 import { RunnerLink } from "../../../runner-link";
 import { incomingWith } from "../../identity/test-support";
-import { createWorkspaceDependencies } from "../../workspace/adapter/dependencies";
-import type { TerminalSessionsPort } from "../../workspace/domain/terminal-ports";
 import { createWorkspaceAgent } from "../../workspace/adapter/worktree-conversation-test-support";
 import { createWorktreeDependencies } from "../../workspace/adapter/worktree-dependencies";
 import { createConversationDependencies } from "./dependencies";
@@ -30,9 +28,7 @@ afterEach(async () => {
 
 const closedAt = Date.parse("2026-12-06T22:40:00Z");
 
-async function fixture(
-  options: { deadline?: () => AbortSignal; terminals?: TerminalSessionsPort } = {},
-) {
+async function fixture() {
   const home = realpathSync(createTempHome());
   const project = join(home, "project");
   const fake = new FakeGit();
@@ -69,7 +65,6 @@ async function fixture(
   const worktrees = createWorktreeDependencies(() => serverDb, {
     git: fake.worktreePort(),
     inboxChanged: () => {},
-    ...(options.terminals && { terminals: options.terminals }),
   });
   const app = createApp({
     build: "test",
@@ -94,14 +89,7 @@ async function fixture(
         },
       },
       git: fake.closingPort(),
-      workspace: createWorkspaceDependencies(() => serverDb.db),
       worktrees,
-      ...(options.deadline && { worktreeDeadline: options.deadline }),
-      gh: {
-        run: async () => {
-          throw new Error("gh は git の Port の偽物が受け持つ");
-        },
-      },
       log: () => {},
       withdraw: async () => {},
       changed: () => {},
@@ -157,9 +145,6 @@ async function fixture(
       worktreeId: conversation.worktree!.id,
     };
   }
-  const summaryWorktree = async (id: string) =>
-    (await request<{ worktree: unknown }>("GET", `/conversations/${id}/closing-summary`)).body
-      .worktree;
   const close = (id: string) =>
     request("POST", `/conversations/${id}/close`, { stopIfWorking: false });
   const conversationRow = (id: string) =>
@@ -180,7 +165,6 @@ async function fixture(
     request,
     send,
     start,
-    summaryWorktree,
     close,
     conversationRow,
     removedAt,
@@ -200,15 +184,6 @@ it("（US-076）未コミットの変更と未 push のコミットが無い wor
   const chat = await f.start({ kind: "new_worktree", name: "chat-20261206-2229" });
   const events = f.eventCount(chat.id);
 
-  expect(await f.summaryWorktree(chat.id)).toEqual({
-    name: "chat-20261206-2229",
-    branch: "chat-20261206-2229",
-    plan: "remove",
-    reason: null,
-    count: 0,
-    sample: [],
-    terminals: 0,
-  });
   expect(await f.close(chat.id)).toEqual({
     status: 200,
     body: {
@@ -232,29 +207,20 @@ it.each([
   {
     label: "未コミットの変更",
     prepare: (fake: FakeGit, path: string) => fake.edit(path, "src/a.ts"),
-    plan: { reason: "uncommitted", count: 1, sample: ["src/a.ts"] },
     message: "未コミットの変更があるため消していません (src/a.ts)",
   },
   {
     label: "未 push のコミット",
     prepare: (fake: FakeGit, path: string) => fake.commit(path, "手元だけの変更", { "a.ts": "a" }),
-    plan: { reason: "unpushed", count: 0, sample: [] },
     message: "未 push のコミットがあるため消していません",
   },
 ])(
   "（US-076）$label がある worktree で動く会話を閉じると、会話は閉じ、worktree は残り、残した理由が返る",
-  async ({ prepare, plan, message }) => {
+  async ({ prepare, message }) => {
     const f = await fixture();
     const chat = await f.start({ kind: "new_worktree", name: "kept" });
     prepare(f.fake, chat.path);
 
-    expect(await f.summaryWorktree(chat.id)).toEqual({
-      name: "kept",
-      branch: "kept",
-      plan: "blocked",
-      terminals: 0,
-      ...plan,
-    });
     expect(await f.close(chat.id)).toEqual({
       status: 200,
       body: { closedAt, worktree: { name: "kept", result: "blocked", message } },
@@ -269,69 +235,11 @@ it.each([
   },
 );
 
-it.each([
-  {
-    label: "変更が無い",
-    prepare: () => {},
-    plan: { plan: "remove", reason: null, count: 0, sample: [] },
-  },
-  {
-    label: "未コミットの変更がある",
-    prepare: (fake: FakeGit, path: string) => fake.edit(path, "src/a.ts"),
-    plan: { plan: "blocked", reason: "uncommitted", count: 1, sample: ["src/a.ts"] },
-  },
-])(
-  "HEAD がブランチから外れた worktree に $label とき、締めくくりの確認はブランチを null で返す",
-  async ({ prepare, plan }) => {
-    const f = await fixture();
-    const chat = await f.start({ kind: "new_worktree", name: "detached" });
-    f.fake.checkout(chat.path, { detach: f.fake.head(chat.path) });
-    prepare(f.fake, chat.path);
-
-    expect(await f.summaryWorktree(chat.id)).toEqual({
-      name: "detached",
-      branch: null,
-      terminals: 0,
-      ...plan,
-    });
-  },
-);
-
-it("worktree でターミナルが開いている会話の締めくくりの確認は、開いているターミナルを 1 と返す", async () => {
-  const running = new Set<string>();
-  const unused = () => {
-    throw new Error("締めくくりの確認はターミナルを開かない");
-  };
-  const f = await fixture({
-    terminals: {
-      runningId: (path) => (running.has(path) ? "terminal" : null),
-      open: unused,
-      has: unused,
-      endAt: unused,
-      end: unused,
-      running: unused,
-    },
-  });
-  const chat = await f.start({ kind: "new_worktree", name: "with-terminal" });
-  running.add(chat.path);
-
-  expect(await f.summaryWorktree(chat.id)).toEqual({
-    name: "with-terminal",
-    branch: "with-terminal",
-    plan: "remove",
-    reason: null,
-    count: 0,
-    sample: [],
-    terminals: 1,
-  });
-});
-
 it("git でロックされた worktree で動く会話を閉じると、worktree を残し、ロックの理由を返す", async () => {
   const f = await fixture();
   const chat = await f.start({ kind: "new_worktree", name: "locked" });
   f.fake.lock(chat.path, "作業中");
 
-  expect(await f.summaryWorktree(chat.id)).toMatchObject({ plan: "blocked", reason: "locked" });
   expect(await f.close(chat.id)).toMatchObject({
     body: {
       worktree: {
@@ -372,25 +280,8 @@ it("自動フローの worktree で動く会話を閉じても、その worktree
     )
     .run(path);
 
-  expect(await f.summaryWorktree("chat")).toBeNull();
   expect(await f.close("chat")).toEqual({ status: 200, body: { closedAt, worktree: null } });
   expect(f.fake.worktreePaths(f.project)).toContain(path);
-});
-
-it("締めくくりの確認で worktree を確かめ終える前に締め切りが来たら、閉じるときに確かめると返す", async () => {
-  const controller = new AbortController();
-  const f = await fixture({ deadline: () => controller.signal });
-  const chat = await f.start({ kind: "new_worktree", name: "slow" });
-  let resume = () => {};
-  f.fake.before("status", async () => {
-    controller.abort();
-    await new Promise<void>((resolve) => {
-      resume = resolve;
-    });
-  });
-
-  expect(await f.summaryWorktree(chat.id)).toMatchObject({ name: "slow", plan: "unknown" });
-  resume();
 });
 
 it("（US-076）閉じていないほかの会話が使う worktree は、会話を閉じても残る", async () => {
@@ -398,7 +289,6 @@ it("（US-076）閉じていないほかの会話が使う worktree は、会話
   const first = await f.start({ kind: "new_worktree", name: "shared" });
   await f.start({ kind: "worktree", worktreeId: first.worktreeId });
 
-  expect(await f.summaryWorktree(first.id)).toMatchObject({ plan: "shared", reason: null });
   expect(await f.close(first.id)).toEqual({
     status: 200,
     body: { closedAt, worktree: { name: "shared", result: "shared", message: null } },
@@ -425,7 +315,6 @@ it("閉じる会話のスレッドと、閉じたほかの会話のスレッド�
     null,
   );
 
-  expect(await f.summaryWorktree(chat.id)).toMatchObject({ plan: "remove" });
   expect(await f.close(chat.id)).toMatchObject({ body: { worktree: { result: "removed" } } });
 });
 
@@ -433,16 +322,14 @@ it.each([
   {
     label: "プロジェクトのディレクトリで動く開いた会話があっても、worktree を消す",
     thread: false,
-    plan: "remove",
     result: "removed",
   },
   {
     label: "開いた会話のスレッドが閉じる会話の worktree で動いていれば、worktree を残す",
     thread: true,
-    plan: "shared",
     result: "shared",
   },
-])("同じプロジェクトに$label", async ({ thread, plan, result }) => {
+])("同じプロジェクトに$label", async ({ thread, result }) => {
   const f = await fixture();
   const chat = await f.start({ kind: "new_worktree", name: "neighbor" });
   const insert = f.serverDb.sqlite.prepare(
@@ -459,17 +346,8 @@ it.each([
       chat.worktreeId,
     );
 
-  expect(await f.summaryWorktree(chat.id)).toMatchObject({ plan });
   expect(await f.close(chat.id)).toMatchObject({ body: { worktree: { result } } });
   expect(f.fake.worktreePaths(f.project).includes(chat.path)).toBe(thread);
-});
-
-it("AI が作業中の会話の締めくくりでは、閉じるときに止めるその会話の AI を、worktree を消すかの判定に数えない", async () => {
-  const f = await fixture();
-  const chat = await f.start({ kind: "new_worktree", name: "working" });
-  await f.send(chat.id, "first-hold", "working");
-
-  expect(await f.summaryWorktree(chat.id)).toMatchObject({ plan: "remove" });
 });
 
 it("生きている裏のタスクを残して閉じた会話の worktree は残し、その理由を返す", async () => {
@@ -484,10 +362,6 @@ it("生きている裏のタスクを残して閉じた会話の worktree は残
       chat.id,
     );
 
-  expect(await f.summaryWorktree(chat.id)).toMatchObject({
-    plan: "blocked",
-    reason: "background",
-  });
   expect(await f.close(chat.id)).toEqual({
     status: 200,
     body: {
@@ -509,7 +383,6 @@ it("worktree の排他を取れないときは、閉じても worktree を残し
     .acquire([chat.worktreeId])
     ._unsafeUnwrap();
   try {
-    expect(await f.summaryWorktree(chat.id)).toMatchObject({ plan: "unknown" });
     expect(await f.close(chat.id)).toEqual({
       status: 200,
       body: { closedAt, worktree: { name: "busy", result: "unknown", message: null } },
