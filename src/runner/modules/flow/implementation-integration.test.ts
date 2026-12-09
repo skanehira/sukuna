@@ -278,37 +278,60 @@ it("実装枠を優先順に取り、1件の完了後に次の候補を始める
 });
 
 it.each([
-  { timed: false, expected: "型検査、配備" },
-  { timed: true, expected: "CI が 60 分で終わりませんでした" },
-])("実装の CI 失敗を停止理由に記録する ($timed)", async ({ timed, expected }) => {
-  prepareGit();
-  f.runner.runtime.options.agent = new ScriptedAgent({
-    rules: [
-      {
-        match: "^#42",
-        steps: [
-          tool("report_ci_failed", {
-            number: 42,
-            checks: [
-              { name: "型検査", bucket: "fail" },
-              { name: "配備", bucket: "cancel" },
-            ],
-            timed_out: timed,
-            summary: "検査失敗",
-          }),
-          { end: "success" },
-        ],
-      },
-    ],
-  });
-  await ready();
-  await expect.poll(() => state("ready")).toBe("stopped");
-  expect(f.events("ready").at(-1)?.payload).toMatchObject({
-    stopReason: "ci_failed",
-    detail: expected,
-  });
-  expect(f.events("ready").some(({ type }) => type === "implementation_done")).toBe(false);
-});
+  {
+    reason: "人の判断が要る",
+    timed: false,
+    needsHuman: "secrets が足りません\nリポジトリの設定で足してください",
+    expected: "型検査、配備: secrets が足りません",
+  },
+  {
+    reason: "時間切れ",
+    timed: true,
+    needsHuman: null,
+    expected: "CI が 60 分で終わりませんでした",
+  },
+])(
+  "CI の失敗が「$reason」のとき、merge せずに停止中にし、失敗した検査と止まった理由を記録する",
+  async ({ timed, needsHuman, expected }) => {
+    prepareGit();
+    const checks = [
+      { name: "型検査", bucket: "fail" },
+      { name: "配備", bucket: "cancel" },
+      { name: "遅い検査", bucket: "pending" },
+    ];
+    f.runner.runtime.options.agent = new ScriptedAgent({
+      rules: [
+        {
+          match: "^#42",
+          steps: [
+            tool("report_ci_failed", {
+              number: 42,
+              checks,
+              timed_out: timed,
+              ...(needsHuman ? { needs_human: needsHuman } : {}),
+              summary: "検査失敗",
+            }),
+            { end: "success" },
+          ],
+        },
+      ],
+    });
+    await ready();
+    await expect.poll(() => state("ready")).toBe("stopped");
+    expect(f.events("ready").at(-1)?.payload).toMatchObject({
+      stopReason: "ci_failed",
+      detail: expected,
+    });
+    expect(f.events("ready").find(({ type }) => type === "ci_failed")?.payload).toEqual({
+      checks,
+      timedOut: timed,
+      needsHuman,
+      fixRound: null,
+      summary: "検査失敗",
+    });
+    expect(f.events("ready").some(({ type }) => type === "implementation_done")).toBe(false);
+  },
+);
 
 it("人への質問に回答すると実装中へ戻り、同じ worktree で続く", async () => {
   prepareGit();

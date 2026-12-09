@@ -92,6 +92,7 @@ describe("issue の公開入力の境界", () => {
         link: "https://example.com/check",
       })),
       timed_out: true,
+      needs_human: "n".repeat(2000),
       summary: "s".repeat(2000),
     };
     expect(issueToolSchemas.report_needs_human.parse(questions)).toEqual(questions);
@@ -111,6 +112,8 @@ describe("issue の公開入力の境界", () => {
       { ...ci, checks: [] },
       { ...ci, checks: [...ci.checks, ci.checks[0]!] },
       { ...ci, summary: "s".repeat(2001) },
+      { ...ci, needs_human: "" },
+      { ...ci, needs_human: "n".repeat(2001) },
     ])
       expect(issueToolSchemas.report_ci_failed.safeParse(input).success).toBe(false);
   });

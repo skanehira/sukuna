@@ -116,6 +116,7 @@ export const issueToolSchemas = {
       .min(1)
       .max(100),
     timed_out: z.boolean(),
+    needs_human: z.string().min(1).max(2000).optional(),
     summary: z.string().max(2000),
   }),
   report_implementation_done: z.strictObject({

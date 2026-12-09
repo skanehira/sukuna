@@ -26,6 +26,7 @@ const ciFailed = tool("report_ci_failed", {
   number: 42,
   checks: [{ name: "検査", bucket: "fail" }],
   timed_out: false,
+  needs_human: "CI の実行環境から外部のレジストリに届きません",
   summary: "外部の取得に失敗",
 });
 const needsHuman = tool("report_needs_human", {

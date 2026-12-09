@@ -40,7 +40,7 @@ export function implementationMergeReady(events: readonly FlowEvent[]) {
   return earlier ? { ready: earlier, comparesHead: false } : undefined;
 }
 
-function implementationReviewBoundary(events: readonly FlowEvent[]) {
+export function implementationReviewBoundary(events: readonly FlowEvent[]) {
   return Math.max(
     implementationOrigin(events)?.seq ?? 0,
     events.findLast((event) => stateChange(event)?.cause === "impl_instruction")?.seq ?? 0,

@@ -25,6 +25,7 @@ const skillSteps = `| スキルの箇所 | この会話での読み替え |
 | 2.4 PR | 書かない。\`Closes\` などのキーワードも書かない (GitHub の同じ番号の別の issue を閉じるため)。先頭行は \`sukuna: #<番号> <題名>\` とする |
 | 2.4 PR | 同じに行う。始める前に \`report_stage\` (\`pr\`) を呼ぶ。\`PR_FAILED issue_link\` は起きない |
 | 2.4 PR のあと | 使わない。\`report_ready_for_merge\` で報告し、返ってきた文に従う。CI の待ちと merge は「merge の手順」で行う |
+| 2.4 CI の失敗 (終了コード 11) | 使わない。CI の失敗は「merge の手順」の 3 に従い、直せる失敗は直して報告し直す |
 | 2.5 完了処理 | 行わない。アプリが行う |
 | 2.5 完了処理 | \`issue_create\` で作る。作った issue は確定済みで精査される。作成済みの印は \`issue_list\` の \`text\` で探す |
 | 2.5 完了処理 | \`issue_comment\` で書き、そのあと \`report_implementation_done\` で報告する |
@@ -38,7 +39,12 @@ const skillSteps = `| スキルの箇所 | この会話での読み替え |
 const githubMerge = `merge の手順 (GitHub を使うプロジェクト)
 1. PR の先頭のコミットが手元の HEAD と同じになるまで、10 秒おきに最大 12 回待つ。ならなければ report_needs_human で報告する。
 2. リポジトリに .github/workflows があれば、PR の検査が登録されるまで 10 秒おきに最大 12 回待つ。0 件のままなら CI は無いものとして 4 へ進む。
-3. gh pr checks <PR の URL> --json name,bucket,link を 30 秒おきに見る。全件が pass か skipping になったら 4 へ進む。fail か cancel が 1 件でもあれば、merge せずに report_ci_failed で報告し、番を終える。2 で待ち始めてから 60 分を過ぎても終わらなければ、時間切れとして report_ci_failed で報告する。
+3. gh pr checks <PR の URL> --json name,bucket,link を 30 秒おきに見る。全件が pass か skipping になったら 4 へ進む。2 で待ち始めてから 60 分を過ぎても終わらなければ、merge せずに時間切れとして report_ci_failed で報告し、番を終える。fail か cancel が 1 件でもあれば、pending が無くなるまで待ってから、merge せずに次のとおり進める。
+   - 失敗した検査の link の actions/runs/<実行の ID>/job/<ジョブの ID> から ID を取り、gh run view <実行の ID> --job <ジョブの ID> --log-failed でログを読んで原因を調べる。link が GitHub Actions のジョブでない検査は、ログを読めないので、コードでは直せない失敗として扱う。
+   - 取り消しか、ネットワークやレジストリの障害のような原因がコードに無い一時的な失敗で、この先頭のコミットでまだ再実行していなければ、その実行ごとに gh run rerun <実行の ID> で 1 回だけ再実行し、3 の初めから見直す。
+   - 直すのに設計書か受け入れ基準を変える必要があるときと、secrets の不足・権限・CI の実行環境の障害などコードでは直せないときは、作業をコミットしてから、理由を needs_human に書いて report_ci_failed で報告し、番を終える。
+   - それ以外は、needs_human を付けずに report_ci_failed で報告する。停止中にしたと返ってきたら、番を終える。既定ブランチで先に落ちていた検査も、この PR の中で直す。テストの期待値を変えて通すのは、設計書と受け入れ基準に合わせるときだけにする。
+   - 直すよう返ってきたら、原因を直し、全体の検証をもう 1 巡して green を確かめ、コミットして push する。そのあと report_ready_for_merge を呼び直し、返ってきた文に従う。
 4. report_stage (merge) を呼び、gh pr merge <PR の URL> --repo <リポジトリ名> --squash --match-head-commit <HEAD> で merge する。
 5. gh pr view <PR の URL> --json state,mergeCommit で state が MERGED であることを確かめる。
 6. MERGED なら、指摘の issue と完了のコメントを書き、report_implementation_done で PR の URL と merge のコミットを報告する。

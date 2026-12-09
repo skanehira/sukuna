@@ -23,6 +23,7 @@ import type {
   ImplementationTree,
   ImplementationTrees,
 } from "../domain/impl-ports";
+import { requestedCiFix } from "../domain/ci-failure";
 import { implementationInstruction } from "../domain/impl-instructions";
 import { implementationQueue, type ImplementationCandidate } from "../domain/impl-queue";
 import { implementationWorktreeName, reusableImplementationTree } from "../domain/impl-worktree";
@@ -428,6 +429,10 @@ export function createImplementationStart(deps: {
       return;
     }
     const turn = lastTurn(messages);
+    const since = Math.max(
+      started?.seq ?? 0,
+      record.events.findLast((event) => requestedCiFix(event))?.seq ?? 0,
+    );
     if (
       conversation.runState !== "idle" ||
       conversation.backgroundTasks > 0 ||
@@ -435,7 +440,7 @@ export function createImplementationStart(deps: {
       turn?.origin !== "flow" ||
       record.events.some(
         (event) =>
-          event.seq > started.seq &&
+          event.seq > since &&
           [
             "ready_for_merge",
             "ci_failed",
@@ -449,7 +454,7 @@ export function createImplementationStart(deps: {
     const end = messages.findLast((event) => event.type === "turn_end");
     if (end?.type !== "turn_end" || end.payload.subtype !== "success" || end.seq <= turn.startSeq)
       return;
-    if (record.events.some((event) => event.type === "report_nudged" && event.seq > started.seq)) {
+    if (record.events.some((event) => event.type === "report_nudged" && event.seq > since)) {
       const result = repo.transaction((flow) =>
         moveStateWithin(
           flow,

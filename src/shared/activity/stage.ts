@@ -6,9 +6,11 @@ export const STAGE_LABELS = {
   review: "レビュー",
   pr: "PR",
   ci: "CI 待ち",
+  ci_fix: "CI の修正",
   merge: "merge",
 } as const;
 export type Stage = keyof typeof STAGE_LABELS;
+export const stages = Object.keys(STAGE_LABELS) as [Stage, ...Stage[]];
 export type ActivityEvent = { type: string; payload: unknown; createdAt: number };
 export const conversationStages = [
   "reply",
@@ -43,6 +45,7 @@ export function resolveStage(input: {
   const enteredAt = entered?.createdAt ?? turnStartedAt;
   let stage: Stage = "reply";
   let stageStartedAt = turnStartedAt;
+  let round: unknown;
   if (conversation?.stage && conversation.stage !== "reply" && conversation.changedAt !== null) {
     stage = conversation.stage;
     stageStartedAt = conversation.changedAt;
@@ -54,21 +57,25 @@ export function resolveStage(input: {
       (event) =>
         event.type === "stage_changed" && isImplementationStage(objectOf(event.payload).stage),
     );
-    const value = objectOf(last?.payload).stage;
-    stage = isImplementationStage(value) ? value : "implement";
+    const payload = objectOf(last?.payload);
+    stage = isImplementationStage(payload.stage) ? payload.stage : "implement";
     stageStartedAt = Math.max(enteredAt, last?.createdAt ?? 0);
+    round = payload.round;
   }
-  return { stage, stageLabel: STAGE_LABELS[stage], stageStartedAt };
+  const stageLabel =
+    stage === "ci_fix" ? `${STAGE_LABELS.ci_fix} (${String(round)} 回目)` : STAGE_LABELS[stage];
+  return { stage, stageLabel, stageStartedAt };
 }
 
 function isImplementationStage(
   value: unknown,
-): value is "implement" | "review" | "pr" | "ci" | "merge" {
+): value is "implement" | "review" | "pr" | "ci" | "ci_fix" | "merge" {
   return (
     value === "implement" ||
     value === "review" ||
     value === "pr" ||
     value === "ci" ||
+    value === "ci_fix" ||
     value === "merge"
   );
 }

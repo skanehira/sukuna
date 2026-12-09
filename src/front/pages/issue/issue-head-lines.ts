@@ -146,7 +146,7 @@ export function issueFooterLines(
         : [stopLine(`止まっています: ${detail ?? "失敗しました"}。指示を送ると続きます`)];
     case "ci_failed":
       return [
-        stopLine(`止まっています: CI が失敗しました (${detail ?? ""})。指示を送ると AI が直します`),
+        stopLine(`止まっています: CI が失敗しました (${detail ?? ""})。指示を送ると AI が続けます`),
         issueOperation("差分の表示で CI を見る", "issue.diff"),
       ];
     case "merge_confirm":

@@ -42,6 +42,16 @@ describe("作業の工程", () => {
       "レビュー",
       500,
     ],
+    [
+      "implementing",
+      [
+        { type: "state_changed", payload: { to: "implementing" }, createdAt: 400 },
+        { type: "stage_changed", payload: { stage: "ci_fix", round: 2 }, createdAt: 500 },
+      ],
+      "ci_fix",
+      "CI の修正 (2 回目)",
+      500,
+    ],
   ])("%s の工程と始まりを求める", (issueState, events, stage, stageLabel, stageStartedAt) => {
     expect(resolveStage({ issueState, events, turnStartedAt: 100 })).toEqual({
       stage,

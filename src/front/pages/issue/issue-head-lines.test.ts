@@ -87,7 +87,7 @@ it.each([
   {
     state: { stopReason: "ci_failed" } as const,
     expected: [
-      "止まっています: CI が失敗しました (#30)。指示を送ると AI が直します",
+      "止まっています: CI が失敗しました (#30)。指示を送ると AI が続けます",
       "差分の表示で CI を見る",
     ],
   },
