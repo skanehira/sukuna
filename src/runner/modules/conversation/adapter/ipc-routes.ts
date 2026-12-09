@@ -38,6 +38,7 @@ function wireResult(value: unknown): unknown {
 }
 export type IpcExtensions = {
   flow?: Hono;
+  refreshHarness?: () => void;
   sendStock?: (
     id: string,
     input: StockSendIpcInput,
@@ -247,6 +248,12 @@ export function createIpcRoutes(
     stopProject(runtime, id, callerCancelled),
   );
   if (extensions.flow) app.route("/flow", extensions.flow);
+  const refreshHarness = extensions.refreshHarness;
+  if (refreshHarness)
+    app.post("/harness/refresh", (c) => {
+      refreshHarness();
+      return c.body(null, 204);
+    });
   app.get("/health", (c) => c.json(health));
   return app;
 }

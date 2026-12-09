@@ -16,6 +16,16 @@ import { registerStageTool } from "./modules/conversation/adapter/stage-tool";
 import { createRunnerAllowMerge } from "./modules/flow/adapter/allow-merge-dependencies";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { createHarness } from "./modules/settings/usecase/harness";
+import type { HarnessGit } from "./modules/settings/domain/harness-git";
+import { createHarnessGit } from "./modules/settings/adapter/harness-git";
+import {
+  createHarnessFiles,
+  createHarnessSettings,
+  sameRealPath,
+} from "./modules/settings/adapter/harness-files";
+import { harnessInstructions } from "./modules/settings/domain/harness-instructions";
 import { ulid } from "ulid";
 import type { OpenedDatabase } from "../shared/db/open";
 import { readDesignRecord } from "../shared/db/design-reader";
@@ -62,6 +72,7 @@ export async function startRunnerApp(options: {
   summarizer?: SummarizerPort;
   titleAgent?: Pick<AgentPort, "complete">;
   git?: (gh: GhRunner) => RunnerGitPorts;
+  harnessGit?: HarnessGit;
 }) {
   const { environment: env, database, log } = options;
   const socket = await reserveRunnerSocket(env.socket);
@@ -103,6 +114,26 @@ export async function startRunnerApp(options: {
     });
     const imageFiles = createImageFiles(env.directories.data);
     const store = new SqliteConversationStore(database.sqlite, database.directories.state);
+    const commands = new CommandCache();
+    const harnessGitStop = new AbortController();
+    const harness = createHarness({
+      git: options.harnessGit ?? createHarnessGit(harnessGitStop.signal),
+      stopGit: () => harnessGitStop.abort(),
+      files: createHarnessFiles(env.directories.state),
+      settings: createHarnessSettings(database.db),
+      clock,
+      uuid: randomUUID,
+      home: homedir(),
+      changed: () => changes.publish({ kind: "harness" }),
+      currentChanged: () => runtime.harnessChanged(),
+      failure: (error) =>
+        log({
+          level: "error",
+          component: "runner.harness",
+          message: "ハーネスを取得できませんでした。",
+          error,
+        }),
+    });
     const runtime = new ConversationRuntime({
       canResume: (conversation) =>
         Promise.resolve(
@@ -116,7 +147,8 @@ export async function startRunnerApp(options: {
       images: imageFiles,
       toolImages: imageFiles,
       clock,
-      commands: new CommandCache(),
+      commands,
+      harness: { borrow: () => harness.borrow(), samePath: sameRealPath },
       id: ulid,
       uuid: randomUUID,
       log: (context, message, error) =>
@@ -212,9 +244,12 @@ export async function startRunnerApp(options: {
           error,
         }),
     });
-    runtime.runOptions.registerInstructions(() => issueInstructions());
+    runtime.runOptions.registerInstructions((_conversation, current) => issueInstructions(current));
     runtime.runOptions.registerInstructions(questionGuidance);
     runtime.runOptions.registerInstructions(stageInstructions);
+    runtime.runOptions.registerInstructions((_conversation, current) =>
+      harnessInstructions(current),
+    );
     runtime.subscribe((signal) => {
       const conversation = runtime.store.get(signal.conversationId);
       if (signal.type === "parts")
@@ -340,6 +375,7 @@ export async function startRunnerApp(options: {
       now: () => clock.now(),
       changed: (id) => runtime.partsChanged(id, ["stage"]),
     });
+    harness.start();
     await flow.recoverBeforeConversations();
     recover(runtime);
     const routes = createIpcRoutes(
@@ -356,6 +392,7 @@ export async function startRunnerApp(options: {
             input.attempt,
           ),
         sendStock: createStockSender(database.db, runtime),
+        refreshHarness: () => harness.refresh(),
         ...options.ipc,
         flow: createIssueOpsHandler(
           issueOps,
@@ -387,12 +424,13 @@ export async function startRunnerApp(options: {
       changes,
       gh,
       design,
+      harness,
       shutdown: async () => {
         socket.stopAccepting();
         terminalCleanup.stop();
         await flow.stop();
         await design.drain();
-        await Promise.all([runtime.shutdown(), recap.stop(), titles.stop()]);
+        await Promise.all([runtime.shutdown(), recap.stop(), titles.stop(), harness.stop()]);
         changes.close();
         await socket.close();
       },

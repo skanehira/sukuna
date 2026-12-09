@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { harnessRefreshIntervalMs } from "../../../../runner/modules/settings/usecase/harness";
 import { writeFileSync } from "node:fs";
 import { expect, it } from "vite-plus/test";
 import { isValid } from "ulid";
@@ -55,7 +56,7 @@ it("開発の入口からもストックを保存・配信でき、スレッド�
   try {
     const app = getDevApp(runtime);
     const db = getDatabase().sqlite;
-    expect(scheduled).toEqual([]);
+    expect(scheduled).toEqual([harnessRefreshIntervalMs]);
     expect(db.prepare("SELECT key,value FROM settings ORDER BY key").all()).toEqual([
       { key: "fixture-setting", value: JSON.stringify({ kept: true }) },
     ]);

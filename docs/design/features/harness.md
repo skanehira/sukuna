@@ -138,7 +138,7 @@
 
 1. 設定に `harness_repository` が無ければ、現在の版を無しにして `harness_state` を `none` で書き、終える
 2. 現在の版が、いまの設定と違うリポジトリのものなら、現在の版を無しにする。現在の版が無く、前の状態が同じリポジトリの `failed` でなければ、`harness_state` を `preparing` で書く。それ以外は、ここでは書かない
-3. `harness/repo.git` があり、その取得元 (`git -C harness/repo.git remote get-url origin`) が、いまの設定の「取得に使う場所」と違えば、`repo.git` を消す
+3. `harness/repo.git` があり、その取得元 (`git -C harness/repo.git config --get remote.origin.url`) が、いまの設定の「取得に使う場所」と違えば、`repo.git` を消す
 4. `repo.git` が無ければ `git clone --mirror <取得に使う場所> harness/repo.git` を実行する。あれば `git -C harness/repo.git fetch --prune origin` を実行する
 5. `git -C harness/repo.git ls-remote --symref origin HEAD` で、取得元の HEAD が指すブランチを得る。`git -C harness/repo.git rev-parse refs/heads/<ブランチ>^{commit}` で、その先頭のコミットを得る
 6. `harness/versions/<コミット>/` が無ければ、`.tmp-<UUID>/` に `git archive <コミット>` を展開し、`<コミット>/` へ名前を付け替える
@@ -147,10 +147,16 @@
 
 - git は、環境変数 `GIT_TERMINAL_PROMPT=0` を付けて起動する。認証の入力を待って止まらないためである。認証は Mac Studio の git の設定 (`gh` の認証の手伝いなど) に任せる
 - 1 つの git のコマンドが 120 秒で終わらなければ止め、失敗として扱う
-- 3〜7 のどこかで失敗したら、`harness_state` を `failed` にし、理由に git の出力の 1 行目を書く。7 の失敗の理由は「.claude-plugin/plugin.json を読めません」とする。5 で取得元の HEAD がブランチを指さない (手元の clone が detached HEAD の) ときは、理由を「取得元の HEAD がブランチを指していません」として失敗にする。現在の版は変えない。前と同じリポジトリで同じ理由の失敗なら書き直さず、`error.at` は最初に失敗した時刻のまま残す
+- 3〜7 のどこかで失敗したら、`harness_state` を `failed` にし、現在の版は変えない。理由は次のとおりに書く
+  - git のコマンドが失敗したら、git の出力の 1 行目
+  - 5 で取得元の HEAD がブランチを指さない (手元の clone が detached HEAD の) ときは、「取得元の HEAD がブランチを指していません」
+  - 7 で `plugin.json` を読めないか、読めても形が違うときは、「.claude-plugin/plugin.json を読めません」
+  - ファイルの操作 (消す・名前の付け替え・ディレクトリの作成) が例外を投げたら、例外の文の 1 行目。7 の読み取りの例外は、上の 7 の理由にする。どちらの例外も、ランナーのログに出す
+- 前と同じリポジトリで同じ理由の失敗なら書き直さず、`error.at` は最初に失敗した時刻のまま残す
 - 3〜5 で失敗したら、`repo.git` を消す。次の取得は clone からやり直す。途中で止めた clone や壊れた clone を残さないためである
 - 失敗のあとも、10 分の間隔の取得は続ける
 - `harness_state` は、中身が前と変わるときだけ書く。書いたら、ランナーの知らせ `harness` を出す。中身の変わらない 10 分ごとの取得では、書き込みも知らせも起きない
+- `harness_state` が無いことは、`none` を書いたのと同じ中身として扱う。一度も設定していないランナーは、起動のたびに書き込みも知らせも出さない
 
 **取得の状態の記録**: ランナーは `settings` のキー `harness_state` に次の JSON を書く。形は `src/shared/settings/harness.ts` の Zod のスキーマが正本である。
 
@@ -300,9 +306,10 @@ type TurnEndHarness = {
 | ハーネスの設定の保存、ランナーへの知らせ、`settings_changed` の配信 → settings | ユースケース | `src/server/modules/settings/usecase/save-harness.ts` | 作る |
 | ランナーの知らせ `harness` を受けて `settings_changed` を配る | インフラ | `src/server/ws-hub.ts` | 足す |
 | `POST /harness/refresh` と知らせ `harness` のスキーマ | 共有 | `src/shared/ipc.ts` | 足す |
-| 取得の git の Port (`clone --mirror`、`fetch --prune`、`remote get-url`、`ls-remote --symref`、`rev-parse`、`archive` の展開) | ドメイン | `src/runner/modules/settings/domain/harness-git.ts` | 作る |
+| 取得の git の Port (`clone --mirror`、`fetch --prune`、`config --get remote.origin.url`、`ls-remote --symref`、`rev-parse`、`archive` の展開) | ドメイン | `src/runner/modules/settings/domain/harness-git.ts` | 作る |
 | 取得の git の実物 (`GIT_TERMINAL_PROMPT=0`、120 秒の期限) | アダプター | `src/runner/modules/settings/adapter/harness-git.ts` | 作る |
 | 取得の手順、10 分の間隔、取得と片付けの列、現在の版、版の貸し借り、片付け → settings (`harness_state`) | ユースケース | `src/runner/modules/settings/usecase/harness.ts` | 作る |
+| 取得のファイルの操作 (版のディレクトリの一覧・名前の付け替え・削除、`plugin.json` の読み取り)、`settings` の `harness_repository` と `harness_state` の読み書き、`init` のパスとの実体のパスでの比べ方 | アダプター | `src/runner/modules/settings/adapter/harness-files.ts` | 作る |
 | ハーネスの追加の指示の文 (版があるとき・無いとき) | ドメイン | `src/runner/modules/settings/domain/harness-instructions.ts` | 作る |
 | ランナーの組み立てで、取得の処理を起動の後始末とつなぎ、追加の指示を登録し、`POST /harness/refresh` を受ける | インフラ | `src/runner/app.ts` | 足す |
 | 実行を開くときに現在の版を 1 回だけ借り、その版から `OpenParams.harness`、ハーネスの追加の指示、issue の型のファイルの指し方を作る (追加の指示を作る処理にも借りた版を渡す)。閉じるときに返す。`turn_end` の `harness` と読み込めなかった知らせ。版が替わったら覚えたスキルの一覧を消す | ユースケース | `src/runner/modules/conversation/usecase/run-options.ts`、`src/runner/modules/conversation/usecase/runtime.ts` | 足す |

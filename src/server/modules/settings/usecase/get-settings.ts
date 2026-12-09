@@ -4,10 +4,19 @@ import {
   restoreStatusSchema,
   type Settings,
 } from "../../../../shared/settings/settings-schema";
+import { harnessView } from "../../../../shared/settings/harness";
 import type { SettingsDependencies } from "../domain/ports";
 
 export function readKeymap(value: unknown): Settings["keymap"] {
   return keymapSchema.safeParse(value).data ?? { version: 1, entries: [] };
+}
+
+export function readHarness(values: Map<string, unknown>): Settings["harness"] {
+  const repository = values.get("harness_repository");
+  return harnessView(
+    typeof repository === "string" ? repository : null,
+    values.get("harness_state"),
+  );
 }
 
 export async function getSettings(deps: SettingsDependencies): Promise<Settings> {
@@ -30,5 +39,6 @@ export async function getSettings(deps: SettingsDependencies): Promise<Settings>
     },
     lastRestore: restoreStatusSchema.safeParse(values.get("last_restore")).data ?? null,
     push: { vapidPublicKey },
+    harness: readHarness(values),
   };
 }

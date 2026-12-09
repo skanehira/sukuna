@@ -410,7 +410,7 @@ it("利用枠待ちのタイマーを保ち、利用枠が戻ると切り替え�
   await f.send(id, "first-usage");
   await f.waitFor(id, "usage_limited");
   const previous = f.runner.runtime.store.get(id)!;
-  expect(f.clock.timers.size).toBe(1);
+  expect(f.clock.timers.size).toBe(2);
 
   expect(await f.switchTo(id, target.id)).toMatchObject({
     status: 200,
@@ -419,7 +419,7 @@ it("利用枠待ちのタイマーを保ち、利用枠が戻ると切り替え�
     },
   });
 
-  expect(f.clock.timers.size).toBe(1);
+  expect(f.clock.timers.size).toBe(2);
   await f.clock.advance(69000);
   await f.waitFor(id, "idle");
   expect(f.sdk.opened).toMatchObject([

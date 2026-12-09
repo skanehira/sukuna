@@ -1,7 +1,8 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { harnessVersionText } from "../../shared/settings/harness";
 import type { Settings } from "../../shared/settings/settings-schema";
 import { Frame } from "../buffer/Frame";
-import type { ColumnDef, LineInfo } from "../buffer/line";
+import type { ColumnDef, FieldValue, LineInfo } from "../buffer/line";
 import { SettingsBuffer } from "../components/settings/SettingsBuffer";
 import type { SettingsStore } from "../lib/settings-store";
 import { restoreAction } from "../lib/settings-restore";
@@ -18,6 +19,7 @@ const projectColumns: ColumnDef[] = [{ ...columns[0], widths: [18, 36] }];
 const waiting: LineInfo[] = [{ kind: "skeleton", text: "読み込み中" }];
 
 export const resetKeymapAction = "settings.keymap-reset";
+const harnessField = "settings.harness";
 
 function settingsLines(
   settings: Settings,
@@ -43,6 +45,22 @@ function settingsLines(
     { kind: "heading", text: "全体" },
     ...(projectSection?.globalFlow ? [projectSection.globalFlow[0]] : []),
     pair("バックアップ", `毎日 ${backup.schedule}  (${detail})`),
+    {
+      kind: "field",
+      id: harnessField,
+      colDef: "settings",
+      text: "ハーネス",
+      field: {
+        name: harnessField,
+        label: "ハーネス",
+        type: "text",
+        value: settings.harness.repository ?? "",
+        editable: true,
+        allowEmpty: true,
+        emptyLabel: "未設定",
+      },
+    },
+    pair("ハーネスの版", harnessVersionText(settings.harness, formatTime)),
     ...(projectSection?.globalFlow ? [projectSection.globalFlow[1]] : []),
     pair(
       "キーの割り当て",
@@ -93,6 +111,11 @@ export function SettingsPage({
     [settings, formatTime, projectSection],
   );
   const displayColumns = projectSection ? projectColumns : columns;
+  const saveField = async (name: string, value: FieldValue) => {
+    if (name === harnessField) return store.saveHarness(String(value).trim() || null);
+    if (!projectSection?.saveField) throw new Error("この欄は書き換えられません");
+    return projectSection.saveField(name, value);
+  };
   const startLine = projectSection?.startAtProject
     ? lines.findIndex((line) => line.id === "settings.project")
     : undefined;
@@ -111,7 +134,7 @@ export function SettingsPage({
           columns={displayColumns}
           lines={lines}
           startLine={startLine}
-          onFieldSave={projectSection?.saveField}
+          onFieldSave={saveField}
         />
       )}
     </Frame>

@@ -150,6 +150,7 @@ export const runnerNoticeSchema = z.discriminatedUnion("kind", [
     seq: z.number().int().nonnegative(),
   }),
   z.object({ kind: z.literal("project"), project_id: z.string() }),
+  z.object({ kind: z.literal("harness") }),
   terminalCleanupRequestSchema.extend({ kind: z.literal("worktree_terminal_close") }),
   z.object({
     kind: z.literal("notice"),

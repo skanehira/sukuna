@@ -58,6 +58,13 @@ const usageWindow = (window: RateLimitWindow): UsageWindowAnswer => {
 };
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback;
+const harnessOptions = (harness: { path: string } | undefined) =>
+  harness
+    ? {
+        plugins: [{ type: "local" as const, path: harness.path }],
+        enabledPlugins: { "harness@harness": false },
+      }
+    : null;
 const toCommands = (listed: SlashCommand[]): Command[] =>
   listed.map(({ name, description }) => ({ name, description }));
 const questions = z.array(
@@ -151,10 +158,12 @@ export class ClaudeAgentSdk implements AgentPort {
         ),
       ),
     });
+    const harness = harnessOptions(params.harness);
     const run = this.sdk.query({
       prompt: input,
       options: {
         cwd: params.cwd,
+        ...(harness ? { plugins: harness.plugins } : {}),
         ...(params.additionalDirectories
           ? { additionalDirectories: params.additionalDirectories }
           : {}),
@@ -165,7 +174,10 @@ export class ClaudeAgentSdk implements AgentPort {
         includePartialMessages: true,
         forwardSubagentText: true,
         systemPrompt: { type: "preset", preset: "claude_code", append: params.appendSystemPrompt },
-        settings: { cleanupPeriodDays: 36500 },
+        settings: {
+          cleanupPeriodDays: 36500,
+          ...(harness ? { enabledPlugins: harness.enabledPlugins } : {}),
+        },
         mcpServers: { sukuna: server },
         hooks: {
           Stop: [
@@ -308,8 +320,9 @@ export class ClaudeAgentSdk implements AgentPort {
       },
     };
   }
-  async commands(params: { cwd: string }) {
+  async commands(params: { cwd: string; harness?: { path: string } }) {
     const input = new AsyncQueue<SDKUserMessage>();
+    const harness = harnessOptions(params.harness);
     let run: QueryLike | undefined;
     let cancelTimer = () => {};
     try {
@@ -317,6 +330,9 @@ export class ClaudeAgentSdk implements AgentPort {
         prompt: input,
         options: {
           cwd: params.cwd,
+          ...(harness
+            ? { plugins: harness.plugins, settings: { enabledPlugins: harness.enabledPlugins } }
+            : {}),
           permissionMode: "bypassPermissions",
           allowDangerouslySkipPermissions: true,
           spawnClaudeCodeProcess: this.spawnProcess,

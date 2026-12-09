@@ -6,7 +6,9 @@ import {
   type AgentScript,
   type subagentEndSchema,
 } from "../../../../shared/agent-script";
-import type { z } from "zod";
+import { z } from "zod";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 type AgentScriptSteps = ReturnType<typeof agentScriptSchema.parse>["rules"][number]["steps"];
 type SubagentSpec = Extract<AgentScriptSteps[number], { subagent: unknown }>["subagent"];
@@ -53,7 +55,25 @@ const fakeSession = { model: "fake", modelDisplayName: null, thinking: null, fas
 export const noUsageWindows = (): Promise<Result<UsageWindowsAnswer, AgentError>> =>
   Promise.resolve(ok({ available: false, fiveHour: null, sevenDay: null }));
 export function initOutput(sessionId: string): Extract<AgentOutput, { kind: "init" }> {
-  return { kind: "init", sessionId, ...fakeSession };
+  return { kind: "init", sessionId, ...fakeSession, plugins: [], pluginErrors: [] };
+}
+function loadedPlugins(
+  harness: OpenParams["harness"],
+  load: "fail" | undefined,
+): Pick<Extract<AgentOutput, { kind: "init" }>, "plugins" | "pluginErrors"> {
+  if (!harness) return { plugins: [], pluginErrors: [] };
+  if (load === "fail")
+    return {
+      plugins: [],
+      pluginErrors: [{ path: harness.path, message: "読み込みに失敗しました" }],
+    };
+  const plugin = z
+    .object({ name: z.string(), version: z.string().optional() })
+    .parse(JSON.parse(readFileSync(join(harness.path, ".claude-plugin", "plugin.json"), "utf8")));
+  return {
+    plugins: [{ name: plugin.name, path: harness.path, version: plugin.version ?? null }],
+    pluginErrors: [],
+  };
 }
 export class ScriptedAgent implements AgentPort {
   readonly opened: OpenParams[] = [];
@@ -117,7 +137,15 @@ export class ScriptedAgent implements AgentPort {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
     const session = this.script.session ?? fakeSession;
-    output.push({ kind: "init", sessionId: params.sessionId, ...session });
+    const pushInit = () =>
+      output.push({
+        kind: "init",
+        sessionId: params.sessionId,
+        ...session,
+        ...loadedPlugins(params.harness, this.script.plugin_load),
+      });
+    pushInit();
+    let turnsStarted = 0;
     let cancelled = false;
     let release: (() => void) | null = null;
     let running = Promise.resolve();
@@ -470,6 +498,7 @@ export class ScriptedAgent implements AgentPort {
       turnOpen = false;
     };
     const startTurn = (steps: Steps, after: Steps | undefined) => {
+      if (turnsStarted++ > 0) pushInit();
       cancelled = false;
       turnOpen = true;
       turnAbort = new AbortController();

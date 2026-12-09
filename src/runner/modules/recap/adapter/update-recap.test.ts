@@ -1,4 +1,5 @@
 import { failWritesAsBusy } from "../../../../test/sqlite-busy";
+import { harnessInstructions } from "../../settings/domain/harness-instructions";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it, vi } from "vite-plus/test";
@@ -188,7 +189,7 @@ it("US-073: AI の番が、何を決めるか分かる文章の質問で終わ�
       additionalDirectories: f.agent.opened[0]?.additionalDirectories,
     }).toEqual({
       sent: ["最初の相談"],
-      appendSystemPrompt: `${issueInstructions()}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}`,
+      appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance()}\n\n${stageInstructions({ kind: "chat" })}\n\n${harnessInstructions(null)}`,
       additionalDirectories: undefined,
     });
     expect(f.notices).toContainEqual({

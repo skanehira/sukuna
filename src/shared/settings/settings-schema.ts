@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { keymapSchema } from "./keymap-schema";
 import { restoreStatusSchema } from "./restore-schema";
+import { harnessViewSchema } from "./harness";
 
 export { restoreStatusSchema } from "./restore-schema";
 
@@ -25,7 +26,9 @@ export const settingsSchema = z.object({
   }),
   lastRestore: restoreStatusSchema.nullable(),
   push: z.object({ vapidPublicKey: z.string().nullable() }),
+  harness: harnessViewSchema,
 });
+export const harnessInputSchema = z.object({ repository: z.string().nullable() });
 
 export type BackupItem = z.infer<typeof backupItemSchema>;
 export type Settings = z.infer<typeof settingsSchema>;

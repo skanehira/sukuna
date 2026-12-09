@@ -23,6 +23,7 @@ const emptySettings: Settings = {
   runningAiCount: 1,
   lastRestore: null,
   push: { vapidPublicKey: null },
+  harness: { repository: null, status: "none", current: null, error: null },
 };
 const conversation: Snapshot = {
   conversation: {

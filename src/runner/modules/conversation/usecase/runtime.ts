@@ -80,6 +80,7 @@ import { recordRateLimit, recordRateLimitWindow } from "./record-rate-limit";
 import { recordInitStatusLine, recordTurnStatusLine, type ContextUsage } from "./status-line";
 import { UsageWindowsQuery, type UsageWindowsDeps } from "./usage-windows";
 import type { UsageWindows } from "../../../../shared/status-line";
+import type { HarnessCurrent } from "../../../../shared/settings/harness";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
 import { unavailableRunnerError } from "../../../../shared/ipc";
 import { countsFromEvent } from "../../../../shared/activity/last-action";
@@ -140,6 +141,11 @@ export type RuntimeOptions = {
   tools?: AppToolRegistry;
   commands?: CommandCache;
   toolImages?: ImageWritePort;
+  harness?: HarnessLeases;
+};
+export type HarnessLeases = {
+  borrow(): { current: HarnessCurrent; release(): void } | null;
+  samePath(a: string, b: string): boolean;
 };
 export type SendInput = {
   text: string;
@@ -243,6 +249,9 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
   initialized: boolean;
   contextUsage?: ContextUsage | null;
   effort?: string | null;
+  harness: HarnessCurrent | null;
+  harnessGeneration: number;
+  harnessLoaded: boolean;
 };
 export type CommandsResult = { commands: Command[]; loading: boolean };
 export type CommandsError = { code: "commands_failed" | "not_found"; message: string };
@@ -265,6 +274,7 @@ export class ConversationRuntime {
   executions = new Map<string, Execution>();
   private commandLoads = new Map<string, Promise<void>>();
   private commandFailures = new Map<string, string>();
+  private harnessGeneration = 0;
   private operations = new Map<string, Promise<unknown>>();
   private acceptedDeliveries = new Map<string, { instructionId: string; job: Promise<void> }>();
   private listeners = new Set<(signal: RuntimeSignal) => void | Promise<void>>();
@@ -594,15 +604,34 @@ export class ConversationRuntime {
     const opened = this.executions.get(c.id);
     if (opened) return opened;
     let execution: Execution | undefined;
-    const settings = this.runOptions.build(c);
-    const session = this.options.agent.open({
-      sessionId: c.sessionId ?? this.options.uuid(),
-      resume: c.sessionId !== null,
-      ...settings,
-      context: { conversationId: c.id, projectId: c.projectId, issueId: c.issueId },
-      onQuestion: (request) => this.question(c.id, execution, request),
-      onPermission: (request) => this.askPermission(c.id, execution, request),
-    });
+    const lease = this.options.harness?.borrow() ?? null;
+    const harness = lease?.current ?? null;
+    let settings: ReturnType<RunOptions["build"]>;
+    let session: AgentSession;
+    try {
+      settings = this.runOptions.build(c, harness);
+      session = this.options.agent.open({
+        sessionId: c.sessionId ?? this.options.uuid(),
+        resume: c.sessionId !== null,
+        ...settings,
+        context: { conversationId: c.id, projectId: c.projectId, issueId: c.issueId },
+        onQuestion: (request) => this.question(c.id, execution, request),
+        onPermission: (request) => this.askPermission(c.id, execution, request),
+      });
+    } catch (error) {
+      lease?.release();
+      throw error;
+    }
+    if (lease) {
+      const close = session.close.bind(session);
+      session.close = () => {
+        try {
+          close();
+        } finally {
+          lease.release();
+        }
+      };
+    }
     execution = {
       cwd: c.cwd,
       model: settings.model,
@@ -623,6 +652,9 @@ export class ConversationRuntime {
       turnActive: false,
       turnWaiters: [],
       initialized: false,
+      harness,
+      harnessGeneration: this.harnessGeneration,
+      harnessLoaded: false,
     };
     this.executions.set(c.id, execution);
     return execution;
@@ -1377,6 +1409,7 @@ export class ConversationRuntime {
       const sessionSaved = this.store.get(id)?.sessionId !== output.sessionId;
       this.store.transaction(() => this.store.session(id, output.sessionId));
       recordInitStatusLine(this.statusLineDeps, id, output, sessionSaved);
+      this.checkHarness(id, execution, output);
       execution.initialized = true;
       void this.rememberLiveCommands(id, execution).catch((error: unknown) =>
         this.log(id, "スキルの一覧を取れませんでした。", error),
@@ -1423,13 +1456,14 @@ export class ConversationRuntime {
       const records = this.record(
         id,
         [
-          ...outputEvents(output),
+          ...this.turnEndEvents(execution, output),
           ...(stop.stopped ? [{ type: "stopped" as const, payload: stop.stopped }] : []),
         ],
         () => {
           this.applyBackgroundTasks(id, { kind: "turn_ended" });
         },
       );
+      execution.harnessLoaded = false;
       recordTurnStatusLine(this.statusLineDeps, id, {
         end: output,
         context: execution.contextUsage ?? null,
@@ -1517,6 +1551,43 @@ export class ConversationRuntime {
         : outputEvents(output),
     );
   }
+  private checkHarness(
+    id: string,
+    execution: Execution,
+    output: Extract<AgentOutput, { kind: "init" }>,
+  ): void {
+    const harness = execution.harness;
+    const leases = this.options.harness;
+    if (!harness || !leases) return;
+    const passed = (path: string | null) => path !== null && leases.samePath(path, harness.path);
+    execution.harnessLoaded = output.plugins.some((plugin) => passed(plugin.path));
+    if (execution.initialized || execution.harnessLoaded) return;
+    const reason =
+      output.pluginErrors.find((error) => passed(error.path))?.message ?? "理由は分かりません";
+    this.options.notice(id, `ハーネスのプラグインを読み込めませんでした: ${reason}`, "error");
+  }
+  private turnEndEvents(
+    execution: Execution,
+    output: Extract<AgentOutput, { kind: "turn_end" }>,
+  ): ConversationEvent[] {
+    const harness = execution.harness;
+    return outputEvents(output).map((event) =>
+      event.type === "turn_end" && harness
+        ? {
+            ...event,
+            payload: {
+              ...event.payload,
+              harness: {
+                name: harness.name,
+                version: harness.version,
+                commit: harness.commit,
+                loaded: execution.harnessLoaded,
+              },
+            },
+          }
+        : event,
+    );
+  }
   private get statusLineDeps() {
     return { store: this.store, changed: (id: string) => this.partsChanged(id, ["status_line"]) };
   }
@@ -1589,8 +1660,13 @@ export class ConversationRuntime {
     const projectId = this.store.get(id)?.projectId;
     if (!projectId) return undefined;
     const commands = await execution.session.commands();
-    this.options.commands?.remember(id, projectId, commands);
+    if (execution.harnessGeneration === this.harnessGeneration)
+      this.options.commands?.remember(id, projectId, commands);
     return commands;
+  }
+  harnessChanged(): void {
+    this.harnessGeneration++;
+    this.options.commands?.clear();
   }
   async commands(id: string): Promise<Result<CommandsResult, CommandsError>> {
     const conversation = this.store.get(id);
@@ -1615,19 +1691,27 @@ export class ConversationRuntime {
       });
     }
     if (!this.commandLoads.has(projectId)) {
-      const load = this.options.agent
-        .commands({ cwd: conversation.cwd })
+      const lease = this.options.harness?.borrow() ?? null;
+      const generation = this.harnessGeneration;
+      const load = Promise.resolve()
+        .then(() =>
+          this.options.agent.commands({
+            cwd: conversation.cwd,
+            ...(lease ? { harness: { path: lease.current.path } } : {}),
+          }),
+        )
+        .catch((error: unknown) =>
+          err({ message: error instanceof Error ? error.message : "一覧を取れませんでした" }),
+        )
         .then((result) => {
+          if (generation !== this.harnessGeneration) return;
           if (result.isOk()) this.options.commands?.remember(id, projectId, result.value);
           else this.commandFailures.set(projectId, result.error.message);
         })
-        .catch((error: unknown) => {
-          this.commandFailures.set(
-            projectId,
-            error instanceof Error ? error.message : "一覧を取れませんでした",
-          );
-        })
-        .finally(() => this.commandLoads.delete(projectId));
+        .finally(() => {
+          lease?.release();
+          this.commandLoads.delete(projectId);
+        });
       this.commandLoads.set(projectId, load);
     }
     return ok({ commands: [], loading: true });

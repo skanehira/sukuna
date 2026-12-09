@@ -66,6 +66,14 @@ const diffResultSchema = z
     structuredPatch: z.array(patchSchema).optional(),
   })
   .refine((result) => Boolean(result.filePath || result.file_path));
+const initPluginsSchema = z.looseObject({
+  plugins: z
+    .array(z.looseObject({ name: z.string(), path: z.string(), version: z.string().optional() }))
+    .catch([]),
+  plugin_errors: z
+    .array(z.looseObject({ message: z.string(), path: z.string().optional() }))
+    .catch([]),
+});
 const messageSchema = z.looseObject({
   type: z.string(),
   subtype: z.string().optional(),
@@ -192,7 +200,8 @@ export function mapSdkMessage(
   if (!parsed.success) return [];
   const m = parsed.data;
   const parentToolUseId = m.parent_tool_use_id ?? null;
-  if (m.type === "system" && m.subtype === "init")
+  if (m.type === "system" && m.subtype === "init") {
+    const loaded = initPluginsSchema.parse(raw);
     return [
       {
         kind: "init",
@@ -201,8 +210,18 @@ export function mapSdkMessage(
         modelDisplayName: null,
         thinking: null,
         fast: m.fast_mode_state === "on",
+        plugins: loaded.plugins.map(({ name, path, version }) => ({
+          name,
+          path,
+          version: version ?? null,
+        })),
+        pluginErrors: loaded.plugin_errors.map(({ path, message }) => ({
+          path: path ?? null,
+          message,
+        })),
       },
     ];
+  }
   if (m.type === "stream_event") return streamOutputs(m.event, parentToolUseId);
   if (m.type === "assistant") {
     const outputs: AgentOutput[] = m.error ? [{ kind: "assistant_error", error: m.error }] : [];

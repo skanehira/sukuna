@@ -18,7 +18,14 @@ import type { LaunchdPort } from "../domain/launchd-port";
 import { requestRestore } from "../usecase/request-restore";
 import { createRestoreFiles } from "./restore-files";
 
-const settingKeys = ["keymap", "flow_paused", "backup_status", "last_restore"];
+const settingKeys = [
+  "keymap",
+  "flow_paused",
+  "backup_status",
+  "last_restore",
+  "harness_repository",
+  "harness_state",
+];
 const publicKeySchema = z.object({ publicKey: z.string().min(1) });
 
 export function createSettingsDependencies(
@@ -101,6 +108,23 @@ export function createSettingsDependencies(
         .values({ key: "flow_paused", value })
         .onConflictDoUpdate({ target: settings.key, set: { value } })
         .run();
+    },
+    putHarnessRepository: (value) => {
+      if (value === null) {
+        database().delete(settings).where(eq(settings.key, "harness_repository")).run();
+        return;
+      }
+      database()
+        .insert(settings)
+        .values({ key: "harness_repository", value })
+        .onConflictDoUpdate({ target: settings.key, set: { value } })
+        .run();
+    },
+    async refreshHarness() {
+      await flow
+        ?.runner()
+        .forward("POST", "/harness/refresh")
+        .catch(() => {});
     },
     async notifyFlow() {
       await flow

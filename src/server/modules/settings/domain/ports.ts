@@ -11,6 +11,8 @@ export type SettingsDependencies = {
   putKeymap(keymap: KeymapConfig, revision?: string): boolean;
   changed(): void;
   putFlowPaused(paused: boolean): void;
+  putHarnessRepository(repository: string | null): void;
+  refreshHarness(): Promise<void>;
   notifyFlow(): Promise<void>;
   inboxChanged(): void;
   requestRestore?(

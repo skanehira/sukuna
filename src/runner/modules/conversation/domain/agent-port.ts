@@ -37,6 +37,7 @@ export type OpenParams = {
   permissionMode: "bypassPermissions" | "default" | "acceptEdits" | "plan";
   appendSystemPrompt: string;
   additionalDirectories?: string[];
+  harness?: { path: string };
   appTools: AppTool[];
   context: { conversationId: string; projectId: string; issueId: string | null };
   onQuestion(req: QuestionRequest): Promise<Record<string, string>>;
@@ -60,7 +61,10 @@ export interface AgentPort {
   complete(
     params: CompleteParams,
   ): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, AgentError>>;
-  commands(params: { cwd: string }): Promise<Result<Command[], AgentError>>;
+  commands(params: {
+    cwd: string;
+    harness?: { path: string };
+  }): Promise<Result<Command[], AgentError>>;
 }
 export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
@@ -111,6 +115,8 @@ export type AgentOutput =
       modelDisplayName: string | null;
       thinking: boolean | null;
       fast: boolean;
+      plugins: { name: string; path: string; version: string | null }[];
+      pluginErrors: { path: string | null; message: string }[];
     }
   | { kind: "text_delta"; text: string; parentToolUseId: string | null }
   | { kind: "message_start"; parentToolUseId: string | null }
@@ -193,5 +199,6 @@ export type AgentOutput =
 
 export interface CommandCache {
   remember(conversationId: string, projectId: string, commands: Command[]): void;
+  clear(): void;
   read(conversationId: string, projectId: string): Command[] | undefined;
 }

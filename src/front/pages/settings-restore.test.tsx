@@ -32,10 +32,12 @@ function fixture(storage?: Storage, initialResult: RestoreLookup | null = { stat
     },
     lastRestore: null,
     push: { vapidPublicKey: null },
+    harness: { repository: null, status: "none", current: null, error: null },
   };
   const store = createSettingsStore({
     load: async () => current,
     replace: async () => current.keymap,
+    saveHarness: async () => {},
   });
   const post = vi.fn(async (_id: string) => requestId);
   let result = initialResult;

@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { harnessInstructions } from "../../settings/domain/harness-instructions";
 import { fixture, flowText, pauseOld, scenarios } from "../merge-integration-test-support";
 import { issueInstructions } from "../../issue/domain/issue-instructions";
 import { questionGuidance } from "../../recap/domain/question-guidance";
@@ -44,7 +45,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions()}\n\n${questionGuidance()}`,
+        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance()}\n\n${harnessInstructions(null)}`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",

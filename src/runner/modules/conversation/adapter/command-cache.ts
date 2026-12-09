@@ -8,6 +8,10 @@ export class CommandCache {
     this.conversations.set(conversationId, { projectId, commands });
     this.projects.set(projectId, commands);
   }
+  clear(): void {
+    this.conversations.clear();
+    this.projects.clear();
+  }
   read(conversationId: string, projectId: string): Command[] | undefined {
     return this.conversations.get(conversationId)?.commands ?? this.projects.get(projectId);
   }

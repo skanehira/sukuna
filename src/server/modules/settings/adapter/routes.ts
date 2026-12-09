@@ -1,12 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { restoreBackupIdSchema, restoreIdSchema } from "../../../../shared/settings/restore-schema";
-import { flowPausedSchema } from "../../../../shared/settings/settings-schema";
+import { flowPausedSchema, harnessInputSchema } from "../../../../shared/settings/settings-schema";
 import { keymapInputSchema } from "../../../../shared/settings/keymap-schema";
 import type { SettingsDependencies } from "../domain/ports";
 import { getSettings } from "../usecase/get-settings";
 import { saveKeymap } from "../usecase/save-keymap";
 import { setFlowPaused } from "../usecase/set-flow-paused";
+import { invalidHarnessMessage, saveHarness } from "../usecase/save-harness";
 import { keymapRevision } from "./keymap-revision";
 
 export function createSettingsRoutes(deps: SettingsDependencies) {
@@ -63,6 +64,20 @@ export function createSettingsRoutes(deps: SettingsDependencies) {
     } catch {
       return c.json(
         { error: { code: "internal", message: "自動フローの設定を保存できませんでした。" } },
+        500,
+      );
+    }
+  });
+  app.put("/settings/harness", async (c) => {
+    const parsed = harnessInputSchema.safeParse(await c.req.json().catch(() => null));
+    const invalid = { error: { code: "invalid_input", message: invalidHarnessMessage } };
+    if (!parsed.success) return c.json(invalid, 400);
+    try {
+      const saved = await saveHarness(parsed.data.repository, deps);
+      return saved === null ? c.json(invalid, 400) : c.json(saved);
+    } catch {
+      return c.json(
+        { error: { code: "internal", message: "ハーネスの設定を保存できませんでした。" } },
         500,
       );
     }
