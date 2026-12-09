@@ -32,7 +32,12 @@ const lines: LineInfo[] = [
 function mount(
   controller: BufferController,
   value = lines,
-  props: { right?: boolean; view?: string; side?: "main" | "list" | "table" } = {},
+  props: {
+    right?: boolean;
+    view?: string;
+    side?: "main" | "list" | "table";
+    treeLines?: LineInfo[];
+  } = {},
 ) {
   const handles: BufferHandle[] = [];
   const result = render(
@@ -51,7 +56,7 @@ function mount(
         <Frame title="ツリー" side="tree">
           <Buffer
             side="tree"
-            lines={[{ kind: "text", text: "一覧" }]}
+            lines={props.treeLines ?? [{ kind: "text", text: "一覧" }]}
             onReady={(h) => handles.push(h)}
           />
         </Frame>
@@ -82,7 +87,7 @@ function mount(
   const views = [...result.container.querySelectorAll<HTMLElement>(".cm-editor")].map((node) =>
     EditorView.findFromDOM(node)!,
   );
-  act(() => views[1].focus());
+  act(() => lineView(screen.getByRole("region", { name: "会話" })).focus());
   return { ...result, views, handles };
 }
 function key(view: EditorView, value: string, ctrlKey = false, extra = {}) {
@@ -341,7 +346,7 @@ describe("キーとコマンド", () => {
     const view = views[1];
     key(view, " ");
     expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
-      "Spaceq stock.questions +送る",
+      "Spaceq stock.questions +送るm ツリーを開く・閉じる",
     );
     key(view, "s");
     expect(screen.getByLabelText("続けて押せるキー").textContent).toBe("Space sa stock.send.all");
@@ -359,7 +364,9 @@ describe("キーとコマンド", () => {
     register(controller, "search.open");
     const { views } = mount(controller, lines, { view: "inbox" });
     key(views[1], " ");
-    expect(screen.getByLabelText("続けて押せるキー").textContent).toBe("Spacef search.open");
+    expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+      "Spacef search.openm ツリーを開く・閉じる",
+    );
   });
   it("Space の候補には、今の画面で動く動作のキーを出す", () => {
     const controller = new BufferController();
@@ -369,7 +376,7 @@ describe("キーとコマンド", () => {
     const { views } = mount(controller, lines, { view: "conversation" });
     key(views[1], " ");
     expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
-      "Spacel stock.lists +送るf search.open",
+      "Spacel stock.lists +送るf search.openm ツリーを開く・閉じる",
     );
   });
   it("設定の割り当てが無い動作を指すあいだは、そのキーが既定の動作を呼び、動作ができると設定の割り当てが効く", async () => {
@@ -1608,4 +1615,256 @@ it("Ctrl+o の遷移中に右の表示が置き換わると、別の表示へ履
   expect(controller.options.url).toBe("/conversations/c1");
   expect(replacement.state.doc.toString()).toBe("別の先頭\n別の末尾");
   expect(replacement.state.doc.lineAt(replacement.state.selection.main.head).text).toBe("別の先頭");
+});
+
+describe("左のツリーの開閉", () => {
+  const treeRegion = () => screen.queryByRole("region", { name: "ツリー" });
+  const space = (view: EditorView, next: string) => {
+    key(view, " ");
+    key(view, next);
+  };
+  const ctrlW = (view: EditorView, next: string) => {
+    key(view, "w", true);
+    key(view, next);
+  };
+  const memory = (saved?: object) => {
+    const values = new Map<string, string>(
+      saved ? [["sukuna:positions:v1", JSON.stringify(saved)]] : [],
+    );
+    return {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: (name: string, value: string) => {
+        values.set(name, value);
+      },
+    };
+  };
+  it("主のウィンドウを操作中に Space m を押すとツリーが消えて主のウィンドウが操作中のまま残り、もう一度押すとツリーが出て、主のウィンドウが操作中のまま残る", () => {
+    const controller = new BufferController();
+    const { views } = mount(controller);
+    space(views[1], "m");
+    expect(treeRegion()).toBeNull();
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+    space(views[1], "m");
+    expect(treeRegion()).toBeInTheDocument();
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+  });
+  it("ツリーを操作中に Space m を押すとツリーが消え、主のウィンドウが操作中になる", () => {
+    const controller = new BufferController();
+    const { views } = mount(controller);
+    ctrlW(views[1], "h");
+    expect(controller.snapshot().active).toBe("tree");
+    space(views[0], "m");
+    expect(treeRegion()).toBeNull();
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+  });
+  it("ツリーを閉じているあいだ、主のウィンドウで Ctrl+w h を押しても操作中のウィンドウは変わらず、右のウィンドウで Ctrl+w h を押すと主のウィンドウへ移る", () => {
+    const controller = new BufferController();
+    const { views } = mount(controller, lines, { right: true });
+    space(views[1], "m");
+    ctrlW(views[1], "h");
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+    act(() => controller.focus("right"));
+    ctrlW(views[2], "h");
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+  });
+  it("Space m でツリーを閉じて再読み込みするとツリーは閉じたまま出て、もう一度 Space m を押すとツリーが出る", () => {
+    const storage = memory();
+    const first = mount(new BufferController({ positions: new PositionStore(storage) }));
+    space(first.views[1], "m");
+    first.unmount();
+    const { views } = mount(new BufferController({ positions: new PositionStore(storage) }));
+    expect(treeRegion()).toBeNull();
+    space(views[0], "m");
+    expect(treeRegion()).toBeInTheDocument();
+  });
+  it("ツリーを閉じ、操作中のウィンドウをツリーと覚えた位置の記憶を読むと、主のウィンドウが操作中になる", () => {
+    const storage = memory({
+      positions: [],
+      right: { current: null, stack: [] },
+      active: "tree",
+      commands: [],
+      jumps: [],
+      rightWidth: 23,
+      treeOpen: false,
+    });
+    const controller = new BufferController({ positions: new PositionStore(storage) });
+    expect(controller.snapshot().active).toBe("main");
+  });
+  it("ツリーを閉じているときの右のウィンドウの出す幅は、段の幅から 30rem を引いた幅を上限にする", () => {
+    const observed: [Element, ResizeObserverCallback][] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private callback: ResizeObserverCallback;
+        constructor(callback: ResizeObserverCallback) {
+          this.callback = callback;
+        }
+        observe(element: Element) {
+          observed.push([element, this.callback]);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const positions = new PositionStore();
+      positions.setRightWidth(40);
+      const { views } = mount(new BufferController({ positions }), lines, { right: true });
+      const right = screen.getByRole("region", { name: "目次" }).parentElement!;
+      const row = right.parentElement!;
+      row.getBoundingClientRect = () => new DOMRect(0, 0, 65 * 16, 600);
+      act(() => {
+        for (const [element, callback] of observed)
+          if (element === row) callback([], {} as ResizeObserver);
+      });
+      expect(right.style.width).toBe("20rem");
+      space(views[1], "m");
+      expect(right.style.width).toBe("35rem");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it("右のウィンドウの境目をドラッグしているあいだに Space m でツリーを閉じると、ツリーの幅を 0 として上限を求め直す", () => {
+    const positions = new PositionStore();
+    positions.setRightWidth(20);
+    const { views } = mount(new BufferController({ positions }), lines, { right: true });
+    const right = screen.getByRole("region", { name: "目次" }).parentElement!;
+    right.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 65 * 16, 600);
+    const edge = screen.getByRole("separator", { name: "右のウィンドウの幅" });
+    fireEvent.pointerDown(edge, { button: 0, clientX: 800 });
+    space(views[1], "m");
+    fireEvent.pointerMove(window, { clientX: 800 - 10 * 16 });
+    fireEvent.pointerUp(window, { clientX: 800 - 10 * 16 });
+    expect(right.style.width).toBe("30rem");
+  });
+  it("ツリーで i を押して入力欄を開き、Ctrl+w k で主のウィンドウへ移って Space m でツリーを閉じ、入力欄を閉じると、主のウィンドウが操作中になる", () => {
+    const close = vi.fn();
+    const controller = new BufferController({
+      prompt: () => ({ label: "指示", target: "会話", verb: "送る", submit: vi.fn(), close }),
+    });
+    const { views } = mount(controller);
+    const prompt = () =>
+      EditorView.findFromDOM(
+        screen.getByRole("textbox", { name: "指示" }).closest<HTMLElement>(".cm-editor")!,
+      )!;
+    ctrlW(views[1], "h");
+    key(views[0], "i");
+    key(prompt(), "[", true);
+    ctrlW(prompt(), "k");
+    space(views[1], "m");
+    ctrlW(views[1], "j");
+    expect(controller.snapshot().active).toBe("prompt");
+    key(prompt(), "[", true);
+    expect(close.mock.calls).toEqual([[""]]);
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+  });
+  it("ツリーの行で Enter を押して画面を移り、Space m でツリーを閉じて右のウィンドウへ移ってから Ctrl+o を押すと、元の画面が開いて主のウィンドウが操作中になり、後で Space m でツリーを開いてもツリーのカーソルは動かない", async () => {
+    const navigate = vi.fn();
+    const controller = new BufferController({ url: "/a", navigate });
+    const { views } = mount(controller, lines, {
+      right: true,
+      treeLines: [
+        { kind: "text", text: "別の画面", target: { url: "/b" } },
+        { kind: "text", text: "下" },
+      ],
+    });
+    ctrlW(views[1], "h");
+    key(views[0], "Enter");
+    key(views[0], "j");
+    space(views[0], "m");
+    ctrlW(views[1], "l");
+    expect(controller.snapshot().active).toBe("right");
+    await act(async () => key(views[2], "o", true));
+    expect(navigate.mock.calls).toEqual([["/b"], ["/a"]]);
+    expect(controller.snapshot().active).toBe("main");
+    space(views[1], "m");
+    expect(controller.currentLine("tree")?.text).toBe("下");
+  });
+  it("ツリーを閉じてからツリーが復元先の Ctrl+o を押し、画面を開くあいだに右のウィンドウへ移ると、開いた後も右のウィンドウが操作中のまま残る", async () => {
+    let finish = () => {};
+    const controller = new BufferController({
+      url: "/a",
+      navigate: (url) =>
+        url === "/a"
+          ? new Promise<void>((resolve) => {
+              finish = resolve;
+            })
+          : undefined,
+    });
+    const { views } = mount(controller, lines, {
+      right: true,
+      treeLines: [{ kind: "text", text: "別の画面", target: { url: "/b" } }],
+    });
+    ctrlW(views[1], "h");
+    key(views[0], "Enter");
+    space(views[0], "m");
+    key(views[1], "o", true);
+    ctrlW(views[1], "l");
+    await act(async () => finish());
+    expect(controller.options.url).toBe("/a");
+    expect(controller.snapshot().active).toBe("right");
+  });
+  it("ツリーを閉じてから、同じ画面のツリーの行が復元先の Ctrl+o を右のウィンドウで押すと、主のウィンドウが操作中になる", () => {
+    const controller = new BufferController();
+    const { handles, views } = mount(controller, lines, { right: true });
+    handles[0].pushJump(0);
+    space(views[1], "m");
+    ctrlW(views[1], "l");
+    expect(controller.snapshot().active).toBe("right");
+    key(views[2], "o", true);
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+  });
+  it("ツリーを閉じてからツリーが復元先の Ctrl+o を押し、画面を開くあいだに右のウィンドウで Space m でツリーを開くと、開いた後も右のウィンドウが操作中のまま残り、ツリーのカーソルは動かない", async () => {
+    let finish = () => {};
+    const controller = new BufferController({
+      url: "/a",
+      navigate: (url) =>
+        url === "/a"
+          ? new Promise<void>((resolve) => {
+              finish = resolve;
+            })
+          : undefined,
+    });
+    const { views } = mount(controller, lines, {
+      right: true,
+      treeLines: [
+        { kind: "text", text: "別の画面", target: { url: "/b" } },
+        { kind: "text", text: "下" },
+      ],
+    });
+    ctrlW(views[1], "h");
+    key(views[0], "Enter");
+    key(views[0], "j");
+    space(views[0], "m");
+    ctrlW(views[1], "l");
+    key(views[2], "o", true);
+    space(views[2], "m");
+    expect(treeRegion()).toBeInTheDocument();
+    await act(async () => finish());
+    expect({
+      active: controller.snapshot().active,
+      line: controller.currentLine("tree")?.text,
+    }).toEqual({ active: "right", line: "下" });
+  });
+  it("ツリーを操作中に機能のモーダルを開き、ツリーを閉じて右のウィンドウへ移ってからモーダルを閉じると、主のウィンドウが操作中になる", () => {
+    const controller = new BufferController();
+    const { views } = mount(controller, lines, { right: true });
+    ctrlW(views[1], "h");
+    const modal = { content: null, receiveKey: () => {} };
+    act(() => {
+      controller.openModal(modal);
+      controller.toggleTree();
+      controller.focus("right");
+    });
+    act(() => controller.closeModal(modal));
+    expect(controller.snapshot().active).toBe("main");
+    expect(views[1].hasFocus).toBe(true);
+  });
 });

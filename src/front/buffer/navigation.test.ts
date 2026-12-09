@@ -174,6 +174,35 @@ describe("タブごとの位置", () => {
       });
     },
   );
+  it.each([
+    ["開閉の項目が無い", {}],
+    ["開閉の値が真偽でない", { treeOpen: "closed" }],
+  ])("%s保存を読むと、ほかの位置はそのまま戻り、ツリーは開いて出る", (_, tree) => {
+    const saved = {
+      positions: [["/conversations/c1:main", { line: 3, column: 2, topLine: 1 }]],
+      right: { current: null, stack: [] },
+      active: "main",
+      commands: ["help"],
+      jumps: [],
+      rightWidth: 30,
+      ...tree,
+    };
+    const store = new PositionStore({
+      getItem: (key) => (key === "sukuna:positions:v1" ? JSON.stringify(saved) : null),
+      setItem: () => {},
+    });
+    expect({
+      position: store.position("/conversations/c1:main"),
+      commands: store.commands(),
+      width: store.rightWidth(),
+      treeOpen: store.treeOpen(),
+    }).toEqual({
+      position: { line: 3, column: 2, topLine: 1 },
+      commands: ["help"],
+      width: 30,
+      treeOpen: true,
+    });
+  });
   it("200 件を越えた位置と 50 件を越えた履歴は古いものから落とす", () => {
     const store = new PositionStore();
     for (let i = 0; i < 201; i += 1)

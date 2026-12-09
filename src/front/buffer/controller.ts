@@ -132,6 +132,7 @@ export type BufferSnapshot = {
   modal: FeatureModal | null;
   modalInsert: boolean;
   ime: "off" | "on" | "ascii";
+  treeOpen: boolean;
 };
 export type ImageModal = { urls: readonly string[]; index: number };
 export type FeatureModal = {
@@ -243,16 +244,20 @@ export class BufferController {
   private restoration: PendingJump | null = null;
   private imageReturn: ModalReturn | null = null;
   private modalReturn: ModalReturn | null = null;
+  private treeResize: ((change: () => void) => void) | null = null;
   constructor(options: ControllerOptions = {}) {
     this.options = { ...options };
     this.positions = options.positions ?? new PositionStore();
     this.right = new RightWindow(this.positions.right(), options.rightViews);
     this.jumps = new JumpHistory(this.positions);
     const active = this.positions.active();
+    const treeOpen = this.positions.treeOpen();
     this.state = {
       version: 0,
       active:
-        (active === "right" && !this.right.current) || active === NOTIFICATIONS_SIDE
+        (active === "right" && !this.right.current) ||
+        active === NOTIFICATIONS_SIDE ||
+        (active === "tree" && !treeOpen)
           ? "main"
           : active,
       mode: "NORMAL",
@@ -269,6 +274,7 @@ export class BufferController {
       modal: null,
       modalInsert: false,
       ime: "off",
+      treeOpen,
     };
     const builtins: [string, string, string, () => void][] = [
       ["open", "開く・実行する", "開く・戻る", () => this.open()],
@@ -291,6 +297,7 @@ export class BufferController {
         },
       ],
       ["right.close", "右を閉じる", "ウィンドウ", () => this.closeRight()],
+      ["tree.toggle", "ツリーを開く・閉じる", "ウィンドウ", () => this.toggleTree()],
       ["cmdline", "コマンド", "そのほか", () => this.openCommand()],
       [
         "prompt.open",
@@ -1108,6 +1115,10 @@ export class BufferController {
       else if (this.state.promptImage !== null) this.promptImagesFocus?.();
       return;
     }
+    if (back && this.closedTree(back.side)) {
+      this.focusMain();
+      return;
+    }
     const handle = back && this.window(back.side);
     if (!back?.position || !handle) return;
     this.focus(back.side);
@@ -1372,6 +1383,25 @@ export class BufferController {
     this.update({ active: "right" });
     this.focus("right");
   }
+  registerTreeResize(resize: (change: () => void) => void): () => void {
+    this.treeResize = resize;
+    return () => {
+      if (this.treeResize === resize) this.treeResize = null;
+    };
+  }
+  toggleTree(): void {
+    const open = !this.state.treeOpen;
+    const change = () => {
+      this.positions.setTreeOpen(open);
+      this.update({ treeOpen: open });
+    };
+    if (this.treeResize) this.treeResize(change);
+    else change();
+    if (this.state.active === "tree") this.focusMain();
+  }
+  private closedTree(side: string): boolean {
+    return side === "tree" && !this.state.treeOpen;
+  }
   closeRight(): void {
     const origin = this.right.current?.origin;
     this.cancelWindowRestoration("right");
@@ -1389,6 +1419,10 @@ export class BufferController {
     if (this.state.active === "right") this.focusMain();
   }
   private restoreInputFocus(origin: string): void {
+    if (this.closedTree(origin)) {
+      this.focusMain();
+      return;
+    }
     if (origin !== "right" || !this.rightUnavailable) {
       this.focus(origin);
       return;
@@ -1481,7 +1515,8 @@ export class BufferController {
       ...(info?.seqLine === undefined ? {} : { seqLine: info.seqLine }),
     });
   }
-  private pendingJump(jump: Jump): PendingJump {
+  private pendingJump(jump: Jump): PendingJump | null {
+    if (this.closedTree(jump.window)) return null;
     const handle = jump.window === "main" ? undefined : this.window(jump.window);
     return {
       opening: this.opening,
@@ -1527,10 +1562,13 @@ export class BufferController {
   async jumpBack(): Promise<void> {
     let opening = this.opening;
     let pending: PendingJump | null = null;
+    let discarded = false;
+    const interaction = this.interaction;
     await this.jumps.back(
       this.options.url ?? "/",
       {
         open: (url, jump) => {
+          discarded = this.closedTree(jump.window);
           this.changeScreen(url, jump.entry, true, jump);
           opening = this.opening;
           pending = this.restoration;
@@ -1541,6 +1579,10 @@ export class BufferController {
         place: (jump) => {
           if (this.opening !== opening || (pending !== null && this.restoration !== pending))
             return;
+          if (discarded || this.closedTree(jump.window)) {
+            if (this.interaction === interaction) this.focusMain();
+            return;
+          }
           if (pending === null) this.restoration = this.pendingJump(jump);
           this.restoreWindow(jump.window);
         },

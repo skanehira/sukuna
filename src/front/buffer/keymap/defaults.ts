@@ -42,6 +42,7 @@ const normal: [string, string][] = [
   ["<Space>g", "terminal.open"],
   ["<Space>h", "home"],
   ["<Space>u", "notifications.open"],
+  ["<Space>m", "tree.toggle"],
   ["<Space>x", "agent.stop"],
   ["i", "prompt.open"],
   ["a", "prompt.open"],

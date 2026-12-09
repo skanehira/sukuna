@@ -33,6 +33,7 @@ const schema = z.object({
   commands: z.array(z.string()),
   jumps: z.array(jumpSchema),
   rightWidth: z.number().catch(RIGHT_WIDTH.base),
+  treeOpen: z.boolean().catch(true),
 });
 export type SavedPosition = z.infer<typeof positionSchema>;
 export type Jump = z.infer<typeof jumpSchema>;
@@ -49,6 +50,7 @@ export class PositionStore {
     commands: [],
     jumps: [],
     rightWidth: RIGHT_WIDTH.base,
+    treeOpen: true,
   };
   private cancelTimer: (() => void) | null = null;
   private storage?: StoragePort;
@@ -70,6 +72,7 @@ export class PositionStore {
         commands: [],
         jumps: [],
         rightWidth: RIGHT_WIDTH.base,
+        treeOpen: true,
       };
     }
   }
@@ -95,6 +98,13 @@ export class PositionStore {
   }
   setRightWidth(width: number): void {
     this.data.rightWidth = width;
+    this.changed();
+  }
+  treeOpen(): boolean {
+    return this.data.treeOpen;
+  }
+  setTreeOpen(open: boolean): void {
+    this.data.treeOpen = open;
     this.changed();
   }
   active(): string {

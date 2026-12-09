@@ -385,7 +385,7 @@ describe("部品のウィンドウの Space の候補", () => {
       register(controller, "search.open", ["list"]);
     });
     press(window, "<Space>");
-    expect(choices()).toBe("Spacel stock.listf search.open");
+    expect(choices()).toBe("Spacel stock.listf search.openm ツリーを開く・閉じる");
   });
   it("行を選んで Space を押すと、選択の割り当ても既定の割り当ての順に候補に出す", () => {
     const { controller, window } = setup([text("一行目"), text("二行目")]);
@@ -394,7 +394,7 @@ describe("部品のウィンドウの Space の候補", () => {
       register(controller, "stock.publish", ["list"]);
     });
     press(window, "V<Space>");
-    expect(choices()).toBe("Spacel stock.lists +送る");
+    expect(choices()).toBe("Spacel stock.lists +送るm ツリーを開く・閉じる");
   });
 });
 

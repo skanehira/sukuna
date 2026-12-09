@@ -51,7 +51,8 @@ export function Layout({
     controller.snapshot,
   );
   useEffect(() => controller.start(), [controller]);
-  const treeWidth = tree === undefined ? 0 : TREE_WIDTH;
+  const treeShown = tree !== undefined && state.treeOpen;
+  const treeWidth = treeShown ? TREE_WIDTH : 0;
   const [remembered, setRemembered] = useState(() => controller.positions.rightWidth());
   const [rowWidth, setRowWidth] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -84,9 +85,15 @@ export function Layout({
         last = width;
       });
       observer.observe(element);
-      return () => observer.disconnect();
+      const unregister = controller.registerTreeResize((change) =>
+        resizeKeepingScroll(RESIZED_WINDOWS, change),
+      );
+      return () => {
+        observer.disconnect();
+        unregister();
+      };
     },
-    [resizeKeepingScroll],
+    [controller, resizeKeepingScroll],
   );
   const endDragOnClose = useCallback((element: HTMLDivElement | null) => {
     pane.current = element;
@@ -104,7 +111,11 @@ export function Layout({
       if (!moved && move.clientX === startX) return;
       moved = true;
       const rowRem = (row.current?.getBoundingClientRect().width ?? 0) / rem;
-      const width = shownRightWidth(startWidth + (startX - move.clientX) / rem, rowRem, treeWidth);
+      const width = shownRightWidth(
+        startWidth + (startX - move.clientX) / rem,
+        rowRem,
+        tree !== undefined && controller.snapshot().treeOpen ? TREE_WIDTH : 0,
+      );
       resizeKeepingScroll(RESIZED_WINDOWS, () => remember(width));
     };
     const stop = () => {
@@ -145,15 +156,19 @@ export function Layout({
         }}
       >
         <div ref={observeRow} className="relative flex min-h-0 flex-1 overflow-hidden">
-          {tree === undefined ? null : (
+          {treeShown ? (
             <div
               className="flex min-h-0 shrink-0 flex-col bg-ground"
               style={{ width: `${TREE_WIDTH}rem` }}
             >
               {tree}
             </div>
-          )}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col border-l border-line">{main}</div>
+          ) : null}
+          <div
+            className={`flex min-h-0 min-w-0 flex-1 flex-col ${treeShown ? "border-l border-line" : ""}`}
+          >
+            {main}
+          </div>
           {rightNode === undefined || rightNode === null ? null : (
             <div
               ref={endDragOnClose}

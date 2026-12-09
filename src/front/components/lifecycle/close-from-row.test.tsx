@@ -473,6 +473,21 @@ it("一覧の行から開いた締めくくりを、ツリーの同じ会話の�
   expect(closeRequests(app.requests)).toEqual([]);
 });
 
+it("ツリーの行の dd で締めくくりの確認を開き、Space m でツリーを閉じてから q で確認を閉じると、主のウィンドウが操作中になる", async () => {
+  const app = mount("/");
+  await find(tree, "会話: 予約 API の壁打ち");
+  key(choose(tree, "会話: 予約 API の壁打ち"), "d", "d");
+  const right = closing("予約 API の壁打ち");
+  await find(right, "やめて戻る");
+  await waitFor(() => expect(editor(right).hasFocus).toBe(true));
+  key(editor(right), " ", "m");
+  expect(screen.queryByRole("region", { name: tree })).toBeNull();
+  key(editor(right), "q");
+  await waitFor(() => expect(app.controller.right.current).toBeNull());
+  expect(app.controller.snapshot().active).toBe("main");
+  expect(closeRequests(app.requests)).toEqual([]);
+});
+
 it.each([
   ["一覧", inboxTitle, "#42 在庫の引き当て"],
   ["ツリー", tree, "#42 在庫の引き当て"],
