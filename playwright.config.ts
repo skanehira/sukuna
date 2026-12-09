@@ -17,7 +17,18 @@ export default defineConfig({
     baseURL: `http://localhost:${port}`,
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      testIgnore: "phone.spec.ts",
+      use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "phone",
+      testMatch: "phone.spec.ts",
+      use: { ...devices["iPhone 13"], browserName: "chromium" },
+    },
+  ],
   webServer: {
     command: `bash e2e/start-server.sh ${port}`,
     env: { SUKUNA_E2E_CREATED_HOME: createdHome },

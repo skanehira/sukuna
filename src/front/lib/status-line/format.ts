@@ -54,12 +54,14 @@ function model(values: PublicStatusLine): string {
     .join(", ");
 }
 
-export function formatStatusLine({
+export type StatusLineElement = { name: string; value: string };
+
+export function statusLineElements({
   conversation,
   windows,
   now,
   timeZone,
-}: StatusLineInput): string {
+}: StatusLineInput): StatusLineElement[] {
   const usage = windows
     ? [
         ...usageWindow("5h", windows.fiveHour, now, timeZone),
@@ -68,15 +70,31 @@ export function formatStatusLine({
     : "";
   const elements = conversation
     ? [
-        conversation.apiDurationMs === null ? "" : duration(conversation.apiDurationMs),
-        conversation.costUsd === null ? "" : cost(conversation.costUsd),
-        conversation.contextPercent === null
-          ? ""
-          : `ctx:${Math.floor(conversation.contextPercent)}%`,
-        usage,
-        model(conversation),
-        conversation.sessionId === null ? "" : `sid:${conversation.sessionId.slice(0, 8)}`,
+        {
+          name: "経過時間",
+          value: conversation.apiDurationMs === null ? "" : duration(conversation.apiDurationMs),
+        },
+        { name: "料金", value: conversation.costUsd === null ? "" : cost(conversation.costUsd) },
+        {
+          name: "コンテキスト",
+          value:
+            conversation.contextPercent === null
+              ? ""
+              : `ctx:${Math.floor(conversation.contextPercent)}%`,
+        },
+        { name: "利用枠", value: usage },
+        { name: "モデル", value: model(conversation) },
+        {
+          name: "セッション",
+          value: conversation.sessionId === null ? "" : `sid:${conversation.sessionId.slice(0, 8)}`,
+        },
       ]
-    : [usage];
-  return elements.filter((element) => element !== "").join(" | ");
+    : [{ name: "利用枠", value: usage }];
+  return elements.filter((element) => element.value !== "");
+}
+
+export function formatStatusLine(input: StatusLineInput): string {
+  return statusLineElements(input)
+    .map((element) => element.value)
+    .join(" | ");
 }

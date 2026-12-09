@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "neverthrow";
 import { unavailableRunnerError } from "../../../../shared/ipc";
-import { ProjectRunBusy, type Conversation } from "../domain/conversation-store";
+import { ProjectRunBlocked, ProjectRunBusy, type Conversation } from "../domain/conversation-store";
 import type { ConversationRuntime, DeliveryError, OperationError, SendInput } from "./runtime";
 import { prepareAcceptance, type PreparedDelivery } from "./run-options";
 import { conflict } from "./runtime";
@@ -19,9 +19,14 @@ function resumable(c: Conversation | null, by: ResumeSource): c is Conversation 
   return (
     c.runState === "failed" ||
     c.runState === "usage_limited" ||
-    (c.runState === "stopped" && c.stopReason === "restarted")
+    (c.runState === "stopped" && c.stopReason === "restarted") ||
+    (by === "developer" && stoppedByDeveloper(c))
   );
 }
+function stoppedByDeveloper(c: Conversation): boolean {
+  return c.runState === "stopped" && c.stopReason === "user";
+}
+const removedProject = "プロジェクトの登録が解除されています";
 
 export function resume(
   this: ConversationRuntime,
@@ -88,6 +93,8 @@ export function resume(
       )
         .catch((error: unknown) => {
           if (error instanceof ProjectRunBusy) checks.onProjectBusy?.();
+          else if (error instanceof ProjectRunBlocked && stoppedByDeveloper(c))
+            return err(conflict(removedProject));
           throw error;
         })
         .finally(() => release?.());

@@ -808,9 +808,9 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | プロジェクトの色の並びと、登録した順からの割り当て | UI | `src/front/lib/project-color.ts` | 作る |
 | 一覧の画面。ボードの部品で描く。完了のカラムの畳みの展開、issue のカードの `cc`、会話のカードと issue のカードの `dd` (完了のカラムの会話のカードのメッセージ、会話を閉じる操作の口を呼ぶ、取り下げの確認を出す、閉じた issue のカードの worktree を消す確認と、消したあとの読み直し・選んだ worktree の解除・右のウィンドウ「worktree」の取り直し、スレッドが判断を待つ閉じた issue のカードのメッセージ) | UI | `src/front/pages/inbox.tsx` | 足す |
 | プロジェクトの画面。ボードの部品で描く。完了のカラムの畳みの展開、issue のカードの `cc`、応答のカラムの「会話を始める」のカード、完了のカラムの会話のカードの `dd` のメッセージ、完了と取り下げの issue のカードの `dd` (残した worktree を消す確認、消したあとの読み直し、選んだ worktree の解除、右のウィンドウ「worktree」の取り直し、残した worktree の無いカードのメッセージ) | UI | `src/front/pages/project.tsx` | 足す |
-| 一覧とプロジェクトの画面に、worktree を消す API (`features/worktree-terminal.md` の `DELETE /api/worktrees/:id`。`src/front/lib/worktree-api.ts` の削除) を呼ぶ口と、タブの選んだ worktree (`src/front/lib/worktree-location.ts` の `WorktreeSelection`) を渡す。プロジェクトの画面には、会話を始める API (`features/conversation.md` の `POST /api/conversations`) を呼ぶ口も渡す | UI | `src/front/main.tsx` | 足す |
+| 一覧とプロジェクトの画面に、worktree を消す API (`features/worktree-terminal.md` の `DELETE /api/worktrees/:id`。`src/front/lib/worktree-api.ts` の削除) を呼ぶ口と、タブの選んだ worktree (`src/front/lib/worktree-location.ts` の `WorktreeSelection`) を渡す。プロジェクトの画面には、会話を始める API (`features/conversation.md` の `POST /api/conversations`) を呼ぶ口も渡す | UI | `src/front/desktop.tsx` | 足す |
 | 左のツリー。部品のウィンドウで描く。要対応のセクション、見出しの件数と色の四角、題名の前の記号と字下げ、開いている行の地と太字、`会話: <題名>` の行と issue の行の `dd`。ターミナルの行と、その `Enter` (ターミナルを開く口を呼ぶ) と `dd` (終える確認、終える API、読み直し) | UI | `src/front/components/tree.tsx` | 足す |
-| ツリーに、ターミナルを開く口と終える API を呼ぶ口を渡す | UI | `src/front/main.tsx` | 足す |
+| ツリーに、ターミナルを開く口と終える API を呼ぶ口を渡す | UI | `src/front/desktop.tsx` | 足す |
 | ボードの取得 (`project` と `closed` を付けた取得を含む)、`changed` を受けた読み直し (1 秒のまとめ)。閉じる・取り下げるが成功した直後の読み直し | UI | `src/front/lib/inbox-store.ts` | 足す |
 | 通知の有効化・購読・タブの題名 | UI | `src/front/lib/notifications.ts` | 足す |
 | Service Worker (表示・取り下げ・選んだときの遷移)。ビルドで `/sw.js` に出力する | UI | `src/front/sw.ts` | 作る |

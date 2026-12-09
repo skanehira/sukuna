@@ -63,7 +63,7 @@ export function implementationInstruction(
 ) {
   const introduction = `#${issue.number}「${issue.title}」を実装してください。
 
-- 手順は dev-impl のスキル (~/.claude/skills/dev-impl/SKILL.md) に従ってください。扱う issue はこの 1 件だけで、並列にはしません。
+- 手順は dev-impl のスキルに従ってください。Skill ツールで読み込んでください。扱う issue はこの 1 件だけで、並列にはしません。
 - この issue はアプリ sukuna が管理しています。GitHub の issue・ラベル・Project は使わず、issue の読み書きは mcp__sukuna__ のツールで行ってください。スキルの手順は、下の表のとおりに読み替えてください。
 - 作業ディレクトリ ${tree.path} は、この issue のための worktree で、ブランチ ${tree.branch} を開いています。ブランチを切り替えず、ここで実装してください。worktree を消さないでください。
 - 検証のサーバーのポートは、対象のリポジトリの基準のポートに ${tree.portSlot * 10} を足した値を使ってください。
