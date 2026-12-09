@@ -240,6 +240,7 @@ const MD_MERMAID = mk([
   ["code", "```", { mermaid: true }],
   ["text", "在庫を引き当ててから 30 分のうちに支払いが無ければ、引き当てを戻します。"],
 ]);
+const MD_MERMAID_TALL = MD_MERMAID.map((l) => (l.mermaid ? { ...l, mermaid: "tall" } : l));
 const CONV = mk([
   ["you", "あなた"],
   ["text", "予約 API を作りたい。まず必要な機能を整理して。"],
@@ -834,8 +835,10 @@ class MdImageWidget extends WidgetType {
     return box;
   }
 }
-/* Mermaid の図。縦に 6 段の図を、元の大きさの SVG で描く */
+/* Mermaid の図。縦に 6 段の図を、行の幅とウィンドウの表示の高さの半分に収まるように縮めて描く */
 const MERMAID_STEPS = ["空き枠を検索", "枠を選ぶ", "在庫を引き当てる", "支払いを受ける", "予約を確定する", "確認のメールを送る"];
+/* 縦に長い図 (モーダルで元の大きさのままスクロールする例) */
+const MERMAID_TALL = [...MERMAID_STEPS, "入金を確かめる", "在庫を減らす", "出荷を指示する", "配送を追う", "受け取りを確かめる", "レビューを頼む"];
 function mermaidSvg(steps = MERMAID_STEPS) {
   const w = 240, box = 36, gap = 40, h = steps.length * (box + gap) - gap + 32;
   const parts = steps.map((t, i) => {
@@ -846,11 +849,17 @@ function mermaidSvg(steps = MERMAID_STEPS) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${parts}</svg>`;
 }
 class MermaidWidget extends WidgetType {
-  eq() { return true; }
+  constructor(steps) { super(); this.steps = steps; }
+  eq(o) { return o.steps === this.steps; }
   toDOM() {
     const box = document.createElement("div");
     box.className = "app-mermaid";
-    box.innerHTML = mermaidSvg();
+    box.setAttribute("data-sketch-change", "mermaid:ウィンドウの高さの半分に縮めた図");
+    box.innerHTML = mermaidSvg(this.steps);
+    const svg = box.querySelector("svg");
+    /* スケッチの主のウィンドウは高さが約 640px なので、その半分を上限にする */
+    svg.style.maxHeight = "320px";
+    svg.style.width = "auto";
     return box;
   }
 }
@@ -889,7 +898,7 @@ function decorate(lines, doc, demo) {
     if (demo === "normal" && l.id === "d1") b.add(line.from + 4, line.from + 5, Decoration.mark({ attributes: { "data-sketch-change": "165:カーソル" } }));
     if (l.mdImage && line.length) b.add(line.from, line.to, Decoration.mark({ class: "text-accent" }));
     if (l.mdImage) b.add(line.to, line.to, Decoration.widget({ widget: new MdImageWidget("変更後 (予約の一覧)"), block: true, side: 1 }));
-    if (l.mermaid) b.add(line.to, line.to, Decoration.widget({ widget: new MermaidWidget(), block: true, side: 1 }));
+    if (l.mermaid) b.add(line.to, line.to, Decoration.widget({ widget: new MermaidWidget(l.mermaid === "tall" ? MERMAID_TALL : MERMAID_STEPS), block: true, side: 1 }));
     if ((l.k === "you" || l.k === "ai") && line.length) b.add(line.from, line.to, Decoration.mark({ class: "inline-block rounded px-1.5 leading-4 text-[12px] font-bold " + (l.k === "you" ? "bg-accent text-surface" : "bg-raised text-ink") }));
     if (l.k === "bar") { let p = line.from; l.parts.forEach((w, m) => { if (w) b.add(p, p + w, Decoration.mark({ class: BAR[m] })); p += w; }); }
     else if (l.k === "flow") { let p = line.from; l.parts.forEach(([st, t]) => { b.add(p, p + t.length + 2, Decoration.mark({ class: st === "doing" ? "text-ink font-bold" : st === "done" ? "text-ink" : "" })); b.add(p, p + 1, Decoration.mark({ class: ST[st][1] })); p += t.length + 2 + 5; }); }
@@ -1765,7 +1774,7 @@ function PC() {
     : working ? [...(chatWorking && v.s === "conv" ? WORKING_CHAT : thinking ? WORKING_THINKING : WORKING), ...queue.map((q) => ({ k: "queued", t: `届く前の指示: ${q.text}`, queued: q.id }))]
     : toolResultsDemo ? TOOL_RESULTS
     : mdImagesDemo ? MD_IMAGES
-    : mermaidDemo ? MD_MERMAID
+    : mermaidDemo ? (showMermaid === "tall" ? MD_MERMAID_TALL : MD_MERMAID)
     : rich ? [...CONV.flatMap((l) => (l.id === "q2" ? [l, ...(answers.q2 ? [{ k: "text", t: `→ あなたの回答${ansSent ? "" : " (まだ送っていない)"}: ${answers.q2}` }] : [])]
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
@@ -2237,7 +2246,7 @@ function PC() {
   const backHint = rstack.length || right === "task" ? [["Ctrl+h", "前の表示へ"]] : [];
   const tabHint = v.s === "issue" ? [["Ctrl+l", `${TABS[((v.tab || 0) + 1) % TABS.length]}へ`], ["Ctrl+h", `${TABS[((v.tab || 0) + TABS.length - 1) % TABS.length]}へ`]] : [];
   const hints = confirm ? [["y", "実行する"], ["n", "やめる"]]
-    : viewer ? (viewer.n > 1 ? [["Ctrl+n", "次の画像"], ["Ctrl+p", "前の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]])
+    : viewer ? (viewer.n > 1 ? [["Ctrl+n", viewer.diagram ? "次の図" : "次の画像"], ["Ctrl+p", viewer.diagram ? "前の図" : "前の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]])
     : mode === "TERMINAL" ? [["Ctrl+]", "Normal へ"]]
     : focus === "prompt" && mode === "IMAGE" ? [["h l", "選ぶ"], ["d", "外す"], ["Enter", "開く"], ["Ctrl+w k", "本文へ"]]
     : focus === "prompt" ? [["Ctrl+w k", "会話へ移る (入力欄は開いたまま)"]]
@@ -2326,9 +2335,13 @@ function PC() {
         </div>
       )}
       {viewer && (
-        <div role="dialog" aria-label={`画像 ${viewer.k} / ${viewer.n}`} data-sketch-change="image-modal:画像のモーダル" onMouseDown={(e) => { if (e.target === e.currentTarget) setViewer(null); }} className="absolute inset-x-0 top-0 bottom-14 z-20 flex flex-col items-center justify-center gap-2 p-8" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
-          <p className="text-[13px] font-bold text-ground flex items-baseline gap-4">画像 {viewer.k} / {viewer.n}<span data-sketch-change="statusline:キーの案内" className="text-[12px] font-normal">{(viewer.n > 1 ? [["Ctrl+n", "次の画像"], ["Ctrl+p", "前の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]]).map(([k, d]) => <span key={k} className="mr-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
-          <img src={SHOTS[(viewer.k - 1) % SHOTS.length].replace("width%3D'320'%20height%3D'180'", "width%3D'1280'%20height%3D'720'")} alt={`画像 ${viewer.k} / ${viewer.n}`} className="min-h-0 max-w-full rounded border border-line" style={{ maxHeight: "calc(100% - 2rem)" }} />
+        <div role="dialog" aria-label={`${viewer.diagram ? "図" : "画像"} ${viewer.k} / ${viewer.n}`} data-sketch-change={viewer.diagram ? "mermaid:図のモーダル" : "image-modal:画像のモーダル"} onMouseDown={(e) => { if (e.target === e.currentTarget) setViewer(null); }} className="absolute inset-x-0 top-0 bottom-14 z-20 flex flex-col items-center justify-center gap-2 p-8" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
+          <p className="text-[13px] font-bold text-ground flex items-baseline gap-4">{viewer.diagram ? "図" : "画像"} {viewer.k} / {viewer.n}<span data-sketch-change="statusline:キーの案内" className="text-[12px] font-normal">{[...(viewer.n > 1 ? [["Ctrl+n", viewer.diagram ? "次の図" : "次の画像"], ["Ctrl+p", viewer.diagram ? "前の図" : "前の画像"]] : []), ...(viewer.tall ? [["j / k / h / l", "動かす"]] : []), ["Esc", "閉じる"]].map(([k, d]) => <span key={k} className="mr-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
+          {viewer.diagram && viewer.tall
+            ? <div className="min-h-0 w-full flex-1 overflow-auto rounded border border-line bg-ground p-4" style={{ maxHeight: "calc(100% - 2rem)" }}><img src={"data:image/svg+xml;utf8," + encodeURIComponent(mermaidSvg(MERMAID_TALL))} alt={`図 ${viewer.k} / ${viewer.n}`} className="mx-auto block max-w-none" /></div>
+            : viewer.diagram
+            ? <img src={"data:image/svg+xml;utf8," + encodeURIComponent(mermaidSvg())} alt={`図 ${viewer.k} / ${viewer.n}`} className="min-h-0 max-w-full rounded border border-line bg-ground p-4" style={{ height: "calc(100% - 2rem)", width: "auto" }} />
+            : <img src={SHOTS[(viewer.k - 1) % SHOTS.length].replace("width%3D'320'%20height%3D'180'", "width%3D'1280'%20height%3D'720'")} alt={`画像 ${viewer.k} / ${viewer.n}`} className="min-h-0 max-w-full rounded border border-line" style={{ maxHeight: "calc(100% - 2rem)" }} />}
         </div>
       )}
       {starter && (() => {
@@ -2845,6 +2858,8 @@ const SKETCH_VIEWS = {
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
   "pc-conv--markdown-image": pc(CONV_V, null, { once: { "pc.mdImages": true } }),
   "pc-conv--mermaid": pc(CONV_V, null, { once: { "pc.mermaid": true } }),
+  "pc-conv--mermaid-modal": pc(CONV_V, null, { once: { "pc.mermaid": true, "pc.viewer": { k: 1, n: 1, diagram: true } } }),
+  "pc-conv--mermaid-modal-tall": pc(CONV_V, null, { once: { "pc.mermaid": "tall", "pc.viewer": { k: 1, n: 1, diagram: true, tall: true } } }),
   "pc-conv--tool-group-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true } } }),
   "pc-conv--tool-results-open": pc(CONV_V, null, { once: { "pc.toolResults": true, "pc.openResults": { tools: true, bash: true } } }),
   "pc-conv--visual": pc(CONV_V, null, { once: { "pc.bufferDemo": "visual" } }),
