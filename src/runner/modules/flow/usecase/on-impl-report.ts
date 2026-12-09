@@ -15,6 +15,7 @@ import {
   issueHistoryPoint,
   readyDetails,
 } from "../domain/impl-history";
+import { ciFailureOutcome } from "../domain/ci-failure";
 import { firstLine } from "./on-report";
 import { moveStateWithin } from "./move-state";
 
@@ -155,15 +156,19 @@ export function createImplementationReports(
               const result = moveStateWithin(flow, { issueId: issue.id, trigger, detail }, now);
               if (result.kind !== "moved") throw conflict;
             };
-            const stage = (value: "review" | "pr" | "ci" | "merge") => {
+            const stage = (
+              value:
+                | { stage: "review" | "pr" | "ci" | "merge" }
+                | { stage: "ci_fix"; round: number },
+            ) => {
               const last = current.events.findLast((event) => event.type === "stage_changed");
-              if ((last?.payload as { stage?: string } | undefined)?.stage !== value)
-                append("stage_changed", { stage: value });
+              if (JSON.stringify(last?.payload) !== JSON.stringify(value))
+                append("stage_changed", value);
             };
 
             switch (name) {
               case "report_stage":
-                stage(issueToolSchemas.report_stage.parse(input).stage);
+                stage({ stage: issueToolSchemas.report_stage.parse(input).stage });
                 return "記録しました";
               case "report_ready_for_merge": {
                 const { head_sha, rebased, summary } =
@@ -185,22 +190,28 @@ export function createImplementationReports(
                   return stopForMerge;
                 }
                 if (project.usesGithub) {
-                  stage("ci");
+                  stage({ stage: "ci" });
                   return "CI を待って merge してください";
                 }
                 return "merge してください";
               }
               case "report_ci_failed": {
-                const { checks, timed_out, summary } =
+                const { checks, timed_out, needs_human, summary } =
                   issueToolSchemas.report_ci_failed.parse(input);
-                append("ci_failed", { checks, timedOut: timed_out, summary });
-                move(
-                  "ci_failed",
-                  timed_out
-                    ? "CI が 60 分で終わりませんでした"
-                    : checks.map(({ name }) => name).join("、"),
-                );
-                return "停止中にしました。番を終えてください";
+                const needsHuman = needs_human ?? null;
+                const outcome = ciFailureOutcome(current.events, {
+                  checks,
+                  timedOut: timed_out,
+                  needsHuman,
+                });
+                const fixRound = outcome.kind === "fix" ? outcome.round : null;
+                append("ci_failed", { checks, timedOut: timed_out, needsHuman, fixRound, summary });
+                if (outcome.kind === "stop") {
+                  move("ci_failed", outcome.detail);
+                  return "停止中にしました。番を終えてください";
+                }
+                stage({ stage: "ci_fix", round: outcome.round });
+                return `CI の失敗を直してください (${outcome.round} 回目)。直して push したら、report_ready_for_merge を呼び直してください`;
               }
               case "report_needs_human": {
                 const { questions, summary } = issueToolSchemas.report_needs_human.parse(input);

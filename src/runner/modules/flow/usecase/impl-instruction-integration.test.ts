@@ -90,6 +90,7 @@ it("許可後の CI 失敗に指示を送ると、同じ PR の rebase 報告に
             number: 42,
             checks: [{ name: "検査", bucket: "fail" }],
             timed_out: false,
+            needs_human: "CI の実行環境の障害です",
             summary: "CI 失敗",
           }),
           { end: "success" },
@@ -135,6 +136,7 @@ it("CI 失敗の止まった会話へ指示を送ると実装中に戻り、作�
             number: 42,
             checks: [{ name: "検査", bucket: "fail" }],
             timed_out: false,
+            needs_human: "CI の実行環境の障害です",
             summary: "失敗",
           }),
           { end: "success" },
@@ -293,6 +295,7 @@ it.each([
             number: 42,
             checks: [{ name: "build", bucket: "fail" }],
             timed_out: false,
+            needs_human: "CI の実行環境の障害です",
             summary,
           });
     useAgent(

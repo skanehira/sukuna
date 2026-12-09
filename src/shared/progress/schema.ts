@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { stages } from "../activity/stage";
 
 export const taskStatusSchema = z.enum(["pending", "in_progress", "completed", "blocked"]);
 const shareSchema = z.strictObject({
@@ -95,7 +96,7 @@ export const progressResponseSchema = z.strictObject({
   conversationId: z.string().nullable(),
   activity: z
     .strictObject({
-      stage: z.enum(["reply", "triage", "design", "implement", "review", "pr", "ci", "merge"]),
+      stage: z.enum(stages),
       stageLabel: z.string(),
       stageStartedAt: z.number(),
       lastAction: z.string(),
