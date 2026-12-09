@@ -6,6 +6,7 @@ import type { BufferController } from "../../buffer/controller";
 import type { Quote, StockItem } from "../../../shared/stock";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
+import { quoteSummary } from "../../lib/stock/quote";
 import type { StockSession } from "../../lib/stock/session";
 import { ItemWindow } from "../../items/ItemWindow";
 
@@ -13,21 +14,6 @@ export const stockView = "stock-list";
 export type PublishStock = (ids: string[]) => Promise<PublishResponse | undefined>;
 
 const firstLine = (value: string) => value.split(/\r?\n/, 1)[0];
-
-export function quoteSummary(quote: Quote): string {
-  switch (quote.kind) {
-    case "conversation":
-      return "会話";
-    case "file":
-      return `${quote.path}:${quote.start.line}`;
-    case "design_diff":
-      return `設計 ${quote.path}:${quote.start.line}`;
-    case "pr_diff":
-      return `PR ${quote.path}:${quote.start.line}`;
-    case "terminal":
-      return "ターミナル";
-  }
-}
 
 export function quotePreview(quote: Quote): LineInfo[] {
   return quote.text

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import {
@@ -10,6 +10,8 @@ import {
   userMessage,
 } from "../phone.test-support";
 import { ConversationApiError } from "../../lib/conversation/api";
+import type { Event } from "../../lib/conversation/types";
+import type { ServerMessage } from "../../../shared/ws";
 import { ConversationScreen } from "./ConversationScreen";
 
 const scrolled: Element[] = [];
@@ -1090,4 +1092,349 @@ it("AI が作業中に書いて「止めて送る」を押すと、止めて届�
   expect(fixture.api.send.mock.calls.map(([, body]) => [body.text, body.mode])).toEqual([
     ["方針を変えて", "interrupt"],
   ]);
+});
+
+function selectText(text: string, from: number, to: number) {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node && node.textContent !== text) node = walker.nextNode();
+  if (!node) throw new Error(`文字列「${text}」がありません`);
+  const range = document.createRange();
+  range.setStart(node, from);
+  range.setEnd(node, to);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+it("（US-081）AI の回答の文字を選んで質問を書いてストックし、ストックのシートから送る", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    userMessage(1, "期限を決めて"),
+    assistantText(2, "期限は **30 分** です"),
+  ]);
+  await open(fixture);
+
+  selectText("30 分", 0, 4);
+  fireEvent.click(await screen.findByRole("button", { name: "質問" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "質問" }), {
+    target: { value: "延ばせますか?" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "ストックする" }));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "この会話" }));
+  fireEvent.click(screen.getByRole("button", { name: "ストック (1 件)" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "全部送る" }));
+  });
+
+  expect(fixture.stockApi.add.mock.calls).toEqual([
+    [
+      "c1",
+      {
+        kind: "question",
+        text: "延ばせますか?",
+        quote: {
+          kind: "conversation",
+          mode: "char",
+          text: "30 分",
+          start: { seq: 2, line: 0, col: 6 },
+          end: { seq: 2, line: 0, col: 10 },
+        },
+      },
+    ],
+  ]);
+  expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "all" }]]);
+});
+
+it("AI の発言の文字を選んだあとに開発者の発言を選び直すと、選んだ範囲の帯と「質問」「指示」を消す", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    userMessage(1, "期限を決めて"),
+    assistantText(2, "期限は **30 分** です"),
+  ]);
+  await open(fixture);
+  selectText("30 分", 0, 4);
+  expect((await screen.findByText(/^選んだ範囲/)).textContent).toBe("選んだ範囲: 30 分");
+
+  selectText("期限を決めて", 0, 6);
+
+  await waitFor(() =>
+    expect({
+      selected: document.getSelection()!.toString(),
+      band: screen.queryByText(/^選んだ範囲/)?.textContent ?? null,
+    }).toEqual({ selected: "期限を決めて", band: null }),
+  );
+});
+
+it("ストックのシートで「質問だけ」を押すと、質問のストックだけを送る", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  await fixture.stockApi.add("c1", {
+    kind: "question",
+    text: "延ばせますか?",
+    quote: { kind: "terminal", mode: "line", text: "" },
+  });
+  await open(fixture);
+  fireEvent.click(screen.getByRole("button", { name: "この会話" }));
+  fireEvent.click(await screen.findByRole("button", { name: "ストック (1 件)" }));
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "質問だけ" }));
+  });
+
+  expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "questions" }]]);
+});
+
+it("残りの無い会話を締めくくると、確かめずに閉じて一覧へ戻り、「会話を閉じました。検索から開き直せます」を出す", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  const navigation = createMemoryNavigation("/conversations/c1");
+  await act(async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <ConversationScreen
+          id="c1"
+          tail={false}
+          services={fixture.services}
+          navigation={navigation}
+        />
+      </SWRConfig>,
+    );
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "この会話" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "会話を締めくくる" }));
+  });
+
+  expect(fixture.lifecycle.close.mock.calls).toEqual([["c1", false]]);
+  expect(vi.mocked(fixture.services.flash).mock.calls).toEqual([
+    ["会話を閉じました。検索から開き直せます"],
+  ]);
+  expect(navigation.current()).toBe("/");
+});
+
+it("会話を締めくくるときに残りを確かめられないと、「この会話」のシートを閉じて失敗の文を出し、会話に留まる", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  fixture.lifecycle.closingSummary.mockRejectedValueOnce(new Error("サーバーにつながりません"));
+  await open(fixture);
+
+  fireEvent.click(screen.getByRole("button", { name: "この会話" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "会話を締めくくる" }));
+  });
+
+  expect({
+    sheets: screen.queryAllByRole("dialog").length,
+    message: screen.getByRole("alert").textContent,
+  }).toEqual({ sheets: 0, message: "サーバーにつながりません" });
+});
+
+it("作業中で残りのある会話を締めくくると、残りを並べたシートを出し、「AI を止めて、この会話を閉じる」で止めて閉じる", async () => {
+  const fixture = conversationFixture(snapshot({ runState: "working" }), [
+    userMessage(1, "始めて"),
+  ]);
+  fixture.lifecycle.closingSummary.mockResolvedValue({
+    runState: "working",
+    remaining: {
+      uncommitted: { ok: true, items: ["src/a.ts", "src/b.ts"], more: 1 },
+      unpushed: { ok: true, count: 2, upstream: false },
+      stock: { questions: 1, instructions: 2 },
+      runningThreads: [{ id: "t1", title: "期限の質問", runState: "working" }],
+    },
+    git: true,
+  });
+  await open(fixture);
+
+  fireEvent.click(screen.getByRole("button", { name: "この会話" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "会話を締めくくる" }));
+  });
+  const sheet = screen.getByRole("dialog", { name: "会話を閉じますか?" });
+  expect(
+    within(within(sheet).getByRole("list", { name: "残っているもの" }))
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual([
+    "AI の作業作業中です。閉じると止めます",
+    "未コミットの変更3 件 (src/a.ts ほか 2 件)",
+    "未 push のコミット2 件 (上流のブランチなし)",
+    "未送信のストック質問 1 件、指示 2 件",
+    "動いているスレッド1 件 (期限の質問)。閉じると止めます",
+  ]);
+  await act(async () => {
+    fireEvent.click(within(sheet).getByRole("button", { name: "AI を止めて、この会話を閉じる" }));
+  });
+
+  expect(fixture.lifecycle.close.mock.calls).toEqual([["c1", true]]);
+});
+
+it("スレッドの会話で「閉じるだけ」を押すと、スレッドを閉じて元の会話へ戻り、「スレッドを閉じました。元の箇所の印から開けます」を出す", async () => {
+  const fixture = conversationFixture(snapshot({ id: "t1", kind: "thread" }), [
+    userMessage(1, "期限は延ばせますか?"),
+  ]);
+  const navigation = createMemoryNavigation("/conversations/c1?thread=t1");
+  await act(async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <ConversationScreen
+          id="t1"
+          tail={false}
+          parent="c1"
+          services={fixture.services}
+          navigation={navigation}
+        />
+      </SWRConfig>,
+    );
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "この会話" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "閉じるだけ" }));
+  });
+
+  expect(fixture.stockApi.close.mock.calls).toEqual([["t1"]]);
+  expect(vi.mocked(fixture.services.flash).mock.calls).toEqual([
+    ["スレッドを閉じました。元の箇所の印から開けます"],
+  ]);
+  expect(navigation.current()).toBe("/conversations/c1");
+});
+
+it("スレッドの会話で「確定事項の案を求める」を押すと、そのスレッドの確定事項の案を求め、シートを閉じる", async () => {
+  const fixture = conversationFixture(snapshot({ id: "t1", kind: "thread" }), [
+    userMessage(1, "期限は延ばせますか?"),
+  ]);
+  const navigation = createMemoryNavigation("/conversations/c1?thread=t1");
+  await act(async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <ConversationScreen
+          id="t1"
+          tail={false}
+          parent="c1"
+          services={fixture.services}
+          navigation={navigation}
+        />
+      </SWRConfig>,
+    );
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "この会話" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "確定事項の案を求める" }));
+  });
+
+  expect({
+    proposals: fixture.stockApi.propose.mock.calls,
+    sheets: screen.queryAllByRole("dialog").length,
+  }).toEqual({ proposals: [["t1"]], sheets: 0 });
+});
+
+it("会話を開いているあいだにスレッドの変化が届くと、スレッドを読み直して「この会話」のシートのスレッドの件数を変える", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "期限を決めて")]);
+  const receivers = new Map<string, (message?: ServerMessage) => void>();
+  fixture.services.stock.watch = (id, receive) => {
+    receivers.set(id, receive);
+    return () => {};
+  };
+  await open(fixture);
+  fireEvent.click(screen.getByRole("button", { name: "この会話" }));
+  expect(screen.getByRole("button", { name: "スレッド (0 件)" })).toBeTruthy();
+  fixture.stockApi.threads.mockResolvedValue([
+    {
+      id: "t1",
+      title: "期限の質問",
+      stockId: "stock-1",
+      quote: { kind: "terminal", mode: "line", text: "期限" },
+      runState: "working",
+      closedAt: null,
+      lastActivityAt: null,
+    },
+  ]);
+
+  await act(async () => {
+    receivers.get("c1")!({
+      topic: "conversation:c1",
+      seq: 1,
+      type: "changed",
+      payload: { parts: ["threads"] },
+    });
+  });
+
+  expect(await screen.findByRole("button", { name: "スレッド (1 件)" })).toBeTruthy();
+});
+
+it("答えていない質問とストックがある会話を開くと、上の帯に「判断すること 1 · ストック 1」を出す", async () => {
+  const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
+    userMessage(1, "期限を決めて"),
+    question(2, ["30 分", "1 時間"]),
+  ]);
+  vi.mocked(fixture.services.recap.recent).mockResolvedValue({
+    questions: [{ id: "q2", seq: 2, kind: "choice", text: "期限はどうしますか?" }],
+    pendingPermission: null,
+    draft: { exists: false },
+    counts: { stock: 1, threads: 0, activeThreads: 0, queue: 0 },
+    lastReadSeq: 0,
+    lastPosition: null,
+  });
+  await fixture.stockApi.add("c1", {
+    kind: "question",
+    text: "延ばせますか?",
+    quote: { kind: "terminal", mode: "line", text: "期限" },
+  });
+
+  await open(fixture);
+
+  expect((await screen.findByRole("button", { name: /^判断すること/ })).textContent).toBe(
+    "判断すること 1 · ストック 1",
+  );
+});
+
+it("確定事項の案が届いたスレッドで「案をストックに入れて終える」を押すと、案の文でスレッドを終えて元の会話へ戻る", async () => {
+  const fixture = conversationFixture(snapshot({ id: "t1", kind: "thread" }), [
+    {
+      type: "user_message",
+      payload: { text: "このスレッドで確定した事項を", images: [], origin: "finish_proposal" },
+      seq: 1,
+      createdAt: 1000,
+    } as Event,
+    assistantText(2, "期限は 30 分に統一します"),
+    {
+      type: "turn_end",
+      payload: {
+        subtype: "success",
+        usage: {
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 0,
+        },
+        cost_usd: 0,
+        duration_ms: 0,
+        permission_denials: 0,
+      },
+      seq: 3,
+      createdAt: 3000,
+    } as Event,
+  ]);
+  const navigation = createMemoryNavigation("/conversations/c1?thread=t1");
+  await act(async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <ConversationScreen
+          id="t1"
+          tail={false}
+          parent="c1"
+          services={fixture.services}
+          navigation={navigation}
+        />
+      </SWRConfig>,
+    );
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "この会話" }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "案をストックに入れて終える" }));
+  });
+
+  expect(fixture.stockApi.finish.mock.calls).toEqual([["t1", "期限は 30 分に統一します"]]);
+  expect(navigation.current()).toBe("/conversations/c1");
 });

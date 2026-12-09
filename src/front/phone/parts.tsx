@@ -1,5 +1,5 @@
-import type { MouseEvent, ReactNode } from "react";
-import type { PhoneNavigation, PhoneTab } from "./routes";
+import { useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import type { PhoneNavigation, PhoneSheet, PhoneTab } from "./routes";
 import { tabUrls } from "./routes";
 
 const clip = "min-w-0 truncate whitespace-nowrap";
@@ -30,12 +30,14 @@ export function TopBar({
 
 export function LinkRow({
   url,
+  sheet,
   navigation,
   first,
   second,
   unread = false,
 }: {
   url: string;
+  sheet?: PhoneSheet | null;
   navigation: Pick<PhoneNavigation, "open">;
   first: { title: string; aside?: string };
   second: ReactNode;
@@ -43,7 +45,7 @@ export function LinkRow({
 }) {
   const open = (event: MouseEvent) => {
     event.preventDefault();
-    navigation.open(url);
+    navigation.open(url, sheet ?? undefined);
   };
   return (
     <a
@@ -103,10 +105,12 @@ export function Section({
 export function Sheet({
   title,
   onClose,
+  closeLabel = "閉じる",
   children,
 }: {
   title: string;
   onClose: () => void;
+  closeLabel?: string;
   children: ReactNode;
 }) {
   return (
@@ -120,7 +124,7 @@ export function Sheet({
         <div className="flex items-center border-b border-line px-4">
           <h2 className="flex-1 py-3 text-[15px] font-bold">{title}</h2>
           <button type="button" className="h-11 min-w-11 text-accent" onClick={onClose}>
-            閉じる
+            {closeLabel}
           </button>
         </div>
         {children}
@@ -213,5 +217,69 @@ export function ScreenMessage({
         ) : null}
       </div>
     </div>
+  );
+}
+
+export type Flash = {
+  show(this: void, text: string): void;
+  snapshot(this: void): string | null;
+  subscribe(this: void, listener: () => void): () => void;
+};
+
+export function createFlash(
+  schedule: (callback: () => void, ms: number) => () => void,
+  ms = 3000,
+): Flash {
+  let text: string | null = null;
+  let cancel: (() => void) | null = null;
+  const listeners = new Set<() => void>();
+  const emit = () => listeners.forEach((listener) => listener());
+  return {
+    show: (value) => {
+      cancel?.();
+      text = value;
+      cancel = schedule(() => {
+        text = null;
+        cancel = null;
+        emit();
+      }, ms);
+      emit();
+    },
+    snapshot: () => text,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export function FlashLine({ flash }: { flash: Pick<Flash, "snapshot" | "subscribe"> }) {
+  const text = useSyncExternalStore(flash.subscribe, flash.snapshot);
+  return text ? (
+    <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
+      {text}
+    </p>
+  ) : null;
+}
+
+export function Footer({ children }: { children: ReactNode }) {
+  return <div className="flex shrink-0 gap-2 border-t border-line bg-surface p-2">{children}</div>;
+}
+
+export const primaryButton =
+  "h-12 flex-1 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50";
+export const secondaryButton =
+  "h-12 flex-1 rounded border border-line bg-surface px-3 text-[15px] font-bold disabled:opacity-50";
+
+export function Loading({ title, onBack }: { title: string; onBack: () => void }) {
+  return (
+    <>
+      <TopBar title={title} onBack={onBack} />
+      <p role="status" className="flex-1 p-4 text-[13px] text-muted">
+        読み込んでいます
+      </p>
+    </>
   );
 }

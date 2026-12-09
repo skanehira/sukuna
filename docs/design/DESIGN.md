@@ -472,6 +472,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す
 - Chromium は、クリップボードへの書き込みと読み取りが重なると、読み取りを拒む。E2E でクリップボードに入れ直すときは、前の貼り付けの結果が画面に出るのを待ってから書き込む
 - Chromium の `scrollWidth` は整数に丸めた値で、文字の幅の端数を切り捨てることがある。`scrollWidth` と同じ幅の箱に文字を入れると、末尾が「…」で切れる。ツリーの全文の表示は、`scrollWidth` に 1px を足した幅で作る
+- ブラウザの `history.back()` と `history.go()` は非同期で、移った結果は後の `popstate` で届く。直後に呼んだ `pushState` と `replaceState` は、戻る前の項目に当たる。スマホの画面では、戻った後の置き換えを `popstate` の受け手の中で行い、戻る操作の直後に履歴を書き換えない。単体テストの偽の履歴は同期で移るので、この順序の誤りを見つけられない (`features/phone.md`「画面と URL」)
 - 通知の取り下げは Web Push の仕組みに無い。取り下げ用の push を送り、Service Worker が同じ `tag` の通知を探して閉じる。push を受けて通知を 1 件も出さないと、Chrome が代わりの通知を出すことがある
 - Agent SDK の停止は、入力を流れとして渡した実行でだけ使える。バックグラウンドへ移ったコマンドは停止では止まらず、終わると AI の番が自動で始まる。停止の操作では、動いているバックグラウンドのタスクも止める (PoC `agent-sdk-interrupt`)
 - Agent SDK は、既定ではサブエージェントのツールの実行と結果だけを流し、発言 (最後の報告の文を含む) を流さない。実行に `forwardSubagentText: true` を渡すと発言も流れる。書きかけの文 (`stream_event`) は、この設定でも流れない。アプリから会話の AI を通さずにサブエージェントへ文を送る口は無い (PoC `agent-sdk-subagent`)

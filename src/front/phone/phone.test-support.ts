@@ -5,34 +5,55 @@ import { ConversationStore } from "../lib/conversation/conversation-store";
 import type { ConversationApi, Event, Snapshot } from "../lib/conversation/types";
 import type { PhoneConversationServices } from "./screens/ConversationScreen";
 import { createUnsentStore } from "./unsent-store";
-import type { PhoneNavigation } from "./routes";
+import { documentSelection } from "./stock";
+import type { AddStockInput, StockItem, Thread } from "../../shared/stock";
+import type { StockApi } from "../lib/stock/api";
+import type { LifecycleApi } from "../lib/lifecycle/api";
+import { createHistoryNavigation, type PhoneNavigation } from "./routes";
 
-export function createMemoryNavigation(initial: string): PhoneNavigation & { history: string[] } {
-  const history = [initial];
+export function memoryWindow(initial: string) {
+  const entries: { url: string; state: unknown }[] = [{ url: initial, state: null }];
+  let index = 0;
   const listeners = new Set<() => void>();
-  const notify = () => listeners.forEach((listener) => listener());
-  return {
-    history,
-    current: () => history.at(-1)!,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    open: (url) => {
-      history.push(url);
-      notify();
-    },
-    replace: (url) => {
-      history[history.length - 1] = url;
-      notify();
-    },
-    back: () => {
-      if (history.length > 1) history.pop();
-      notify();
-    },
+  const location = () => new URL(entries[index].url, "http://localhost");
+  const go = (delta: number) => {
+    index = Math.min(entries.length - 1, Math.max(0, index + delta));
+    listeners.forEach((listener) => listener());
   };
+  return {
+    location: {
+      get pathname() {
+        return location().pathname;
+      },
+      get search() {
+        return location().search;
+      },
+    },
+    history: {
+      get state() {
+        return entries[index].state;
+      },
+      pushState(next: unknown, _title: string, to: string) {
+        entries.splice(index + 1);
+        entries.push({ url: to, state: structuredClone(next) });
+        index++;
+      },
+      replaceState(next: unknown, _title: string, to: string) {
+        entries[index] = { url: to, state: structuredClone(next) };
+      },
+      back: () => go(-1),
+      go,
+    },
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+  } as unknown as Parameters<typeof createHistoryNavigation>[0];
+}
+
+export function createMemoryNavigation(
+  initial: string,
+): PhoneNavigation & { browserBack(this: void): void } {
+  const browser = memoryWindow(initial);
+  return { ...createHistoryNavigation(browser, "test"), browserBack: () => browser.history.back() };
 }
 
 export function snapshot(patch: Partial<Snapshot["conversation"]> = {}): Snapshot {
@@ -178,6 +199,62 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
   const connectionListeners = new Set<() => void>();
   const visibilityListeners = new Set<(visible: boolean) => void>();
   const pagehideListeners = new Set<() => void>();
+  const stockItems: StockItem[] = [];
+  const addStock = async (conversationId: string, input: AddStockInput): Promise<StockItem> => {
+    const item: StockItem = {
+      id: `stock-${stockItems.length + 1}`,
+      conversationId,
+      ...input,
+      state: "stocked",
+      stale: false,
+      sentAt: null,
+      sentSeq: null,
+      thread: null,
+      githubCommentUrl: null,
+    };
+    stockItems.push(item);
+    return structuredClone(item);
+  };
+  const stockApi = {
+    list: vi.fn(async () => structuredClone(stockItems)),
+    threads: vi.fn(async (): Promise<Thread[]> => []),
+    add: vi.fn(addStock),
+    edit: vi.fn(async (id: string, text: string) => {
+      const item = stockItems.find((entry) => entry.id === id)!;
+      item.text = text;
+      return structuredClone(item);
+    }),
+    cancel: vi.fn(async (id: string) => {
+      const item = stockItems.find((entry) => entry.id === id)!;
+      item.state = "cancelled";
+      return structuredClone(item);
+    }),
+    restore: vi.fn(async (id: string) =>
+      structuredClone(stockItems.find((entry) => entry.id === id)!),
+    ),
+    send: vi.fn(async () => {
+      for (const item of stockItems) if (item.state === "stocked") item.state = "sent";
+      return { instructions: { count: 0, delivery: null }, questions: [] };
+    }),
+    propose: vi.fn(async () => null),
+    close: vi.fn(async (id: string) => ({ id, closedAt: 1 })),
+    finish: vi.fn<StockApi["finish"]>(async (id, text) => {
+      const item = await addStock("c1", {
+        kind: "instruction",
+        text,
+        quote: { kind: "terminal", mode: "line", text: "" },
+      });
+      return { item, thread: { id, closedAt: 1 } };
+    }),
+  } satisfies StockApi;
+  const lifecycle = {
+    closingSummary: vi.fn<LifecycleApi["closingSummary"]>(async () => ({
+      runState: "idle",
+      remaining: { stock: { questions: 0, instructions: 0 }, runningThreads: [] },
+      git: false,
+    })),
+    close: vi.fn<LifecycleApi["close"]>(async () => ({}) as never),
+  };
   const services: PhoneConversationServices = {
     store: (id) => {
       const existing = stores.get(id);
@@ -230,9 +307,16 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
     },
     windows: { snapshot: () => null, subscribe: () => () => {} },
     motion: fullMotion,
+    flash: vi.fn(),
+    stock: { api: stockApi, watch: () => () => {} },
+    selection: documentSelection(document),
+    lifecycle,
   };
   return {
     api,
+    stockApi,
+    stockItems,
+    lifecycle,
     clock,
     services,
     stores,

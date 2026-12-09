@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import useSWR from "swr";
 import { formatElapsed } from "../../../shared/inbox/elapsed";
 import { compareInboxRows } from "../../../shared/inbox/order";
@@ -31,7 +31,7 @@ const stageHeadings: [ColumnName, string][] = [
   ["implementing", "実装中"],
   ["draft", "下書き"],
 ];
-const issueStates: Record<IssueState, string> = {
+export const issueStates: Record<IssueState, string> = {
   draft: "下書き",
   triage: "精査待ち",
   design: "設計待ち",
@@ -86,7 +86,7 @@ function CardRow({
 }) {
   return (
     <LinkRow
-      url={openTarget(card).url}
+      {...openTarget(card)}
       navigation={navigation}
       unread={card.unread}
       first={{ title: card.title, aside: formatElapsed(card.lastActivityAt, { now: () => now }) }}
@@ -156,14 +156,16 @@ function ListingState({
 export function InboxScreen({
   inbox,
   navigation,
+  actions,
 }: {
   inbox: Pick<InboxStore, "inbox">;
   navigation: PhoneNavigation;
+  actions?: ReactNode;
 }) {
   const state = useSyncExternalStore(inbox.inbox.subscribe, inbox.inbox.snapshot);
   return (
     <>
-      <TopBar title="一覧" />
+      <TopBar title="一覧" actions={actions} />
       <main className="flex-1 overflow-y-auto">
         {state.data ? (
           <Sections data={state.data} now={state.now} navigation={navigation} showProject />
@@ -183,14 +185,16 @@ export function InboxScreen({
 export function ProjectsScreen({
   inbox,
   navigation,
+  actions,
 }: {
   inbox: Pick<InboxStore, "projects">;
   navigation: PhoneNavigation;
+  actions?: ReactNode;
 }) {
   const state = useSyncExternalStore(inbox.projects.subscribe, inbox.projects.snapshot);
   return (
     <>
-      <TopBar title="プロジェクト" />
+      <TopBar title="プロジェクト" actions={actions} />
       <main className="flex-1 overflow-y-auto">
         {state.data ? (
           state.data.projects.map((project) => (
@@ -228,10 +232,12 @@ export function ProjectScreen({
   inbox,
   id,
   navigation,
+  actions,
 }: {
   inbox: Pick<InboxStore, "board" | "projects">;
   id: string;
   navigation: PhoneNavigation;
+  actions?: ReactNode;
 }) {
   const board = inbox.board(id);
   const state = useSyncExternalStore(board.subscribe, board.snapshot);
@@ -241,7 +247,7 @@ export function ProjectScreen({
   const empty = listed.every(({ column }) => column === "done");
   return (
     <>
-      <TopBar title={name} onBack={navigation.back} />
+      <TopBar title={name} onBack={navigation.back} actions={actions} />
       <main className="flex-1 overflow-y-auto">
         {!state.data ? (
           <ListingState

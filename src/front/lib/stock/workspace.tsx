@@ -1,5 +1,4 @@
 import type { Quote, StockItem } from "../../../shared/stock";
-import type { ServerMessage } from "../../../shared/ws";
 import type { BufferController } from "../../buffer/controller";
 import type { ActionContext, ActionDef } from "../../buffer/keymap/registry";
 import type { LineInfo } from "../../buffer/line";
@@ -128,18 +127,6 @@ export function createStockWorkspace({
     return value;
   };
 
-  function matching(source: StockSession, message?: ServerMessage) {
-    if (!message || message.type === "resync") void source.load();
-    else if (message.type === "changed") {
-      const parts = message.payload.parts;
-      if (!parts || parts.includes("stock")) void source.load("stock");
-      if (!parts || parts.includes("threads")) {
-        void source.load("threads");
-        if (parts && !parts.includes("stock")) void source.load("stock");
-      }
-    }
-  }
-
   function leave() {
     const previous = active;
     active = undefined;
@@ -152,7 +139,7 @@ export function createStockWorkspace({
     leave();
     const store = session(value.id);
     const stopReceiving = subscribe(`conversation:${value.id}`, (message) =>
-      matching(store, message),
+      store.receive(message),
     );
     active = {
       id: value.id,
