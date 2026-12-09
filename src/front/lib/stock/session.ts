@@ -1,5 +1,5 @@
 import type { Quote, StockItem, StockSendInput, Thread } from "../../../shared/stock";
-import type { BufferController } from "../../buffer/controller";
+import type { ServerMessage } from "../../../shared/ws";
 import type { ConversationCompletion } from "../conversation/completion";
 import type { LineInfo } from "../../buffer/line";
 import type { BufferMarks } from "../../buffer/marks";
@@ -23,6 +23,25 @@ const errorMessage = (error: unknown) =>
 
 export const label = (kind: StockKind) => (kind === "question" ? "質問" : "指示");
 
+export type StockPrompt = {
+  label: string;
+  target: string;
+  verb: string;
+  initialText?: string;
+  quote: string[];
+  completion?: ReturnType<ConversationCompletion["spec"]>;
+  discardOnClose: boolean;
+  allowEmpty: boolean;
+  submit(text: string): Promise<void | boolean>;
+  close(this: void, text: string): void;
+};
+export type StockHost = {
+  openPrompt(spec: StockPrompt): void;
+  snapshot(): { promptId: number; prompt: unknown };
+  promptText(): string;
+  notify(message: string, kind?: "error" | "info"): void;
+};
+
 export class StockSession {
   private state: State = {
     items: [],
@@ -36,13 +55,13 @@ export class StockSession {
 
   readonly id: string;
   readonly api: StockApi;
-  private readonly controller: BufferController;
+  private readonly controller: StockHost;
   private readonly completion?: ConversationCompletion;
 
   constructor(
     id: string,
     api: StockApi,
-    controller: BufferController,
+    controller: StockHost,
     completion?: ConversationCompletion,
   ) {
     this.id = id;
@@ -100,6 +119,18 @@ export class StockSession {
     } catch (error) {
       if (revision === this.threadsRevision)
         this.publish({ errors: { ...this.state.errors, threads: errorMessage(error) } });
+    }
+  }
+
+  receive(message?: ServerMessage) {
+    if (!message || message.type === "resync") void this.load();
+    else if (message.type === "changed") {
+      const parts = message.payload.parts;
+      if (!parts || parts.includes("stock")) void this.load("stock");
+      if (!parts || parts.includes("threads")) {
+        void this.load("threads");
+        if (parts && !parts.includes("stock")) void this.load("stock");
+      }
     }
   }
 
@@ -180,9 +211,12 @@ export class StockSession {
     if (!original?.stale) this.publish({ draft: { token, quote } });
   }
 
+  async withdraw(item: StockItem) {
+    this.adopt(await this.api.cancel(item.id));
+  }
+
   async cancel(item: StockItem) {
-    const cancelled = await this.api.cancel(item.id);
-    this.adopt(cancelled);
+    await this.withdraw(item);
     this.controller.notify(`${label(item.kind)}を取り消しました。u で戻せます`);
   }
 

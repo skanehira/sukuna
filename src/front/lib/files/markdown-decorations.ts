@@ -9,7 +9,6 @@ import {
 } from "@codemirror/view";
 import {
   estimateWidth,
-  inQuote,
   relayoutTables,
   TableLayout,
   tableRanges,
@@ -30,17 +29,17 @@ import {
 } from "./markdown-images";
 import { mermaidPreview, mermaidTheme } from "./markdown-mermaid";
 import { markdown } from "./markdown-syntax";
+import { markdownSpans, type InlineFormat } from "./markdown-ranges";
 
 type MarkdownTree = ReturnType<typeof markdown.parse>;
 type SyntaxNode = MarkdownTree["topNode"];
-const format: Record<string, string> = {
-  StrongEmphasis: "cm-file-strong",
-  Emphasis: "cm-file-emphasis",
-  InlineCode: "cm-file-inline-code",
-  Strikethrough: "cm-file-strike",
+const format: Record<InlineFormat, string> = {
+  strong: "cm-file-strong",
+  emphasis: "cm-file-emphasis",
+  "inline-code": "cm-file-inline-code",
+  strike: "cm-file-strike",
+  link: "cm-file-link",
 };
-const linkClass = "cm-file-link";
-const linkParents = new Set(["Link", "Image", "Autolink", "LinkReference"]);
 class ImageLabel extends WidgetType {
   private readonly alt: string;
 
@@ -78,99 +77,55 @@ export function markdownRanges(
     imageWidth?: (url: string) => number | null;
   } = {},
 ): Range<Decoration>[] {
-  const ranges: Range<Decoration>[] = [];
   const slice = (start: number, end: number) => doc.sliceString(start + from, end + from);
   const cellWidth = (node: SyntaxNode) => {
     const { url } = imageOf(node, slice, base);
     return url === null ? null : imageWidth(url);
   };
-  const hide = (from: number, to: number, widget?: WidgetType) => {
-    for (let number = doc.lineAt(from).number; number <= doc.lineAt(to).number; number++) {
-      const line = doc.line(number);
-      const start = Math.max(line.from, from);
-      const end = Math.min(line.to, to);
-      if (number !== active && start < end) {
-        ranges.push(Decoration.replace({ widget }).range(start, end));
-        widget = undefined;
-      }
-    }
+  const imageWidget = (node: SyntaxNode) => {
+    const { alt, url } = imageOf(node, slice, base);
+    return url !== null && inCell(node)
+      ? new CellImage(url, alt, relayoutTables)
+      : new ImageLabel(alt);
   };
-  const mark = (from: number, to: number, className: string) => {
-    if (from < to) ranges.push(Decoration.mark({ class: className }).range(from, to));
-  };
-
-  const offset = from;
   const quotedRules: QuotedRules = new Map();
-  tree.iterate({
-    enter(ref) {
-      const name = ref.name;
-      const from = ref.from + offset;
-      const to = ref.to + offset;
-      if (name === "HTMLBlock" || name === "HTMLTag") return false;
-      if (name === "Table")
-        ranges.push(
-          ...tableRanges(doc, ref.node, offset, active, width, available, cellWidth, quotedRules),
-        );
-      if (/^(ATX|Setext)Heading[1-6]$/.test(name)) {
-        ranges.push(
-          Decoration.line({ class: `cm-file-heading cm-file-heading-${name.at(-1)}` }).range(
-            doc.lineAt(from).from,
-          ),
-        );
-      } else if (name === "HeaderMark") {
-        const line = doc.lineAt(from);
-        const space = /^[ \t]*/.exec(doc.sliceString(to, line.to))?.[0].length ?? 0;
-        hide(from, to + space);
-      } else if (name === "Autolink") {
-        for (const marker of ref.node.getChildren("LinkMark"))
-          hide(marker.from + offset, marker.to + offset);
-        const url = ref.node.getChild("URL");
-        if (url) mark(url.from + offset, url.to + offset, linkClass);
-        return false;
-      } else if (name === "URL") {
-        if (!linkParents.has(ref.node.parent?.name ?? "")) mark(from, to, linkClass);
-      } else if (name === "Link" || name === "Image") {
-        const [opening, closing] = ref.node
-          .getChildren("LinkMark")
-          .map((marker) => ({ from: marker.from + offset, to: marker.to + offset }));
-        if (opening && closing) {
-          if (name === "Image") {
-            const { alt, url } = imageOf(ref.node, slice, base);
-            hide(
-              from,
-              to,
-              url !== null && inCell(ref.node)
-                ? new CellImage(url, alt, relayoutTables)
-                : new ImageLabel(alt),
-            );
-            return false;
-          }
-          hide(from, opening.to);
-          hide(closing.from, to);
-          mark(opening.to, closing.from, linkClass);
-        }
-      } else if (name === "HorizontalRule") {
-        const line = doc.lineAt(from);
-        if (line.number !== active) {
-          ranges.push(Decoration.line({ class: "cm-file-rule" }).range(line.from));
-          if (inQuote(ref.node)) quotedRules.set(line.number, { edge: "middle", width: "full" });
-        }
-        hide(from, to);
-      } else if (name === "Escape") {
-        hide(from, from + 1);
-      } else if (["EmphasisMark", "StrikethroughMark", "CodeMark", "CodeInfo"].includes(name)) {
-        hide(from, to);
-      } else if (name === "CodeText") {
-        for (let number = doc.lineAt(from).number; number <= doc.lineAt(to).number; number++) {
-          ranges.push(Decoration.line({ class: "cm-file-code-line" }).range(doc.line(number).from));
-        }
-      } else if (Object.hasOwn(format, name)) {
-        mark(from, to, format[name]);
+  const ranges = markdownSpans(doc, active, from, to, tree).flatMap(
+    (range): Range<Decoration>[] => {
+      switch (range.kind) {
+        case "hide":
+          return [
+            Decoration.replace({
+              widget: range.image ? imageWidget(range.image) : undefined,
+            }).range(range.from, range.to),
+          ];
+        case "mark":
+          return [Decoration.mark({ class: format[range.format] }).range(range.from, range.to)];
+        case "table":
+          return tableRanges(
+            doc,
+            range.node,
+            from,
+            active,
+            width,
+            available,
+            cellWidth,
+            quotedRules,
+          );
+        case "line":
+          if (range.format === "heading")
+            return [
+              Decoration.line({
+                class: `cm-file-heading cm-file-heading-${range.level}`,
+              }).range(range.at),
+            ];
+          if (range.format === "code")
+            return [Decoration.line({ class: "cm-file-code-line" }).range(range.at)];
+          if (range.quoted) quotedRules.set(range.number, { edge: "middle", width: "full" });
+          return [Decoration.line({ class: "cm-file-rule" }).range(range.at)];
       }
-      return undefined;
     },
-  });
-  return [...blockRanges(doc, tree, offset, active, quotedRules), ...ranges];
+  );
+  return [...blockRanges(doc, tree, from, active, quotedRules), ...ranges];
 }
 
 function decorations(view: EditorView, tree: MarkdownTree, layout: TableLayout): DecorationSet {

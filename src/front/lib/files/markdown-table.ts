@@ -2,6 +2,7 @@ import { StateEffect, type Range, type Text } from "@codemirror/state";
 import { Decoration, type EditorView, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { parser } from "@lezer/markdown";
 import { cellImageWidth, imageLabel } from "./markdown-images";
+import { inQuote } from "./markdown-ranges";
 
 type SyntaxNode = ReturnType<typeof parser.parse>["topNode"];
 export type Font = { bold: boolean; mono: boolean };
@@ -44,12 +45,6 @@ function ruleStyle(rule: Rule): string {
     "background-repeat:no-repeat",
     "background-origin:content-box",
   ].join(";");
-}
-
-export function inQuote(node: SyntaxNode): boolean {
-  for (let parent = node.parent; parent !== null; parent = parent.parent)
-    if (parent.name === "Blockquote") return true;
-  return false;
 }
 
 function wide(code: number): boolean {
