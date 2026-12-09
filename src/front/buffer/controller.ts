@@ -84,6 +84,7 @@ export type WindowHandle = {
   temporary?: boolean;
   identity?: object;
   ready?(): boolean;
+  contains?(target: EventTarget | null): boolean;
   scrollCursor(): void;
   holdScroll?(): () => void;
   flush?(): void;
@@ -158,7 +159,23 @@ export type ControllerOptions = {
   notify?(message: string, kind: "error" | "info"): void;
   ime?: ImeEngine;
   notifyTab?(local: LocalNotification, content: TabNotification): void;
+  now?(): number;
 };
+export type HeldKey = Pick<KeyboardEventInit, "key" | "code" | "ctrlKey" | "shiftKey" | "altKey">;
+export type KeyDelivery = {
+  deliver(key: HeldKey): void;
+  focusInField(): boolean;
+  afterRender(run: () => void): void;
+};
+type KeyFocus = "nowhere" | "rebuilt-without-lines" | "elsewhere";
+function holdsKey(switching: boolean, held: boolean, focus: KeyFocus): boolean {
+  return held || (switching && focus !== "elsewhere");
+}
+const HOLD_LIMIT_MS = 1000;
+const TYPING_MODES: readonly Mode[] = ["INSERT", "COMMAND", "TERMINAL"];
+const hasLines = (handle: WindowHandle) => handle.ready?.() !== false;
+const passesThrough = (event: KeyboardEvent) =>
+  event.metaKey || event.isComposing || ["Shift", "Control", "Alt"].includes(event.key);
 export type TabNotification = {
   title: string;
   body: string;
@@ -171,6 +188,8 @@ type ActionInterceptor = {
 };
 type WindowRegistration = { handle: WindowHandle; initialized: boolean };
 type PendingJump = { opening: number; jump: Jump; target?: object; interaction: number };
+type Switching = { started: number; windows: ReadonlyMap<string, WindowRegistration> };
+type KeyWait = { delivered: number };
 
 const composing = "入力欄の日本語入力 (読みの入力中、変換中)";
 const converting = "入力欄の日本語入力 (変換中)";
@@ -245,6 +264,12 @@ export class BufferController {
   private imageReturn: ModalReturn | null = null;
   private modalReturn: ModalReturn | null = null;
   private treeResize: ((change: () => void) => void) | null = null;
+  private switching: Switching | null = null;
+  private held: HeldKey[] = [];
+  private deliveringKeys = false;
+  private waiting: KeyWait | null = null;
+  private operations: Promise<void>[] = [];
+  private keyDelivery: KeyDelivery | null = null;
   constructor(options: ControllerOptions = {}) {
     this.options = { ...options };
     this.positions = options.positions ?? new PositionStore();
@@ -503,6 +528,7 @@ export class BufferController {
     const after = this.state.command === null ? this.state.active : "command";
     if (before !== after) this.recordInteraction();
     this.listeners.forEach((listener) => listener());
+    this.queueDelivery();
   }
   recordInteraction = (): void => {
     this.interaction += 1;
@@ -629,7 +655,9 @@ export class BufferController {
     };
   }
   windowChanged(side: string, handle: WindowHandle): void {
-    if (this.window(side) === handle) this.restoreWindow(side);
+    if (this.window(side) !== handle) return;
+    this.restoreWindow(side);
+    this.queueDelivery();
   }
   registerPromptFocus(focus: (insert: boolean) => void): () => void {
     this.promptFocus = focus;
@@ -819,7 +847,14 @@ export class BufferController {
         (!action.views || action.views.includes(view)))
     );
   }
-  async run(name: string, context = this.context()): Promise<void> {
+  run(name: string, context = this.context()): Promise<void> {
+    return this.track(this.runAction(name, context));
+  }
+  private track(operation: Promise<void>): Promise<void> {
+    if (this.deliveringKeys) this.operations.push(operation);
+    return operation;
+  }
+  private async runAction(name: string, context: ActionContext): Promise<void> {
     const action = this.actions.get(name);
     const fromPrompt = this.state.active === "prompt";
     if (!this.canRun(name, context.view, fromPrompt)) return;
@@ -911,15 +946,17 @@ export class BufferController {
     if (line.open) {
       this.pending.add(side);
       this.update({});
-      void Promise.resolve()
-        .then(line.open)
-        .catch((error: unknown) => {
-          this.notify(error instanceof Error ? error.message : "開けませんでした", "error");
-        })
-        .finally(() => {
-          this.pending.delete(side);
-          this.update({});
-        });
+      void this.track(
+        Promise.resolve()
+          .then(line.open)
+          .catch((error: unknown) => {
+            this.notify(error instanceof Error ? error.message : "開けませんでした", "error");
+          })
+          .finally(() => {
+            this.pending.delete(side);
+            this.update({});
+          }),
+      );
     } else if (line.action) {
       const context = this.context(side);
       if (number)
@@ -1481,6 +1518,10 @@ export class BufferController {
       }
     }
     this.opening += 1;
+    this.expireWaiting();
+    this.expireSwitching();
+    this.switching = { started: this.now(), windows: new Map(this.windows) };
+    this.waiting = null;
     this.options.url = url;
     this.options.entry = entry;
     this.options.restoringPosition = restoringPosition;
@@ -1556,8 +1597,105 @@ export class BufferController {
           ? this.openRecordLine(side, jump.seq, jump.seqLine)
           : findSeqLine(handle.lines(), jump.seq, jump.seqLine);
     const line = byId >= 0 ? byId : (bySeq ?? jump.line);
-    if (pending.interaction === this.interaction) this.focus(side);
+    if (pending.interaction === this.interaction && this.held.length === 0) this.focus(side);
     handle.place({ line, column: 0, topLine: line });
+  }
+  registerKeyDelivery(delivery: KeyDelivery): () => void {
+    this.keyDelivery = delivery;
+    return () => {
+      if (this.keyDelivery === delivery) this.keyDelivery = null;
+    };
+  }
+  holdKey(event: KeyboardEvent, focusNowhere: boolean): boolean {
+    if (this.deliveringKeys || passesThrough(event)) return false;
+    this.expireWaiting();
+    this.expireSwitching();
+    const focus = focusNowhere ? "nowhere" : this.keyFocus(event.target);
+    if (!holdsKey(this.switching !== null, this.held.length > 0, focus)) return false;
+    this.held.push({
+      key: event.key,
+      code: event.code,
+      ctrlKey: event.ctrlKey,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+    });
+    return true;
+  }
+  discardHeldKeys(): void {
+    this.held = [];
+  }
+  private now(): number {
+    return this.options.now?.() ?? 0;
+  }
+  private expireSwitching(): void {
+    if (this.switching && this.now() - this.switching.started >= HOLD_LIMIT_MS) {
+      this.switching = null;
+      this.held = [];
+    }
+  }
+  private expireWaiting(): void {
+    if (this.waiting && this.now() - this.waiting.delivered >= HOLD_LIMIT_MS) {
+      this.waiting = null;
+      this.held = [];
+    }
+  }
+  private rebuilt(side: string): boolean {
+    return this.switching !== null && this.windows.get(side) !== this.switching.windows.get(side);
+  }
+  private keyFocus(target: EventTarget | null): KeyFocus {
+    for (const [side, { handle }] of this.windows)
+      if (handle.contains?.(target))
+        return this.rebuilt(side) && !hasLines(handle) ? "rebuilt-without-lines" : "elsewhere";
+    return "elsewhere";
+  }
+  private queueDelivery(): void {
+    queueMicrotask(() => {
+      if (this.waiting === null) this.deliverHeld();
+    });
+  }
+  private atDeliveryPoint(): boolean {
+    const side = this.state.active;
+    const registration = this.windows.get(side);
+    return (
+      this.rebuilt("main") &&
+      registration !== undefined &&
+      (!this.rebuilt(side) || hasLines(registration.handle))
+    );
+  }
+  private deliverHeld(): void {
+    this.expireSwitching();
+    if (this.switching && !this.atDeliveryPoint()) return;
+    this.switching = null;
+    if (this.receivesTyping()) this.held = [];
+    const key = this.held.shift();
+    if (key === undefined) return;
+    const wait = { delivered: this.now() };
+    this.waiting = wait;
+    this.deliveringKeys = true;
+    try {
+      this.keyDelivery?.deliver(key);
+    } finally {
+      this.deliveringKeys = false;
+    }
+    void Promise.allSettled(this.operations.splice(0)).then(() =>
+      this.keyDelivery?.afterRender(() => this.continueDelivery(wait)),
+    );
+  }
+  private continueDelivery(wait: KeyWait): void {
+    if (this.waiting !== wait) return;
+    this.expireWaiting();
+    this.waiting = null;
+    this.deliverHeld();
+  }
+  private receivesTyping(): boolean {
+    const { mode, confirmation, modal, imageModal } = this.state;
+    return (
+      TYPING_MODES.includes(mode) ||
+      this.keyDelivery?.focusInField() === true ||
+      confirmation !== null ||
+      modal !== null ||
+      imageModal !== null
+    );
   }
   async jumpBack(): Promise<void> {
     let opening = this.opening;

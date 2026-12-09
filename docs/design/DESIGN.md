@@ -499,6 +499,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - CodeMirror は、ウィジェットの前後に `img` の要素 (`cm-widgetBuffer`) を置く。単体テストでエディターの中の画像を探すときは、`img[src]` か画像の部品のクラスで絞る
 - jsdom では、`img` の `referrerPolicy` に代入しても `referrerpolicy` の属性が付かない。リファラーを送らない指定は `setAttribute("referrerpolicy", "no-referrer")` で付け、テストは属性を見る
 - jsdom には `ResizeObserver` が無く、ルートの要素の `getComputedStyle` の `fontSize` は `medium` を返す。単体テストでは `src/test/setup.ts` が何もしない `ResizeObserver` を置く。px から rem に直すときは、数として読めない文字の大きさを 16px とする
+- jsdom では、バッファのウィンドウで `j` を押すと、カーソルが次の行ではなく末尾の行まで動く。単体テストでバッファのカーソルの移動を確かめるときは、`G` や `<数>G` のように、行き先が行の番号で決まるキーを使う
 - CodeMirror は、選択の移動などで装飾を作り直すと、その範囲の要素を新しい要素に替える。単体テストでメニューの行のボタンのような装飾の要素へ続けてイベントを送るときは、送るたびに要素を取り直す。古い要素はエディターから外れているので、イベントが受け口に届かず、届かないまま通るテストになる
 - CodeMirror Vim は、途中まで合う追加キーより、最後まで合う組み込みキーを先に使う。`Space` と `Ctrl+w` は先頭で受け止め、キー列が完成してから Vim に渡す。`f` / `t` などが次の文字を待つ間は、その文字を Vim に直接渡す
 - 同じ worktree で `vp build` と `vp dev` を並行すると、最適化した依存の URL が古くなり、画面の読み込みが 504 になることがある。順に実行し、発生時は `vp dev --force` で再起動する

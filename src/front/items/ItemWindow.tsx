@@ -706,6 +706,7 @@ export function ItemWindow({
     const window: WindowHandle = {
       identity: identity.current,
       ready: () => model.ready,
+      contains: (target) => target instanceof Node && scroller?.contains(target) === true,
       name: name ?? frameTitle ?? side,
       url: controller?.options.url ?? "/",
       opening: logicalSide === "main" ? (opening ?? controller?.screenOpening()) : undefined,

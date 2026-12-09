@@ -571,6 +571,7 @@ export function Buffer({
     const window: WindowHandle = {
       identity: identity.current,
       ready: () => contentReady,
+      contains: (target) => target instanceof Node && view.dom.contains(target),
       name: name ?? frameTitle ?? side,
       url: controller?.options.url ?? "/",
       opening: logicalSide === "main" ? (opening ?? controller?.screenOpening()) : undefined,

@@ -20,6 +20,7 @@ export function WindowError({
             key={message}
             side="main"
             temporary
+            ready={false}
             lines={message.split(/\r\n?|\n/).map((text) => ({ kind: "note", text, tone: "wait" }))}
             onReady={() => {}}
           />

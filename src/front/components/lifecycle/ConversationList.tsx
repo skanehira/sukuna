@@ -167,6 +167,7 @@ export function ConversationList({
         lines={lines}
         columns={lifecycleColumns}
         temporary={!data}
+        ready={data !== undefined || error !== undefined}
       />
     </Frame>
   );

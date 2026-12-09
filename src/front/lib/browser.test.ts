@@ -17,6 +17,18 @@ describe("ブラウザのタブ", () => {
     dispose();
     window.history.replaceState(null, "", "/");
   });
+  it("画面の移動を始めてから、タブの時計で 1 秒たつと、切り替えのあいだに押したキーを溜めない", () => {
+    window.history.replaceState(null, "", "/");
+    const now = vi.spyOn(window.performance, "now").mockReturnValue(5000);
+    const { controller, dispose } = createBrowserController(window, vi.fn());
+    void controller.navigate("/issues/i1");
+    const hold = () => controller.holdKey(new KeyboardEvent("keydown", { key: "j" }), true);
+    const before = hold();
+    now.mockReturnValue(6000);
+    expect([before, hold()]).toEqual([true, false]);
+    dispose();
+    window.history.replaceState(null, "", "/");
+  });
   it("pagehide で位置を保存し、同じタブの再読み込みで右の表示と位置を戻す", () => {
     window.history.replaceState(null, "", "/");
     window.sessionStorage.clear();

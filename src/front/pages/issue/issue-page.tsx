@@ -172,6 +172,7 @@ function IssueConversation({
         side="main"
         viewName="issue"
         posKey={positionKey}
+        ready={!selected || error !== undefined}
       />
     </Frame>
   );
