@@ -982,15 +982,17 @@ type TokenUsage = { inputTokens: number; outputTokens: number; cacheCreationInpu
 
 | 状況 | 応答 | ランナーが裏で行うこと |
 | --- | --- | --- |
-| その会話の実行が開いていて、`init` を受けている | 実行の `commands()` の一覧。`loading` は偽。`commands()` が失敗したら、この行を飛ばして次の行へ進む | 一覧を、その会話とプロジェクトの一覧として覚える |
+| その会話の実行が開いていて、`init` を受けている | 実行の `commands()` の一覧。`loading` は偽。`commands()` が失敗したら、この行を飛ばして次の行へ進む | 一覧を、その会話とプロジェクトの一覧として覚える。ハーネスの版が替わったときは表の下の箇条に従う |
 | その会話か同じプロジェクトの覚えた一覧がある | 覚えた一覧 (会話の一覧を先に使う)。`loading` は偽 | なし |
 | 実行も覚えた一覧も無く、同じプロジェクトの前の一覧だけを取る呼び出しが失敗していた | 500 `commands_failed` (`message` は「スキルの一覧を読み込めませんでした: <理由>」) | 失敗を忘れる。次の問い合わせで取り直す |
-| 実行も覚えた一覧も無い | 空の一覧。`loading` は真 | 会話の `cwd` で、一覧だけを取る呼び出しを始める。同じプロジェクトの呼び出しが動いていれば、新しく始めない。取れたら、その会話とプロジェクトの一覧として覚える |
+| 実行も覚えた一覧も無い | 空の一覧。`loading` は真 | 会話の `cwd` で、一覧だけを取る呼び出しを始める。同じプロジェクトの呼び出しが動いていれば、新しく始めない。取れたら、その会話とプロジェクトの一覧として覚える。ハーネスの版が替わったときは表の下の箇条に従う |
 
 - `init` を受ける前の実行では `commands()` を呼ばない。SDK の `supportedCommands()` は起動を待つので、応答待ちの 10 秒を超えることがあるためである
-- 実行が `init` を受けたら、ランナーはその実行の `commands()` を呼び、結果をその会話とプロジェクトの一覧として覚える。このとき、同じプロジェクトのほかの会話の一覧は消す。表の 1 行目で覚えるときも同じにする
-- ハーネスの現在の版が替わったら、覚えた一覧をすべて消す (`features/harness.md`「実行に渡すもの」)
-- 覚えた一覧はランナーのメモリに置き、ランナーの再起動で消える。実行の無い会話には覚えた一覧を返し、取り直さない。プロジェクトに足したスキルは、そのプロジェクトのどれかの会話で指示を送って実行が `init` を受けると、同じプロジェクトのどの会話の一覧にも入る
+- 実行が `init` を受けたら、ランナーはその実行の `commands()` を呼び、結果をその会話とプロジェクトの一覧として覚える。このとき、同じプロジェクトのほかの会話の一覧は消す。表の 1 行目で覚えるときも同じにする。ハーネスの版が替わる前に開いた実行の一覧は、次の箇条のとおり覚えない
+- ハーネスの現在の版が替わったら、覚えた一覧をすべて消す (`features/harness.md`「実行に渡すもの」)。新しい版のスキルを補完に出すためである
+  - 替わる前の版で開いた実行の一覧は、覚えない。その実行の会話には、表の 1 行目のとおり実行の一覧を返す。その会話の AI が使えるのは前の版のスキルだからである
+  - 替わる前に始めた一覧だけを取る呼び出しの結果は、取れても失敗しても覚えずに捨てる。次の問い合わせで、新しい版で取り直す
+- 覚えた一覧はランナーのメモリに置き、ランナーの再起動で消える。実行の無い会話には覚えた一覧を返し、取り直さない。プロジェクトに足したスキルは、そのプロジェクトのどれかの会話で指示を送って実行が `init` を受けると、同じプロジェクトのどの会話の一覧にも入る。ハーネスの版が替わる前に開いた実行の `init` では入らない
 - 一覧には、Agent SDK が返すもの (プロジェクトとユーザーのスキル、プラグインのスキル、Claude Code の組み込みのコマンド) をすべて入れ、並べ替えない。内部用のコマンドを候補から外すことと、絞り方と並びは画面が決める (`features/conversation.md`「スキルの一覧」)
 - 名前は Agent SDK のまま、先頭の `/` を含めない。画面のサーバーも足さずに渡す
 
@@ -1018,6 +1020,7 @@ type AppTool = {
 - ランナーは、環境変数 `SUKUNA_AGENT=fake` のときに偽物を使い、`SUKUNA_AGENT_SCRIPT` の台本のファイルを読む (「環境変数」)
 - 台本は JSON で、`e2e/agent-scripts/` と各テストの近くに置く。形は `src/shared/agent-script.ts` の Zod のスキーマが正本である
 - アプリのツールの呼び出しは、登録した処理を実際に通す。精査・設計・実装の報告で issue が移る流れを、結合のテストと E2E で確かめるためである
+- 偽物は、実行を開いたときと、2 番目からの番 (指示で始める番と `after_background` の番) の始めに `init` を流す。Agent SDK が番ごとに `init` を流すのを写すためである (DESIGN.md「既知の制約」)
 - 偽物は、受けた `OpenParams` を順に覚える。`OpenParams.harness` を受けたら、`init` の `plugins` にそのパスの行を入れる。行の `name` と `version` は、そのディレクトリの `.claude-plugin/plugin.json` から読む。台本の最上位の `plugin_load` が `"fail"` なら、`plugins` を空にし、`pluginErrors` にそのパスと「読み込みに失敗しました」の行を入れる (`features/harness.md`「使った版の記録」)
 
 ```json
@@ -1227,7 +1230,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | `src/server/modules/workspace/adapter/rg.ts` | `check-ignore --no-index` | `src/server/modules/workspace/adapter/rg.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 入力欄の `@` の候補のディレクトリの API が、作業ディレクトリの中で .gitignore で除く名前を判定する `check-ignore -z --stdin` | `src/server/modules/workspace/adapter/directory-routes.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`.worktreeinclude` の複製の `ls-files --others --ignored --exclude-from` と `check-ignore --quiet`、実装の worktree を元の場所へ戻す `worktree move`、許可した差分の照合 (`sameChange`) の、オブジェクトを一時の置き場に書く `merge-tree`、実装のブランチの先頭を守る (`protectTip`) `symbolic-ref --quiet refs/heads/<ブランチ>` と `rev-parse --path-format=absolute --git-path <参照>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
-| `src/runner/modules/settings/adapter/harness-git.ts` | ハーネスの取得のうち、E2E が通らない呼び出し。2 回目からの取得の `remote get-url origin` と `fetch --prune` (取得元に足したコミットが `ls-remote --symref origin HEAD` のブランチの `rev-parse` に出る)。取得できない取得元で `clone --mirror` が失敗し、出力の 1 行目を理由として返す | `src/runner/modules/settings/adapter/harness-git.test.ts` |
+| `src/runner/modules/settings/adapter/harness-git.ts` | ハーネスの取得のうち、E2E が通らない呼び出し。2 回目からの取得の `config --get remote.origin.url` と `fetch --prune` (取得元に足したコミットが `ls-remote --symref origin HEAD` のブランチの `rev-parse` に出る)。取得元の読み取りは `url.<base>.insteadOf` の書き換えを受けない。取得できない取得元で `clone --mirror` が失敗し、出力の 1 行目を理由として返す | `src/runner/modules/settings/adapter/harness-git.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 未コミットの変更で `read-tree` が失敗する | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 途中で既定ブランチを開く worktree が切り替わる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | 承認のあいだ設計のブランチの先頭を守る処理 (`protectHead`) の失敗: 先頭が承認した版から進んでいれば断る | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
