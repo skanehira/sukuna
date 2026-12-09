@@ -14,7 +14,7 @@
 1. 実装待ちで依存先がすべて完了した issue を、優先度の高い順に、プロジェクトの同時実装の上限まで始める
 2. アプリが issue 用の worktree を作り、実装の AI を始める
 3. AI が実装し、テストとレビューを通してから PR を作る
-4. AI が CI の結果を待ち、通ったら merge する。アプリが merge を確かめて issue を完了にし、worktree を片付ける
+4. AI が CI の結果を待ち、通ったら merge する。落ちたら原因を直して待ち直す。アプリが merge を確かめて issue を完了にし、worktree を片付ける
 5. 子がすべて閉じた親の issue は、アプリが閉じる
 
 **主な決まり**:
@@ -22,7 +22,7 @@
 - 1 つのプロジェクトで同時に実装する issue は、既定で 5 件までとし、設定で変えられる (BR-042)
 - 実装は issue ごとの worktree で行う。worktree を作るのも片付けるのもアプリである (BR-048、BR-050)
 - 既定では CI が通ると AI が merge する。merge 前の確認を指定した issue は、PR ができると停止中になり、開発者の許可を待つ (BR-049)
-- CI が失敗すると merge せず、失敗した検査を示して停止中になる
+- CI が失敗すると、AI が原因を直して CI を通し直す。止まるのは、直すのに人の判断が要るとき、3 回直しても通らないとき、CI が 60 分で終わらないときだけで、失敗した検査と理由を示す (BR-125)
 - GitHub を使わないプロジェクトでは、検証を通った変更を、PR を作らずに既定ブランチへ入れる
 - 未コミットの変更か未 push のコミットがある worktree は消さずに残し、残したことを一覧とプロジェクトのボードの完了のカードと issue の画面に出す (BR-051)
 - 親の issue は実装せず、子がすべて閉じたら閉じる (BR-036)
@@ -140,6 +140,7 @@
 | 2.4 PR | 本文の先頭行に `Closes #<N>` を書く | 書かない。`Closes` などのキーワードも書かない (GitHub の同じ番号の別の issue を閉じるため)。先頭行は `sukuna: #<番号> <題名>` とする |
 | 2.4 PR | `workflow-create-pr` を非対話で起動する | 同じに行う。始める前に `report_stage` (`pr`) を呼ぶ。`PR_FAILED issue_link` は起きない |
 | 2.4 PR のあと | `merge-pr.sh` で CI を待ち、merge し、後片付けをする | 使わない。`report_ready_for_merge` で報告し、返ってきた文に従う。CI の待ちと merge は「merge の手順」で行う |
+| 2.4 CI の失敗 (終了コード 11) | merge せず、直す周回を回さずに駐車する | 使わない。CI の失敗は「merge の手順」の 3 に従い、直せる失敗は直して報告し直す |
 | 2.5 完了処理 | issue と親を close し、ラベルを外す | 行わない。アプリが行う |
 | 2.5 完了処理 | 指摘から `gh issue create` で issue を作る | `issue_create` で作る。作った issue は確定済みで精査される。作成済みの印は `issue_list` の `text` で探す |
 | 2.5 完了処理 | 完了のコメントを書く | `issue_comment` で書き、そのあと `report_implementation_done` で報告する |
@@ -158,7 +159,12 @@
 merge の手順 (GitHub を使うプロジェクト)
 1. PR の先頭のコミットが手元の HEAD と同じになるまで、10 秒おきに最大 12 回待つ。ならなければ report_needs_human で報告する。
 2. リポジトリに .github/workflows があれば、PR の検査が登録されるまで 10 秒おきに最大 12 回待つ。0 件のままなら CI は無いものとして 4 へ進む。
-3. gh pr checks <PR の URL> --json name,bucket,link を 30 秒おきに見る。全件が pass か skipping になったら 4 へ進む。fail か cancel が 1 件でもあれば、merge せずに report_ci_failed で報告し、番を終える。2 で待ち始めてから 60 分を過ぎても終わらなければ、時間切れとして report_ci_failed で報告する。
+3. gh pr checks <PR の URL> --json name,bucket,link を 30 秒おきに見る。全件が pass か skipping になったら 4 へ進む。2 で待ち始めてから 60 分を過ぎても終わらなければ、merge せずに時間切れとして report_ci_failed で報告し、番を終える。fail か cancel が 1 件でもあれば、pending が無くなるまで待ってから、merge せずに次のとおり進める。
+   - 失敗した検査の link の actions/runs/<実行の ID>/job/<ジョブの ID> から ID を取り、gh run view <実行の ID> --job <ジョブの ID> --log-failed でログを読んで原因を調べる。link が GitHub Actions のジョブでない検査は、ログを読めないので、コードでは直せない失敗として扱う。
+   - 取り消しか、ネットワークやレジストリの障害のような原因がコードに無い一時的な失敗で、この先頭のコミットでまだ再実行していなければ、その実行ごとに gh run rerun <実行の ID> で 1 回だけ再実行し、3 の初めから見直す。
+   - 直すのに設計書か受け入れ基準を変える必要があるときと、secrets の不足・権限・CI の実行環境の障害などコードでは直せないときは、作業をコミットしてから、理由を needs_human に書いて report_ci_failed で報告し、番を終える。
+   - それ以外は、needs_human を付けずに report_ci_failed で報告する。停止中にしたと返ってきたら、番を終える。既定ブランチで先に落ちていた検査も、この PR の中で直す。テストの期待値を変えて通すのは、設計書と受け入れ基準に合わせるときだけにする。
+   - 直すよう返ってきたら、原因を直し、全体の検証をもう 1 巡して green を確かめ、コミットして push する。そのあと report_ready_for_merge を呼び直し、返ってきた文に従う。
 4. report_stage (merge) を呼び、gh pr merge <PR の URL> --repo <リポジトリ名> --squash --match-head-commit <HEAD> で merge する。
 5. gh pr view <PR の URL> --json state,mergeCommit で state が MERGED であることを確かめる。
 6. MERGED なら、指摘の issue と完了のコメントを書き、report_implementation_done で PR の URL と merge のコミットを報告する。
@@ -185,6 +191,7 @@ merge の手順 (GitHub を使わないプロジェクト)
 | `review` | AI が `report_stage` で `review` を知らせたとき |
 | `pr` | AI が `report_stage` で `pr` を知らせたとき |
 | `ci` | `report_ready_for_merge` を受けて、CI を待って merge する指示を返したとき。merge の許可を受けたとき |
+| `ci_fix` | `report_ci_failed` を受けて、CI の失敗を直す指示を返したとき。payload には `stage` に加えて直す周回の数 `round` を入れる (`{ "stage": "ci_fix", "round": <数> }`) |
 | `merge` | AI が `report_stage` で `merge` を知らせたとき |
 
 - 同じ段階が続けて来たときは、2 件目を記録しない
@@ -237,15 +244,45 @@ AI は、作業をコミットしてから `report_needs_human` で報告する 
 
 ### CI の失敗
 
-AI は CI の失敗を見つけたら merge せずに `report_ci_failed` で報告する (UC-010 E1)。
+AI は CI の失敗を直して通し直し、下の表で止める場合に当たるときだけ issue を停止中にする (UC-010 E1、BR-125)。
 
-1. `flow` は `ci_failed` (`{ "checks": [ { "name": "...", "bucket": "fail" \| "cancel" \| "pending", "link": "..." } ], "timedOut": <真偽>, "summary": "..." }`) を足す
-2. issue を停止中 (`ci_failed`) にする。`detail` は失敗した検査の名前を「、」でつないだ文とする。時間切れなら「CI が 60 分で終わりませんでした」とする
-3. ツールは「停止中にしました。番を終えてください」を返す
+AI は CI の失敗を見つけると、merge せずに `report_ci_failed` で報告する (「merge の手順」の 3)。人の判断が要るかは AI が決め、理由を `needs_human` に書く。直す周回はアプリが数える。`flow` は次を行う。
 
-- 失敗した検査は、一覧の状況の文 (`features/inbox.md`)、会話の末尾 (`features/issue.md`)、PR の画面 (`features/pr-review.md`) に出る
-- CI の失敗では、AI に直させる周回を自動で回さない。ローカルの検証が通って CI だけが失敗するのは環境の差が疑われ、どちらを正とするかを開発者が決めるためである (`dev-impl` の SKILL.md「2.4」の終了コード 11 と同じ扱い)
-- 開発者が実装の会話に指示を送ると、届ける前に issue は実装中に戻る (`features/pr-review.md` の `deliverImplInstruction`)。指示には、merge の前に報告し直す案内が付く (`features/pr-review.md`「報告し直す案内」)。AI は直して push し、`report_ready_for_merge` を呼び直す
+1. 直した周回を数える。数えるのは、区切りより後の `ci_failed` のうち、`fixRound` が入っているものである。区切りは「merge を確かめる PR」と同じで、実装を始めた記録 (`impl_started` か `reopened_for_fix`) と、停止中から開発者の指示で実装中に戻した記録 (`state_changed` の `cause` が `impl_instruction`) のうち、後のほうである
+2. 次の表を上から見て、最初に当てはまる行で止めるか直させるかを決める
+3. `ci_failed` (`{ "checks": [ { "name": "...", "bucket": "fail" \| "cancel" \| "pending", "link": "..." } ], "timedOut": <真偽>, "needsHuman": "<理由>" \| null, "fixRound": <数> \| null, "summary": "..." }`) を足す。`fixRound` は直させるときの周回の数で、止めるときは `null` とする
+
+| 条件 | issue | `fixRound` | ツールが返す文 |
+| --- | --- | --- | --- |
+| `timed_out` が真 | 停止中 (`ci_failed`)。`detail` は「CI が 60 分で終わりませんでした」 | `null` | 「停止中にしました。番を終えてください」 |
+| `needs_human` がある | 停止中 (`ci_failed`)。`detail` は「<検査名>: <`needs_human` の 1 行目>」 | `null` | 同上 |
+| 直した周回が 3 回 | 停止中 (`ci_failed`)。`detail` は「<検査名>: 3 回直しても通りませんでした」 | `null` | 同上 |
+| 上のどれでもない | 実装中のまま。`stage_changed` (`ci_fix`、`round` は数えた周回 + 1) を足す | 数えた周回 + 1 | 「CI の失敗を直してください (<n> 回目)。直して push したら、report_ready_for_merge を呼び直してください」 |
+
+- <検査名> は、`bucket` が `fail` か `cancel` の検査の名前を「、」でつないだ文である
+- `timed_out` と `needs_human` が同時に来たときは、`detail` を時間切れの文にする。`needs_human` の理由は `ci_failed` の payload に残る
+- 周回を数え直すのは、停止中から開発者の指示で戻したときだけである。merge の許可、質問への回答による再開、rebase による報告し直し、実装中の会話に開発者が送った発言では数え直さない
+- 直しているあいだ、作業中の表示の工程と、進行中のタスクが無いときの一覧のカードの工程は「CI の修正 (<n> 回目)」になる (`features/work-monitor.md`「作業の状況の求め方」、`features/inbox.md`「実装中のカードの状況の欄」)
+- 止まった理由と失敗した検査は、一覧の状況の文 (`features/inbox.md`) と会話の末尾 (`features/issue.md`) に出る。失敗した検査は PR の画面 (`features/pr-review.md`) にも出る
+- merge 前の確認を指定した issue で、許可の後に CI が落ちて直したときは、報告し直すと merge 前の確認でもう一度止まる。直した版は許可した版と差分が違い、「PR の用意ができたとき」の許可済みの rebase に当たらないためである
+- 同時に実装中の issue が、既定ブランチで先に落ちていた同じ検査をそれぞれ直すと、後から merge する PR がぶつかる。ぶつかりは「merge の手順」の 7 の rebase で解く
+- 止まった issue に開発者が実装の会話で指示を送ると、届ける前に issue は実装中に戻る (`features/pr-review.md` の `deliverImplInstruction`)。指示には、merge の前に報告し直す案内が付く (`features/pr-review.md`「報告し直す案内」)。AI は直して push し、`report_ready_for_merge` を呼び直す
+
+決定: CI の失敗は、人の判断が要るときを除いて AI が直して続ける
+理由: CI の失敗の多くは、テストの漏れ・lint・型の誤り・既定ブランチとの食い違いなど、ログを読めば AI が直せるものである。止めると、開発者は「直して」と送るだけになり、merge が開発者の手待ちで遅れる
+採らなかった案: CI が落ちたら必ず止め、開発者に直し方を決めさせる (直せる失敗でも手待ちになる。環境の差のようにコードでは直せない失敗は、`needs_human` で止まる)
+
+決定: 既定ブランチで先に落ちていた検査も、その PR の中で直す
+理由: 止めると、既定ブランチが直るまで、そのあいだに PR を作った issue がすべて止まり、開発者がそれぞれに指示を送ることになる
+採らなかった案: 止めて開発者の指示を仰ぐ (上の理由)。既定ブランチの CI が通るまでアプリが待ち、rebase してやり直させる (既定ブランチの CI を見張る仕組みが新しく要る)
+
+決定: 直す周回はアプリが数え、3 回直しても通らなければ止める
+理由: 上限が無いと、直せない失敗で CI を回し続ける。AI に数えさせると、再起動や会話の途切れで数を失う
+採らなかった案: 最初の指示の文で AI に数えさせる (上の理由)
+
+決定: CI を直したコミットは、レビュー (review-impl) を通さずに push する
+理由: 直しは失敗した検査を通すための小さな変更で、全体の検証を 1 巡して確かめる。周回ごとにレビューを挟むと、CI の待ちに加えてレビューの時間がかかる
+採らなかった案: 直すたびにレビューを通す (周回の時間が延びる)
 
 ### 完了
 
@@ -306,7 +343,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 
 ### 報告の催促
 
-`features/issue-flow.md`「番の終わりで報告が無いとき」で数える実装の報告は、`report_ready_for_merge`・`report_ci_failed`・`report_implementation_done`・`report_needs_human` の 4 つである。`report_stage` は数えない。催促の文の報告のツール名は `report_ready_for_merge` とする。
+`features/issue-flow.md`「番の終わりで報告が無いとき」で数える実装の報告は、`report_ready_for_merge`・`report_ci_failed`・`report_implementation_done`・`report_needs_human` の 4 つである。`report_stage` は数えない。催促の文の報告のツール名は `report_ready_for_merge` とする。直させた `report_ci_failed` (`fixRound` が入るもの) は報告に数えず、それより前の報告も数えない。催促 (`report_nudged`) も、直させた `report_ci_failed` より後のものだけを数える。直させたあとに AI が報告し直さずに番を終えると、1 回催促し、催促の後の番も報告が無ければ停止中 (`failed`) にする。`features/issue-flow.md`「番の終わりで報告が無いとき」の「最後の `ai_started` より後」は、実装では、最後の `ai_started` と最後の直させた `report_ci_failed` のうち後のほうより後と読む。
 
 ### worktree の片付け
 
@@ -350,7 +387,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 
 段階の会話の続きと評価は `features/issue-flow.md`「ランナーの再起動のあと」に従う。実装に固有のことは次のとおりである。
 
-- CI の待ちは AI の会話の中のコマンドで行っているので、再起動で止まる。続きの指示を受けた AI が、「merge の手順」の 1 からやり直す
+- CI の待ちと直しは AI の会話の中で行っているので、再起動で止まる。続きの指示を受けた AI が、「merge の手順」の 1 からやり直す。CI の失敗を直している途中で止まったときは、会話に残る直しを終えて push し、`report_ready_for_merge` を呼び直してから進める
 - 実装中で、実装の会話に指示がまだ届いていない issue (始めるときの手順の途中で止まった) は、手順の 3 からやり直す。worktree があれば使い直す
 - 片付け途中で止まった処理は、会話の作業場所を読む前に復旧する。保存した同一性と削除の記録を使い、確かめられる worktree だけを戻すか片付ける。完了・取り下げの issue に未片付けの worktree があれば、保持が確定したものを除いて改めて片付ける
 
@@ -371,7 +408,9 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | 親を閉じるか戻すかの判定 | ドメイン | `src/runner/modules/flow/domain/parent-closing.ts` | 足す |
 | 最初の指示の文、読み替えの表、merge の手順の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` | 足す |
 | 実装を始める → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
+| 実装の報告の催促で、報告と催促を数える範囲を直させた `report_ci_failed` より後にする (「報告の催促」) → issue_events | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
 | PR の用意・CI の失敗・段階の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
+| CI の失敗で止めるか直させるかの判定と、区切りより後に直した周回の数え方 (「CI の失敗」の表) | ドメイン | `src/runner/modules/flow/domain/ci-failure.ts` | 作る |
 | 完了の報告と照らす PR の用意の報告の選び方 (「merge を確かめる PR」)。PR の用意の報告を数える既存の関数 (`implementationReady`) は、merge の許可と rebase の許可の引き継ぎも使うので変えず、別の関数を足す | ドメイン | `src/runner/modules/flow/domain/impl-history.ts` | 足す |
 | 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
 | worktree の作成と削除 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
@@ -384,16 +423,16 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 ## エッジケースの決定
 
 1. **空・最小データ**: 実装待ちの issue が 0 件なら何もしない。依存先が 0 件の issue は、依存の条件を満たしたものとして扱う。変更が 0 件のまま `report_ready_for_merge` が来ても、そのまま受ける (PR の画面が「変更はありません」を出す)
-2. **上限・境界値**: 同時実装の件数の範囲は `features/project-settings.md` が決める。上限ちょうどの件数が実装中なら、新しく始めない。CI の待ちは、検査の登録を待ち始めてから 60 分までとする。rebase による復旧は 1 回までとする
-3. **エラー時に利用者へ見えるもの**: worktree を作れない、CI の失敗、merge できない、のどれも停止中にして、理由を `detail` に入れる。一覧の状況の文と会話の末尾に出る。worktree を残したときは `worktree_kept` を記録し、ボードの完了のカードと issue の画面に出す
+2. **上限・境界値**: 同時実装の件数の範囲は `features/project-settings.md` が決める。上限ちょうどの件数が実装中なら、新しく始めない。CI の待ちは、検査の登録を待ち始めてから 60 分までとする。CI の失敗を直す周回は 3 回まで、取り消しと一時的な失敗の再実行は先頭のコミットごとに 1 回までとする。rebase による復旧は 1 回までとする
+3. **エラー時に利用者へ見えるもの**: worktree を作れない、CI の失敗で止める場合に当たる (「CI の失敗」の表)、merge できない、のどれも停止中にして、理由を `detail` に入れる。一覧の状況の文と会話の末尾に出る。worktree を残したときは `worktree_kept` を記録し、ボードの完了のカードと issue の画面に出す
 4. **並行操作・二重実行**: 評価は何度呼んでも同じ結果になり、実装中の件数の数えと移り変わりを 1 つのトランザクションで行う。`report_implementation_done` が 2 回来たら、2 回目は状態が完了なのでツールが失敗を返す。開発者の指示のあと、AI が報告し直さずに PR を merge したときの扱いは「merge を確かめる PR」に従う。GitHub を使わないプロジェクトには PR の画面からの完了が無いので、merge 前の確認の issue を許可なしに入れたときは、AI を止めるだけで完了にはしない。指示のあと AI が古い PR を閉じ、同じブランチで新しい PR を作って報告し直さずに merge したときは、URL が違うので断る。同じプロジェクトの複数の issue が同時に merge して既定ブランチが進んだら、後の issue は「merge の手順」の 7 の rebase で取り込む
 5. **再表示時の整合**: 状態と段階は `issue_events` に残し、画面は配信を受けて API で読み直す。PR の状況は PR の画面が GitHub から読み直す (`features/pr-review.md`)
 6. **表示の寿命**: 「worktree を残しました」は、issue が閉じていて、残した worktree を開発者が消すまで、issue の画面の末尾に出す。ボードのカードでの出し方は `features/inbox.md` に従う。停止中の `detail` は、実装中に戻ると消える。段階 (`stage_changed`) は完了の後も記録として残す
 7. **送る前のデータ**: 該当なし (この機能は開発者の入力を受けない。merge 前の確認への指示は会話とストックが持つ)
-8. **状態の移り変わり**: 実装待ち → 実装中 → (停止中 → 実装中)* → 完了。停止中になるのは、質問・失敗・利用枠切れ・CI の失敗・merge 前の確認・依存先の取り下げのときである。表は `features/issue-flow.md` にある。親は実装待ちから、子がすべて閉じると完了に移る
-9. **自動で進むこと**: 実装の開始、CI の待ち、merge、完了、worktree の片付け、親を閉じることは、開発者の操作なしに進める (P2)。CI の失敗と merge できないときは自動でやり直さない。保持が確定した worktree の片付けは自動でやり直さない
+8. **状態の移り変わり**: 実装待ち → 実装中 → (停止中 → 実装中)* → 完了。停止中になるのは、質問・失敗・利用枠切れ・CI の失敗 (止める場合に当たるもの)・merge 前の確認・依存先の取り下げのときである。表は `features/issue-flow.md` にある。親は実装待ちから、子がすべて閉じると完了に移る
+9. **自動で進むこと**: 実装の開始、CI の待ち、merge、完了、worktree の片付け、親を閉じることは、開発者の操作なしに進める (P2)。CI の失敗は、止める場合に当たらなければ、AI が直して通し直す (3 回まで)。merge できないときは自動でやり直さない。保持が確定した worktree の片付けは自動でやり直さない
 10. **端末と画面をまたぐこと**: issue の状態・段階・worktree の記録はサーバーに置き、どの端末でも同じにする (P3)。merge の許可はどの端末からでもよく、先に届いた 1 回だけが効く (`features/pr-review.md`)
-11. **並びと数え方**: 始める順は実効の優先度の高い順、同じなら番号の小さい順とする。件数は、そのプロジェクトの実装中の issue を数える。CI の 60 分は、検査の登録を待ち始めた時刻から数える。`port_slot` は 0 から数える
+11. **並びと数え方**: 始める順は実効の優先度の高い順、同じなら番号の小さい順とする。件数は、そのプロジェクトの実装中の issue を数える。CI の 60 分は、検査の登録を待ち始めた時刻から数え、直して報告し直したあとは待ち始め直した時刻から数える。直す周回は 1 から数える。`port_slot` は 0 から数える
 
 ## テスト方針
 
@@ -403,7 +442,8 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | （US-010）実装の AI が始まると、AI は実装し、テストを通し、レビューの指摘を直してから PR を作る | 単体 |
 | （US-038）merge の前の確認を指定していない issue で CI が通ると、AI が PR を merge し、issue が完了になる | 結合 |
 | （US-010）実装待ちの issue がプロジェクトの上限より多いとき、優先度の高い順に上限の件数だけ実装が始まり、残りは空くまで待つ | 結合 |
-| （US-038）CI が失敗すると、merge されずに issue が停止中になり、失敗した検査が表示される | 結合 |
+| （US-038）CI が失敗すると、AI が直して PR の用意を報告し直し、CI が通ると merge されて issue が完了になる | 結合 |
+| （US-038）直すのに人の判断が要る CI の失敗か、3 回直しても通らない CI か、60 分で終わらない CI では、merge されずに issue が停止中になり、失敗した検査と止まった理由が表示される | 結合 |
 | （US-054）merge の前に自分が確認すると指定した issue は、PR ができると停止中になり、許可すると merge される | 結合 |
 | （US-011）実装の途中で AI が質問を書くと、issue が停止中になり、答えると保存した作業の続きから再開する | 結合 |
 | （US-013）issue が完了になると、自動フローが作った worktree が片付けられる | 結合 |
@@ -422,6 +462,10 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 - GitHub を使わない行は、偽物の AI の台本の `shell` の段に登録した処理が git の偽物の既定ブランチを fast-forward し、`flow` が完了にすることを確かめる
 - worktree の行の、手元だけのコミットと未コミットのファイルは、テストのコードが台本を流す前に git の偽物の状態として作る
 - CI が通る行は、実装待ちの issue を前提データで用意し、偽物の AI と偽物の `gh` で PR・CI の成功・merge を流すと、issue が完了になり、`inbox` の `changed` が出ることを確かめる
+- CI を直す行は、偽物の AI の台本で、PR の用意の報告、`needs_human` の無い `report_ci_failed`、PR の用意の報告、偽物の `gh` の CI の成功と merge、`report_implementation_done` の順に流す。issue が停止中にならずに完了になり、`stage_changed` (`ci_fix`、`round` 1) が残ることを確かめる
+- CI で止まる行は、`needs_human` のある報告、時間切れの報告、`needs_human` の無い報告の 4 回目の 3 つを流す。issue が停止中 (`ci_failed`) になり、`detail` が「CI の失敗」の表の文になることを確かめる。4 回目の手前の 3 回目では止まらないことと、開発者の指示のあとは周回が 1 から数え直されることも確かめる
+- 催促の行は、直させた `report_ci_failed` のあとに偽物の AI が報告なしで番を終えると、催促が 1 回届くことを確かめる。実装の途中で 1 度催促を受けていた issue でも同じに届くことを確かめる
+- 止めるか直させるかの判定と直した周回の数え方は、`src/runner/modules/flow/domain/ci-failure.test.ts` の単体テストで、「CI の失敗」の表の各行と、周回が 2 回 (3 回目を直させる) と 3 回 (止める) の境目と、区切りより前の `ci_failed` を数えないことを確かめる
 - GitHub で直接 merge された PR は、偽物の `gh` が `MERGED` を返すと、`/flow/notify` の後に issue が完了になることを結合で確かめる
 - 指示のあとの merge の行は、PR の用意の報告、CI の失敗の報告、開発者の指示の順に流した issue で、偽物の `gh` が `MERGED` を返す 2 つの場合を確かめる。1 つは、偽物の AI が報告し直さずに `report_implementation_done` を呼ぶと完了になる場合である。もう 1 つは、AI が報告しないまま `/flow/notify` を送ると完了になる場合である。PR の先頭のコミットが指示より前の報告の `headSha` と違っても完了になることも確かめる
 - 許可なしに merge する行は、merge 前の確認を指定した issue を、PR の用意の報告、merge 前の確認での停止、開発者の指示、偽物の `gh` が `MERGED` を返す順で確かめる。指示のあとに偽物の AI が呼んだ `report_implementation_done` は、許可が無いときの文 (「merge を確かめる PR」) で断られ、`/flow/notify` では完了になる。実装を始めてから PR の用意の報告が 1 件も無い issue では、どちらも完了にならないことを確かめる

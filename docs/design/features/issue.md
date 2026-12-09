@@ -223,7 +223,7 @@ issue を開くと、主のウィンドウに issue の画面が出る。下書�
 | 停止中 (`question`) で、質問を報告のツールで書いた | 「止まっています: AI が判断を求めています。この会話で答えると続きます」 | 無し |
 | 停止中 (`failed`) で、worktree を作れなかった (`cause` が `worktree_failed`) | 出さない (会話の止まった行が <detail> と「再開する」を出す) | 無し |
 | 停止中 (`failed`) で、上に当たらず、会話が止まっていない | 「止まっています: <detail>。指示を送ると続きます」 | 無し |
-| 停止中 (`ci_failed`) | 「止まっています: CI が失敗しました (<detail>)。指示を送ると AI が直します」 | 1 差分の表示で CI を見る |
+| 停止中 (`ci_failed`) | 「止まっています: CI が失敗しました (<detail>)。指示を送ると AI が続けます」 | 1 差分の表示で CI を見る |
 | 停止中 (`merge_confirm`) | 「merge 前の確認を待っています」 | 1 差分の表示で確かめる |
 | 停止中 (`dependency_withdrawn`) | 「止まっています: 依存先 <detail> が取り下げられました。依存を外すか、依存先を再開すると続きます」 | 1 依存を直す (編集の画面を開く) |
 | 完了 | 「この issue は完了しています」。残した worktree があれば「worktree を残しました: <パス>」も出す | 1 この issue を再開する (精査からやり直す) |
@@ -420,7 +420,7 @@ issue を読み書きするツール:
 | `report_needs_human` | `number`、`questions` (1〜20 件。`text` は 2,000 字まで、`options?` は 10 件まで)、`summary` (0〜2,000 字) | 精査待ち、設計待ち、実装中 | 「停止中にしました。番を終えてください。回答はこの会話に届きます」 | `features/issue-flow.md`「人の判断が要るとき」 |
 | `report_stage` | `number`、`stage` (`review` / `pr` / `merge`) | 実装中 | 「記録しました」 | `features/implementation-flow.md`「実装の段階の記録」 |
 | `report_ready_for_merge` | `number`、`pr_url?`、`head_sha` (40 桁の 16 進)、`rebased?` (既定は偽)、`summary` (0〜2,000 字) | 実装中 | 次にすることの文 | `features/implementation-flow.md`「PR の用意ができたとき」 |
-| `report_ci_failed` | `number`、`checks` (1〜100 件。`name`、`bucket` (`fail` / `cancel` / `pending`)、`link?`)、`timed_out`、`summary` (0〜2,000 字) | 実装中 | 「停止中にしました。番を終えてください」 | `features/implementation-flow.md`「CI の失敗」 |
+| `report_ci_failed` | `number`、`checks` (1〜100 件。`name`、`bucket` (`fail` / `cancel` / `pending`)、`link?`)、`timed_out`、`needs_human?` (直すのに人の判断が要る理由。1〜2,000 字)、`summary` (0〜2,000 字) | 実装中 | 止めたときは「停止中にしました。番を終えてください」、直させるときは「CI の失敗を直してください (<n> 回目)。直して push したら、report_ready_for_merge を呼び直してください」 | `features/implementation-flow.md`「CI の失敗」 |
 | `report_implementation_done` | `number`、`pr_url?`、`merge_commit` (40 桁の 16 進)、`summary` (0〜2,000 字) | 実装中 | 「完了にしました。番を終えてください」か、merge を確かめられない理由 | `features/implementation-flow.md`「完了」 |
 
 - `report_triage` の `urgent` が真なら、優先度の無い issue を高にする (`features/issue-flow.md`「精査の結果」)

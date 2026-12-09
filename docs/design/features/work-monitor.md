@@ -20,7 +20,7 @@ AI が裏の作業の終わりを待って番を終えたときは、待って�
 
 **主な決まり**:
 
-- 工程は、応答・精査・設計・実装・レビュー・PR・CI 待ち・merge のどこにいるかを示す。開発者が始めた会話の工程は、AI が知らせた工程とし、知らせが無ければ「応答」とする (BR-055)
+- 工程は、応答・精査・設計・実装・レビュー・PR・CI 待ち・CI の修正・merge のどこにいるかを示す。開発者が始めた会話の工程は、AI が知らせた工程とし、知らせが無ければ「応答」とする (BR-055)
 - 開発者が始めた会話の工程は、AI が別の工程を知らせるまで保つ。閉じても保ち、閉じた会話を開き直すと「応答」に戻る (BR-120)
 - タイムラインは、AI の計画を記録するプラグイン (claude-timeline) が会話ごとに保存するファイルを読んで出す。ファイルは書き換えない
 - 進捗の数え方と表示は、そのプラグインと同じにする。割合は小数 2 桁で出し、残りがあるあいだは 100% にしない (BR-053, BR-054)
@@ -64,7 +64,7 @@ AI が裏の作業の終わりを待って番を終えたときは、待って�
 | 設計待ちの issue | 設計 | 設計待ちに移った `issue_events` の `created_at` |
 | 実装中の issue | 最後の段階の記録 (下の表)。記録が無ければ実装 | 実装中に移った時刻と、最後の段階の記録の時刻の新しいほう |
 
-実装中の段階は、`issue_events` の種類 `stage_changed` (`{ "stage": "<段階>" }`) で読む。種類の一覧は `features/issue-flow.md`「`issue_events` の種類」、記録するときは `features/implementation-flow.md`「実装の段階の記録」が正本である。
+実装中の段階は、`issue_events` の種類 `stage_changed` (`{ "stage": "<段階>" }`。`ci_fix` では `round` も入る) で読む。種類の一覧は `features/issue-flow.md`「`issue_events` の種類」、記録するときは `features/implementation-flow.md`「実装の段階の記録」が正本である。
 
 | `payload.stage` | 画面の工程 |
 | --- | --- |
@@ -72,6 +72,7 @@ AI が裏の作業の終わりを待って番を終えたときは、待って�
 | `review` | レビュー |
 | `pr` | PR |
 | `ci` | CI 待ち |
+| `ci_fix` | CI の修正 (<`payload.round`> 回目) |
 | `merge` | merge |
 
 - 工程の経過は、工程の始まりから今までの時間とする。1 分未満を `1分未満`、1 時間未満を `<分>分`、それ以上を `<時間>時間<分>分` と書く。一覧のカードでは 30 秒ごとに、作業中の表示では 1 秒ごとに計算し直す
@@ -519,7 +520,7 @@ issue の担当の会話について、作業の状況とタイムラインを�
 }
 ```
 
-- `activity` は、担当の会話が `working` でないときは `null` にする。`stage` の値は `review`・`pr`・`ci`・`merge`・`implement`・`triage`・`design`・`reply` のどれかである
+- `activity` は、担当の会話が `working` でないときは `null` にする。`stage` の値は `review`・`pr`・`ci`・`ci_fix`・`merge`・`implement`・`triage`・`design`・`reply` のどれかである。`stageLabel` は、`ci_fix` のときだけ段階の記録の `payload.round` を入れて「CI の修正 (<round> 回目)」と組み立てる
 - `timeline` は、担当の会話が無いとき、`session_id` がまだ無いとき、ファイルが無いときは `null` にする。ファイルがあって木が 0 本のときは `trees` を空にして返す
 - `trees` は足した順、`tasks` は木ごとに深さ優先の順に返す
 - `history` と `reports` は新しい順、`comments` と `unresolvedComments` は古い順に返す

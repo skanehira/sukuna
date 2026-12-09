@@ -80,12 +80,12 @@
 | AI の質問 | `question` | AI が人の判断が要ることを報告した。段階の AI が選択式の質問で待った。再起動のときに段階の AI が回答を待っていた | 開発者が会話で答える (発言、回答の送信)。停止前の状態へ戻る |
 | 失敗 | `failed` | 段階の AI が API のエラーか失敗で止まった。報告が無いまま番を 2 回終えた。設計か実装の worktree を作れなかった。設計書の PR を merge できなかった | 開発者が「再開する」を選ぶか、指示を送る。停止前の状態へ戻る。worktree を作れなかったときは、`flow` が作り直してから戻す。設計書の PR を merge できなかったときは、会話が `idle` で再開を受け付けないので、指示を送ったときだけ戻る |
 | 利用枠切れ | `usage_limit` | 段階の AI が利用枠切れで止まった | 枠が戻るとランナーが自動で再開する (BR-091)。開発者が「いま再開する」を選んでもよい。停止前の状態へ戻る |
-| CI の失敗 | `ci_failed` | 実装の AI が CI の失敗を報告した | 開発者が実装の会話に指示を送る。実装中へ戻る (`features/implementation-flow.md`) |
+| CI の失敗 | `ci_failed` | 実装の AI が CI の失敗を報告し、止める場合に当たった (直すのに人の判断が要る、3 回直しても通らない、時間切れ。`features/implementation-flow.md`「CI の失敗」) | 開発者が実装の会話に指示を送る。実装中へ戻る (`features/implementation-flow.md`) |
 | merge 前の確認 | `merge_confirm` | merge 前の確認を指定した issue で、PR の用意ができた | merge を許可するか、指示を送る。どちらも実装中へ戻る (`features/pr-review.md`) |
 | 依存先の取り下げ | `dependency_withdrawn` | 依存先が取り下げになった。段階を始めるときに、取り下げの依存先があった | 取り下げの依存先が無くなると、自動で停止前の状態へ戻る。依存を外すか、依存先を再開すると無くなる |
 
 - 停止中へ移すときは、開発者に見せる 1 行の文を `state_changed` の `detail` に入れる。一覧の状況の文 (`features/inbox.md`) はこの文を使う
-- `detail` の中身: AI の質問は 1 件目の質問の 1 行目、失敗は止まった理由の 1 行目、CI の失敗は失敗した検査の名前、依存先の取り下げは `#<番号>` の並びとする
+- `detail` の中身: AI の質問は 1 件目の質問の 1 行目、失敗は止まった理由の 1 行目、CI の失敗は失敗した検査の名前と止まった理由 (`features/implementation-flow.md`「CI の失敗」の表)、依存先の取り下げは `#<番号>` の並びとする
 - 停止中から停止中へ移すとき (依存先の取り下げ、worktree の作り直しの失敗) は、`state_changed` の `from` に元の停止の `from` (停止前の状態) を入れる
 - 許可の確認 (`waiting_permission`) では停止中にしない。一覧は会話の状態から判断待ちに出す (`features/inbox.md`)
 - 開発者が段階の AI を止めたとき (会話の `stop_reason` が `user`) は、issue の状態を変えない。`flow` は、指示か再開が届くまでその会話を動かさない。ランナーの再起動のあとも動かさない
@@ -124,7 +124,8 @@
 | 実装中 | 報告が無いまま番を 2 回終える | 停止中 (`failed`) | なし | `no_report` | 本書「番の終わりで報告が無いとき」 |
 | 実装中 | 実装の worktree を作れない | 停止中 (`failed`) | 会話に止まった記録 (`error`) を書く | `worktree_failed` | `features/implementation-flow.md` |
 | 実装中 | 実装の AI が利用枠切れで止まる | 停止中 (`usage_limit`) | ランナーが枠の戻りを待つ | `agent_usage_limit` | 本書「AI が止まったとき」 |
-| 実装中 | 実装の AI が CI の失敗を報告する | 停止中 (`ci_failed`) | なし | `ci_failed` | `features/implementation-flow.md` |
+| 実装中 | 実装の AI が CI の失敗を報告し、止める場合に当たる | 停止中 (`ci_failed`) | なし | `ci_failed` | `features/implementation-flow.md`「CI の失敗」 |
+| 実装中 | 実装の AI が CI の失敗を報告し、止める場合に当たらない | 実装中のまま | AI に直す周回の数を返し、`stage_changed` (`ci_fix`) を足す | なし | `features/implementation-flow.md`「CI の失敗」 |
 | 実装中 | merge 前の確認を指定した issue で、PR の用意ができた | 停止中 (`merge_confirm`) | AI は番を終えて待つ | `ready_for_merge` | `features/implementation-flow.md` |
 | 実装中 | 実装の AI が merge の完了を報告し、`flow` が merge を確かめる | 完了 | worktree を片付け、親を確かめる | `implementation_done` | `features/implementation-flow.md` |
 | 実装中 / 停止中 (停止前の状態が実装中) | 開発者が GitHub で PR を merge し、`flow` が merge を確かめる | 完了 | worktree を片付け、親を確かめる | `implementation_done` | `features/implementation-flow.md`「GitHub で merge されたとき」 |
