@@ -106,6 +106,10 @@ input, textarea, select { color:var(--ink); }
 .bd-foot { display:flex; gap:10px; align-items:baseline; margin-top:6px; color:var(--muted); font-size:12px; line-height:18px; }
 .bd-foot > :first-child { flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:0 10px; } .bd-foot > :first-child > span { white-space:nowrap; } .bd-foot .bd-tool > span { white-space:normal; overflow-wrap:anywhere; } .bd-foot .bd-tool { font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:11.5px; }
 .bd-foot .bd-state { color:var(--tone); }
+/* 実装中のカードの進捗の行 (inbox.md「実装中のカードの状況の欄」)。記号の幅だけ字下げし、文より小さい muted の字で 1 行に収める */
+.bd-prog { margin:2px 0 0 calc(1em + 7px); font-size:12px; line-height:18px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* 補足の裏の作業の待ち。折り返して全文を出し、反応しない作業だけが残るときは wait の色にする */
+.bd-foot .bd-note > span { white-space:normal; } .bd-foot .bd-alert { color:var(--wait); }
 .bd-ago { flex:none; white-space:nowrap; }
 .bd-colhead .bd-hot { color:var(--wait); font-weight:700; font-family:"Cica","JetBrains Mono",ui-monospace,monospace; font-size:12px; }
 .bd-new { border-style:dashed; color:var(--muted); }
@@ -323,7 +327,7 @@ const LIST = [
   { sect: "判断待ち", project: "shop-api", title: "#42 在庫の引き当てを追加する", why: "設計の承認", ago: "12分前", unread: true, go: { s: "issue", project: "shop-api", issue: 42, tab: 1 } },
   { sect: "指示待ち", project: "notes-cli", title: "会話: README の見直し", why: "構成の案を 3 つ出しました", ago: "8分前", unread: true, go: { s: "conv", project: "notes-cli", conv: 0 } },
   { sect: "指示待ち", project: "shop-api", title: "会話: エラー処理の調査", why: "原因は再試行の上限でした", ago: "2時間前", go: { s: "conv", project: "shop-api", conv: 1 } },
-  { sect: "作業中", project: "shop-api", title: "#43 注文 CSV の文字化けを直す", why: "実装 11分 · Bash(npm test -- csv)", ago: "1分前", go: { s: "issue", project: "shop-api", issue: 43, tab: 0 } },
+  { sect: "作業中", project: "shop-api", title: "#43 注文 CSV の文字化けを直す", why: "実装 11分 · Bash(npm test -- csv)", phoneWhy: "37.50% · 11分 · 文字コードの判定を直す", ago: "1分前", go: { s: "issue", project: "shop-api", issue: 43, tab: 0 } },
   { sect: "作業中", project: "booking-web", title: "#7 予約の変更画面を作る", why: "設計 4分 · Read(docs/design/DESIGN.md)", ago: "30秒前", go: { s: "issue", project: "booking-web", issue: 7, tab: 0 } },
 ];
 const SECTIONS = [["判断待ち", "判断しないと作業が進まないもの"], ["指示待ち", "作業が一区切りし、次の指示を待つもの"], ["作業中", "AI が作業しているもの"]];
@@ -351,9 +355,10 @@ const BOARD_REST = [
   { col: "実装待ち", issue: 40, l2: "子の完了を待つ", l3: "子 1/3 完了", pct: 33.33 },
   { col: "実装待ち", issue: 45, l2: "#43 の完了を待つ" },
   { col: "実装待ち", issue: 10, l2: "実装の空きを待つ" },
-  { col: "実装中", issue: 43, l2: "実装 11分 · 37.50%", l3: "Bash(npm test -- csv)", pct: 37.5, tool: true },
-  { col: "実装中", issue: 11, l2: "CI 待ち 3分 · 62.50%", l3: "Bash(gh pr checks 31)", pct: 62.5, tool: true },
-  { col: "実装中", project: "booking-web", title: "会話: 確認メールの文面を直す", l2: "実装 6分 · 40.00%", l3: "Edit(src/mail.ts)", pct: 40, tool: true, ago: "20秒前", go: { s: "conv", project: "booking-web", conv: 1 }, change: "conv-stage:実装中の会話" },
+  /* 実装中のカードは、文に進行中のタスクの題名を、進捗の行に進捗の割合と木の経過を出す。#11 は進行中のタスクが無いので、文を工程と工程の経過にする */
+  { col: "実装中", issue: 43, l2: "文字コードの判定を直す", prog: "37.50% · 11分", l3: "Bash(npm test -- csv)", pct: 37.5, tool: true },
+  { col: "実装中", issue: 11, l2: "CI 待ち 3分", prog: "62.50% · 48分", l3: "Bash(gh pr checks 31)", pct: 62.5, tool: true },
+  { col: "実装中", project: "booking-web", title: "会話: 確認メールの文面を直す", l2: "文面の差し替え", prog: "40.00% · 6分", l3: "Edit(src/mail.ts)", pct: 40, tool: true, ago: "20秒前", go: { s: "conv", project: "booking-web", conv: 1 }, change: "conv-stage:実装中の会話" },
   { col: "完了", project: "shop-api", title: "会話: 決済の二重確定を直す", l2: "完了 1時間前", ago: "1時間前", go: { s: "conv", project: "shop-api", conv: 2 }, change: "conv-stage:実装を終えた会話" },
   { col: "完了", issue: 41, l2: "完了 2時間前" },
   { col: "完了", issue: 39, l2: "取り下げ 1日前", projectOnly: true },
@@ -376,7 +381,7 @@ const boardLines = (seen, hidden = [], waiting = null, only = null, keptGone = [
     const i = x.issue ? ISSUES.find((y) => y.id === x.issue) : null, go = i ? issueGo(i) : x.go;
     const waits = waiting && x.issue === 43;
     const kept = i?.why?.startsWith("worktree を残しました: ") && !keptGone.includes(i.id) ? i.why : null;
-    return card({ col: x.col, project: i ? i.project : x.project, title: i ? `#${i.id} ${i.title}` : x.title, pri: i?.pri, l2: waits ? WAITING_WHY[waiting] : x.l2, l3: waits ? x.l2 : kept || x.l3, kept, ago: i ? i.ago : x.ago, go, tone: toneOf(x.col, x.l2), pct: x.pct, tool: !!x.tool, ...(waits ? { change: "28:裏の作業を待つ行" } : x.change ? { change: x.change } : {}) });
+    return card({ col: x.col, project: i ? i.project : x.project, title: i ? `#${i.id} ${i.title}` : x.title, pri: i?.pri, l2: x.l2, prog: x.prog, l3: waits ? WAITING_WHY[waiting] : kept || x.l3, note: waits, alert: waits && waiting === "unresponsive", kept, ago: i ? i.ago : x.ago, go, tone: toneOf(x.col, x.l2), pct: x.pct, tool: !!x.tool && !waits, ...(x.change ? { change: x.change } : {}) });
     /* 閉じた会話も、実装の工程のまま閉じたものは完了のカラムに残す */
   }).filter((c) => (!only || c.project === only) && (c.col === "完了" || !hidden.includes(goKey(c.go))));
   /* カラムの中は、判断待ち・指示待ちの順 (要対応だけ)、優先度の高い順に並べる。同じなら見本の順のまま (見本は、要対応の中を作った時刻の新しい順に並べてある)。未読は並びに使わない。完了は閉じた順のまま */
@@ -1318,9 +1323,10 @@ function Board({ lines, columns, posKey, startLine, crash, act, onKeys, onMode, 
                     {!l.noTag && <span className="bd-proj" style={{ "--pc": PROJECT_COLOR[l.project] || "var(--muted)" }}>{l.project}</span>}</div>}
                   <div className="bd-well">
                     <div className="bd-st" title={l.l2}><span className="bd-sign" aria-hidden="true">{l.tone === "doing" ? <Spin /> : SIGN[l.tone] || "○"}</span><span>{l.l2}</span></div>
+                    {l.prog && <div className="bd-prog" data-sketch-change="inbox-progress:進捗の行" title={l.prog}>{l.prog}</div>}
                     {l.pct != null && <div className="bd-bar" role="progressbar" aria-valuenow={l.pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${l.pct}%` }} /></div>}
                   </div>
-                  {(l.l3 || l.showAgo) && <div className="bd-foot"><span className={l.tool ? "bd-tool" : ""}>{l.state && <span className="bd-state">{l.state}</span>}{l.l3 && <span>{l.l3}</span>}</span>{l.showAgo && <span className="bd-ago">{l.ago}</span>}</div>}
+                  {(l.l3 || l.showAgo) && <div className="bd-foot" {...(l.note ? { "data-sketch-change": "inbox-progress:待ちは補足へ" } : {})}><span className={l.tool ? "bd-tool" : l.note ? `bd-note${l.alert ? " bd-alert" : ""}` : ""}>{l.state && <span className="bd-state">{l.state}</span>}{l.l3 && <span>{l.l3}</span>}</span>{l.showAgo && <span className="bd-ago">{l.ago}</span>}</div>}
                 </div>); })}
             {!xs.length && <div className="bd-empty">{c}はありません</div>}
           </section>); })}
@@ -2485,7 +2491,7 @@ function Phone() {
         <span className={`mt-2 w-2 h-2 rounded-full shrink-0 ${unread ? "bg-accent" : "bg-transparent"}`} aria-label={unread ? "未読" : undefined} />
         <span className="flex-1 min-w-0">
           <span className="flex items-baseline gap-2"><span className={`flex-1 truncate text-[14px] ${unread ? "font-bold" : "font-medium"}`}>{x.title}</span><span className="text-[12px] text-muted shrink-0">{x.ago}</span></span>
-          <span className="flex items-baseline gap-2 text-[13px]"><span className={`truncate ${x.sect === "判断待ち" ? "text-wait" : "text-muted"}`}>{x.why}</span>{!bare && <span className="text-[12px] text-muted font-mono shrink-0 ml-auto">{x.project}</span>}</span>
+          <span className="flex items-baseline gap-2 text-[13px]"><span {...(x.phoneWhy ? { "data-sketch-change": "inbox-progress:進捗を前に付ける" } : {})} className={`truncate ${x.sect === "判断待ち" ? "text-wait" : "text-muted"}`}>{x.phoneWhy || x.why}</span>{!bare && <span className="text-[12px] text-muted font-mono shrink-0 ml-auto">{x.project}</span>}</span>
         </span>
       </button>
     );
@@ -2891,6 +2897,7 @@ const SKETCH_VIEWS = {
   "pc-issue-waiting": pc(issueV("shop-api", 43, 0), null, { once: { "pc.waiting": "alive" } }),
   "pc-issue-waiting--unresponsive": pc(issueV("shop-api", 43, 0), null, { once: { "pc.waiting": "unresponsive" } }),
   "pc-home--waiting": pc({ s: "home" }, null, { once: { "pc.waiting": "alive" } }),
+  "pc-home--waiting-unresponsive": pc({ s: "home" }, null, { once: { "pc.waiting": "unresponsive" } }),
   "pc-issue-working--input": pc(issueV("shop-api", 43, 0), null, { keep: { "pc.queue": QUEUE_DEMO }, once: { "pc.input": { uid: 1, kind: "プロンプト", text: "" } } }),
   "pc-issue-working--queue-edit": pc(issueV("shop-api", 43, 0), null, { keep: { "pc.queue": QUEUE_DEMO }, once: { "pc.input": { uid: 1, kind: "預けた指示の編集", id: 2, text: QUEUE_DEMO[1].text } } }),
   "pc-issue-working--timeline": pc(issueV("shop-api", 43, 0), "timeline"),
