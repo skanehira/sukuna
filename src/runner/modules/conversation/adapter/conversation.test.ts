@@ -534,6 +534,10 @@ describe("開発者が止めた会話の再開 (スマホの停止の取り消�
     const id = await stoppedByDeveloper(f);
 
     (await f.runtime.resume(id))._unsafeUnwrap();
+    await f.until(
+      id,
+      () => f.store.events(id).filter((e) => e.type === "assistant_text").length === 2,
+    );
 
     expect({
       runState: f.store.get(id)?.runState,
