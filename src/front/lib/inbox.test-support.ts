@@ -53,6 +53,7 @@ export function board(
 }
 export function inboxFixture(data = board({ urgent: [card()] })) {
   const projects: ProjectsResponse = {
+    homeTerminals: [],
     urgent: [],
     projects: [
       {

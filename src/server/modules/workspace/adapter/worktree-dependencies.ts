@@ -1,5 +1,6 @@
 import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
 import { err, Result } from "neverthrow";
+import { homedir } from "node:os";
 import { ulid } from "ulid";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { createGhRunner, type GhRunner } from "../../../../shared/gh/gh-runner";
@@ -22,6 +23,7 @@ export function createWorktreeDependencies(
     now?: () => number;
     id?: () => string;
     terminals?: TerminalSessionsPort;
+    home?: string;
     inboxChanged: (projectIds: string[]) => void;
   },
 ): WorktreeDependencies {
@@ -60,7 +62,7 @@ export function createWorktreeDependencies(
     inboxChanged: options.inboxChanged,
     ...(options.terminals && {
       terminals: {
-        location: createTerminalLocation(() => database().db),
+        location: createTerminalLocation(() => database().db, options.home ?? homedir()),
         sessions: options.terminals,
         activity,
       },

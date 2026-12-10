@@ -139,6 +139,7 @@ export const projectsResponseSchema = z.strictObject({
       ),
     }),
   ),
+  homeTerminals: z.array(z.strictObject({ id: z.string(), name: z.string() })),
 });
 export type InboxRow = z.infer<typeof inboxRowSchema>;
 export type InboxResponse = z.infer<typeof inboxResponseSchema>;

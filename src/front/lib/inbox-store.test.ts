@@ -9,7 +9,7 @@ import { InboxStore, createInboxApi, type BoardQuery, type InboxApi } from "./in
 import { board, card } from "./inbox.test-support";
 
 const empty: InboxResponse = board({});
-const projects: ProjectsResponse = { urgent: [], projects: [] };
+const projects: ProjectsResponse = { urgent: [], projects: [], homeTerminals: [] };
 const projectBoard: InboxResponse = board({}, { draft: true });
 function fixture() {
   vi.useFakeTimers();
@@ -44,6 +44,7 @@ function listingData(version: number) {
   return {
     inbox: inboxResponseSchema.parse(board({ urgent: [card({ title: `会話: 予約-${version}` })] })),
     projects: projectsResponseSchema.parse({
+      homeTerminals: [],
       urgent: [],
       projects: [
         {

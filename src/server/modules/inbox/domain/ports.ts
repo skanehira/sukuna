@@ -58,7 +58,7 @@ export interface InboxRepositoryPort {
 }
 export type InboxTerminal = {
   id: string;
-  projectId: string;
+  projectId: string | null;
   worktreeId: string | null;
   name: string;
 };

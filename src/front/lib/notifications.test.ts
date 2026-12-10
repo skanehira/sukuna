@@ -40,7 +40,7 @@ function fixture({
   const store = new InboxStore(
     {
       inbox,
-      projects: async () => ({ urgent: [], projects: [] }),
+      projects: async () => ({ urgent: [], projects: [], homeTerminals: [] }),
     },
     {
       ...timers(),

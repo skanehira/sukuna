@@ -12,9 +12,13 @@ import { fullMotion, type Schedule } from "./working-line";
 
 const noTerminals = { open: vi.fn(), end: vi.fn() };
 
-function terminalTree(terminals: { open?: () => Promise<void>; end?: () => Promise<void> }) {
+function terminalTree(
+  terminals: { open?: () => Promise<void>; end?: () => Promise<void> },
+  homeTerminals: ProjectsResponse["homeTerminals"] = [],
+) {
   const { store, api } = inboxFixture();
   api.projects.mockResolvedValue({
+    homeTerminals,
     urgent: [],
     projects: [
       {
@@ -87,6 +91,7 @@ function searchMarks(
 
 function urgentData(): ProjectsResponse {
   return {
+    homeTerminals: [],
     urgent: [
       {
         key: "issue:i",
@@ -211,6 +216,7 @@ describe("左のツリー", () => {
   it("一覧・要対応・プロジェクト・アプリの順に並べ、開いている行を地と太字で示し、停止中を表示する", async () => {
     const { store, api } = inboxFixture();
     api.projects.mockResolvedValue({
+      homeTerminals: [],
       urgent: [],
       projects: [
         {
@@ -267,7 +273,7 @@ describe("左のツリー", () => {
     });
     fireEvent.keyDown(view.contentDOM, { key: "Enter" });
     expect(navigate.mock.calls).toEqual([["/projects/p"]]);
-    api.projects.mockResolvedValue({ urgent: [], projects: [] });
+    api.projects.mockResolvedValue({ urgent: [], projects: [], homeTerminals: [] });
     await act(() => store.reload());
     await waitFor(() => expect(controller.currentLine()?.text).toBe("  設定"));
   });
@@ -426,6 +432,7 @@ describe("左のツリー", () => {
   it("スレッドが判断を待つ完了の issue の要対応の行で dd を押すと、取り下げの確認を出さずに閉じていることを知らせる", async () => {
     const { store, api } = inboxFixture();
     api.projects.mockResolvedValue({
+      homeTerminals: [],
       urgent: [
         {
           key: "issue:d",
@@ -512,6 +519,43 @@ describe("左のツリー", () => {
     act(() => tree.stop());
   });
 
+  it("（US-068）ホームのディレクトリのターミナルが動いていると、プロジェクトの後に ホーム の見出しを出してその下に並べる", async () => {
+    const tree = terminalTree({}, [{ id: "h", name: "~" }]);
+    await screen.findByText("ターミナル: try-2", { exact: true });
+    const texts = tree.controller.windowLines("tree").map((line) => line.text);
+    expect(texts.slice(7, 11)).toEqual([
+      "  $ ターミナル: main",
+      "ホーム",
+      "  $ ターミナル: ~",
+      "アプリ",
+    ]);
+    act(() => tree.stop());
+  });
+
+  it("（US-068）ホームのディレクトリのターミナルの行で Enter を押すと、開く口にプロジェクトも worktree も渡さない", async () => {
+    const tree = terminalTree({}, [{ id: "h", name: "~" }]);
+    const view = await cursorOnTerminal(tree, "  $ ターミナル: ~");
+    fireEvent.keyDown(view.contentDOM, { key: "Enter" });
+    await waitFor(() =>
+      expect(tree.actions.open.mock.calls).toEqual([
+        [{ projectId: null, projectName: null, worktreeId: null }, expect.any(Function)],
+      ]),
+    );
+    act(() => tree.stop());
+  });
+
+  it("（US-068）ホームのディレクトリのターミナルの行で dd を押して y で答えると、そのターミナルを終える", async () => {
+    const tree = terminalTree({}, [{ id: "h", name: "~" }]);
+    const view = await cursorOnTerminal(tree, "  $ ターミナル: ~");
+    press(view.contentDOM, "dd");
+    expect(tree.controller.snapshot().confirmation?.text).toBe(
+      "ターミナル: ~ を終了しますか? 動いているコマンドも止まります",
+    );
+    await act(async () => tree.controller.answer(new KeyboardEvent("keydown", { key: "y" })));
+    await waitFor(() => expect(tree.actions.end.mock.calls).toEqual([["h"]]));
+    act(() => tree.stop());
+  });
+
   it("（US-068）ターミナルの行で Enter を押すと、開く口にプロジェクトと worktree を渡す", async () => {
     const tree = terminalTree({});
     const view = await cursorOnTerminal(tree);
@@ -590,10 +634,11 @@ describe("左のツリー", () => {
     await controller.command("home");
     await controller.command("ls");
     await controller.command("project shop");
-    api.projects.mockResolvedValue({ urgent: [], projects: [] });
+    api.projects.mockResolvedValue({ urgent: [], projects: [], homeTerminals: [] });
     await controller.command("project absent");
     const counts = { decision: 0, instruction: 0, working: 0 };
     api.projects.mockResolvedValue({
+      homeTerminals: [],
       urgent: [],
       projects: [
         {

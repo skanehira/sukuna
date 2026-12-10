@@ -52,7 +52,7 @@ export function terminalFixture(pty: { spawn: typeof spawn; stopJobs?: StopTermi
     terminalPid: 0,
     spawnPty: pty.spawn,
     rawOutput: [] as string[],
-    changedProjects: [] as string[],
+    changedProjects: [] as (string | null)[],
     rawListeners: new Set<(data: string) => void>(),
     clients: [] as WebSocket[],
     input: {
@@ -175,6 +175,7 @@ export function terminalFixture(pty: { spawn: typeof spawn; stopJobs?: StopTermi
       worktrees: createWorktreeDependencies(() => f.database, {
         git: f.git.worktreePort(),
         terminals: f.sessions,
+        home: f.root,
         inboxChanged: () => {},
       }),
     });

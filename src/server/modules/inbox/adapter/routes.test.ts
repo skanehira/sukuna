@@ -400,6 +400,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       terminals: [],
     };
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
+      homeTerminals: [],
       urgent: [urgentRow("z", "p"), urgentRow("q-chat", "q"), urgentRow("a", "p")],
       projects: [
         {
@@ -436,6 +437,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     });
     f.db.update(projects).set({ removedAt: 1 }).where(eq(projects.id, "p")).run();
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
+      homeTerminals: [],
       urgent: [urgentRow("q-chat", "q")],
       projects: [qProject],
     });
@@ -472,6 +474,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       .run();
     const empty = { flowPaused: false, counts: { decision: 0, instruction: 0, working: 0 } };
     expect(projectsResponseSchema.parse(await (await f.request("/api/projects")).json())).toEqual({
+      homeTerminals: [],
       urgent: [],
       projects: [
         { id: "p", name: "project-p", ...empty, conversations: [], issues: [], terminals: [] },

@@ -32,7 +32,7 @@ import { connectBrowserTerminal } from "../pages/terminal/terminal-client";
 const recordSchema = z.object({
   opened: terminalOpenedSchema,
   input: openTerminalSchema,
-  projectName: z.string(),
+  projectName: z.string().nullable(),
 });
 const missing = "ターミナルを開いたタブから操作してください。";
 
@@ -134,8 +134,8 @@ export function createWorktreeWorkspace({
     selection,
     openFromTree: async (
       target: {
-        projectId: string;
-        projectName: string;
+        projectId: string | null;
+        projectName: string | null;
         worktreeId: string | null;
       },
       beforeShow: () => void,
@@ -215,7 +215,8 @@ export function createWorktreeWorkspace({
     },
     screenProject(route: Route): StartProject | null {
       const record = route.kind === "terminal" && route.id ? read(route.id) : undefined;
-      return record ? { id: record.input.projectId, name: record.projectName } : null;
+      if (!record || record.input.projectId === null || record.projectName === null) return null;
+      return { id: record.input.projectId, name: record.projectName };
     },
     renderRight(view: RightView) {
       if (view.view !== worktreeView) return null;
@@ -231,7 +232,9 @@ export function createTerminalRestart(
   findDestination: (id: string) => Promise<Pick<Conversation, "id"> | null>,
 ) {
   return async function restart(record: TerminalRecord): Promise<TerminalRecord> {
-    const trees = await api.list(record.input.projectId);
+    const { projectId } = record.input;
+    if (projectId === null) return { ...record, opened: await api.openTerminal(record.input) };
+    const trees = await api.list(projectId);
     const item = trees.find(({ path }) => path === record.opened.cwd);
     if (!item || item.missing) throw new Error("ターミナルの作業ディレクトリが見つかりません");
     const previous = record.opened.conversationId;
