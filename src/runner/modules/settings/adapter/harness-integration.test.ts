@@ -172,7 +172,7 @@ it("ハーネスを設定すると、次に開く会話の実行に最新の版�
   const instructions = (commit: string) =>
     [
       issueInstructions({ path: join(t.versions, commit) }),
-      questionGuidance(),
+      questionGuidance({ kind: "chat" }),
       stageInstructions({ kind: "chat" }),
       harnessInstructions({ name: "harness" }),
     ].join("\n\n");

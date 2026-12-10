@@ -54,14 +54,13 @@ const stored = fc
     fc.record({
       events: fc.constant(events),
       lastReadSeq: fc.nat(events.length),
-      recapSeq: fc.constantFrom(0, events.length),
       runState: fc.constantFrom(...runStateSchema.options),
     }),
   );
 
 test.prop([stored], { numRuns: 300 })(
   "一覧の行と通知の根拠は、会話のイベントをすべて読んだときと同じになる",
-  ({ events, lastReadSeq, recapSeq, runState }) => {
+  ({ events, lastReadSeq, runState }) => {
     const id = "c";
     opened.db.delete(conversations).where(eq(conversations.id, id)).run();
     opened.db
@@ -74,7 +73,6 @@ test.prop([stored], { numRuns: 300 })(
         runState,
         lastSeq: events.length,
         lastReadSeq,
-        recapSeq,
         lastActivityAt: 1,
       })
       .run();

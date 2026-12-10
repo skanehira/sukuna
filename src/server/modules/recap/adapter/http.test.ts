@@ -252,6 +252,28 @@ describe("会話の直近と既読の API", () => {
     question("current", 4, "text");
     expect(await questionIds()).toEqual(["current"]);
   });
+  it("文章の質問のあとに送った発言を取り消すと、その質問は判断待ちに残る", async () => {
+    question("asked", 1, "text");
+    event(2, "user_message", { text: "A で", origin: "developer", images: [] });
+    event(3, "retracted", { seq: 2, client_id: "reply" });
+    expect(await questionIds()).toEqual(["asked"]);
+  });
+  it("取り消した返事を送り直すと、ほかの会話の取り消しに関わらず、文章の質問は判断待ちから外れる", async () => {
+    database.sqlite
+      .prepare("INSERT INTO conversations (id,project_id,kind,cwd) VALUES ('d','p','chat',?)")
+      .run(root);
+    question("asked", 1, "text");
+    const reply = { text: "A で", origin: "developer", images: [] };
+    event(2, "user_message", reply);
+    event(3, "retracted", { seq: 2, client_id: "reply" });
+    event(4, "user_message", reply);
+    database.sqlite
+      .prepare(
+        "INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES ('d',1,'retracted',?,1)",
+      )
+      .run(JSON.stringify({ seq: 4, client_id: "other" }));
+    expect(await questionIds()).toEqual([]);
+  });
   describe("文章の質問を判断済みにする", () => {
     function subscribe() {
       const hub = new WsHub(database.sqlite);

@@ -2385,6 +2385,64 @@ it("答えていない質問とストックがある会話を開くと、上の�
   );
 });
 
+it("AI が質問を渡すツールを呼ぶと、ツールの行ではなく渡した質問の文が AI の発言と同じ見た目で並び、断られた呼び出しはツールの行で出て、帯で選んだ質問へ移る", async () => {
+  const ask = (seq: number, id: string, texts: string[]) =>
+    ({
+      type: "tool_use",
+      payload: {
+        tool_use_id: id,
+        name: "mcp__sukuna__ask_developer",
+        input: { questions: texts.map((text) => ({ text })) },
+        parent_tool_use_id: null,
+      },
+      seq,
+      createdAt: seq * 1000,
+    }) as Event;
+  const result = (seq: number, id: string, isError: boolean) =>
+    ({
+      type: "tool_result",
+      payload: { tool_use_id: id, is_error: isError, content: "", truncated: false, bytes: 0 },
+      seq,
+      createdAt: seq * 1000,
+    }) as Event;
+  const fixture = conversationFixture(snapshot({ lastReadSeq: 6 }), [
+    userMessage(1, "直して"),
+    ask(2, "ask", ["コミットしてよいですか?", "push してよいですか?"]),
+    result(3, "ask", false),
+    assistantText(4, "確認をお願いします。"),
+    ask(5, "refused", ["断られた問い"]),
+    result(6, "refused", true),
+  ]);
+  vi.mocked(fixture.services.recap.recent).mockResolvedValue({
+    questions: [
+      { id: "c1:2:0", seq: 2, kind: "text", text: "コミットしてよいですか?" },
+      { id: "c1:2:1", seq: 2, kind: "text", text: "push してよいですか?" },
+    ],
+    pendingPermission: null,
+    draft: { exists: false },
+    counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
+    lastReadSeq: 6,
+    lastPosition: null,
+  });
+
+  await open(fixture);
+  fireEvent.click(await screen.findByRole("button", { name: "判断すること 2" }));
+  fireEvent.click(screen.getByRole("button", { name: "push してよいですか?" }));
+
+  const asked = document.getElementById("event-2");
+  expect({
+    asked: asked?.textContent,
+    tools: screen
+      .getAllByRole("button")
+      .flatMap((button) => (button.textContent?.startsWith("●") ? [button.textContent] : [])),
+    scrolled: scrolled.at(-1)?.textContent,
+  }).toEqual({
+    asked: "AI · 1分前コミットしてよいですか?push してよいですか?",
+    tools: ["● ask_developer()"],
+    scrolled: "push してよいですか?",
+  });
+});
+
 it("確定事項の案が届いたスレッドで「案をストックに入れて終える」を押すと、案の文でスレッドを終えて元の会話へ戻る", async () => {
   const fixture = conversationFixture(snapshot({ id: "t1", kind: "thread" }), [
     {

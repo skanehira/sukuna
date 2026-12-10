@@ -15,6 +15,8 @@ import type {
 } from "../../lib/conversation/conversation-store";
 import { DraftSync } from "../../lib/conversation/draft-sync";
 import {
+  askedLines,
+  askedTexts,
   conversationImageUrl,
   eventLines,
   stoppedText,
@@ -84,7 +86,7 @@ export type PhoneConversationServices = {
   lifecycle: Pick<LifecycleApi, "closingSummary" | "close">;
 };
 type Opening = ReturnType<typeof openPosition>;
-type Item = { kind: "event"; event: Event } | { kind: "tools"; events: Event[] };
+type Item = { kind: "event"; event: Event; asked?: string[] } | { kind: "tools"; events: Event[] };
 type Prepared = { item: Item; lines: ConversationLine[]; indexes: (number | undefined)[] };
 type EventPrepared = Prepared & { item: Extract<Item, { kind: "event" }> };
 type Quoting = {
@@ -829,6 +831,7 @@ function itemLines(item: Item, id: string, cwd: string, expanded: ReadonlySet<st
       ? item.events.flatMap((event) => eventLines(event, id, cwd))
       : [];
   const { event } = item;
+  if (item.asked) return askedLines(event.seq, item.asked);
   if (event.type === "assistant_text") return eventLines(event, id, cwd);
   if (event.type !== "diff") return [];
   const lines = eventLines(event, id, cwd, null, true);
@@ -977,12 +980,30 @@ function DiffBlock({
   );
 }
 
+function askedQuestions(events: readonly Event[]) {
+  const uses = new Map<string, Extract<Event, { type: "tool_use" }>>();
+  const asked = new Map<number, string[]>();
+  const answered = new Set<number>();
+  for (const event of events) {
+    if (event.type === "tool_use") uses.set(event.payload.tool_use_id, event);
+    if (event.type !== "tool_result") continue;
+    const use = uses.get(event.payload.tool_use_id);
+    const texts = use ? askedTexts(use, event.payload) : null;
+    if (!use || !texts) continue;
+    asked.set(use.seq, texts);
+    answered.add(event.seq);
+  }
+  return { asked, answered };
+}
+
 function shownEvents(events: readonly Event[], id: string, data: Snapshot): Event[] {
   const owners = recordOwners(events);
   const { cwd } = data.conversation;
+  const { answered } = askedQuestions(events);
   return events.filter(
     (event) =>
       !isSubagentRecord(event, owners.get(event.seq) ?? null) &&
+      !answered.has(event.seq) &&
       (event.type === "question" ||
         event.type === "diff" ||
         (event.type === "permission_request" && event.seq === data.pendingPermission?.seq) ||
@@ -992,11 +1013,14 @@ function shownEvents(events: readonly Event[], id: string, data: Snapshot): Even
 
 function eventItems(events: readonly Event[]): Item[] {
   const owners = recordOwners(events);
+  const { asked, answered } = askedQuestions(events);
   const items: Item[] = [];
   for (const event of events) {
-    if (isSubagentRecord(event, owners.get(event.seq) ?? null)) continue;
+    if (isSubagentRecord(event, owners.get(event.seq) ?? null) || answered.has(event.seq)) continue;
     const last = items.at(-1);
-    if (toolTypes.has(event.type)) {
+    const texts = asked.get(event.seq);
+    if (texts) items.push({ kind: "event", event, asked: texts });
+    else if (toolTypes.has(event.type)) {
       if (last?.kind === "tools") last.events.push(event);
       else items.push({ kind: "tools", events: [event] });
     } else items.push({ kind: "event", event });
@@ -1026,6 +1050,17 @@ function EventView({
   const { id } = store;
   const cwd = store.state.data?.conversation.cwd ?? "";
   const bodyIndex = (line: number) => prepared.indexes[line + 1];
+  if (prepared.item.asked)
+    return (
+      <AskedQuestions
+        prepared={prepared}
+        id={id}
+        texts={prepared.item.asked}
+        quoting={quoting}
+        now={now}
+        onOpenImages={onOpenImages}
+      />
+    );
   if (event.type === "assistant_text")
     return (
       <div id={`event-${event.seq}`} className="mx-4 my-2 border-l-2 border-line pl-3">
@@ -1084,6 +1119,43 @@ function EventView({
     );
   }
   return <Separator text={lines.map((line) => line.text).join(" ")} />;
+}
+
+function AskedQuestions({
+  prepared,
+  id,
+  texts,
+  quoting,
+  now,
+  onOpenImages,
+}: {
+  prepared: EventPrepared;
+  id: string;
+  texts: readonly string[];
+  quoting: Quoting;
+  now: () => number;
+  onOpenImages: OpenImages;
+}) {
+  const { event } = prepared.item;
+  const starts = texts.map((_, index) =>
+    texts.slice(0, index).reduce((sum, text) => sum + text.split("\n").length + 1, 0),
+  );
+  return (
+    <div id={`event-${event.seq}`} className="mx-4 my-2 border-l-2 border-line pl-3">
+      <Speaker who="AI" at={event.createdAt} now={now} />
+      {texts.map((text, index) => (
+        <div key={index} id={`event-${event.seq}-${index}`}>
+          <Markdown
+            text={text}
+            imageConversation={id}
+            onOpenImages={onOpenImages}
+            quoteLine={(line) => prepared.indexes[starts[index] + line]}
+            markOf={(line) => quoteMark(quoting, prepared.indexes[starts[index] + line])}
+          />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function ResumeRow({ conversation }: { conversation: PhoneConversation }) {
@@ -1282,9 +1354,11 @@ function QuestionBand({
               label={question.text.split("\n")[0]}
               onPress={() => {
                 setOpen(false);
-                document
-                  .getElementById(`event-${question.seq}`)
-                  ?.scrollIntoView?.({ block: "start" });
+                const number = question.id.split(":").at(-1);
+                (
+                  document.getElementById(`event-${question.seq}-${number}`) ??
+                  document.getElementById(`event-${question.seq}`)
+                )?.scrollIntoView?.({ block: "start" });
               }}
             />
           ))

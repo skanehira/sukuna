@@ -26,6 +26,7 @@ import {
 import { readPublicConversation } from "../../../../shared/conversation/sqlite-public-conversation";
 import { wasQuestionSuperseded } from "../../../../shared/conversation/sqlite-question";
 import { provisionalTitle } from "../domain/title";
+import { receivedQuestions, type QuestionToolUse } from "../../../../shared/recap/tool-questions";
 import {
   readWorkspaceSwitchReceipt,
   writeWorkspaceSwitchReceipt,
@@ -572,6 +573,22 @@ export class SqliteConversationStore implements ConversationStore {
         )
         .get(id, toolUseId),
     );
+  }
+  addToolQuestions(id: string, result: StoredEvent): boolean {
+    if (result.type !== "tool_result") return false;
+    const use = this.sqlite
+      .prepare(
+        "SELECT seq, payload FROM conversation_events WHERE conversation_id = ? AND type = 'tool_use' AND json_extract(payload, '$.tool_use_id') = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id, result.payload.tool_use_id) as { seq: number; payload: string } | undefined;
+    if (!use) return false;
+    const texts = receivedQuestions(JSON.parse(use.payload) as QuestionToolUse, result.payload);
+    const insert = this.sqlite.prepare(
+      "INSERT INTO questions (id, conversation_id, seq, kind, text, answered) VALUES (?, ?, ?, 'text', ?, 0)",
+    );
+    for (const [index, text] of texts.entries())
+      insert.run(`${id}:${use.seq}:${index}`, id, use.seq, text);
+    return texts.length > 0;
   }
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[] {
     return this.sqlite

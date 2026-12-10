@@ -87,9 +87,6 @@ export function statusText(
       status = "再起動で止まりました";
       notice = "再起動で作業が止まりました。再開するか指示を送ると続けます";
       break;
-    case "summarizing":
-      status = "応答をまとめています";
-      break;
     case "flow_waiting":
       status = input.flowPaused
         ? "自動フローを一時停止しています"

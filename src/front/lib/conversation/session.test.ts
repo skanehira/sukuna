@@ -1926,6 +1926,45 @@ it("畳んだまとまりと結果の中の行を、印を探す行として画�
   ]);
 });
 
+const askDeveloper = (seq: number, id: string, texts: string[]) =>
+  toolUse(seq, id, "mcp__sukuna__ask_developer", { questions: texts.map((text) => ({ text })) });
+it("（US-014）AI が質問を渡すツールを呼ぶと、ツールの実行の行ではなく、渡した質問の文が AI の発言と同じ見た目で並ぶ。ツールが断った呼び出しは、ふつうのツールの実行の行で出る", async () => {
+  const f = await resultFixture([
+    instruction(1, "直して"),
+    toolUse(2, "ls", "Bash", { command: "ls" }),
+    toolResult(3, "ls", "a"),
+  ]);
+  f.session.receiveEvent(
+    askDeveloper(4, "ask", ["コミットしてよいですか?", "Q1. 表の書式は?\n- A: Markdown"]),
+  );
+  expect(f.shown().slice(2)).toEqual(["AI", "▸ ツールの実行を表示 (2 件)"]);
+
+  f.session.receiveEvent(
+    toolResult(5, "ask", "開発者に渡しました。答えは、この会話への発言で届きます"),
+  );
+  f.session.receiveEvent(askDeveloper(6, "refused", ["断られた問い"]));
+  f.session.receiveEvent({
+    ...toolResult(7, "refused", "断りました"),
+    payload: { ...toolResult(7, "refused", "断りました").payload, is_error: true },
+  } as Event);
+
+  expect(
+    f.session
+      .bodyLines()
+      .slice(2)
+      .map(({ text, seq, markdown }) => ({ text, seq, markdown })),
+  ).toEqual([
+    { text: "AI", seq: undefined, markdown: undefined },
+    { text: "▸ ツールの実行を表示 (1 件)", seq: 2, markdown: undefined },
+    { text: "コミットしてよいですか?", seq: 4, markdown: true },
+    { text: "", seq: 4, markdown: undefined },
+    { text: "Q1. 表の書式は?", seq: 4, markdown: true },
+    { text: "- A: Markdown", seq: 4, markdown: true },
+    { text: "▸ ツールの実行を表示 (1 件・失敗 1 件)", seq: 6, markdown: undefined },
+  ]);
+  expect(f.session.bodyLines().map((line) => line.text)).toEqual(f.shown());
+});
+
 it("（US-014）作業中にツールが届くと、末尾のまとまりの件数が増え、開閉の状態は変わらない", async () => {
   const f = await resultFixture([
     instruction(1, "調べて"),

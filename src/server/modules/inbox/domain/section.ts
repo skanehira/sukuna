@@ -4,7 +4,6 @@ export type ConversationFacts = {
   runState: string;
   stopReason: string | null;
   closedAt: number | null;
-  pendingRecap: boolean;
   unansweredQuestions: number;
   developerTurn: boolean;
   backgroundAlive: boolean;
@@ -41,11 +40,9 @@ export function conversationSection(
     case "usage_limited":
       return { section: "decision", reason: "usage_limited" };
     case "idle":
-      return c.pendingRecap
-        ? { section: "working", reason: "summarizing" }
-        : c.unansweredQuestions > 0
-          ? { section: "decision", reason: "question" }
-          : (backgroundPlacement(c) ?? { section: "instruction", reason: "turn_ended" });
+      return c.unansweredQuestions > 0
+        ? { section: "decision", reason: "question" }
+        : (backgroundPlacement(c) ?? { section: "instruction", reason: "turn_ended" });
     case "stopped":
       return c.stopReason === "user"
         ? { section: "instruction", reason: "stopped_by_user" }
@@ -69,14 +66,13 @@ export function issueSection(
     if (c?.runState !== "idle" && own?.section === "decision" && own.reason !== "restarted")
       placement = own;
     else if (c?.runState === "idle")
-      placement = c.pendingRecap
-        ? { section: "working", reason: "summarizing" }
-        : (backgroundPlacement(c) ??
-          (c.developerTurn
-            ? { section: "instruction", reason: "turn_ended" }
-            : c.backgroundWaiting
-              ? { section: "working", reason: "background_waiting" }
-              : { section: "working", reason: "flow_waiting" }));
+      placement =
+        backgroundPlacement(c) ??
+        (c.developerTurn
+          ? { section: "instruction", reason: "turn_ended" }
+          : c.backgroundWaiting
+            ? { section: "working", reason: "background_waiting" }
+            : { section: "working", reason: "flow_waiting" });
     else if (c?.runState === "working" || (c?.runState === "stopped" && c.stopReason === "user"))
       placement = own;
     else placement = { section: "working", reason: "flow_waiting" };
