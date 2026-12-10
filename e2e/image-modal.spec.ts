@@ -58,7 +58,7 @@ async function rangeImages(row: Locator): Promise<{ selected: string[]; cursor: 
   });
 }
 
-test("（US-014）画像が 3 枚あるツールの結果を開くと、画像が横に 1 列に並ぶ。並びに入りきらないときは、l を押すたびに次の画像が選ばれ、選んだ画像の全体が見えるところまで並びが横に動く。3 枚目で Enter を押すと、モーダルに「画像 3 / 3」が出る。Ctrl+p で 2 枚目、1 枚目に替わり、1 枚目ではそれ以上替わらず、Ctrl+n で 2 枚目に戻る。Esc で閉じると、3 枚目の画像が選ばれたまま残る", async ({
+test("（US-014）画像が 3 枚あるツールの結果を開くと、画像が横に 1 列に並ぶ。並びに入りきらないときは、l を押すたびに次の画像が選ばれ、選んだ画像の全体が見えるところまで並びが横に動く。3 枚目で Enter を押すと、モーダルに「画像 3 / 3」が出る。H で 2 枚目、1 枚目に替わり、1 枚目ではそれ以上替わらず、L で 2 枚目に戻る。Esc で閉じると、3 枚目の画像が選ばれたまま残る", async ({
   page,
 }) => {
   await page.goto("/");
@@ -147,14 +147,16 @@ test("（US-014）画像が 3 枚あるツールの結果を開くと、画像�
   const dialog = page.getByRole("dialog");
   const three = await shownImage(dialog, "画像 3 / 3");
   await capture(page, "3 枚目で Enter を押してモーダルに画像 3 / 3 が出た状態");
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press("H");
   const two = await shownImage(dialog, "画像 2 / 3");
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press("H");
   const one = await shownImage(dialog, "画像 1 / 3");
-  await page.keyboard.press("Control+p");
+  await page.keyboard.press("H");
   await expect(dialog).toHaveAccessibleName("画像 1 / 3");
-  await page.keyboard.press("Control+n");
+  await capture(page, "H で 1 枚目まで替え、1 枚目でもう一度 H を押しても画像 1 / 3 のままの状態");
+  await page.keyboard.press("L");
   const back = await shownImage(dialog, "画像 2 / 3");
+  await capture(page, "L で 2 枚目に戻り、モーダルに画像 2 / 3 が出た状態");
   expect({
     distinct: new Set([one, two, three]).size,
     back: back === two,

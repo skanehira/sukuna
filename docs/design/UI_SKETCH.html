@@ -2264,7 +2264,7 @@ function PC() {
   const backHint = rstack.length || right === "task" ? [["Ctrl+h", "前の表示へ"]] : [];
   const tabHint = v.s === "issue" ? [["Ctrl+l", `${TABS[((v.tab || 0) + 1) % TABS.length]}へ`], ["Ctrl+h", `${TABS[((v.tab || 0) + TABS.length - 1) % TABS.length]}へ`]] : [];
   const hints = confirm ? [["y", "実行する"], ["n", "やめる"]]
-    : viewer ? (viewer.n > 1 ? [["Ctrl+n", viewer.diagram ? "次の図" : "次の画像"], ["Ctrl+p", viewer.diagram ? "前の図" : "前の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]])
+    : viewer ? (viewer.n > 1 ? [["H", viewer.diagram ? "前の図" : "前の画像"], ["L", viewer.diagram ? "次の図" : "次の画像"], ["Esc", "閉じる"]] : [["Esc", "閉じる"]])
     : mode === "TERMINAL" ? [["Ctrl+]", "Normal へ"]]
     : focus === "prompt" && mode === "IMAGE" ? [["h l", "選ぶ"], ["d", "外す"], ["Enter", "開く"], ["Ctrl+w k", "本文へ"]]
     : focus === "prompt" ? [["Ctrl+w k", "会話へ移る (入力欄は開いたまま)"]]
@@ -2354,7 +2354,7 @@ function PC() {
       )}
       {viewer && (
         <div role="dialog" aria-label={`${viewer.diagram ? "図" : "画像"} ${viewer.k} / ${viewer.n}`} data-sketch-change={viewer.diagram ? "mermaid:図のモーダル" : "image-modal:画像のモーダル"} onMouseDown={(e) => { if (e.target === e.currentTarget) setViewer(null); }} className="absolute inset-x-0 top-0 bottom-14 z-20 flex flex-col items-center justify-center gap-2 p-8" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
-          <p className="text-[13px] font-bold text-ground flex items-baseline gap-4">{viewer.diagram ? "図" : "画像"} {viewer.k} / {viewer.n}<span data-sketch-change="statusline:キーの案内" className="text-[12px] font-normal">{[...(viewer.n > 1 ? [["Ctrl+n", viewer.diagram ? "次の図" : "次の画像"], ["Ctrl+p", viewer.diagram ? "前の図" : "前の画像"]] : []), ...(viewer.tall ? [["j / k / h / l", "動かす"]] : []), ["Esc", "閉じる"]].map(([k, d]) => <span key={k} className="mr-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
+          <p className="text-[13px] font-bold text-ground flex items-baseline gap-4">{viewer.diagram ? "図" : "画像"} {viewer.k} / {viewer.n}<span data-sketch-change="statusline:キーの案内" className="text-[12px] font-normal">{[...(viewer.n > 1 ? [["H", viewer.diagram ? "前の図" : "前の画像"], ["L", viewer.diagram ? "次の図" : "次の画像"]] : []), ...(viewer.tall ? [["j / k / h / l", "動かす"]] : []), ["Esc", "閉じる"]].map(([k, d]) => <span key={k} className="mr-4"><span className="font-mono">{k}</span> {d}</span>)}</span></p>
           {viewer.diagram && viewer.tall
             ? <div className="min-h-0 w-full flex-1 overflow-auto rounded border border-line bg-ground p-4" style={{ maxHeight: "calc(100% - 2rem)" }}><img src={"data:image/svg+xml;utf8," + encodeURIComponent(mermaidSvg(MERMAID_TALL))} alt={`図 ${viewer.k} / ${viewer.n}`} className="mx-auto block max-w-none" /></div>
             : viewer.diagram

@@ -76,16 +76,16 @@ async function mount(
   };
 }
 
-it("画像 3 枚の 2 枚目で開くと Ctrl+n / Ctrl+p で替わって端で止まり、j・Space・:・変換中のキーでは何も起きず、Command を伴うキーはブラウザに渡る", async () => {
+it("画像 3 枚の 2 枚目で開くと L / H で替わって端で止まり、j・Space・:・変換中のキーでは何も起きず、Command を伴うキーはブラウザに渡る", async () => {
   const { controller, press, shown } = await mount(urls, 1);
   const opened = { ...shown(), hint: hint() };
-  press("n", { ctrlKey: true });
+  press("L");
   const next = shown();
-  press("n", { ctrlKey: true });
+  press("L");
   const last = shown();
-  press("p", { ctrlKey: true });
-  press("p", { ctrlKey: true });
-  press("p", { ctrlKey: true });
+  press("H");
+  press("H");
+  press("H");
   const first = shown();
   press("j");
   press(" ");
@@ -109,7 +109,7 @@ it("画像 3 枚の 2 枚目で開くと Ctrl+n / Ctrl+p で替わって端で�
     opened: {
       name: "画像 2 / 3",
       src: urls[1],
-      hint: "Ctrl+n 次の画像　Ctrl+p 前の画像　Esc 閉じる",
+      hint: "H 前の画像　L 次の画像　Esc 閉じる",
     },
     next: { name: "画像 3 / 3", src: urls[2] },
     last: { name: "画像 3 / 3", src: urls[2] },
@@ -257,7 +257,7 @@ it("（US-077）URL の画像はリファラーを送らずに読み、ローカ
   const policy = () =>
     within(screen.getByRole("dialog")).getByRole("img").getAttribute("referrerpolicy");
   const first = policy();
-  press("n", { ctrlKey: true });
+  press("L");
 
   expect([first, policy()]).toEqual(["no-referrer", null]);
 });
@@ -279,7 +279,7 @@ function loadDiagram(width: number, height: number) {
   return within(screen.getByRole("dialog")).getByRole("img");
 }
 
-it("Mermaid の図 2 つの並びで画像のモーダルを開くと「図 1 / 2」が出て、キーの案内は「Ctrl+n 次の図」「Ctrl+p 前の図」「Esc 閉じる」になり、図は ground の地の上に出る", async () => {
+it("Mermaid の図 2 つの並びで画像のモーダルを開くと「図 1 / 2」が出て、キーの案内は「H 前の図」「L 次の図」「Esc 閉じる」になり、図は ground の地の上に出る", async () => {
   areaOf(1000, 600);
   const { shown } = await mount(diagrams, 0, [], "diagram");
   const loading = screen.getByRole("dialog").textContent;
@@ -292,15 +292,15 @@ it("Mermaid の図 2 つの並びで画像のモーダルを開くと「図 1 / 
     size: [image.style.width, image.style.height],
     ground: image.classList.contains("bg-ground"),
   }).toEqual({
-    loading: "図 1 / 2Ctrl+n 次の図　Ctrl+p 前の図　Esc 閉じる",
+    loading: "図 1 / 2H 前の図　L 次の図　Esc 閉じる",
     shown: { name: "図 1 / 2", src: diagrams[0] },
-    hint: "Ctrl+n 次の図　Ctrl+p 前の図　Esc 閉じる",
+    hint: "H 前の図　L 次の図　Esc 閉じる",
     size: ["1000px", "500px"],
     ground: true,
   });
 });
 
-it("出す範囲に収まらない図をモーダルで開くと、図の上端が元の大きさで出て、j / l で下と右へ動き、Ctrl+n で次の図に替えると最初の位置に戻る", async () => {
+it("出す範囲に収まらない図をモーダルで開くと、図の上端が元の大きさで出て、j / l で下と右へ動き、L で次の図に替えると最初の位置に戻る", async () => {
   areaOf(1000, 600);
   const { press, shown } = await mount(diagrams, 0, [], "diagram");
   const image = loadDiagram(200, 1000);
@@ -314,12 +314,12 @@ it("出す範囲に収まらない図をモーダルで開くと、図の上端�
   press("j");
   press("l");
   const moved = [scroller.scrollTop, scroller.scrollLeft];
-  press("n", { ctrlKey: true });
+  press("L");
   const next = loadDiagram(200, 1000).parentElement!;
 
   expect({ opened, moved, next: [shown().name, next.scrollTop, next.scrollLeft] }).toEqual({
     opened: {
-      hint: "Ctrl+n 次の図　Ctrl+p 前の図　j / k / h / l 動かす　Esc 閉じる",
+      hint: "H 前の図　L 次の図　j / k / h / l 動かす　Esc 閉じる",
       image: ["200px", "1000px"],
       scroller: ["1000px", "600px", 0],
       ground: true,
@@ -398,7 +398,7 @@ async function mountDiagrams() {
   return { controller, view, enterAt, press };
 }
 
-it("（US-077）Mermaid のブロックの行で Enter を押すと、その図が画面に重ねたモーダルに大きく出て、画面に収まらない図はスクロールして読め、Ctrl+n / Ctrl+p で同じ発言かファイルのほかの図に替わる", async () => {
+it("（US-077）Mermaid のブロックの行で Enter を押すと、その図が画面に重ねたモーダルに大きく出て、画面に収まらない図はスクロールして読め、H / L で同じ発言かファイルのほかの図に替わる", async () => {
   const { controller, enterAt, press } = await mountDiagrams();
   const urls = [diagramImageUrl(svgOf["graph TD\nA-->B"]), diagramImageUrl(svgOf["graph TB"])];
 
@@ -408,9 +408,9 @@ it("（US-077）Mermaid のブロックの行で Enter を押すと、その図�
   const scroller = loadDiagram(200, 1000).parentElement!;
   press("j");
   const scrolled = scroller.scrollTop;
-  press("p", { ctrlKey: true });
+  press("H");
   const previous = screen.getByRole("dialog").getAttribute("aria-label");
-  press("n", { ctrlKey: true });
+  press("L");
 
   expect({
     entered,
