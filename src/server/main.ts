@@ -3,6 +3,7 @@ import { createUsageDependencies } from "./modules/conversation/adapter/usage-ro
 import { createGhRunner } from "../shared/gh/gh-runner";
 import { createSettingsDependencies } from "./modules/settings/adapter/dependencies";
 import { createDesignDependencies } from "./modules/flow/adapter/design-dependencies";
+import { createFlowMetricsDependencies } from "./modules/flow/adapter/flow-metrics-repository";
 import { createInboxRepository, formatResetTime } from "./modules/inbox/adapter/inbox-repository";
 import { createRecapDependencies } from "./modules/recap/adapter/dependencies";
 import { serve } from "@hono/node-server";
@@ -132,6 +133,7 @@ const server = serve(
 
       design: createDesignDependencies(() => getDatabase().db, getRunnerLink, log),
       usage: createUsageDependencies(() => getDatabase().db),
+      flowMetrics: createFlowMetricsDependencies(() => getDatabase().db),
       githubImport: createGithubImportDependencies(
         () => getDatabase().db,
         createGhRunner(process.env.SUKUNA_GH ?? null),

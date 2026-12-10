@@ -16,6 +16,8 @@ import { createConversationWorktrees } from "./modules/conversation/adapter/work
 import { createConversationRoutes } from "./modules/conversation/adapter/http";
 import type { ConversationDependencies } from "./modules/conversation/domain/ports";
 import { createPrRoutes } from "./modules/flow/adapter/pr-routes";
+import { createFlowMetricsRoutes } from "./modules/flow/adapter/flow-metrics-routes";
+import type { FlowMetricsDependencies } from "./modules/flow/usecase/get-flow-metrics";
 import type { PrDependencies } from "./modules/flow/domain/pr-ports";
 import { createConversationProgressHandler } from "./modules/conversation/adapter/progress-routes";
 import { createIssueProgressHandler } from "./modules/flow/adapter/progress-routes";
@@ -60,6 +62,7 @@ export type AppOptions = {
   githubImport?: ReturnType<typeof createGithubImportDependencies>;
   usage?: UsageDependencies;
   pr?: PrDependencies;
+  flowMetrics?: FlowMetricsDependencies;
   clientDir?: string;
   hostnames?: ReadonlySet<string>;
   build: string;
@@ -155,6 +158,7 @@ export function createApp(options: AppOptions): Hono {
 
   if (options.pr) app.route("/api", createPrRoutes(options.pr));
   if (options.design) app.route("/api", createDesignRoutes(options.design));
+  if (options.flowMetrics) app.route("/api", createFlowMetricsRoutes(options.flowMetrics));
   if (options.githubImport) app.route("/api", createGithubImportRoutes(options.githubImport));
   if (options.usage) app.route("/api", createUsageRoutes(options.usage));
   if (options.issues) app.route("/api", createIssueRoutes(options.issues));
