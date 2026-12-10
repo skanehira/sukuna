@@ -2445,6 +2445,31 @@ const ICONS = {
   more: ["M6 12h.01", "M12 12h.01", "M18 12h.01"],
   down: ["M7 10l5 5 5-5"],
 };
+/* スマホの会話の画像 (phone.md「会話の画像」)。見本の画像はスケッチの中で描く架空のスクリーンショット */
+const P_SHOT = (w, h, c) => "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}' viewBox='0 0 ${w} ${h}'><rect width='${w}' height='${h}' fill='#f4f4f5'/><rect width='${w}' height='${h * 0.12}' fill='${c}'/><rect x='${w * 0.06}' y='${h * 0.22}' width='${w * 0.5}' height='${h * 0.07}' rx='4' fill='#d4d4d8'/><rect x='${w * 0.06}' y='${h * 0.36}' width='${w * 0.88}' height='${h * 0.05}' rx='3' fill='#e4e4e7'/><rect x='${w * 0.06}' y='${h * 0.46}' width='${w * 0.8}' height='${h * 0.05}' rx='3' fill='#e4e4e7'/><rect x='${w * 0.06}' y='${h * 0.62}' width='${w * 0.3}' height='${h * 0.12}' rx='6' fill='${c}'/></svg>`);
+const P_SHOTS = { sent: [[1280, 800, "#2563eb"]], tool: [[1280, 800, "#16a34a"], [1170, 2532, "#9333ea"]], md: [[1600, 400, "#ea580c"]] };
+/* 高さ 10rem の枠に縦横比を保って収める。2 枚以上なら、次の画像の端が見えるよう幅を並びの幅 - 24px までにする。右寄せは収まるときだけ (先頭の ml-auto) */
+function PImgs({ list, num = true, right = false, onOpen, mark }) {
+  return (
+    <div data-sketch-change={mark} className="flex gap-2 overflow-x-auto snap-x snap-mandatory py-1 select-none">
+      {list.map(([w, h, c], k) => (
+        <button key={k} onClick={() => onOpen(k)} aria-label={`画像 ${k + 1} / ${list.length}`} className={`relative shrink-0 snap-start h-40 rounded-md border border-line bg-ground overflow-hidden ${right && k === 0 ? "ml-auto" : ""}`} style={{ width: (w / h) * 160, maxWidth: list.length > 1 ? "calc(100% - 24px)" : "100%" }}>
+          <img src={P_SHOT(w, h, c)} alt="" className="w-full h-full object-contain" />
+          {num && <span className="absolute left-1 top-1 rounded bg-raised px-1 font-mono text-[11px]">{k + 1}</span>}
+        </button>))}
+    </div>
+  );
+}
+function PViewer({ list, k, setK, onClose }) {
+  const [w, h, c] = list[k];
+  return (
+    <div data-sketch-change="phone-img:画像のビューア" className="absolute inset-0 z-30 bg-black flex flex-col text-white" role="dialog" aria-label="画像のビューア">
+      <div className="h-12 shrink-0 flex items-center justify-between px-3"><span className="font-mono text-[14px]">画像 {k + 1} / {list.length}</span><button className="h-11 min-w-11 px-2 text-[15px] font-bold" onClick={onClose}>閉じる</button></div>
+      <div className="flex-1 min-h-0 grid place-items-center px-2"><img src={P_SHOT(w, h, c)} alt={`画像 ${k + 1} / ${list.length}`} className="max-w-full max-h-full object-contain" /></div>
+      {list.length > 1 && <div className="h-14 shrink-0 flex items-center justify-between px-3"><button aria-label="前の画像" disabled={k === 0} className="w-11 h-11 rounded-full border border-white/40 text-[20px] disabled:opacity-30" onClick={() => setK(k - 1)}>‹</button><span /><button aria-label="次の画像" disabled={k === list.length - 1} className="w-11 h-11 rounded-full border border-white/40 text-[20px] disabled:opacity-30" onClick={() => setK(k + 1)}>›</button></div>}
+    </div>
+  );
+}
 const P_AI = [
   ["p1", "在庫の引き当ては、予約の作成と同じトランザクションで行います。在庫が足りないときは、予約を作らずにエラーを返します。"],
   ["p2", "引き当ての期限は 30 分とし、過ぎたら自動で戻します。"],
@@ -2473,6 +2498,9 @@ function Phone() {
   const [draft, setDraft] = useKept("phone.draft", "");
   const [reply, setReply] = useState(null);
   const [sheet, setSheet] = useState(() => once("phone.sheet"));
+  /* 画像のビューア: 並びと見ている画像。URL を変えずに開く */
+  const [viewer, setViewer] = useState(() => (once("phone.viewer") ? { list: P_SHOTS.tool, k: 0 } : null));
+  const [attached, setAttached] = useState(() => (once("phone.attach") ? [[1280, 800, "#0891b2"], [1170, 2532, "#db2777"]] : []));
   useEffect(() => { syncScreen(); }, [stack]);
   const [note, setNote] = useState("");
   const [sel, setSel] = useState(() => once("phone.sel"));
@@ -2562,6 +2590,7 @@ function Phone() {
     ...ISSUES.filter((i) => i.project === pid && !["完了", "取り下げ"].includes(i.state)).map((i) => LIST.find((x) => x.title.startsWith(`#${i.id} `)) || { title: `#${i.id} ${i.title}`, why: i.why || i.state, project: pid, ago: i.ago, sect: i.state, go: issueGo(i) })];
   return (
     <div className="mx-auto w-full max-w-[390px] h-[800px] rounded-[2rem] border border-line bg-ground shadow-overlay overflow-hidden flex flex-col relative">
+      {viewer && <PViewer list={viewer.list} k={viewer.k} setK={(k) => setViewer((v) => ({ ...v, k }))} onClose={() => setViewer(null)} />}
       {s.p === "inbox" && (<>
         <Top title="一覧" right={plus} />
         <div className="flex-1 overflow-auto">
@@ -2597,10 +2626,17 @@ function Phone() {
         <div className="flex-1 overflow-auto px-3 py-3 text-[15px] leading-6">
           <div className="text-[12px] text-muted text-right mb-1"><span className="font-bold text-accent">あなた</span> · 8分前</div>
           <p className="ml-auto w-fit max-w-[85%] rounded-xl rounded-tr-sm bg-sel px-3 py-2">{CONV[at("mine")].t}</p>
+          <PImgs list={P_SHOTS.sent} right mark="phone-img:送った画像" onOpen={(k) => setViewer({ list: P_SHOTS.sent, k })} />
           {fresh === goKey(s.x.go) ? <div className="flex items-center gap-3 text-[12px] text-accent font-medium my-3"><span className="h-px flex-1 bg-line" />ここから未読<span className="h-px flex-1 bg-line" /></div> : <div className="h-3" />}
           <div className="border-l-2 border-line pl-3 space-y-2">
             <div className="text-[12px] text-muted"><span className="font-bold text-ink">AI</span> · 5分前 · 文字を長押しで選ぶと質問・指示を書けます</div>
             {P_AI.map(([id, t]) => <p key={id} data-quote={id} className={`select-text ${stock.some((x) => x.id === id) ? "border-l-2 border-accent pl-2" : ""}`}>{sel === id && selText && t.includes(selText) ? <>{t.slice(0, t.indexOf(selText))}<mark data-sketch-change="phone:文字を選んだ範囲" className="bg-sel text-ink">{selText}</mark>{t.slice(t.indexOf(selText) + selText.length)}</> : t}</p>)}
+            <div className="-ml-3">
+              <button className="min-h-11 w-full truncate text-left pl-3 font-mono text-[13px] text-muted">● Bash(npx playwright screenshot) ほか 1 件</button>
+              <div className="pl-3"><PImgs list={P_SHOTS.tool} mark="phone-img:ツールの結果の画像" onOpen={(k) => setViewer({ list: P_SHOTS.tool, k })} /></div>
+            </div>
+            <p className="select-text">予約の画面は次のとおりです。<br /><span className="text-muted select-none">[画像: 予約の画面]</span></p>
+            <PImgs list={P_SHOTS.md} num={false} mark="phone-img:Markdown の画像" onOpen={(k) => setViewer({ list: P_SHOTS.md, k })} />
             <Diff file="docs/design/features/stock.md" rows={["12 - 在庫は出荷時に減らす。", "12 + 在庫は予約の作成時に引き当て、出荷時に減らす。", "13 + 引き当ては 30 分で期限切れになる。"]} />
             <div id="pq1" className="rounded-lg bg-surface border border-line p-3">
               <p className="font-bold">{CONV[at("q1")].t}</p>
@@ -2642,6 +2678,12 @@ function Phone() {
         {sel && selText && <div data-sketch-change="phone:選んだ範囲の帯" className="shrink-0 px-3 py-2 border-t border-line bg-raised flex items-center gap-2 text-[13px]"><span className="flex-1 truncate text-muted">選んだ範囲: {selText}</span><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("質問")}>質問</button><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("指示")}>指示</button></div>}
         <StatusRow conv={s.x} />
         <div data-sketch-change={s.x.fresh ? "newconv:最初の指示を書く入力欄" : undefined} className="shrink-0 border-t border-line bg-surface p-2">
+          {attached.length > 0 && <div data-sketch-change="phone-img:添えた画像の縮小" className="flex gap-2 overflow-x-auto px-1 pb-1">{attached.map(([w, h, c], k) => (
+            <div key={k} className="relative shrink-0 w-16 h-16">
+              <button aria-label={`添えた画像 ${k + 1}`} className="w-16 h-16 rounded-md border border-line overflow-hidden" onClick={() => setViewer({ list: attached, k })}><img src={P_SHOT(w, h, c)} alt="" className="w-full h-full object-cover" /></button>
+              <span className="absolute left-0.5 top-0.5 rounded bg-raised px-1 font-mono text-[11px]">{k + 1}</span>
+              <button aria-label={`画像 ${k + 1} を外す`} className="absolute right-0 top-0 w-11 h-11 grid place-items-start justify-items-end p-1" onClick={() => setAttached((a) => a.filter((_, m) => m !== k))}><span className="w-5 h-5 rounded-full bg-ink text-ground grid place-items-center text-[12px] leading-none">×</span></button>
+            </div>))}</div>}
           {reply && <div className="flex items-center text-[12px] text-accent font-bold px-2 pb-1">{reply} への返事<button aria-label="返事の相手を外す" className="ml-1 text-muted w-11 h-11" onClick={() => setReply(null)}>×</button></div>}
           <div className="flex items-end gap-1">
             <IconBtn label="画像とスキルを足す" d={ICONS.plus} onClick={() => setSheet("attach")} tone="text-muted" />
@@ -2974,6 +3016,8 @@ const SKETCH_VIEWS = {
   "phone-chat": phone([{ p: "chat", x: LIST[1] }]),
   "phone-chat--more": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sheet": "more" } }),
   "phone-chat--sent": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sent": "期限は設定で変えられるようにして" } }),
+  "phone-chat--images": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.attach": true } }),
+  "phone-chat--image-viewer": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.viewer": true } }),
   "phone-chat--select": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sel": "p1", "phone.selText": "在庫が足りないときは、予約を作らずにエラーを返します。" } }),
   "phone-chat--offline": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.draft": "期限は設定で変えられるようにして" }, once: { "phone.offline": true } }),
   "phone-chat--stock": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.stock": [{ id: "p2", kind: "指示", text: "期限は設定で変えられるようにして" }, { id: "p1", kind: "質問", text: "在庫が足りないときの応答は?" }] }, once: { "phone.sheet": "stock" } }),
