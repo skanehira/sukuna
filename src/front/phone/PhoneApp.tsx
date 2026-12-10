@@ -28,6 +28,7 @@ import { createPrApi, type PrApi } from "../pages/issue/pr-api";
 import { createFilesApi } from "../lib/files/api";
 import { createStockApi } from "../lib/stock/api";
 import { createWorktreeApi } from "../lib/worktree-api";
+import { ImageViewer, type Orientation } from "./images";
 import { createFlash, FlashLine, TabBar, type Flash } from "./parts";
 import {
   createHistoryNavigation,
@@ -88,6 +89,7 @@ export type PhoneServices = {
   ) => Promise<{ conversation: Conversation; notice: string | null }>;
   conversations: PhoneConversationServices;
   flash: Flash;
+  orientation: Orientation;
   update: Flag;
   reload: () => void;
 };
@@ -267,6 +269,19 @@ function Screen({
   }
 }
 
+function ViewerLayer({
+  navigation,
+  orientation,
+}: {
+  navigation: PhoneNavigation;
+  orientation: Orientation;
+}) {
+  const opening = useSyncExternalStore(navigation.subscribe, navigation.viewer);
+  return opening ? (
+    <ImageViewer opening={opening} orientation={orientation} onClose={navigation.closeViewer} />
+  ) : null;
+}
+
 function screenKey(url: string, overlay: PhoneOverlay | null): string {
   if (overlay) return overlay.kind === "issue-new" ? "issue-new" : `overlay:${overlay.kind}`;
   const screen = phoneScreen(url);
@@ -293,6 +308,7 @@ export function PhoneApp({ services }: { services: PhoneServices }) {
         </div>
       ) : null}
       <Screen key={screenKey(url, overlay)} url={url} overlay={overlay} services={services} />
+      <ViewerLayer navigation={services.navigation} orientation={services.orientation} />
       <FlashLine flash={services.flash} />
     </div>
   );
@@ -511,6 +527,13 @@ export function mountPhone(): void {
       ),
     conversations,
     flash,
+    orientation: {
+      snapshot: () => (window.innerWidth > window.innerHeight ? "landscape" : "portrait"),
+      subscribe: (listener) => {
+        window.addEventListener("resize", listener);
+        return () => window.removeEventListener("resize", listener);
+      },
+    },
     update,
     reload,
   };

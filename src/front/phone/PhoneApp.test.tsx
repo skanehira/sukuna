@@ -5,6 +5,7 @@ import { board, card, inboxFixture } from "../lib/inbox.test-support";
 import { IssueApiError } from "../pages/issue/issue-api";
 import { issueView } from "../pages/issue/issue.test-support";
 import { appServices, openPhone } from "./app.test-support";
+import type { PhoneServices } from "./PhoneApp";
 import {
   assistantText,
   conversationFixture,
@@ -181,4 +182,184 @@ it("質問のシートをブラウザの戻るで閉じると、シートを閉�
     sheets: screen.queryAllByRole("dialog").length,
     band: screen.getByText(/^選んだ範囲/).textContent,
   }).toEqual({ url: "/conversations/c1", sheets: 0, band: "選んだ範囲: 30 分" });
+});
+
+function toolImageEvents(ids: string[]) {
+  return [
+    {
+      type: "tool_use",
+      payload: {
+        tool_use_id: "t1",
+        name: "Bash",
+        input: { command: "shot" },
+        parent_tool_use_id: null,
+      },
+      seq: 1,
+      createdAt: 1000,
+    },
+    {
+      type: "tool_result",
+      payload: {
+        tool_use_id: "t1",
+        content: "",
+        is_error: false,
+        parent_tool_use_id: null,
+        images: ids.map((id) => ({ id, media_type: "image/png" })),
+      },
+      seq: 2,
+      createdAt: 2000,
+    },
+  ] as never[];
+}
+
+async function openViewerApp(ids: string[], orientation?: PhoneServices["orientation"]) {
+  const fixture = conversationFixture(snapshot(), toolImageEvents(ids));
+  const navigation = createMemoryNavigation("/conversations/c1");
+  const { services } = appServices(
+    "/conversations/c1",
+    { navigation, ...(orientation ? { orientation } : {}) },
+    fixture,
+  );
+  await openPhone(services);
+  return navigation;
+}
+
+const viewerState = () => {
+  const viewer = screen.queryByRole("dialog", { name: "画像のビューア" });
+  return viewer
+    ? {
+        title: within(viewer).getByRole("heading").textContent,
+        src: viewer.querySelector("img")?.getAttribute("src") ?? null,
+      }
+    : null;
+};
+
+const touch = (x: number, y = 100) => ({ clientX: x, clientY: y });
+
+it("（US-081）会話の画像を押すと画像のビューアを画面いっぱいに開いて押した画像を出し、左に払うと同じ並びの次の画像に替わり、「閉じる」で会話に戻る", async () => {
+  const navigation = await openViewerApp(["a", "b", "c"]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "画像 2 / 3" }));
+  const opened = viewerState();
+  const area = screen
+    .getByRole("dialog", { name: "画像のビューア" })
+    .querySelector("[data-viewer-area]")!;
+  fireEvent.touchStart(area, { touches: [touch(300)], changedTouches: [touch(300)] });
+  fireEvent.touchMove(area, { touches: [touch(200)], changedTouches: [touch(200)] });
+  fireEvent.touchEnd(area, { touches: [], changedTouches: [touch(200)] });
+  const swiped = viewerState();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+  });
+
+  expect({
+    opened,
+    swiped,
+    closed: viewerState(),
+    url: navigation.current(),
+    composer: screen.getByRole("textbox", { name: "返事" }).tagName,
+  }).toEqual({
+    opened: { title: "画像 2 / 3", src: "/api/conversations/c1/images/b" },
+    swiped: { title: "画像 3 / 3", src: "/api/conversations/c1/images/c" },
+    closed: null,
+    url: "/conversations/c1",
+    composer: "TEXTAREA",
+  });
+});
+
+it("画像のビューアの「前の画像」「次の画像」で画像を替え、端の画像ではその向きのボタンを押せない", async () => {
+  await openViewerApp(["a", "b"]);
+  fireEvent.click(await screen.findByRole("button", { name: "画像 1 / 2" }));
+  const buttons = () => ({
+    title: viewerState()?.title,
+    previous: (screen.getByRole("button", { name: "前の画像" }) as HTMLButtonElement).disabled,
+    next: (screen.getByRole("button", { name: "次の画像" }) as HTMLButtonElement).disabled,
+  });
+  const first = buttons();
+
+  fireEvent.click(screen.getByRole("button", { name: "次の画像" }));
+
+  expect({ first, last: buttons() }).toEqual({
+    first: { title: "画像 1 / 2", previous: true, next: false },
+    last: { title: "画像 2 / 2", previous: false, next: true },
+  });
+});
+
+it("画像のビューアで読み込めない画像は、画像の代わりに「画像が見つかりません」を出す", async () => {
+  await openViewerApp(["gone"]);
+  fireEvent.click(await screen.findByRole("button", { name: "画像 1 / 1" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+
+  fireEvent.error(viewer.querySelector("img")!);
+
+  expect(within(viewer).getByText("画像が見つかりません").textContent).toBe("画像が見つかりません");
+});
+
+it("画像のビューアで 2 本の指で広げてから画面の向きを変えると、拡大を 1 倍に戻す", async () => {
+  let current = "portrait";
+  const listeners = new Set<() => void>();
+  await openViewerApp(["a"], {
+    snapshot: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "画像 1 / 1" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+  const area = viewer.querySelector("[data-viewer-area]")!;
+  const scale = () => (viewer.querySelector("img") as HTMLImageElement).style.transform;
+  fireEvent.touchStart(area, { touches: [touch(100), touch(200)] });
+  fireEvent.touchMove(area, { touches: [touch(50), touch(250)] });
+  const zoomed = scale();
+
+  await act(async () => {
+    current = "landscape";
+    listeners.forEach((listener) => listener());
+  });
+
+  expect({ zoomed, rotated: scale() }).toEqual({
+    zoomed: "translate(0px, 0px) scale(2)",
+    rotated: "translate(0px, 0px) scale(1)",
+  });
+});
+
+it("画像のビューアで画像を 2 回続けて押すと 2 倍に拡大し、もう一度 2 回続けて押すと 1 倍に戻す", async () => {
+  await openViewerApp(["a"]);
+  fireEvent.click(await screen.findByRole("button", { name: "画像 1 / 1" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+  const area = viewer.querySelector("[data-viewer-area]")!;
+  const scale = () => (viewer.querySelector("img") as HTMLImageElement).style.transform;
+  const tap = () => {
+    fireEvent.touchStart(area, { touches: [touch(100)], changedTouches: [touch(100)] });
+    fireEvent.touchEnd(area, { touches: [], changedTouches: [touch(100)] });
+  };
+
+  tap();
+  tap();
+  const zoomed = scale();
+  tap();
+  tap();
+
+  expect({ zoomed, reset: scale() }).toEqual({
+    zoomed: "translate(0px, 0px) scale(2)",
+    reset: "translate(0px, 0px) scale(1)",
+  });
+});
+
+it("画像のビューアで 2 本の指で広げてから指を離すと、拡大したまま同じ画像を出す", async () => {
+  await openViewerApp(["a", "b"]);
+  fireEvent.click(await screen.findByRole("button", { name: "画像 1 / 2" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+  const area = viewer.querySelector("[data-viewer-area]")!;
+
+  fireEvent.touchStart(area, { touches: [touch(100), touch(200)] });
+  fireEvent.touchMove(area, { touches: [touch(50), touch(250)] });
+  fireEvent.touchEnd(area, { touches: [touch(250)], changedTouches: [touch(50)] });
+  fireEvent.touchEnd(area, { touches: [], changedTouches: [touch(250)] });
+
+  expect({
+    title: viewerState()?.title,
+    transform: (viewer.querySelector("img") as HTMLImageElement).style.transform,
+  }).toEqual({ title: "画像 1 / 2", transform: "translate(0px, 0px) scale(2)" });
 });

@@ -219,3 +219,52 @@ it("入力欄にフォーカスを置く印を受け取る前に履歴で移る�
     focus: false,
   });
 });
+
+const shots = [
+  { url: "/api/conversations/c1/images/a", alt: "画像 1 / 2" },
+  { url: "/api/conversations/c1/images/b", alt: "画像 2 / 2" },
+];
+
+it("画像のビューアを URL を変えずに開き、ブラウザの戻るで閉じると、下の画面の URL のまま留まる", () => {
+  const browser = memoryWindow("/conversations/c1");
+  const navigation = createHistoryNavigation(browser, "load");
+  const stop = navigation.subscribe(() => {});
+
+  navigation.openViewer(shots, 1);
+  const opened = { url: navigation.current(), viewer: navigation.viewer() };
+  browser.history.back();
+
+  stop();
+  expect({ opened, closed: { url: navigation.current(), viewer: navigation.viewer() } }).toEqual({
+    opened: { url: "/conversations/c1", viewer: { images: shots, index: 1 } },
+    closed: { url: "/conversations/c1", viewer: null },
+  });
+});
+
+it("閉じた画像のビューアの項目にブラウザの進むで着いても、ビューアを開かずに下の画面を出し、「戻る」はその項目を飛ばす", () => {
+  const browser = memoryWindow("/");
+  const navigation = createHistoryNavigation(browser, "load");
+  const stop = navigation.subscribe(() => {});
+  navigation.open("/conversations/c1");
+  navigation.openViewer(shots, 0);
+  browser.history.back();
+
+  browser.history.go(1);
+  const forward = navigation.viewer();
+  navigation.back();
+
+  stop();
+  expect({ forward, url: navigation.current() }).toEqual({ forward: null, url: "/" });
+});
+
+it("画像のビューアの「閉じる」を押すと、戻り終える前にビューアを閉じ、もう一度押しても 1 回だけ戻る", () => {
+  const { browser, backs } = historyWindow("/conversations/c1");
+  const navigation = createHistoryNavigation(browser, "load");
+  navigation.openViewer(shots, 0);
+
+  navigation.closeViewer();
+  const closing = navigation.viewer();
+  navigation.closeViewer();
+
+  expect({ closing, backs }).toEqual({ closing: null, backs: ["/conversations/c1"] });
+});

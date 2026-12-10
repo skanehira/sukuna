@@ -94,15 +94,21 @@ export type PhoneSheet =
   | "feedback"
   | "prompt";
 
+export type ViewerImage = { url: string; alt: string };
+export type ViewerOpening = { images: readonly ViewerImage[]; index: number };
+
 export type PhoneNavigation = {
   current(this: void): string;
   overlay(this: void): PhoneOverlay | null;
   sheet(this: void): PhoneSheet | null;
+  viewer(this: void): ViewerOpening | null;
   subscribe(this: void, listener: () => void): () => void;
   open(this: void, url: string, sheet?: PhoneSheet): void;
   openOverlay(this: void, overlay: PhoneOverlay): void;
   openSheet(this: void, sheet: PhoneSheet): void;
   closeSheet(this: void): void;
+  openViewer(this: void, images: readonly ViewerImage[], index: number): void;
+  closeViewer(this: void): void;
   replace(this: void, url: string, options?: { focusInput: boolean }): void;
   takeInputFocus(this: void): boolean;
   back(this: void): void;
@@ -118,6 +124,7 @@ type Entry = {
   phoneDepth?: unknown;
   overlay?: PhoneOverlay;
   sheet?: PhoneSheet;
+  viewer?: number;
   load?: string;
   stacked?: boolean;
 };
@@ -127,8 +134,11 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
   const notify = () => listeners.forEach((listener) => listener());
   let arrived: (() => void) | null = null;
   let focusInput = false;
+  let viewing: { token: number; opening: ViewerOpening } | null = null;
+  let tokens = 0;
   const popped = () => {
     focusInput = false;
+    if (viewing && state().viewer !== viewing.token) viewing = null;
     const then = arrived;
     arrived = null;
     then?.();
@@ -142,7 +152,10 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
   const current = () => `${browser.location.pathname}${browser.location.search}`;
   const live = () => state().load === load;
   const liveSheet = () => (live() ? (state().sheet ?? null) : null);
-  const covering = () => state().stacked === true && (!live() || state().sheet !== undefined);
+  const viewerOpen = () => viewing !== null && live() && state().viewer === viewing.token;
+  const covering = () =>
+    state().stacked === true &&
+    (!live() || state().sheet !== undefined || (state().viewer !== undefined && !viewerOpen()));
   const replace = (url: string, options?: { focusInput: boolean }) => {
     browser.history.replaceState({ phoneDepth: depth() }, "", url);
     focusInput = options?.focusInput === true;
@@ -186,6 +199,18 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
       if (!liveSheet()) return;
       if (state().stacked) goBack(1, null);
       else replace(current());
+    },
+    viewer: () => (viewerOpen() ? viewing!.opening : null),
+    openViewer: (images, index) => {
+      tokens += 1;
+      viewing = { token: tokens, opening: { images, index } };
+      push({ viewer: tokens, load, stacked: true }, current());
+    },
+    closeViewer: () => {
+      if (!viewerOpen()) return;
+      viewing = null;
+      goBack(1, null);
+      notify();
     },
     replace,
     takeInputFocus: () => {

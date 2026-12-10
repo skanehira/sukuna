@@ -85,12 +85,12 @@ test("（US-081）スマホで会話を始めると、その会話の画面が�
       "base64",
     ),
   });
-  await expect(page.getByText(/^画像 1 件/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "添えた画像 1" })).toBeVisible();
   await reply.fill("この画面の崩れを直して");
   await capture(page, "入力欄の + から画像を添えて最初の指示を書く");
 
   await page.getByRole("button", { name: "送る", exact: true }).click();
-  await expect(page.getByText(/画像 1 \/ 1/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "画像 1 / 1" })).toBeVisible();
   await expect(page.getByText("画像を見て、崩れを直します。")).toBeVisible();
   await capture(page, "画像を添えた最初の指示が会話に並び、AI が作業を始める");
 });

@@ -14,7 +14,12 @@ import type {
   QuestionEvent,
 } from "../../lib/conversation/conversation-store";
 import { DraftSync } from "../../lib/conversation/draft-sync";
-import { eventLines, stoppedText, type ConversationLine } from "../../lib/conversation/lines";
+import {
+  conversationImageUrl,
+  eventLines,
+  stoppedText,
+  type ConversationLine,
+} from "../../lib/conversation/lines";
 import type { Commands, ConversationApi, Event, Snapshot } from "../../lib/conversation/types";
 import type { ProgressApi } from "../../lib/conversation/work-monitor";
 import type { RecapApi } from "../../lib/recap/api";
@@ -31,7 +36,8 @@ import { remainingRows, type RemainingRow } from "../../lib/lifecycle/remaining-
 import { stockMarks, type StockMark } from "../../lib/stock/marks";
 import { completedProposal } from "../../lib/stock/proposal";
 import type { StockSession } from "../../lib/stock/session";
-import { Markdown } from "../Markdown";
+import { AttachedImages, ImageStrip, useViewerScope } from "../images";
+import { Markdown, type OpenImages } from "../Markdown";
 import { quoteLineAttribute, type QuoteLines } from "../quote";
 import {
   openThreads,
@@ -172,6 +178,7 @@ class PhoneConversation {
   message: string | null = null;
   unsent: string | null = null;
   imagesLost = false;
+  uploading = 0;
   sending = false;
   sendingNow = false;
   retracting = false;
@@ -397,6 +404,23 @@ class PhoneConversation {
     this.store.emit();
     void this.saveDraft();
   }
+  removeImage(id: string): void {
+    if (this.retracting) return this.notify(retractPending);
+    const draft = this.store.draft;
+    const content = {
+      ...draft.content(),
+      images: draft.content().images.filter((image) => image !== id),
+    };
+    draft.edit(content, this.services.env.now());
+    this.messageId = null;
+    if (content.text === "" && content.images.length === 0) {
+      this.unsent = null;
+      this.imagesLost = false;
+    }
+    this.store.emit();
+    this.cancelSave?.();
+    void this.saveDraft();
+  }
   async upload(files: File[]): Promise<void> {
     if (this.retracting) return this.notify(retractPending);
     const upload = this.uploadSelected(files);
@@ -408,11 +432,15 @@ class PhoneConversation {
     }
   }
   private async uploadSelected(files: File[]): Promise<void> {
+    this.uploading += files.length;
+    this.changed();
     for (const file of files)
       try {
         const { image } = await this.services.api.upload(this.store.id, file);
+        this.uploading -= 1;
         this.addImage(image.id);
       } catch (error) {
+        this.uploading -= 1;
         this.notify(reason(error));
       }
   }
@@ -529,7 +557,17 @@ class PhoneConversation {
       if (this.store.draft === draft && draft.version() === version) {
         this.store.draft = new DraftSync(this.services.env.clientId, null);
         this.services.unsent.keepText(this.store.id, { text: "", reason: null, images: false });
-      } else await this.saveDraft();
+      } else {
+        if (this.store.draft === draft && draft.content().text === content.text)
+          draft.edit(
+            {
+              text: "",
+              images: draft.content().images.filter((id) => !content.images.includes(id)),
+            },
+            this.services.env.now(),
+          );
+        await this.saveDraft();
+      }
       void this.store.refresh().catch(() => {});
       return { queued: result === "queued" };
     } catch (error) {
@@ -831,22 +869,37 @@ function QuotedLine({
   );
 }
 
+function toolImages(events: readonly Event[], id: string) {
+  const results = events.flatMap((event) => (event.type === "tool_result" ? [event.payload] : []));
+  const saved = results.flatMap((result) => result.images ?? []);
+  return {
+    images: saved.map((image, index) => ({
+      url: conversationImageUrl(id, image.id),
+      alt: `画像 ${index + 1} / ${saved.length}`,
+    })),
+    omitted: results.reduce((sum, result) => sum + (result.omitted_images ?? 0), 0),
+  };
+}
+
 function ToolGroup({
   prepared: { item, lines, indexes },
   quoting,
   id,
   cwd,
+  onOpenImages,
 }: {
   prepared: Prepared;
   quoting: Quoting;
   id: string;
   cwd: string;
+  onOpenImages: OpenImages;
 }) {
   if (item.kind !== "tools") return null;
   const open = quoting.expanded.has(itemKey(item));
   const uses = item.events.filter((event) => event.type === "tool_use");
   const first = uses[0] ? (eventLines(uses[0], id, cwd)[0]?.text ?? "") : "";
   const label = `${first || "● ツールの結果"}${uses.length > 1 ? ` ほか ${uses.length - 1} 件` : ""}`;
+  const { images, omitted } = toolImages(item.events, id);
   return (
     <div className="px-4 py-1">
       <button
@@ -857,6 +910,14 @@ function ToolGroup({
       >
         {label}
       </button>
+      {images.length ? (
+        <ImageStrip images={images} numbered onOpen={(index) => onOpenImages(images, index)} />
+      ) : null}
+      {omitted ? (
+        <p className="text-[13px] text-muted select-none">
+          画像 {omitted} 件は保存できなかったため表示できません
+        </p>
+      ) : null}
       {open ? (
         <div className="overflow-x-auto font-mono text-xs whitespace-pre text-muted">
           {lines.map((line, index) => (
@@ -950,6 +1011,7 @@ function EventView({
   now,
   answered,
   firstUnread,
+  onOpenImages,
 }: {
   prepared: EventPrepared;
   quoting: Quoting;
@@ -957,6 +1019,7 @@ function EventView({
   now: () => number;
   answered: Map<string, Answers>;
   firstUnread: boolean;
+  onOpenImages: OpenImages;
 }) {
   const event = prepared.item.event;
   const store = conversation.store;
@@ -974,6 +1037,8 @@ function EventView({
         />
         <Markdown
           text={event.payload.text}
+          imageConversation={id}
+          onOpenImages={onOpenImages}
           quoteLine={bodyIndex}
           markOf={(line) => quoteMark(quoting, bodyIndex(line))}
         />
@@ -995,18 +1060,29 @@ function EventView({
   const lines = eventLines(event, id, cwd);
   if (lines.length === 0) return null;
   if (lines[0].kind === "separator") return <Separator text={lines[0].text} />;
-  if (lines[0].kind === "speaker")
+  if (lines[0].kind === "speaker") {
+    const body = lines.slice(1);
+    const images = body.flatMap((line) => (line.image ? [line.image] : []));
+    const text = body.filter((line) => !line.image);
     return (
       <div id={`event-${event.seq}`} className="flex flex-col items-end px-4 py-2">
         <Speaker who="あなた" at={event.createdAt} now={now} />
-        <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-sel px-3 py-2 text-[15px]">
-          {lines
-            .slice(1)
-            .map((line) => line.text)
-            .join("\n")}
-        </p>
+        {text.length ? (
+          <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-lg bg-sel px-3 py-2 text-[15px]">
+            {text.map((line) => line.text).join("\n")}
+          </p>
+        ) : null}
+        {images.length ? (
+          <ImageStrip
+            images={images}
+            numbered
+            right
+            onOpen={(index) => onOpenImages(images, index)}
+          />
+        ) : null}
       </div>
     );
+  }
   return <Separator text={lines.map((line) => line.text).join(" ")} />;
 }
 
@@ -1052,17 +1128,23 @@ function Composer({
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
   const content = store.draft.content();
   const lines = content.text.split("\n").length;
+  const attached = content.images.map((id, index) => ({
+    url: conversationImageUrl(store.id, id),
+    alt: `画像 ${index + 1} / ${content.images.length}`,
+  }));
   const upload = async (files: FileList | null) => {
     navigation.closeSheet();
     await conversation.upload([...(files ?? [])]);
   };
   return (
     <div className="shrink-0 border-t border-line bg-surface p-2">
-      {content.images.length ? (
-        <p className="px-1 pb-1 text-xs text-muted">
-          画像 {content.images.length} 件 (送信時に一緒に送る)
-        </p>
-      ) : null}
+      <AttachedImages
+        images={attached}
+        uploading={conversation.uploading}
+        disabled={conversation.retracting}
+        onOpen={(index) => navigation.openViewer(attached, index)}
+        onRemove={(index) => conversation.removeImage(content.images[index])}
+      />
       <div className="flex items-end gap-1">
         <button
           type="button"
@@ -1257,11 +1339,13 @@ function Timeline({
   opening,
   stock,
   tracker,
+  onOpenImages,
 }: {
   conversation: PhoneConversation;
   opening: Opening;
   stock: StockSession;
   tracker: SelectionTracker;
+  onOpenImages: OpenImages;
 }) {
   const store = conversation.store;
   const data = store.state.data!;
@@ -1339,6 +1423,7 @@ function Timeline({
                   quoting={quoting}
                   id={store.id}
                   cwd={data.conversation.cwd}
+                  onOpenImages={onOpenImages}
                 />
               ) : (
                 <EventView
@@ -1348,6 +1433,7 @@ function Timeline({
                   now={now}
                   answered={answered}
                   firstUnread={item.event.seq === hintSeq}
+                  onOpenImages={onOpenImages}
                 />
               )}
             </div>
@@ -1357,7 +1443,7 @@ function Timeline({
       {store.reply ? (
         <div className="mx-4 my-2 border-l-2 border-doing pl-3">
           <p className="text-xs text-muted">AI · 書いています</p>
-          <Markdown text={store.reply} />
+          <Markdown text={store.reply} imageConversation={store.id} onOpenImages={onOpenImages} />
         </div>
       ) : null}
       {data.pendingPermission ? (
@@ -1446,6 +1532,7 @@ function ConversationView({
   parent: string | null;
 }) {
   const { store, services } = conversation;
+  useViewerScope(navigation.closeViewer);
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
   const [closing, setClosing] = useState<RemainingRow[]>([]);
   const [busy, setBusy] = useState(false);
@@ -1596,11 +1683,20 @@ function ConversationView({
         onScroll={(event) => conversation.scrolledBy(event.currentTarget)}
         onClick={tracker.clearOnTap}
       >
-        <Timeline conversation={conversation} opening={opening} stock={stock} tracker={tracker} />
+        <Timeline
+          conversation={conversation}
+          opening={opening}
+          stock={stock}
+          tracker={tracker}
+          onOpenImages={navigation.openViewer}
+        />
         {fresh ? <p className="px-4 py-3 text-[15px] text-muted">{firstInstructionHint}</p> : null}
       </main>
       {conversation.message ? (
-        <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
+        <p
+          role="alert"
+          className="relative z-[11] shrink-0 bg-ink px-4 py-2 text-[13px] text-surface"
+        >
           {conversation.message}
         </p>
       ) : null}

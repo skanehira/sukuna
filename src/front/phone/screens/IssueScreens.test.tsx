@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { DesignResponse } from "../../../shared/api/design";
 import type { PrResponse } from "../../../shared/api/pr";
 import { base, check, file } from "../../pages/issue/pr.test-support";
+import { IssueApiError } from "../../pages/issue/issue-api";
 import { issueApi, issueView } from "../../pages/issue/issue.test-support";
 import { appServices, openPhone } from "../app.test-support";
 import { createMemoryNavigation } from "../phone.test-support";
@@ -545,4 +546,144 @@ it("設計レビューを開いているあいだに issue の変化が届くと
   });
 
   expect(await screen.findByText("期限を設定から読む。")).toBeTruthy();
+});
+
+const issueApis = (issue: Parameters<typeof issueView>[0]) => ({
+  get: vi.fn(async () => issueView({ id: "i1", ...issue })),
+  project: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  confirm: vi.fn(),
+});
+
+it.each([
+  {
+    label: "設計レビューの修正方針",
+    url: "/issues/i1",
+    patch: () => ({
+      issues: issueApis({ state: "design_review" }),
+      design: {
+        get: vi.fn(async () => ({
+          ...design,
+          policy: "予約の画面\n![予約の画面](https://example.com/shot.png)",
+        })),
+        approve: vi.fn(),
+        reject: vi.fn(),
+      },
+    }),
+    open: async () => {},
+    src: "https://example.com/shot.png",
+    referrer: "no-referrer",
+  },
+  {
+    label: "PR の確認の動作確認",
+    url: "/issues/i1/diff",
+    patch: () => ({
+      issues: issueApis({ state: "stopped", stopReason: "merge_confirm" }),
+      pr: {
+        get: vi.fn(async () => ({
+          ...base,
+          issueId: "i1",
+          files: [file],
+          evidence: {
+            markdown: "予約の画面\n![予約の画面](https://example.com/shot.png)",
+            images: [],
+          },
+        })),
+        allowMerge: vi.fn(),
+      },
+    }),
+    open: async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "PR の本文を開く" }));
+    },
+    src: "https://example.com/shot.png",
+    referrer: "no-referrer",
+  },
+  {
+    label: "issue の概要の本文",
+    url: "/issues/i1",
+    patch: () => ({
+      issues: issueApis({
+        state: "ready",
+        body: "予約の画面\n![予約の画面](/Users/me/shot.png)",
+      }),
+    }),
+    open: async () => {},
+    src: "/api/local-images?path=%2FUsers%2Fme%2Fshot.png",
+    referrer: null,
+  },
+])(
+  "（US-081）$label の Markdown の画像は、その行のすぐ下に並び、押すと画像のビューアに出る",
+  async ({ url, patch, open, src, referrer }) => {
+    const { services } = appServices(url, patch());
+    await openPhone(services);
+    await open();
+    const line = (await screen.findByText("[画像: 予約の画面]")).parentElement!;
+    const strip = line.nextElementSibling!;
+    const shown = strip.querySelector("img")!;
+
+    fireEvent.click(within(strip as HTMLElement).getByRole("button", { name: "予約の画面" }));
+
+    const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+    const large = viewer.querySelector("img")!;
+    expect({
+      strip: strip.getAttribute("aria-label"),
+      shown: [shown.getAttribute("src"), shown.getAttribute("referrerpolicy")],
+      title: within(viewer).getByRole("heading").textContent,
+      large: [large.getAttribute("src"), large.getAttribute("referrerpolicy")],
+    }).toEqual({
+      strip: "画像の並び",
+      shown: [src, referrer],
+      title: "画像 1 / 1",
+      large: [src, referrer],
+    });
+  },
+);
+
+it("issue の概要の本文の相対パスの画像は、読み込まずに「[画像: <代わりの文>]」の文字だけを出す", async () => {
+  const { services } = appServices("/issues/i1", {
+    issues: issueApis({ state: "ready", body: "![図](docs/a.png)\n以上" }),
+  });
+  await openPhone(services);
+
+  const line = (await screen.findByText("[画像: 図]")).parentElement!;
+  expect(line.nextElementSibling?.textContent).toBe("以上");
+});
+
+it("issue の概要の画像を画像のビューアで見ているあいだに issue が消えると、ビューアを閉じて「開いた対象が見つかりません」を出す", async () => {
+  let changed = () => {};
+  const get = vi.fn(async () =>
+    issueView({ id: "i1", state: "ready", body: "![予約の画面](/Users/me/shot.png)" }),
+  );
+  const { services } = appServices("/issues/i1", {
+    issues: { ...issueApis({}), get },
+    watchIssue: vi.fn((_id: string, listener: () => void) => {
+      changed = listener;
+      return () => {};
+    }),
+  });
+  await openPhone(services);
+  fireEvent.click(await screen.findByRole("button", { name: "予約の画面" }));
+  const opened = screen.queryAllByRole("dialog", { name: "画像のビューア" }).length;
+  get.mockRejectedValue(
+    new IssueApiError(
+      "not_found",
+      "issue またはプロジェクトが見つかりません。読み直してください。",
+    ),
+  );
+
+  await act(async () => changed());
+  const message = (await screen.findByText(/^開いた対象が見つかりません/)).textContent;
+
+  expect({
+    opened,
+    viewer: screen.queryAllByRole("dialog", { name: "画像のビューア" }).length,
+    message,
+    url: services.navigation.current(),
+  }).toEqual({
+    opened: 1,
+    viewer: 0,
+    message: "開いた対象が見つかりません。一覧から選び直してください",
+    url: "/issues/i1",
+  });
 });

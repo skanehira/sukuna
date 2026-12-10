@@ -1052,6 +1052,29 @@ it("送信に失敗した返事に画像を足して送り直すと、新しい�
   ]);
 });
 
+it("送信に失敗した返事から縮小の「×」で画像を外して送り直すと、残りの画像を新しい送信の識別子で送る", async () => {
+  const fixture = conversationFixture(withDraft("A", ["a", "b"]), [userMessage(1, "始めて")]);
+  fixture.api.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await open(fixture);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "画像 1 を外す" }));
+  });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+
+  expect(
+    fixture.api.send.mock.calls.map(([, body]) => [body.text, body.images, body.clientMessageId]),
+  ).toEqual([
+    ["A", ["a", "b"], "id-2"],
+    ["A", ["b"], "id-3"],
+  ]);
+});
+
 it("送信の応答を待つあいだに画像を足して送信が失敗すると、開き直したときに「未送信」と「画像は添え直してください」を出す", async () => {
   const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
   let fail = () => {};
@@ -2495,4 +2518,450 @@ it("スキルの一覧を読み込めないと、シートにサーバーのメ�
   await openSkills();
 
   expect(skillSheetText()).toEqual(["スキルの一覧を読み込めませんでした: 設定を読めません"]);
+});
+
+function sentImages(seq: number, text: string, ids: string[]): Event {
+  return {
+    type: "user_message",
+    payload: {
+      text,
+      images: ids.map((id) => ({ path: `images/c1/${id}.png`, media_type: "image/png" })),
+      origin: "developer",
+    },
+    seq,
+    createdAt: seq * 1000,
+  } as Event;
+}
+
+function toolUse(seq: number, command: string): Event {
+  return {
+    type: "tool_use",
+    payload: {
+      tool_use_id: `t${seq}`,
+      name: "Bash",
+      input: { command },
+      parent_tool_use_id: null,
+    },
+    seq,
+    createdAt: seq * 1000,
+  } as Event;
+}
+
+function toolResult(seq: number, ids: string[], omitted?: number): Event {
+  return {
+    type: "tool_result",
+    payload: {
+      tool_use_id: `t${seq - 1}`,
+      content: "",
+      is_error: false,
+      truncated: false,
+      bytes: 0,
+      images: ids.map((id) => ({ id, media_type: "image/png" })),
+      ...(omitted ? { omitted_images: omitted } : {}),
+    },
+    seq,
+    createdAt: seq * 1000,
+  } as Event;
+}
+
+const stripOf = (element: Element | null | undefined) =>
+  element?.getAttribute("aria-label") === "画像の並び"
+    ? [...element.querySelectorAll("button")].map((button) => ({
+        src: button.querySelector("img")?.getAttribute("src") ?? null,
+        number: button.querySelector("[data-image-number]")?.textContent ?? null,
+      }))
+    : null;
+
+it("（US-081）送った画像は、吹き出しに「画像 k / n」を出さずに、吹き出しのすぐ下に番号を付けて並べる", async () => {
+  const fixture = conversationFixture(snapshot(), [sentImages(1, "この画面を見て", ["A", "B"])]);
+
+  await open(fixture);
+
+  const bubble = screen.getByText("この画面を見て");
+  expect({ bubble: bubble.textContent, strip: stripOf(bubble.nextElementSibling) }).toEqual({
+    bubble: "この画面を見て",
+    strip: [
+      { src: "/api/conversations/c1/images/A", number: "1" },
+      { src: "/api/conversations/c1/images/B", number: "2" },
+    ],
+  });
+});
+
+it("本文が空で画像だけを送った発言は、吹き出しを出さずに、話し手の下に画像の並びだけを出す", async () => {
+  const fixture = conversationFixture(snapshot(), [sentImages(1, "", ["A"])]);
+
+  await open(fixture);
+
+  const speaker = screen.getByText(/^あなた · /);
+  expect({
+    next: stripOf(speaker.nextElementSibling),
+    after: speaker.nextElementSibling?.nextElementSibling ?? null,
+  }).toEqual({ next: [{ src: "/api/conversations/c1/images/A", number: "1" }], after: null });
+});
+
+it("（US-081）ツールの結果の画像は、畳んだツールの行を開かなくても、その行のすぐ下に、まとめた結果の画像を続けて 1 から番号を付けて並べ、保存できなかった画像の件数を出す", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    userMessage(1, "撮って"),
+    toolUse(2, "npx playwright screenshot"),
+    toolResult(3, ["a", "b"], 1),
+    toolUse(4, "npx playwright screenshot"),
+    toolResult(5, ["c"], 1),
+  ]);
+
+  await open(fixture);
+
+  const row = screen.getByRole("button", { name: /^● Bash/ });
+  expect({
+    expanded: row.getAttribute("aria-expanded"),
+    strip: stripOf(row.nextElementSibling),
+    omitted: row.nextElementSibling?.nextElementSibling?.textContent,
+  }).toEqual({
+    expanded: "false",
+    strip: [
+      { src: "/api/conversations/c1/images/a", number: "1" },
+      { src: "/api/conversations/c1/images/b", number: "2" },
+      { src: "/api/conversations/c1/images/c", number: "3" },
+    ],
+    omitted: "画像 2 件は保存できなかったため表示できません",
+  });
+});
+
+it("差分をはさんだツールの結果の画像は、畳んだ行ごとに別の並びにする", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    toolUse(1, "npx playwright screenshot"),
+    toolResult(2, ["a"]),
+    {
+      type: "diff",
+      payload: { path: "a.ts", hunks: [], content: "x" },
+      seq: 3,
+      createdAt: 3000,
+    } as never,
+    toolUse(4, "npx playwright screenshot"),
+    toolResult(5, ["b"]),
+  ]);
+
+  await open(fixture);
+
+  expect(
+    screen
+      .getAllByRole("button", { name: /^● Bash/ })
+      .map((row) => stripOf(row.nextElementSibling)),
+  ).toEqual([
+    [{ src: "/api/conversations/c1/images/a", number: "1" }],
+    [{ src: "/api/conversations/c1/images/b", number: "1" }],
+  ]);
+});
+
+it("（US-081）AI の発言の Markdown の画像は、「[画像: <代わりの文>]」の行のすぐ下に、番号を付けずに並べ、相対パスは会話の作業ディレクトリから読む", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    assistantText(1, "予約の画面です\n![予約の画面](docs/shot.png)\n以上です"),
+  ]);
+
+  await open(fixture);
+
+  const line = screen.getByText("[画像: 予約の画面]").parentElement!;
+  expect({
+    line: line.textContent,
+    strip: stripOf(line.nextElementSibling),
+    after: line.nextElementSibling?.nextElementSibling?.textContent,
+  }).toEqual({
+    line: "[画像: 予約の画面] ",
+    strip: [{ src: "/api/conversations/c1/files/image?path=docs%2Fshot.png", number: null }],
+    after: "以上です",
+  });
+});
+
+function withDraft(text: string, images: string[]): Snapshot {
+  return {
+    ...snapshot(),
+    draft: { text, images, updatedAt: 1, updatedBy: "pc" },
+  };
+}
+
+const thumbnails = () =>
+  [...(screen.queryByRole("list", { name: "添えた画像" })?.querySelectorAll("li") ?? [])].map(
+    (item) =>
+      item.querySelector("img")?.getAttribute("src") ??
+      item.querySelector("[data-thumbnail-state]")?.textContent ??
+      null,
+  );
+
+it("（US-081）入力欄に添えた画像は入力欄の上に番号付きの縮小で並び、縮小の「×」で外すと、残りの番号を振り直して、その画像を除いた書きかけをすぐに保存する", async () => {
+  const fixture = conversationFixture(withDraft("見て", ["a", "b"]), [userMessage(1, "始めて")]);
+  await open(fixture);
+  const numbers = () =>
+    [
+      ...screen.getByRole("list", { name: "添えた画像" }).querySelectorAll("[data-image-number]"),
+    ].map((number) => number.textContent);
+  const before = { thumbnails: thumbnails(), numbers: numbers() };
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "画像 1 を外す" }));
+  });
+
+  expect({
+    before,
+    after: { thumbnails: thumbnails(), numbers: numbers() },
+    saved: fixture.api.saveDraft.mock.calls.map(([, body]) => [body.text, body.images]),
+  }).toEqual({
+    before: {
+      thumbnails: ["/api/conversations/c1/images/a", "/api/conversations/c1/images/b"],
+      numbers: ["1", "2"],
+    },
+    after: { thumbnails: ["/api/conversations/c1/images/b"], numbers: ["1"] },
+    saved: [["見て", ["b"]]],
+  });
+});
+
+it("入力欄の縮小を押すと、入力欄の画像を縮小の番号の順に画像のビューアに出し、押した画像から始める", async () => {
+  const fixture = conversationFixture(withDraft("", ["a", "b"]), [userMessage(1, "始めて")]);
+  const navigation = createMemoryNavigation("/conversations/c1");
+  await act(async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <ConversationScreen
+          id="c1"
+          tail={false}
+          services={fixture.services}
+          navigation={navigation}
+        />
+      </SWRConfig>,
+    );
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "添えた画像 2" }));
+
+  expect(navigation.viewer()).toEqual({
+    images: [
+      { url: "/api/conversations/c1/images/a", alt: "画像 1 / 2" },
+      { url: "/api/conversations/c1/images/b", alt: "画像 2 / 2" },
+    ],
+    index: 1,
+  });
+});
+
+async function openTracked(fixture: ReturnType<typeof conversationFixture>) {
+  const navigation = createMemoryNavigation("/conversations/c1");
+  await act(async () => {
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <ConversationScreen
+          id="c1"
+          tail={false}
+          services={fixture.services}
+          navigation={navigation}
+        />
+      </SWRConfig>,
+    );
+  });
+  await screen.findByRole("textbox", { name: "返事" });
+  return navigation;
+}
+
+it("送った発言の画像を押すと、その発言の画像を画像のビューアに出し、押した画像から始める", async () => {
+  const fixture = conversationFixture(snapshot(), [sentImages(1, "見て", ["A", "B"])]);
+  const navigation = await openTracked(fixture);
+
+  fireEvent.click(screen.getByRole("button", { name: "画像 2 / 2" }));
+
+  expect(navigation.viewer()).toEqual({
+    images: [
+      { url: "/api/conversations/c1/images/A", alt: "画像 1 / 2" },
+      { url: "/api/conversations/c1/images/B", alt: "画像 2 / 2" },
+    ],
+    index: 1,
+  });
+});
+
+it("AI の発言の Markdown の画像を押すと、画像のビューアに出す", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    assistantText(1, "予約の画面です\n![予約の画面](docs/shot.png)"),
+  ]);
+  const navigation = await openTracked(fixture);
+
+  fireEvent.click(screen.getByRole("button", { name: "予約の画面" }));
+
+  expect(navigation.viewer()).toEqual({
+    images: [{ url: "/api/conversations/c1/files/image?path=docs%2Fshot.png", alt: "予約の画面" }],
+    index: 0,
+  });
+});
+
+it("AI が書いている途中の文の Markdown の画像を押すと、画像のビューアに出す", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "撮って")]);
+  const navigation = await openTracked(fixture);
+  act(() =>
+    fixture.stores.get("c1")!.receive({
+      topic: "conversation:c1",
+      seq: 0,
+      type: "delta",
+      payload: { text: "撮りました\n![撮った画面](docs/shot.png)" },
+    }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "撮った画面" }));
+
+  expect(navigation.viewer()).toEqual({
+    images: [{ url: "/api/conversations/c1/files/image?path=docs%2Fshot.png", alt: "撮った画面" }],
+    index: 0,
+  });
+});
+
+it("選んだ画像を上げ終えるまでは縮小の並びの末尾に「読み込み中」の枠を出し、上げ終えると縮小に替わり、上げられなかった画像の枠は消えてメッセージに理由を出す", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  const pending = new Map<string, { done: () => void; fail: () => void }>();
+  fixture.api.upload.mockImplementation(
+    (_id, file) =>
+      new Promise((resolve, reject) => {
+        pending.set(file.name, {
+          done: () => resolve({ image: { id: file.name.replace(".png", "") } }),
+          fail: () => reject(new Error("画像が大きすぎます")),
+        });
+      }),
+  );
+  await open(fixture);
+  fireEvent.click(screen.getByRole("button", { name: "足す" }));
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("画像"), {
+      target: {
+        files: [
+          new File(["x"], "a.png", { type: "image/png" }),
+          new File(["y"], "b.png", { type: "image/png" }),
+        ],
+      },
+    });
+  });
+  const uploading = thumbnails();
+  await act(async () => pending.get("a.png")!.done());
+  const half = thumbnails();
+
+  await act(async () => pending.get("b.png")!.fail());
+
+  expect({
+    uploading,
+    half,
+    done: thumbnails(),
+    message: screen.getByRole("alert").textContent,
+  }).toEqual({
+    uploading: ["読み込み中", "読み込み中"],
+    half: ["/api/conversations/c1/images/a", "読み込み中"],
+    done: ["/api/conversations/c1/images/a"],
+    message: "画像が大きすぎます",
+  });
+});
+
+it("縮小を読み込めない画像は「見つかりません」の枠を出し、「×」で外せる", async () => {
+  const fixture = conversationFixture(withDraft("", ["gone"]), [userMessage(1, "始めて")]);
+  await open(fixture);
+  fireEvent.error(screen.getByRole("list", { name: "添えた画像" }).querySelector("img")!);
+  const missing = thumbnails();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "画像 1 を外す" }));
+  });
+
+  expect({ missing, removed: thumbnails() }).toEqual({ missing: ["見つかりません"], removed: [] });
+});
+
+it("送った返事の「取り消す」を押してから取り消しの応答が届くまでは、縮小の「×」を押せない", async () => {
+  const data = withDraft("直して", ["a"]);
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  let respond = () => {};
+  fixture.api.retract.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        respond = () => resolve({ draft: structuredClone(data.draft) });
+      }),
+  );
+  fixture.api.send.mockImplementationOnce(async () => ({
+    result: "delivered",
+    queueItem: null,
+  }));
+  await open(fixture);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+  });
+  const waiting = (screen.getByRole("button", { name: "画像 1 を外す" }) as HTMLButtonElement)
+    .disabled;
+  await act(async () => respond());
+
+  expect({
+    waiting,
+    after: (screen.getByRole("button", { name: "画像 1 を外す" }) as HTMLButtonElement).disabled,
+  }).toEqual({ waiting: true, after: false });
+});
+
+it("送れなかった画像だけの返事の画像を「×」で外して入力欄を空にすると、「未送信」が消える", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  await open(fixture);
+  fireEvent.click(screen.getByRole("button", { name: "足す" }));
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("画像"), {
+      target: { files: [new File(["x"], "a.png", { type: "image/png" })] },
+    });
+  });
+  act(() => fixture.setConnected(false));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const failed = screen.queryByText(/^未送信/)?.textContent ?? null;
+  act(() => fixture.setConnected(true));
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "画像 1 を外す" }));
+  });
+
+  expect({ failed, after: screen.queryByText(/^未送信/)?.textContent ?? null }).toEqual({
+    failed: "未送信: サーバーにつながりません",
+    after: null,
+  });
+});
+
+it("「読み込み中」の枠があるときに「送る」を押すと、上げ終えた画像だけを送り、上げている途中の画像は送る応答を待つあいだに上げ終えると、送った文と画像を除いて縮小で入力欄に残る", async () => {
+  const data = withDraft("見て", ["a"]);
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  let uploaded = () => {};
+  fixture.api.upload.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        uploaded = () => resolve({ image: { id: "b" } });
+      }),
+  );
+  let delivered = () => {};
+  fixture.api.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        delivered = () => {
+          data.draft = null;
+          resolve({ result: "delivered", queueItem: null });
+        };
+      }),
+  );
+  await open(fixture);
+  fireEvent.click(screen.getByRole("button", { name: "足す" }));
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("画像"), {
+      target: { files: [new File(["x"], "b.png", { type: "image/png" })] },
+    });
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+
+  await act(async () => uploaded());
+  await act(async () => delivered());
+
+  expect({
+    sent: fixture.api.send.mock.calls.map(([, body]) => [body.text, body.images]),
+    reply: replyBox().value,
+    thumbnails: thumbnails(),
+  }).toEqual({
+    sent: [["見て", ["a"]]],
+    reply: "",
+    thumbnails: ["/api/conversations/c1/images/b"],
+  });
 });

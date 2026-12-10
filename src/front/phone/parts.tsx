@@ -267,7 +267,7 @@ export function createFlash(
 export function FlashLine({ flash }: { flash: Pick<Flash, "snapshot" | "subscribe"> }) {
   const text = useSyncExternalStore(flash.subscribe, flash.snapshot);
   return text ? (
-    <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
+    <p role="alert" className="relative z-[11] shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
       {text}
     </p>
   ) : null;

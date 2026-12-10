@@ -109,7 +109,10 @@ export function UndoBar({ controller }: { controller: UndoController }) {
   return (
     <>
       {message ? (
-        <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
+        <p
+          role="alert"
+          className="relative z-[11] shrink-0 bg-ink px-4 py-2 text-[13px] text-surface"
+        >
           {message}
         </p>
       ) : null}
@@ -117,7 +120,7 @@ export function UndoBar({ controller }: { controller: UndoController }) {
         <div
           role="status"
           aria-label="取り消しの帯"
-          className="flex min-h-11 shrink-0 items-center gap-2 bg-ink px-4 text-[13px] text-surface"
+          className="relative z-[11] flex min-h-11 shrink-0 items-center gap-2 bg-ink px-4 text-[13px] text-surface"
         >
           <span className="flex-1">{undoBarText[state.operation]}</span>
           <button

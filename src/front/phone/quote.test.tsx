@@ -23,7 +23,14 @@ const conversation = (texts: string[]): QuoteLines => ({
 
 it("AI の発言で、記号を隠した強調の文字を選ぶと、記号を含む元の行の桁で引用を作る", () => {
   const texts = ["期限は **30 分** です"];
-  const { container } = render(<Markdown text={texts[0]} quoteLine={(line) => line} />);
+  const { container } = render(
+    <Markdown
+      text={texts[0]}
+      imageConversation={null}
+      onOpenImages={() => {}}
+      quoteLine={(line) => line}
+    />,
+  );
   const bold = textNode(container, "30 分");
   const range = document.createRange();
   range.setStart(bold, 0);
@@ -42,7 +49,14 @@ it("AI の発言で、記号を隠した強調の文字を選ぶと、記号を�
 
 it("AI の発言で、隠したエスケープの記号より後ろの文字を選ぶと、記号を含む元の行の桁で引用を作る", () => {
   const texts = ["a \\* b"];
-  const { container } = render(<Markdown text={texts[0]} quoteLine={(line) => line} />);
+  const { container } = render(
+    <Markdown
+      text={texts[0]}
+      imageConversation={null}
+      onOpenImages={() => {}}
+      quoteLine={(line) => line}
+    />,
+  );
   const after = textNode(container, "* b");
   const range = document.createRange();
   range.setStart(after, 2);
@@ -61,7 +75,14 @@ it("AI の発言で、隠したエスケープの記号より後ろの文字を�
 
 it("選んだ範囲の端がリストの印に当たると、印の隣の文字の位置に寄せる", () => {
   const texts = ["- 在庫を引き当てる", "- 期限で戻す"];
-  const { container } = render(<Markdown text={texts.join("\n")} quoteLine={(line) => line} />);
+  const { container } = render(
+    <Markdown
+      text={texts.join("\n")}
+      imageConversation={null}
+      onOpenImages={() => {}}
+      quoteLine={(line) => line}
+    />,
+  );
   const marks = container.querySelectorAll("[data-col-end]");
   const range = document.createRange();
   range.setStart(marks[0], 0);
@@ -84,6 +105,8 @@ it("選んだ範囲の端が位置を持たない行にあると、範囲の内�
       <p>あなた · 1分前</p>
       <Markdown
         text={"引き当ての期限は 30 分です。\n延長はしません。"}
+        imageConversation={null}
+        onOpenImages={() => {}}
         quoteLine={(line) => line}
       />
       <p>AI · 書いています</p>
@@ -103,7 +126,12 @@ it("位置を持つ行を 1 つも含まない範囲では、引用の両端を�
   const { container } = render(
     <div>
       <p>あなた · 1分前</p>
-      <Markdown text="AI の発言" quoteLine={(line) => line} />
+      <Markdown
+        text="AI の発言"
+        imageConversation={null}
+        onOpenImages={() => {}}
+        quoteLine={(line) => line}
+      />
     </div>,
   );
   const range = document.createRange();
