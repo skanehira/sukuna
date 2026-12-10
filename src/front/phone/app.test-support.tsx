@@ -3,6 +3,8 @@ import { SWRConfig } from "swr";
 import { vi } from "vite-plus/test";
 import { inboxFixture } from "../lib/inbox.test-support";
 import { issueApi, issueView } from "../pages/issue/issue.test-support";
+import type { MermaidRender } from "../lib/files/markdown-mermaid";
+import { DiagramRenderer } from "./Markdown";
 import { createFlash } from "./parts";
 import { PhoneApp, type PhoneServices } from "./PhoneApp";
 import {
@@ -67,11 +69,12 @@ export function appServices(
   return { services, conversation };
 }
 
-export async function openPhone(services: PhoneServices) {
+export async function openPhone(services: PhoneServices, drawDiagram?: MermaidRender) {
+  const app = <PhoneApp services={services} />;
   await act(async () => {
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <PhoneApp services={services} />
+        {drawDiagram ? <DiagramRenderer value={drawDiagram}>{app}</DiagramRenderer> : app}
       </SWRConfig>,
     );
   });

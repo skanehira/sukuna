@@ -136,6 +136,41 @@ test("（US-081）スマホで Markdown の表を開くと、列を揃えた表�
   await capture(page, "表を左に送ると右の列が見え、会話の画面は横に動かない");
 });
 
+test("（US-081）スマホで AI の発言に Mermaid の図があると、図が描かれ、押すと画面いっぱいに出る", async ({
+  page,
+  request,
+}) => {
+  const started = await request.post("/api/conversations", {
+    data: { projectId: "e2e-shop-api", workspace: { kind: "project" } },
+  });
+  await expect(started).toBeOK();
+  const { conversation } = (await started.json()) as { conversation: { id: string } };
+  await expect(
+    await request.post(`/api/conversations/${conversation.id}/messages`, {
+      data: {
+        text: "スマホで予約の流れを図にして",
+        images: [],
+        mode: "send",
+        clientMessageId: randomUUID(),
+      },
+    }),
+  ).toBeOK();
+
+  await page.goto(`/conversations/${conversation.id}`);
+  const diagram = page.getByRole("button", { name: "図 1 / 1" });
+  await expect(diagram).toBeVisible();
+  await expect
+    .poll(() => diagram.locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  expect((await diagram.boundingBox())?.height).toBe(256);
+  await capture(page, "AI の発言の Mermaid の図が高さをそろえた枠に描かれる");
+
+  await diagram.click();
+  const viewer = page.getByRole("dialog", { name: "画像のビューア" });
+  await expect(viewer.getByRole("heading", { name: "図 1 / 1" })).toBeVisible();
+  await capture(page, "図を押すと図のビューアに画面いっぱいに出る");
+});
+
 const issueTest = test.extend<{ project: string }>({
   project: async ({ browserName }, use) => {
     const home = process.env.SUKUNA_E2E_HOME;

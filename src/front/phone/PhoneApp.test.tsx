@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from "vite-plus/test";
 import type { IssueView } from "../../shared/issue/schema";
 import { board, card, inboxFixture } from "../lib/inbox.test-support";
 import { IssueApiError } from "../pages/issue/issue-api";
+import { diagramImageUrl } from "../lib/files/markdown-mermaid";
 import { issueView } from "../pages/issue/issue.test-support";
 import { appServices, openPhone } from "./app.test-support";
 import type { PhoneServices } from "./PhoneApp";
@@ -362,4 +363,63 @@ it("画像のビューアで 2 本の指で広げてから指を離すと、拡�
     title: viewerState()?.title,
     transform: (viewer.querySelector("img") as HTMLImageElement).style.transform,
   }).toEqual({ title: "画像 1 / 2", transform: "translate(0px, 0px) scale(2)" });
+});
+
+async function openDiagramApp() {
+  const svgs: Record<string, string> = {
+    "graph TD": '<svg viewBox="0 0 200 100"><text>TD</text></svg>',
+    "graph LR": '<svg viewBox="0 0 300 100"><text>LR</text></svg>',
+  };
+  const fixture = conversationFixture(snapshot(), [
+    assistantText(1, "流れです\n```mermaid\ngraph TD\n```\n```mermaid\ngraph LR\n```"),
+  ]);
+  const { services } = appServices("/conversations/c1", {}, fixture);
+  await openPhone(services, async (code) => svgs[code]);
+  return { urls: [diagramImageUrl(svgs["graph TD"]), diagramImageUrl(svgs["graph LR"])] };
+}
+
+it("（US-081）AI の発言の Mermaid の図を押すと、図のビューアを開いて押した図を出し、左に払うと同じ発言の次の図に、「前の図」で前の図に替わる", async () => {
+  const { urls } = await openDiagramApp();
+
+  fireEvent.click(await screen.findByRole("button", { name: "図 1 / 2" }));
+  const opened = viewerState();
+  const area = screen
+    .getByRole("dialog", { name: "画像のビューア" })
+    .querySelector("[data-viewer-area]")!;
+  fireEvent.touchStart(area, { touches: [touch(300)], changedTouches: [touch(300)] });
+  fireEvent.touchMove(area, { touches: [touch(200)], changedTouches: [touch(200)] });
+  fireEvent.touchEnd(area, { touches: [], changedTouches: [touch(200)] });
+  const swiped = viewerState();
+  fireEvent.click(screen.getByRole("button", { name: "前の図" }));
+
+  expect({ opened, swiped, back: viewerState() }).toEqual({
+    opened: { title: "図 1 / 2", src: urls[0] },
+    swiped: { title: "図 2 / 2", src: urls[1] },
+    back: { title: "図 1 / 2", src: urls[0] },
+  });
+});
+
+it("図のビューアで図を画像として読み込めなければ、図の代わりに「図を出せませんでした」を出す", async () => {
+  await openDiagramApp();
+  fireEvent.click(await screen.findByRole("button", { name: "図 1 / 2" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+
+  fireEvent.error(viewer.querySelector("img")!);
+
+  expect(within(viewer).getByText("図を出せませんでした").textContent).toBe("図を出せませんでした");
+});
+
+it("図のビューアでは、2 本の指で、図を元の大きさの 2 倍で出す拡大率まで広げられる", async () => {
+  await openDiagramApp();
+  fireEvent.click(await screen.findByRole("button", { name: "図 1 / 2" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+  const area = viewer.querySelector("[data-viewer-area]")!;
+  const picture = viewer.querySelector("img")!;
+  Object.defineProperty(picture, "naturalWidth", { value: 1000 });
+  Object.defineProperty(picture, "offsetWidth", { value: 200 });
+
+  fireEvent.touchStart(area, { touches: [touch(100), touch(200)] });
+  fireEvent.touchMove(area, { touches: [touch(0), touch(2000)] });
+
+  expect(picture.style.transform).toBe("translate(0px, 0px) scale(10)");
 });

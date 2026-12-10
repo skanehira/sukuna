@@ -8,6 +8,7 @@ const frame = fc.record({
   count: fc.integer({ min: 1, max: 6 }),
   image: fc.record({ width: length, height: length }),
   view: fc.record({ width: length, height: length }),
+  limit: fc.constant(4),
 });
 const gesture: fc.Arbitrary<ViewerGesture> = fc.oneof(
   fc.record({ kind: fc.constant("pinch"), scale: fc.double({ min: 0.1, max: 8, noNaN: true }) }),

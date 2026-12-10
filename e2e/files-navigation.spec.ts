@@ -205,7 +205,7 @@ test("Markdown のファイルの Mermaid の図を描き、図の中の HTML �
     .toEqual({ enlarged: true, ratio: true });
   await capture(page, "画面に収まる図をモーダルで拡大");
 
-  await page.keyboard.press("Control+n");
+  await page.keyboard.press("L");
   await expect(dialog).toHaveAccessibleName("図 2 / 2");
   const scrolled = dialog.getByRole("img", { name: "図 2 / 2" });
   const natural = () =>

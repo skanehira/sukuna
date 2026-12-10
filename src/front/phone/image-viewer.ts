@@ -1,6 +1,6 @@
 export type Size = { width: number; height: number };
 export type ViewerView = { index: number; scale: number; x: number; y: number };
-export type ViewerFrame = { count: number; image: Size; view: Size };
+export type ViewerFrame = { count: number; image: Size; view: Size; limit: number };
 export type ViewerGesture =
   | { kind: "pinch"; scale: number }
   | { kind: "swipe"; dx: number; dy: number }
@@ -12,7 +12,7 @@ export type ViewerGesture =
 export type TouchPoint = { x: number; y: number; at: number };
 
 const minScale = 1;
-const maxScale = 4;
+export const imageScaleLimit = 4;
 const doubleTapScale = 2;
 const swipeDistance = 50;
 const tapSlop = 10;
@@ -20,6 +20,11 @@ const doubleTapMs = 300;
 const doubleTapDistance = 30;
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+export function diagramScaleLimit(natural: Size, fitted: Size): number {
+  if (fitted.width <= 0) return imageScaleLimit;
+  return Math.max(imageScaleLimit, (2 * natural.width) / fitted.width);
+}
 
 function placed(view: ViewerView, frame: ViewerFrame): ViewerView {
   const limit = (image: number, screen: number) => Math.max(0, (image * view.scale - screen) / 2);
@@ -45,7 +50,7 @@ export function viewerGesture(
   const zoomed = view.scale > minScale;
   switch (gesture.kind) {
     case "pinch": {
-      const scale = clamp(gesture.scale, minScale, maxScale);
+      const scale = clamp(gesture.scale, minScale, frame.limit);
       const ratio = scale / view.scale;
       return placed({ ...view, scale, x: view.x * ratio, y: view.y * ratio }, frame);
     }
