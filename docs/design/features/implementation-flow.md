@@ -209,7 +209,7 @@ merge の手順 (GitHub を使わないプロジェクト)
 実装の AI がレビューの周回を終えるたびに `report_review` で報告し、`flow` が `issue_events` に種類 `review_reported` の行を足す。payload は `{ "round": <数>, "high": <数>, "medium": <数>, "decision": <数>, "preexisting": <数> }` とする。`features/flow-metrics.md` が、レビューの周回数と初回のレビューの high の件数に数える。
 
 - `flow` は状態が実装中であることだけを確かめ、ほかは確かめずに記録する。状態を変えず、段階 (`stage_changed`) も足さない
-- 同じ `round` の報告が 2 回来ても、どちらも記録する。指標は、取り組みの中で最大の `round` と、最初の `round` が 1 の報告だけを読む
+- 同じ `round` の報告が 2 回来ても、どちらも記録する。指標の数え方は `features/flow-metrics.md`「指標の定義」に従う
 - 件数は、レビュワーが出した指摘の数である。親が誤検出と裁定した指摘も数える
 - AI にどう報告させるかは、「実装の AI の最初の指示」の読み替えの表の 2.3 の行で伝える。ハーネスのスキルの本文には書かない
 
