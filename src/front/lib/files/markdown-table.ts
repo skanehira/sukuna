@@ -8,7 +8,7 @@ type SyntaxNode = ReturnType<typeof parser.parse>["topNode"];
 export type Font = { bold: boolean; mono: boolean };
 export type TextWidth = (text: string, font: Font) => number;
 
-type Align = "left" | "center" | "right" | undefined;
+export type Align = "left" | "center" | "right" | undefined;
 type Cell = { node: SyntaxNode; column: number };
 type Row = { line: number; head: boolean; cells: Cell[] };
 type Segment = { text: string; font: Font } | { em: number };
@@ -279,7 +279,7 @@ class EmptyCells extends WidgetType {
   }
 }
 
-function aligns(source: string): Align[] {
+export function aligns(source: string): Align[] {
   return source
     .trim()
     .replace(/^\|/, "")
@@ -294,7 +294,7 @@ function aligns(source: string): Align[] {
     });
 }
 
-function rowCells(row: SyntaxNode): Cell[] {
+export function rowCells(row: SyntaxNode): Cell[] {
   const cells: Cell[] = [];
   let pipes = 0;
   const leading = row.firstChild?.name === "TableDelimiter" ? 1 : 0;
