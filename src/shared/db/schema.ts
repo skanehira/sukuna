@@ -86,8 +86,6 @@ export const conversations = sqliteTable(
     lastSeq: integer("last_seq").notNull().default(0),
     lastReadSeq: integer("last_read_seq").notNull().default(0),
     lastPosition: integer("last_position"),
-    recapSeq: integer("recap_seq").notNull().default(0),
-    recapFailedAt: integer("recap_failed_at"),
     noQuestionTurnAt: integer("no_question_turn_at"),
     lastActivityAt: integer("last_activity_at"),
     backgroundTasks: integer("background_tasks").notNull().default(0),

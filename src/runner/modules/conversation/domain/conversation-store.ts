@@ -122,6 +122,7 @@ export interface ConversationStore extends WorktreeRestoreStore {
   recorded(id: string, sdkUuid: string): boolean;
   hasLaunchTool(id: string, toolUseId: string): boolean;
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[];
+  addToolQuestions(id: string, result: StoredEvent): boolean;
   firstInstruction(id: string, seq: number): string | null;
   replaceTitle(id: string, from: string, to: string): boolean;
   conversationStage(

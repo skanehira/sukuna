@@ -636,6 +636,7 @@ describe("issue のアプリツール", () => {
         "issue_update",
         "issue_comment",
         "report_conversation_stage",
+        "ask_developer",
       ],
     ],
     ["thread", ["issue_get", "issue_list", "issue_create", "issue_update", "issue_comment"]],

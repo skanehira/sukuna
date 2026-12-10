@@ -54,12 +54,9 @@ import { createIssueDataUnitOfWork } from "../server/modules/issue/adapter/issue
 import { registerIssueTools } from "./modules/issue/adapter/app-tools";
 import type { IssueReportsPort } from "./modules/issue/domain/ports";
 import { createIssueOpsHandler } from "./modules/flow/adapter/issue-ops-handler";
-import { createRunnerRecapRepository } from "./modules/recap/adapter/repository";
-import { createSummarizer } from "./modules/recap/adapter/summarizer";
-import { createRewriteRequest } from "./modules/recap/adapter/rewrite-request";
-import type { SummarizerPort } from "./modules/recap/domain/summarizer-port";
-import { RecapUpdates } from "./modules/recap/usecase/update-recap";
+import { registerAskTool } from "./modules/recap/adapter/ask-tool";
 import { questionGuidance } from "./modules/recap/domain/question-guidance";
+import { createAutoCloseStore } from "./modules/conversation/adapter/auto-close-store";
 import { TitleSummaries } from "./modules/conversation/usecase/summarize-title";
 
 export async function startRunnerApp(options: {
@@ -72,7 +69,6 @@ export async function startRunnerApp(options: {
   children?: ChildProcesses;
   ipc?: IpcExtensions;
   issueReports?: IssueReportsPort;
-  summarizer?: SummarizerPort;
   titleAgent?: Pick<AgentPort, "complete">;
   git?: (gh: GhRunner) => RunnerGitPorts;
   harnessGit?: HarnessGit;
@@ -152,6 +148,7 @@ export async function startRunnerApp(options: {
       clock,
       commands,
       harness: { borrow: () => harness.borrow(), samePath: sameRealPath },
+      autoClose: createAutoCloseStore(database.db, store),
       id: ulid,
       uuid: options.uuid ?? randomUUID,
       log: (context, message, error) =>
@@ -190,48 +187,6 @@ export async function startRunnerApp(options: {
         });
       },
     });
-    const recapRepository = createRunnerRecapRepository(database.db, store);
-    const recap = new RecapUpdates({
-      repository: recapRepository,
-      summarizer: options.summarizer ?? createSummarizer(agent),
-      rewrite: createRewriteRequest(runtime, (id) => recapRepository.pendingChoices(id)),
-      clock,
-      id: ulid,
-      changed: (id) =>
-        changes.publish({ kind: "conversation_parts", conversation_id: id, parts: ["recap"] }),
-      failure: (id, error) =>
-        log({
-          level: "warn",
-          component: "runner.recap",
-          conversation_id: id,
-          message: "会話の質問の一覧を更新できませんでした。",
-          error,
-        }),
-      autoClosed: (id, closed) => {
-        changes.publish({
-          kind: "conversation_auto_closed",
-          conversation_id: id,
-          closed_at: closed.closedAt,
-        });
-        changes.publish({
-          kind: "conversation",
-          conversation_id: id,
-          seq: closed.seq,
-          run_state: closed.runState,
-          project_id: closed.projectId,
-          issue_id: closed.issueId,
-        });
-        void runtime.releaseAutoClosed(id, closed.threads).catch((error: unknown) =>
-          log({
-            level: "warn",
-            component: "runner.agent",
-            conversation_id: id,
-            message: "自動で閉じた会話の実行を手放せませんでした。",
-            error,
-          }),
-        );
-      },
-    });
     const titles = new TitleSummaries({
       store: runtime.store,
       agent: options.titleAgent ?? agent,
@@ -261,7 +216,31 @@ export async function startRunnerApp(options: {
           conversation_id: signal.conversationId,
           parts: signal.parts,
         });
-      if (signal.type === "turnEnded") recap.enqueue(signal.conversationId, signal.endSeq);
+      if (signal.type === "autoClosed") {
+        const id = signal.conversationId;
+        changes.publish({
+          kind: "conversation_auto_closed",
+          conversation_id: id,
+          closed_at: signal.closed.closedAt,
+        });
+        changes.publish({
+          kind: "conversation",
+          conversation_id: id,
+          seq: signal.closed.seq,
+          run_state: signal.closed.runState,
+          project_id: signal.closed.projectId,
+          issue_id: signal.closed.issueId,
+        });
+        void runtime.releaseAutoClosed(id, signal.closed.threads).catch((error: unknown) =>
+          log({
+            level: "warn",
+            component: "runner.agent",
+            conversation_id: id,
+            message: "自動で閉じた会話の実行を手放せませんでした。",
+            error,
+          }),
+        );
+      }
       if (signal.type === "inputRecorded") titles.recorded(signal.conversationId, signal.seq);
       if (signal.type === "delta") changes.delta(signal.conversationId, signal.text);
       if (signal.type === "outputTokens")
@@ -400,6 +379,7 @@ export async function startRunnerApp(options: {
       now: () => clock.now(),
       changed: (id) => runtime.partsChanged(id, ["stage"]),
     });
+    registerAskTool(runtime.tools);
     harness.start();
     await flow.recoverBeforeConversations();
     recover(runtime);
@@ -442,7 +422,6 @@ export async function startRunnerApp(options: {
       terminalCleanup.reconnected();
       flow.notify({});
     });
-    recap.recover();
     flow.recover();
     return {
       runtime,
@@ -455,7 +434,7 @@ export async function startRunnerApp(options: {
         terminalCleanup.stop();
         await flow.stop();
         await design.drain();
-        await Promise.all([runtime.shutdown(), recap.stop(), titles.stop(), harness.stop()]);
+        await Promise.all([runtime.shutdown(), titles.stop(), harness.stop()]);
         changes.close();
         await socket.close();
       },

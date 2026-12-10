@@ -258,6 +258,45 @@ it("（US-082）裏で動くサブエージェントの記録だけが既読の�
       .filter((line) => line === "ここから未読"),
   }).toEqual({ cursor: "最後の指示", markers: [] });
 });
+it("（US-073）既読が質問を渡したツールの呼び出しの記録までのとき、受け付けた結果の記録を未読に数えず、最後の発言にカーソルを置く", async () => {
+  await mount({
+    lastReadSeq: 4,
+    events: [
+      ...events.slice(0, 3),
+      {
+        seq: 4,
+        createdAt: 4,
+        type: "tool_use",
+        payload: {
+          tool_use_id: "ask",
+          name: "mcp__sukuna__ask_developer",
+          input: { questions: [{ text: "コミットしてよいですか?" }] },
+          parent_tool_use_id: null,
+        },
+      },
+      {
+        seq: 5,
+        createdAt: 5,
+        type: "tool_result",
+        payload: {
+          tool_use_id: "ask",
+          is_error: false,
+          content: "渡しました",
+          truncated: false,
+          bytes: 0,
+        },
+      },
+    ],
+  });
+  const view = editor("会話: 再開");
+  expect({
+    cursor: selected(view),
+    markers: view.state.doc
+      .toString()
+      .split("\n")
+      .filter((line) => line === "ここから未読"),
+  }).toEqual({ cursor: "最後の指示", markers: [] });
+});
 it("前回読んでいた位置がサブエージェントの記録を指すと、その後で会話の本文に並ぶ最初の記録の行へ戻る", async () => {
   const subagentEvents: Event[] = [
     ...events,
@@ -319,6 +358,73 @@ it("US-073: 直近の複数行の質問から、本文のその質問の最初�
   await flush();
   expect(selected(editor("会話: 再開"))).toBe("Q1. 表の書式をどれにしますか?");
 });
+it.each([
+  {
+    name: "書き出しが同じ質問が 2 件続くとき、2 件目",
+    texts: ["同じ書き出しです。\n1 件目の続き", "同じ書き出しです。\n2 件目の続き"],
+  },
+  {
+    name: "書き出しの違う質問の後に、書き出しが同じ質問が 2 件続くとき、2 件目",
+    texts: [
+      "別の書き出しです。",
+      "同じ書き出しです。\n2 件目の続き",
+      "同じ書き出しです。\n3 件目の続き",
+    ],
+  },
+])(
+  "US-073: 直近のツールで渡された質問のうち、$name を選ぶと、本文のその質問の最初の行へ移る",
+  async ({ texts }) => {
+    await mount({
+      events: [
+        ...events.slice(0, 3),
+        {
+          seq: 4,
+          createdAt: 4,
+          type: "tool_use",
+          payload: {
+            tool_use_id: "ask",
+            name: "mcp__sukuna__ask_developer",
+            input: { questions: texts.map((text) => ({ text })) },
+            parent_tool_use_id: null,
+          },
+        },
+        {
+          seq: 5,
+          createdAt: 5,
+          type: "tool_result",
+          payload: {
+            tool_use_id: "ask",
+            is_error: false,
+            content: "渡しました",
+            truncated: false,
+            bytes: 0,
+          },
+        },
+      ],
+      api: {
+        recent: async () => ({
+          ...recent,
+          questions: texts.map((text, index) => ({
+            id: `c:4:${index}`,
+            seq: 4,
+            kind: "text" as const,
+            text,
+          })),
+        }),
+      },
+    });
+    const right = editor("直近");
+    select(right, texts[1]);
+    key(right, "Enter");
+    await flush();
+    const body = editor("会話: 再開");
+    const lineNumber = body.state.doc.lineAt(body.state.selection.main.head).number;
+    expect({
+      text: selected(body),
+      after: body.state.doc.line(lineNumber + 1).text,
+    }).toEqual({ text: "同じ書き出しです。", after: "2 件目の続き" });
+  },
+);
 it("直近の / は部品のウィンドウの中の行を探す", async () => {
   await mount();
   const view = editor("直近");

@@ -1,4 +1,5 @@
 import { isLaunchTool } from "../../../shared/conversation/subagents";
+import { toolQuestionTexts } from "../../../shared/recap/tool-questions";
 import { bandAfter, type Band } from "../../buffer/band";
 import type { LineInfo } from "../../buffer/line";
 import type { Event } from "./types";
@@ -11,6 +12,36 @@ export type ToolUseEvent = Extract<Event, { type: "tool_use" }>;
 export type ToolResultEvent = Extract<Event, { type: "tool_result" }>;
 export type ResultSource = { use?: ToolUseEvent; follows: boolean };
 
+export function askedTexts(
+  use: ToolUseEvent,
+  result: { is_error: boolean } | null,
+): string[] | null {
+  if (result === null || result.is_error) return null;
+  return toolQuestionTexts(use.payload);
+}
+export function askedLines(seq: number, texts: readonly string[]): LineInfo[] {
+  let seqLine = 0;
+  return texts.flatMap((text, index): LineInfo[] => [
+    ...(index === 0 ? [] : [{ kind: "text" as const, text: "", seq, seqLine: seqLine++ }]),
+    ...text.split("\n").map((line): LineInfo => ({
+      kind: "text",
+      text: line,
+      seq,
+      seqLine: seqLine++,
+      markdown: true,
+    })),
+  ]);
+}
+export function questionLines(
+  use: ToolUseEvent,
+  result: { is_error: boolean } | null,
+): LineInfo[] | null {
+  const texts = askedTexts(use, result);
+  return texts && askedLines(use.seq, texts);
+}
+function askedQuestions(event: Event, lines: readonly unknown[]): boolean {
+  return event.type === "tool_use" && (lines[0] as LineInfo | undefined)?.kind === "text";
+}
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? (value as Record<string, unknown>) : {};
 }
@@ -126,7 +157,7 @@ export function toolGroups(
   let current: (ToolGroup & { uses: Set<string> }) | null = null;
   records.forEach(({ event, lines }, index) => {
     if (lines.length === 0) return;
-    if (!GROUPED_EVENTS.has(event.type)) {
+    if (!GROUPED_EVENTS.has(event.type) || askedQuestions(event, lines)) {
       current = null;
       return;
     }
@@ -205,6 +236,7 @@ function resultLines(
 ): ConversationLine[] {
   const { seq } = event;
   const { content, truncated, is_error, images = [], omitted_images: omitted = 0 } = event.payload;
+  if (use && questionLines(use, event.payload)) return [];
   const saved = content
     .replaceAll("\r\n", "\n")
     .split("\n")

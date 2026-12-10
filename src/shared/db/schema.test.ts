@@ -43,8 +43,6 @@ const expectedColumns: Record<string, string[]> = {
     "last_seq",
     "last_read_seq",
     "last_position",
-    "recap_seq",
-    "recap_failed_at",
     "last_activity_at",
     "closed_at",
     "background_tasks",

@@ -1,9 +1,21 @@
 import type { RunState, StopReason } from "../../../../shared/events";
 
+export type AutoClosed = {
+  closedAt: number;
+  seq: number;
+  runState: RunState;
+  projectId: string;
+  issueId: string | null;
+  threads: string[];
+};
+
+export interface AutoCloseStore {
+  closeIfDone(id: string, turnEndAt: number, now: number): AutoClosed | null;
+}
+
 export type AutoCloseThread = {
   runState: RunState;
   stopReason: StopReason | null;
-  reflected: boolean;
   pendingQuestions: number;
   backgroundTasks: number;
   backgroundWait: boolean;
@@ -12,7 +24,6 @@ export type AutoCloseThread = {
 export type AutoCloseInput = {
   kind: "chat" | "triage" | "design" | "impl" | "thread";
   closed: boolean;
-  lastTurn: boolean;
   runState: RunState;
   pendingQuestions: number;
   queuedInstructions: number;
@@ -31,7 +42,6 @@ function endedWithoutWaiting(input: AutoCloseInput): boolean {
   return (
     input.kind === "chat" &&
     !input.closed &&
-    input.lastTurn &&
     input.runState === "idle" &&
     input.pendingQuestions === 0 &&
     input.queuedInstructions === 0 &&
@@ -44,7 +54,6 @@ function settled(thread: AutoCloseThread): boolean {
   if (thread.runState === "stopped" && thread.stopReason === "user") return true;
   return (
     thread.runState === "idle" &&
-    thread.reflected &&
     thread.pendingQuestions === 0 &&
     thread.backgroundTasks === 0 &&
     !thread.backgroundWait

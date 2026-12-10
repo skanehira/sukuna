@@ -7,7 +7,6 @@ import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/s
 import { systemClock } from "../../../../runner/modules/conversation/adapter/system-clock";
 import type { AgentPort } from "../../../../runner/modules/conversation/domain/agent-port";
 import type { Clock } from "../../../../runner/modules/conversation/domain/clock";
-import type { SummaryInput } from "../../../../runner/modules/recap/domain/summarizer-port";
 import {
   createTempHome,
   openMigratedDatabase,
@@ -49,6 +48,17 @@ const scripted = new ScriptedAgent({
       match: "^issue を作って尋ねる",
       steps: [
         issueTool("在庫の引き当て"),
+        {
+          tool: "mcp__sukuna__ask_developer",
+          input: { questions: [{ text: "ほかに直すところはありますか？" }] },
+        },
+        { end: "success" },
+      ],
+    },
+    {
+      match: "^issue を作って文で尋ねる",
+      steps: [
+        issueTool("在庫の引き当て"),
         { text: "ほかに直すところはありますか？" },
         { end: "success" },
       ],
@@ -78,14 +88,6 @@ const agent: AgentPort = {
     };
   },
 };
-function summarize(input: SummaryInput) {
-  const asked = input.entries.flatMap((entry) =>
-    "speaker" in entry && entry.speaker === "assistant" && entry.text.endsWith("？")
-      ? [{ start: entry.number, end: entry.number, sufficient: true }]
-      : [],
-  );
-  return Promise.resolve({ questions: asked, answered: [] });
-}
 let last = 0;
 const clock: Clock = {
   now: () => (last = Math.max(systemClock.now(), last + 1)),
@@ -106,7 +108,6 @@ beforeAll(async () => {
     environment,
     agent,
     clock,
-    summarizer: { summarize },
     log: () => {},
   });
   const started = await initializeRuntime(
@@ -173,14 +174,13 @@ const inboxRow = async (id: string) =>
     .parse(await request("GET", "/inbox"))
     .columns.flatMap(({ cards }) => cards)
     .find((row) => row.id === id);
-async function reflected(id: string) {
+async function turnEnded(id: string) {
   await expect
     .poll(async () => {
-      const ended = (await events(id)).findLast(({ type }) => type === "turn_end");
-      const { recap_seq: reflectedSeq } = getDatabase()
-        .sqlite.prepare("SELECT recap_seq FROM conversations WHERE id = ?")
-        .get(id) as { recap_seq: number };
-      return ended !== undefined && reflectedSeq >= ended.seq;
+      const recorded = await events(id);
+      const ended = recorded.findLastIndex(({ type }) => type === "turn_end");
+      const sent = recorded.findLastIndex(({ type }) => type === "user_message");
+      return ended > sent;
     })
     .toBe(true);
 }
@@ -238,13 +238,20 @@ it("（US-084）会話で AI が issue を作り、その応答が質問なし�
   await expect.poll(() => released).toContain(id);
 });
 
-it("（US-084）issue を作った応答が質問で終わると、会話は閉じずに判断待ちに残り、開発者が答えた後の応答が質問なしで終わると閉じる", async () => {
+it("（US-084）issue を作った応答で AI が質問を渡すツールで判断を求めると、会話は閉じずに判断待ちに残り、開発者が答えた後の応答が質問なしで終わると閉じる", async () => {
   const id = await project().start("issue を作って尋ねる");
-  await reflected(id);
+  await turnEnded(id);
   expect(await inboxRow(id)).toMatchObject({ section: "decision", reason: "question" });
   expect(await closedAt(id)).toBeNull();
 
   await send(id, "ありません");
+
+  await expect.poll(() => closedAt(id)).not.toBeNull();
+  expect(await lastRecord(id)).toMatchObject({ type: "auto_closed", payload: { issues: [1] } });
+});
+
+it("（US-084）issue を作った後、AI が質問を渡すツールを使わずに発言の文章だけで問いを書いて応答を終えると、会話は閉じる", async () => {
+  const id = await project().start("issue を作って文で尋ねる");
 
   await expect.poll(() => closedAt(id)).not.toBeNull();
   expect(await lastRecord(id)).toMatchObject({ type: "auto_closed", payload: { issues: [1] } });
@@ -255,7 +262,7 @@ it("（US-084）自動で閉じた会話に続きを送って再開すると、�
   await expect.poll(() => closedAt(id)).not.toBeNull();
 
   await send(id, "続きをお願いします");
-  await reflected(id);
+  await turnEnded(id);
   expect(await inboxRow(id)).toMatchObject({ section: "instruction", reason: "turn_ended" });
   expect(await closedAt(id)).toBeNull();
 
@@ -266,7 +273,7 @@ it("（US-084）自動で閉じた会話に続きを送って再開すると、�
 
 it("（US-084）閉じていないスレッドの AI が動いているときは、issue を作った応答が質問なしで終わっても、会話は閉じない", async () => {
   const id = await project().start("相談です");
-  await reflected(id);
+  await turnEnded(id);
   const thread = (
     await runner.runtime.fork(id, { title: "調べもの", kind: "thread" })
   )._unsafeUnwrap().conversationId;
@@ -275,7 +282,7 @@ it("（US-084）閉じていないスレッドの AI が動いているときは
   )._unsafeUnwrap();
 
   await send(id, "issue を作って終える");
-  await reflected(id);
+  await turnEnded(id);
   expect(await closedAt(id)).toBeNull();
   expect(await lastRecord(id)).toMatchObject({ type: "turn_end" });
 
@@ -302,7 +309,7 @@ it("（US-084）自動で閉じた会話に、新しい issue を作る続きを
 
 it("自動で閉じると、閉じた時刻より前に出した会話とスレッドの通知を、取り下げの印の有無を問わずに端末から取り下げる", async () => {
   const id = await project().start("相談です");
-  await reflected(id);
+  await turnEnded(id);
   const thread = (
     await runner.runtime.fork(id, { title: "調べもの", kind: "thread" })
   )._unsafeUnwrap().conversationId;

@@ -6,13 +6,11 @@ const time = fc.integer({ min: 1_000, max: 1_000_000 });
 const idleThread: AutoCloseThread = {
   runState: "idle",
   stopReason: null,
-  reflected: true,
   pendingQuestions: 0,
   backgroundTasks: 0,
   backgroundWait: false,
 };
 const anyLeftovers = {
-  reflected: fc.boolean(),
   pendingQuestions: fc.nat(3),
   backgroundTasks: fc.nat(3),
   backgroundWait: fc.boolean(),
@@ -37,7 +35,6 @@ const busyThread = fc.oneof(
       { runState: "usage_limited", stopReason: "usage_limit" },
     )
     .map((state): AutoCloseThread => ({ ...idleThread, ...state })),
-  fc.constant<AutoCloseThread>({ ...idleThread, reflected: false }),
   count.map((pendingQuestions): AutoCloseThread => ({ ...idleThread, pendingQuestions })),
   count.map((backgroundTasks): AutoCloseThread => ({ ...idleThread, backgroundTasks })),
   fc.constant<AutoCloseThread>({ ...idleThread, backgroundWait: true }),
@@ -82,7 +79,6 @@ const closable = fc
             input: {
               kind: "chat",
               closed: false,
-              lastTurn: true,
               runState: "idle",
               pendingQuestions: 0,
               queuedInstructions: 0,
@@ -100,7 +96,6 @@ const closable = fc
 const brokenTurn = fc.oneof(
   fc.constantFrom("triage", "design", "impl", "thread").map((kind) => ({ kind })),
   fc.constant({ closed: true }),
-  fc.constant({ lastTurn: false }),
   fc
     .constantFrom(
       "working",
@@ -145,7 +140,7 @@ test.prop([closable])(
 );
 
 test.prop([closable, brokenTurn, fc.option(brokenOutcome)])(
-  "表の上から 6 行のどれかを満たさないと、閉じず、質問なしの番の時刻も書かない",
+  "表の上から 5 行のどれかを満たさないと、閉じず、質問なしの番の時刻も書かない",
   ({ input }, patch, outcome) => {
     const broken = { ...(outcome ? breakOutcome(input, outcome) : input), ...patch };
     expect(judgeAutoClose(broken)).toEqual({ closes: false, recordsTurn: false });
@@ -153,7 +148,7 @@ test.prop([closable, brokenTurn, fc.option(brokenOutcome)])(
 );
 
 test.prop([closable, brokenOutcome])(
-  "上から 6 行を満たし、issue かスレッドの行を満たさないと、閉じずに質問なしの番の時刻だけを書く",
+  "上から 5 行を満たし、issue かスレッドの行を満たさないと、閉じずに質問なしの番の時刻だけを書く",
   ({ input }, outcome) => {
     expect(judgeAutoClose(breakOutcome(input, outcome))).toEqual({
       closes: false,

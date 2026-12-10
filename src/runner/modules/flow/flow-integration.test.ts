@@ -49,6 +49,20 @@ const f = issueFixture(
         ],
       },
       {
+        match: "^#44「二度の報告」",
+        steps: [
+          {
+            tool: "mcp__sukuna__report_needs_human",
+            input: { number: 44, questions: [{ text: "方式はどれにしますか？" }], summary: "" },
+          },
+          {
+            tool: "mcp__sukuna__report_needs_human",
+            input: { number: 44, questions: [{ text: "期限は何分にしますか？" }], summary: "" },
+          },
+          { end: "success" },
+        ],
+      },
+      {
         match: "^#44「報告」",
         steps: [
           {
@@ -346,6 +360,22 @@ it("人の判断が要る報告から同じ会話への回答で戻り、実行�
       .filter((open) => open.context.conversationId === id)
       .map((open) => open.appendSystemPrompt.split("\n\n")[0]),
   ).toEqual([issueInstructions(null), issueInstructions(null)]);
+});
+
+it("（US-073）質問を渡すツールが断った呼び出しの質問は、質問の一覧に加わらない", async () => {
+  await confirm(44, "二度の報告");
+  await expect.poll(async () => (await snapshot()).stopReason).toBe("question");
+  const id = stageConversation("triage")!.id;
+  await expect.poll(() => stageConversation("triage")?.runState).toBe("idle");
+
+  expect({
+    results: f.runner.runtime.store
+      .events(id)
+      .flatMap((event) => (event.type === "tool_result" ? [event.payload.is_error] : [])),
+    questions: f.opened.sqlite
+      .prepare("SELECT text FROM questions WHERE conversation_id = ?")
+      .all(id),
+  }).toEqual({ results: [false, true], questions: [{ text: "方式はどれにしますか？" }] });
 });
 
 it("選択式の質問を記録すると停止し、回答で止まった段階へ戻る", async () => {

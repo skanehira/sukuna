@@ -187,58 +187,59 @@ describe("一覧の通知と配信", () => {
   it.each([
     { kind: "chat", parent: null },
     { kind: "thread", parent: "parent" },
-  ] as const)("$kind の番の終わりの待ちが済むと一行目を知らせる", async ({ kind, parent }) => {
-    const x = fixture();
-    if (parent) f.conversation(parent);
-    f.conversation("c", { kind, parentConversationId: parent, runState: "working" });
-    x.changed("c", "working");
-    f.event("c", 1, "assistant_text", { text: "応答一行目\n応答二行目" });
-    f.event("c", 2, "turn_end");
-    f.db
-      .update(conversations)
-      .set({ lastSeq: 2, runState: "idle" })
-      .where(eq(conversations.id, "c"))
-      .run();
-    x.changed("c", "idle");
-    expect([stored(), x.first.notices()]).toEqual([[], []]);
-    f.db.update(conversations).set({ recapSeq: 2 }).where(eq(conversations.id, "c")).run();
-    x.hub.notice({ kind: "conversation_parts", conversation_id: "c", parts: ["recap"] });
-    x.hub.notice({ kind: "conversation_parts", conversation_id: "c", parts: ["recap"] });
-    const title = parent ? "スレッド: c (project-p)" : "c (project-p)";
-    expect([x.first.notices(), stored()]).toEqual([
-      [
-        {
-          id: "1",
-          kind: "instruction",
-          level: "info",
-          title,
-          body: "応答一行目",
-          url: parent ? "/conversations/parent?thread=c" : "/conversations/c",
-          created_at: "1970-01-01T00:00:01.000Z",
-        },
-      ],
-      [
-        {
-          id: "1",
-          targetKind: "conversation",
-          targetId: "c",
-          reason: "turn_ended",
-          title,
-          body: "応答一行目",
-          createdAt: 1000,
-          dismissedAt: null,
-        },
-      ],
-    ]);
-    if (parent) {
-      const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
-      expect(
-        body.columns.flatMap((column) =>
-          column.cards.map(({ id, threadAnswers }) => ({ id, threadAnswers })),
-        ),
-      ).toEqual([{ id: parent, threadAnswers: 1 }]);
-    }
-  });
+  ] as const)(
+    "$kind の番が終わると、待たずに一行目を 1 回だけ知らせる",
+    async ({ kind, parent }) => {
+      const x = fixture();
+      if (parent) f.conversation(parent);
+      f.conversation("c", { kind, parentConversationId: parent, runState: "working" });
+      x.changed("c", "working");
+      f.event("c", 1, "assistant_text", { text: "応答一行目\n応答二行目" });
+      f.event("c", 2, "turn_end");
+      f.db
+        .update(conversations)
+        .set({ lastSeq: 2, runState: "idle" })
+        .where(eq(conversations.id, "c"))
+        .run();
+      x.changed("c", "idle");
+      x.hub.notice({ kind: "conversation_parts", conversation_id: "c", parts: ["recap"] });
+      x.hub.notice({ kind: "conversation_parts", conversation_id: "c", parts: ["recap"] });
+      const title = parent ? "スレッド: c (project-p)" : "c (project-p)";
+      expect([x.first.notices(), stored()]).toEqual([
+        [
+          {
+            id: "1",
+            kind: "instruction",
+            level: "info",
+            title,
+            body: "応答一行目",
+            url: parent ? "/conversations/parent?thread=c" : "/conversations/c",
+            created_at: "1970-01-01T00:00:01.000Z",
+          },
+        ],
+        [
+          {
+            id: "1",
+            targetKind: "conversation",
+            targetId: "c",
+            reason: "turn_ended",
+            title,
+            body: "応答一行目",
+            createdAt: 1000,
+            dismissedAt: null,
+          },
+        ],
+      ]);
+      if (parent) {
+        const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+        expect(
+          body.columns.flatMap((column) =>
+            column.cards.map(({ id, threadAnswers }) => ({ id, threadAnswers })),
+          ),
+        ).toEqual([{ id: parent, threadAnswers: 1 }]);
+      }
+    },
+  );
 
   it("一端末が会話を見ていれば通知を取り下げ済みで記録し、他端末にも送らない", () => {
     const x = fixture();

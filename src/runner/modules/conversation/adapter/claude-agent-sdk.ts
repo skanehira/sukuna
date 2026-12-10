@@ -143,21 +143,22 @@ export class ClaudeAgentSdk implements AgentPort {
     };
     const server = createSdkMcpServer({
       name: "sukuna",
-      tools: params.appTools.map((appTool) =>
-        tool(
-          appTool.name,
-          appTool.description,
-          appTool.input,
-          async (value) => {
-            const result = await appTool.handler(value, params.context);
-            return {
-              content: [{ type: "text" as const, text: result.text }],
-              isError: result.isError,
-            };
-          },
-          { alwaysLoad: appTool.alwaysLoad },
-        ),
-      ),
+      tools: params.appTools.map((appTool) => {
+        const handler = async (value: unknown) => {
+          const result = await appTool.handler(value, params.context);
+          return {
+            content: [{ type: "text" as const, text: result.text }],
+            isError: result.isError,
+          };
+        };
+        return {
+          ...tool(appTool.name, appTool.description, appTool.input, handler, {
+            alwaysLoad: appTool.alwaysLoad,
+          }),
+          inputSchema: z.strictObject(appTool.input),
+          handler,
+        };
+      }),
     });
     const harness = harnessOptions(params.harness);
     const run = this.sdk.query({

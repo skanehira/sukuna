@@ -19,7 +19,7 @@ const unreadInstruction = { unread: true };
 describe("一覧のHTTP APIとSQLite", () => {
   const f = inboxFixture();
   it("（US-002）複数プロジェクトの会話と issue を、要対応を左端に置いたカラムに分けて返す", async () => {
-    f.conversation("c", { lastSeq: 2, recapSeq: 2 });
+    f.conversation("c", { lastSeq: 2 });
     f.event("c", 1, "assistant_text", { text: "応答\n二行目" });
     f.event("c", 2, "turn_end");
     f.issue("i", 1, { projectId: "q", state: "design_review", priority: "high" });
@@ -122,7 +122,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     expect(boardOf(read).urgent?.[1]).toEqual(expectedCard({ status: "応答", notice: "応答" }));
   });
   it("読んだあとに送った発言を取り消しても、会話を未読にしない", async () => {
-    f.conversation("c", { lastSeq: 4, recapSeq: 2, lastReadSeq: 2 });
+    f.conversation("c", { lastSeq: 4, lastReadSeq: 2 });
     f.event("c", 1, "assistant_text", { text: "応答" }, 10);
     f.event("c", 2, "turn_end", {}, 10);
     f.event("c", 3, "user_message", { origin: "developer", text: "取り消す発言" }, 20);
@@ -133,7 +133,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     expect(boardOf(body).urgent).toEqual([expectedCard({ status: "応答", notice: "応答" })]);
   });
   it("ツールの結果・差分・サブエージェントの応答が後に続いても、最後のツールの実行と応答と未読を出す", async () => {
-    f.conversation("c", { lastSeq: 4, recapSeq: 4, lastReadSeq: 2 });
+    f.conversation("c", { lastSeq: 4, lastReadSeq: 2 });
     f.event("c", 1, "user_message", { origin: "developer", text: "開始" }, 10);
     f.event("c", 2, "assistant_text", { text: "応答" }, 20);
     f.event("c", 3, "tool_result", { content: "結果" }, 30);
@@ -175,7 +175,7 @@ describe("一覧のHTTP APIとSQLite", () => {
       f.event(id, from + 3, "assistant_text", { text: "子の応答", parent_tool_use_id: "agent" });
       f.event(id, from + 4, "subagent_ended", { agent_tool_use_id: "agent", status: "completed" });
     };
-    f.conversation("c", { lastSeq: 8, recapSeq: 8, lastReadSeq: 3 });
+    f.conversation("c", { lastSeq: 8, lastReadSeq: 3 });
     f.event("c", 1, "user_message", { origin: "developer", text: "開始" }, 10);
     f.event("c", 2, "assistant_text", { text: "応答" }, 20);
     f.event("c", 3, "turn_end", {}, 30);
@@ -207,8 +207,8 @@ describe("一覧のHTTP APIとSQLite", () => {
       ],
     });
   });
-  it("番末の反映・失敗を待ち、文章の質問と開発者発言以外の未読だけを数える", async () => {
-    f.conversation("c", { lastSeq: 3, recapSeq: 0, recapFailedAt: 99 });
+  it("番が終わると待たずに文章の質問で判断待ちに置き、文章の質問と開発者発言以外の未読だけを数える", async () => {
+    f.conversation("c", { lastSeq: 3 });
     f.event("c", 1, "user_message", { text: "依頼", origin: "developer" }, 10);
     f.event("c", 2, "assistant_text", { text: "方針は?" }, 20);
     f.event("c", 3, "turn_end", {}, 100);
@@ -218,18 +218,6 @@ describe("一覧のHTTP APIとSQLite", () => {
       .run();
     const board = async () =>
       boardOf(inboxResponseSchema.parse(await (await f.request("/api/inbox")).json()));
-    expect(await board()).toEqual({
-      ...emptyBoard,
-      reply: [
-        expectedCard({
-          ...working,
-          section: "working",
-          reason: "summarizing",
-          status: "応答をまとめています",
-        }),
-      ],
-    });
-    f.db.update(conversations).set({ recapFailedAt: 100 }).where(eq(conversations.id, "c")).run();
     expect((await board()).urgent).toEqual([
       expectedCard({
         sign: "decision",
@@ -248,7 +236,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     ]);
   });
   it("US-073: 文章の質問の後に開発者が発言した会話は、判断待ちでなく指示待ちに置く", async () => {
-    f.conversation("c", { lastSeq: 6, recapSeq: 6, lastReadSeq: 6 });
+    f.conversation("c", { lastSeq: 6, lastReadSeq: 6 });
     f.event("c", 1, "user_message", { text: "依頼", origin: "developer" });
     f.event("c", 2, "assistant_text", { text: "方針は?" });
     f.event("c", 3, "turn_end");
@@ -267,7 +255,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     });
   });
   it("（US-078）開発者が始めた会話で、終わった裏のタスクが残って AI が続きを進めているあいだは、応答のカラムに作業中として返す", async () => {
-    f.conversation("c", { runState: "idle", lastSeq: 2, recapSeq: 2, backgroundTasks: 1 });
+    f.conversation("c", { runState: "idle", lastSeq: 2, backgroundTasks: 1 });
     f.event("c", 1, "user_message", { text: "実装して", origin: "developer" });
     f.event("c", 2, "turn_end");
 
@@ -539,7 +527,6 @@ describe("一覧のHTTP APIとSQLite", () => {
         runState,
         stopReason: runState === "stopped" ? "user" : null,
         lastSeq: runState === "working" ? 2 : 4,
-        recapSeq: runState === "working" ? 0 : 4,
       });
       record(
         f,
@@ -662,7 +649,7 @@ describe("一覧のHTTP APIとSQLite", () => {
     },
   );
   it("最後の発言を使い、閉じたスレッドの更新も経過に反映する", async () => {
-    f.conversation("c", { lastSeq: 5, recapSeq: 5 });
+    f.conversation("c", { lastSeq: 5 });
     f.event("c", 1, "assistant_text", { text: "前の番" });
     f.event("c", 2, "turn_end");
     f.event("c", 3, "user_message", { origin: "developer" });
@@ -988,7 +975,6 @@ describe("裏の作業を待つ issue の行", () => {
       issueId: "i",
       runState: "idle",
       lastSeq: 2,
-      recapSeq: 2,
       backgroundWait: JSON.stringify({
         tasks: [{ kind: "command", alive: true, started_at: 10, last_activity_at: null }],
       }),
@@ -1127,7 +1113,6 @@ describe("裏の作業を待つ issue の行", () => {
       issueId: "i",
       runState: "idle",
       lastSeq: events.length,
-      recapSeq: events.lastIndexOf(end) + 1,
       backgroundWait,
     });
     events.forEach((event, index) => record(f, "c", index + 1, event));

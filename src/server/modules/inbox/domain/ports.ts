@@ -17,8 +17,6 @@ export type InboxConversation = {
   resetsAt: number | null;
   lastSeq: number;
   lastReadSeq: number;
-  recapSeq: number;
-  recapFailedAt: number | null;
   lastActivityAt: number | null;
   closedAt: number | null;
   stage: ConversationStage | null;

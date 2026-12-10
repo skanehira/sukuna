@@ -55,8 +55,6 @@ function implConversation(values: Partial<InboxConversation> = {}): InboxConvers
     resetsAt: null,
     lastSeq: 0,
     lastReadSeq: 0,
-    recapSeq: 0,
-    recapFailedAt: null,
     lastActivityAt: 10,
     closedAt: null,
     stage: null,

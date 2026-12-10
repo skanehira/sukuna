@@ -3,16 +3,11 @@ import { isSubagentRecord, lastTurn } from "../../../../shared/activity/turn-ori
 import type { InboxConversation, InboxIssue, InboxProject } from "./ports";
 import type { ConversationFacts } from "./section";
 export function conversationFacts(c: InboxConversation): ConversationFacts {
-  const lastEnd = c.events.findLast((e) => e.type === "turn_end");
   return {
     runState: c.runState,
     stopReason: c.stopReason,
     closedAt: c.closedAt,
     unansweredQuestions: c.questions.length,
-    pendingRecap:
-      lastEnd !== undefined &&
-      c.recapSeq < lastEnd.seq &&
-      (c.recapFailedAt === null || c.recapFailedAt < lastEnd.createdAt),
     developerTurn: lastTurn(c.events)?.origin === "developer",
     backgroundAlive: c.backgroundWait?.tasks.some((task) => task.alive) ?? false,
     backgroundWaiting: c.backgroundWait !== null,

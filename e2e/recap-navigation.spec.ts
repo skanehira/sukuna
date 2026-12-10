@@ -32,7 +32,7 @@ test.beforeAll(() => {
         "INSERT INTO projects (id, name, path, default_branch) VALUES (?, ?, ?, 'main')",
       ).run(projectId, "予約管理", repository);
       db.prepare(
-        "INSERT INTO conversations (id, project_id, kind, cwd, title, last_seq, last_read_seq, recap_seq, last_activity_at) VALUES (?, ?, 'chat', ?, ?, 5, 3, 5, ?)",
+        "INSERT INTO conversations (id, project_id, kind, cwd, title, last_seq, last_read_seq, last_activity_at) VALUES (?, ?, 'chat', ?, ?, 6, 3, ?)",
       ).run(conversationId, projectId, repository, title, now);
 
       const addEvent = db.prepare(
@@ -45,12 +45,7 @@ test.beforeAll(() => {
         JSON.stringify({ text: "予約 API の方針を相談したい。", images: [], origin: "developer" }),
         now,
       );
-      for (const [index, text] of [
-        plan,
-        detail,
-        unread,
-        `期限について確認があります。\n${question}`,
-      ].entries()) {
+      for (const [index, text] of [plan, detail, unread].entries()) {
         addEvent.run(
           conversationId,
           index + 2,
@@ -60,9 +55,35 @@ test.beforeAll(() => {
         );
       }
 
+      addEvent.run(
+        conversationId,
+        5,
+        "tool_use",
+        JSON.stringify({
+          tool_use_id: "ask-developer",
+          name: "mcp__sukuna__ask_developer",
+          input: { questions: [{ text: question }] },
+          parent_tool_use_id: null,
+        }),
+        now,
+      );
+      const accepted = "開発者に渡しました。答えは、この会話への発言で届きます";
+      addEvent.run(
+        conversationId,
+        6,
+        "tool_result",
+        JSON.stringify({
+          tool_use_id: "ask-developer",
+          is_error: false,
+          content: accepted,
+          truncated: false,
+          bytes: Buffer.byteLength(accepted),
+        }),
+        now,
+      );
       db.prepare(
         "INSERT INTO questions (id, conversation_id, seq, kind, text) VALUES (?, ?, 5, 'text', ?)",
-      ).run(`${conversationId}-question`, conversationId, question);
+      ).run(`${conversationId}:5:0`, conversationId, question);
     })();
   } finally {
     db.close();

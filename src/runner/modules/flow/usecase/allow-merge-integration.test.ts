@@ -45,7 +45,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance()}\n\n${harnessInstructions(null)}`,
+        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "impl" })}\n\n${harnessInstructions(null)}`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",

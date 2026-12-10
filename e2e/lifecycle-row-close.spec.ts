@@ -25,7 +25,7 @@ test.beforeAll(() =>
       .prepare("SELECT path FROM projects WHERE id = 'e2e-shop-api'")
       .get() as { path: string };
     db.prepare(
-      "INSERT INTO conversations(id,project_id,kind,cwd,title,run_state,last_seq,recap_seq,last_activity_at) VALUES (?,'e2e-shop-api','chat',?,?,'idle',1,1,?)",
+      "INSERT INTO conversations(id,project_id,kind,cwd,title,run_state,last_seq,last_activity_at) VALUES (?,'e2e-shop-api','chat',?,?,'idle',1,?)",
     ).run(id, cwd, title, at);
     db.prepare(
       "INSERT INTO conversation_events(conversation_id,seq,type,payload,created_at) VALUES (?,1,'assistant_text',?,?)",

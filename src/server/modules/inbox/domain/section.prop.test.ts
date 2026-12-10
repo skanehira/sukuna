@@ -14,7 +14,6 @@ const facts = fc.record({
   ),
   stopReason: fc.constantFrom(null, "user", "restarted"),
   closedAt: fc.constant(null),
-  pendingRecap: fc.boolean(),
   unansweredQuestions: fc.nat(20),
   developerTurn: fc.boolean(),
   backgroundAlive: fc.boolean(),

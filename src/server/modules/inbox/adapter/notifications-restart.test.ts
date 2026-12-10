@@ -235,7 +235,6 @@ describe("通知の再起動対照", () => {
         runState: "idle",
         lastActivityAt: 1000,
         lastSeq: seq,
-        recapSeq: seq,
       });
       if (issue)
         f.event("c", 1, "user_message", { text: "親の作業を続けて", origin: "developer" }, 920);
@@ -276,7 +275,7 @@ describe("通知の再起動対照", () => {
         f.event("c", seq + 2, "turn_end", { subtype: "success" }, 1100);
         f.db
           .update(conversations)
-          .set({ lastActivityAt: 1100, lastSeq: seq + 2, recapSeq: seq + 2 })
+          .set({ lastActivityAt: 1100, lastSeq: seq + 2 })
           .where(eq(conversations.id, "c"))
           .run();
       }
