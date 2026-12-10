@@ -103,7 +103,8 @@ export type PhoneNavigation = {
   openOverlay(this: void, overlay: PhoneOverlay): void;
   openSheet(this: void, sheet: PhoneSheet): void;
   closeSheet(this: void): void;
-  replace(this: void, url: string): void;
+  replace(this: void, url: string, options?: { focusInput: boolean }): void;
+  takeInputFocus(this: void): boolean;
   back(this: void): void;
   home(this: void): void;
 };
@@ -125,7 +126,9 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((listener) => listener());
   let arrived: (() => void) | null = null;
+  let focusInput = false;
   const popped = () => {
+    focusInput = false;
     const then = arrived;
     arrived = null;
     then?.();
@@ -140,8 +143,9 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
   const live = () => state().load === load;
   const liveSheet = () => (live() ? (state().sheet ?? null) : null);
   const covering = () => state().stacked === true && (!live() || state().sheet !== undefined);
-  const replace = (url: string) => {
+  const replace = (url: string, options?: { focusInput: boolean }) => {
     browser.history.replaceState({ phoneDepth: depth() }, "", url);
+    focusInput = options?.focusInput === true;
     notify();
   };
   const push = (next: Omit<Entry, "phoneDepth">, url: string) => {
@@ -184,6 +188,11 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
       else replace(current());
     },
     replace,
+    takeInputFocus: () => {
+      const taken = focusInput;
+      focusInput = false;
+      return taken;
+    },
     back: () => {
       const skip = covering() ? 1 : 0;
       if (depth() > skip) goBack(1 + skip, null);

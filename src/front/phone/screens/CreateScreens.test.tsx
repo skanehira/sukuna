@@ -13,8 +13,8 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-it("プロジェクトの画面の「+」から会話を始めると、そのプロジェクトと選んだ作業の場所で会話を始めて最初の指示を送り、その会話の画面に置き換える", async () => {
-  const { services, conversation } = appServices("/projects/p1", {
+it("プロジェクトの画面の「+」から会話を始めると、そのプロジェクトと選んだ作業の場所で会話を始め、その会話の画面に置き換えて入力欄にフォーカスを置く", async () => {
+  const { services } = appServices("/projects/p1", {
     startConversation: vi.fn(async () => ({
       conversation: snapshot({ id: "c7" }).conversation,
       notice: null,
@@ -26,18 +26,26 @@ it("プロジェクトの画面の「+」から会話を始めると、そのプ
   fireEvent.change(screen.getByRole("combobox", { name: "作業する場所" }), {
     target: { value: "project" },
   });
-  fireEvent.change(screen.getByRole("textbox", { name: "最初の指示" }), {
-    target: { value: "在庫の期限を調べて" },
-  });
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "送って始める" }));
+    fireEvent.click(screen.getByRole("button", { name: "始める" }));
   });
 
   expect(vi.mocked(services.startConversation).mock.calls).toEqual([["p1", { kind: "project" }]]);
-  expect(conversation.api.send.mock.calls.map(([id, body]) => [id, body.text])).toEqual([
-    ["c7", "在庫の期限を調べて"],
-  ]);
   expect(services.navigation.current()).toBe("/conversations/c7");
+  expect(document.activeElement).toBe(await screen.findByRole("textbox", { name: "返事" }));
+});
+
+it("一覧から会話を始めるを開くと、プロジェクトを選ぶまで「始める」を押せず、ボタンに「プロジェクトを選ぶと始められる」を出す", async () => {
+  const { services } = appServices("/");
+  await openPhone(services);
+
+  fireEvent.click(screen.getByRole("button", { name: "作る" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "会話を始める" })));
+
+  expect(
+    (screen.getByRole("button", { name: "プロジェクトを選ぶと始められる" }) as HTMLButtonElement)
+      .disabled,
+  ).toBe(true);
 });
 
 it("会話を始めるで既存の worktree を読めないと、作業する場所の下に読めなかった理由を出し、別のプロジェクトを選ぶと消える", async () => {
@@ -63,11 +71,7 @@ it("会話を始めるで既存の worktree を読めないと、作業する場
   });
 
   expect(vi.mocked(services.worktrees).mock.calls).toEqual([["p1"], ["p"]]);
-  await waitFor(() =>
-    expect(field.nextElementSibling).toBe(
-      screen.getByRole("textbox", { name: "最初の指示" }).closest("label"),
-    ),
-  );
+  await waitFor(() => expect(field.nextElementSibling).toBeNull());
 });
 
 it("issue を作るで「下書きとして保存」を押すと、下書きを作って戻り、「下書きを保存しました」を出す", async () => {
@@ -106,15 +110,26 @@ it("issue を作るで題名を書いて「確定する」を押すと、下書�
   expect(services.navigation.current()).toBe("/");
 });
 
-async function startConversation(services: ReturnType<typeof appServices>["services"]) {
+async function openStart(services: ReturnType<typeof appServices>["services"]) {
   await openPhone(services);
   const start = await screen.findByRole("button", { name: "会話を始める" });
   await act(async () => {
     fireEvent.click(start);
   });
-  fireEvent.change(screen.getByRole("textbox", { name: "最初の指示" }), {
-    target: { value: "在庫の期限を調べて" },
-  });
+}
+
+type Started = Awaited<ReturnType<PhoneServices["startConversation"]>>;
+
+function pendingStart() {
+  const settle = { respond: (_value: Started) => {}, fail: (_error: Error) => {} };
+  const startConversation = vi.fn<PhoneServices["startConversation"]>(
+    () =>
+      new Promise((resolve, reject) => {
+        settle.respond = resolve;
+        settle.fail = reject;
+      }),
+  );
+  return { startConversation, settle };
 }
 
 it("既定ブランチを取得できずに手元から worktree を作って会話を始めると、応答の注意の文を出す", async () => {
@@ -124,10 +139,10 @@ it("既定ブランチを取得できずに手元から worktree を作って会
       notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
     })),
   });
-  await startConversation(services);
+  await openStart(services);
 
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "送って始める" }));
+    fireEvent.click(screen.getByRole("button", { name: "始める" }));
   });
 
   expect(screen.getByRole("alert").textContent).toBe(
@@ -135,48 +150,124 @@ it("既定ブランチを取得できずに手元から worktree を作って会
   );
 });
 
-it("会話を始めて最初の指示の送信が失敗すると、指示をその会話の書きかけに保存し、注意の文に続けて「最初の指示を送れませんでした: <理由>」を出して会話の画面に置き換える", async () => {
-  const { services, conversation } = appServices("/projects/p1", {
-    startConversation: vi.fn(async () => ({
-      conversation: snapshot({ id: "c7" }).conversation,
-      notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
-    })),
+it("「始める」を押すと、応答を待つあいだボタンを「始めています…」にして欄とボタンを押せなくし、もう一度押しても会話を 1 つだけ始める", async () => {
+  const pending = pendingStart();
+  const { services } = appServices("/projects/p1", {
+    startConversation: pending.startConversation,
   });
-  conversation.api.send.mockRejectedValueOnce(new Error("サーバーにつながりません"));
-  await startConversation(services);
+  await openStart(services);
+  const button = screen.getByRole("button", { name: "始める" }) as HTMLButtonElement;
 
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "送って始める" }));
-  });
-
-  expect(conversation.api.saveDraft.mock.calls).toEqual([
-    ["c7", { text: "在庫の期限を調べて", images: [], editedAt: 100_000, clientId: "phone-tab" }],
-  ]);
-  expect(screen.getByRole("alert").textContent).toBe(
-    "GitHub から取得できなかったので、手元の既定ブランチから作りました。最初の指示を送れませんでした: サーバーにつながりません",
+  fireEvent.click(button);
+  fireEvent.click(button);
+  const waiting = {
+    button: [button.textContent, button.disabled],
+    fields: ["プロジェクト", "作業する場所"].map(
+      (name) => (screen.getByRole("combobox", { name }) as HTMLSelectElement).disabled,
+    ),
+  };
+  await act(async () =>
+    pending.settle.respond({ conversation: snapshot({ id: "c7" }).conversation, notice: null }),
   );
+
+  expect({ waiting, calls: vi.mocked(services.startConversation).mock.calls }).toEqual({
+    waiting: { button: ["始めています…", true], fields: [true, true] },
+    calls: [["p1", { kind: "new_worktree" }]],
+  });
   expect(services.navigation.current()).toBe("/conversations/c7");
 });
 
-it("「送って始める」を応答の前にもう一度押しても、会話を 1 つだけ始める", async () => {
-  let respond!: (value: Awaited<ReturnType<PhoneServices["startConversation"]>>) => void;
-  const { services } = appServices("/projects/p1", {
-    startConversation: vi.fn<PhoneServices["startConversation"]>(
-      () => new Promise((resolve) => (respond = resolve)),
-    ),
+it.each([
+  {
+    label: "プロジェクトのディレクトリ",
+    workspace: "project",
+    worktree: null,
+    notice: null,
+    message: "shop-api で会話を始めました",
+  },
+  {
+    label: "新しい worktree (注意の文あり)",
+    workspace: "new_worktree",
+    worktree: { id: "w1", name: "try-cache", branch: "try-cache" },
+    notice: "GitHub から取得できなかったので、手元の既定ブランチから作りました",
+    message:
+      "worktree try-cache を作り、その中で会話を始めました。GitHub から取得できなかったので、手元の既定ブランチから作りました",
+  },
+])(
+  "$label で始める応答を待つあいだに戻ると、届いても会話の画面へ移らず、メッセージに「$message」を出す",
+  async ({ workspace, worktree, notice, message }) => {
+    const pending = pendingStart();
+    const { services } = appServices("/projects/p1", {
+      startConversation: pending.startConversation,
+    });
+    await openStart(services);
+    fireEvent.change(screen.getByRole("combobox", { name: "作業する場所" }), {
+      target: { value: workspace },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "始める" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "戻る" })));
+
+    await act(async () =>
+      pending.settle.respond({
+        conversation: snapshot({ id: "c7", worktree }).conversation,
+        notice,
+      }),
+    );
+
+    expect({
+      url: services.navigation.current(),
+      overlay: services.navigation.overlay(),
+      message: screen.getByRole("alert").textContent,
+    }).toEqual({ url: "/projects/p1", overlay: null, message });
+  },
+);
+
+it("会話を始められなかったときは、会話を始める画面に留まって選んだ値を残し、メッセージにサーバーのメッセージを出す", async () => {
+  const { services } = appServices("/projects/p", {
+    startConversation: vi.fn(async () => {
+      throw new Error("worktree を作れませんでした: fatal: invalid reference");
+    }),
   });
-  await startConversation(services);
+  await openStart(services);
+  fireEvent.change(screen.getByRole("combobox", { name: "作業する場所" }), {
+    target: { value: "project" },
+  });
 
-  fireEvent.click(screen.getByRole("button", { name: "送って始める" }));
-  fireEvent.click(screen.getByRole("button", { name: "送って始める" }));
-  await act(async () =>
-    respond({ conversation: snapshot({ id: "c7" }).conversation, notice: null }),
-  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "始める" }));
+  });
 
-  expect(vi.mocked(services.startConversation).mock.calls).toEqual([
-    ["p1", { kind: "new_worktree" }],
-  ]);
-  expect(services.navigation.current()).toBe("/conversations/c7");
+  expect({
+    overlay: services.navigation.overlay(),
+    values: ["プロジェクト", "作業する場所"].map(
+      (name) => (screen.getByRole("combobox", { name }) as HTMLSelectElement).value,
+    ),
+    button: (screen.getByRole("button", { name: "始める" }) as HTMLButtonElement).disabled,
+    message: screen.getByRole("alert").textContent,
+  }).toEqual({
+    overlay: { kind: "start", project: "p" },
+    values: ["p", "project"],
+    button: false,
+    message: "worktree を作れませんでした: fatal: invalid reference",
+  });
+});
+
+it("始める応答を待つあいだに戻ってから会話を始められなかったと届くと、移らずにメッセージにサーバーのメッセージを出す", async () => {
+  const pending = pendingStart();
+  const { services } = appServices("/projects/p1", {
+    startConversation: pending.startConversation,
+  });
+  await openStart(services);
+  fireEvent.click(screen.getByRole("button", { name: "始める" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "戻る" })));
+
+  await act(async () => pending.settle.fail(new Error("プロジェクトが見つかりません")));
+
+  expect({
+    url: services.navigation.current(),
+    overlay: services.navigation.overlay(),
+    message: screen.getByRole("alert").textContent,
+  }).toEqual({ url: "/projects/p1", overlay: null, message: "プロジェクトが見つかりません" });
 });
 
 it("issue を作るで「確定する」を応答の前にもう一度押しても、issue を 1 件だけ作る", async () => {

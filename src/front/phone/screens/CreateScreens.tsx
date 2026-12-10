@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
 import type { ConversationWorkspaceChoice } from "../../../shared/conversation/api";
 import type { IssueInput, IssueView } from "../../../shared/issue/schema";
@@ -81,51 +81,52 @@ export function StartConversationScreen({
   const projects = useProjects(services);
   const [project, setProject] = useState(initial ?? "");
   const [workspace, setWorkspace] = useState<Workspace>("new_worktree");
-  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const shown = useRef(true);
   const { data: worktrees, error: worktreesError } = useSWR(
     project ? ["phone-worktrees", project] : null,
     () => services.worktrees(project),
   );
   const start = async () => {
     setBusy(true);
+    const choice = workspaceChoice(workspace);
     try {
-      const { conversation, notice } = await services.startConversation(
-        project,
-        workspaceChoice(workspace),
-      );
-      const url = `/conversations/${encodeURIComponent(conversation.id)}`;
-      let failure: string | null = null;
-      try {
-        await services.conversations.actions.send(
-          conversation.id,
-          { text, images: [] },
-          { interrupt: false, clientMessageId: services.conversations.env.id() },
-        );
-      } catch (error) {
-        const store = services.conversations.store(conversation.id);
-        store.draft.edit({ text, images: [] }, services.conversations.env.now());
-        await store.saveDraft().catch(() => {});
-        failure = `最初の指示を送れませんでした: ${reason(error)}`;
+      const { conversation, notice } = await services.startConversation(project, choice);
+      if (shown.current) {
+        if (notice) services.flash.show(notice);
+        navigation.replace(`/conversations/${encodeURIComponent(conversation.id)}`, {
+          focusInput: true,
+        });
+        return;
       }
-      const message = [notice, failure].filter(Boolean).join("。");
-      if (message) services.flash.show(message);
-      navigation.replace(url);
+      const started =
+        choice.kind === "new_worktree"
+          ? `worktree ${conversation.worktree?.name ?? ""} を作り、その中で会話を始めました`
+          : `${conversation.projectName} で会話を始めました`;
+      services.flash.show([started, notice].filter(Boolean).join("。"));
     } catch (error) {
       services.flash.show(reason(error));
       setBusy(false);
     }
   };
-  const ready = text.trim() !== "";
   return (
     <>
       <TopBar title="会話を始める" onBack={navigation.back} />
-      <main className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
+      <main
+        ref={() => {
+          shown.current = true;
+          return () => {
+            shown.current = false;
+          };
+        }}
+        className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 py-3"
+      >
         <label className={field}>
           <span className={fieldName}>プロジェクト</span>
           <select
             aria-label="プロジェクト"
             value={project}
+            disabled={busy}
             className={control}
             onChange={(event) => {
               setProject(event.target.value);
@@ -145,6 +146,7 @@ export function StartConversationScreen({
           <select
             aria-label="作業する場所"
             value={workspace}
+            disabled={busy}
             className={control}
             onChange={(event) => setWorkspace(event.target.value as Workspace)}
           >
@@ -164,25 +166,15 @@ export function StartConversationScreen({
             既存の worktree を読めませんでした: {reason(worktreesError)}
           </p>
         ) : null}
-        <label className={field}>
-          <span className={fieldName}>最初の指示</span>
-          <textarea
-            aria-label="最初の指示"
-            rows={5}
-            value={text}
-            className="w-full rounded border border-line bg-surface px-3 py-2"
-            onChange={(event) => setText(event.target.value)}
-          />
-        </label>
       </main>
       <Footer>
         <button
           type="button"
-          disabled={busy || !ready || !project}
+          disabled={busy || !project}
           className={primaryButton}
           onClick={() => void start()}
         >
-          {ready ? "送って始める" : "最初の指示を書くと始められる"}
+          {busy ? "始めています…" : project ? "始める" : "プロジェクトを選ぶと始められる"}
         </button>
       </Footer>
     </>
