@@ -59,6 +59,7 @@ export function appServices(
     })),
     conversations: { ...conversation.services, flash: flash.show },
     flash,
+    orientation: { snapshot: () => "portrait", subscribe: () => () => {} },
     update: { snapshot: () => false, subscribe: () => () => {} },
     reload: vi.fn(),
     ...patch,

@@ -1,8 +1,10 @@
-import { useMemo } from "react";
-import { imageLabel, imageOf } from "../lib/files/markdown-images";
+import { Fragment, useMemo, useState } from "react";
+import { findImages, imageLabel, imageOf, type ImageBase } from "../lib/files/markdown-images";
 import { markdownSpans, plainDoc, type InlineFormat } from "../lib/files/markdown-ranges";
 import { markdown } from "../lib/files/markdown-syntax";
+import { ImageStrip } from "./images";
 import { quoteLineAttribute } from "./quote";
+import type { ViewerImage } from "./routes";
 
 type Interval = { from: number; to: number };
 type Atom = Interval & { label: string };
@@ -204,26 +206,64 @@ export function MarkdownLineView({
   );
 }
 
+type LineImage = ViewerImage & { line: number };
+
+function markdownImages(text: string, base: ImageBase | null): LineImage[] {
+  const doc = plainDoc(text);
+  return findImages(text, base).flatMap(({ url, alt, to }) =>
+    url === null ? [] : [{ url, alt, line: doc.lineAt(to).number - 1 }],
+  );
+}
+
+export type OpenImages = (images: readonly ViewerImage[], index: number) => void;
+
 export function Markdown({
   text,
+  imageConversation,
+  onOpenImages,
   quoteLine,
   markOf,
 }: {
   text: string;
+  imageConversation: string | null;
+  onOpenImages: OpenImages;
   quoteLine?: (line: number) => number | undefined;
   markOf?: (line: number) => string | undefined;
 }) {
   const lines = useMemo(() => markdownLines(text), [text]);
+  const images = useMemo(
+    () =>
+      markdownImages(text, imageConversation === null ? null : { conversation: imageConversation }),
+    [text, imageConversation],
+  );
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const open = (image: LineImage) => {
+    const shown = images.filter(({ url }) => !failed.has(url));
+    const index = shown.indexOf(image);
+    if (index >= 0)
+      onOpenImages(
+        shown.map(({ url, alt }) => ({ url, alt })),
+        index,
+      );
+  };
   return (
     <div className="text-[15px] leading-relaxed">
-      {lines.map((line, index) => (
-        <MarkdownLineView
-          key={index}
-          line={line}
-          quoteLine={quoteLine?.(index)}
-          mark={markOf?.(index)}
-        />
-      ))}
+      {lines.map((line, index) => {
+        const row = images.filter((image) => image.line === index);
+        return (
+          <Fragment key={index}>
+            <MarkdownLineView line={line} quoteLine={quoteLine?.(index)} mark={markOf?.(index)} />
+            {row.length ? (
+              <ImageStrip
+                images={row}
+                numbered={false}
+                onOpen={(at) => open(row[at])}
+                onFailed={(url) => setFailed((current) => new Set(current).add(url))}
+              />
+            ) : null}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

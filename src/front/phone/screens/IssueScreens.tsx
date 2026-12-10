@@ -11,7 +11,8 @@ import type { StockSession } from "../../lib/stock/session";
 import { designLines } from "../../pages/issue/design-lines";
 import { assignedIssueConversation } from "../../pages/issue/issue-head-lines";
 import { IssueApiError } from "../../pages/issue/issue-api";
-import { Markdown } from "../Markdown";
+import { useViewerScope } from "../images";
+import { Markdown, type OpenImages } from "../Markdown";
 import {
   Footer,
   Loading,
@@ -143,11 +144,13 @@ function DesignLines({
   issue,
   tracker,
   stock,
+  onOpenImages,
 }: {
   design: DesignResponse;
   issue: IssueView;
   tracker: SelectionTracker;
   stock: StockSession | null;
+  onOpenImages: OpenImages;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
@@ -176,7 +179,7 @@ function DesignLines({
     if (part.kind === "prose")
       return proseBlocks(part.lines.map(([line]) => line)).map((block, index) => (
         <div key={`${firstIndex}:${index}`} className="px-4 py-1">
-          <Markdown text={block.text} />
+          <Markdown text={block.text} imageConversation={null} onOpenImages={onOpenImages} />
         </div>
       ));
     if (part.kind === "line")
@@ -270,6 +273,7 @@ function DesignReviewView({
   services: PhoneServices;
 }) {
   const { navigation } = services;
+  useViewerScope(navigation.closeViewer);
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet) === "feedback";
   const { busy, run } = useAction(services);
   const { session, host, tracker } = usePhoneStock(
@@ -283,7 +287,13 @@ function DesignReviewView({
     <>
       <TopBar title={issueTitle(issue)} onBack={navigation.back} />
       <main className="flex-1 overflow-y-auto pb-4 text-[15px]" onClick={tracker.clearOnTap}>
-        <DesignLines design={design} issue={issue} tracker={tracker} stock={session} />
+        <DesignLines
+          design={design}
+          issue={issue}
+          tracker={tracker}
+          stock={session}
+          onOpenImages={services.navigation.openViewer}
+        />
       </main>
       <SelectionBar
         tracker={tracker}
@@ -461,6 +471,7 @@ function PrReviewView({
   services: PhoneServices;
 }) {
   const { navigation } = services;
+  useViewerScope(navigation.closeViewer);
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet) === "feedback";
   const [body, setBody] = useState(false);
   const { busy, run } = useAction(services);
@@ -542,7 +553,11 @@ function PrReviewView({
             {body ? (
               <div className="px-4">
                 {pr.evidence.markdown ? (
-                  <Markdown text={pr.evidence.markdown} />
+                  <Markdown
+                    text={pr.evidence.markdown}
+                    imageConversation={null}
+                    onOpenImages={navigation.openViewer}
+                  />
                 ) : (
                   <p className="text-[14px] text-muted">動作確認の証跡はありません</p>
                 )}
@@ -715,6 +730,7 @@ function StoppedIssue({ issue, services }: { issue: IssueView; services: PhoneSe
 }
 
 function IssueSummary({ issue, services }: { issue: IssueView; services: PhoneServices }) {
+  useViewerScope(services.navigation.closeViewer);
   const status = inboxStatus(issue, services);
   return (
     <>
@@ -724,7 +740,11 @@ function IssueSummary({ issue, services }: { issue: IssueView; services: PhoneSe
           {issueStates[issue.state]}
           {status ? ` · ${status}` : ""}
         </p>
-        <Markdown text={issue.body} />
+        <Markdown
+          text={issue.body}
+          imageConversation={null}
+          onOpenImages={services.navigation.openViewer}
+        />
       </main>
     </>
   );
