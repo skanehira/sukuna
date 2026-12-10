@@ -1,11 +1,11 @@
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { describe, expect, it } from "vite-plus/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { designResponseSchema } from "../../../../shared/api/design";
+import { designResponseSchema, designSubmittedSchema } from "../../../../shared/api/design";
 import { designFixture } from "../design-test-support";
-import { issues, stockItems } from "../../../../shared/db/schema";
+import { issueEvents, issues, stockItems } from "../../../../shared/db/schema";
 
 function deferred() {
   let resolve!: () => void;
@@ -243,7 +243,7 @@ describe("設計のAPIとランナー", () => {
     ).toEqual([
       expect.objectContaining({
         payload: expect.objectContaining({
-          text: "設計レビューで差し戻されました。次の指摘に沿って設計を直し、コミットしてから report_design で報告してください\n\n在庫のテストも追加する\n\n期限を設定から変えたい",
+          text: "設計レビューで差し戻されました。次の指摘に沿って設計を直し、コミットしてから report_design で報告してください。報告の rejection_reasons には、それぞれの指摘をどの種類の問題と見たかを入れてください\n\n在庫のテストも追加する\n\n期限を設定から変えたい",
           origin: "developer",
         }),
       }),
@@ -254,6 +254,116 @@ describe("設計のAPIとランナー", () => {
       headCommit: tree.head,
     });
     expect((await reject("二度目")).status).toBe(409);
+  });
+
+  it("差し戻された設計を AI が報告し直すと、指摘を分けた理由の分類が設計の完了の記録に残る", async () => {
+    const reasons = [
+      { category: "requirement_missed", summary: "並べ替えが無い" },
+      { category: "unclear", summary: "判断の材料が無い" },
+    ] as const;
+    f.runner.runtime.options.agent = new ScriptedAgent({
+      rules: [
+        {
+          match: "^設計レビューで差し戻されました",
+          steps: [
+            {
+              tool: "mcp__sukuna__report_design",
+              input: { number: 42, policy: "直した", checks: [], rejection_reasons: reasons },
+            },
+            { end: "success" },
+          ],
+        },
+      ],
+      fallback: [{ end: "success" }],
+    });
+    const tree = (await f.worktree())._unsafeUnwrap();
+    f.git.commit(tree.path, "design", { "design.md": "first\nnew\nlast\n" });
+    const first = await f.runner.design.submit("issue", "design", {
+      policy: "在庫を先に確保する",
+      checks: [],
+      rejection_reasons: [...reasons],
+    });
+    expect(first.isOk()).toBe(true);
+    expect((await reject("並べ替えも入れてください")).status).toBe(202);
+    await expect.poll(() => f.state()).toBe("design_review");
+    expect(
+      f
+        .events()
+        .filter(({ type }) => type === "design_submitted")
+        .map(({ payload }) => designSubmittedSchema.parse(payload).rejectionReasons),
+    ).toEqual([null, reasons]);
+  });
+
+  it.each([
+    ["差し戻しの後にすでに報告し直している", "design_submitted", {}],
+    [
+      "差し戻しの後に精査から設計を始め直した",
+      "state_changed",
+      { from: "triage", to: "design", stopReason: null, detail: null, cause: "triage_reported" },
+    ],
+  ])("%s設計の報告では、理由の分類を写さない", async (_, type, payload) => {
+    const tree = (await f.worktree())._unsafeUnwrap();
+    f.git.commit(tree.path, "design", { "design.md": "first\nnew\nlast\n" });
+    f.db
+      .insert(issueEvents)
+      .values([
+        { issueId: "issue", seq: 1, type: "design_rejected", payload: {}, createdAt: 1 },
+        { issueId: "issue", seq: 2, type, payload, createdAt: 2 },
+      ])
+      .run();
+    const submitted = await f.runner.design.submit("issue", "design", {
+      policy: "在庫を先に確保する",
+      checks: [],
+      rejection_reasons: [{ category: "scope", summary: "範囲が広い" }],
+    });
+    expect(submitted.isOk()).toBe(true);
+    expect(designSubmittedSchema.parse(f.events().at(-1)?.payload).rejectionReasons).toBeNull();
+  });
+
+  it("差し戻しの後に停止中から設計待ちへ戻った設計の報告では、理由の分類を写す", async () => {
+    const tree = (await f.worktree())._unsafeUnwrap();
+    f.git.commit(tree.path, "design", { "design.md": "first\nnew\nlast\n" });
+    const resumed = { from: "stopped", to: "design", stopReason: null, detail: null };
+    f.db
+      .insert(issueEvents)
+      .values([
+        { issueId: "issue", seq: 1, type: "design_rejected", payload: {}, createdAt: 1 },
+        {
+          issueId: "issue",
+          seq: 2,
+          type: "state_changed",
+          payload: { ...resumed, cause: "agent_resumed" },
+          createdAt: 2,
+        },
+      ])
+      .run();
+    const reasons = [{ category: "scope", summary: "範囲が広い" }] as const;
+    const submitted = await f.runner.design.submit("issue", "design", {
+      policy: "在庫を先に確保する",
+      checks: [],
+      rejection_reasons: [...reasons],
+    });
+    expect(submitted.isOk()).toBe(true);
+    expect(designSubmittedSchema.parse(f.events().at(-1)?.payload).rejectionReasons).toEqual(
+      reasons,
+    );
+  });
+
+  it("理由の分類を持たない、この機能より前の設計の完了の記録からも、方針と差分を返す", async () => {
+    const tree = await f.prepare();
+    const record = f.events().find(({ type }) => type === "design_submitted")!;
+    const { rejectionReasons: _, ...older } = record.payload as Record<string, unknown>;
+    f.db
+      .update(issueEvents)
+      .set({ payload: older })
+      .where(and(eq(issueEvents.issueId, "issue"), eq(issueEvents.seq, record.seq)))
+      .run();
+    expect(await read()).toMatchObject({
+      status: "reviewing",
+      policy: "在庫を先に確保する",
+      headCommit: tree.head,
+      files: [expect.objectContaining({ path: "design.md", status: "modified" })],
+    });
   });
 
   it.each([

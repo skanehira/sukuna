@@ -250,6 +250,46 @@ it("実際の報告と偽 PR を確認し、段階を記録して worktree を�
   ).toEqual({ stage: "merge" });
 });
 
+it("実装の AI がレビューの周回ごとに件数を報告すると記録に残り、状態と工程は変わらない", async () => {
+  prepareGit();
+  const counts = { high: 2, medium: 1, decision: 0, preexisting: 3 };
+  f.runner.runtime.options.agent = new ScriptedAgent({
+    rules: [
+      {
+        match: "^#42",
+        steps: [
+          tool("report_stage", { number: 42, stage: "review" }),
+          tool("report_review", { number: 42, round: 1, ...counts }),
+          tool("report_review", { number: 42, round: 2, ...counts, high: 0 }),
+          { hold: true },
+        ],
+      },
+    ],
+  });
+  await ready();
+  const c = conversation()!;
+  await expect
+    .poll(() =>
+      f.runner.runtime.store
+        .events(c.id)
+        .filter((event) => event.type === "tool_result")
+        .map((event) => event.payload.content),
+    )
+    .toEqual(["記録しました", "記録しました", "記録しました"]);
+  expect(
+    f
+      .events("ready")
+      .filter(({ type }) => type === "review_reported" || type === "stage_changed")
+      .map(({ type, payload }) => ({ type, payload })),
+  ).toEqual([
+    { type: "stage_changed", payload: { stage: "implement" } },
+    { type: "stage_changed", payload: { stage: "review" } },
+    { type: "review_reported", payload: { round: 1, ...counts } },
+    { type: "review_reported", payload: { round: 2, ...counts, high: 0 } },
+  ]);
+  expect(state("ready")).toBe("implementing");
+});
+
 it("実装枠を優先順に取り、1件の完了後に次の候補を始める", async () => {
   const path = prepareGit();
   const head = f.git.head(path);

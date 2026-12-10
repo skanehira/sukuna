@@ -4,6 +4,7 @@ import { createGhRunner } from "../shared/gh/gh-runner";
 import { readRestoreGeneration } from "../shared/db/restore-state";
 import { createSettingsDependencies } from "./modules/settings/adapter/dependencies";
 import { createDesignDependencies } from "./modules/flow/adapter/design-dependencies";
+import { createFlowMetricsDependencies } from "./modules/flow/adapter/flow-metrics-repository";
 import { createInboxRepository, formatResetTime } from "./modules/inbox/adapter/inbox-repository";
 import { createRecapDependencies } from "./modules/recap/adapter/dependencies";
 import { createApp } from "./app";
@@ -76,6 +77,7 @@ function createDevApp({
 
     design: createDesignDependencies(() => getDatabase().db, getRunnerLink, writeRuntimeLog),
     usage: createUsageDependencies(() => getDatabase().db),
+    flowMetrics: createFlowMetricsDependencies(() => getDatabase().db),
     githubImport: createGithubImportDependencies(
       () => getDatabase().db,
       createGhRunner(process.env.SUKUNA_GH ?? null),

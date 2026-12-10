@@ -20,6 +20,7 @@ const reportStates: Record<IssueReportName, string[]> = {
   report_design: ["design"],
   report_needs_human: ["triage", "design", "implementing"],
   report_stage: ["implementing"],
+  report_review: ["implementing"],
   report_ready_for_merge: ["implementing"],
   report_ci_failed: ["implementing"],
   report_implementation_done: ["implementing"],
@@ -127,7 +128,22 @@ export function createToolHandlers(deps: IssueToolDeps) {
       return failure(
         `#${number} はいま ${stateNames[issue.state]} なので、この報告を受け付けません`,
       );
+    if (name === "report_triage") {
+      const refused = refusedFix(
+        issueToolSchemas.report_triage.parse(parsed.data).fixes ?? [],
+        number,
+        (fix) => repo.byNumber(context.projectId, fix) !== undefined,
+      );
+      if (refused) return failure(refused);
+    }
     const result = await deps.reports.report(name, parsed.data, context);
     return result.isErr() ? failure(result.error.message) : success(result.value);
   };
+}
+
+function refusedFix(fixes: number[], own: number, exists: (fix: number) => boolean) {
+  for (const fix of fixes) {
+    if (fix === own) return `#${fix} は fixes に入れられません: 報告する issue 自身です`;
+    if (!exists(fix)) return `#${fix} は fixes に入れられません: このプロジェクトにありません`;
+  }
 }

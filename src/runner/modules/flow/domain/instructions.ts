@@ -31,6 +31,7 @@ const triage = [
   "| 3. 振り分ける | `report_needs_human` で報告する。コメントの型は `references/templates.md` を質問の文に使う |",
   "| 3. 振り分ける | `report_triage` の `result` を `design` にする |",
   "| 3. 振り分ける | `report_triage` の `kind` に `bug` / `enhancement` / `refactoring` / `question` を入れる |",
+  "| 3. 振り分ける | この issue が、merge 済みの issue の変更が持ち込んだ不具合を直すものなら、その issue の番号を `report_triage` の `fixes` に入れる。merge の前からある不具合と、後から足す要望には入れない |",
   "| 4. 採点する | 同じに採点する。本文の末尾に `## 優先度` を足すのは `issue_update` で行う。スコアは `report_triage` の `score` にも入れる |",
   "| 4. 採点する | 同じに行う。親は `issue_get` の `parent` で分かる |",
   "| 4. 採点する | 同じに行う。`report_triage` の `score` にはその値を入れる |",
@@ -71,7 +72,7 @@ const design = [
   "| 7. 出す | コミットまで行い、`report_design` で報告する。`policy` に修正方針の要約を、`checks` に人に確かめたい点を 1 件ずつ入れる。push・PR・ラベル・コメントは行わない |",
   "| 7. 出す | `report_needs_human` で報告する。ブランチと worktree は消さない |",
   "| 8. 最終報告 | `report_design` の `policy` の最初の 1 行に書く |",
-  "| 直しのモード | 使わない。差し戻しの指摘は、この会話の続きに届く。設計書と本文を直し、手順 6 の検査をやり直して、もう一度 `report_design` で報告する。前に分けた子は `issue_update` で直す。要らなくなった子は `report_design` の `checks` に書き、開発者に取り下げを求める |",
+  "| 直しのモード | 使わない。差し戻しの指摘は、この会話の続きに届く。設計書と本文を直し、手順 6 の検査をやり直して、もう一度 `report_design` で報告する。報告の `rejection_reasons` に、指摘をどの種類の問題と見たかを入れる。前に分けた子は `issue_update` で直す。要らなくなった子は `report_design` の `checks` に書き、開発者に取り下げを求める |",
   "| 会話の入口 (`CLAUDE_JOB_DIR`) | 行わない |",
 ].join("\n");
 
