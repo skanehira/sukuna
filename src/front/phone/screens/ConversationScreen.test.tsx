@@ -2101,3 +2101,138 @@ it("確定事項の案が届いたスレッドで「案をストックに入れ�
   expect(fixture.stockApi.finish.mock.calls).toEqual([["t1", "期限は 30 分に統一します"]]);
   expect(navigation.current()).toBe("/conversations/c1");
 });
+
+const firstInstructionHint =
+  "指示を書いて送ると、AI が作業を始めます。入力欄の左の + で、画像とスキルを添えられます。";
+
+it("開発者が始めた会話で最初の指示の取り消しが届くと、本文に最初の指示を促す案内を出し、入力欄を「最初の指示を書く」に替える", async () => {
+  const fixture = conversationFixture(snapshot({ kind: "chat" }), [userMessage(1, "在庫を調べて")]);
+  await open(fixture);
+  const before = {
+    placeholder: replyBox().placeholder,
+    hint: screen.queryByText(firstInstructionHint) !== null,
+  };
+
+  await act(async () =>
+    fixture.stores.get("c1")!.receiveEvent({
+      type: "retracted",
+      payload: { seq: 1, client_id: "first" },
+      seq: 2,
+      createdAt: 2000,
+    }),
+  );
+
+  expect({
+    before,
+    after: {
+      placeholder: replyBox().placeholder,
+      hint: screen.getByText(firstInstructionHint).tagName,
+    },
+  }).toEqual({
+    before: { placeholder: "返事を書く", hint: false },
+    after: { placeholder: "最初の指示を書く", hint: "P" },
+  });
+});
+
+it("発言の無い issue の会話を開くと、最初の指示を促す案内を出さず、入力欄は「返事を書く」のままにする", async () => {
+  const fixture = conversationFixture(snapshot({ kind: "impl", issueId: "i1" }));
+
+  await open(fixture);
+
+  expect({
+    placeholder: replyBox().placeholder,
+    hint: screen.queryByText(firstInstructionHint),
+  }).toEqual({ placeholder: "返事を書く", hint: null });
+});
+
+it("題名が空の会話を開くと、上の帯に「(題名なし)」を出す", async () => {
+  const fixture = conversationFixture(snapshot({ title: "" }), [userMessage(1, "")]);
+
+  await open(fixture);
+
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("(題名なし)");
+});
+
+async function openSkills() {
+  fireEvent.click(screen.getByRole("button", { name: "足す" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "スキル" })));
+}
+
+const skillSheetText = () =>
+  [...screen.getByRole("dialog", { name: "スキル" }).children]
+    .slice(1)
+    .map((element) => element.textContent);
+
+it("スキルの一覧が読み込み中と返るあいだは、シートに「スキルを読み込んでいます…」を出して 1 秒ごとに問い合わせ直し、届いた一覧を出す", async () => {
+  const fixture = conversationFixture(snapshot({ kind: "chat" }));
+  fixture.api.commands
+    .mockResolvedValueOnce({ commands: [], loading: true })
+    .mockResolvedValueOnce({ commands: [], loading: true })
+    .mockResolvedValueOnce({ commands: [{ name: "fix", description: "直す" }], loading: false });
+  await open(fixture);
+  await openSkills();
+  const loading = skillSheetText();
+
+  await act(async () => fixture.clock.advance(1000));
+  await act(async () => fixture.clock.advance(1000));
+
+  expect({
+    loading,
+    loaded: skillSheetText(),
+    asked: fixture.api.commands.mock.calls.length,
+  }).toEqual({
+    loading: ["スキルを読み込んでいます…"],
+    loaded: ["/fix"],
+    asked: 3,
+  });
+});
+
+it("スキルのシートは、内部用のコマンド (`__` で始まる名前と workflow-launch-exec) を除き、名前の順に並べる", async () => {
+  const fixture = conversationFixture(snapshot({ kind: "chat" }));
+  fixture.api.commands.mockResolvedValue({
+    commands: [
+      { name: "zeta", description: "" },
+      { name: "__remote-workflow", description: "" },
+      { name: "workflow-launch-exec", description: "" },
+      { name: "alpha", description: "" },
+    ],
+    loading: false,
+  });
+  await open(fixture);
+
+  await openSkills();
+
+  expect(skillSheetText()).toEqual(["/alpha", "/zeta"]);
+});
+
+it("スキルの一覧が 30 秒たっても読み込み中のままだと、シートに「スキルの一覧を読み込めませんでした: 30 秒たっても届きませんでした」を出す", async () => {
+  const fixture = conversationFixture(snapshot({ kind: "chat" }));
+  fixture.api.commands.mockResolvedValue({ commands: [], loading: true });
+  await open(fixture);
+  await openSkills();
+  for (let second = 0; second < 29; second++) await act(async () => fixture.clock.advance(1000));
+  const at29 = skillSheetText();
+
+  await act(async () => fixture.clock.advance(1000));
+
+  expect({ at29, at30: skillSheetText() }).toEqual({
+    at29: ["スキルを読み込んでいます…"],
+    at30: ["スキルの一覧を読み込めませんでした: 30 秒たっても届きませんでした"],
+  });
+});
+
+it("スキルの一覧を読み込めないと、シートにサーバーのメッセージを出す", async () => {
+  const fixture = conversationFixture(snapshot({ kind: "chat" }));
+  fixture.api.commands.mockRejectedValue(
+    new ConversationApiError(
+      500,
+      "commands_failed",
+      "スキルの一覧を読み込めませんでした: 設定を読めません",
+    ),
+  );
+  await open(fixture);
+
+  await openSkills();
+
+  expect(skillSheetText()).toEqual(["スキルの一覧を読み込めませんでした: 設定を読めません"]);
+});

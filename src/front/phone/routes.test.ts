@@ -194,3 +194,28 @@ it("URL を持たない画面を開いたまま読み込み直してから「戻
   stop();
   expect(reloaded.current()).toBe("/");
 });
+
+it("入力欄にフォーカスを置く印を付けて画面を置き換えると、印は 1 度だけ受け取れる", () => {
+  const navigation = createHistoryNavigation(memoryWindow("/"), "load");
+  navigation.openOverlay({ kind: "start", project: null });
+
+  navigation.replace("/conversations/c1", { focusInput: true });
+
+  expect([navigation.takeInputFocus(), navigation.takeInputFocus()]).toEqual([true, false]);
+});
+
+it("入力欄にフォーカスを置く印を受け取る前に履歴で移ると、印は受け取れない", () => {
+  const navigation = createHistoryNavigation(memoryWindow("/"), "load");
+  const stop = navigation.subscribe(() => {});
+  navigation.openOverlay({ kind: "start", project: null });
+  navigation.replace("/conversations/c1", { focusInput: true });
+  navigation.open("/projects/p1");
+
+  navigation.back();
+
+  stop();
+  expect({ url: navigation.current(), focus: navigation.takeInputFocus() }).toEqual({
+    url: "/conversations/c1",
+    focus: false,
+  });
+});

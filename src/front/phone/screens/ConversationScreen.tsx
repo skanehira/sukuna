@@ -7,6 +7,7 @@ import type { UsageWindows } from "../../../shared/status-line";
 import type { MotionPreference } from "../../components/working-line";
 import type { ConversationActions } from "../../lib/conversation/actions";
 import { ConversationApiError } from "../../lib/conversation/api";
+import { matchSkills } from "../../lib/conversation/completion-sources";
 import type {
   ConversationEnvironment,
   ConversationStore,
@@ -14,7 +15,7 @@ import type {
 } from "../../lib/conversation/conversation-store";
 import { DraftSync } from "../../lib/conversation/draft-sync";
 import { eventLines, stoppedText, type ConversationLine } from "../../lib/conversation/lines";
-import type { ConversationApi, Event, Snapshot } from "../../lib/conversation/types";
+import type { Commands, ConversationApi, Event, Snapshot } from "../../lib/conversation/types";
 import type { ProgressApi } from "../../lib/conversation/work-monitor";
 import type { RecapApi } from "../../lib/recap/api";
 import { openPosition } from "../../lib/recap/open-position";
@@ -94,9 +95,78 @@ const toolTypes = new Set(["tool_use", "tool_result", "permission_decision"]);
 const messageMs = 3000;
 const retractPending = "送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます";
 const reason = (error: unknown) => (error instanceof Error ? error.message : "操作に失敗しました");
+const skillsTimeoutMs = 30_000;
+const skillsRetryMs = 1_000;
+const firstInstructionHint =
+  "指示を書いて送ると、AI が作業を始めます。入力欄の左の + で、画像とスキルを添えられます。";
+
+type SkillList = { commands: Commands["commands"] | null; failure: string | null };
+
+class PhoneSkills {
+  private list: SkillList = { commands: null, failure: null };
+  private request = 0;
+  private cancelRetry: (() => void) | null = null;
+  private readonly listeners = new Set<() => void>();
+  private readonly id: string;
+  private readonly api: Pick<ConversationApi, "commands">;
+  private readonly clock: Pick<ConversationEnvironment, "now" | "schedule">;
+  constructor(
+    id: string,
+    api: Pick<ConversationApi, "commands">,
+    clock: Pick<ConversationEnvironment, "now" | "schedule">,
+  ) {
+    this.id = id;
+    this.api = api;
+    this.clock = clock;
+  }
+  snapshot = (): SkillList => this.list;
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    if (this.listeners.size === 1) this.load();
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0) this.stop();
+    };
+  };
+  private stop(): void {
+    this.request += 1;
+    this.cancelRetry?.();
+    this.cancelRetry = null;
+  }
+  private settle(list: SkillList): void {
+    this.list = list;
+    this.listeners.forEach((listener) => listener());
+  }
+  private load(): void {
+    this.stop();
+    const request = this.request;
+    const started = this.clock.now();
+    this.list = { ...this.list, failure: null };
+    const ask = () => {
+      this.api.commands(this.id).then(
+        (response) => {
+          if (request !== this.request) return;
+          if (!response.loading) this.settle({ commands: response.commands, failure: null });
+          else if (this.clock.now() - started >= skillsTimeoutMs)
+            this.settle({
+              ...this.list,
+              failure: "スキルの一覧を読み込めませんでした: 30 秒たっても届きませんでした",
+            });
+          else this.cancelRetry = this.clock.schedule(ask, skillsRetryMs);
+        },
+        (error: unknown) => {
+          if (request !== this.request) return;
+          this.settle({ ...this.list, failure: reason(error) });
+        },
+      );
+    };
+    ask();
+  }
+}
 
 class PhoneConversation {
   readonly undo: UndoController;
+  readonly skills: PhoneSkills;
   readonly nonce: string;
   loaded = false;
   message: string | null = null;
@@ -129,6 +199,7 @@ class PhoneConversation {
     this.services = services;
     this.nonce = services.env.id();
     const { actions, env } = services;
+    this.skills = new PhoneSkills(store.id, services.api, env);
     this.undo = new UndoController(
       {
         send: {
@@ -947,9 +1018,11 @@ function ResumeRow({ conversation }: { conversation: PhoneConversation }) {
 function Composer({
   conversation,
   navigation,
+  fresh,
 }: {
   conversation: PhoneConversation;
   navigation: PhoneNavigation;
+  fresh: boolean;
 }) {
   const store = conversation.store;
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
@@ -978,8 +1051,11 @@ function Composer({
           +
         </button>
         <textarea
+          ref={(element) => {
+            if (element && navigation.takeInputFocus()) element.focus();
+          }}
           aria-label="返事"
-          placeholder="返事を書く"
+          placeholder={fresh ? "最初の指示を書く" : "返事を書く"}
           rows={Math.min(6, Math.max(1, lines))}
           value={content.text}
           disabled={conversation.retracting}
@@ -1045,25 +1121,30 @@ function SkillSheet({
   conversation: PhoneConversation;
   onClose: () => void;
 }) {
-  const { id } = conversation.store;
-  const { data, error } = useSWR(["phone-skills", id], () =>
-    conversation.services.api.commands(id),
+  const { commands, failure } = useSyncExternalStore(
+    conversation.skills.subscribe,
+    conversation.skills.snapshot,
   );
   return (
     <Sheet title="スキル" onClose={onClose}>
-      {error ? <p className="px-4 py-3 text-[13px] text-wait">{reason(error)}</p> : null}
-      {data?.commands.map((command) => (
-        <SheetButton
-          key={command.name}
-          label={`/${command.name}`}
-          disabled={conversation.retracting}
-          onPress={() => {
-            const text = conversation.store.draft.content().text;
-            conversation.edit(`/${command.name} ${text}`);
-            onClose();
-          }}
-        />
-      ))}
+      {failure !== null ? (
+        <p className="px-4 py-3 text-[13px] text-wait">{failure}</p>
+      ) : commands === null ? (
+        <p className="px-4 py-3 text-[13px] text-muted">スキルを読み込んでいます…</p>
+      ) : (
+        matchSkills(commands, "").map((command) => (
+          <SheetButton
+            key={command.name}
+            label={`/${command.name}`}
+            disabled={conversation.retracting}
+            onPress={() => {
+              const text = conversation.store.draft.content().text;
+              conversation.edit(`/${command.name} ${text}`);
+              onClose();
+            }}
+          />
+        ))
+      )}
     </Sheet>
   );
 }
@@ -1358,6 +1439,9 @@ function ConversationView({
   const data = store.state.data!;
   const heading = title(data);
   const working = store.working();
+  const fresh =
+    data.conversation.kind === "chat" &&
+    !store.events.some((event) => event.type === "user_message");
   const proposal = parent ? completedProposal(store.events)?.text : undefined;
   const act = async (operation: () => Promise<void>) => {
     setBusy(true);
@@ -1492,6 +1576,7 @@ function ConversationView({
         onClick={tracker.clearOnTap}
       >
         <Timeline conversation={conversation} opening={opening} stock={stock} tracker={tracker} />
+        {fresh ? <p className="px-4 py-3 text-[15px] text-muted">{firstInstructionHint}</p> : null}
       </main>
       {conversation.message ? (
         <p role="alert" className="shrink-0 bg-ink px-4 py-2 text-[13px] text-surface">
@@ -1504,7 +1589,7 @@ function ConversationView({
         tracker={tracker}
         onCompose={parent ? null : (kind, quote) => stock.compose(kind, heading, quote)}
       />
-      <Composer conversation={conversation} navigation={navigation} />
+      <Composer conversation={conversation} navigation={navigation} fresh={fresh} />
       <StockPromptSheet host={host} onStocked={tracker.clear} />
       {sheet === "more" ? (
         <Sheet title={parent ? "このスレッド" : "この会話"} onClose={navigation.closeSheet}>
@@ -1579,7 +1664,7 @@ function ConversationView({
 }
 
 const conversationTitle = (data: NonNullable<ConversationStore["state"]["data"]>) =>
-  data.conversation.title;
+  data.conversation.title || "(題名なし)";
 
 export function ConversationScreen({
   id,

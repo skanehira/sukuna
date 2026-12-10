@@ -60,6 +60,41 @@ test("（US-029）スマホで AI の質問に答えるか指示を送ると、A
   await capture(page, "指示を送ると AI が続きを書く");
 });
 
+test("（US-081）スマホで会話を始めると、その会話の画面が開き、入力欄から画像を添えて最初の指示を送れる", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "作る" }).click();
+  await page.getByRole("button", { name: "会話を始める" }).click();
+  await page.getByRole("combobox", { name: "プロジェクト" }).selectOption({ label: "shop-api" });
+  await page.getByRole("combobox", { name: "作業する場所" }).selectOption("project");
+  await capture(page, "会話を始めるでプロジェクトと作業する場所を選ぶ");
+
+  await page.getByRole("button", { name: "始める", exact: true }).click();
+  await expect(page).toHaveURL(/\/conversations\/[^/?]+$/);
+  const reply = page.getByRole("textbox", { name: "返事" });
+  await expect(reply).toBeFocused();
+  await capture(page, "始めると空の会話の画面が開き、入力欄にフォーカスが置かれる");
+
+  await page.getByRole("button", { name: "足す" }).click();
+  await page.getByLabel("画像").setInputFiles({
+    name: "screen.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(page.getByText(/^画像 1 件/)).toBeVisible();
+  await reply.fill("この画面の崩れを直して");
+  await capture(page, "入力欄の + から画像を添えて最初の指示を書く");
+
+  await page.getByRole("button", { name: "送る", exact: true }).click();
+  await expect(page.getByText(/画像 1 \/ 1/)).toBeVisible();
+  await expect(page.getByText("画像を見て、崩れを直します。")).toBeVisible();
+  await capture(page, "画像を添えた最初の指示が会話に並び、AI が作業を始める");
+});
+
 const issueTest = test.extend<{ project: string }>({
   project: async ({ browserName }, use) => {
     const home = process.env.SUKUNA_E2E_HOME;
