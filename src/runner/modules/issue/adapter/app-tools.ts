@@ -16,6 +16,7 @@ export const issueToolsByKind: Record<ConversationKind, IssueToolName[]> = {
     ...common,
     ...writing,
     "report_stage",
+    "report_review",
     "report_ready_for_merge",
     "report_ci_failed",
     "report_implementation_done",

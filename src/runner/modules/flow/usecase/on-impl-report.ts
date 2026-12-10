@@ -170,6 +170,12 @@ export function createImplementationReports(
               case "report_stage":
                 stage({ stage: issueToolSchemas.report_stage.parse(input).stage });
                 return "記録しました";
+              case "report_review": {
+                const { round, high, medium, decision, preexisting } =
+                  issueToolSchemas.report_review.parse(input);
+                append("review_reported", { round, high, medium, decision, preexisting });
+                return "記録しました";
+              }
               case "report_ready_for_merge": {
                 const { head_sha, rebased, summary } =
                   issueToolSchemas.report_ready_for_merge.parse(input);

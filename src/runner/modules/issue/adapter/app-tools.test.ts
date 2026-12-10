@@ -187,6 +187,20 @@ describe("issue のアプリツール", () => {
       "implementing",
       "この会話では designed を付けて issue を作れません。設計の会話か開発者が始めた会話で作ってください。",
     ],
+    [
+      "report_triage",
+      { number: 1, result: "design", kind: "bug", fixes: [2, 99], summary: "精査" },
+      "triage",
+      "triage",
+      "#99 は fixes に入れられません: このプロジェクトにありません",
+    ],
+    [
+      "report_triage",
+      { number: 1, result: "design", kind: "bug", fixes: [2, 1], summary: "精査" },
+      "triage",
+      "triage",
+      "#1 は fixes に入れられません: 報告する issue 自身です",
+    ],
   ] as const)(
     "%s の合わない呼出しを日本語のエラーで断る",
     async (name, input, kind, state, content) => {
@@ -353,6 +367,11 @@ describe("issue のアプリツール", () => {
     ["report_design", { number: 1, policy: "  ", checks: [] }, "design"],
     ["report_needs_human", { number: 1, questions: [], summary: "" }, "triage"],
     ["report_stage", { number: 1, stage: "unknown" }, "impl"],
+    [
+      "report_review",
+      { number: 1, round: 0, high: 0, medium: 0, decision: 0, preexisting: 0 },
+      "impl",
+    ],
     ["report_ready_for_merge", { number: 1, head_sha: "a".repeat(39), summary: "" }, "impl"],
     ["report_ci_failed", { number: 1, checks: [], timed_out: false, summary: "" }, "impl"],
     [
@@ -652,6 +671,7 @@ describe("issue のアプリツール", () => {
         "issue_update",
         "issue_comment",
         "report_stage",
+        "report_review",
         "report_ready_for_merge",
         "report_ci_failed",
         "report_implementation_done",

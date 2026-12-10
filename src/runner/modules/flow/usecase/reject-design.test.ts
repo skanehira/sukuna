@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { rejectionFixture } from "../reject-design-test-support";
 
 const prefix =
-  "設計レビューで差し戻されました。次の指摘に沿って設計を直し、コミットしてから report_design で報告してください";
+  "設計レビューで差し戻されました。次の指摘に沿って設計を直し、コミットしてから report_design で報告してください。報告の rejection_reasons には、それぞれの指摘をどの種類の問題と見たかを入れてください";
 
 describe("設計レビューの差し戻しを既存の送信口から届ける", () => {
   const f = rejectionFixture();

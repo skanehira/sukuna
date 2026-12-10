@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { draftReceiptSchema } from "../conversation/api";
 import { issueStateSchema, stateChangedSchema } from "../issue/state";
+import { designRejectionCategorySchema } from "../issue/schema";
 
 export const designCommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 export const designModeSchema = z.enum(["direct", "pr", "none"]);
@@ -24,6 +25,10 @@ export const designSubmittedSchema = z.object({
   branch: z.string(),
   baseCommit: designCommitSchema,
   headCommit: designCommitSchema,
+  rejectionReasons: z
+    .array(z.object({ category: designRejectionCategorySchema, summary: z.string() }))
+    .nullable()
+    .optional(),
   resolvedConflict: designResolvedConflictSchema.optional(),
 });
 export const designPrTargetSchema = z.object({

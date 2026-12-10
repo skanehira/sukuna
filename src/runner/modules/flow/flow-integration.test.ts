@@ -103,6 +103,16 @@ const f = issueFixture(
         ],
       },
       {
+        match: "^#48「直し」を精査してください。",
+        steps: [
+          {
+            tool: "mcp__sukuna__report_triage",
+            input: { number: 48, result: "design", kind: "bug", fixes: [42, 42], summary: "直し" },
+          },
+          { end: "success" },
+        ],
+      },
+      {
         match: "^#42「在庫」を精査してください。",
         steps: [
           {
@@ -302,6 +312,23 @@ it("壁打ちの会話から作った設計済みの親と子を精査する", a
       .filter((c) => c.id !== chat)
       .map(({ kind }) => kind),
   ).toEqual(["triage", "triage"]);
+});
+
+it("精査の AI が merge 済みの issue を直す issue だと報告すると、直す相手の番号が精査の結果の記録に残る", async () => {
+  prepareGit();
+  f.addIssue("fixed", 42, { title: "在庫", state: "done", closedAt: 900000 });
+  await confirm(48, "直し");
+  await expect
+    .poll(() => f.events("i").find(({ type }) => type === "triage_reported")?.payload)
+    .toEqual({
+      result: "design",
+      kind: "bug",
+      urgent: false,
+      score: null,
+      priority: "medium",
+      fixes: [42],
+      summary: "直し",
+    });
 });
 
 it("人の判断が要る報告から同じ会話への回答で戻り、実行を開き直しても共通の指示を渡す", async () => {

@@ -1,7 +1,7 @@
 import type { Result } from "neverthrow";
 import type { DesignError } from "../../../../shared/api/design";
 import type { IssueDataRepository, IssueEvent } from "../../../../shared/issue/ports";
-import type { IssueRecord } from "../../../../shared/issue/schema";
+import type { IssueRecord, IssueToolInput } from "../../../../shared/issue/schema";
 import type { WorktreeActivityReservation } from "../../../../shared/workspace/worktree-activity";
 import type { DesignProject } from "../../../../shared/design/records";
 import type { ConflictCarryDecision } from "./conflict-carry";
@@ -46,7 +46,7 @@ export interface StageDesign {
   submit(
     id: string,
     conversationId: string,
-    input: { policy: string; checks: string[] },
+    input: Omit<IssueToolInput<"report_design">, "number">,
   ): Promise<Result<ConflictCarryDecision | null, DesignError>>;
   sendPrInstruction(id: string, url: string): Promise<Result<void, DesignError>>;
   sendConflictInstruction(id: string): Promise<Result<void, DesignError>>;

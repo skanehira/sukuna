@@ -19,6 +19,7 @@ const skillSteps = `| スキルの箇所 | この会話での読み替え |
 | 2.1 着手 | ラベルは変えない。開始のコメントは \`issue_comment\` で書く |
 | 2.2 実装 | \`issue_get\` で読んだ題名と本文を \`<SCRATCH>/issue-<番号>.md\` に書き、\`issue_file: <パス>\` の行を足して渡す。「issue の本文は gh issue view ではなく issue_file を読む」と添える |
 | 2.3 レビュー | 2.2 と同じに \`issue_file\` を渡す。始める前に \`report_stage\` (\`review\`) を呼ぶ |
+| 2.3 レビュー | 同じに行う。r<k> の JSON が検収を通るたびに、親の裁定の前に \`report_review\` で \`round\` に k を、\`high\`・\`medium\`・\`decision\`・\`preexisting\` に JSON の指摘の severity ごとの件数を入れて報告する。r1 は受け持ちの JSON をまとめた後の件数を報告する。検収の失敗で同じ r<k> を起動し直したときは、通った後に 1 回だけ報告する |
 | 2.3 issue にする指摘 | 同じに行う。GitHub を使わないプロジェクトでは \`issue_comment\` で残す |
 | 2.4 コミット・検証 | 同じに行う |
 | 2.4 PR の push と \`--head\` | 指示のブランチ (\`sukuna/issue-<番号>\`、名前に \`-<k>\` が付けば同じものが付く) を使う |

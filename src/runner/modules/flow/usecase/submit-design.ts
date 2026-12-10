@@ -11,7 +11,8 @@ import {
   type DesignSubmission,
 } from "../../../../shared/api/design";
 import type { DesignRecord } from "../../../../shared/design/records";
-import { issueToolSchemas } from "../../../../shared/issue/schema";
+import { issueToolSchemas, type IssueToolInput } from "../../../../shared/issue/schema";
+import { stateChangedSchema } from "../../../../shared/issue/state";
 import {
   decideConflictCarry,
   leftoverConflictMarkers,
@@ -26,6 +27,7 @@ export type DesignSubmitOptions = {
 };
 
 type Range = Pick<DesignSubmission, "baseCommit" | "headCommit">;
+type DesignReport = Omit<IssueToolInput<"report_design">, "number">;
 type Resolution = {
   decision: ConflictCarryDecision;
   paths: string[];
@@ -134,7 +136,7 @@ export function createSubmitDesign(deps: DesignFlowDependencies, options: Design
   return async (
     id: string,
     conversationId: string,
-    input: { policy: string; checks: string[] },
+    input: DesignReport,
   ): Promise<Result<ConflictCarryDecision | null, DesignError>> => {
     const record = deps.repo.read(id);
     if (!record) return err(designNotFound);
@@ -199,6 +201,9 @@ export function createSubmitDesign(deps: DesignFlowDependencies, options: Design
                 checks: parsed.data.checks,
                 branch: tree.branch,
                 ...range.value,
+                rejectionReasons: answersRejection(current.events)
+                  ? (parsed.data.rejection_reasons ?? null)
+                  : null,
                 ...(resolution && decision
                   ? {
                       resolvedConflict: {
@@ -244,3 +249,22 @@ export function createSubmitDesign(deps: DesignFlowDependencies, options: Design
 }
 
 class GitReadFailed extends Error {}
+
+function answersRejection(events: DesignRecord["events"]) {
+  const last = (matches: (event: DesignRecord["events"][number]) => boolean) =>
+    events.findLast(matches)?.seq ?? 0;
+  const rejected = last(({ type }) => type === "design_rejected");
+  return (
+    rejected > last(({ type }) => type === "design_submitted") &&
+    rejected >
+      last((event) => {
+        const change = stateChangedSchema.safeParse(event.payload);
+        return (
+          event.type === "state_changed" &&
+          change.success &&
+          change.data.to === "design" &&
+          change.data.cause === "triage_reported"
+        );
+      })
+  );
+}

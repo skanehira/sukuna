@@ -68,7 +68,7 @@ export function createStageReports(
           if (facts.designPrMergePending) return err(issueConflict);
           const now = repo.now();
           if (name === "report_triage") {
-            const { result, kind, urgent, score, summary } =
+            const { result, kind, urgent, score, fixes, summary } =
               issueToolSchemas.report_triage.parse(input);
             if (result === "parent" && !facts.hasChildren)
               return err({
@@ -80,7 +80,15 @@ export function createStageReports(
             data.append(
               id,
               "triage_reported",
-              { result, kind, urgent, score: score ?? null, priority, summary },
+              {
+                result,
+                kind,
+                urgent,
+                score: score ?? null,
+                priority,
+                fixes: [...new Set(fixes)],
+                summary,
+              },
               now,
             );
             data.update(id, { kind, priority });
