@@ -30,6 +30,7 @@ export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>;
   stopTask(id: string): Promise<void>;
   supportedCommands(): Promise<SlashCommand[]>;
+  initializationResult?(): Promise<unknown>;
   supportedModels?(): Promise<ModelInfo[]>;
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(opts?: {
     skipBehaviors?: boolean;
@@ -168,6 +169,12 @@ export class ClaudeAgentSdk implements AgentPort {
           ? { additionalDirectories: params.additionalDirectories }
           : {}),
         ...(params.resume ? { resume: params.sessionId } : { sessionId: params.sessionId }),
+        ...(params.resumeAt
+          ? {
+              resumeSessionAt: params.resumeAt.sessionAt,
+              resumeDropsTurn: params.resumeAt.dropsTurn,
+            }
+          : {}),
         ...(params.model === null ? {} : { model: params.model }),
         permissionMode: params.permissionMode,
         allowDangerouslySkipPermissions: params.permissionMode === "bypassPermissions",
@@ -286,7 +293,17 @@ export class ClaudeAgentSdk implements AgentPort {
           parent_tool_use_id: null,
           session_id: params.sessionId,
           origin: { kind: "human" },
-        }),
+          ...(message.uuid === undefined ? {} : { uuid: message.uuid }),
+        } as SDKUserMessage),
+      initialized: async () => {
+        try {
+          if (!run.initializationResult) throw new Error("初期化の結果を返す関数がありません。");
+          await run.initializationResult();
+          return ok(undefined);
+        } catch (error) {
+          return err({ message: errorMessage(error, "AI の実行を開けませんでした。") });
+        }
+      },
       interrupt: async () => {
         await run.interrupt();
         await Promise.all([...tasks].map((id) => run.stopTask(id)));

@@ -507,6 +507,7 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
 取り消すときのランナーの作り (中断、Agent SDK の会話の作り直し、`retracted` の記録、状態と書きかけの戻し、作り直しを断られたときの扱い) は `features/runtime.md`「送った発言の取り消し」が正本である。
 
 - 画面は、`retracted` の記録が指す発言と、その番の書きかけの区画を出さない。会話は、発言を送る前と同じに見える
+- 「取り消す」か u を押してから取り消しの応答が届くまで (送っている途中の画像を待つあいだと、AI の中断と会話の作り直しを含め、数秒かかることがある)、PC とスマホの画面は入力欄を書けなくし、発言も送らない。書きかけを変える操作 (文の入力、画像やスキルを足すこと) はどこから行っても受け付けず、書きかけを保存しない。押す前に始めた貼り付けや選択の画像 (まとめて貼った画像のうち、押した時点でまだ送り始めていないものを含む) だけは、送り終えたら書きかけに入れる。取り消せたら、戻った書きかけを入力欄に出す。取り消せなかったら、書けるように戻す
 - 閉じた会話に送って開き直した発言を取り消しても、会話は開いたままにする
 - PC は、取り消せる発言を送ったら、メッセージ行に「送りました。u で取り消せます」を出す。5 秒を過ぎるか、AI の最初の記録が届いたら消す。案内がほかのキーで消えても、5 秒以内で AI が応答を始めていなければ u は効く
 - u は、そのタブの直前の取り消せる操作に働く。直前が届く前の指示の dd なら預け直し (「指示を届ける規則」)、ストックの印の dd なら印を戻し (`features/stock-thread.md`)、送った発言なら取り消す
@@ -519,6 +520,10 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
 決定: 取り消せるのは、5 秒以内で、AI がまだ応答を始めていないときだけにする
 理由: AI がファイルの編集やコマンドの実行を始めた後では、会話を巻き戻してもその結果は残る。何も起きなかった状態に戻せるあいだだけ取り消せるようにする
 採らなかった案: 5 秒以内ならいつでも取り消す (AI が始めた変更が、取り消した発言の結果として残る)
+
+決定: 取り消しの応答を待つあいだは、入力欄を書けなくする
+理由: 開発者の判断。待つあいだに書いた文の保存と、ランナーが書きかけへ戻す書き込みが重なると、書いた文が消えるか、戻した文が 2 回つながる。書けなくすれば、戻った書きかけをそのまま出せる
+採らなかった案: 書けるままにし、応答が届いたときに手元の文の後ろへ戻した文をつなぐ (保存の往復との重なり方ごとに扱いが要り、取りこぼすと書いた文が消える)
 
 ### 書きかけの入力と未送信
 
@@ -1151,14 +1156,14 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 | 会話を始める手順を、右のウィンドウからモーダルに替える (E2E の会話を始める手順、右のウィンドウの見本に `conversation-switch` を使う画面のテスト)。モーダルで「始める」を選ぶ手順は E2E の共通の手順にまとめる。右のウィンドウの見本はテストごとに替える。会話の画面の再表示とジャンプの履歴の E2E (`e2e/history-ready.spec.ts`) は、ファイルツリー (Space e) にする。右のウィンドウの幅の E2E (`e2e/right-window-resize.spec.ts`) は、プロジェクトの画面の worktree の一覧 (Space k) にする。単体のテストは、テストのための部品にする | テスト | `e2e/start-conversation.ts`、`src/front/buffer/right-links.test-support.tsx`、`e2e/conversation.spec.ts`、`e2e/conversation-ui.spec.ts`、`e2e/image-modal.spec.ts`、`e2e/prompt-images.spec.ts`、`e2e/subagent.spec.ts`、`e2e/history-ready.spec.ts`、`e2e/inbox-notifications.spec.ts`、`e2e/settings-ui.spec.ts`、`e2e/right-window-resize.spec.ts`、`src/front/buffer/interaction.test.tsx`、`src/front/buffer/history-ready.test.tsx` | 足す |
 | 入力欄の ↑ と ↓ で届く前の指示を選んで直す、直した指示をすぐに届ける、指示を直すあいだ書きかけを脇に置く (「届く前の指示を入力欄で直す」。↑ と ↓ と Ctrl+Enter のキーの受け口は `features/buffer-ui.md` の入力欄が持つ) | UI | `src/front/lib/conversation/session.ts` | 足す |
 | 書きかけの同期と未送信の扱い | UI | `src/front/lib/conversation/draft-sync.ts` | 足す |
-| 送った発言の取り消し (中断、SDK の会話の作り直し、`retracted` の記録、書きかけへの戻し) → conversation_events、conversations、drafts | ユースケース | `src/runner/modules/conversation/usecase/retract.ts` | 作る |
+| 送った発言の取り消し (中断、SDK の会話の作り直し、`retracted` の記録、書きかけへの戻し) → conversation_events、conversations、drafts。取り消せるかの判定は記録を受け取る純粋な関数に置く | ユースケースとドメイン | `src/runner/modules/conversation/usecase/retract.ts`、`src/runner/modules/conversation/domain/retract.ts` | 作る |
 | 取り消せる発言の `retract` の記録と、同じ `client_id` の送り直しを断る判定 | ユースケース | `src/runner/modules/conversation/usecase/send.ts` | 足す |
 | `AgentSession.send` の `uuid`、`OpenParams.resumeAt`、`AgentOutput` の `prompt_started` の型と、偽物の Agent SDK | ドメイン (Port) | `src/runner/modules/conversation/domain/agent-port.ts` | 足す |
 | `AgentSession.send` の `uuid`、`OpenParams.resumeAt` と `initializationResult()` の確認、`prompt_started` の写し | インフラ | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts` | 足す |
 | 記録の種類 `retracted` と `user_message` の `retract` | 共有 | `src/shared/events.ts` | 足す |
 | 画面の API の工場関数に取り消しを足す | インフラ | `src/front/lib/conversation/api.ts` | 足す |
 | 取り消しの API ハンドラと、ランナーへの操作 | API ハンドラ | `src/server/modules/conversation/adapter/message-routes.ts` | 足す |
-| PC の会話の u で直前の発言を取り消し、`retracted` の発言を出さない | UI | `src/front/lib/conversation/session.ts`、`src/front/lib/conversation/keymap.ts`、`src/front/lib/conversation/lines.ts` | 足す |
+| PC の会話の u で直前の発言を取り消し、`retracted` の発言を出さない。u は、送った発言・届く前の指示の dd・ストックの印の dd のうち、最後に行った操作に働く | UI | `src/front/lib/conversation/session.ts`、`src/front/lib/conversation/keymap.ts`、`src/front/lib/conversation/conversation-store.ts`、`src/front/buffer/controller.ts`、`src/front/lib/stock/workspace.tsx` | 足す |
 
 ## エッジケースの決定
 

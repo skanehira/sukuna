@@ -4,7 +4,7 @@ import type { ConversationStore } from "../domain/conversation-store";
 import { provisionalTitle, summaryTitle } from "../domain/title";
 
 type Dependencies = {
-  store: Pick<ConversationStore, "firstInstruction" | "replaceTitle">;
+  store: Pick<ConversationStore, "firstInstruction" | "replaceTitle" | "retractedMessage">;
   agent: Pick<AgentPort, "complete">;
   clock: Clock;
   changed: (id: string) => void;
@@ -28,7 +28,7 @@ export class TitleSummaries {
     if (this.shutdown.signal.aborted) return;
     const text = this.deps.store.firstInstruction(id, seq);
     if (text === null || text.trim() === "") return;
-    const job = this.summarize(id, text).finally(() => this.running.delete(job));
+    const job = this.summarize(id, seq, text).finally(() => this.running.delete(job));
     this.running.add(job);
   }
 
@@ -37,7 +37,7 @@ export class TitleSummaries {
     await Promise.all(this.running);
   }
 
-  private async summarize(id: string, text: string): Promise<void> {
+  private async summarize(id: string, seq: number, text: string): Promise<void> {
     const deadline = new AbortController();
     const signal = AbortSignal.any([this.shutdown.signal, deadline.signal]);
     const timeout = this.deps.clock.setTimeout(
@@ -63,7 +63,11 @@ export class TitleSummaries {
       ]);
       if (result.isErr()) throw new Error(result.error.message);
       const title = summaryTitle(result.value.text);
-      if (title !== null && this.deps.store.replaceTitle(id, provisionalTitle(text), title))
+      if (
+        title !== null &&
+        !this.deps.store.retractedMessage(id, seq) &&
+        this.deps.store.replaceTitle(id, provisionalTitle(text), title)
+      )
         this.deps.changed(id);
     } catch (error) {
       if (!this.shutdown.signal.aborted) this.deps.failure(id, error);

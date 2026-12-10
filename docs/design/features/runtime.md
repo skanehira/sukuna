@@ -908,6 +908,7 @@ type OpenParams = {
 interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
   send(msg: { text: string; images: { data: Buffer; mediaType: string }[]; uuid?: string }): void; // uuid は SDK の発言の uuid にそのまま渡す
+  initialized?(): Promise<Result<void, AgentError>>; // 開いた実行の初期化が通ったか。発言の手前からの作り直しを SDK が断ると、その文で失敗を返す。持たない実装は通ったものとして扱う
   interrupt(): Promise<void>; // 前景のツールを止め、番を終わらせる。バックグラウンドのタスクも止める
   stopBackgroundTasks(): Promise<void>; // 番を止めずに、動いているバックグラウンドのタスクだけを止める
   commands(): Promise<Command[]>; // 開いている実行の supportedCommands()
@@ -1096,6 +1097,9 @@ type AppTool = {
 - 時間を待つ段は持たない。作業中の状態は `hold` で作り、実時間を待たずにテストを進める
 - `shell` は、偽物の AI に git の操作 (コミット、push、merge) やコマンドの実行をさせるためにある。E2E では `/bin/sh -c` で実行する。ユニットテストでは、テストが登録した処理が動く (「外界を使うテスト」)
 - `fork` は新しい UUID を返し、元の会話の規則をそのまま使う。再開は同じ台本の続きを使う
+- `uuid` を付けた指示を受けて番を始めるときは、段を流す前に、その `uuid` の `prompt_started` を流す
+- `resumeAt` を受けて開いたときは、`init` の直後に空の `turn_end` (`success`) を流す。実物が作り直しの直後に出す空の `result` の代わりである
+- 台本の最上位の `resume_drops_turn` が `"refuse"` なら、`resumeAt` を受けて開いた実行の `initialized()` は、`Resume rejected by --resume-drops-turn:` で始まる文で失敗を返す。このときは空の `turn_end` を流さない。SDK が作り直しを断ったときの扱いを確かめるためである
 - 時計とタイマーは `Clock` の Port で受け、テストでは進められる偽物を渡す
 
 #### `gh` の偽物
@@ -1296,6 +1300,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
   - SDK が始めた番の途中に届けた発言 (本書「番の始まりの番号」)
   - `first` が偽で `resume_at` を求められない発言
   - 届けたときに、動いているバックグラウンドのタスクがある会話への発言。作り直しで実行を閉じると、SDK がタスクを止めるためである
+  - `client_id` を持たない発言。取り消しの操作は `client_id` で発言を指すので、取り消せない
 
 取り消しの操作を受けたら、ランナーは会話の操作の列の中で、次の順に行う。
 
@@ -1306,6 +1311,11 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 5. 作り直しが断られたら (`Resume rejected by --resume-drops-turn:` か `No message found with message.uuid of:` で始まる失敗)、`resume` だけで開き直し、会話を `stopped` (`user`) にして `stopped` を書き、409 にする
 6. 記録: `retracted` を書き、`run_state`・`stop_reason`・`resets_at` を `before` に戻す。`before` が利用枠切れで、戻る時刻が先なら、利用枠の戻りのタイマーを付け直す。`first` が真なら、最初の指示から付けた題名を空に戻す (次に届いた発言から付け直す)
 7. 書きかけへの戻し: 取り消した発言の文と画像を書きかけに戻す。戻し方は、預けた指示を取り消したときと同じにする (`features/conversation.md`「指示を届ける規則」)
+
+2 で番を中断したら、7 まで途中で抜けない。中断した番の `turn_end` は記録しないので、途中で抜けると会話が `working` のまま、動く番の無い状態で残るためである。
+
+- 中断のあとに取り消しの要求の呼び出し側が切れても (IPC の期限切れや要求の中断)、取り消しは最後まで行う。戻した書きかけは配信で画面に届く
+- 4 から 7 のあいだで失敗したら (実行を開けないなど)、5 と同じに会話を `stopped` (`user`) にして `stopped` を書き、操作の失敗を返す
 
 - 作り直しは、次の発言を届けるまで SDK の記録に残らない。そのため、会話の最後の `retracted` より後に届けた `user_message` が無いあいだは、実行を開くたびに (ランナーの再起動や手放したあとも) 同じ `resumeAt` を渡す
 - 作り直した直後に SDK が出す、空の `result` (`success`) は番の終わりとして扱わず、記録しない。扱うと、6 で戻した `run_state` が崩れる

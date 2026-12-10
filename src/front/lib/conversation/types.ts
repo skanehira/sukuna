@@ -65,6 +65,7 @@ export type ConversationApi = {
     worktree: boolean,
   ): Promise<{ conversation: Conversation; notice?: string | null }>;
   send(this: void, id: string, body: ConversationMessage): Promise<MessageResult>;
+  retract(this: void, id: string, clientMessageId: string): Promise<{ draft: Draft | null }>;
   saveDraft(
     this: void,
     id: string,

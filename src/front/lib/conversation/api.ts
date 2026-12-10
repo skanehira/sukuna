@@ -61,6 +61,8 @@ export function createConversationApi(fetcher: typeof fetch): ConversationApi {
         workspace: { kind: worktree ? "new_worktree" : "project" },
       }),
     send: (id, body) => request(`${path(id)}/messages`, "POST", body),
+    retract: (id, clientMessageId) =>
+      request(`${path(id)}/messages/${encodeURIComponent(clientMessageId)}/retract`, "POST"),
     saveDraft: (id, body) => request(`${path(id)}/draft`, "PUT", body),
     saveAnswers: (id, questionSeq, answers) =>
       request(`${path(id)}/answers`, "PUT", { questionSeq, answers }),

@@ -54,7 +54,11 @@ function isSubagentEvent(e: InboxConversation["events"][number]): boolean {
 }
 export function unreadConversation(c: InboxConversation): boolean {
   return c.events.some(
-    (e) => e.seq > c.lastReadSeq && e.type !== "user_message" && !isSubagentEvent(e),
+    (e) =>
+      e.seq > c.lastReadSeq &&
+      e.type !== "user_message" &&
+      e.type !== "retracted" &&
+      !isSubagentEvent(e),
   );
 }
 export function childThreads(

@@ -12,6 +12,13 @@ import type {
 import type { ProjectRunReservation, SendResult } from "../domain/conversation-store";
 import type { SendInput } from "./runtime";
 import { activeStates, callerInputAcceptance, conflict, InputRefused } from "./runtime";
+import { retractMessages } from "../domain/retract";
+
+function retractedResend(runtime: ConversationRuntime, id: string, input: SendInput) {
+  return input.clientId !== undefined && runtime.store.retractedClient(id, input.clientId)
+    ? conflict(retractMessages.retracted)
+    : null;
+}
 export function send(
   this: ConversationRuntime,
   id: string,
@@ -20,6 +27,8 @@ export function send(
   projectRun?: ProjectRunReservation,
   callerCancelled?: () => boolean,
 ): Promise<Result<SendResult, DeliveryError>> {
+  const resent = retractedResend(this, id, input);
+  if (resent) return Promise.resolve(err(resent));
   if (this.releases.has(id)) {
     if (input.clientId) {
       const prior = this.store.duplicate(id, input.clientId, this.options.clock.now() - 600000);
@@ -61,6 +70,8 @@ export async function sendUnlocked(
   let c = this.store.get(id);
   if (!c) return err({ code: "not_found", message: "会話が見つかりません。" });
   if (this.closing) return err(conflict());
+  const resent = retractedResend(this, id, input);
+  if (resent) return err(resent);
   if (input.clientId) {
     const prior = this.store.duplicate(id, input.clientId, this.options.clock.now() - 600000);
     if (prior) {
@@ -207,6 +218,12 @@ export async function sendUnlocked(
         prefix,
         suffix,
         checkStage: "owner",
+        retractable:
+          (c.kind === "chat" || c.kind === "thread") &&
+          input.origin === "developer" &&
+          input.clientId !== undefined &&
+          !input.interrupt &&
+          !hasStocks,
       },
     );
     if (delivered.isOk()) {

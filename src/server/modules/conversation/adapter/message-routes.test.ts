@@ -31,6 +31,7 @@ async function fixture() {
     agent,
     environment: testEnvironment(home),
     clock,
+    uuid: () => "prompt-uuid",
     log: () => {},
   });
   const calls: unknown[] = [];
@@ -133,6 +134,12 @@ it("公開送信は入力名・由来・画像IDをIPCへ渡す", async () => {
       client_ids: ["first"],
       queued_ids: [],
       client_receipts: [{ client_id: "first", result: "delivered", received_at: 1000 }],
+      retract: {
+        sdk_uuid: "prompt-uuid",
+        resume_at: null,
+        first: true,
+        before: { run_state: "idle", stop_reason: null, resets_at: null },
+      },
     },
   ]);
 });

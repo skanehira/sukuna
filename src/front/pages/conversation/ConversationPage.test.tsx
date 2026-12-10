@@ -18,7 +18,7 @@ import { Tree } from "../../components/tree";
 import { Layout } from "../../buffer/Layout";
 import { ConversationSession, type ConversationEnvironment } from "../../lib/conversation/session";
 import { ConversationApiError, createConversationApi } from "../../lib/conversation/api";
-import type { ConversationApi, Event, Snapshot } from "../../lib/conversation/types";
+import type { ConversationApi, Draft, Event, Snapshot } from "../../lib/conversation/types";
 import { ConversationPage } from "./ConversationPage";
 import { createConversationWorkspace } from "../../lib/conversation/workspace";
 import { lineView } from "../../items/item-window.test-support";
@@ -85,6 +85,7 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     projects: async () => [],
     start: async () => ({ conversation: snapshot.conversation }),
     send: vi.fn<ConversationApi["send"]>(async () => ({ result: "delivered", queueItem: null })),
+    retract: vi.fn(async () => ({ draft: null })),
     saveDraft: vi.fn(async (_id, body) => ({
       draft: {
         text: body.text,
@@ -3248,6 +3249,524 @@ describe("届く前の指示を入力欄で直す", () => {
       ],
       notice: null,
       prompt: null,
+    });
+  });
+});
+
+describe("（US-015）送った発言の取り消し", () => {
+  const sent: Event = {
+    seq: 1,
+    createdAt: 1000,
+    type: "user_message",
+    payload: {
+      text: "直して",
+      images: [],
+      origin: "developer",
+      client_ids: ["message-id"],
+      client_receipts: [{ client_id: "message-id", result: "delivered", received_at: 1000 }],
+      retract: {
+        sdk_uuid: "u1",
+        resume_at: null,
+        first: true,
+        before: { run_state: "idle", stop_reason: null, resets_at: null },
+      },
+    },
+  };
+  const restored = { text: "直して", images: [], updatedAt: 2000, updatedBy: "tab" };
+  async function sendRetractable() {
+    const retract = vi.fn<ConversationApi["retract"]>(async () => ({ draft: restored }));
+    const { controller, session } = await mount(fakeApi({ retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    await flush();
+    return { controller, session, retract };
+  }
+
+  it("取り消せる発言を送ると「送りました。u で取り消せます」を出し、u を押すとその発言を取り消して、戻った文で入力欄を開く", async () => {
+    const { controller, retract } = await sendRetractable();
+    const notice = controller.snapshot().notice;
+    act(() => controller.closePrompt());
+
+    key(main(), "u");
+    await flush();
+
+    expect({
+      notice,
+      retracted: retract.mock.calls,
+      prompt: prompt().state.doc.toString(),
+    }).toEqual({
+      notice: { message: "送りました。u で取り消せます", kind: "info" },
+      retracted: [["c1", "message-id"]],
+      prompt: "直して",
+    });
+  });
+
+  it.each([
+    { order: ["dd", "send"], undone: "送った発言を取り消す" },
+    { order: ["send", "dd"], undone: "預けた指示を預け直す" },
+  ] as const)(
+    "$order の順に操作して u を押すと、あとの操作を戻して$undone",
+    async ({ order, undone }) => {
+      const api = persistentQueueApi({
+        id: "queue-1",
+        text: "後の指示",
+        images: [],
+        position: 1,
+        stockItemId: null,
+        clientId: null,
+        createdAt: 0,
+      });
+      const retract = vi.fn<ConversationApi["retract"]>(async () => ({ draft: restored }));
+      api.retract = retract;
+      const { controller, session } = await mount(api);
+      const operations = {
+        dd: async () => {
+          const view = main();
+          const row = Array.from({ length: view.state.doc.lines }, (_, i) =>
+            view.state.doc.line(i + 1),
+          ).find((line) => line.text === "届く前の指示: 後の指示")!;
+          act(() => view.dispatch({ selection: { anchor: row.from } }));
+          key(view, "d");
+          key(view, "d");
+          await flush();
+        },
+        send: async () => {
+          key(main(), "i");
+          await act(async () => {
+            await controller.submitPrompt("直して");
+          });
+          act(() => session.receiveEvent(sent));
+          act(() => controller.closePrompt());
+        },
+      };
+      for (const operation of order) await operations[operation]();
+
+      key(main(), "u");
+      await flush();
+
+      expect({
+        retracted: retract.mock.calls.length > 0,
+        requeued: vi.mocked(api.send).mock.calls.some(([, body]) => body.restoreDraft),
+      }).toEqual(
+        undone === "送った発言を取り消す"
+          ? { retracted: true, requeued: false }
+          : { retracted: false, requeued: true },
+      );
+    },
+  );
+
+  it("送ったあとに入力欄に書いた文は、u で取り消す前に書きかけとして保存する", async () => {
+    const calls: string[] = [];
+    const retract = vi.fn<ConversationApi["retract"]>(async () => {
+      calls.push("retract");
+      return { draft: restored };
+    });
+    let saved = () => {};
+    const saveDraft = vi.fn<ConversationApi["saveDraft"]>(async (_id, body) => {
+      calls.push(`save:${body.text}`);
+      await new Promise<void>((resolve) => {
+        saved = resolve;
+      });
+      calls.push("saved");
+      return {
+        draft: { ...body, updatedAt: body.editedAt, updatedBy: body.clientId },
+        applied: true,
+      };
+    });
+    const { controller, session } = await mount(fakeApi({ retract, saveDraft }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    type(prompt(), "書き足す");
+    act(() => controller.closePrompt());
+
+    key(main(), "u");
+    await flush();
+    await act(async () => saved());
+    await flush();
+
+    expect(calls).toEqual(["save:書き足す", "saved", "retract"]);
+  });
+
+  const retractPending = "送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます";
+  function pendingRetract(draft: Draft | null) {
+    let respond = () => {};
+    let refuse = () => {};
+    const retract = vi.fn<ConversationApi["retract"]>(
+      () =>
+        new Promise((resolve, reject) => {
+          respond = () => resolve({ draft });
+          refuse = () =>
+            reject(new ConversationApiError(409, "conflict", "取り消せる時間を過ぎました"));
+        }),
+    );
+    return { retract, respond: () => respond(), refuse: () => refuse() };
+  }
+
+  it("u の応答を待つあいだは、i を押しても入力欄を開かずに取り消し中の案内を出し、応答が届くと戻った文で入力欄を開く", async () => {
+    const pending = pendingRetract(restored);
+    const { controller, session } = await mount(fakeApi({ retract: pending.retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    act(() => controller.closePrompt());
+    key(main(), "u");
+    await flush();
+
+    key(main(), "i");
+    const waiting = {
+      prompt: controller.snapshot().prompt?.label ?? null,
+      notice: controller.snapshot().notice,
+    };
+    await act(async () => pending.respond());
+    await flush();
+
+    expect({ waiting, prompt: prompt().state.doc.toString() }).toEqual({
+      waiting: { prompt: null, notice: { message: retractPending, kind: "error" } },
+      prompt: "直して",
+    });
+  });
+
+  it("u の応答を待つあいだは、確定事項の入力欄を開かずに取り消し中の案内を出す", async () => {
+    const pending = pendingRetract(restored);
+    const { controller, session } = await mount(fakeApi({ retract: pending.retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    act(() => controller.closePrompt());
+    key(main(), "u");
+    await flush();
+
+    act(() => session.proposeFinish("確定事項の案", async () => {}));
+    const waiting = {
+      prompt: controller.snapshot().prompt?.label ?? null,
+      notice: controller.snapshot().notice,
+    };
+    await act(async () => pending.respond());
+    await flush();
+
+    expect(waiting).toEqual({ prompt: null, notice: { message: retractPending, kind: "error" } });
+  });
+
+  it("u を押してから応答が届くまでは、取り消す前の書きかけの保存の最中も含めて、開いたままの入力欄に書けず、書きかけの文を送れない", async () => {
+    const pending = pendingRetract({ ...restored, text: "書き足す\n\n直して" });
+    let saved = () => {};
+    const saveDraft = vi.fn<ConversationApi["saveDraft"]>(async (_id, body) => {
+      await new Promise<void>((resolve) => {
+        saved = resolve;
+      });
+      return {
+        draft: { ...body, updatedAt: body.editedAt, updatedBy: body.clientId },
+        applied: true,
+      };
+    });
+    const api = fakeApi({ retract: pending.retract, saveDraft });
+    const { controller, session } = await mount(api);
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    type(prompt(), "書き足す");
+    act(() => controller.focus("main"));
+    key(main(), "u");
+    await flush();
+
+    type(prompt(), "、途中");
+    const typed = prompt().state.doc.toString();
+    await act(async () => {
+      await controller.submitPrompt("書き足す");
+    });
+    const notice = controller.snapshot().notice;
+    await act(async () => saved());
+    await flush();
+    await act(async () => pending.respond());
+    await flush();
+
+    expect({
+      typed,
+      notice,
+      sent: vi.mocked(api.send).mock.calls.map(([, body]) => body.text),
+      prompt: prompt().state.doc.toString(),
+    }).toEqual({
+      typed: "書き足す",
+      notice: { message: retractPending, kind: "error" },
+      sent: ["直して"],
+      prompt: "書き足す\n\n直して",
+    });
+  });
+
+  it("まとめて貼った画像を貼り終える前に u を押すと、まだ送り始めていない画像も送って書きかけに入れ、すべて届いてから書きかけを保存し、そのあとで取り消しを送る", async () => {
+    const calls: string[] = [];
+    const uploaded = new Map<string, () => void>();
+    const upload = vi.fn<ConversationApi["upload"]>(
+      (_id, file) =>
+        new Promise((resolve) => {
+          uploaded.set(file.name, () => resolve({ image: { id: file.name.replace(".png", "") } }));
+        }),
+    );
+    const saveDraft = vi.fn<ConversationApi["saveDraft"]>(async (_id, body) => {
+      calls.push(`save:${body.text}:${body.images.join(",")}`);
+      return {
+        draft: { ...body, updatedAt: body.editedAt, updatedBy: body.clientId },
+        applied: true,
+      };
+    });
+    const retract = vi.fn<ConversationApi["retract"]>(async () => {
+      calls.push("retract");
+      return { draft: restored };
+    });
+    const { controller, session } = await mount(fakeApi({ upload, saveDraft, retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    act(() => {
+      fireEvent.paste(prompt().contentDOM, {
+        clipboardData: {
+          files: [
+            new File(["image"], "image-1.png", { type: "image/png" }),
+            new File(["image"], "image-2.png", { type: "image/png" }),
+          ],
+        },
+      });
+    });
+    act(() => controller.focus("main"));
+
+    key(main(), "u");
+    await flush();
+    await act(async () => uploaded.get("image-1.png")?.());
+    await flush();
+    const first = { uploads: upload.mock.calls.map(([, file]) => file.name), calls: [...calls] };
+    await act(async () => uploaded.get("image-2.png")?.());
+    await flush();
+
+    expect({ first, calls }).toEqual({
+      first: { uploads: ["image-1.png", "image-2.png"], calls: [] },
+      calls: ["save::image-1,image-2", "retract"],
+    });
+  });
+
+  it("画像を貼り終える前に u を押すと、画像が届くまでのあいだも、開いたままの入力欄に書けず、書きかけを送れず、新しく貼った画像を送らない", async () => {
+    let uploaded = () => {};
+    const upload = vi
+      .fn<ConversationApi["upload"]>(async () => ({ image: { id: "image-2" } }))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            uploaded = () => resolve({ image: { id: "image-1" } });
+          }),
+      );
+    const retract = vi.fn<ConversationApi["retract"]>(async () => ({ draft: restored }));
+    const api = fakeApi({ upload, retract });
+    const { controller, session } = await mount(api);
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    const paste = (name: string) =>
+      act(() => {
+        fireEvent.paste(prompt().contentDOM, {
+          clipboardData: { files: [new File(["image"], name, { type: "image/png" })] },
+        });
+      });
+    paste("image-1.png");
+    act(() => controller.focus("main"));
+    key(main(), "u");
+    await flush();
+
+    type(prompt(), "途中");
+    const typed = prompt().state.doc.toString();
+    await act(async () => {
+      await controller.submitPrompt("書き換え");
+    });
+    paste("image-2.png");
+    await flush();
+    const notice = controller.snapshot().notice;
+    await act(async () => uploaded());
+    await flush();
+
+    expect({
+      typed,
+      notice,
+      sent: vi.mocked(api.send).mock.calls.map(([, body]) => body.text),
+      uploads: upload.mock.calls.map(([, file]) => file.name),
+      retracted: retract.mock.calls,
+    }).toEqual({
+      typed: "",
+      notice: { message: retractPending, kind: "error" },
+      sent: ["直して"],
+      uploads: ["image-1.png"],
+      retracted: [["c1", "message-id"]],
+    });
+  });
+
+  it("u で取り消せなかったら、入力欄を開いて書けるように戻す", async () => {
+    const pending = pendingRetract(null);
+    const { controller, session } = await mount(fakeApi({ retract: pending.retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    act(() => controller.closePrompt());
+    key(main(), "u");
+    await flush();
+    await act(async () => pending.refuse());
+    await flush();
+
+    key(main(), "i");
+    type(prompt(), "書き直す");
+
+    expect(prompt().state.doc.toString()).toBe("書き直す");
+  });
+
+  it("書きかけを保存できずに u で取り消せなかったあと、もう一度 u を押すと取り消しを送る", async () => {
+    const saveDraft = vi
+      .fn<ConversationApi["saveDraft"]>()
+      .mockRejectedValueOnce(
+        new ConversationApiError(503, "runner_unavailable", "サーバーにつながりません"),
+      )
+      .mockImplementation(async (_id, body) => ({
+        draft: { ...body, updatedAt: body.editedAt, updatedBy: body.clientId },
+        applied: true,
+      }));
+    const retract = vi.fn<ConversationApi["retract"]>(async () => ({ draft: restored }));
+    const { controller, session } = await mount(fakeApi({ saveDraft, retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    type(prompt(), "書き足す");
+    act(() => controller.focus("main"));
+    key(main(), "u");
+    await flush();
+    const refused = retract.mock.calls.length;
+
+    key(main(), "u");
+    await flush();
+
+    expect({ refused, retracted: retract.mock.calls }).toEqual({
+      refused: 0,
+      retracted: [["c1", "message-id"]],
+    });
+  });
+
+  it("u の応答を待つあいだにもう一度 u を押しても、取り消しを 2 度送らない", async () => {
+    const pending = pendingRetract(restored);
+    const { controller, session } = await mount(fakeApi({ retract: pending.retract }));
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    act(() => controller.closePrompt());
+    key(main(), "u");
+    await flush();
+
+    key(main(), "u");
+    await flush();
+    await act(async () => pending.respond());
+    await flush();
+
+    expect({
+      retracted: pending.retract.mock.calls,
+      prompt: prompt().state.doc.toString(),
+    }).toEqual({ retracted: [["c1", "message-id"]], prompt: "直して" });
+  });
+
+  it("AI の最初の記録が届くと「送りました。u で取り消せます」を消す", async () => {
+    const { controller, session } = await sendRetractable();
+    const before = controller.snapshot().notice?.message;
+
+    act(() =>
+      session.receiveEvent({
+        seq: 2,
+        createdAt: 2000,
+        type: "assistant_text",
+        payload: { text: "見ます", parent_tool_use_id: null },
+      }),
+    );
+
+    expect({ before, after: controller.snapshot().notice }).toEqual({
+      before: "送りました。u で取り消せます",
+      after: null,
+    });
+  });
+
+  it("取り消してから送り直すと、送り直した発言の案内を送り直しから 5 秒まで出す", async () => {
+    const clock = fakeClock();
+    const retract = vi.fn<ConversationApi["retract"]>(async () => ({ draft: restored }));
+    const { controller, session } = await mount(
+      fakeApi({ retract }),
+      [],
+      clock.schedule,
+      () => clock.time,
+    );
+    key(main(), "i");
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent(sent));
+    await clock.advance(1000);
+    act(() => controller.closePrompt());
+    key(main(), "u");
+    await flush();
+    act(() =>
+      session.receiveEvent({
+        seq: 2,
+        createdAt: 2000,
+        type: "retracted",
+        payload: { seq: 1, client_id: "message-id" },
+      }),
+    );
+    await act(async () => {
+      await controller.submitPrompt("直して");
+    });
+    act(() => session.receiveEvent({ ...sent, seq: 3, createdAt: 2000 }));
+
+    await clock.advance(4999);
+    const before = controller.snapshot().notice?.message;
+    await clock.advance(1);
+
+    expect({
+      retracted: retract.mock.calls.length,
+      before,
+      after: controller.snapshot().notice,
+    }).toEqual({ retracted: 1, before: "送りました。u で取り消せます", after: null });
+  });
+
+  it("取り消しの記録が届くと、取り消した発言とその番の書きかけの返事を会話に出さない", async () => {
+    const { session } = await sendRetractable();
+    act(() => session.delta("書きかけの返事"));
+    await flush();
+    const before = main().state.doc.toString();
+
+    act(() =>
+      session.receiveEvent({
+        seq: 2,
+        createdAt: 2000,
+        type: "retracted",
+        payload: { seq: 1, client_id: "message-id" },
+      }),
+    );
+    await flush();
+
+    expect({ before, after: main().state.doc.toString() }).toEqual({
+      before: "あなた\n直して\nAI\n書きかけの返事",
+      after: "",
     });
   });
 });

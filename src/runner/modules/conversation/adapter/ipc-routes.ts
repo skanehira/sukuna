@@ -184,6 +184,9 @@ export function createIpcRoutes(
     );
     return p.receipt_metadata ? result.map((value) => ({ ...value, duplicate })) : result;
   });
+  route("/conversations/:id/messages/:clientId/retract", empty, (id, _p, params, cancelled) =>
+    runtime.retract(id, params.clientId ?? "", cancelled),
+  );
   route("/conversations/:id/queue/deliver", empty, (id, _p, _params, cancelled) =>
     runtime.deliverQueue(id, cancelled),
   );

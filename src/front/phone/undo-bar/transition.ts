@@ -8,7 +8,8 @@ export type UndoBarEvent =
   | { type: "request"; operation: "reply"; undoable: boolean }
   | { type: "close" }
   | { type: "timeout" }
-  | { type: "response"; operation: UndoRequestKind }
+  | { type: "response"; operation: Exclude<UndoRequestKind, "reply"> }
+  | { type: "response"; operation: "reply"; queued: boolean }
   | { type: "failure"; operation: UndoRequestKind; message: string }
   | { type: "open" }
   | { type: "reopen" }
@@ -80,6 +81,8 @@ export function transitionUndoBar(state: UndoBarState, event: UndoBarEvent): Und
     case "timeout":
       return { state: emptyUndoBar, effects: [] };
     case "response":
+      if (event.operation === "reply" && event.queued && state.operation === "reply")
+        return cleared;
       return event.operation === state.operation
         ? { state: { ...state, acknowledged: true }, effects: [] }
         : unchanged(state);

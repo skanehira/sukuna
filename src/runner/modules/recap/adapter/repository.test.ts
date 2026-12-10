@@ -43,6 +43,42 @@ it("US-073: 開発者の発言の後に前の番の文章の質問を足して�
   ]);
 });
 
+it("文章の質問のあとに送った発言を取り消すと、その質問は未回答の質問に残る", () => {
+  const event = database.sqlite.prepare(
+    "INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES ('c',?,?,?,1)",
+  );
+  database.sqlite
+    .prepare("INSERT INTO questions (id,conversation_id,seq,kind,text) VALUES (?,'c',?,'text',?)")
+    .run("asked", 1, "どちらにしますか");
+  event.run(2, "user_message", JSON.stringify({ text: "A で", origin: "developer", images: [] }));
+  event.run(3, "retracted", JSON.stringify({ seq: 2, client_id: "reply" }));
+
+  const store = new SqliteConversationStore(database.sqlite, database.directories.state);
+  expect(createRunnerRecapRepository(database.db, store).questions("c")).toEqual([
+    { id: "asked", text: "どちらにしますか" },
+  ]);
+});
+
+it("取り消した返事を送り直すと、ほかの会話の取り消しに関わらず、文章の質問は答え済みになる", () => {
+  database.sqlite
+    .prepare("INSERT INTO conversations (id,project_id,kind,cwd) VALUES ('d','p','chat','/p')")
+    .run();
+  const event = database.sqlite.prepare(
+    "INSERT INTO conversation_events (conversation_id,seq,type,payload,created_at) VALUES (?,?,?,?,1)",
+  );
+  database.sqlite
+    .prepare("INSERT INTO questions (id,conversation_id,seq,kind,text) VALUES (?,'c',?,'text',?)")
+    .run("asked", 1, "どちらにしますか");
+  const reply = JSON.stringify({ text: "A で", origin: "developer", images: [] });
+  event.run("c", 2, "user_message", reply);
+  event.run("c", 3, "retracted", JSON.stringify({ seq: 2, client_id: "reply" }));
+  event.run("c", 4, "user_message", reply);
+  event.run("d", 1, "retracted", JSON.stringify({ seq: 4, client_id: "other" }));
+
+  const store = new SqliteConversationStore(database.sqlite, database.directories.state);
+  expect(createRunnerRecapRepository(database.db, store).questions("c")).toEqual([]);
+});
+
 it("書き直しを頼んだ質問が保存されていないときは、書き直した番の質問を足す", () => {
   database.sqlite
     .prepare(

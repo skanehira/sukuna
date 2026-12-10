@@ -72,3 +72,14 @@ export function createMessageHandler(deps: MessageDependencies): Handler {
     );
   };
 }
+
+export function createRetractHandler(deps: Pick<MessageDependencies, "runner">): Handler {
+  return async (c) => {
+    const result = await deps.runner.call(
+      "POST",
+      `/conversations/${encodeURIComponent(c.req.param("id")!)}/messages/${encodeURIComponent(c.req.param("clientMessageId")!)}/retract`,
+    );
+    if (result.isErr()) return c.json({ error: result.error }, 503);
+    return Response.json(result.value.body, { status: result.value.status });
+  };
+}

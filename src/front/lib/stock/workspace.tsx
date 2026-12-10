@@ -44,6 +44,7 @@ type UndoEntry = {
   id: string;
   waiting: boolean;
   restoring: boolean;
+  claim?: number;
 };
 const definitiveCancelFailure = (error: unknown) =>
   error instanceof ConversationApiError && [400, 401, 403, 404, 409].includes(error.status);
@@ -87,6 +88,7 @@ export function createStockWorkspace({
   function confirmCancellation(entry: UndoEntry) {
     if (entry.order <= latestCancellation) return;
     latestCancellation = entry.order;
+    entry.claim = controller.claimUndo();
     undo = entry;
     for (const order of unconfirmed.keys())
       if (order <= latestCancellation) unconfirmed.delete(order);
@@ -589,7 +591,8 @@ export function createStockWorkspace({
             return true;
           }
           const entry = undo;
-          if (!entry) return false;
+          if (!entry || entry.claim === undefined || !controller.latestUndo(entry.claim))
+            return false;
           if (entry.restoring) return true;
           entry.restoring = true;
           try {

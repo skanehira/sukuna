@@ -69,6 +69,11 @@ export const backgroundTaskCountedValues = [
   "stopped",
 ] as const;
 export type BackgroundTaskCounted = (typeof backgroundTaskCountedValues)[number];
+export const retractBeforeSchema = z.object({
+  run_state: runStateSchema,
+  stop_reason: stopReasonSchema.nullable(),
+  resets_at: z.number().nullable(),
+});
 const event = <T extends string, S extends z.ZodType>(type: T, payload: S) =>
   z.object({ type: z.literal(type), payload, sdkUuid: z.string().nullable().optional() });
 export const eventSchema = z.discriminatedUnion("type", [
@@ -99,6 +104,14 @@ export const eventSchema = z.discriminatedUnion("type", [
             }),
           ]),
         )
+        .optional(),
+      retract: z
+        .object({
+          sdk_uuid: z.string(),
+          resume_at: z.string().nullable(),
+          first: z.boolean(),
+          before: retractBeforeSchema,
+        })
         .optional(),
     }),
   ),
@@ -218,6 +231,7 @@ export const eventSchema = z.discriminatedUnion("type", [
     }),
   ),
   event("resumed", z.object({ by: z.enum(["developer", "usage_limit", "flow"]) })),
+  event("retracted", z.object({ seq: z.number().int().positive(), client_id: z.string() })),
   event("auto_closed", z.object({ issues: z.array(z.number().int().positive()) })),
   event(
     "background_tasks",
@@ -250,6 +264,7 @@ export function startsAssistantResponse(type: ConversationEvent["type"]): boolea
 export function endsPartialReply(event: ConversationEvent): boolean {
   return (
     event.type === "turn_end" ||
+    event.type === "retracted" ||
     (event.type === "assistant_text" && event.payload.parent_tool_use_id === null)
   );
 }

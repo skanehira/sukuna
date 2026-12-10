@@ -38,3 +38,17 @@ it("自分の発言がなければ末尾、空の会話では未読も直近も�
     tail: true,
   });
 });
+it("既読の後に取り消しの記録しか無ければ、未読の位置にせず最後の自分の発言で開く", () => {
+  expect(
+    openPosition(
+      [
+        { seq: 1, type: "user_message" },
+        { seq: 2, type: "assistant_text" },
+        { seq: 3, type: "turn_end" },
+        { seq: 5, type: "retracted" },
+      ],
+      3,
+      false,
+    ),
+  ).toEqual({ seq: 1, unreadSeq: null, recent: false, tail: false });
+});

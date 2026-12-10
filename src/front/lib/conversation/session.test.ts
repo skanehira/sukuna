@@ -61,6 +61,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
       data.draft = null;
       return { result: "delivered", queueItem: null };
     },
+    retract: async () => ({ draft: null }),
     saveDraft: async (_id, body) => {
       data.draft =
         body.text || body.images.length

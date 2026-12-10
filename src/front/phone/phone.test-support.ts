@@ -161,6 +161,7 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
       data.draft = null;
       return { result: "delivered", queueItem: null };
     }),
+    retract: vi.fn<ConversationApi["retract"]>(async () => ({ draft: null })),
     saveDraft: vi.fn<ConversationApi["saveDraft"]>(async (_id, body) => {
       if (data.draft && data.draft.updatedAt >= body.editedAt)
         return { draft: structuredClone(data.draft), applied: false };
@@ -183,8 +184,8 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
     editQueue: vi.fn(async () => ({})),
     deleteQueue: vi.fn(async () => {}),
     sendStock: vi.fn(async () => ({})),
-    upload: vi.fn(async () => ({ image: { id: "img" } })),
-    commands: vi.fn(async () => ({ commands: [], loading: false })),
+    upload: vi.fn<ConversationApi["upload"]>(async () => ({ image: { id: "img" } })),
+    commands: vi.fn<ConversationApi["commands"]>(async () => ({ commands: [], loading: false })),
     files: vi.fn(async () => ({ files: [], truncated: false })),
     directory: vi.fn(async () => ({ entries: [] }) as never),
   } satisfies ConversationApi;

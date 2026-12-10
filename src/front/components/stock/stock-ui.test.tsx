@@ -332,6 +332,26 @@ it("矩形で二行を選ぶと両行の同じ桁を引用し、取り消しとu
   }
 });
 
+it("印を dd で取り消したあとに、ほかの取り消せる操作 (送った発言など) をすると、u は印を戻さない", async () => {
+  const f = await fixture();
+  try {
+    f.focus(0, 1);
+    await f.press(" ", "c");
+    await f.submit("指示を保存");
+    await f.press("d", "d");
+    f.controller.claimUndo();
+
+    await f.press("u");
+
+    expect({
+      cancelled: f.api.cancel.mock.calls.length,
+      restored: f.api.restore.mock.calls,
+    }).toEqual({ cancelled: 1, restored: [] });
+  } finally {
+    f.close();
+  }
+});
+
 it("選ばない場合は行を引用し、印のEnterでストックへ移って編集できる", async () => {
   const f = await fixture();
   try {

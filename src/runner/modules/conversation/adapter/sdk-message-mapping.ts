@@ -83,6 +83,8 @@ const messageSchema = z.looseObject({
   error: z.string().optional(),
   model: z.string().optional(),
   fast_mode_state: z.string().optional(),
+  command_uuid: z.string().optional(),
+  state: z.string().optional(),
   message: z
     .object({
       content: z.array(blockSchema),
@@ -223,6 +225,8 @@ export function mapSdkMessage(
     ];
   }
   if (m.type === "stream_event") return streamOutputs(m.event, parentToolUseId);
+  if (m.type === "command_lifecycle" && m.state === "started" && m.command_uuid)
+    return [{ kind: "prompt_started", uuid: m.command_uuid }];
   if (m.type === "assistant") {
     const outputs: AgentOutput[] = m.error ? [{ kind: "assistant_error", error: m.error }] : [];
     for (const [index, block] of (m.message?.content ?? []).entries()) {

@@ -413,6 +413,16 @@ describe("タイムライン相談の配達", () => {
             ? [{ client_id: "interrupt", result: "delivered", received_at: 100000 }]
             : []),
         ],
+        ...(mode === "direct"
+          ? {
+              retract: {
+                sdk_uuid: "session-1",
+                resume_at: null,
+                first: true,
+                before: { run_state: "idle", stop_reason: null, resets_at: null },
+              },
+            }
+          : {}),
       });
       expect({
         queue: f.store.queue(id),

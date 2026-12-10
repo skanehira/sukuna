@@ -35,6 +35,7 @@ import type Database from "better-sqlite3";
 import {
   answersSchema,
   eventSchema,
+  retractBeforeSchema,
   type ConversationEvent,
   type StoredEvent,
 } from "../../../../shared/events";
@@ -59,7 +60,7 @@ import type {
 } from "../domain/conversation-store";
 const acceptedInputPrefix = "runner-accepted-input:";
 const firstUserMessage =
-  "NOT EXISTS (SELECT 1 FROM conversation_events WHERE conversation_id=? AND type='user_message' AND seq<?)";
+  "NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id=? AND u.type='user_message' AND u.seq<? AND NOT EXISTS (SELECT 1 FROM conversation_events r WHERE r.conversation_id=u.conversation_id AND r.type='retracted' AND json_extract(r.payload, '$.seq')=u.seq))";
 const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, session_id AS sessionId, cwd, worktree_id AS worktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
 export class SqliteConversationStore implements ConversationStore {
   private sqlite: Database.Database;
@@ -325,6 +326,54 @@ export class SqliteConversationStore implements ConversationStore {
   session(id: string, sessionId: string): void {
     this.sqlite.prepare("UPDATE conversations SET session_id = ? WHERE id = ?").run(sessionId, id);
   }
+  retractedClient(id: string, clientId: string): boolean {
+    return (
+      this.sqlite
+        .prepare(
+          "SELECT 1 FROM conversation_events WHERE conversation_id = ? AND type = 'retracted' AND json_extract(payload, '$.client_id') = ? LIMIT 1",
+        )
+        .get(id, clientId) !== undefined
+    );
+  }
+  retractedMessage(id: string, seq: number): boolean {
+    return (
+      this.sqlite
+        .prepare(
+          "SELECT 1 FROM conversation_events WHERE conversation_id = ? AND type = 'retracted' AND json_extract(payload, '$.seq') = ? LIMIT 1",
+        )
+        .get(id, seq) !== undefined
+    );
+  }
+  pendingRebuild(id: string): { sessionAt: string; dropsTurn: string } | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT json_extract(m.payload, '$.retract.resume_at') AS sessionAt, json_extract(m.payload, '$.retract.sdk_uuid') AS dropsTurn
+         FROM conversation_events r JOIN conversation_events m ON m.conversation_id = r.conversation_id AND m.seq = json_extract(r.payload, '$.seq')
+         WHERE r.conversation_id = ? AND r.type = 'retracted'
+           AND NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id = r.conversation_id AND u.type = 'user_message' AND u.seq > r.seq)
+         ORDER BY r.seq DESC LIMIT 1`,
+      )
+      .get(id) as { sessionAt: string | null; dropsTurn: string | null } | undefined;
+    return row?.sessionAt && row.dropsTurn
+      ? { sessionAt: row.sessionAt, dropsTurn: row.dropsTurn }
+      : null;
+  }
+  resumePoint(id: string): string | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT sdk_uuid AS sdkUuid FROM conversation_events WHERE conversation_id = ? AND sdk_uuid IS NOT NULL
+           AND ((type IN ('assistant_text', 'tool_use') AND json_extract(payload, '$.parent_tool_use_id') IS NULL)
+             OR (type = 'tool_result' AND json_type(payload, '$.parent_tool_use_id') IS NULL))
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(id) as { sdkUuid: string } | undefined;
+    return row ? row.sdkUuid.replace(/:(?:text|tool|result):\d+$/, "") : null;
+  }
+  forgetSession(id: string): void {
+    this.sqlite
+      .prepare("UPDATE conversations SET session_id = NULL, title = NULL WHERE id = ?")
+      .run(id);
+  }
   backgroundWait(id: string): BackgroundWait | null {
     const row = this.sqlite
       .prepare("SELECT background_wait AS wait FROM conversations WHERE id = ?")
@@ -418,6 +467,15 @@ export class SqliteConversationStore implements ConversationStore {
       )
       .all(id, taskId) as { agentToolUseId: string | null }[];
   }
+  private retractedBefore(id: string, seq: number) {
+    const row = this.sqlite
+      .prepare(
+        "SELECT json_extract(payload, '$.retract.before') AS before FROM conversation_events WHERE conversation_id = ? AND seq = ? AND type = 'user_message'",
+      )
+      .get(id, seq) as { before: string | null } | undefined;
+    if (!row?.before) throw new Error("取り消す発言がありません。");
+    return retractBeforeSchema.parse(JSON.parse(row.before));
+  }
   append(id: string, input: ConversationEvent, now: number): StoredEvent | null {
     return this.withWorkspace(id, () => this.appendUnreserved(id, input, now));
   }
@@ -427,19 +485,23 @@ export class SqliteConversationStore implements ConversationStore {
     if (!c) throw new Error("会話がありません。");
     if (event.sdkUuid && this.recorded(id, event.sdkUuid)) return null;
     const seq = c.lastSeq + 1;
+    const restored =
+      event.type === "retracted" ? this.retractedBefore(id, event.payload.seq) : null;
     this.sqlite
       .prepare(
         "INSERT INTO conversation_events (conversation_id, seq, type, payload, sdk_uuid, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       )
       .run(id, seq, event.type, JSON.stringify(event.payload), event.sdkUuid ?? null, now);
-    const stopReason =
-      event.type === "stopped"
+    const stopReason = restored
+      ? restored.stop_reason
+      : event.type === "stopped"
         ? event.payload.reason
         : event.type === "user_message" || event.type === "resumed"
           ? null
           : c.stopReason;
-    const resetsAt =
-      event.type === "stopped"
+    const resetsAt = restored
+      ? restored.resets_at
+      : event.type === "stopped"
         ? (event.payload.resets_at ?? null)
         : event.type === "user_message" || event.type === "resumed"
           ? null
@@ -450,7 +512,7 @@ export class SqliteConversationStore implements ConversationStore {
       )
       .run(
         seq,
-        nextRunState(c.runState, event),
+        restored ? restored.run_state : nextRunState(c.runState, event),
         stopReason,
         resetsAt,
         event.type === "background_tasks" ? c.lastActivityAt : now,
