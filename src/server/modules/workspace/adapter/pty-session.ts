@@ -171,11 +171,11 @@ function openSession(
 
 type Session = ReturnType<typeof openSession> & {
   id: string;
-  projectId: string;
+  projectId: string | null;
   worktreeId: string | null;
   name: string;
   paths: Set<string>;
-  destinations: Map<string, string>;
+  destinations: Map<string | null, string>;
 };
 
 function directoryAt(path: string): Result<{ cwd: string; key: string }, TerminalError> {
@@ -213,7 +213,7 @@ export function createPtySessions(
     spawn?: typeof spawn;
     stopJobs?: StopTerminalJobs;
     maxRunning?: number;
-    changed?: (projectId: string) => void;
+    changed?: (projectId: string | null) => void;
   } = {},
 ): PtySessions {
   const paths = new Map<string, Session>();
@@ -293,7 +293,7 @@ export function createPtySessions(
             worktreeId: location.worktreeId,
             name: location.name,
             paths: new Set([cwd]),
-            destinations: session?.destinations ?? new Map<string, string>(),
+            destinations: session?.destinations ?? new Map<string | null, string>(),
           });
           if (session) {
             ids.delete(session.id);

@@ -145,6 +145,7 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
     saveHarness: async () => {},
   });
   const projectIndex = async (): Promise<ProjectsResponse> => ({
+    homeTerminals: [],
     urgent: [],
     projects: [...details.values()].map(({ id, name, flowPaused }) => ({
       id,

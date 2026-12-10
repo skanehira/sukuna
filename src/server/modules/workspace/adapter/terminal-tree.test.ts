@@ -86,6 +86,43 @@ describe("左のツリーのターミナルの行", () => {
     expect((await f.request(`/api/terminals/${id}`, "DELETE")).status).toBe(204);
   });
 
+  it("プロジェクトを渡さずに開くとホームのディレクトリで開き、ツリーのホームの行に並べる", async () => {
+    const response = await f.open({ projectId: null, worktreeId: null });
+
+    const opened = terminalOpenedSchema.parse(await response.json());
+    const tree = projectsResponseSchema.parse(
+      await (await f.request("/api/projects", "GET")).json(),
+    );
+    expect({
+      status: response.status,
+      opened,
+      projects: tree.projects.map(({ id, terminals }) => ({ id, terminals })),
+      home: tree.homeTerminals,
+      changed: f.changedProjects,
+    }).toEqual({
+      status: 201,
+      opened: {
+        id: expect.any(String),
+        cwd: f.root,
+        label: "ホームのディレクトリ",
+        conversationId: null,
+        reused: false,
+      },
+      projects: [{ id: "p", terminals: [] }],
+      home: [{ id: opened.id, name: "~" }],
+      changed: [null],
+    });
+  });
+
+  it("プロジェクトを渡さずに worktree か会話を渡すと 400 を返す", async () => {
+    const statuses = await Promise.all([
+      f.open({ projectId: null, worktreeId: "w" }),
+      f.open({ projectId: null, worktreeId: null, conversationId: "c" }),
+    ]);
+
+    expect(statuses.map(({ status }) => status)).toEqual([400, 400]);
+  });
+
   it("ID の無いターミナルを終えようとすると 404 とターミナルが無いことを返す", async () => {
     const response = await f.request("/api/terminals/missing-id", "DELETE");
 

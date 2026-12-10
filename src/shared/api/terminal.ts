@@ -6,12 +6,18 @@ const size = {
 };
 
 const entityId = z.string().min(1);
-export const openTerminalSchema = z.object({
-  projectId: entityId,
-  worktreeId: entityId.nullable(),
-  conversationId: entityId.nullable(),
-  ...size,
-});
+export const openTerminalSchema = z
+  .object({
+    projectId: entityId.nullable(),
+    worktreeId: entityId.nullable(),
+    conversationId: entityId.nullable(),
+    ...size,
+  })
+  .refine(
+    ({ projectId, worktreeId, conversationId }) =>
+      projectId !== null || (worktreeId === null && conversationId === null),
+    { message: "プロジェクトを渡さないときは、worktree と会話も渡せません" },
+  );
 export type OpenTerminalInput = z.infer<typeof openTerminalSchema>;
 
 export const terminalOpenedSchema = z.object({

@@ -7,15 +7,25 @@ import type { TerminalDependencies } from "../domain/terminal-ports";
 
 export function createTerminalLocation(
   database: () => OpenedDatabase["db"],
+  home: string,
 ): TerminalDependencies["location"] {
   return (input) => {
+    const { projectId } = input;
+    if (projectId === null)
+      return ok({
+        projectId: null,
+        worktreeId: null,
+        path: home,
+        label: "ホームのディレクトリ",
+        name: "~",
+      });
     const outcome = Result.fromThrowable(
       () => {
         const db = database();
         const project = db
           .select({ path: projects.path })
           .from(projects)
-          .where(and(eq(projects.id, input.projectId), isNull(projects.removedAt)))
+          .where(and(eq(projects.id, projectId), isNull(projects.removedAt)))
           .get();
         if (!project)
           return err({ code: "not_found" as const, message: "プロジェクトがありません" });
@@ -28,14 +38,14 @@ export function createTerminalLocation(
                 .where(
                   and(
                     eq(conversations.id, input.conversationId),
-                    eq(conversations.projectId, input.projectId),
+                    eq(conversations.projectId, projectId),
                   ),
                 )
                 .get();
         if (conversation === undefined)
           return err({ code: "not_found" as const, message: "会話がありません" });
         const projectWorktree = and(
-          eq(worktrees.projectId, input.projectId),
+          eq(worktrees.projectId, projectId),
           isNull(worktrees.removedAt),
         );
         const worktree =
@@ -60,7 +70,7 @@ export function createTerminalLocation(
               .get()?.id) ??
           null;
         return ok({
-          projectId: input.projectId,
+          projectId,
           worktreeId: derivedWorktreeId,
           path,
           label:

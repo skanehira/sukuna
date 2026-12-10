@@ -7,7 +7,7 @@ import { ItemWindow } from "../items/ItemWindow";
 import type { RightView } from "../buffer/right-window";
 import { WorktreeWindow, worktreeView } from "../components/worktree-window";
 import { Skeleton } from "../shell/loading";
-import type { ConversationApi } from "./conversation/types";
+import type { Conversation, ConversationApi } from "./conversation/types";
 import type { ConversationCompletion } from "./conversation/completion";
 import { ConversationApiError } from "./conversation/api";
 import { parseRoute, type Route } from "./routes";
@@ -32,7 +32,7 @@ import { connectBrowserTerminal } from "../pages/terminal/terminal-client";
 const recordSchema = z.object({
   opened: terminalOpenedSchema,
   input: openTerminalSchema,
-  projectName: z.string(),
+  projectName: z.string().nullable(),
 });
 const missing = "ターミナルを開いたタブから操作してください。";
 
@@ -84,34 +84,7 @@ export function createWorktreeWorkspace({
   const terminal = {
     connect: connectBrowserTerminal(browser),
     exists: api.terminalExists,
-    async restart(record: TerminalRecord) {
-      const trees = await api.list(record.input.projectId);
-      const item = trees.find(({ path }) => path === record.opened.cwd);
-      if (!item || item.missing) throw new Error("ターミナルの作業ディレクトリが見つかりません");
-      const previous = record.opened.conversationId;
-      const destination = previous ? await findDestination(previous) : null;
-      const conversationId = item.id === null ? null : (destination?.id ?? null);
-      const input = { ...record.input, worktreeId: item.id, conversationId };
-      try {
-        const opened = await api.openTerminal(input);
-        return { ...record, input, opened: { ...opened, conversationId: destination?.id ?? null } };
-      } catch (error) {
-        if (
-          !conversationId ||
-          !(error instanceof ConversationApiError) ||
-          error.status !== 404 ||
-          (await findDestination(conversationId))
-        )
-          throw error;
-        const withoutDestination = { ...input, conversationId: null };
-        const reopened = await api.openTerminal(withoutDestination);
-        return {
-          ...record,
-          input: withoutDestination,
-          opened: { ...reopened, conversationId: null },
-        };
-      }
-    },
+    restart: createTerminalRestart(api, findDestination),
   };
 
   function Worktrees({ source, opening }: { source: string; opening: number }) {
@@ -161,8 +134,8 @@ export function createWorktreeWorkspace({
     selection,
     openFromTree: async (
       target: {
-        projectId: string;
-        projectName: string;
+        projectId: string | null;
+        projectName: string | null;
         worktreeId: string | null;
       },
       beforeShow: () => void,
@@ -242,7 +215,8 @@ export function createWorktreeWorkspace({
     },
     screenProject(route: Route): StartProject | null {
       const record = route.kind === "terminal" && route.id ? read(route.id) : undefined;
-      return record ? { id: record.input.projectId, name: record.projectName } : null;
+      if (!record || record.input.projectId === null || record.projectName === null) return null;
+      return { id: record.input.projectId, name: record.projectName };
     },
     renderRight(view: RightView) {
       if (view.view !== worktreeView) return null;
@@ -250,5 +224,41 @@ export function createWorktreeWorkspace({
       const opening = controller.right.openingRevision();
       return <Worktrees key={`${source}:${opening}`} source={source} opening={opening} />;
     },
+  };
+}
+
+export function createTerminalRestart(
+  api: Pick<WorktreeApi, "list" | "openTerminal">,
+  findDestination: (id: string) => Promise<Pick<Conversation, "id"> | null>,
+) {
+  return async function restart(record: TerminalRecord): Promise<TerminalRecord> {
+    const { projectId } = record.input;
+    if (projectId === null) return { ...record, opened: await api.openTerminal(record.input) };
+    const trees = await api.list(projectId);
+    const item = trees.find(({ path }) => path === record.opened.cwd);
+    if (!item || item.missing) throw new Error("ターミナルの作業ディレクトリが見つかりません");
+    const previous = record.opened.conversationId;
+    const destination = previous ? await findDestination(previous) : null;
+    const conversationId = item.id === null ? null : (destination?.id ?? null);
+    const input = { ...record.input, worktreeId: item.id, conversationId };
+    try {
+      const opened = await api.openTerminal(input);
+      return { ...record, input, opened: { ...opened, conversationId: destination?.id ?? null } };
+    } catch (error) {
+      if (
+        !conversationId ||
+        !(error instanceof ConversationApiError) ||
+        error.status !== 404 ||
+        (await findDestination(conversationId))
+      )
+        throw error;
+      const withoutDestination = { ...input, conversationId: null };
+      const reopened = await api.openTerminal(withoutDestination);
+      return {
+        ...record,
+        input: withoutDestination,
+        opened: { ...reopened, conversationId: null },
+      };
+    }
   };
 }

@@ -309,7 +309,7 @@ describe("一覧のボード", () => {
   it("プロジェクトが無いときは、ボードを出さずに登録を案内する", async () => {
     const { api, store } = mount();
     await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
-    api.projects.mockResolvedValue({ urgent: [], projects: [] });
+    api.projects.mockResolvedValue({ urgent: [], projects: [], homeTerminals: [] });
     await act(() => store.reload());
     await screen.findByText("プロジェクトがありません。:set からプロジェクトを登録します。", {
       exact: true,

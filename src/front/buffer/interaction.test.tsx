@@ -1382,6 +1382,7 @@ it("（US-068）左のツリーのターミナルの行で Enter を押してタ
   window.sessionStorage.clear();
   const { store, api } = inboxFixture();
   api.projects.mockResolvedValue({
+    homeTerminals: [],
     urgent: [],
     projects: [
       {

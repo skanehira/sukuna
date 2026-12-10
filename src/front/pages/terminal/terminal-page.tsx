@@ -28,8 +28,13 @@ import {
 export type TerminalRecord = {
   opened: TerminalOpened;
   input: OpenTerminalInput;
-  projectName: string;
+  projectName: string | null;
 };
+export function terminalTitle({ projectName, opened }: TerminalRecord): string {
+  return projectName === null
+    ? `ターミナル  ${opened.label}`
+    : `ターミナル  ${projectName} / ${opened.label}`;
+}
 export type TerminalMode = "input" | "normal";
 export type TerminalPort = {
   connect: TerminalConnect;
@@ -104,7 +109,7 @@ export function registerTerminalOpen(
     name: "terminal.open",
     label: "ターミナル",
     group: "そのほか",
-    where: "会話・issue・プロジェクト",
+    where: "共通",
     async run() {
       if (running) return;
       running = true;
@@ -118,20 +123,16 @@ export function registerTerminalOpen(
         }
         const found = await locate(route, "terminal");
         if (controller.screenOpening() !== opening) return;
-        if (!found) {
-          controller.notify("プロジェクトを開いてから使えます", "error");
-          return;
-        }
         const input = {
-          projectId: found.projectId,
-          worktreeId: found.source === "project" ? found.worktreeId : null,
-          conversationId: found.conversationId,
+          projectId: found?.projectId ?? null,
+          worktreeId: found?.source === "project" ? found.worktreeId : null,
+          conversationId: found?.conversationId ?? null,
           cols: 120,
           rows: 40,
         };
         const opened = await open(input);
         if (controller.screenOpening() !== opening) return;
-        await show({ opened, input, projectName: found.projectName });
+        await show({ opened, input, projectName: found?.projectName ?? null });
       } finally {
         running = false;
       }
@@ -217,7 +218,7 @@ export function TerminalPage({
   const normalState = useRef<TerminalNormal>(null);
   const retry = useRef<() => void>(() => {});
   const reopening = useRef(false);
-  const title = `ターミナル  ${record.projectName} / ${record.opened.label}`;
+  const title = terminalTitle(record);
   const id = record.opened.id;
 
   useEffect(() => {

@@ -81,6 +81,7 @@ function initialData(): Data {
   return {
     inbox: board({ urgent: [c1, c2, issueCard("i1", 42, "在庫の引き当て")] }),
     projects: {
+      homeTerminals: [],
       urgent: [],
       projects: [
         {

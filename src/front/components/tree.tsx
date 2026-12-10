@@ -44,11 +44,13 @@ function Sign({ sign, marked, motion }: { sign: CardSign; marked: ReactNode; mot
   );
 }
 
+type TerminalTarget = {
+  projectId: string | null;
+  projectName: string | null;
+  worktreeId: string | null;
+};
 export type TreeTerminalActions = {
-  open(
-    target: { projectId: string; projectName: string; worktreeId: string | null },
-    beforeShow: () => void,
-  ): Promise<void>;
+  open(target: TerminalTarget, beforeShow: () => void): Promise<void>;
   end(id: string): Promise<void>;
 };
 
@@ -87,7 +89,7 @@ function Heading({ label, right }: { label: ReactNode; right: ReactNode }) {
 function treeLines(
   data: ProjectsResponse | null,
   route: Route,
-  openTerminal: (project: ProjectsResponse["projects"][number], worktreeId: string | null) => void,
+  openTerminal: (target: TerminalTarget) => void,
   motion: TreeMotion,
 ): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
@@ -220,18 +222,37 @@ function treeLines(
         ),
         ...project.terminals.map((terminal) =>
           terminalRow(terminal, routeUrl({ kind: "terminal", id: terminal.id }) === current, () =>
-            openTerminal(project, terminal.worktreeId),
+            openTerminal({
+              projectId: project.id,
+              projectName: project.name,
+              worktreeId: terminal.worktreeId,
+            }),
           ),
         ),
       ];
     }) ?? []),
+    ...(data?.homeTerminals.length
+      ? [
+          {
+            kind: "heading" as const,
+            id: "home-terminals",
+            text: "ホーム",
+            node: (mark: PartMarker) => <Heading label={mark("ホーム", 0)} right={null} />,
+          },
+          ...data.homeTerminals.map((terminal) =>
+            terminalRow(terminal, routeUrl({ kind: "terminal", id: terminal.id }) === current, () =>
+              openTerminal({ projectId: null, projectName: null, worktreeId: null }),
+            ),
+          ),
+        ]
+      : []),
     { kind: "heading", text: "アプリ" },
     row("settings", "設定", "/settings"),
     row("help", "ヘルプ", "/help"),
   ];
 }
 function terminalRow(
-  terminal: ProjectsResponse["projects"][number]["terminals"][number],
+  terminal: ProjectsResponse["homeTerminals"][number],
   current: boolean,
   open: () => void | Promise<void>,
 ): LineInfo {
@@ -269,15 +290,10 @@ export function Tree({
 } & TreeMotion) {
   const state = useSyncExternalStore(store.projects.subscribe, store.projects.snapshot);
   const controller = useContext(BufferControllerContext);
-  const openTerminal = (
-    project: ProjectsResponse["projects"][number],
-    worktreeId: string | null,
-  ) => {
+  const openTerminal = (target: TerminalTarget) => {
     const line = controller?.windowPosition("tree")?.line ?? 0;
     return reloadWhenMissing(store, () =>
-      terminals.open({ projectId: project.id, projectName: project.name, worktreeId }, () =>
-        controller?.pushJump("tree", line),
-      ),
+      terminals.open(target, () => controller?.pushJump("tree", line)),
     );
   };
   return (
@@ -356,9 +372,10 @@ export function registerTreeActions(
       const issue = data?.projects
         .flatMap((project) => project.issues)
         .find((value) => `issue:${value.id}` === id);
-      const terminal = data?.projects
-        .flatMap((project) => project.terminals)
-        .find((value) => `terminal:${value.id}` === id);
+      const terminal = [
+        ...(data?.projects.flatMap((project) => project.terminals) ?? []),
+        ...(data?.homeTerminals ?? []),
+      ].find((value) => `terminal:${value.id}` === id);
       if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
         controller.notify(closedIssueNotice(urgent.issue.number), "error");
       else if (conversation)

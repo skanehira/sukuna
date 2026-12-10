@@ -8,7 +8,7 @@ export type TerminalError = {
 };
 
 export type TerminalLocation = {
-  projectId: string;
+  projectId: string | null;
   worktreeId: string | null;
   path: string;
   label: string;
@@ -17,7 +17,7 @@ export type TerminalLocation = {
 
 export type RunningTerminal = {
   id: string;
-  projectId: string;
+  projectId: string | null;
   worktreeId: string | null;
   name: string;
 };

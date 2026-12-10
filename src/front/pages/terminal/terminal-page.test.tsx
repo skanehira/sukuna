@@ -6,7 +6,7 @@ import { ConversationCompletion, type CompletionApi } from "../../lib/conversati
 import { createStockApi } from "../../lib/stock/api";
 import { createWorktreeLocation, worktreeSelection } from "../../lib/worktree-location";
 import { createWorktreeApi } from "../../lib/worktree-api";
-import { createWorktreeWorkspace } from "../../lib/worktree-workspace";
+import { createTerminalRestart, createWorktreeWorkspace } from "../../lib/worktree-workspace";
 import { parseRoute } from "../../lib/routes";
 import type { TerminalOutputFrame } from "../../../shared/api/terminal";
 import { Layout } from "../../buffer/Layout";
@@ -18,6 +18,7 @@ import type { TerminalSurface } from "./terminal-client";
 import {
   createTerminalComposer,
   registerTerminalOpen,
+  terminalTitle,
   TerminalPage,
   type TerminalRecord,
 } from "./terminal-page";
@@ -1020,6 +1021,80 @@ it("プログラムがマウスの報告を使っているあいだは、Normal 
   });
 
   expect(blockAt()).toEqual({ left: "28px", top: "16px", text: "" });
+});
+
+const homeOpened = {
+  id: "term",
+  cwd: "/Users/me",
+  label: "ホームのディレクトリ",
+  conversationId: null,
+  reused: false,
+};
+const homeInput = { projectId: null, worktreeId: null, conversationId: null, cols: 120, rows: 40 };
+
+it("（US-068）プロジェクトを開いていない一覧で Space g を押すと、プロジェクトも worktree も会話も渡さずに開き、ターミナルの画面へ移る", async () => {
+  const controller = new BufferController({ url: "/" });
+  const requests: unknown[] = [];
+  const fetcher = vi.fn<typeof fetch>(async (path, init) => {
+    if (typeof path !== "string") throw new Error("URL は文字列で指定します");
+    if (path !== "/api/terminals" || typeof init?.body !== "string")
+      throw new Error(`予定外の取得先: ${path}`);
+    requests.push(JSON.parse(init.body));
+    return Response.json(homeOpened, { status: 201 });
+  });
+  const workspace = createWorktreeWorkspace({
+    browser: window,
+    controller,
+    api: createWorktreeApi(fetcher),
+    conversations: createConversationApi(fetcher),
+    stock: createStockApi(fetcher),
+    completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
+  });
+  const unregister = workspace.start();
+  try {
+    await controller.run("terminal.open");
+    expect({
+      requests,
+      url: controller.options.url,
+      notice: controller.snapshot().notice,
+      project: workspace.screenProject(parseRoute("/terminals/term")),
+      screen: (await workspace.loadScreen(parseRoute("/terminals/term")))?.kind,
+    }).toEqual({
+      requests: [homeInput],
+      url: "/terminals/term",
+      notice: null,
+      project: null,
+      screen: "ready",
+    });
+  } finally {
+    unregister();
+    window.sessionStorage.removeItem("sukuna:terminal:term");
+  }
+});
+
+it("ホームのディレクトリのターミナルの画面の見出しは、プロジェクト名を付けずに出す", () => {
+  expect(terminalTitle({ ...record, projectName: null, opened: homeOpened })).toBe(
+    "ターミナル  ホームのディレクトリ",
+  );
+});
+
+it("ホームのディレクトリで終わったターミナルを開き直すと、worktree の一覧を読まずに同じ入力で開く", async () => {
+  const api = {
+    list: vi.fn(async () => []),
+    openTerminal: vi.fn(async () => ({ ...homeOpened, id: "next" })),
+  };
+  const restart = createTerminalRestart(api, async () => null);
+  const home = { opened: homeOpened, input: homeInput, projectName: null };
+
+  expect({
+    restarted: await restart(home),
+    listed: api.list.mock.calls,
+    opened: api.openTerminal.mock.calls,
+  }).toEqual({
+    restarted: { ...home, opened: { ...homeOpened, id: "next" } },
+    listed: [],
+    opened: [[homeInput]],
+  });
 });
 
 it("プロジェクトが決まらない一覧で worktree の一覧を開こうとすると、エラーのメッセージを出す", async () => {

@@ -22,6 +22,7 @@ import { fullMotion } from "../components/working-line";
 
 const counts = { decision: 0, instruction: 0, working: 0 };
 const projects: ProjectsResponse = {
+  homeTerminals: [],
   urgent: [],
   projects: [
     {
@@ -171,7 +172,9 @@ it.each([
       expect(window.location.pathname).toBe(destination);
       expect(editor(mainRegion()).state.doc.toString()).toBe(destinationText);
       await act(async () => current.cleanup());
-      let incoming: ProjectsResponse = empty ? { urgent: [], projects: [] } : projects;
+      let incoming: ProjectsResponse = empty
+        ? { urgent: [], projects: [], homeTerminals: [] }
+        : projects;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
       });

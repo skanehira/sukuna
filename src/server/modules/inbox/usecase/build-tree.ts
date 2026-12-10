@@ -54,5 +54,8 @@ export function buildTree(snapshot: InboxSnapshot, deps: InboxDependencies): Pro
         .filter((terminal) => terminal.projectId === p.id)
         .map(({ id, worktreeId, name }) => ({ id, worktreeId, name })),
     })),
+    homeTerminals: terminals
+      .filter((terminal) => terminal.projectId === null)
+      .map(({ id, name }) => ({ id, name })),
   };
 }
