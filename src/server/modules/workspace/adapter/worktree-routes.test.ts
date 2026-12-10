@@ -966,7 +966,7 @@ describe("worktree API", () => {
             conversation: state,
             duplicate: null,
             queuedDuplicate: { result: "queued", queuedId: "new-c-2" },
-            delivered: [{ text: first, images: [] }],
+            delivered: [{ text: first, images: [], uuid: "new-session" }],
             opened: 1,
             image,
           });
@@ -980,7 +980,7 @@ describe("worktree API", () => {
                   : { seq: expect.any(Number) },
             });
           const expected = [
-            { text: first, images: [] },
+            { text: first, images: [], uuid: "new-session" },
             ...(delivery === "resume" || delivery === "timer"
               ? [{ text: "中断したところから続けてください。", images: [] }]
               : []),
@@ -1171,6 +1171,7 @@ describe("worktree API", () => {
           expect(observed.delivered.at(-1)).toEqual({
             text: mode === "queue" ? "queued" : "again",
             images: [{ data: image, mediaType: "image/png" }],
+            ...(mode === "queue" ? {} : { uuid: "new-session" }),
           });
       } finally {
         await runner.close();
@@ -1335,7 +1336,7 @@ describe("worktree API", () => {
         { cwd: target, sessionId: "new-session", resume: true },
       ]);
       expect(observed.delivered).toEqual([
-        { text: "first-hold", images: [] },
+        { text: "first-hold", images: [], uuid: "new-session" },
         { text: "queued", images: [{ data: image, mediaType: "image/png" }] },
       ]);
       const results = runner.runtime.store

@@ -133,11 +133,20 @@ export function Sheet({
   );
 }
 
-export function SheetButton({ label, onPress }: { label: string; onPress: () => void }) {
+export function SheetButton({
+  label,
+  onPress,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
   return (
     <button
       type="button"
-      className="block min-h-11 w-full border-b border-line px-4 text-left text-[15px] active:bg-sel"
+      disabled={disabled}
+      className="block min-h-11 w-full border-b border-line px-4 text-left text-[15px] active:bg-sel disabled:opacity-50"
       onClick={onPress}
     >
       {label}

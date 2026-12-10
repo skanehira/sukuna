@@ -32,6 +32,7 @@ export type AppTool = {
 export type OpenParams = {
   sessionId: string;
   resume: boolean;
+  resumeAt?: { sessionAt: string; dropsTurn: string };
   cwd: string;
   model: "opus" | "sonnet" | "haiku" | null;
   permissionMode: "bypassPermissions" | "default" | "acceptEdits" | "plan";
@@ -68,7 +69,8 @@ export interface AgentPort {
 }
 export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
-  send(msg: { text: string; images: { data: Buffer; mediaType: string }[] }): void;
+  send(msg: { text: string; images: { data: Buffer; mediaType: string }[]; uuid?: string }): void;
+  initialized?(): Promise<Result<void, AgentError>>;
   interrupt(): Promise<void>;
   stopBackgroundTasks(): Promise<void>;
   commands(): Promise<Command[]>;
@@ -145,6 +147,7 @@ export type AgentOutput =
       parentToolUseId: string | null;
     }
   | { kind: "assistant_error"; error: string }
+  | { kind: "prompt_started"; uuid: string }
   | {
       kind: "rate_limit";
       status: "allowed" | "allowed_warning" | "rejected";

@@ -106,6 +106,7 @@ export const agentScriptSchema = z.object({
       }),
     ])
     .optional(),
+  resume_drops_turn: z.literal("refuse").optional(),
   rules: z.array(
     z.object({
       match: z.string(),

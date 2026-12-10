@@ -18,7 +18,7 @@ import {
   type ConversationDependencies,
   type ConversationWorktrees,
 } from "../domain/ports";
-import { createMessageHandler } from "./message-routes";
+import { createMessageHandler, createRetractHandler } from "./message-routes";
 import { startConversation } from "../usecase/start-conversation";
 import { switchWorkspace } from "../usecase/switch-workspace";
 import { prepareMessageAcceptance } from "../usecase/send-message";
@@ -168,6 +168,10 @@ export function createConversationRoutes(
       },
       prepareAcceptance: (id, input) => prepareMessageAcceptance(id, input, deps),
     }),
+  );
+  app.post(
+    "/conversations/:id/messages/:clientMessageId/retract",
+    createRetractHandler({ runner: deps.runner }),
   );
   app.put("/conversations/:id/draft", async (c) => {
     const input = await body(c, saveConversationDraftSchema);

@@ -29,6 +29,7 @@ export function createConversationActions(api: ConversationApi) {
             }),
       });
     },
+    retract: (id: string, clientMessageId: string) => api.retract(id, clientMessageId),
     sendQueue(this: void, id: string, clientMessageId: string): Promise<MessageResult> {
       return api.send(id, { text: "", images: [], mode: "send", clientMessageId });
     },

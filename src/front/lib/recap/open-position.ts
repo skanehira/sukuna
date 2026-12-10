@@ -4,7 +4,10 @@ export function openPosition(
   working: boolean,
 ) {
   const unreadSeq =
-    events.find((event) => event.seq > lastReadSeq && event.type !== "user_message")?.seq ?? null;
+    events.find(
+      (event) =>
+        event.seq > lastReadSeq && event.type !== "user_message" && event.type !== "retracted",
+    )?.seq ?? null;
   const lastUser = events.findLast((event) => event.type === "user_message");
   const tail = working || (unreadSeq === null && !lastUser);
   return {

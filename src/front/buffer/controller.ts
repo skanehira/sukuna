@@ -641,6 +641,16 @@ export class BufferController {
     this.options.notify?.(message, kind);
     this.update({ notice: { message, kind } });
   };
+  private undoClaims = 0;
+  claimUndo(): number {
+    return ++this.undoClaims;
+  }
+  latestUndo(claim: number): boolean {
+    return claim === this.undoClaims;
+  }
+  dismissNotice(message: string): void {
+    if (this.state.notice?.message === message) this.update({ notice: null });
+  }
   clearMessage(event: Pick<KeyboardEvent, "key" | "isComposing">): void {
     if (this.state.notice && !this.state.imageModal && !this.state.modal && clearsMessage(event))
       this.update({ notice: null });

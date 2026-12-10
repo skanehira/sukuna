@@ -146,6 +146,9 @@ export class ScriptedAgent implements AgentPort {
       });
     pushInit();
     let turnsStarted = 0;
+    const rebuildRefused =
+      params.resumeAt !== undefined && this.script.resume_drops_turn === "refuse";
+    if (params.resumeAt && !rebuildRefused) output.push(turnEnd("success"));
     let cancelled = false;
     let release: (() => void) | null = null;
     let running = Promise.resolve();
@@ -497,8 +500,9 @@ export class ScriptedAgent implements AgentPort {
       output.push(turnEnd("error_during_execution"));
       turnOpen = false;
     };
-    const startTurn = (steps: Steps, after: Steps | undefined) => {
+    const startTurn = (steps: Steps, after: Steps | undefined, prompt?: string) => {
       if (turnsStarted++ > 0) pushInit();
+      if (prompt !== undefined) output.push({ kind: "prompt_started", uuid: prompt });
       cancelled = false;
       turnOpen = true;
       turnAbort = new AbortController();
@@ -532,7 +536,7 @@ export class ScriptedAgent implements AgentPort {
     this.progressors.add(progressor);
     return {
       output,
-      send: ({ text }) => {
+      send: ({ text, uuid }) => {
         this.sent.push({ sessionId: params.sessionId, text });
         const rule = this.script.rules.find((r) => new RegExp(r.match).test(text));
         if (playing) {
@@ -546,8 +550,17 @@ export class ScriptedAgent implements AgentPort {
         startTurn(
           rule?.steps ?? this.script.fallback ?? [{ end: "success" }],
           rule?.after_background,
+          uuid,
         );
       },
+      initialized: () =>
+        Promise.resolve(
+          rebuildRefused
+            ? err({
+                message: `Resume rejected by --resume-drops-turn: ${params.resumeAt!.dropsTurn}`,
+              })
+            : ok(undefined),
+        ),
       interrupt: async () => {
         cancelled = true;
         turnAbort.abort();

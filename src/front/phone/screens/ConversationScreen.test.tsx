@@ -10,7 +10,7 @@ import {
   userMessage,
 } from "../phone.test-support";
 import { ConversationApiError } from "../../lib/conversation/api";
-import type { Event } from "../../lib/conversation/types";
+import type { Event, Snapshot } from "../../lib/conversation/types";
 import type { ServerMessage } from "../../../shared/ws";
 import { ConversationScreen } from "./ConversationScreen";
 
@@ -113,6 +113,162 @@ it("未読の先頭がサブエージェントの記録の会話を開くと、�
   }).toEqual({ scrolled: ["ここから未読"], next: "● Agent()" });
 });
 
+it("既読の後にタスクの集合の記録しか無い会話を開くと、「ここから未読」を出さずに最後の自分の発言を画面の上端に出す", async () => {
+  const fixture = conversationFixture(snapshot({ lastReadSeq: 2 }), [
+    userMessage(1, "調べて"),
+    assistantText(2, "調べました"),
+    { type: "background_tasks", payload: { tasks: [] }, seq: 3, createdAt: 3000 } as Event,
+  ]);
+
+  await open(fixture);
+
+  expect({
+    scrolled: scrolled.map((element) => element.textContent),
+    unread: screen.queryByText("ここから未読"),
+  }).toEqual({ scrolled: ["あなた · 1分前調べて"], unread: null });
+});
+
+it("既読の後にサブエージェントの記録しか無い会話を開くと、「ここから未読」を出さずに最後の自分の発言を画面の上端に出す", async () => {
+  const fixture = conversationFixture(snapshot({ lastReadSeq: 2 }), [
+    userMessage(1, "調べて"),
+    {
+      type: "tool_use",
+      payload: { tool_use_id: "a1", name: "Agent", input: {}, parent_tool_use_id: null },
+      seq: 2,
+      createdAt: 2000,
+    } as Event,
+    {
+      type: "assistant_text",
+      payload: { text: "サブエージェントの発言", parent_tool_use_id: "a1" },
+      seq: 3,
+      createdAt: 3000,
+    } as Event,
+  ]);
+
+  await open(fixture);
+
+  expect({
+    scrolled: scrolled.map((element) => element.textContent),
+    unread: screen.queryByText("ここから未読"),
+  }).toEqual({ scrolled: ["あなた · 1分前調べて"], unread: null });
+});
+
+it("既読の後の最初の記録が空のファイルを作った差分の会話を開くと、差分の前に「ここから未読」を出して画面の上端に出す", async () => {
+  const fixture = conversationFixture(snapshot({ lastReadSeq: 2 }), [
+    userMessage(1, "作って"),
+    assistantText(2, "作ります"),
+    {
+      type: "diff",
+      payload: {
+        tool_use_id: "w1",
+        path: "/project/empty.ts",
+        change: "create",
+        hunks: [],
+        content: "",
+        truncated: false,
+      },
+      seq: 3,
+      createdAt: 3000,
+    } as Event,
+  ]);
+
+  await open(fixture);
+
+  expect({
+    scrolled: scrolled.map((element) => element.textContent),
+    divider: screen.getByText("ここから未読").parentElement?.textContent,
+  }).toEqual({ scrolled: ["ここから未読"], divider: "ここから未読/project/empty.ts" });
+});
+
+it("既読の後の最初の記録が選択式の質問の会話を開くと、質問の前に「ここから未読」を出して画面の上端に出す", async () => {
+  const fixture = conversationFixture(snapshot({ lastReadSeq: 2, runState: "waiting_answer" }), [
+    userMessage(1, "期限を決めて"),
+    assistantText(2, "前の回答"),
+    question(3, ["30 分", "1 時間"]),
+  ]);
+
+  await open(fixture);
+
+  expect({
+    scrolled: scrolled.map((element) => element.textContent),
+    divider: screen.getByText("ここから未読").parentElement?.textContent,
+  }).toEqual({
+    scrolled: ["ここから未読"],
+    divider: "ここから未読Q1. 期限はどうしますか?30 分1 時間回答をまとめて送る (0 / 1 件)",
+  });
+});
+
+it("既読の後にサブエージェントの記録と答えを待つ許可の確認しか無い会話を開くと、許可の確認の欄の前に「ここから未読」を出して画面の上端に出す", async () => {
+  const data = snapshot({ lastReadSeq: 2, runState: "waiting_permission" });
+  data.pendingPermission = { requestId: "r1", seq: 4, toolName: "Bash", summary: "rm -rf dist" };
+  const fixture = conversationFixture(data, [
+    userMessage(1, "片付けて"),
+    {
+      type: "tool_use",
+      payload: { tool_use_id: "a1", name: "Agent", input: {}, parent_tool_use_id: null },
+      seq: 2,
+      createdAt: 2000,
+    } as Event,
+    {
+      type: "tool_use",
+      payload: { tool_use_id: "b1", name: "Bash", input: {}, parent_tool_use_id: "a1" },
+      seq: 3,
+      createdAt: 3000,
+    } as Event,
+    {
+      type: "permission_request",
+      payload: { request_id: "r1", tool_name: "Bash", input: {} },
+      seq: 4,
+      createdAt: 4000,
+    } as Event,
+  ]);
+
+  await open(fixture);
+
+  expect({
+    scrolled: scrolled.map((element) => element.textContent),
+    next: screen.getByText("ここから未読").parentElement?.parentElement?.nextElementSibling
+      ?.textContent,
+  }).toEqual({ scrolled: ["ここから未読"], next: "許可の確認: Bash(rm -rf dist)許可する拒否する" });
+});
+
+it("既読の後のサブエージェントの記録に答え済みの許可の確認がある会話を開くと、許可の確認ではなく許可の答えの前に「ここから未読」を出す", async () => {
+  const fixture = conversationFixture(snapshot({ lastReadSeq: 2 }), [
+    userMessage(1, "片付けて"),
+    {
+      type: "tool_use",
+      payload: { tool_use_id: "a1", name: "Agent", input: {}, parent_tool_use_id: null },
+      seq: 2,
+      createdAt: 2000,
+    } as Event,
+    {
+      type: "tool_use",
+      payload: { tool_use_id: "b1", name: "Bash", input: {}, parent_tool_use_id: "a1" },
+      seq: 3,
+      createdAt: 3000,
+    } as Event,
+    {
+      type: "permission_request",
+      payload: { request_id: "r1", tool_name: "Bash", input: {} },
+      seq: 4,
+      createdAt: 4000,
+    } as Event,
+    {
+      type: "permission_decision",
+      payload: { request_id: "r1", behavior: "allow" },
+      seq: 5,
+      createdAt: 5000,
+    } as Event,
+  ]);
+
+  await open(fixture);
+
+  expect({
+    scrolled: scrolled.map((element) => element.textContent),
+    next: screen.getByText("ここから未読").nextElementSibling?.textContent,
+  }).toEqual({ scrolled: ["ここから未読"], next: "● ツールの結果" });
+});
+
 it("（US-050）作業中の会話で「止める」を押すと止める要求を送り、帯の「取り消す」で再開を送る", async () => {
   const fixture = conversationFixture(snapshot({ runState: "working" }), [
     userMessage(1, "実装して"),
@@ -137,6 +293,489 @@ it("（US-050）作業中の会話で「止める」を押すと止める要求�
     text: "AI を止めました。作業は保存され、指示待ちになります",
     resume: [["c1"]],
     bar: null,
+  });
+});
+
+it.each(["chat", "thread"] as const)(
+  "（US-029）%s の会話で返事を送ってから帯の「取り消す」を押すと、送った返事の取り消しを送り、戻った文が入力欄に入る",
+  async (kind) => {
+    const data = snapshot({ kind });
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    fixture.api.retract.mockImplementationOnce(async () => {
+      data.draft = { text: "直して", images: [], updatedAt: 200_000, updatedBy: "phone-tab" };
+      return { draft: data.draft };
+    });
+    await open(fixture);
+    fireEvent.change(replyBox(), { target: { value: "直して" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    const bar = screen.getByRole("status", { name: "取り消しの帯" });
+    const sent = fixture.api.send.mock.calls[0]?.[1].clientMessageId;
+
+    await act(async () => {
+      fireEvent.click(within(bar).getByRole("button", { name: "取り消す" }));
+    });
+
+    expect({
+      text: bar.firstChild?.textContent,
+      retracted: fixture.api.retract.mock.calls,
+      reply: replyBox().value,
+      bar: screen.queryByRole("status", { name: "取り消しの帯" }),
+    }).toEqual({
+      text: "送りました",
+      retracted: [["c1", sent]],
+      reply: "直して",
+      bar: null,
+    });
+  },
+);
+
+it("返事を送ったあとに書き足した文は、取り消す前に書きかけとして保存し、戻した文の前に残る", async () => {
+  const data = snapshot();
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  fixture.api.retract.mockImplementationOnce(async () => {
+    const text = data.draft ? `${data.draft.text}\n\n直して` : "直して";
+    data.draft = { text, images: [], updatedAt: 200_000, updatedBy: "phone-tab" };
+    return { draft: data.draft };
+  });
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  fireEvent.change(replyBox(), { target: { value: "書き足す" } });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+  });
+  await act(async () => fixture.clock.advance(1000));
+
+  expect({ reply: replyBox().value, server: data.draft?.text }).toEqual({
+    reply: "書き足す\n\n直して",
+    server: "書き足す\n\n直して",
+  });
+});
+
+it("「取り消す」を押してから取り消しの応答が届くまでは、入力欄と「足す」「送る」「止めて送る」を使えず、応答が届くと戻った文が入力欄に入って使えるようになる", async () => {
+  const data = snapshot();
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.draft = null;
+    data.conversation.runState = "working";
+    return { result: "delivered", queueItem: null };
+  });
+  const save = fixture.api.saveDraft.getMockImplementation()!;
+  let saved = () => {};
+  let respond = () => {};
+  fixture.api.retract.mockImplementationOnce(
+    (_id, clientMessageId) =>
+      new Promise((resolve) => {
+        respond = () => {
+          data.draft = {
+            text: "書き足す\n\n直して",
+            images: [],
+            updatedAt: 200_000,
+            updatedBy: clientMessageId,
+          };
+          resolve({ draft: structuredClone(data.draft) });
+        };
+      }),
+  );
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  fireEvent.change(replyBox(), { target: { value: "書き足す" } });
+  fixture.api.saveDraft.mockImplementationOnce(
+    (id, body) =>
+      new Promise((resolve) => {
+        saved = () => resolve(save(id, body));
+      }),
+  );
+  const composer = () => ({
+    reply: replyBox().value,
+    disabled: (["足す", "送る", "止めて送る"] as const).reduce(
+      (all, name) => ({
+        ...all,
+        [name]: (screen.getByRole("button", { name }) as HTMLButtonElement).disabled,
+      }),
+      { 返事: replyBox().disabled },
+    ),
+  });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+  });
+  const saving = composer();
+  await act(async () => saved());
+  const retracting = composer();
+  await act(async () => respond());
+
+  const locked = { 返事: true, 足す: true, 送る: true, 止めて送る: true };
+  expect({ saving, retracting, responded: composer() }).toEqual({
+    saving: { reply: "書き足す", disabled: locked },
+    retracting: { reply: "書き足す", disabled: locked },
+    responded: {
+      reply: "書き足す\n\n直して",
+      disabled: { 返事: false, 足す: false, 送る: false, 止めて送る: false },
+    },
+  });
+});
+
+it("まとめて選んだ画像を送り終える前に「取り消す」を押すと、まだ送り始めていない画像も送って書きかけに入れ、すべて届いてから書きかけを保存し、そのあとで取り消しを送る", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  const calls: string[] = [];
+  const save = fixture.api.saveDraft.getMockImplementation()!;
+  fixture.api.saveDraft.mockImplementation((id, body) => {
+    calls.push(`save:${body.text}:${body.images.join(",")}`);
+    return save(id, body);
+  });
+  fixture.api.retract.mockImplementation(async () => {
+    calls.push("retract");
+    return { draft: null };
+  });
+  const uploaded = new Map<string, () => void>();
+  fixture.api.upload.mockImplementation(
+    (_id, file) =>
+      new Promise((resolve) => {
+        uploaded.set(file.name, () => resolve({ image: { id: `img-${file.name}` } }));
+      }),
+  );
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  fireEvent.click(screen.getByRole("button", { name: "足す" }));
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("画像"), {
+      target: {
+        files: [
+          new File(["x"], "a.png", { type: "image/png" }),
+          new File(["y"], "b.png", { type: "image/png" }),
+        ],
+      },
+    });
+  });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+  });
+  await act(async () => uploaded.get("a.png")?.());
+  const first = {
+    uploads: fixture.api.upload.mock.calls.map(([, file]) => file.name),
+    calls: [...calls],
+  };
+  await act(async () => uploaded.get("b.png")?.());
+
+  expect({ first, calls }).toEqual({
+    first: { uploads: ["a.png", "b.png"], calls: ["save::img-a.png"] },
+    calls: ["save::img-a.png", "save::img-a.png,img-b.png", "retract"],
+  });
+});
+
+it("「取り消す」を押してから取り消しの応答が届くまでは、届いていない指示の「取り消す」を使えず、押しても指示を取り消さずに取り消し中の案内を出し、応答が届くと押して取り消せる", async () => {
+  const data = snapshot();
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.draft = null;
+    data.queue = [
+      {
+        id: "q1",
+        text: "ほかの端末の指示",
+        images: [],
+        position: 1,
+        stockItemId: null,
+        clientId: null,
+        createdAt: 0,
+      },
+    ];
+    return { result: "delivered", queueItem: null };
+  });
+  let respond = () => {};
+  fixture.api.retract.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        respond = () => resolve({ draft: null });
+      }),
+  );
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const row = () =>
+    within(screen.getByText("ほかの端末の指示").parentElement!).getByRole("button", {
+      name: "取り消す",
+    }) as HTMLButtonElement;
+
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("status", { name: "取り消しの帯" })).getByRole("button", {
+        name: "取り消す",
+      }),
+    );
+    fireEvent.click(row());
+  });
+  const waiting = {
+    disabled: row().disabled,
+    message: screen.queryAllByRole("alert").map((alert) => alert.textContent),
+    deleted: [...fixture.api.deleteQueue.mock.calls],
+  };
+  await act(async () => respond());
+  await act(async () => fireEvent.click(row()));
+
+  expect({ waiting, deleted: fixture.api.deleteQueue.mock.calls }).toEqual({
+    waiting: {
+      disabled: true,
+      message: ["送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます"],
+      deleted: [],
+    },
+    deleted: [["c1", "q1"]],
+  });
+});
+
+it.each([
+  {
+    sheet: "スキル",
+    opens: ["足す", "スキル"],
+    control: () => screen.getByRole("button", { name: "/fix" }) as HTMLButtonElement,
+    use: (control: HTMLButtonElement | HTMLInputElement) => fireEvent.click(control),
+  },
+  {
+    sheet: "画像",
+    opens: ["足す"],
+    control: () => screen.getByLabelText("画像") as HTMLInputElement,
+    use: (control: HTMLButtonElement | HTMLInputElement) =>
+      fireEvent.change(control, {
+        target: { files: [new File(["y"], "b.png", { type: "image/png" })] },
+      }),
+  },
+])(
+  "画像を送り終える前に「取り消す」を押すと、画像を待つあいだから、入力欄・「送る」・前から開いていたシート ($sheet) のどこからも書きかけを変えず、保存も画像の送信もせず、取り消しの応答が届くと戻った文だけが入力欄に入る",
+  async ({ opens, control, use }) => {
+    const data = snapshot();
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    fixture.api.commands.mockResolvedValue({
+      commands: [{ name: "fix", description: "直す" }],
+      loading: false,
+    });
+    let uploaded = () => {};
+    fixture.api.upload.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          uploaded = () => resolve({ image: { id: "img" } });
+        }),
+    );
+    let respond = () => {};
+    fixture.api.retract.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          respond = () => {
+            data.draft = { text: "直して", images: [], updatedAt: 200_000, updatedBy: "phone-tab" };
+            resolve({ draft: structuredClone(data.draft) });
+          };
+        }),
+    );
+    await open(fixture);
+    fireEvent.change(replyBox(), { target: { value: "直して" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: "足す" }));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("画像"), {
+        target: { files: [new File(["x"], "a.png", { type: "image/png" })] },
+      });
+    });
+    fireEvent.change(replyBox(), { target: { value: "書き足す" } });
+    for (const name of opens)
+      await act(async () => fireEvent.click(screen.getByRole("button", { name })));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    const waiting = {
+      返事: replyBox().disabled,
+      足す: (screen.getByRole("button", { name: "足す" }) as HTMLButtonElement).disabled,
+      送る: (screen.getByRole("button", { name: "送る" }) as HTMLButtonElement).disabled,
+      シート: control().disabled,
+    };
+    await act(async () => use(control()));
+    fireEvent.change(replyBox(), { target: { value: "書き換え" } });
+    await act(async () => uploaded());
+    const message = screen.queryAllByRole("alert").map((alert) => alert.textContent);
+    await act(async () => respond());
+
+    expect({
+      waiting,
+      message,
+      sent: fixture.api.send.mock.calls.map(([, body]) => body.text),
+      uploads: fixture.api.upload.mock.calls.length,
+      saved: fixture.api.saveDraft.mock.calls.map(
+        ([, body]) => `${body.text}|${body.images.join(",")}`,
+      ),
+      reply: replyBox().value,
+    }).toEqual({
+      waiting: { 返事: true, 足す: true, 送る: true, シート: true },
+      message: ["送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます"],
+      sent: ["直して"],
+      uploads: 1,
+      saved: ["書き足す|img"],
+      reply: "直して",
+    });
+  },
+);
+
+it("返事を送ったあとに書き足した文を保存できないと、取り消しを送らずに「取り消せませんでした: 書きかけを保存できませんでした」を出し、書き足した文を入力欄に残して書けるように戻す", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  fireEvent.change(replyBox(), { target: { value: "書き足す" } });
+  fixture.api.saveDraft.mockRejectedValueOnce(new Error("サーバーにつながりません"));
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "取り消す" }));
+  });
+
+  expect({
+    retracted: fixture.api.retract.mock.calls.length,
+    message: screen.getByRole("alert").textContent,
+    reply: replyBox().value,
+    disabled: replyBox().disabled,
+  }).toEqual({
+    retracted: 0,
+    message: "取り消せませんでした: 書きかけを保存できませんでした",
+    reply: "書き足す",
+    disabled: false,
+  });
+});
+
+it.each([
+  { case: "AI が作業中", patch: (data: Snapshot) => (data.conversation.runState = "working") },
+  {
+    case: "届く前の指示が残る",
+    patch: (data: Snapshot) =>
+      (data.queue = [
+        {
+          id: "q1",
+          text: "預けた指示",
+          images: [],
+          position: 1,
+          stockItemId: null,
+          clientId: null,
+          createdAt: 0,
+        },
+      ]),
+  },
+  {
+    case: "裏の作業を待つ",
+    patch: (data: Snapshot) =>
+      (data.backgroundWait = {
+        tasks: [{ kind: "subagent", alive: true, startedAt: 0, lastActivityAt: null }],
+      }),
+  },
+  { case: "issue の会話", patch: (data: Snapshot) => (data.conversation.kind = "impl") },
+])("$case ときに返事を送ると、取り消しの帯を出さない", async ({ patch }) => {
+  const data = snapshot();
+  patch(data);
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "続けて" } });
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+
+  expect({
+    sent: fixture.api.send.mock.calls.length,
+    bar: screen.queryByRole("status", { name: "取り消しの帯" }),
+  }).toEqual({ sent: 1, bar: null });
+});
+
+it("送った返事が預けられたと応答が届くと、取り消しの帯を消す", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  let queued = () => {};
+  fixture.api.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        queued = () =>
+          resolve({
+            result: "queued",
+            queueItem: {
+              id: "q1",
+              text: "続けて",
+              images: [],
+              position: 1,
+              stockItemId: null,
+              clientId: null,
+              createdAt: 0,
+            },
+          });
+      }),
+  );
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "続けて" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const button = within(screen.getByRole("status", { name: "取り消しの帯" })).getByRole("button", {
+    name: "取り消す",
+  }) as HTMLButtonElement;
+  const before = button.disabled;
+
+  await act(async () => queued());
+
+  expect({ before, after: screen.queryByRole("status", { name: "取り消しの帯" }) }).toEqual({
+    before: true,
+    after: null,
+  });
+});
+
+it("返事の取り消しの帯は、送った返事の記録が届いても残り、AI の最初の記録が届くと消える", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  await act(async () => fixture.stores.get("c1")!.receiveEvent(userMessage(2, "直して")));
+  const shown = screen.getByRole("status", { name: "取り消しの帯" }).firstChild?.textContent;
+
+  await act(async () => fixture.stores.get("c1")!.receiveEvent(assistantText(3, "見ます")));
+
+  expect({ shown, after: screen.queryByRole("status", { name: "取り消しの帯" }) }).toEqual({
+    shown: "送りました",
+    after: null,
+  });
+});
+
+it("取り消しの記録が届くと、取り消した返事を会話に出さない", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    userMessage(1, "始めて"),
+    assistantText(2, "了解しました"),
+    userMessage(3, "取り消す返事"),
+  ]);
+  await open(fixture);
+  const before = screen.queryByText("取り消す返事")?.textContent ?? null;
+
+  await act(async () =>
+    fixture.stores.get("c1")!.receiveEvent({
+      type: "retracted",
+      payload: { seq: 3, client_id: "reply-1" },
+      seq: 4,
+      createdAt: 4000,
+    }),
+  );
+
+  expect({ before, after: screen.queryByText("取り消す返事") }).toEqual({
+    before: "取り消す返事",
+    after: null,
   });
 });
 
@@ -312,7 +951,7 @@ it("（US-029）送信の途中に通信が切れると、書いた内容が未�
   });
   const kept = {
     text: (screen.getByRole("textbox", { name: "返事" }) as HTMLTextAreaElement).value,
-    notice: screen.getByRole("alert").textContent,
+    notice: screen.getAllByRole("alert").map((alert) => alert.textContent),
   };
   cleanup();
   fixture.forgetStores();
@@ -333,7 +972,10 @@ it("（US-029）送信の途中に通信が切れると、書いた内容が未�
     after: (screen.getByRole("textbox", { name: "返事" }) as HTMLTextAreaElement).value,
     stored: fixture.services.unsent.get("c1"),
   }).toEqual({
-    kept: { text: "期限は 30 分で", notice: "未送信: Failed to fetch" },
+    kept: {
+      text: "期限は 30 分で",
+      notice: ["送れませんでした: Failed to fetch", "未送信: Failed to fetch"],
+    },
     restored: { text: "期限は 30 分で", notice: "未送信: Failed to fetch" },
     sent: ["期限は 30 分で", "期限は 30 分で"],
     after: "",
@@ -556,7 +1198,10 @@ it("画像を添えて送れなかった返事は、文を消して画像だけ�
 
   fireEvent.change(replyBox(), { target: { value: "" } });
 
-  expect(screen.getByRole("alert").textContent).toBe("未送信: Failed to fetch");
+  expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+    "送れませんでした: Failed to fetch",
+    "未送信: Failed to fetch",
+  ]);
 });
 
 it("画像を添えて送れなかった発言は、開き直しても送り直しに失敗しても、「未送信」と「画像は添え直してください」を出す", async () => {

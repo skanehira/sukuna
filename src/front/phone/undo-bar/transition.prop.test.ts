@@ -74,9 +74,11 @@ const table: Record<Kind, Record<UndoBarEvent["type"], (s: UndoBarState, e: neve
             effects: [{ type: "send", operation: "reply" }, { type: "stop_timer" }],
           },
     response: (s, e: Extract<UndoBarEvent, { type: "response" }>) =>
-      s.kind === "accepting" && s.operation === e.operation
-        ? { state: { ...s, acknowledged: true }, effects: [] }
-        : same(s),
+      s.kind === "accepting" && s.operation === "reply" && e.operation === "reply" && e.queued
+        ? cleared
+        : s.kind === "accepting" && s.operation === e.operation
+          ? { state: { ...s, acknowledged: true }, effects: [] }
+          : same(s),
     failure: (_s, e: Extract<UndoBarEvent, { type: "failure" }>) => ({
       state: emptyUndoBar,
       effects: [
@@ -118,6 +120,12 @@ class Apply implements fc.Command<Model, Real> {
   toString = () => JSON.stringify(this.event);
 }
 const operation = fc.constantFrom("stop", "reply", "resume", "retract" as const);
+const response: fc.Arbitrary<UndoBarEvent> = fc.oneof(
+  fc
+    .constantFrom("stop", "resume", "retract" as const)
+    .map((op) => ({ type: "response", operation: op }) as const),
+  fc.boolean().map((queued) => ({ type: "response", operation: "reply", queued }) as const),
+);
 const events: fc.Arbitrary<UndoBarEvent> = fc.oneof(
   fc.constant({ type: "request", operation: "stop" } as const),
   fc.boolean().map((undoable) => ({ type: "request", operation: "reply", undoable }) as const),
@@ -132,7 +140,7 @@ const events: fc.Arbitrary<UndoBarEvent> = fc.oneof(
     { type: "hidden" } as const,
     { type: "deleted" } as const,
   ),
-  operation.map((op) => ({ type: "response", operation: op }) as const),
+  response,
   operation.map((op) => ({ type: "failure", operation: op, message: "理由" }) as const),
   fc.boolean().map((firstRecord) => ({ type: "update", firstRecord }) as const),
 );
@@ -184,10 +192,20 @@ const everyEvent: UndoBarEvent[] = [
       "deleted",
     ] as const
   ).map((type) => ({ type })),
-  ...(["stop", "reply", "resume", "retract"] as const).flatMap((op) => [
-    { type: "response" as const, operation: op },
-    { type: "failure" as const, operation: op, message: "理由" },
-  ]),
+  ...(["stop", "resume", "retract"] as const).map((op) => ({
+    type: "response" as const,
+    operation: op,
+  })),
+  ...[false, true].map((queued) => ({
+    type: "response" as const,
+    operation: "reply" as const,
+    queued,
+  })),
+  ...(["stop", "reply", "resume", "retract"] as const).map((op) => ({
+    type: "failure" as const,
+    operation: op,
+    message: "理由",
+  })),
   ...[false, true].map((firstRecord) => ({ type: "update" as const, firstRecord })),
 ];
 

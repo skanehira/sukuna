@@ -25,7 +25,7 @@ import {
 } from "../../../shared/progress/draft";
 import { consultationContent, mapTimelineAnchors, replaceRange } from "./timeline-draft";
 import { consultationPrefix, continueWork } from "../work-actions";
-import { endsPartialReply, type Answers } from "../../../shared/events";
+import { endsPartialReply, startsAssistantResponse, type Answers } from "../../../shared/events";
 import { isLaunchTool, isSubagentRecord } from "../../../shared/conversation/subagents";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferHandle } from "../../buffer/Buffer";
@@ -185,6 +185,9 @@ const emptyQueueEdit = "内容が空です。取り消すときは、届く前�
 const undoPending =
   "預けた指示を戻しています。対象の編集や送信は、復帰の結果が出てから行ってください。";
 const undoConflict = "戻した指示を書きかけの中で確認できません。書きかけはそのまま残しました。";
+const retractableNotice = "送りました。u で取り消せます";
+const retractPending = "送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます";
+const retractNoticeMs = 5_000;
 export class ConversationSession {
   recap?: RecapSession;
   shownRead?: ShownRead;
@@ -210,6 +213,9 @@ export class ConversationSession {
   private cancelSave: (() => void) | null = null;
   private messageId: string | null = null;
   private undo: QueueUndo | null = null;
+  private sent: { clientId: string; announced: boolean; claim: number } | null = null;
+  private cancelRetractNotice: (() => void) | null = null;
+  private retracting = false;
   private deferredDraftSave: DeferredDraftSave | null = null;
   private queueOperation = false;
   private queueEditing: QueueEdit | null = null;
@@ -345,9 +351,9 @@ export class ConversationSession {
     const removePrompt = main
       ? undefined
       : this.controller.registerWindowPrompt(this.view, () =>
-          this.state.data ? this.prompt() : undefined,
+          this.state.data ? this.openablePrompt() : undefined,
         );
-    if (main) this.controller.options.prompt = () => this.prompt();
+    if (main) this.controller.options.prompt = () => this.openablePrompt();
     this.activeMonitor = monitor;
     const disconnectMonitor = main ? (monitor?.connect() ?? this.registerStop()) : undefined;
     if (!main) this.bindAction(conversationActions.stop, () => this.stopAgent());
@@ -362,7 +368,11 @@ export class ConversationSession {
     });
     this.bindAction(conversationActions.deleteItem, () => this.deleteQueue());
     this.bindAction(conversationActions.editItem, () => this.editQueue());
-    this.bindAction(conversationActions.undoItem, () => this.undoQueue());
+    this.bindAction(conversationActions.undoItem, () =>
+      this.sent && this.controller.latestUndo(this.sent.claim)
+        ? this.retractSent(this.sent)
+        : this.undoQueue(),
+    );
     this.bindAction(conversationActions.expandDiff, () => this.fold(false));
     this.bindAction(conversationActions.collapseDiff, () => this.fold(true));
     this.bindAction(conversationActions.sendAnswers, (context) => this.sendAnswers(context));
@@ -660,6 +670,14 @@ export class ConversationSession {
   }
   private applyEvent(event: Event, owner: string | null, archived: readonly ArchivedQuestion[]) {
     if (owner !== null) this.recordOwners.set(event.seq, owner);
+    if (event.type === "user_message") this.announceRetractable();
+    if (startsAssistantResponse(event.type)) this.controller.dismissNotice(retractableNotice);
+    if (event.type === "retracted") {
+      const sent = this.blocks.find(
+        (block) => block.event.seq === event.payload.seq && block.event.type === "user_message",
+      );
+      if (sent) this.replaceBlock(sent, []);
+    }
     if (isSubagentRecord(event, owner)) {
       this.subagentSeqs.add(event.seq);
       this.emit();
@@ -1068,6 +1086,11 @@ export class ConversationSession {
       images: this.draft.content().images.length,
       pastedImages: this.pastedImages(this.draft.content().images),
     };
+  }
+  private openablePrompt(): PromptSpec | undefined {
+    if (!this.retracting) return this.prompt();
+    this.controller.notify(retractPending, "error");
+    return undefined;
   }
   private prompt(stockIds?: string[]): PromptSpec {
     const content = this.queueEditing?.content ?? this.draft.content();
@@ -1502,6 +1525,7 @@ export class ConversationSession {
     images = this.draft.content().images,
     edits?: ChangeDesc,
     scheduleSave = true,
+    uploaded = false,
   ): void {
     const previous = this.draft.content();
     const anchors = previous.timeline_anchors;
@@ -1516,6 +1540,7 @@ export class ConversationSession {
             : { timeline_anchors: mapTimelineAnchors(anchors, previous.text, text, change) }),
         },
         change,
+        uploaded,
       )
     )
       return;
@@ -1539,7 +1564,11 @@ export class ConversationSession {
       this.draft.version() + 1,
     );
   }
-  private allowUndoEdit(content: DraftContent, edits: ChangeDesc): boolean {
+  private allowUndoEdit(content: DraftContent, edits: ChangeDesc, uploaded = false): boolean {
+    if (this.retracting && !uploaded) {
+      this.controller.notify(retractPending, "error");
+      return false;
+    }
     const undo = this.undo;
     if (!undo?.pending) return true;
     const moved = this.movedCancelledDraft(content, edits);
@@ -1547,10 +1576,10 @@ export class ConversationSession {
     this.controller.notify(undoPending, "error");
     return false;
   }
-  private updateDraft(content: DraftContent, edits?: ChangeDesc): boolean {
+  private updateDraft(content: DraftContent, edits?: ChangeDesc, uploaded = false): boolean {
     const previous = this.draft.content();
     const change = edits ?? replaceRange(previous.text, content.text);
-    if (!this.allowUndoEdit(content, change)) return false;
+    if (!this.allowUndoEdit(content, change, uploaded)) return false;
     const moved = this.movedCancelledDraft(content, change);
     if (this.undo) this.undo.draft = moved;
     if (this.deferredDraftSave?.conflicted && !sameDraftContent(content, previous))
@@ -1559,6 +1588,7 @@ export class ConversationSession {
     return true;
   }
   private requireUndoResult(): void {
+    if (this.retracting) throw new Error(retractPending);
     if (this.undo?.pending) throw new Error(undoPending);
   }
   private ownsPrompt(): boolean {
@@ -1595,6 +1625,7 @@ export class ConversationSession {
     submit: (text: string, stillCurrent: () => boolean) => Promise<void>,
   ): void {
     if (this.controller.snapshot().prompt) return;
+    if (this.retracting) return this.controller.notify(retractPending, "error");
     if (!this.draft.content().text.trim() && text.trim()) this.editDraft(text);
     const draft = this.draft.content();
     this.controller.openPrompt({
@@ -1761,12 +1792,20 @@ export class ConversationSession {
       sentMessageId = this.messageId;
       const conversation = this.state.data?.conversation;
       const reopening = conversation?.kind === "chat" && conversation.closedAt !== null;
-      await this.actions.send(
+      const result = await this.actions.send(
         this.id,
         { text, images, ...structured },
         { interrupt, clientMessageId: sentMessageId, stockIds },
       );
       if (reopening) this.controller.notify("会話を再開し、一覧に戻しました");
+      if (result.result === "delivered") {
+        this.sent = {
+          clientId: sentMessageId,
+          announced: false,
+          claim: this.controller.claimUndo(),
+        };
+        this.announceRetractable();
+      }
       const unchanged = this.draft === draft && draft.version() === version;
       if (unchanged) this.draft = new DraftSync(this.env.clientId, null);
       else await this.saveDraft();
@@ -1782,6 +1821,16 @@ export class ConversationSession {
     }
   }
   private async paste(files: File[]): Promise<void> {
+    if (this.retracting) throw new Error(retractPending);
+    const pasting = this.uploadPasted(files);
+    this.uploads.add(pasting);
+    try {
+      await pasting;
+    } finally {
+      this.uploads.delete(pasting);
+    }
+  }
+  private async uploadPasted(files: File[]): Promise<void> {
     for (const file of files) {
       if (
         !["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type) ||
@@ -1798,15 +1847,17 @@ export class ConversationSession {
             undefined,
             editing,
           );
-        else this.editDraft(this.draft.content().text, [...this.draft.content().images, image.id]);
+        else
+          this.editDraft(
+            this.draft.content().text,
+            [...this.draft.content().images, image.id],
+            undefined,
+            true,
+            true,
+          );
       });
       if (editing) void this.holdQueueEdit(editing, upload);
-      this.uploads.add(upload);
-      try {
-        await upload;
-      } finally {
-        this.uploads.delete(upload);
-      }
+      await upload;
     }
   }
   private pastedImages(images: string[]): PastedImage[] {
@@ -1855,6 +1906,7 @@ export class ConversationSession {
       deleted = true;
       const undo: QueueUndo = { item, draft: null };
       this.undo = undo;
+      this.controller.claimUndo();
       if (this.state.data)
         this.state.data = {
           ...this.state.data,
@@ -1892,6 +1944,38 @@ export class ConversationSession {
       this.queueOperation = false;
       this.settleQueueEdits();
     }
+  }
+  private announceRetractable(): void {
+    const sent = this.sent;
+    if (!sent || sent.announced) return;
+    const message = this.events.find(
+      (event) => event.type === "user_message" && event.payload.client_ids?.includes(sent.clientId),
+    );
+    if (message?.type !== "user_message" || !message.payload.retract) return;
+    sent.announced = true;
+    this.controller.notify(retractableNotice);
+    this.cancelRetractNotice?.();
+    this.cancelRetractNotice = this.env.schedule(
+      () => this.controller.dismissNotice(retractableNotice),
+      retractNoticeMs,
+    );
+  }
+  private async retractSent(sent: { clientId: string }): Promise<void> {
+    if (this.retracting) return;
+    this.retracting = true;
+    try {
+      await this.settleUploads();
+      await Promise.all(this.draftWrites);
+      if (!(await this.saveDraft())) throw new Error("書きかけを保存できませんでした");
+      const { draft } = await this.actions.retract(this.id, sent.clientId);
+      if (this.sent === sent) this.sent = null;
+      this.draft = new DraftSync(this.env.clientId, draft);
+    } finally {
+      this.retracting = false;
+    }
+    if (this.controller.snapshot().prompt?.scope === this.id)
+      this.syncDraftPrompt({ replaceText: true });
+    else this.controller.openPrompt(this.prompt());
   }
   private async undoQueue(): Promise<void> {
     const undo = this.undo;

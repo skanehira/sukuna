@@ -26,6 +26,8 @@ import { send } from "./send";
 import { stop } from "./stop";
 import { resume } from "./resume";
 import { fork } from "./fork";
+import { retract } from "./retract";
+import { responseStarted } from "../domain/retract";
 import { answer } from "./answers";
 import { permission } from "./permissions";
 import { release, releaseAutoClosed } from "./release";
@@ -174,6 +176,7 @@ type DeliveryOptions = {
   afterAcceptance?: boolean;
   acceptedStockIds?: readonly string[];
   acceptedOriginal?: ConversationContent;
+  retractable?: boolean;
 };
 export type InputAcceptance = {
   workspace?: { path: string; id: string };
@@ -246,6 +249,10 @@ type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
   turnActive: boolean;
   sdkTurnSeq?: number;
   turnWaiters: (() => void)[];
+  startedPrompts: Set<string>;
+  promptWaiters: (() => void)[];
+  retracting?: number;
+  awaitingRebuildResult: boolean;
   initialized: boolean;
   contextUsage?: ContextUsage | null;
   effort?: string | null;
@@ -600,9 +607,14 @@ export class ConversationRuntime {
     const execution = this.executions.get(id);
     return execution?.turnActive ? execution.startSeq : execution?.sdkTurnSeq;
   }
-  private execution(c: Conversation, worktreeId: string | null): Execution {
+  private execution(
+    c: Conversation,
+    worktreeId: string | null,
+    rebuild?: { sessionAt: string; dropsTurn: string } | null,
+  ): Execution {
     const opened = this.executions.get(c.id);
     if (opened) return opened;
+    const resumeAt = rebuild === undefined ? this.store.pendingRebuild(c.id) : rebuild;
     let execution: Execution | undefined;
     const lease = this.options.harness?.borrow() ?? null;
     const harness = lease?.current ?? null;
@@ -613,6 +625,7 @@ export class ConversationRuntime {
       session = this.options.agent.open({
         sessionId: c.sessionId ?? this.options.uuid(),
         resume: c.sessionId !== null,
+        ...(resumeAt ? { resumeAt } : {}),
         ...settings,
         context: { conversationId: c.id, projectId: c.projectId, issueId: c.issueId },
         onQuestion: (request) => this.question(c.id, execution, request),
@@ -651,6 +664,9 @@ export class ConversationRuntime {
       streamEnded: false,
       turnActive: false,
       turnWaiters: [],
+      startedPrompts: new Set(),
+      promptWaiters: [],
+      awaitingRebuildResult: resumeAt !== null,
       initialized: false,
       harness,
       harnessGeneration: this.harnessGeneration,
@@ -837,6 +853,7 @@ export class ConversationRuntime {
         const hasStructuredComments = inputs.some((entry) => entry.timelineComments !== undefined);
         const legacyTexts = legacyDeliveryTexts(inputs);
         const receipts = queueReceipts(queued);
+        const retract = this.retractRecord(c, opened, options.retractable && queued.length === 0);
         const deferred = options.afterAcceptance
           ? deferredInstruction({
               id: this.options.id(),
@@ -895,6 +912,7 @@ export class ConversationRuntime {
                 : []),
             ],
             ...(input.questionIds ? { question_ids: input.questionIds } : {}),
+            ...(retract && !deferred ? { retract } : {}),
           },
         };
         let execution: Execution | undefined;
@@ -1011,6 +1029,7 @@ export class ConversationRuntime {
           activeExecution.session.send({
             text,
             images: images.map(({ data, mediaType }) => ({ data, mediaType })),
+            ...(retract && !deferred ? { uuid: retract.sdk_uuid } : {}),
           });
           if (missingImages)
             this.options.notice(
@@ -1069,6 +1088,55 @@ export class ConversationRuntime {
         this.forgetBackgroundTasks(id);
       }
     }
+  }
+  private retractRecord(
+    c: Conversation,
+    opened: Execution | undefined,
+    eligible: boolean | undefined,
+  ) {
+    const sdkTurn =
+      opened !== undefined &&
+      !opened.turnActive &&
+      !opened.streamEnded &&
+      opened.sdkTurnSeq !== undefined;
+    const held = this.background.get(c.id)?.state;
+    if (!eligible || sdkTurn || c.backgroundTasks > 0 || (held && hasHeldTasks(held)))
+      return undefined;
+    const first = c.sessionId === null;
+    const resumeAt = first ? null : this.store.resumePoint(c.id);
+    if (!first && resumeAt === null) return undefined;
+    return {
+      sdk_uuid: this.options.uuid(),
+      resume_at: resumeAt,
+      first,
+      before: { run_state: c.runState, stop_reason: c.stopReason, resets_at: c.resetsAt },
+    };
+  }
+  waitPromptStarted(execution: Execution, uuid: string): Promise<void> {
+    if (execution.startedPrompts.has(uuid) || execution.streamEnded) return Promise.resolve();
+    return new Promise((resolve) => {
+      execution.promptWaiters.push(() => {
+        if (execution.startedPrompts.has(uuid) || execution.streamEnded) resolve();
+        else void this.waitPromptStarted(execution, uuid).then(resolve);
+      });
+    });
+  }
+  private wakePromptWaiters(execution: Execution): void {
+    for (const waiter of execution.promptWaiters.splice(0)) waiter();
+  }
+  async closeExecution(id: string, execution: Execution): Promise<void> {
+    execution.session.close();
+    await execution.consuming;
+    if (this.executions.get(id) !== execution) return;
+    this.executions.delete(id);
+    this.forgetBackgroundTasks(id);
+  }
+  openExecution(c: Conversation, rebuild: { sessionAt: string; dropsTurn: string } | null) {
+    const execution = this.store.withWorkspace(c.id, (worktreeId) =>
+      this.execution(c, worktreeId, rebuild),
+    );
+    execution.consuming = this.consume(c.id, execution);
+    return execution;
   }
   private async recordInterruptedStop(
     id: string,
@@ -1304,6 +1372,7 @@ export class ConversationRuntime {
       execution.streamEnded = true;
       execution.end();
       this.wakeTurnWaiters(execution);
+      this.wakePromptWaiters(execution);
     }
     if (this.executions.get(id) !== execution) return;
     const refusedInterrupt = execution.refusedInterrupt;
@@ -1405,6 +1474,18 @@ export class ConversationRuntime {
       });
       this.wakeTurnWaiters(execution);
     }
+    if (
+      output.kind === "prompt_started" ||
+      output.kind === "message_start" ||
+      output.kind === "assistant_text" ||
+      output.kind === "tool_use"
+    )
+      execution.awaitingRebuildResult = false;
+    if (output.kind === "prompt_started") {
+      execution.startedPrompts.add(output.uuid);
+      this.wakePromptWaiters(execution);
+      return;
+    }
     if (output.kind === "init") {
       const sessionSaved = this.store.get(id)?.sessionId !== output.sessionId;
       this.store.transaction(() => this.store.session(id, output.sessionId));
@@ -1449,6 +1530,22 @@ export class ConversationRuntime {
     }
     if (output.kind === "turn_end") {
       if (this.closing) {
+        execution.end();
+        return;
+      }
+      if (execution.awaitingRebuildResult) {
+        execution.awaitingRebuildResult = false;
+        if (output.subtype === "success") return;
+      }
+      if (
+        execution.retracting !== undefined &&
+        execution.turnActive &&
+        execution.startSeq === execution.retracting &&
+        !responseStarted(this.store.events(id), execution.retracting)
+      ) {
+        this.updateBackgroundTasks(id, { kind: "turn_ended" });
+        execution.turnActive = false;
+        delete execution.sdkTurnSeq;
         execution.end();
         return;
       }
@@ -1840,6 +1937,7 @@ export class ConversationRuntime {
   stop = stop.bind(this);
   resume = resume.bind(this);
   fork = fork.bind(this);
+  retract = retract.bind(this);
   answer = answer.bind(this);
   permission = permission.bind(this);
   release = release.bind(this);

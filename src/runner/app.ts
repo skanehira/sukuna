@@ -66,6 +66,7 @@ export async function startRunnerApp(options: {
   log: Logger;
   agent?: AgentPort;
   clock?: Clock;
+  uuid?: () => string;
   children?: ChildProcesses;
   ipc?: IpcExtensions;
   issueReports?: IssueReportsPort;
@@ -150,7 +151,7 @@ export async function startRunnerApp(options: {
       commands,
       harness: { borrow: () => harness.borrow(), samePath: sameRealPath },
       id: ulid,
-      uuid: randomUUID,
+      uuid: options.uuid ?? randomUUID,
       log: (context, message, error) =>
         log({
           level: error === undefined ? "info" : "error",

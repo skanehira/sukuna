@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import useSWR from "swr";
-import type { Answers } from "../../../shared/events";
+import { startsAssistantResponse, type Answers } from "../../../shared/events";
 import { formatElapsed } from "../../../shared/inbox/elapsed";
 import { isSubagentRecord, recordOwners } from "../../../shared/conversation/subagents";
 import type { UsageWindows } from "../../../shared/status-line";
@@ -14,7 +14,7 @@ import type {
 } from "../../lib/conversation/conversation-store";
 import { DraftSync } from "../../lib/conversation/draft-sync";
 import { eventLines, stoppedText, type ConversationLine } from "../../lib/conversation/lines";
-import type { ConversationApi, Event } from "../../lib/conversation/types";
+import type { ConversationApi, Event, Snapshot } from "../../lib/conversation/types";
 import type { ProgressApi } from "../../lib/conversation/work-monitor";
 import type { RecapApi } from "../../lib/recap/api";
 import { openPosition } from "../../lib/recap/open-position";
@@ -85,9 +85,14 @@ type Quoting = {
   expanded: ReadonlySet<string>;
   toggle: (key: string) => void;
 };
+type Reply = {
+  clientMessageId: string | null;
+  delivery: Promise<{ queued: boolean }>;
+};
 
 const toolTypes = new Set(["tool_use", "tool_result", "permission_decision"]);
 const messageMs = 3000;
+const retractPending = "送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます";
 const reason = (error: unknown) => (error instanceof Error ? error.message : "操作に失敗しました");
 
 class PhoneConversation {
@@ -98,7 +103,11 @@ class PhoneConversation {
   unsent: string | null = null;
   imagesLost = false;
   sending = false;
+  retracting = false;
   private messageId: string | null = null;
+  private reply: Reply | null = null;
+  private readonly uploads = new Set<Promise<void>>();
+  private seenSeq = 0;
   private localAnswers: { seq: number; answers: Answers } | null = null;
   private answerSaving: Promise<boolean> | null = null;
   private cancelAnswerSave: (() => void) | null = null;
@@ -127,10 +136,29 @@ class PhoneConversation {
             await actions.stop(store.id);
             void store.refresh().catch(() => {});
           },
+          reply: () => this.reply?.delivery ?? Promise.resolve({ queued: false }),
         },
         undo: {
           resume: async () => {
             await actions.resume(store.id);
+            void store.refresh().catch(() => {});
+          },
+          retract: async () => {
+            const reply = this.reply;
+            if (!reply?.clientMessageId) return;
+            this.retracting = true;
+            this.changed();
+            try {
+              while (this.uploads.size) await Promise.allSettled(this.uploads);
+              this.cancelSave?.();
+              if (!(await this.saveDraft())) throw new Error("書きかけを保存できませんでした");
+              const { draft } = await actions.retract(store.id, reply.clientMessageId);
+              this.store.draft = new DraftSync(env.clientId, draft);
+            } finally {
+              this.retracting = false;
+              this.changed();
+            }
+            this.store.emit();
             void store.refresh().catch(() => {});
           },
         },
@@ -152,6 +180,7 @@ class PhoneConversation {
     this.listeners.add(listener);
     const stopStore = this.store.subscribe(() => {
       this.tracking.received(this.store.receivedThrough());
+      this.dispatchUpdates();
       listener();
     });
     const stopDraftNotice = this.store.subscribeDraftNotice((notice) => {
@@ -213,7 +242,7 @@ class PhoneConversation {
     if (this.services.connection.snapshot()) this.saveUnsaved();
     this.tracking.open(this.store.receivedThrough());
     const position = openPosition(
-      this.store.events,
+      shownEvents(this.store.events, this.store.id, this.store.state.data!),
       opening.lastReadSeq,
       tail || conversation.runState === "working",
     );
@@ -266,6 +295,7 @@ class PhoneConversation {
     this.changed();
   }
   edit(text: string): void {
+    if (this.retracting) return this.notify(retractPending);
     const draft = this.store.draft;
     draft.edit({ ...draft.content(), text }, this.services.env.now());
     this.messageId = null;
@@ -277,7 +307,7 @@ class PhoneConversation {
     this.cancelSave?.();
     this.cancelSave = this.services.env.schedule(() => void this.saveDraft(), 500);
   }
-  addImage(id: string): void {
+  private addImage(id: string): void {
     const draft = this.store.draft;
     draft.edit(
       { ...draft.content(), images: [...draft.content().images, id] },
@@ -287,7 +317,30 @@ class PhoneConversation {
     this.store.emit();
     void this.saveDraft();
   }
-  private async saveDraft(): Promise<void> {
+  async upload(files: File[]): Promise<void> {
+    if (this.retracting) return this.notify(retractPending);
+    const upload = this.uploadSelected(files);
+    this.uploads.add(upload);
+    try {
+      await upload;
+    } finally {
+      this.uploads.delete(upload);
+    }
+  }
+  private async uploadSelected(files: File[]): Promise<void> {
+    for (const file of files)
+      try {
+        const { image } = await this.services.api.upload(this.store.id, file);
+        this.addImage(image.id);
+      } catch (error) {
+        this.notify(reason(error));
+      }
+  }
+  async deleteQueue(itemId: string): Promise<void> {
+    if (this.retracting) return this.notify(retractPending);
+    await this.run(() => this.services.actions.deleteQueue(this.store.id, itemId));
+  }
+  private async saveDraft(): Promise<boolean> {
     this.cancelSave = null;
     const content = this.store.draft.content();
     const { editedAt } = this.store.draft.request();
@@ -304,18 +357,61 @@ class PhoneConversation {
             },
         editedAt,
       );
+      return true;
     } catch {
       this.services.unsent.keepText(this.store.id, {
         text: content.text,
         reason: this.unsent,
         images: content.images.length > 0 || this.imagesLost,
       });
+      return false;
     }
   }
+  private dispatchUpdates(): void {
+    for (const event of this.store.events) {
+      if (event.seq <= this.seenSeq) continue;
+      this.seenSeq = event.seq;
+      if (this.loaded)
+        this.undo.dispatch({
+          type: "update",
+          firstRecord: startsAssistantResponse(event.type) && !isSubagentRecord(event, null),
+        });
+    }
+  }
+  private undoableReply(interrupt: boolean): boolean {
+    const data = this.store.state.data;
+    return (
+      !interrupt &&
+      data !== null &&
+      (data.conversation.kind === "chat" || data.conversation.kind === "thread") &&
+      !this.store.working() &&
+      data.queue.length === 0 &&
+      data.backgroundWait === null
+    );
+  }
   async send(interrupt: boolean): Promise<void> {
+    if (this.retracting) return this.notify(retractPending);
     const content = this.store.draft.content();
     const queue = this.store.state.data?.queue ?? [];
     if (!content.text.trim() && !content.images.length && !(interrupt && queue.length)) return;
+    const reply: Reply = {
+      clientMessageId: null,
+      delivery: Promise.resolve({ queued: false }),
+    };
+    reply.delivery = this.deliver(content, interrupt, reply);
+    this.reply = reply;
+    this.undo.dispatch({
+      type: "request",
+      operation: "reply",
+      undoable: this.undoableReply(interrupt),
+    });
+    await reply.delivery.catch(() => {});
+  }
+  private async deliver(
+    content: ReturnType<ConversationStore["draft"]["content"]>,
+    interrupt: boolean,
+    reply: Pick<Reply, "clientMessageId">,
+  ): Promise<{ queued: boolean }> {
     this.cancelSave?.();
     this.cancelSave = null;
     this.sending = true;
@@ -327,7 +423,8 @@ class PhoneConversation {
       if (!this.services.connection.snapshot()) throw new Error("サーバーにつながりません");
       this.messageId ??= this.services.env.id();
       const sentMessageId = this.messageId;
-      await this.services.actions.send(this.store.id, content, {
+      reply.clientMessageId = sentMessageId;
+      const { result } = await this.services.actions.send(this.store.id, content, {
         interrupt,
         clientMessageId: sentMessageId,
       });
@@ -339,6 +436,7 @@ class PhoneConversation {
         this.services.unsent.keepText(this.store.id, { text: "", reason: null, images: false });
       } else await this.saveDraft();
       void this.store.refresh().catch(() => {});
+      return { queued: result === "queued" };
     } catch (error) {
       this.unsent = reason(error);
       const current = this.store.draft.content();
@@ -347,6 +445,7 @@ class PhoneConversation {
         reason: this.unsent,
         images: current.images.length > 0 || this.imagesLost,
       });
+      throw error;
     } finally {
       this.sending = false;
       this.changed();
@@ -721,6 +820,19 @@ function DiffBlock({
   );
 }
 
+function shownEvents(events: readonly Event[], id: string, data: Snapshot): Event[] {
+  const owners = recordOwners(events);
+  const { cwd } = data.conversation;
+  return events.filter(
+    (event) =>
+      !isSubagentRecord(event, owners.get(event.seq) ?? null) &&
+      (event.type === "question" ||
+        event.type === "diff" ||
+        (event.type === "permission_request" && event.seq === data.pendingPermission?.seq) ||
+        eventLines(event, id, cwd).length > 0),
+  );
+}
+
 function eventItems(events: readonly Event[]): Item[] {
   const owners = recordOwners(events);
   const items: Item[] = [];
@@ -845,13 +957,7 @@ function Composer({
   const lines = content.text.split("\n").length;
   const upload = async (files: FileList | null) => {
     navigation.closeSheet();
-    for (const file of files ?? [])
-      try {
-        const { image } = await conversation.services.api.upload(store.id, file);
-        conversation.addImage(image.id);
-      } catch (error) {
-        conversation.notify(reason(error));
-      }
+    await conversation.upload([...(files ?? [])]);
   };
   return (
     <div className="shrink-0 border-t border-line bg-surface p-2">
@@ -864,7 +970,8 @@ function Composer({
         <button
           type="button"
           aria-label="足す"
-          className="h-11 min-w-11 text-xl text-accent"
+          disabled={conversation.retracting}
+          className="h-11 min-w-11 text-xl text-accent disabled:opacity-50"
           onClick={() => navigation.openSheet("add")}
         >
           +
@@ -874,14 +981,15 @@ function Composer({
           placeholder="返事を書く"
           rows={Math.min(6, Math.max(1, lines))}
           value={content.text}
-          className="min-h-11 flex-1 resize-none rounded border border-line px-2 py-2 text-base"
+          disabled={conversation.retracting}
+          className="min-h-11 flex-1 resize-none rounded border border-line px-2 py-2 text-base disabled:opacity-50"
           onChange={(event) => conversation.edit(event.target.value)}
         />
         <div className="flex flex-col gap-1">
           {working ? (
             <button
               type="button"
-              disabled={conversation.sending}
+              disabled={conversation.sending || conversation.retracting}
               className="h-11 rounded border border-line px-2 text-[13px] text-wait disabled:opacity-50"
               onClick={() => void conversation.send(true)}
             >
@@ -890,7 +998,7 @@ function Composer({
           ) : null}
           <button
             type="button"
-            disabled={conversation.sending}
+            disabled={conversation.sending || conversation.retracting}
             className="h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
             onClick={() => void conversation.send(false)}
           >
@@ -908,12 +1016,13 @@ function Composer({
       ) : null}
       {sheet === "add" ? (
         <Sheet title="足す" onClose={navigation.closeSheet}>
-          <label className="block min-h-11 border-b border-line px-4 py-3 text-[15px]">
+          <label className="block min-h-11 border-b border-line px-4 py-3 text-[15px] has-disabled:opacity-50">
             画像
             <input
               type="file"
               accept="image/*"
               multiple
+              disabled={conversation.retracting}
               className="sr-only"
               onChange={(event) => void upload(event.target.files)}
             />
@@ -946,6 +1055,7 @@ function SkillSheet({
         <SheetButton
           key={command.name}
           label={`/${command.name}`}
+          disabled={conversation.retracting}
           onPress={() => {
             const text = conversation.store.draft.content().text;
             conversation.edit(`/${command.name} ${text}`);
@@ -1199,12 +1309,9 @@ function Timeline({
           <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[15px]">{item.text}</p>
           <button
             type="button"
-            className="h-11 shrink-0 px-2 text-[13px] text-accent"
-            onClick={() =>
-              void conversation.run(() =>
-                conversation.services.actions.deleteQueue(store.id, item.id),
-              )
-            }
+            disabled={conversation.retracting}
+            className="h-11 shrink-0 px-2 text-[13px] text-accent disabled:opacity-50"
+            onClick={() => void conversation.deleteQueue(item.id)}
           >
             取り消す
           </button>

@@ -282,7 +282,7 @@ describe("設定の通常操作", () => {
       "z c  差分を畳む  diff.collapse  会話",
       "d d  預けた指示を取り消す  item.delete  会話",
       "c c  預けた指示を直す  item.edit  会話",
-      "u  預けた指示を戻す  item.undo  会話",
+      "u  預けた指示を戻す・送った発言を取り消す  item.undo  会話",
       ":stop  AI を止める  —  会話",
       ":images  画像を外す  —  会話",
     ];

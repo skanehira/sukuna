@@ -49,7 +49,7 @@ function deferred() {
   return { promise, resolve };
 }
 class RecordingAgent extends ScriptedAgent {
-  messages: { text: string; images: { data: Buffer; mediaType: string }[] }[] = [];
+  messages: { text: string; images: { data: Buffer; mediaType: string }[]; uuid?: string }[] = [];
   closedSessions: string[] = [];
   beforeInterrupt?: () => Promise<void>;
   beforeOutputEnd?: () => Promise<void>;
@@ -139,7 +139,9 @@ async function fixture(
   });
   const agent = new RecordingAgent(script);
   const clock = new RunnerClock();
-  let runner = await startRunnerApp({ database, agent, environment, clock, log: () => {} });
+  let uuids = 0;
+  const uuid = () => `uuid-${++uuids}`;
+  let runner = await startRunnerApp({ database, agent, environment, clock, uuid, log: () => {} });
   const hub = new WsHub(database.sqlite);
   const notices: unknown[] = [];
   const link = new RunnerLink({
@@ -244,7 +246,7 @@ async function fixture(
     runner: () => runner,
     restart: async () => {
       await runner.shutdown();
-      runner = await startRunnerApp({ database, agent, environment, clock, log: () => {} });
+      runner = await startRunnerApp({ database, agent, environment, clock, uuid, log: () => {} });
     },
   };
 }
@@ -705,7 +707,7 @@ it("待機中の会話は再開できず、通常の指示を送ると作業を�
     hasMore: false,
   });
   expect(await f.send(id, "許可された指示")).toEqual(delivered);
-  expect(f.agent.messages).toEqual([{ text: "許可された指示", images: [] }]);
+  expect(f.agent.messages).toEqual([{ text: "許可された指示", images: [], uuid: "uuid-1" }]);
 });
 
 it("閉じた失敗会話の再開はflowに断られた間は閉じたまま、受理された後だけ開く", async () => {
@@ -841,7 +843,7 @@ it.each(["開き直し前に成功", "開き直し後に成功", "失敗"] as co
       closedAt: null,
       queue: failed ? [queued] : [],
       messages: [
-        { text: "初回", images: [] },
+        { text: "初回", images: [], uuid: "uuid-1" },
         { text: resumeText, images: [] },
         ...(failed
           ? []
@@ -870,7 +872,11 @@ it("明示的に再開していない閉じた会話では、正常終了後も�
     closedAt: current.conversation.closedAt,
     texts: current.queue.map(({ text }) => text),
     messages: f.agent.messages,
-  }).toEqual({ closedAt: 50, texts: ["預けた指示"], messages: [{ text: "初回", images: [] }] });
+  }).toEqual({
+    closedAt: 50,
+    texts: ["預けた指示"],
+    messages: [{ text: "初回", images: [], uuid: "uuid-1" }],
+  });
 });
 
 it.each([
@@ -1194,6 +1200,12 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
             client_receipts: [
               { client_id: "/dev-spec 要件を整理\n次の行", result: "delivered", received_at: 1000 },
             ],
+            retract: {
+              sdk_uuid: "uuid-1",
+              resume_at: null,
+              first: true,
+              before: { run_state: "idle", stop_reason: null, resets_at: null },
+            },
           },
           createdAt: 1000,
         },
@@ -1303,7 +1315,7 @@ it("（US-047）書きかけから外した画像は、指示を送っても AI 
   const draft = (await f.snapshot(id)).body.draft!;
   expect(await f.send(id, draft.text, "sent", "send", draft.images)).toEqual(delivered);
   expect(f.agent.messages).toEqual([
-    { text: "この画面を直して", images: [{ data: png, mediaType: "image/png" }] },
+    { text: "この画面を直して", images: [{ data: png, mediaType: "image/png" }], uuid: "uuid-1" },
   ]);
 });
 
@@ -1325,6 +1337,7 @@ it("画像を保存して順番どおり実データを届け、イベントに�
         { data: png, mediaType: "image/png" },
         { data: Buffer.from("GIF89a"), mediaType: "image/gif" },
       ],
+      uuid: "uuid-1",
     },
   ]);
   rmSync(join(f.home, "images", id, `${images[0]}.png`));
@@ -1342,6 +1355,12 @@ it("画像を保存して順番どおり実データを届け、イベントに�
       client_ids: ["images"],
       queued_ids: [],
       client_receipts: [{ client_id: "images", result: "delivered", received_at: 1000 }],
+      retract: {
+        sdk_uuid: "uuid-1",
+        resume_at: null,
+        first: true,
+        before: { run_state: "idle", stop_reason: null, resets_at: null },
+      },
     },
     createdAt: 1000,
   });
@@ -2509,11 +2528,11 @@ it("正常終了した番だけが預かった画像付き指示を順に届け�
   const first = await f.send(id, "先の指示", "auto-a", "send", [a.body.image.id]);
   const second = await f.send(id, "後の指示", "auto-b", "send", [b.body.image.id]);
   expect([first.body.result, second.body.result]).toEqual(["queued", "queued"]);
-  expect(f.agent.messages).toEqual([{ text: "初回", images: [] }]);
+  expect(f.agent.messages).toEqual([{ text: "初回", images: [], uuid: "uuid-1" }]);
   release.resolve();
   await expect.poll(() => f.agent.messages.length).toBe(2);
   expect(f.agent.messages).toEqual([
-    { text: "初回", images: [] },
+    { text: "初回", images: [], uuid: "uuid-1" },
     {
       text: "先の指示\n\n後の指示",
       images: [
@@ -2621,7 +2640,7 @@ it("自動配達で消えた画像は外して届け、info通知を配信する
   await info.promise;
   expect({ messages: f.agent.messages, notice: f.notices }).toEqual({
     messages: [
-      { text: "初回", images: [] },
+      { text: "初回", images: [], uuid: "uuid-1" },
       { text: "画像が無くなる指示", images: [] },
     ],
     notice: [
@@ -2755,7 +2774,7 @@ it("キューだけを配達して閉じた会話を開き直しても、未送�
     draft,
     closedAt: null,
     messages: [
-      { text: "最初", images: [] },
+      { text: "最初", images: [], uuid: "uuid-1" },
       { text: "預ける", images: [] },
     ],
   });
@@ -2806,7 +2825,7 @@ it.each(["text", "image"])(
     expect({ draft: (await f.snapshot(id)).body.draft, messages: f.agent.messages }).toEqual({
       draft: expected,
       messages: [
-        { text: "最初", images: [] },
+        { text: "最初", images: [], uuid: "uuid-1" },
         { text: "送る本文", images: [] },
       ],
     });
@@ -2936,7 +2955,7 @@ it.each(["draft", "stock"])(
         source === "draft"
           ? { text: "取り消す内容", images: [], updatedAt: 1000, updatedBy: "cancel-all" }
           : null,
-      messages: [{ text: "最初", images: [] }],
+      messages: [{ text: "最初", images: [], uuid: "uuid-1" }],
       events: ["user_message", "assistant_text", "turn_end", "stopped"],
       stock: source === "stock" ? { state: "stocked", sent_seq: null } : null,
     });
@@ -2978,7 +2997,7 @@ it("明示キュー配達の判定待ちに最後の項目を取り消すと、�
     state: "stopped",
     draft: { text: "戻す内容", images: [], updatedAt: 1000, updatedBy: "manual-cancel" },
     queue: [],
-    messages: [{ text: "最初", images: [] }],
+    messages: [{ text: "最初", images: [], uuid: "uuid-1" }],
     events: before,
   });
 });
@@ -3065,7 +3084,7 @@ it.each(["invalid_input", "internal"])(
       queue: [
         { ...queued.body.queueItem!, images: code === "invalid_input" ? [missing] : [image] },
       ],
-      messages: [{ text: "最初", images: [] }],
+      messages: [{ text: "最初", images: [], uuid: "uuid-1" }],
       stopped: [{ reason: "error", detail: error.message, tasks_stopped: true }],
       receipts: ["最初"],
       notices: [],
@@ -3087,7 +3106,7 @@ it.each(["invalid_input", "internal"])(
       queue: f.runner().runtime.store.queue(id),
     }).toEqual({
       messages: [
-        { text: "最初", images: [] },
+        { text: "最初", images: [], uuid: "uuid-1" },
         { text: "直した内容\n\n次の指示", images: [] },
       ],
       draft: null,
@@ -3135,7 +3154,7 @@ it.each(["text", "image"])(
     }).toEqual({
       draft: { text: "取り消した指示", images: [], updatedAt: 1000, updatedBy: "cancel-one" },
       messages: [
-        { text: "最初", images: [] },
+        { text: "最初", images: [], uuid: "uuid-1" },
         {
           text: kind === "text" ? "残る指示" : "",
           images: kind === "image" ? [{ data: png, mediaType: "image/png" }] : [],
@@ -3244,7 +3263,7 @@ it.each([
       deliveredEvents: messages.slice(1).map((event) => event.payload),
     }).toEqual({
       sent: [
-        { text: "初回", images: [] },
+        { text: "初回", images: [], uuid: "uuid-1" },
         ...(stalled
           ? []
           : [
@@ -3313,7 +3332,7 @@ it.each([
         delivered: last.payload,
       }).toEqual({
         sent: [
-          { text: "初回", images: [] },
+          { text: "初回", images: [], uuid: "uuid-1" },
           { text: "", images: [{ data: png, mediaType: "image/png" }] },
         ],
         queue: [],
@@ -3449,7 +3468,7 @@ it.each(["edit", "cancel-all-draft", "cancel-all-stock", "cancel-one"])(
               .get() ?? null,
         }).toEqual({
           opened: 1,
-          messages: [{ text: "最初", images: [] }],
+          messages: [{ text: "最初", images: [], uuid: "uuid-1" }],
           events: oldEvents,
           queue: [],
           draft: returnedDraft,
@@ -3497,7 +3516,7 @@ it.each(["edit", "cancel-all-draft", "cancel-all-stock", "cancel-one"])(
           savedWorktreeId: null,
           leaseHeldAtSend: true,
           sent: [
-            { text: "最初", images: [] },
+            { text: "最初", images: [], uuid: "uuid-1" },
             { text, images: [{ data: changedBytes, mediaType: "image/gif" }] },
           ],
           event: {
@@ -3704,7 +3723,7 @@ it.each([
         result: delivered,
         opened: 2,
         sent: [
-          { text: "最初", images: [] },
+          { text: "最初", images: [], uuid: "uuid-1" },
           {
             text,
             images: [
@@ -3812,7 +3831,7 @@ it.each(["id", "position", "client_id", "created_at", "timeline_comments", "stoc
         stocks: sqlite.prepare("SELECT id,sent_seq AS sentSeq FROM stock_items ORDER BY id").all(),
       }).toEqual({
         sent: [
-          { text: "最初", images: [] },
+          { text: "最初", images: [], uuid: "uuid-1" },
           {
             text: ordered.map((item) => item.text).join("\n\n"),
             images: ordered.map(() => ({ data: png, mediaType: "image/png" })),
@@ -3912,7 +3931,7 @@ it("画像準備中のキュー編集で再試行しても、停止した質問�
       questions: sqlite.prepare("SELECT answered FROM questions WHERE conversation_id=?").all(id),
     }).toEqual({
       messages: [
-        { text: "質問", images: [] },
+        { text: "質問", images: [], uuid: "uuid-1" },
         { text: "最新の相談指示\n\nQ: Q1\nA: A", images: [{ data: gif, mediaType: "image/gif" }] },
       ],
       answers: [{ request_id: requested.payload.request_id, answers, as_message: true }],
@@ -3975,5 +3994,51 @@ it("会話の状態の応答は、待っている内訳を項目名を camelCase
       { kind: "subagent", alive: true, startedAt: 1_000, lastActivityAt: 2_000 },
       { kind: "command", alive: false, startedAt: 1_500, lastActivityAt: null },
     ],
+  });
+});
+
+it("送っていない発言を取り消そうとすると、ランナーが断った 404 と理由をそのまま返す", async () => {
+  const f = await fixture();
+  const id = await f.start();
+
+  expect(await f.request(`/conversations/${id}/messages/unknown/retract`, "POST")).toEqual({
+    status: 404,
+    body: { error: { code: "not_found", message: "取り消す発言がありません。" } },
+  });
+});
+
+it("（US-015）入力欄から送った発言を、AI が応答を始める前に取り消すと、AI の会話を発言の手前から作り直し、文と画像が書きかけに戻って会話は送る前の状態に戻る", async () => {
+  const f = await fixture({
+    rules: [{ match: "^直して", steps: [{ hold: true }] }],
+    fallback: [{ text: "受け取りました" }, { end: "success" }],
+  });
+  const id = await f.start();
+  await f.send(id, "最初");
+  await settled(f, id, "idle");
+  const image = (await f.upload(id)).body.image.id;
+  await f.send(id, "直して", "retract-me", "send", [image]);
+  const kept = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "assistant_text");
+
+  const retracted = await f.request(`/conversations/${id}/messages/retract-me/retract`, "POST");
+  const after = await f.snapshot(id);
+
+  expect({
+    retracted,
+    runState: after.body.conversation.runState,
+    draft: after.body.draft,
+    rebuild: f.agent.opened.at(-1)?.resumeAt,
+  }).toEqual({
+    retracted: {
+      status: 200,
+      body: {
+        draft: { text: "直して", images: [image], updatedAt: 1000, updatedBy: "retract-me" },
+      },
+    },
+    runState: "idle",
+    draft: { text: "直して", images: [image], updatedAt: 1000, updatedBy: "retract-me" },
+    rebuild: { sessionAt: kept?.sdkUuid, dropsTurn: f.agent.messages.at(-1)?.uuid },
   });
 });

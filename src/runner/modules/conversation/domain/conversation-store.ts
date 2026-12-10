@@ -83,6 +83,11 @@ export interface ConversationStore {
   list(): Conversation[];
   create(conversation: Conversation): void;
   session(id: string, sessionId: string): void;
+  forgetSession(id: string): void;
+  retractedClient(id: string, clientId: string): boolean;
+  retractedMessage(id: string, seq: number): boolean;
+  pendingRebuild(id: string): { sessionAt: string; dropsTurn: string } | null;
+  resumePoint(id: string): string | null;
   setBackgroundTasks(id: string, count: number): void;
   backgroundWait(id: string): BackgroundWait | null;
   setBackgroundWait(id: string, wait: BackgroundWait | null): void;

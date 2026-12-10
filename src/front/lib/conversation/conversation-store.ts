@@ -197,6 +197,12 @@ export class ConversationStore {
     return this.contiguousSeq;
   }
   private applyEvent(event: Event): void {
+    if (event.type === "retracted") {
+      const index = this.events.findIndex(
+        (recorded) => recorded.seq === event.payload.seq && recorded.type === "user_message",
+      );
+      if (index >= 0) this.events.splice(index, 1);
+    }
     this.events.push(event);
     const owner = this.owners.owner(event);
     const subagent = isSubagentRecord(event, owner);

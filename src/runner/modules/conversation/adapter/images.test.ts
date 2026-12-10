@@ -84,10 +84,12 @@ async function fixture(clock?: Clock) {
   const agent = new RecordingAgent();
   const notices: unknown[] = [];
   const logs: Record<string, unknown>[] = [];
+  let uuids = 0;
   const runner = await startRunnerApp({
     database,
     agent,
     clock,
+    uuid: () => `uuid-${++uuids}`,
     environment: { ...testEnvironment(home), directories },
     log: createLogger({
       now: () => 1000,
@@ -178,7 +180,7 @@ it("直接送信は実画像のバイトと形式をAIへ渡し、相対パス�
       "direct",
     ),
   ).toEqual(delivered);
-  expect(f.agent.messages).toEqual([{ text: "画像を確認", images: received() }]);
+  expect(f.agent.messages).toEqual([{ text: "画像を確認", images: received(), uuid: "uuid-1" }]);
   expect(f.runner.runtime.store.events(f.id).map((event) => event.payload)).toEqual([
     {
       text: "画像を確認",
@@ -189,6 +191,12 @@ it("直接送信は実画像のバイトと形式をAIへ渡し、相対パス�
       client_receipts: [
         { client_id: "direct", result: "delivered", received_at: expect.any(Number) },
       ],
+      retract: {
+        sdk_uuid: "uuid-1",
+        resume_at: null,
+        first: true,
+        before: { run_state: "idle", stop_reason: null, resets_at: null },
+      },
     },
   ]);
   fixtures.forEach((image) =>
@@ -241,7 +249,7 @@ it.each(["manual", "send", "interrupt", "automatic"])(
         .at(-1)?.payload,
     }).toEqual({
       messages: [
-        { text: "作業開始", images: [] },
+        { text: "作業開始", images: [], uuid: "uuid-1" },
         { text, images: received(images) },
       ],
       queue: [],
@@ -300,7 +308,7 @@ it.each(["manual", "send", "interrupt"])(
     }).toEqual({
       status: mode === "manual" ? 200 : 202,
       messages: [
-        { text: "作業開始", images: [] },
+        { text: "作業開始", images: [], uuid: "uuid-1" },
         {
           text: mode === "manual" ? "預かった指示" : "預かった指示\n\n追加",
           images: received([fixtures[0]!, fixtures[0]!]),
@@ -465,7 +473,7 @@ it("利用枠後の自動再開は、知らせを送らずに作業中に戻る"
     state: f.runner.runtime.store.get(f.id)?.runState,
   }).toEqual({
     messages: [
-      { text: "作業開始", images: [] },
+      { text: "作業開始", images: [], uuid: "uuid-1" },
       { text: "中断したところから続けてください。", images: [] },
     ],
     notices: [],

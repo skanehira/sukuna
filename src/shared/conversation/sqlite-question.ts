@@ -14,6 +14,11 @@ export function awaitingDecision(): SQL {
         readerOrigins.map((origin) => sql`${origin}`),
         sql`, `,
       )})
+      AND NOT EXISTS (
+        SELECT 1 FROM conversation_events AS retracted
+        WHERE retracted.conversation_id = reply.conversation_id AND retracted.type = 'retracted'
+          AND retracted.payload ->> 'seq' = reply.seq
+      )
   )))`;
 }
 

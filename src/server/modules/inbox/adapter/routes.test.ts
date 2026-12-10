@@ -121,6 +121,17 @@ describe("一覧のHTTP APIとSQLite", () => {
     const read = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
     expect(boardOf(read).urgent?.[1]).toEqual(expectedCard({ status: "応答", notice: "応答" }));
   });
+  it("読んだあとに送った発言を取り消しても、会話を未読にしない", async () => {
+    f.conversation("c", { lastSeq: 4, recapSeq: 2, lastReadSeq: 2 });
+    f.event("c", 1, "assistant_text", { text: "応答" }, 10);
+    f.event("c", 2, "turn_end", {}, 10);
+    f.event("c", 3, "user_message", { origin: "developer", text: "取り消す発言" }, 20);
+    f.event("c", 4, "retracted", { seq: 3, client_id: "reply" }, 30);
+
+    const body = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+
+    expect(boardOf(body).urgent).toEqual([expectedCard({ status: "応答", notice: "応答" })]);
+  });
   it("ツールの結果・差分・サブエージェントの応答が後に続いても、最後のツールの実行と応答と未読を出す", async () => {
     f.conversation("c", { lastSeq: 4, recapSeq: 4, lastReadSeq: 2 });
     f.event("c", 1, "user_message", { origin: "developer", text: "開始" }, 10);

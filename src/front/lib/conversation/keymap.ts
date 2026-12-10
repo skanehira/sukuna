@@ -17,7 +17,7 @@ export const conversationActions = {
   sendQueue: conversationAction("conversation.queue.send", "届く前の指示を送る"),
   deleteItem: conversationAction("item.delete", "預けた指示を取り消す", "質問と指示"),
   editItem: conversationAction("item.edit", "預けた指示を直す", "質問と指示"),
-  undoItem: conversationAction("item.undo", "預けた指示を戻す", "質問と指示"),
+  undoItem: conversationAction("item.undo", "預けた指示を戻す・送った発言を取り消す", "質問と指示"),
   sendAnswers: conversationAction("conversation.answers.send", "回答をまとめて送る"),
   confirmAnswers: conversationAction("conversation.answers.confirm", "回答を送る"),
   answered: conversationAction("conversation.answered", "送った回答"),
