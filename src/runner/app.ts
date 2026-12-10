@@ -35,6 +35,8 @@ import { agentScriptSchema } from "../shared/agent-script";
 import { createGhRunner, type GhRunner } from "../shared/gh/gh-runner";
 import { ConversationRuntime } from "./modules/conversation/usecase/runtime";
 import { switchWorkspace } from "./modules/conversation/usecase/switch-workspace";
+import { restoreWorktree } from "./modules/conversation/usecase/restore-worktree";
+import { createWorktreeActivity } from "../shared/workspace/sqlite-worktree-activity";
 import { recover } from "./modules/conversation/usecase/recover";
 import { SqliteConversationStore } from "./modules/conversation/adapter/sqlite-conversation-store";
 import { ScriptedAgent } from "./modules/conversation/adapter/scripted-agent";
@@ -300,6 +302,28 @@ export async function startRunnerApp(options: {
     });
     const gh = createGhRunner(env.ghScript);
     const git = options.git?.(gh) ?? createRunnerGitPorts(gh);
+    const restoringActivity = createWorktreeActivity(database.directories.state);
+    runtime.registerWorktreeRestorer((id) =>
+      restoreWorktree(id, {
+        store,
+        git: git.workspace,
+        activity: restoringActivity,
+        now: () => clock.now(),
+        id: ulid,
+        wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
+        fetchDeadline: () => AbortSignal.timeout(5_000),
+        changed: (ids) => {
+          for (const conversationId of ids) runtime.partsChanged(conversationId, []);
+        },
+        log: (conversationId, message) =>
+          log({
+            level: "warn",
+            component: "runner.worktree",
+            conversation_id: conversationId,
+            message,
+          }),
+      }),
+    );
     let scheduleFlow: ((id: string) => void) | undefined;
     const notices = {
       publish: (notice: IssueNotice) => {

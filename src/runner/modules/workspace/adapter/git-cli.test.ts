@@ -665,6 +665,42 @@ function implementationRepository() {
 
 const noLocks = { planned: () => {}, released: () => {} };
 
+function publishedRepository() {
+  const { project } = implementationRepository();
+  const remote = join(root, "remote.git");
+  git(root, "init", "--bare", "-q", "-b", "main", remote);
+  git(project, "remote", "add", "origin", remote);
+  git(project, "push", "-q", "-u", "origin", "main", "main:refs/heads/sukuna/issue-43");
+  return { project, remote };
+}
+
+it("GitHub に同じ名前のブランチがあるかは、手元の追跡ブランチではなく origin に問い合わせて読む", async () => {
+  const { project, remote } = publishedRepository();
+  git(project, "push", "-q", "-u", "origin", "main:refs/heads/sukuna/issue-42");
+  git(remote, "update-ref", "-d", "refs/heads/sukuna/issue-42");
+  const implementation = createImplementationGit(createGitCli(), offlineGh());
+
+  const removed = await implementation.originHasBranch(project, "sukuna/issue-42");
+  const remaining = await implementation.originHasBranch(project, "sukuna/issue-43");
+
+  expect({
+    tracking: git(project, "rev-parse", "--verify", "refs/remotes/origin/sukuna/issue-42") !== "",
+    removed: removed._unsafeUnwrap(),
+    remaining: remaining._unsafeUnwrap(),
+  }).toEqual({ tracking: true, removed: false, remaining: true });
+});
+
+it("打ち切りの指定がすでに打ち切られていれば、origin のブランチを読まずに失敗を返す", async () => {
+  const { project } = publishedRepository();
+  const implementation = createImplementationGit(createGitCli(), offlineGh(), () =>
+    AbortSignal.abort(),
+  );
+
+  const listed = await implementation.originHasBranch(project, "sukuna/issue-43");
+
+  expect(listed.isErr()).toBe(true);
+});
+
 it("include は .worktreeinclude に合い .gitignore で無視されたファイルだけを worktree に複製する", async () => {
   const { project } = implementationRepository();
   writeFileSync(join(project, ".gitignore"), ".local/\n");

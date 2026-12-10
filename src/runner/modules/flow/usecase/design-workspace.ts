@@ -9,9 +9,12 @@ import {
   designConflict,
   designNotFound,
   designPrCreatedSchema,
+  reflectedDesignHead,
+  submittedDesignHead,
   type DesignError,
 } from "../../../../shared/api/design";
 import { unavailableRunnerError } from "../../../../shared/ipc";
+import { removeWorktreeBranch } from "../../../../shared/workspace/worktree-branch";
 import type { DesignRecord } from "../../../../shared/design/records";
 import {
   designInternal,
@@ -217,6 +220,39 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
     return err(designInternal(message));
   }
 
+  function designPrUrls(record: DesignRecord) {
+    const urls = record.events.flatMap((event) => {
+      const parsed = designPrCreatedSchema.safeParse(event.payload);
+      return event.type === "design_pr_created" && parsed.success ? [parsed.data.prUrl] : [];
+    });
+    if (record.issue.prUrl) urls.push(record.issue.prUrl);
+    return [...new Set(urls)];
+  }
+
+  async function removeDesignBranch(record: DesignRecord, tree: DesignWorktree) {
+    const { project } = record;
+    const submitted = submittedDesignHead(record.events);
+    const approved = reflectedDesignHead(record.events);
+    const outcome = await removeWorktreeBranch(
+      deps.workspace,
+      project,
+      { path: tree.path, branch: tree.branch, branchCreated: true },
+      {
+        published: async (tip) => {
+          const heads = approved ? [approved] : [];
+          const urls = designPrUrls(record);
+          return heads.includes(tip) || !urls.length
+            ? heads
+            : [...heads, ...(await deps.workspace.mergedPrHeads(project.path, urls))];
+        },
+        beforeDelete: submitted
+          ? () => deps.workspace.keepDesignHead(project.path, record.issue.id, submitted)
+          : undefined,
+      },
+    );
+    return outcome.kept ? { retainedBranch: outcome.kept.name } : {};
+  }
+
   async function cleanup(record: DesignRecord, awaitingTerminal = false) {
     const tree = deps.repo.findTree(record.issue.id, record.project.id, record.issue.number);
     if (!tree) return;
@@ -227,6 +263,7 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
     let files = 0;
     let unpushed = 0;
     let removed = false;
+    let retained: { retainedBranch?: string } = {};
     let verifiedClean = false;
     const withdrawalSeq = record.events.findLast((event) => event.type === "state_changed")?.seq;
     const sameWithdrawal = () => {
@@ -261,6 +298,7 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
         if (confirmed.entry || confirmed.present || !sameCleanup()) return;
         detach();
         removed = true;
+        retained = await removeDesignBranch(record, tree);
         return;
       }
       if (entry.branch !== tree.branch) return;
@@ -273,13 +311,9 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
         verifiedClean = !files && entry.locked === null;
         return;
       }
-      const urls = record.events.flatMap((event) => {
-        const parsed = designPrCreatedSchema.safeParse(event.payload);
-        return event.type === "design_pr_created" && parsed.success ? [parsed.data.prUrl] : [];
-      });
-      if (issue.prUrl) urls.push(issue.prUrl);
+      const urls = designPrUrls(record);
       if (urls.length) {
-        const published = await deps.workspace.mergedPrHeads(project.path, [...new Set(urls)]);
+        const published = await deps.workspace.mergedPrHeads(project.path, urls);
         if (published.includes(current.value.head)) unpushed = 0;
       }
       verifiedClean = !files && !unpushed && entry.locked === null;
@@ -295,7 +329,7 @@ export function createDesignWorkspace(deps: DesignFlowDependencies, runtime: Con
                 record,
                 removed ? "worktree_removed" : "worktree_kept",
                 removed
-                  ? { worktreeId: tree.id, path: tree.path, retainedBranch: tree.branch }
+                  ? { worktreeId: tree.id, path: tree.path, ...retained }
                   : {
                       worktreeId: tree.id,
                       path: tree.path,

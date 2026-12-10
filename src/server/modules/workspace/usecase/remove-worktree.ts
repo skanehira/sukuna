@@ -12,15 +12,23 @@ import {
   type WorktreeSnapshot,
 } from "../domain/worktree-ports";
 import { describeWorktree } from "./list-worktrees";
+import {
+  removeWorktreeBranch,
+  type KeptBranch,
+} from "../../../../shared/workspace/worktree-branch";
 
-export type RemovedWorktree = { removedBranch: false; movedConversationIds: string[] };
+export type RemovedWorktree = {
+  removedBranch: boolean;
+  keptBranch: KeptBranch | null;
+  movedConversationIds: string[];
+};
 export type ClosingCheck = {
   conversationId: string;
   background: boolean;
   requireClosed: boolean;
 };
 export type ClosingOutcome =
-  | { kind: "removed" }
+  | { kind: "removed"; keptBranch: KeptBranch | null }
   | { kind: "reopened" }
   | { kind: "shared" }
   | { kind: "background" };
@@ -176,10 +184,30 @@ export async function removeWorktree(
     if (moved.isErr()) return err(moved.error);
     const cleared = await deps.removals.clear(project, id);
     if (cleared.isErr()) return err(cleared.error);
+    const design =
+      record.origin === "flow" && record.branch.startsWith("sukuna/design-") ? issue : null;
+    const submitted = design?.submittedDesignHead;
+    const approved = design?.reflectedDesignHead ? [design.reflectedDesignHead] : [];
+    const branch = await removeWorktreeBranch(deps.git, project, record, {
+      published: async (tip) => {
+        const heads = [...approved, ...input.mergedPrHeads];
+        return heads.includes(tip) || !issue
+          ? heads
+          : [...heads, ...(await deps.git.mergedPrHeads(project.path, issueUrls(state, record)))];
+      },
+      beforeDelete:
+        design && submitted
+          ? () => deps.git.keepDesignHead(project.path, design.id, submitted)
+          : undefined,
+    });
     return ok(
       closing
-        ? { kind: "removed" as const }
-        : { removedBranch: false as const, movedConversationIds: moved.value },
+        ? { kind: "removed" as const, keptBranch: branch.kept }
+        : {
+            removedBranch: branch.removed,
+            keptBranch: branch.kept,
+            movedConversationIds: moved.value,
+          },
     );
   }
 }
@@ -213,4 +241,8 @@ function closingStop(
   if (shared) return { kind: "shared" };
   if (closing.background || target?.liveBackground) return { kind: "background" };
   return null;
+}
+
+function issueUrls(snapshot: WorktreeSnapshot, record: WorktreeRecord) {
+  return snapshot.issues.find((issue) => issue.id === record.issueId)?.prUrls ?? [];
 }

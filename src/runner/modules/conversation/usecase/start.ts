@@ -54,6 +54,7 @@ export async function start(
     message?: string;
     issueId?: string | null;
     worktreeId?: string | null;
+    removedWorktreeId?: string | null;
     parentConversationId?: string | null;
     sessionId?: string;
     callerCancelled?: () => boolean;
@@ -71,6 +72,7 @@ export async function start(
     sessionId: input.sessionId ?? null,
     cwd: input.cwd,
     worktreeId: input.worktreeId ?? null,
+    removedWorktreeId: input.removedWorktreeId ?? null,
     runState: "idle",
     stopReason: null,
     resetsAt: null,

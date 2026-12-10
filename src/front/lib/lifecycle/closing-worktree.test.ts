@@ -2,10 +2,15 @@ import { expect, it } from "vite-plus/test";
 import type { ClosedWorktree } from "../../../shared/lifecycle";
 import { closedMessage } from "./closing-worktree";
 
-const closed = (result: ClosedWorktree["result"], message: string | null = null) => ({
+const closed = (
+  result: ClosedWorktree["result"],
+  message: string | null = null,
+  keptBranch: ClosedWorktree["keptBranch"] = null,
+) => ({
   name: "chat-20261206-2229",
   result,
   message,
+  keptBranch,
 });
 
 it.each<{ label: string; worktree: ClosedWorktree | null; message: string }>([
@@ -14,6 +19,15 @@ it.each<{ label: string; worktree: ClosedWorktree | null; message: string }>([
     worktree: closed("removed"),
     message:
       "会話: 在庫の設計 を閉じ、worktree chat-20261206-2229 を消しました。Space b の一覧から開き直せます",
+  },
+  {
+    label: "worktree を消し、アプリが作ったブランチを残した",
+    worktree: closed("removed", null, {
+      name: "chat-20261206-2229",
+      message: "未 push のコミットがあるため残しました",
+    }),
+    message:
+      "会話: 在庫の設計 を閉じ、worktree chat-20261206-2229 を消しました。ブランチ chat-20261206-2229 は残しました: 未 push のコミットがあるため残しました。Space b の一覧から開き直せます",
   },
   {
     label: "worktree を残した",

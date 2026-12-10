@@ -5,6 +5,7 @@ import type { WorktreeItem } from "../../shared/api/worktree";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
 import { ConversationApiError } from "../lib/conversation/api";
+import type { WorktreeRemoved } from "../lib/worktree-api";
 import { worktreeSelection, type WorktreeLocation } from "../lib/worktree-location";
 import { isWorktreeListOf, WorktreeWindow } from "./worktree-window";
 
@@ -68,11 +69,9 @@ async function mount(
       items = [...items, item];
       return { ...item, notice: null };
     }),
-    remove: vi.fn(
-      async (_id: string): Promise<{ removedBranch: false; movedConversationIds: string[] }> => {
-        throw new Error("変更があるため消していません");
-      },
-    ),
+    remove: vi.fn(async (_id: string): Promise<WorktreeRemoved> => {
+      throw new Error("変更があるため消していません");
+    }),
     switch: vi.fn(async (_conversation: string, worktree: string | null) => {
       items = items.map((item) =>
         item.id === worktree
@@ -142,7 +141,9 @@ it("一覧に使用中と変更の件数を出し、確認後に消せなけれ�
     screen.getByRole("region", { name: "worktree" }).querySelectorAll(".cm-editor"),
   ).toHaveLength(0);
   await act(() => controller.run("item.delete"));
-  expect(controller.snapshot().confirmation?.text).toContain("この worktree を消しますか?");
+  expect(controller.snapshot().confirmation?.text).toBe(
+    "この worktree を消しますか? (y / n) 会話 1 件は、次に送ると同じ場所に作り直した worktree で続きます。開いているターミナルは終わります",
+  );
   expect(api.remove).not.toHaveBeenCalled();
   act(() => {
     controller.answer(new KeyboardEvent("keydown", { key: "y" }));
@@ -197,7 +198,11 @@ it.each([
 it("プロジェクトの画面で選んでいない worktree を消すと、タブの選んだ worktree と印をそのままにする", async () => {
   window.sessionStorage.setItem("sukuna:worktree:p", "w");
   const { controller, api, selection, select } = await mount("project", [main, next, other], "w");
-  api.remove.mockResolvedValueOnce({ removedBranch: false, movedConversationIds: [] });
+  api.remove.mockResolvedValueOnce({
+    removedBranch: false,
+    keptBranch: null,
+    movedConversationIds: [],
+  });
   api.list.mockResolvedValue([main, next]);
   await select("w2");
   await act(() => controller.run("item.delete"));
@@ -218,10 +223,36 @@ it("プロジェクトの画面で選んでいない worktree を消すと、タ
   );
 });
 
+it("（US-065）アプリが作ったブランチを残して worktree を消すと、消したことと残したブランチと理由を表示する", async () => {
+  const { controller, api, select } = await mount("project");
+  api.remove.mockResolvedValueOnce({
+    removedBranch: false,
+    keptBranch: { name: "try-2", message: "未 push のコミットがあるため残しました" },
+    movedConversationIds: [],
+  });
+  await select("w");
+  await act(() => controller.run("item.delete"));
+  act(() => {
+    controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+  });
+
+  await waitFor(() =>
+    expect(controller.snapshot().notice).toEqual({
+      message:
+        "worktree try-2 を消しました。ブランチ try-2 は残しました: 未 push のコミットがあるため残しました",
+      kind: "info",
+    }),
+  );
+});
+
 it("会話の画面から開いた一覧でタブの選んだ worktree を消すと、タブの選んだ worktree を解除する", async () => {
   window.sessionStorage.setItem("sukuna:worktree:p", "w");
   const { controller, api, selection, select } = await mount("conversation");
-  api.remove.mockResolvedValueOnce({ removedBranch: false, movedConversationIds: [] });
+  api.remove.mockResolvedValueOnce({
+    removedBranch: false,
+    keptBranch: null,
+    movedConversationIds: [],
+  });
   await select("w");
   await act(() => controller.run("item.delete"));
   act(() => {

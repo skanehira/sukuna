@@ -20,7 +20,7 @@ export type BoardPageOptions = {
   store: InboxStore;
   controller: BufferController;
   rows: RowActions;
-  removeWorktree: (id: string) => Promise<unknown>;
+  removeWorktree: CardActions["removeWorktree"];
   worktreeSelection: WorktreeSelection;
   motion: MotionPreference;
   schedule: Schedule;

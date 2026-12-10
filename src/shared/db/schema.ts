@@ -79,6 +79,7 @@ export const conversations = sqliteTable(
     sessionId: text("session_id"),
     cwd: text("cwd").notNull(),
     worktreeId: text("worktree_id"),
+    removedWorktreeId: text("removed_worktree_id"),
     runState: text("run_state").$type<ConversationRunState>().notNull().default("idle"),
     stopReason: text("stop_reason").$type<ConversationStopReason>(),
     resetsAt: integer("resets_at"),

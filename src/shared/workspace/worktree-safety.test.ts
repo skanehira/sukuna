@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { worktreeSafety, type WorktreeSafetyInput } from "./worktree-safety";
+import {
+  branchRemoval,
+  worktreeSafety,
+  type BranchRemovalInput,
+  type WorktreeSafetyInput,
+} from "./worktree-safety";
 
 const clean: WorktreeSafetyInput = {
   main: false,
@@ -118,5 +123,36 @@ describe("worktree を消す前の判定", () => {
         details: { reason: "unpushed", count: 3, sample: [] },
       },
     });
+  });
+});
+
+const removable: BranchRemovalInput = {
+  branchCreated: true,
+  tip: "tip",
+  openedElsewhere: false,
+  unpushedCount: 0,
+  publishedTips: [],
+};
+
+describe("worktree を消したあとにブランチを消すかの判定", () => {
+  it.each<[string, Partial<BranchRemovalInput>, ReturnType<typeof branchRemoval>]>([
+    [
+      "アプリが作っていないブランチは何もしない",
+      { branchCreated: false, openedElsewhere: true, unpushedCount: 1 },
+      { action: "none" },
+    ],
+    ["ブランチが無ければ何もしない", { tip: null, openedElsewhere: true }, { action: "none" }],
+    [
+      "ほかの worktree が開いていれば残す",
+      { openedElsewhere: true, unpushedCount: 1 },
+      { action: "keep", message: "ほかの worktree で開いているため残しました" },
+    ],
+    [
+      "先端に未 push のコミットがあり、先端が merge 済みの PR の先頭でも承認した版でもなければ残す",
+      { unpushedCount: 1, publishedTips: ["other"] },
+      { action: "keep", message: "未 push のコミットがあるため残しました" },
+    ],
+  ])("%s", (_name, patch, expected) => {
+    expect(branchRemoval({ ...removable, ...patch })).toEqual(expected);
   });
 });

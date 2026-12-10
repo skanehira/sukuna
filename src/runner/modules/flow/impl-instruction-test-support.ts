@@ -308,6 +308,10 @@ export const parentEvents = () => f.events("parent");
 export const sameIssueConversations = () =>
   f.db.select().from(conversations).where(eq(conversations.issueId, "i")).all();
 export const gitHead = (path: string) => f.git.head(path);
+export const gitBranch = (path: string) => f.git.currentBranch(path);
+export const leaveGithubBranch = (path: string, branch: string, sha: string) =>
+  f.git.pushCommit(path, branch, sha);
+export const failGit = (method: string, message: string) => f.git.failUntilCleared(method, message);
 export async function advanceRunnerClock(ms: number) {
   await f.advanceTo(f.runner.runtime.options.clock.now() + ms);
 }

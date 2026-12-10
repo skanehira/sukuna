@@ -25,7 +25,6 @@ import type {
   DesignComposition,
   DesignGit,
   DesignReflection,
-  DesignWorkspaceGit,
 } from "../runner/modules/flow/domain/design-ports";
 import type { ImplementationGit } from "../runner/modules/flow/domain/impl-ports";
 import type { RunnerGitPorts } from "../runner/modules/flow/adapter/runner-git";
@@ -62,6 +61,7 @@ type Repository = {
   remote: { url: string; branches: Map<string, string> } | null;
   remoteRefs: Map<string, string>;
   remoteHead: string | null;
+  refs: Map<string, string>;
 };
 type Tree = {
   path: string;
@@ -131,6 +131,7 @@ export class FakeGit {
       remote: null,
       remoteRefs: new Map(),
       remoteHead: null,
+      refs: new Map(),
     };
     const sha = this.createCommit(
       [],
@@ -461,6 +462,10 @@ export class FakeGit {
     return this.repository(repositoryPath).branches.get(branch) ?? null;
   }
 
+  ref(repositoryPath: string, name: string): string | null {
+    return this.repository(repositoryPath).refs.get(name) ?? null;
+  }
+
   branches(repositoryPath: string): string[] {
     return [...this.repository(repositoryPath).branches.keys()].sort();
   }
@@ -553,6 +558,11 @@ export class FakeGit {
         repository.remoteRefs.set(branch, remote);
         return ok(undefined);
       },
+      remoteBranchExists: async (cwd, branch) => {
+        const repository = this.repositoryAt(cwd);
+        if (!repository) return err(failed("fatal: not a git repository"));
+        return ok(repository.remoteRefs.has(branch));
+      },
       add: async (cwd, path, branch, start) => {
         const repository = this.repositoryAt(cwd);
         if (!repository) return err(failed("fatal: not a git repository"));
@@ -571,6 +581,33 @@ export class FakeGit {
             ),
           );
         this.removeWorktree(path);
+        return ok(undefined);
+      },
+      branchTip: async (cwd, branch) => {
+        const repository = this.repositoryAt(cwd);
+        if (!repository) return err(failed("fatal: not a git repository"));
+        return ok(repository.branches.get(branch) ?? null);
+      },
+      unpushedAt: async (project, tip) => {
+        const repository = this.repositoryAt(project.path);
+        if (!repository) return err(failed("fatal: not a git repository"));
+        return ok(this.unpushed(repository, project.defaultBranch, tip));
+      },
+      deleteBranch: async (cwd, branch, tip) => {
+        const repository = this.repositoryAt(cwd);
+        if (!repository) return err({ changed: false, message: "fatal: not a git repository" });
+        if (this.refLockedAt(repository, branch))
+          return err({
+            changed: false,
+            message: `error: cannot lock ref 'refs/heads/${branch}': File exists.`,
+          });
+        const current = repository.branches.get(branch);
+        if (current !== tip)
+          return err({
+            changed: current !== undefined,
+            message: `error: cannot lock ref 'refs/heads/${branch}': is at ${current} but expected ${tip}`,
+          });
+        repository.branches.delete(branch);
         return ok(undefined);
       },
       prune: async (cwd) => {
@@ -609,6 +646,7 @@ export class FakeGit {
           if (!scripted) throw new Error(`台本に無い PR の照合です: ${url}`);
           return scripted.state === "MERGED" ? [scripted.head] : [];
         }),
+      keepDesignHead: async (cwd, issueId, head) => this.keepDesignHead(cwd, issueId, head),
       commonDir: async (cwd) => {
         const repository = this.repositoryAt(cwd);
         return repository
@@ -750,7 +788,7 @@ export class FakeGit {
   }
 
   runnerPorts(): RunnerGitPorts {
-    const workspace: DesignWorkspaceGit = this.worktreePort();
+    const workspace = this.worktreePort();
     return {
       workspace,
       design: this.designPort(),
@@ -997,12 +1035,14 @@ export class FakeGit {
       | "createOwned"
       | "directoryKey"
       | "canonical"
+      | "keepDesignHead"
       | "include"
       | "headAt"
       | "comparisonBase"
       | "sameChange"
       | "protectTip"
       | "origin"
+      | "originHasBranch"
       | "contains"
     > = {
       createOwned: async (cwd, path, branch, start) => {
@@ -1023,6 +1063,7 @@ export class FakeGit {
         return entry?.isDirectory() ? `${entry.dev}:${entry.ino}` : null;
       },
       canonical: async (path) => realpath(path).catch(() => path),
+      keepDesignHead: async (cwd, issueId, head) => this.keepDesignHead(cwd, issueId, head),
       include: async (cwd, target, identity) => {
         if (!owns(target, identity)) return err(sameIdentity);
         if (!existsSync(join(cwd, ".worktreeinclude"))) return ok(undefined);
@@ -1074,6 +1115,12 @@ export class FakeGit {
       origin: async (cwd) => {
         const url = this.repositoryAt(cwd)?.remote?.url;
         return url ? ok(url) : err(failed("error: No such remote 'origin'"));
+      },
+      originHasBranch: async (cwd, branch) => {
+        const remote = this.repositoryAt(cwd)?.remote;
+        return remote
+          ? ok(remote.branches.has(branch))
+          : err(failed("fatal: 'origin' does not appear to be a git repository"));
       },
       contains: async (cwd, tip, commits) => {
         const repository = this.repositoryAt(cwd);
@@ -1240,6 +1287,13 @@ export class FakeGit {
     } catch {
       return null;
     }
+  }
+
+  private keepDesignHead(cwd: string, issueId: string, head: string) {
+    const repository = this.repositoryAt(cwd);
+    if (!repository) return err(failed("fatal: not a git repository"));
+    repository.refs.set(`refs/sukuna/design/${issueId}`, head);
+    return ok(undefined);
   }
 
   private unpushed(repository: Repository, defaultBranch: string, head: string): number {

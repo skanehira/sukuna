@@ -2,8 +2,11 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { expect, it, vi } from "vite-plus/test";
+import { createApp } from "../../../server/app";
+import { createDesignDependencies } from "../../../server/modules/flow/adapter/design-dependencies";
+import { incomingWith } from "../../../server/modules/identity/test-support";
 import { issueFixture } from "../../../server/modules/issue/test-support";
-import { designSubmittedSchema } from "../../../shared/api/design";
+import { designResponseSchema, designSubmittedSchema } from "../../../shared/api/design";
 import { issues, projects, settings, worktrees } from "../../../shared/db/schema";
 import {
   physicalDirectory,
@@ -155,7 +158,7 @@ async function report(name: string, input: Record<string, unknown>) {
 }
 
 it.each(["direct", "pr"] as const)(
-  "（US-037）設計を反映 (%s) した issue が完了すると、設計の worktree が消え、設計のブランチは残る",
+  "（US-037）設計を反映 (%s) した issue が完了すると、設計の worktree と設計のブランチが消え、設計の差分は読める",
   async (mode) => {
     const project = prepareRepository(mode);
     const mergeImplementation = scriptPullRequests(
@@ -211,18 +214,33 @@ it.each(["direct", "pr"] as const)(
       .toEqual([
         {
           type: "worktree_removed",
-          payload: { worktreeId: design.worktreeId, path: designTree, retainedBranch: branch },
+          payload: { worktreeId: design.worktreeId, path: designTree },
         },
       ]);
     expect({
       listed: f.git.worktreePaths(project).includes(designTree),
       branch: f.git.branchHead(project, branch),
+      designRef: f.git.ref(project, "refs/sukuna/design/issue"),
       conversation: f.runner.runtime.store.get(design.id),
     }).toEqual({
       listed: false,
-      branch: headCommit,
+      branch: null,
+      designRef: headCommit,
       conversation: expect.objectContaining({ cwd: project, worktreeId: null }),
     });
+    const designView = await createApp({
+      build: "test",
+      design: createDesignDependencies(
+        () => f.db,
+        () => f.link,
+        () => {},
+        f.git.serverDesignPort(),
+      ),
+    }).request("/api/issues/issue/design", {}, incomingWith("127.0.0.1", 5000));
+    expect({
+      status: designView.status,
+      files: designResponseSchema.parse(await designView.json()).files.map(({ path }) => path),
+    }).toEqual({ status: 200, files: ["design.md"] });
   },
 );
 
@@ -253,6 +271,40 @@ function seedDesignTree(issueId: string, number: number, project: string) {
   return tree;
 }
 
+it("親が完了したときに外で消えていた設計の worktree の、設計のブランチに未 push のコミットがあれば、ブランチを残して記録する", async () => {
+  const project = prepareRepository("direct");
+  f.addIssue("parent", 41, { state: "ready" });
+  const tree = seedDesignTree("parent", 41, project);
+  const head = f.git.commit(tree.path, "未 push の設計", { "design.md": "書きかけ\n" });
+  f.git.removeWorktree(tree.path);
+  f.addIssue("issue", 42, { state: "ready", parentId: "parent" });
+  const notified = await f.link.forward("POST", "/flow/notify", { issue_id: "issue" });
+  expect(notified.status).toBe(200);
+  await expect.poll(() => conversation("impl")?.worktreeId).toBeTruthy();
+
+  const done = await report("report_implementation_done", {
+    number: 42,
+    merge_commit: f.git.head(conversation("impl")!.cwd),
+    summary: "完了",
+  });
+  expect(done.isError).toBe(false);
+
+  await expect
+    .poll(() =>
+      f
+        .events("parent")
+        .filter(({ type }) => type === "worktree_kept" || type === "worktree_removed")
+        .map(({ type, payload }) => ({ type, payload })),
+    )
+    .toEqual([
+      {
+        type: "worktree_removed",
+        payload: { worktreeId: tree.id, path: tree.path, retainedBranch: tree.branch },
+      },
+    ]);
+  expect(f.git.branchHead(project, tree.branch)).toBe(head);
+});
+
 it("子がすべて完了して親が完了すると、親の設計の worktree も片付ける", async () => {
   const project = prepareRepository("direct");
   f.addIssue("parent", 41, { state: "ready" });
@@ -279,10 +331,11 @@ it("子がすべて完了して親が完了すると、親の設計の worktree 
     .toEqual([
       {
         type: "worktree_removed",
-        payload: { worktreeId: tree.id, path: tree.path, retainedBranch: tree.branch },
+        payload: { worktreeId: tree.id, path: tree.path },
       },
     ]);
   expect(f.git.worktreePaths(project).includes(tree.path)).toBe(false);
+  expect(f.git.branchHead(project, tree.branch)).toBeNull();
 });
 
 it("完了のときに画面のサーバーがいなければ、設計の worktree を端末の確認待ちとして 1 回だけ記録して残し、接続が戻ると片付ける", async () => {

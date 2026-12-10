@@ -250,7 +250,7 @@ describe("worktree API", () => {
     });
   });
 
-  it("安全な worktree だけ削除してアプリが作ったブランチを残し、開いた会話も閉じた会話もプロジェクトへ移す", async () => {
+  it("（US-065）未コミットの変更と未 push のコミットが無い worktree を消すと、worktree とアプリが作ったブランチが消え、開いた会話も閉じた会話も作り直しの印を付けてプロジェクトへ移る", async () => {
     const created = await create("safe");
     conversation("c", created.path);
     conversation("closed", created.path, "idle", 1);
@@ -258,25 +258,64 @@ describe("worktree API", () => {
     const response = await request(`/api/worktrees/${created.id}`, "DELETE");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      removedBranch: false,
+      removedBranch: true,
+      keptBranch: null,
       movedConversationIds: ["c", "closed"],
     });
     expect(existsSync(created.path)).toBe(false);
-    expect(fake.branches(cwd)).toContain("safe");
+    expect(fake.branches(cwd)).toEqual(["main"]);
     expect(
       database.sqlite.prepare("SELECT removed_at FROM worktrees WHERE id = ?").get(created.id),
     ).toEqual({ removed_at: 12345 });
     expect(
-      database.sqlite.prepare("SELECT id, cwd, worktree_id FROM conversations ORDER BY id").all(),
+      database.sqlite
+        .prepare("SELECT id, cwd, worktree_id, removed_worktree_id FROM conversations ORDER BY id")
+        .all(),
     ).toEqual([
-      { id: "c", cwd, worktree_id: null },
-      { id: "closed", cwd, worktree_id: null },
-      { id: "elsewhere", cwd, worktree_id: "w" },
+      { id: "c", cwd, worktree_id: null, removed_worktree_id: created.id },
+      { id: "closed", cwd, worktree_id: null, removed_worktree_id: created.id },
+      { id: "elsewhere", cwd, worktree_id: "w", removed_worktree_id: null },
     ]);
     const repeated = await request(`/api/worktrees/${created.id}`, "DELETE");
     expect(repeated.status).toBe(404);
     expect(await repeated.json()).toEqual({
       error: { code: "not_found", message: "worktree がありません" },
+    });
+  });
+
+  it.each([
+    {
+      label: "自動フローの worktree",
+      prepare: () => {
+        issue("done");
+        const path = add("issue-42");
+        record("w", path, "issue-42", "flow", "i");
+        return path;
+      },
+    },
+    {
+      label: "アプリの外の場所にある worktree",
+      prepare: () => {
+        const path = join(root, "external");
+        fake.addWorktree(cwd, path, { branch: "external", start: "refs/heads/main" });
+        record("w", path, "external");
+        return path;
+      },
+    },
+  ])("$label を消すと、会話はプロジェクトへ移るが作り直しの印は付かない", async ({ prepare }) => {
+    const path = prepare();
+    conversation("c", path);
+
+    const response = await request("/api/worktrees/w", "DELETE");
+
+    expect({
+      status: response.status,
+      row: database.sqlite
+        .prepare("SELECT cwd, worktree_id, removed_worktree_id FROM conversations WHERE id='c'")
+        .get(),
+    }).toEqual({
+      status: 200,
+      row: { cwd, worktree_id: null, removed_worktree_id: null },
     });
   });
 
@@ -304,7 +343,68 @@ describe("worktree API", () => {
     });
   });
 
-  it("既存の開かれていないブランチを使い、worktree 削除後もブランチを残す", async () => {
+  it.each([
+    {
+      label: "直接入れた承認した版で、未 push のコミットがあっても",
+      direct: true,
+      prepare: () => {},
+    },
+    {
+      label: "PR で入れた設計の、push 済みの版なら",
+      direct: false,
+      prepare: () => fake.push(cwd, "sukuna/design-42"),
+    },
+  ])(
+    "完了した issue の設計の worktree を消すと、ブランチの先端が $label、提出した版を指す設計の参照を作ってからブランチを消す",
+    async ({ direct, prepare }) => {
+      issue("done");
+      const path = join(cwd, ".claude/worktrees/design-42");
+      fake.addWorktree(cwd, path, { branch: "sukuna/design-42", start: "refs/heads/main" });
+      const base = fake.head(path);
+      const head = fake.commit(path, "設計", { "docs/design.md": "設計\n" });
+      prepare();
+      record("w", path, "sukuna/design-42", "flow", "i", true);
+      const event = database.sqlite.prepare(
+        "INSERT INTO issue_events (issue_id, seq, type, payload, created_at) VALUES ('i', ?, ?, ?, 0)",
+      );
+      event.run(
+        1,
+        "design_submitted",
+        JSON.stringify({
+          policy: "方針",
+          checks: [],
+          branch: "sukuna/design-42",
+          baseCommit: base,
+          headCommit: head,
+        }),
+      );
+      if (direct) {
+        event.run(2, "design_approved", JSON.stringify({ headCommit: head, mode: "direct" }));
+        event.run(
+          3,
+          "design_reflected",
+          JSON.stringify({ mode: "direct", commit: head, prUrl: null }),
+        );
+      }
+      fake.removeWorktree(path);
+
+      const response = await request("/api/worktrees/w", "DELETE");
+
+      expect({
+        status: response.status,
+        body: await response.json(),
+        branch: fake.branchHead(cwd, "sukuna/design-42"),
+        designRef: fake.ref(cwd, "refs/sukuna/design/i"),
+      }).toEqual({
+        status: 200,
+        body: { removedBranch: true, keptBranch: null, movedConversationIds: [] },
+        branch: null,
+        designRef: head,
+      });
+    },
+  );
+
+  it("（US-065）アプリが作っていない既存のブランチで作った worktree を消しても、ブランチは残る", async () => {
     fake.branch(cwd, "existing");
     const created = await create("existing");
     expect(database.sqlite.prepare("SELECT branch_created FROM worktrees").get()).toEqual({
@@ -312,8 +412,12 @@ describe("worktree API", () => {
     });
     const response = await request(`/api/worktrees/${created.id}`, "DELETE");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ removedBranch: false, movedConversationIds: [] });
-    expect(fake.branches(cwd)).toContain("existing");
+    expect(await response.json()).toEqual({
+      removedBranch: false,
+      keptBranch: null,
+      movedConversationIds: [],
+    });
+    expect(fake.branches(cwd)).toEqual(["existing", "main"]);
   });
 
   it.each([
@@ -398,7 +502,12 @@ describe("worktree API", () => {
     ]);
     const response = await request("/api/worktrees/w", "DELETE");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ removedBranch: false, movedConversationIds: [] });
+    expect(await response.json()).toEqual({
+      removedBranch: true,
+      keptBranch: null,
+      movedConversationIds: [],
+    });
+    expect(fake.branches(cwd)).toEqual(["main"]);
     expect(
       fake.calls
         .filter(({ method }) => method === "mergedPrHeads")
@@ -420,7 +529,11 @@ describe("worktree API", () => {
     expect(fake.worktreePaths(cwd)).toContain(path);
     const response = await request("/api/worktrees/w", "DELETE");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ removedBranch: false, movedConversationIds: [] });
+    expect(await response.json()).toEqual({
+      removedBranch: false,
+      keptBranch: null,
+      movedConversationIds: [],
+    });
     expect(fake.worktreePaths(cwd)).not.toContain(path);
     expect(fake.methods()).toContain("prune");
   });
@@ -730,7 +843,7 @@ describe("worktree API", () => {
         );
         expect({ status: response.status, body: await response.json() }).toEqual({
           status: 200,
-          body: { removedBranch: false, movedConversationIds: ["c"] },
+          body: { removedBranch: true, keptBranch: null, movedConversationIds: ["c"] },
         });
         expect(outcome).toEqual(
           operation === "unrelated"
@@ -897,7 +1010,7 @@ describe("worktree API", () => {
         const removed = await request("/api/worktrees/w", "DELETE");
         expect({ status: removed.status, body: await removed.json() }).toEqual({
           status: 200,
-          body: { removedBranch: false, movedConversationIds: ["new-c-1"] },
+          body: { removedBranch: false, keptBranch: null, movedConversationIds: ["new-c-1"] },
         });
         expect(existsSync(path)).toBe(false);
         const queue = runner.runtime.store.queue("new-c-1");
@@ -1119,7 +1232,7 @@ describe("worktree API", () => {
           const removed = await request("/api/worktrees/w", "DELETE");
           expect({ status: removed.status, body: await removed.json() }).toEqual({
             status: 200,
-            body: { removedBranch: false, movedConversationIds: ["new-c-1"] },
+            body: { removedBranch: false, keptBranch: null, movedConversationIds: ["new-c-1"] },
           });
           expect(existsSync(path)).toBe(false);
         }
@@ -1312,7 +1425,7 @@ describe("worktree API", () => {
           );
           expect({ status: removed.status, body: await removed.json() }).toEqual({
             status: 200,
-            body: { removedBranch: false, movedConversationIds: ["new-c-1"] },
+            body: { removedBranch: false, keptBranch: null, movedConversationIds: ["new-c-1"] },
           });
           expect((await runner.post("/conversations/new-c-1/queue/deliver", {})).status).toBe(200);
         } else {
@@ -1421,7 +1534,7 @@ describe("worktree API", () => {
         if (stage === "after") await attempt();
         expect({ status: removed.status, body: await removed.json() }).toEqual({
           status: 200,
-          body: { removedBranch: false, movedConversationIds: [] },
+          body: { removedBranch: false, keptBranch: null, movedConversationIds: [] },
         });
         expect(outcome).toEqual({
           status: 409,
@@ -1536,7 +1649,7 @@ describe("worktree API", () => {
         if (stage === "after") await attempt();
         expect({ status: removed.status, body: await removed.json() }).toEqual({
           status: 200,
-          body: { removedBranch: false, movedConversationIds: ["c"] },
+          body: { removedBranch: false, keptBranch: null, movedConversationIds: ["c"] },
         });
         if (operation === "stale-id") {
           expect(outcome).toEqual({
@@ -1659,7 +1772,11 @@ describe("worktree API", () => {
     });
     const response = await request(`/api/worktrees/${created.id}`, "DELETE");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ removedBranch: false, movedConversationIds: [] });
+    expect(await response.json()).toEqual({
+      removedBranch: true,
+      keptBranch: null,
+      movedConversationIds: [],
+    });
     expect(
       database.sqlite.prepare("SELECT cwd, worktree_id FROM conversations WHERE id = 'c'").get(),
     ).toEqual({ cwd: root, worktree_id: "other" });
@@ -1760,9 +1877,9 @@ describe("worktree API", () => {
       expect({ commitError, status: response.status, body: await response.json() }).toEqual({
         commitError: `fatal: cannot lock ref '${checkout === "detached" ? "HEAD" : checkout === "other" ? "other" : "guarded"}': File exists.`,
         status: 200,
-        body: { removedBranch: false, movedConversationIds: [] },
+        body: { removedBranch: true, keptBranch: null, movedConversationIds: [] },
       });
-      expect(fake.branches(cwd)).toContain("guarded");
+      expect(fake.branches(cwd)).toEqual(checkout === "other" ? ["main", "other"] : ["main"]);
     },
   );
 
@@ -1793,7 +1910,11 @@ describe("worktree API", () => {
                 details: { reason: "unpushed", count: 1, sample: [] },
               },
             }
-          : { removedBranch: false, movedConversationIds: [] },
+          : {
+              removedBranch: false,
+              keptBranch: { name: "owned", message: "未 push のコミットがあるため残しました" },
+              movedConversationIds: [],
+            },
       );
       expect(existsSync(path)).toBe(protectedCommit);
       expect(fake.branchHead(cwd, "owned")).toBe(privateHead);
@@ -1816,7 +1937,14 @@ describe("worktree API", () => {
       }
       const response = await request("/api/worktrees/w", "DELETE");
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ removedBranch: false, movedConversationIds: ["c"] });
+      expect(await response.json()).toEqual({
+        removedBranch: false,
+        keptBranch:
+          scenario === "renamed"
+            ? null
+            : { name: "owned", message: "ほかの worktree で開いているため残しました" },
+        movedConversationIds: ["c"],
+      });
       expect(existsSync(path)).toBe(false);
       const remainingBranch = scenario === "renamed" ? "renamed" : "owned";
       expect(fake.branches(cwd)).toContain(remainingBranch);
@@ -1855,7 +1983,11 @@ describe("worktree API", () => {
       database.sqlite.exec("DROP TRIGGER reject_remove");
       const retried = await request("/api/worktrees/w", "DELETE");
       expect(retried.status).toBe(200);
-      expect(await retried.json()).toEqual({ removedBranch: false, movedConversationIds: ["c"] });
+      expect(await retried.json()).toEqual({
+        removedBranch: true,
+        keptBranch: null,
+        movedConversationIds: ["c"],
+      });
       expect(
         database.sqlite.prepare("SELECT removed_at FROM worktrees WHERE id = 'w'").get(),
       ).toEqual({ removed_at: 12345 });
@@ -1873,7 +2005,15 @@ describe("worktree API", () => {
     conversation("c", created.path);
     const response = await request(`/api/worktrees/${created.id}`, "DELETE");
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ removedBranch: false, movedConversationIds: ["c"] });
+    expect(await response.json()).toEqual({
+      removedBranch: false,
+      keptBranch: {
+        name: "branch-locked",
+        message:
+          "ブランチを消せませんでした: error: cannot lock ref 'refs/heads/branch-locked': File exists.",
+      },
+      movedConversationIds: ["c"],
+    });
     expect(existsSync(created.path)).toBe(false);
     expect(fake.branchHead(cwd, "branch-locked")).toBe(originalHead);
     expect(
@@ -1915,7 +2055,11 @@ describe("worktree API", () => {
     ).toEqual({ cwd, worktree_id: null });
     const retried = await request(`/api/worktrees/${created.id}`, "DELETE");
     expect(retried.status).toBe(200);
-    expect(await retried.json()).toEqual({ removedBranch: false, movedConversationIds: [] });
+    expect(await retried.json()).toEqual({
+      removedBranch: true,
+      keptBranch: null,
+      movedConversationIds: [],
+    });
     expect(existsSync(created.path)).toBe(false);
   });
 
@@ -1955,9 +2099,9 @@ describe("worktree API", () => {
       const retried = await request("/api/worktrees/w", "DELETE");
       expect({ status: retried.status, body: await retried.json() }).toEqual({
         status: 200,
-        body: { removedBranch: false, movedConversationIds: ["c"] },
+        body: { removedBranch: true, keptBranch: null, movedConversationIds: ["c"] },
       });
-      expect(fake.branches(cwd)).toContain("retry-lease");
+      expect(fake.branches(cwd)).toEqual(["main"]);
       expect(existsSync(path)).toBe(false);
     },
   );
@@ -2005,7 +2149,10 @@ describe("worktree API", () => {
       const response = await request("/api/worktrees/w", "DELETE");
       expect({ status: response.status, body: await response.json() }).toEqual(
         replacement === "none"
-          ? { status: 200, body: { removedBranch: false, movedConversationIds: ["c"] } }
+          ? {
+              status: 200,
+              body: { removedBranch: true, keptBranch: null, movedConversationIds: ["c"] },
+            }
           : {
               status: 409,
               body: {
@@ -2125,11 +2272,14 @@ describe("worktree API", () => {
       const response = await request(`/api/worktrees/${id}`, "DELETE");
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({
-        removedBranch: false,
+        removedBranch: checkout !== "external",
+        keptBranch: null,
         movedConversationIds: [],
       });
       expect(existsSync(path)).toBe(false);
-      expect(fake.branchHead(cwd, branch!)).toBe(fake.branchHead(cwd, "main"));
+      expect(fake.branchHead(cwd, branch!)).toBe(
+        checkout === "external" ? fake.branchHead(cwd, "main") : null,
+      );
     },
   );
 

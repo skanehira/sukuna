@@ -4,6 +4,7 @@ import { err, ok } from "neverthrow";
 import { z } from "zod";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { releaseReservationSchema } from "../../../../shared/ipc";
+import type { ClosedWorktree } from "../../../../shared/lifecycle";
 import type { Logger } from "../../../../shared/log";
 import { runnerUnavailable, type RunnerLink } from "../../../runner-link";
 import { createClosingGitCli, createGitCli } from "../../workspace/adapter/git-cli";
@@ -43,10 +44,14 @@ export function createLifecycleDependencies(options: {
       },
       removeClosed: (conversationId, background) =>
         removeClosedWorktree({ kind: "closed", conversationId, background }, worktrees),
-      removeDeleted: (conversationId, { worktreeId, background }) =>
-        removeClosedWorktree(
-          { kind: "deleted", conversationId, worktreeId, background },
-          worktrees,
+      removeDeleted: async (conversationId, { worktreeId, background }) =>
+        logKeptBranch(
+          options.log,
+          conversationId,
+          await removeClosedWorktree(
+            { kind: "deleted", conversationId, worktreeId, background },
+            worktrees,
+          ),
         ),
     },
     git: options.git ?? createClosingGitCli(createGitCli()),
@@ -127,4 +132,19 @@ export function createLifecycleDependencies(options: {
       }
     },
   };
+}
+
+export function logKeptBranch(
+  log: Logger,
+  conversationId: string,
+  worktree: ClosedWorktree | null,
+) {
+  if (worktree?.keptBranch)
+    log({
+      level: "info",
+      component: "server.worktree",
+      conversation_id: conversationId,
+      message: `ブランチ ${worktree.keptBranch.name} は残しました: ${worktree.keptBranch.message}`,
+    });
+  return worktree;
 }

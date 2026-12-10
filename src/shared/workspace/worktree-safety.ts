@@ -70,3 +70,27 @@ export function worktreeSafety(input: WorktreeSafetyInput): {
     return reject("unpushed", "未 push のコミットがあるため消していません", unpushedCount);
   return { allowed: true, unpushedCount, conflict: null };
 }
+
+export type BranchRemovalInput = {
+  branchCreated: boolean;
+  tip: string | null;
+  openedElsewhere: boolean;
+  unpushedCount: number;
+  publishedTips: string[];
+};
+export type BranchRemovalDecision =
+  | { action: "none" }
+  | { action: "keep"; message: string }
+  | { action: "delete"; tip: string };
+
+export const BRANCH_CHANGED_MESSAGE = "確かめているあいだにブランチが変わったため残しました";
+export const branchDeleteFailedMessage = (line: string) => `ブランチを消せませんでした: ${line}`;
+
+export function branchRemoval(input: BranchRemovalInput): BranchRemovalDecision {
+  if (!input.branchCreated || input.tip === null) return { action: "none" };
+  if (input.openedElsewhere)
+    return { action: "keep", message: "ほかの worktree で開いているため残しました" };
+  if (input.unpushedCount > 0 && !input.publishedTips.includes(input.tip))
+    return { action: "keep", message: "未 push のコミットがあるため残しました" };
+  return { action: "delete", tip: input.tip };
+}

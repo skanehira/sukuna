@@ -472,7 +472,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
     return { root, design, implementation: stage("i", "impl")! };
   }
 
-  it("取り下げると管理端末の終了を確かめ、設計と実装の作業場所だけを片付ける", async () => {
+  it("取り下げると管理端末の終了を確かめ、設計と実装の作業場所とそのブランチだけを片付ける", async () => {
     const { root, design, implementation } = await prepareBothWorktrees();
     expect((await f.request("/api/issues/i/withdraw", "POST")).status).toBe(200);
     await expect
@@ -481,11 +481,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
       })
       .toBe(2);
     expect([existsSync(design.path), existsSync(implementation.cwd)]).toEqual([false, false]);
-    expect(
-      f.git
-        .branches(root)
-        .filter((branch) => ["sukuna/design-42", "sukuna/issue-42"].includes(branch)),
-    ).toEqual(["sukuna/design-42", "sukuna/issue-42"]);
+    expect(f.git.branches(root)).toEqual(["main"]);
     expect(f.runner.runtime.store.get(implementation.id)).toMatchObject({
       cwd: root,
       worktreeId: null,
@@ -541,7 +537,7 @@ describe("確定した issue の変更を自動フローに反映する", () => 
     expect(existsSync(old)).toBe(true);
   });
 
-  it("外で登録とフォルダが消えた設計の worktree を片付け済みにする", async () => {
+  it("外で登録とフォルダが消えた設計の worktree を片付け済みにし、設計のブランチも消す", async () => {
     const { root, design } = await prepareBothWorktrees();
     f.git.removeWorktree(design.path);
     await api("/api/issues/i/withdraw", "POST");
@@ -552,13 +548,59 @@ describe("確定した issue の変更を自動フローに反映する", () => 
           .filter(({ type }) => type === "worktree_removed")
           .map(({ payload }) => payload),
       )
-      .toEqual(
-        expect.arrayContaining([
-          { worktreeId: design.id, path: design.path, retainedBranch: design.branch },
-        ]),
-      );
-    expect(f.git.branchHead(root, design.branch)).not.toBeNull();
+      .toEqual(expect.arrayContaining([{ worktreeId: design.id, path: design.path }]));
+    expect(f.git.branchHead(root, design.branch)).toBeNull();
   });
+
+  it.each([
+    {
+      label: "merge 済みの設計の PR の先頭",
+      publish: (head: string) => {
+        const url = "https://github.com/o/r/pull/7";
+        f.git.scriptPrHead(url, "MERGED", head);
+        return [["design_pr_created", { prUrl: url }]] as const;
+      },
+    },
+    {
+      label: "直接入れた承認した版",
+      publish: (head: string) =>
+        [
+          ["design_approved", { headCommit: head, mode: "direct" }],
+          ["design_reflected", { mode: "direct", commit: head, prUrl: null }],
+        ] as const,
+    },
+  ])(
+    "端末確認の接続なしで取り下げ、外で消えた設計の worktree のブランチの先端が$label なら、未 push に数えずにブランチを消す",
+    async ({ publish }) => {
+      const { root, design } = await prepareBothWorktrees();
+      const head = f.git.commit(design.path, "設計", { "docs/design.md": "設計\n" });
+      for (const [type, payload] of publish(head))
+        f.opened.sqlite
+          .prepare(
+            "INSERT INTO issue_events (issue_id, seq, type, payload, created_at) SELECT 'i', COALESCE(MAX(seq), 0) + 1, ?, ?, 0 FROM issue_events WHERE issue_id = 'i'",
+          )
+          .run(type, JSON.stringify(payload));
+      f.git.removeWorktree(design.path);
+      f.link.stop();
+      await expect.poll(() => f.runner.changes.terminalCleanupAvailable).toBe(false);
+      let removed: unknown[];
+      try {
+        await f.link.call("POST", "/flow/issues/i/withdraw");
+        await f.runner.design.drain();
+        removed = f
+          .events("i")
+          .filter(({ type }) => type === "worktree_removed")
+          .map(({ payload }) => payload);
+      } finally {
+        f.link.start();
+      }
+
+      expect({ removed, branch: f.git.branchHead(root, design.branch) }).toEqual({
+        removed: [{ worktreeId: design.id, path: design.path }],
+        branch: null,
+      });
+    },
+  );
 
   it("依存の解除を保存した時に作業場所が排他中でも、解放後に段階へ戻る", async () => {
     const { implementation } = await prepareBothWorktrees();

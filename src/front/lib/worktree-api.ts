@@ -16,6 +16,15 @@ const issueLocation = z.object({
   }),
 });
 
+export type WorktreeRemoved = z.infer<typeof worktreeRemovedSchema>;
+
+export function removedWorktreeNotice(name: string, keptBranch: WorktreeRemoved["keptBranch"]) {
+  const removed = `worktree ${name} を消しました`;
+  return keptBranch
+    ? `${removed}。ブランチ ${keptBranch.name} は残しました: ${keptBranch.message}`
+    : removed;
+}
+
 const trees = (project: string) => `/projects/${encodeURIComponent(project)}/worktrees`;
 export function createWorktreeApi(fetcher: typeof fetch) {
   const request = createConversationRequest(fetcher);

@@ -39,7 +39,7 @@ export interface QueryLike extends AsyncIterable<unknown> {
 }
 export type SdkApi = {
   query(params: { prompt: string | AsyncIterable<SDKUserMessage>; options?: Options }): QueryLike;
-  forkSession(id: string, options: { dir: string }): Promise<{ sessionId: string }>;
+  forkSession(id: string, options?: { dir: string }): Promise<{ sessionId: string }>;
   resolveSettings?(options: {
     cwd: string;
   }): Promise<{ effective: { alwaysThinkingEnabled?: boolean } }>;
@@ -376,6 +376,13 @@ export class ClaudeAgentSdk implements AgentPort {
   async fork(sessionId: string, opts: { dir: string }) {
     try {
       return ok(await this.sdk.forkSession(sessionId, opts));
+    } catch {
+      return this.forkAnywhere(sessionId);
+    }
+  }
+  private async forkAnywhere(sessionId: string) {
+    try {
+      return ok(await this.sdk.forkSession(sessionId));
     } catch (error) {
       return err({
         message: error instanceof Error ? error.message : "会話の分岐に失敗しました。",

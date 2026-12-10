@@ -368,7 +368,11 @@ export function createRunnerDesignGit(
   };
 }
 
-export function createImplementationGit(git: GitRunner, gh: GhRunner): ImplementationGit {
+export function createImplementationGit(
+  git: GitRunner,
+  gh: GhRunner,
+  remoteDeadline: () => AbortSignal = () => AbortSignal.timeout(5_000),
+): ImplementationGit {
   const run = (cwd: string, args: string[]) => git.run(args, { cwd });
   const failure = (result: CommandResult) => ({
     code: "worktree_failed" as const,
@@ -523,6 +527,14 @@ export function createImplementationGit(git: GitRunner, gh: GhRunner): Implement
       return entry?.isDirectory() ? `${entry.dev}:${entry.ino}` : null;
     },
     canonical: (path) => realpath(path).catch(() => path),
+    async originHasBranch(cwd, branch) {
+      const listed = await git.run(["ls-remote", "--", "origin", `refs/heads/${branch}`], {
+        cwd,
+        signal: remoteDeadline(),
+      });
+      if (listed.exitCode !== 0) return err(failure(listed));
+      return ok(listed.stdout.trim() !== "");
+    },
     async origin(cwd) {
       const result = await run(cwd, ["remote", "get-url", "origin"]);
       return result.exitCode === 0 ? ok(result.stdout.trim()) : err(failure(result));

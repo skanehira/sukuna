@@ -722,3 +722,42 @@ describe("ステータスラインの値", () => {
     run.session.close();
   });
 });
+
+it("（US-021）作業場所が変わった会話でも、作業ディレクトリのフォルダに記録が無ければ、フォルダを指定せずに探し直して分岐する", async () => {
+  const calls: { id: string; options: { dir?: string } | undefined }[] = [];
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("使わない");
+    },
+    forkSession: async (id, options) => {
+      calls.push({ id, options });
+      if (options?.dir) throw new Error("Session session not found");
+      return { sessionId: "forked" };
+    },
+  });
+
+  const forked = await sdk.fork("session", { dir: "/repo" });
+
+  expect({ forked: forked._unsafeUnwrap(), calls }).toEqual({
+    forked: { sessionId: "forked" },
+    calls: [
+      { id: "session", options: { dir: "/repo" } },
+      { id: "session", options: undefined },
+    ],
+  });
+});
+
+it("フォルダを指定せずに探し直しても分岐できなければ、探し直したときの文で失敗を返す", async () => {
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("使わない");
+    },
+    forkSession: async (_id, options) => {
+      throw new Error(options?.dir ? "フォルダに無い" : "どこにも無い");
+    },
+  });
+
+  expect((await sdk.fork("session", { dir: "/repo" }))._unsafeUnwrapErr()).toEqual({
+    message: "どこにも無い",
+  });
+});

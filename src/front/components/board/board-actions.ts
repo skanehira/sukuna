@@ -2,11 +2,12 @@ import type { ColumnName, InboxCard, InboxResponse } from "../../../shared/inbox
 import type { BufferController } from "../../buffer/controller";
 import type { ActionContext } from "../../buffer/keymap/registry";
 import { ConversationApiError } from "../../lib/conversation/api";
+import { removedWorktreeNotice, type WorktreeRemoved } from "../../lib/worktree-api";
 
 export type CardActions = {
   closeConversation: (id: string, title: string) => void;
   withdraw: (id: string) => Promise<{ stoppedDependents: number[] }>;
-  removeWorktree: (id: string) => Promise<unknown>;
+  removeWorktree: (id: string) => Promise<Pick<WorktreeRemoved, "keptBranch">>;
   forgetWorktree: (projectId: string, worktreeId: string) => void;
 };
 
@@ -61,8 +62,9 @@ export function registerCardActions(
   const current = (context: ActionContext) =>
     findCard(options.data(), controller.windowLines(context.window)[context.line]?.id);
   const removeKept = async (projectId: string, worktree: { id: string; path: string }) => {
+    let removed: Pick<WorktreeRemoved, "keptBranch">;
     try {
-      await actions.removeWorktree(worktree.id);
+      removed = await actions.removeWorktree(worktree.id);
     } catch (error) {
       if (error instanceof ConversationApiError && error.status === 404)
         actions.forgetWorktree(projectId, worktree.id);
@@ -70,7 +72,9 @@ export function registerCardActions(
       throw error;
     }
     actions.forgetWorktree(projectId, worktree.id);
-    controller.notify(`worktree ${worktree.path.split("/").at(-1)} を消しました`);
+    controller.notify(
+      removedWorktreeNotice(worktree.path.split("/").at(-1) ?? "", removed.keptBranch),
+    );
     await options.refresh();
   };
   const removers = [

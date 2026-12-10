@@ -48,6 +48,14 @@ export interface DesignWorkspaceGit {
     missing: boolean;
   }>;
   mergedPrHeads(cwd: string, urls: string[]): Promise<string[]>;
+  branchTip(cwd: string, branch: string): GitResult<string | null>;
+  unpushedAt(project: DesignProject, tip: string): GitResult<number>;
+  deleteBranch(
+    cwd: string,
+    branch: string,
+    tip: string,
+  ): Promise<Result<void, GitFailure & { changed?: boolean }>>;
+  keepDesignHead(cwd: string, issueId: string, head: string): GitResult<void>;
 }
 
 export type DesignReflection =
