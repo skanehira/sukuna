@@ -134,7 +134,7 @@ worktree を消したら、続けてその worktree のブランチを消す。�
 - ふつうは worktree の HEAD がそのブランチなので、worktree を消せればブランチも消せる。3〜5 で残るのは、worktree の中で別のブランチに切り替えていたときなどである
 - ブランチを消すのは、worktree のフォルダを消し、DB を更新し、HEAD と参照のロックを外したあとである。消せなくても、worktree の削除は取り消さない
 - 削除の途中経過の記録には、ブランチの段を入れない。ブランチを消す前にプロセスが止まると、ブランチは残る
-- リモートのブランチは消さない
+- この手順はリモートのブランチを消さない。実装の PR のブランチは、実装の AI が merge するときに GitHub で消える (`features/implementation-flow.md`「merge の手順」)
 - 設計の worktree のブランチ (`sukuna/design-<番号>`) を消す前に、「設計」の表示が読む `headCommit` (最後の `design_submitted` の値) を指す参照 `refs/sukuna/design/<issue の id>` を作る。完了した issue の「設計」の表示が、`baseCommit` から `headCommit` までの差分を読み続けるためである (`features/design-review.md`)。この参照はブランチの一覧に出ない。issue を消しても、この参照は消さない
 - 残したブランチを、アプリは後から消し直さない。開発者が git で消す
 - 残したことは、画面のサーバーの削除では応答の `keptBranch` で返す (「DELETE `/api/worktrees/:id`」、`features/conversation-lifecycle.md`「POST /api/conversations/:id/close」)。ランナーの片付けでは `worktree_removed` の `retainedBranch` に残したブランチの名前を入れる
@@ -208,7 +208,7 @@ worktree が消えた会話に開発者が何かを送ると、ランナーは�
 | Space k | いまのプロジェクトの一覧を右のウィンドウに開く。プロジェクトが決まらない画面 (一覧、ヘルプ) では、エラーのメッセージ「プロジェクトを開いてから使えます」を出す |
 | 行で Enter | 作業場所をその worktree に切り替える。印 ● がその行へ移る (「作業場所の切り替え」) |
 | 行で dd | 確認「この worktree を消しますか? (y / n)」を出す。使っている会話かターミナルがあれば「会話 n 件は、次に送ると同じ場所に作り直した worktree で続きます。開いているターミナルは終わります」を添える。アプリが作ったブランチも消すことは、確認に出さない。未 push のコミットが無いブランチだけを消すためである |
-| 確認で y、消せた | その行を外して一覧を取り直す。選んだ worktree がその worktree なら解除する (「作業場所の切り替え」) |
+| 確認で y、消せた | その行を外して一覧を取り直す。選んだ worktree がその worktree なら解除する (「作業場所の切り替え」)。アプリが作ったブランチを残したとき (応答の `keptBranch`) だけ、メッセージ「worktree <名前> を消しました。ブランチ <ブランチの名前> は残しました: <理由の文>」を出す |
 | 確認で y、もう無い (404) | 応答の `message` (ふつうは「worktree がありません」) をエラーのメッセージに出し、その行を外して一覧を取り直す。選んだ worktree がその worktree なら解除する (「作業場所の切り替え」) |
 | 確認で y、消せない (409 など) | 理由をエラーのメッセージに出す。選んだ worktree と印 ● は変えず、一覧も取り直さない |
 | メニュー「worktree を作る」 | 1 行の入力欄を開く。Normal モードの Enter で作る。成功したら、一覧を取り直して、作った worktree の行にカーソルを置く。失敗したら理由をエラーのメッセージに出し、入力欄と書いた名前を残す |
@@ -485,7 +485,8 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 | --- | --- | --- | --- |
 | 名前の規則と既定の名前 | ドメイン | `src/server/modules/workspace/domain/worktree-rules.ts` | 足す |
 | ブランチを消すかの判定 (「ブランチを消す」の表の 1〜6)。材料を受け取り、消すか残すかと理由の文を返す。画面のサーバーとランナーの両方が使う | 共有 (純粋な関数) | `src/shared/workspace/worktree-safety.ts` | 足す |
-| worktree を消したあとにブランチを消す。応答に `removedBranch` と `keptBranch` を入れる | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` | 足す |
+| ブランチを消す手順 (材料を git の口で集めて上の判定に渡し、消すか残す)。画面のサーバーの削除とランナーの片付けが、それぞれの git の口を渡して呼ぶ | 共有 | `src/shared/workspace/worktree-branch.ts` | 作る |
+| worktree を消したあとにブランチを消す。設計の worktree なら、承認した版の `headCommit` を先端の例外に足し、消す前に設計の参照を作る。応答に `removedBranch` と `keptBranch` を入れる | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` | 足す |
 | git の Port に、ブランチを開いている worktree を読む口、ブランチの先端で未 push を数える口、先端を条件にブランチを消す口 (`git update-ref -d`) を足す | ドメイン (Port)、インフラ | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/git-cli.ts`、`src/test/fake-git.ts` | 足す |
 | 消した worktree の会話に `removed_worktree_id` を入れる (`origin = user` のとき) → conversations | インフラ (Repository) | `src/server/modules/workspace/adapter/worktree-repository.ts` | 足す |
 | 削除の応答の `removedBranch` (真偽) と `keptBranch` のスキーマ | 共有 | `src/shared/api/worktree.ts` | 足す |
@@ -495,11 +496,12 @@ HTTP と同じ接続範囲を適用する。オリジンの照合に通らなけ
 | 指示を届ける前に worktree を作り直し、会話を戻す (手順 1〜6) | ユースケース | `src/runner/modules/conversation/usecase/restore-worktree.ts` | 作る |
 | 配達の前に、上のユースケースを呼ぶ (`deliver` の中で、プロジェクトの登録を確かめたあと、作業場所を確かめる前) | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts` | 足す |
 | 作り直した worktree の行の追加と、会話をまとめて戻す更新。作業場所の切り替えで `removed_worktree_id` を空にする → worktrees、conversations | ドメイン (Port)、インフラ (Repository) | `src/runner/modules/conversation/domain/conversation-store.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
-| 作り直しには、ランナーがすでに持つ worktree の git の口 (`createWorktreeGit` の `list`・`exists`・`branchExists`・`exclude`・`fetch`・`add`) を使う。リモートのブランチの有無を読む口と、取得の 5 秒の上限を足す | インフラ | `src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/runner-git.ts` | 足す |
+| 作り直しには、ランナーがすでに持つ worktree の git の口 (`createWorktreeGit` の `list`・`exists`・`branchExists`・`exclude`・`fetch`・`add`) を使う。リモートのブランチの有無を読む口と、取得を打ち切る指定を足す。5 秒の上限はユースケースが渡す | インフラ | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/runner-git.ts` | 足す |
 | git の偽物に、ブランチの先端で未 push を数える口、先端を条件にブランチを消す口、リモートのブランチの状態を足す | テストの土台 | `src/test/fake-git.ts` | 足す |
-| 印のある会話からスレッドを分岐する前に、元の会話の 1 列の処理で作り直す。作り直せなければ、元の会話の `removed_worktree_id` をスレッドの行に写す | ユースケース | `src/runner/modules/conversation/usecase/fork.ts`、`src/runner/modules/stock/usecase/start-stock-thread.ts`、`src/runner/modules/conversation/usecase/start.ts` | 足す |
-| 作業場所の切り替えで `removed_worktree_id` を空にする | ユースケース | `src/runner/modules/conversation/usecase/switch-workspace.ts` | 足す |
-| 設計の worktree のブランチを消す前に `refs/sukuna/design/<issue の id>` を作る | インフラ | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
+| 印のある会話からスレッドを分岐する前に、元の会話の 1 列の処理で作り直す。作り直せなければ、元の会話の `removed_worktree_id` をスレッドの行に写す | ユースケース | `src/runner/modules/conversation/usecase/fork.ts`、`src/runner/modules/stock/usecase/send-stock.ts`、`src/runner/modules/stock/usecase/start-stock-thread.ts`、`src/runner/modules/conversation/usecase/start.ts` | 足す |
+| 設計の参照 `refs/sukuna/design/<issue の id>` を作る口 (`git update-ref`) を、worktree の git の Port に足す。画面のサーバーの削除とランナーの片付けが同じ口を使う | ドメイン (Port)、インフラ | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/git-cli.ts`、`src/test/fake-git.ts` | 足す |
+| issue の記録から、最後の `design_submitted` の `headCommit` と、直接入れた承認した版の `headCommit` を読む。画面のサーバーとランナーが同じに使う | 共有 | `src/shared/api/design.ts` | 足す |
+| 一覧と削除が読む issue に、上の 2 つの `headCommit` を足す → issue_events | インフラ (Repository) | `src/server/modules/workspace/adapter/worktree-repository.ts` | 足す |
 | 消してよいかの判定 (「消す」の表の 1〜6、未 push の数え方と merge 済みの PR の例外) | 共有 (純粋な関数) | `src/shared/workspace/worktree-safety.ts` | 足す |
 | 一覧 → worktrees, conversations, issues | ユースケース | `src/server/modules/workspace/usecase/list-worktrees.ts` | 足す |
 | 作る → worktrees | ユースケース | `src/server/modules/workspace/usecase/create-worktree.ts` | 足す |
