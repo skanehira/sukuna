@@ -539,6 +539,7 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 | `stopped` (`conversation_id`、`reason`、`previous_run_state?`) | `stopped` を保存したあと | `features/issue-flow.md` |
 | `inputRecorded` (`conversation_id`、記録の `seq` と `type`) | `origin` が `developer`・`stock`・`queued`・`interrupt`・`answer_text` の `user_message` か、`answer` か、`resumed` を保存したあと | `features/issue-flow.md` (停止中から戻す)、`features/conversation.md`「会話の題名」 (最初の指示の要約) |
 | `backgroundTasksChanged` (`conversation_id`、前と後の数) | `conversations.background_tasks` を書き換えたあと (本書「バックグラウンドのタスクの数」) | `features/issue-flow.md` (報告の判定) |
+| `autoClosed` (`conversation_id`、閉じた時刻、記録 `auto_closed` の `seq`、手放すスレッド) | 番の終わりと同じトランザクションで会話を自動で閉じ、コミットしたあと | `features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」の手順 3〜5 |
 
 合図の受け手が失敗しても、記録の保存は取り消さない。失敗はログに出す。
 
@@ -1019,7 +1020,7 @@ type AppTool = {
 };
 ```
 
-実物は、会話ごとに `createSdkMcpServer({ name: "sukuna", tools })` で MCP サーバーを作り、`options.mcpServers` に渡す。会話ごとに作るのは、ツールの処理が呼び出し元の会話と issue を知るためである。
+実物は、会話ごとに `createSdkMcpServer({ name: "sukuna", tools })` で MCP サーバーを作り、`options.mcpServers` に渡す。会話ごとに作るのは、ツールの処理が呼び出し元の会話と issue を知るためである。各ツールの入力の形は、最上位に余分なキーを付けた呼び出しも断る形 (`z.strictObject`) にして登録する (DESIGN.md「既知の制約」)。
 
 #### 偽物 (`ScriptedAgent`)
 
