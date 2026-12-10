@@ -322,10 +322,11 @@ export function tableRanges(
   for (let child = table.firstChild; child !== null; child = child.nextSibling) {
     const line = doc.lineAt(child.from + offset).number;
     if (child.name === "TableDelimiter") {
-      align = aligns(doc.line(line).text);
+      align = aligns(doc.sliceString(child.from + offset, child.to + offset));
       rule = line;
       continue;
     }
+    if (child.name !== "TableHeader" && child.name !== "TableRow") continue;
     const head = child.name === "TableHeader";
     const cells = rowCells(child);
     rows.push({ line, head, cells });
