@@ -7,7 +7,7 @@ import { Frame } from "../buffer/Frame";
 import type { BufferController } from "../buffer/controller";
 import { ConversationApiError } from "../lib/conversation/api";
 import type { ColumnDef, LineInfo } from "../buffer/line";
-import type { WorktreeApi } from "../lib/worktree-api";
+import { removedWorktreeNotice, type WorktreeApi, type WorktreeRemoved } from "../lib/worktree-api";
 import type { WorktreeLocation, WorktreeSelection } from "../lib/worktree-location";
 import { ItemWindow } from "../items/ItemWindow";
 
@@ -135,7 +135,7 @@ export function WorktreeWindow({
         const opening = controller.right.openingRevision();
         const extra =
           item.conversations.length > 0 || item.terminalId
-            ? ` 会話 ${item.conversations.length} 件はプロジェクトのディレクトリで続きます。開いているターミナルは終わります`
+            ? ` 会話 ${item.conversations.length} 件は、次に送ると同じ場所に作り直した worktree で続きます。開いているターミナルは終わります`
             : "";
         controller.confirm(
           `この worktree を消しますか? (y / n)${extra}`,
@@ -154,13 +154,16 @@ export function WorktreeWindow({
                 revalidate: true,
               });
             };
+            let removed: WorktreeRemoved;
             try {
-              await api.remove(id);
+              removed = await api.remove(id);
             } catch (error) {
               if (error instanceof ConversationApiError && error.status === 404) forget();
               throw error;
             }
             forget();
+            if (removed.keptBranch)
+              controller.notify(removedWorktreeNotice(item.name, removed.keptBranch));
           },
           true,
         );

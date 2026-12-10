@@ -283,6 +283,7 @@ export class ConversationRuntime {
   private commandFailures = new Map<string, string>();
   private harnessGeneration = 0;
   private operations = new Map<string, Promise<unknown>>();
+  private worktreeRestorer: ((id: string) => Promise<void>) | undefined;
   private acceptedDeliveries = new Map<string, { instructionId: string; job: Promise<void> }>();
   private listeners = new Set<(signal: RuntimeSignal) => void | Promise<void>>();
   private outputTokens = new Map<string, OutputTokens>();
@@ -597,6 +598,16 @@ export class ConversationRuntime {
       this.log(id, "バックグラウンドのタスクの数を戻せませんでした。", error);
     }
   }
+  registerWorktreeRestorer(restorer: (id: string) => Promise<void>): void {
+    this.worktreeRestorer = restorer;
+  }
+  async restoreWorktree(id: string): Promise<void> {
+    try {
+      await this.worktreeRestorer?.(id);
+    } catch (error) {
+      this.log(id, "worktree を作り直せませんでした。", error);
+    }
+  }
   partsChanged(id: string, parts: ConversationPart[]): void {
     this.signal({ type: "parts", conversationId: id, parts });
   }
@@ -761,6 +772,7 @@ export class ConversationRuntime {
     };
     const preflight = check();
     if (preflight) return err(preflight);
+    if (!newConversation && this.store.get(id)?.removedWorktreeId) await this.restoreWorktree(id);
     const initial = prepare();
     if (initial.isErr()) return err(initial.error);
     const active = this.executions.get(id);

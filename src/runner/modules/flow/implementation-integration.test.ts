@@ -187,7 +187,7 @@ const finishReport = (sha: string, url: string | null = pr) => ({
   summary: "完了",
 });
 
-it("実際の報告と偽 PR を確認し、段階を記録して worktree を片付ける", async () => {
+it("（US-013）issue が完了になると、自動フローが作った worktree とそのブランチが片付けられる (実際の報告と偽 PR を確認し、段階を記録する)", async () => {
   const path = prepareGit(true);
   const head = f.git.head(path);
   const view = scriptedPr(head);
@@ -227,15 +227,13 @@ it("実際の報告と偽 PR を確認し、段階を記録して worktree を�
   view("MERGED");
   expect((await send(c.id, "確認した PR を完了")).status).toBe(200);
   await expect
-    .poll(() => f.events("ready").find(({ type }) => type === "worktree_removed"), {
+    .poll(() => f.events("ready").find(({ type }) => type === "worktree_removed")?.payload, {
       timeout: 2500,
     })
-    .toMatchObject({
-      payload: { worktreeId: c.worktreeId, path: root },
-    });
+    .toEqual({ worktreeId: c.worktreeId, path: root });
   expect(state("ready")).toBe("done");
   expect(existsSync(root)).toBe(false);
-  expect(f.git.branchHead(path, "sukuna/issue-42")).toBe(head);
+  expect(f.git.branchHead(path, "sukuna/issue-42")).toBeNull();
   expect(f.runner.runtime.store.get(c.id)).toMatchObject({ cwd: path, worktreeId: null });
   expect(f.events("ready").find(({ type }) => type === "implementation_done")?.payload).toEqual({
     prUrl: pr,

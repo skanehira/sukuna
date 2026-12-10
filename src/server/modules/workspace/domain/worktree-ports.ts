@@ -36,7 +36,11 @@ export type ConversationWorkspace = {
   worktreeId: string | null;
   liveBackground: boolean;
 };
-export type WorktreeIssue = NonNullable<WorktreeItem["issue"]> & { prUrls: string[] };
+export type WorktreeIssue = NonNullable<WorktreeItem["issue"]> & {
+  prUrls: string[];
+  submittedDesignHead: string | null;
+  reflectedDesignHead: string | null;
+};
 export type WorktreeSnapshot = {
   project: WorktreeProject;
   worktrees: WorktreeRecord[];
@@ -79,7 +83,8 @@ export interface WorktreeGitPort {
   exists(path: string): Promise<Result<boolean, WorktreeError>>;
   branchExists(cwd: string, branch: string): Promise<Result<boolean, WorktreeError>>;
   exclude(cwd: string): Promise<Result<void, WorktreeError>>;
-  fetch(cwd: string, branch: string): Promise<Result<void, WorktreeError>>;
+  fetch(cwd: string, branch: string, signal?: AbortSignal): Promise<Result<void, WorktreeError>>;
+  remoteBranchExists(cwd: string, branch: string): Promise<Result<boolean, WorktreeError>>;
   add(
     cwd: string,
     path: string,
@@ -87,7 +92,15 @@ export interface WorktreeGitPort {
     start: string | null,
   ): Promise<Result<void, WorktreeError>>;
   remove(cwd: string, path: string): Promise<Result<void, WorktreeError>>;
+  branchTip(cwd: string, branch: string): Promise<Result<string | null, WorktreeError>>;
+  unpushedAt(project: WorktreeProject, tip: string): Promise<Result<number, WorktreeError>>;
+  deleteBranch(
+    cwd: string,
+    branch: string,
+    tip: string,
+  ): Promise<Result<void, { changed: boolean; message: string }>>;
   prune(cwd: string): Promise<Result<void, WorktreeError>>;
+  keepDesignHead(cwd: string, issueId: string, head: string): Promise<Result<void, WorktreeError>>;
   protect(
     project: WorktreeProject,
     current: { path: string; head: string; branch: string | null } | null,

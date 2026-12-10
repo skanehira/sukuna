@@ -9,6 +9,7 @@ import { WorktreeWindow } from "../components/worktree-window";
 import { fullMotion } from "../components/working-line";
 import { ConversationApiError } from "../lib/conversation/api";
 import { board, card, inboxFixture } from "../lib/inbox.test-support";
+import type { WorktreeRemoved } from "../lib/worktree-api";
 import { worktreeSelection } from "../lib/worktree-location";
 import { press } from "../items/item-window.test-support";
 import { ProjectPage } from "./project";
@@ -61,8 +62,9 @@ function fixture(data: InboxResponse = projectBoard(), right?: (c: BufferControl
   const startConversation = vi.fn(async (_projectId: string, _worktree: boolean) => ({
     conversation: { id: "c9" },
   }));
-  const removeWorktree = vi.fn(async (_id: string) => ({
-    removedBranch: false as const,
+  const removeWorktree = vi.fn(async (_id: string): Promise<WorktreeRemoved> => ({
+    removedBranch: false,
+    keptBranch: null,
     movedConversationIds: [],
   }));
   const selection = worktreeSelection(window.sessionStorage);
@@ -292,7 +294,7 @@ describe("（US-065）プロジェクトのボードの完了と取り下げの�
     f.selection.write("p", "w8");
     f.removeWorktree.mockImplementation(async () => {
       f.api.inbox.mockResolvedValue(closedBoard([closedCard("i8", 8, null)]));
-      return { removedBranch: false, movedConversationIds: [] };
+      return { removedBranch: false, keptBranch: null, movedConversationIds: [] };
     });
     await screen.findByText("#8 項目 8", { exact: true });
     ddOn(f, "#8 項目 8");
@@ -311,6 +313,27 @@ describe("（US-065）プロジェクトのボードの完了と取り下げの�
       notices: [["worktree issue-8 を消しました", "info"]],
       selection: null,
     });
+  });
+
+  it("完了のカードの dd で、アプリが作ったブランチを残して worktree を消すと、残したブランチと理由をメッセージに足す", async () => {
+    const f = fixture(closedBoard([closedCard("i8", 8, kept8)]));
+    f.removeWorktree.mockResolvedValueOnce({
+      removedBranch: false,
+      keptBranch: { name: "sukuna/issue-8", message: "未 push のコミットがあるため残しました" },
+      movedConversationIds: [],
+    });
+    await screen.findByText("#8 項目 8", { exact: true });
+    ddOn(f, "#8 項目 8");
+    press(f.boardElement(), "y");
+
+    await waitFor(() =>
+      expect(f.notify.mock.calls).toEqual([
+        [
+          "worktree issue-8 を消しました。ブランチ sukuna/issue-8 は残しました: 未 push のコミットがあるため残しました",
+          "info",
+        ],
+      ]),
+    );
   });
 
   it("取り下げのカードでも確認のあと y で消し、別の worktree を選んでいれば選んだままにする", async () => {
@@ -397,7 +420,7 @@ describe("（US-065）プロジェクトのボードの完了と取り下げの�
     );
     f.removeWorktree.mockImplementation(async () => {
       worktrees = [];
-      return { removedBranch: false, movedConversationIds: [] };
+      return { removedBranch: false, keptBranch: null, movedConversationIds: [] };
     });
     await waitFor(() =>
       expect(f.controller.windowLines("right").some((line) => line.id === "w8")).toBe(true),
@@ -431,7 +454,7 @@ describe("（US-065）プロジェクトのボードの完了と取り下げの�
       f.removeWorktree.mockImplementation(async () => {
         worktrees = [worktreeItem(null, "main")];
         if (failure) throw failure;
-        return { removedBranch: false, movedConversationIds: [] };
+        return { removedBranch: false, keptBranch: null, movedConversationIds: [] };
       });
       const markOf = (id: string) =>
         f.controller.windowLines("right").find((line) => line.id === id)?.mark;

@@ -1233,17 +1233,19 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
 - ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
 
-いまの対象は次の 37 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
+いまの対象は次の 39 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
 
 | アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
 | `src/server/modules/workspace/adapter/git-cli.ts` | `fetch`、`worktree prune`、会話を閉じる前の確認の `rev-list --count @{u}..HEAD` と `remote` (同じ関数が呼ぶ `status --untracked-files=all`、`rev-parse --verify --quiet`、`rev-list --count HEAD --not --remotes` も一緒に通る)、PR の手元の差分の `diff <既定ブランチ>...<HEAD>`、プロジェクトのブランチの有無を確かめる `rev-parse --verify --quiet <参照>^{commit}` | `src/server/modules/workspace/adapter/git-cli.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 未 push の数え方 (`features/worktree-terminal.md`「消す」の 1〜4) の `cherry` と `merge-tree --write-tree`。merge は利用者の merge driver・属性・`merge.default` の設定を使わない | `src/server/modules/workspace/adapter/git-cli.test.ts` |
-| `src/server/modules/workspace/adapter/git-cli.ts` | ブランチを消す `update-ref -d <参照> <先端>` と `config --remove-section branch.<名前>` (`features/worktree-terminal.md`「ブランチを消す」) | `src/server/modules/workspace/adapter/git-cli.test.ts` |
-| `src/runner/modules/workspace/adapter/git-cli.ts` | 片付けでブランチを消す `config --remove-section branch.<名前>` と、設計のブランチの先端を残す `update-ref refs/sukuna/design/<issue の id> <headCommit>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/server/modules/workspace/adapter/git-cli.ts` | ブランチを消す `update-ref -d <参照> <先端>` と `config --remove-section branch.<名前>` (`features/worktree-terminal.md`「ブランチを消す」)。ランナーの片付けも、この口でブランチを消す | `src/server/modules/workspace/adapter/git-cli.test.ts` |
+| `src/server/modules/workspace/adapter/git-cli.ts` | 消した worktree を作り直すときに、リモートに同じ名前のブランチがあるかを読む `for-each-ref --count=1 refs/remotes/*/<名前>` (`features/worktree-terminal.md`「消した worktree を作り直す」) | `src/server/modules/workspace/adapter/git-cli.test.ts` |
+| `src/server/modules/workspace/adapter/git-cli.ts` | 設計のブランチの先端を残す `update-ref refs/sukuna/design/<issue の id> <headCommit>`。ランナーの片付けも、この口で参照を作る | `src/server/modules/workspace/adapter/git-cli.test.ts` |
 | `src/server/modules/workspace/adapter/rg.ts` | `check-ignore --no-index` | `src/server/modules/workspace/adapter/rg.test.ts` |
 | `src/server/modules/workspace/adapter/git-cli.ts` | 入力欄の `@` の候補のディレクトリの API が、作業ディレクトリの中で .gitignore で除く名前を判定する `check-ignore -z --stdin` | `src/server/modules/workspace/adapter/directory-routes.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`.worktreeinclude` の複製の `ls-files --others --ignored --exclude-from` と `check-ignore --quiet`、実装の worktree を元の場所へ戻す `worktree move`、許可した差分の照合 (`sameChange`) の、オブジェクトを一時の置き場に書く `merge-tree`、実装のブランチの先頭を守る (`protectTip`) `symbolic-ref --quiet refs/heads/<ブランチ>` と `rev-parse --path-format=absolute --git-path <参照>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
+| `src/runner/modules/workspace/adapter/git-cli.ts` | 実装の worktree の名前を決めるときに、GitHub に同じ名前のブランチがあるかを問い合わせる `ls-remote -- origin refs/heads/<名前>` (`features/implementation-flow.md`「worktree を作る」)。手元の追跡ブランチが残っていても、GitHub に無ければ無いと読む。打ち切りの指定を渡す | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/settings/adapter/harness-git.ts` | ハーネスの取得のうち、E2E が通らない呼び出し。2 回目からの取得の `config --get remote.origin.url` と `fetch --prune` (取得元に足したコミットが `ls-remote --symref origin HEAD` のブランチの `rev-parse` に出る)。取得元の読み取りは `url.<base>.insteadOf` の書き換えを受けない。取得できない取得元で `clone --mirror` が失敗し、出力の 1 行目を理由として返す | `src/runner/modules/settings/adapter/harness-git.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 未コミットの変更で `read-tree` が失敗する | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 途中で既定ブランチを開く worktree が切り替わる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |

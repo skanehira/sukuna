@@ -29,6 +29,9 @@ import {
   parentEvents,
   sameIssueConversations,
   gitHead,
+  gitBranch,
+  leaveGithubBranch,
+  failGit,
   advanceRunnerClock,
   queue,
   stopTurn,
@@ -397,12 +400,12 @@ it("画面の merge 許可から実装会話が完了し、同じ会話へ指示
   expect(allowed.status).toBe(202);
   await waitIdle();
   expect(events().some(({ type }) => type === "merge_allowed")).toBe(true);
-  setPr("OPEN", "sukuna/issue-42-2");
+  setPr("OPEN", "sukuna/issue-42");
   const sent = await send("休日の表示を直す");
   expect(sent.status).toBe(202);
   expect(implementation().id).toBe(old.id);
   expect(implementation().worktreeId).not.toBe(old.worktreeId);
-  expect(implementation().cwd).toBe(join(path, ".claude/worktrees/issue-42-2"));
+  expect(implementation().cwd).toBe(join(path, ".claude/worktrees/issue-42"));
   expect(issue().closedAt).toBeNull();
   expect(events().find(({ type }) => type === "reopened_for_fix")?.payload).toEqual({
     previousPrUrl: previousPr,
@@ -417,6 +420,47 @@ it("画面の merge 許可から実装会話が完了し、同じ会話へ指示
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({ earlierPrUrls: [previousPr], pr: { url: newPr } });
 });
+
+it.each([
+  {
+    label: "GitHub に同じ名前のブランチが残っていれば",
+    arrange: (path: string, head: string) => leaveGithubBranch(path, "sukuna/issue-42", head),
+  },
+  {
+    label: "GitHub のブランチを読めなければ",
+    arrange: () => failGit("impl.originHasBranch", "fatal: unable to access"),
+  },
+])(
+  "merge の後に直させるとき、$label -2 を付けた名前で worktree とブランチを作る",
+  async ({ arrange }) => {
+    const path = prepareGit(true);
+    const head = gitHead(path);
+    const setPr = github(head, "sukuna/issue-42", true);
+    useAgent({
+      rules: [
+        { match: "^#42", steps: [ready(head), { end: "success" }] },
+        { match: "merge を許可", steps: [merged(head, previousPr), { end: "success" }] },
+      ],
+      fallback: [{ hold: true }],
+    });
+    await startImplementation(true);
+    await waitIdle("merge_confirm");
+    const allowed = await request("/api/issues/i/pr/allow-merge", "POST", { headSha: head });
+    expect(allowed.status).toBe(202);
+    await waitIdle();
+    arrange(path, head);
+    setPr("OPEN", "sukuna/issue-42-2");
+
+    const sent = await send("休日の表示を直す");
+
+    const cwd = implementation().cwd;
+    expect({ status: sent.status, cwd, branch: gitBranch(cwd) }).toEqual({
+      status: 202,
+      cwd: join(path, ".claude/worktrees/issue-42-2"),
+      branch: "sukuna/issue-42-2",
+    });
+  },
+);
 
 it("完了した実装に存在しない添付を送っても書きかけと完了のまま残す", async () => {
   const path = prepareGit();
@@ -449,7 +493,7 @@ it("完了した実装に存在しない添付を送っても書きかけと完�
   expect(events()).toEqual(before.events);
   expect(messages()).toEqual(before.messages);
   expect(draft(c.id)).toMatchObject({ text });
-  expect(existsSync(join(path, ".claude/worktrees/issue-42-2"))).toBe(false);
+  expect(existsSync(join(path, ".claude/worktrees/issue-42"))).toBe(false);
 
   const image = await uploadImage(c.id);
   const sent = await request(`/api/conversations/${c.id}/messages`, "POST", {
@@ -481,7 +525,7 @@ it.each(["message", "resume"] as const)(
     await startImplementation();
     await waitIdle();
     const c = implementation();
-    const blocked = join(path, ".claude/worktrees/issue-42-2");
+    const blocked = join(path, ".claude/worktrees/issue-42");
     writeFileSync(blocked, "使用中");
     const text = "予約時刻を直す";
     const savedDraft = await request(`/api/conversations/${c.id}/draft`, "PUT", {
@@ -558,7 +602,7 @@ it("用意した worktree で AI を開けなければ、次の指示も同じ�
   expect(issue()).toMatchObject({ state: "stopped", stopReason: "failed" });
   expect(messages()).toEqual(before);
   expect((await send("休日の表示を直す")).status).toBe(202);
-  expect(implementation().cwd).toBe(join(path, ".claude/worktrees/issue-42-2"));
+  expect(implementation().cwd).toBe(join(path, ".claude/worktrees/issue-42"));
   expect(messages().at(-1)).toMatchObject({
     text: `${localPrefix}\n\n休日の表示を直す`,
     origin: "developer",

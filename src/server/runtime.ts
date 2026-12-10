@@ -1,5 +1,8 @@
 import { allowsRequestAuthority } from "./network-access";
-import { createLifecycleDependencies } from "./modules/conversation/adapter/lifecycle-dependencies";
+import {
+  createLifecycleDependencies,
+  logKeptBranch,
+} from "./modules/conversation/adapter/lifecycle-dependencies";
 import type { LifecycleDependencies } from "./modules/conversation/domain/lifecycle";
 import { withdrawAutoClosedNotifications } from "./modules/conversation/usecase/close";
 import { ulid } from "ulid";
@@ -329,7 +332,9 @@ let lifecycleDependencies: LifecycleDependencies | undefined;
 async function closeAutoClosed(id: string, at: number): Promise<void> {
   const lifecycle = getLifecycleDependencies();
   await withdrawAutoClosedNotifications(id, at, lifecycle);
-  await lifecycle.serial(id, () => lifecycle.worktree.removeClosed(id, false));
+  await lifecycle.serial(id, async () =>
+    logKeptBranch(log, id, await lifecycle.worktree.removeClosed(id, false)),
+  );
 }
 
 export function getLifecycleDependencies(): LifecycleDependencies {

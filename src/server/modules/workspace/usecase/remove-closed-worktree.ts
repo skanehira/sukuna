@@ -35,16 +35,16 @@ export async function removeClosedWorktree(
     if (removed.error.code === "not_found") return null;
     const reason = retainedReason(removed.error);
     return reason
-      ? { name, result: "blocked", message: removed.error.message }
-      : { name, result: "unknown", message: null };
+      ? { name, result: "blocked", message: removed.error.message, keptBranch: null }
+      : { name, result: "unknown", message: null, keptBranch: null };
   }
   switch (removed.value.kind) {
     case "removed":
-      return { name, result: "removed", message: null };
+      return { name, result: "removed", message: null, keptBranch: removed.value.keptBranch };
     case "shared":
-      return { name, result: "shared", message: null };
+      return { name, result: "shared", message: null, keptBranch: null };
     case "background":
-      return { name, result: "blocked", message: backgroundRetainedMessage };
+      return { name, result: "blocked", message: backgroundRetainedMessage, keptBranch: null };
     case "reopened":
       return null;
   }

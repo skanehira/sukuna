@@ -206,6 +206,7 @@ export function createImplementationStart(deps: {
       ...trees.list(project.id).map((row) => basename(row.path)),
     ];
     const branches: string[] = [];
+    let readsGithub = project.usesGithub;
     for (;;) {
       const { name, branch } = implementationWorktreeName(issue.number, names, branches);
       const hasBranch = await git.branchExists(project.path, branch);
@@ -213,6 +214,14 @@ export function createImplementationStart(deps: {
       if (hasBranch.value) {
         branches.push(branch);
         continue;
+      }
+      if (readsGithub) {
+        const onGithub = await git.originHasBranch(project.path, branch);
+        readsGithub = onGithub.isOk();
+        if (onGithub.isErr() || onGithub.value) {
+          branches.push(branch);
+          continue;
+        }
       }
       const path = join(root, name);
       const present = await git.exists(path);

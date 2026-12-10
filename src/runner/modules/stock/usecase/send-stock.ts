@@ -54,6 +54,7 @@ export function createSendStock(deps: SendStockDependencies) {
           ? await sendInstructions(parent, instructions, deps, expired, receipt)
           : ok<null, DeliveryError>(null);
       if (delivery.isErr()) return err(delivery.error);
+      if (questions.length) await runtime.restoreWorktree(id);
       const source = runtime.store.get(id) ?? parent;
       const results: StockSendResponse["questions"] = [];
       for (const question of questions) {
@@ -209,6 +210,13 @@ async function sendInstructions(
       prepared.value.committed?.();
       runtime.partsChanged(id, ["queue", "stock"]);
       return ok("queued");
+    }
+    await runtime.restoreWorktree(id);
+    const restored = runtime.store.get(id);
+    if (restored && !sameWorkspace(restored, current)) {
+      current = restored;
+      messages = await withStaleQuotes();
+      input.text = formatStockInstructions(messages);
     }
     const prepared = await runtime.runOptions.prepareDelivery(current, input, "message", cancelled);
     if (prepared.isErr()) return err(prepared.error);

@@ -46,7 +46,7 @@ const githubMerge = `merge の手順 (GitHub を使うプロジェクト)
    - 直すのに設計書か受け入れ基準を変える必要があるときと、secrets の不足・権限・CI の実行環境の障害などコードでは直せないときは、作業をコミットしてから、理由を needs_human に書いて report_ci_failed で報告し、番を終える。
    - それ以外は、needs_human を付けずに report_ci_failed で報告する。停止中にしたと返ってきたら、番を終える。既定ブランチで先に落ちていた検査も、この PR の中で直す。テストの期待値を変えて通すのは、設計書と受け入れ基準に合わせるときだけにする。
    - 直すよう返ってきたら、原因を直し、全体の検証をもう 1 巡して green を確かめ、コミットして push する。そのあと report_ready_for_merge を呼び直し、返ってきた文に従う。
-4. report_stage (merge) を呼び、gh pr merge <PR の URL> --repo <リポジトリ名> --squash --match-head-commit <HEAD> で merge する。
+4. report_stage (merge) を呼び、gh pr merge <PR の URL> --repo <リポジトリ名> --squash --delete-branch --match-head-commit <HEAD> で merge する。
 5. gh pr view <PR の URL> --json state,mergeCommit で state が MERGED であることを確かめる。
 6. MERGED なら、指摘の issue と完了のコメントを書き、report_implementation_done で PR の URL と merge のコミットを報告する。
 7. ぶつかって merge できない (mergeable が CONFLICTING、mergeStateStatus が DIRTY か BEHIND) ときは、1 回だけ origin/<既定ブランチ> へ rebase し、全体の検証をもう 1 巡して green を確かめ、git push --force-with-lease で押し直す。そのあと report_ready_for_merge を rebased: true で呼び直し、返ってきた文に従う。2 回目もぶつかったら report_needs_human で報告する。

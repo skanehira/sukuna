@@ -90,6 +90,122 @@ describe("画面のサーバーの git のアダプタ (本物の git)", () => {
     }).toEqual({ fetched: true, tracking: run(publisher, ["rev-parse", "HEAD"]) });
   });
 
+  it("打ち切りの指定がすでに打ち切られていれば、fetch は取り込まずに失敗を返す", async () => {
+    const remote = join(root, "remote.git");
+    const project = join(root, "project");
+    const publisher = join(root, "publisher");
+    run(root, ["init", "-q", "--bare", "-b", "main", remote]);
+    run(root, ["clone", "-q", remote, project]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    run(project, ["push", "-q", "origin", "main"]);
+    run(root, ["clone", "-q", remote, publisher]);
+    run(publisher, ["commit", "-q", "--allow-empty", "-m", "remote only"]);
+    run(publisher, ["push", "-q", "origin", "main"]);
+    const before = run(project, ["rev-parse", "refs/remotes/origin/main"]);
+
+    const fetched = await createWorktreeGit(serverGit(), offlineGh).fetch(
+      project,
+      "main",
+      AbortSignal.abort(),
+    );
+
+    expect({
+      failed: fetched.isErr(),
+      tracking: run(project, ["rev-parse", "refs/remotes/origin/main"]),
+    }).toEqual({ failed: true, tracking: before });
+  });
+
+  it("ブランチの先端の未 push は、プロジェクトの HEAD ではなく渡した先端から数える", async () => {
+    const project = join(root, "project");
+    run(root, ["init", "-q", "-b", "main", project]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    run(project, ["switch", "-qc", "work"]);
+    writeFileSync(join(project, "work.txt"), "作業\n");
+    run(project, ["add", "work.txt"]);
+    run(project, ["commit", "-q", "-m", "work"]);
+    const tip = run(project, ["rev-parse", "HEAD"]);
+    run(project, ["switch", "-q", "main"]);
+
+    const counted = await createWorktreeGit(serverGit(), offlineGh).unpushedAt(
+      { id: "p", path: project, defaultBranch: "main", usesGithub: false },
+      tip,
+    );
+
+    expect(counted._unsafeUnwrap()).toBe(1);
+  });
+
+  it("ブランチは読んだ先端を条件に消し、ブランチの設定も消す。先端が変わっていれば消さずに変わったと返す", async () => {
+    const project = join(root, "project");
+    run(root, ["init", "-q", "-b", "main", project]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    const base = run(project, ["rev-parse", "HEAD"]);
+    run(project, ["branch", "done"]);
+    run(project, ["config", "branch.done.remote", "origin"]);
+    run(project, ["branch", "moved"]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "next"]);
+    run(project, ["update-ref", "refs/heads/moved", "HEAD"]);
+    const git = createWorktreeGit(serverGit(), offlineGh);
+
+    const results = {
+      tip: (await git.branchTip(project, "done"))._unsafeUnwrap(),
+      deleted: (await git.deleteBranch(project, "done", base)).isOk(),
+      afterDelete: (await git.branchTip(project, "done"))._unsafeUnwrap(),
+      config: run(project, ["config", "--local", "--list"])
+        .split("\n")
+        .filter((line) => line.startsWith("branch.")),
+      moved: (await git.deleteBranch(project, "moved", base))._unsafeUnwrapErr().changed,
+      movedTip: (await git.branchTip(project, "moved"))._unsafeUnwrap(),
+    };
+
+    expect(results).toEqual({
+      tip: base,
+      deleted: true,
+      afterDelete: null,
+      config: [],
+      moved: true,
+      movedTip: run(project, ["rev-parse", "HEAD"]),
+    });
+  });
+
+  it("設計のブランチを消す前に、承認した版の先端を指す設計の参照を作り、ブランチを消しても参照から読める", async () => {
+    const project = join(root, "project");
+    run(root, ["init", "-q", "-b", "main", project]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    run(project, ["switch", "-qc", "sukuna/design-42"]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "design"]);
+    const head = run(project, ["rev-parse", "HEAD"]);
+    run(project, ["switch", "-q", "main"]);
+    const git = createWorktreeGit(serverGit(), offlineGh);
+
+    const kept = await git.keepDesignHead(project, "issue-id", head);
+    run(project, ["branch", "-qD", "sukuna/design-42"]);
+
+    expect({
+      kept: kept.isOk(),
+      ref: run(project, ["rev-parse", "refs/sukuna/design/issue-id"]),
+      branches: run(project, ["branch", "--format=%(refname:short)"]),
+    }).toEqual({ kept: true, ref: head, branches: "main" });
+  });
+
+  it("リモートのブランチの有無は、どのリモートの追跡ブランチでも名前が一致するものを探す", async () => {
+    const remote = join(root, "remote.git");
+    const project = join(root, "project");
+    run(root, ["init", "-q", "--bare", "-b", "main", remote]);
+    run(root, ["clone", "-q", remote, project]);
+    run(project, ["commit", "-q", "--allow-empty", "-m", "base"]);
+    run(project, ["push", "-q", "origin", "main", "main:refs/heads/chat-1"]);
+    run(project, ["fetch", "-q", "origin"]);
+    run(project, ["branch", "local-only"]);
+    const git = createWorktreeGit(serverGit(), offlineGh);
+
+    const found = {
+      remote: (await git.remoteBranchExists(project, "chat-1"))._unsafeUnwrap(),
+      localOnly: (await git.remoteBranchExists(project, "local-only"))._unsafeUnwrap(),
+    };
+
+    expect(found).toEqual({ remote: true, localOnly: false });
+  });
+
   it("実装のブランチの差分は、既定ブランチとの分岐点からのファイルの変更を読む", async () => {
     const project = join(root, "project");
     run(root, ["init", "-q", "-b", "main", project]);

@@ -201,8 +201,26 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
         (error) => gitError(String(error)),
       );
     },
-    fetch: async (cwd, branch) =>
-      (await run(cwd, ["fetch", "origin", branch])).map(() => undefined),
+    async fetch(cwd, branch, signal) {
+      if (!signal) return (await run(cwd, ["fetch", "origin", branch])).map(() => undefined);
+      const fetched = await ResultAsync.fromPromise(
+        git.run(["fetch", "origin", branch], { cwd, signal }),
+        (error) => gitError(String(error)),
+      );
+      if (fetched.isErr()) return err(fetched.error);
+      return fetched.value.exitCode === 0
+        ? ok(undefined)
+        : err(gitError(fetched.value.stderr || fetched.value.stdout));
+    },
+    async remoteBranchExists(cwd, branch) {
+      const listed = await run(cwd, [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        `refs/remotes/*/${branch}`,
+      ]);
+      return listed.map((output) => output.trim().length > 0);
+    },
     async add(cwd, path, branch, start) {
       const result = await run(cwd, [
         "worktree",
@@ -220,8 +238,29 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
     },
     remove: async (cwd, path) =>
       (await run(cwd, ["worktree", "remove", path])).map(() => undefined),
+    async branchTip(cwd, branch) {
+      const result = await git.run(
+        ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`],
+        { cwd },
+      );
+      if (result.exitCode === 0) return ok(result.stdout.trim());
+      return result.exitCode === 1 ? ok(null) : err(gitError(result.stderr));
+    },
+    unpushedAt: (project, tip) => unpushed(project, tip),
+    async deleteBranch(cwd, branch, tip) {
+      const deleted = await git.run(["update-ref", "-d", `refs/heads/${branch}`, tip], { cwd });
+      if (deleted.exitCode !== 0)
+        return err({
+          changed: /is at [0-9a-f]+ but expected/.test(deleted.stderr),
+          message: gitError(deleted.stderr || deleted.stdout).message,
+        });
+      await git.run(["config", "--remove-section", `branch.${branch}`], { cwd });
+      return ok(undefined);
+    },
     prune: async (cwd) =>
       (await run(cwd, ["worktree", "prune", "--expire", "now"])).map(() => undefined),
+    keepDesignHead: async (cwd, issueId, head) =>
+      (await run(cwd, ["update-ref", `refs/sukuna/design/${issueId}`, head])).map(() => undefined),
     async protect(project, current, observer) {
       if (observer) {
         const format = await run(project.path, ["rev-parse", "--show-ref-format"]);

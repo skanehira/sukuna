@@ -355,6 +355,7 @@ const worktrees: fc.Arbitrary<ClosedWorktree | null> = fc.option(
     name: fc.constant("chat-1"),
     result: fc.constantFrom("removed", "shared", "blocked", "unknown"),
     message: fc.option(fc.constant("未コミットの変更があるため消していません")),
+    keptBranch: fc.constant(null),
   }),
 );
 const params: fc.Arbitrary<Params> = fc.record({
