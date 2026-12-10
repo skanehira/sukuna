@@ -2630,7 +2630,12 @@ function Phone() {
               <p>{s.x.why}</p>
               {s.x.sect === "作業中" && <p className="text-[13px] text-doing font-bold">AI が作業中です。送った指示は、今の作業が終わると届きます。</p>}
             </div>
-            {queue.map((t, n) => <div key={n} className="mt-2 rounded-lg border border-line bg-surface px-3 py-1 flex items-center gap-2 text-[14px]"><span className="text-[12px] text-doing font-bold shrink-0">預けた指示</span><span className="flex-1 truncate">{t}</span><button className="h-11 px-2 text-[13px] text-muted font-bold" onClick={() => { setQueue((q) => q.filter((_, m) => m !== n)); say("預けた指示を取り消しました"); }}>取り消す</button></div>)}
+            {s.x.stopped && <div className="flex items-center gap-3 text-[12px] text-muted my-3"><span className="h-px flex-1 bg-line" />止めました<span className="h-px flex-1 bg-line" /></div>}
+            {/* 届いていない指示の行。「今すぐ送る」は、AI が作業中なら止めてから、届いていない指示をすべて 1 通にまとめて届ける。書きかけは入力欄に残す */}
+            {queue.map((t, n) => <div key={n} className="mt-2 rounded-lg border border-dashed border-line bg-surface px-3 pt-2 text-[14px]">
+              <div className="flex items-baseline gap-2"><span className="text-[12px] text-doing font-bold shrink-0">届いていない指示</span><span className="flex-1 min-w-0 break-words">{t}</span></div>
+              <div className="mt-3 flex justify-end gap-1"><button data-sketch-change="phone-now:今すぐ送る" className="h-11 px-2 text-[13px] text-accent font-bold" onClick={() => setQueue([])}>{queue.length > 1 ? `${queue.length} 件を今すぐ送る` : "今すぐ送る"}</button><button className="h-11 px-2 text-[13px] text-muted font-bold" onClick={() => { setQueue((q) => q.filter((_, m) => m !== n)); say("預けた指示を取り消しました"); }}>取り消す</button></div>
+            </div>)}
           </div>
         )}
         {offline && <div data-sketch-change="phone:入力欄に残る未送信" className="shrink-0 px-3 py-1 border-t border-line text-[13px] flex items-center gap-2"><span className="text-wait font-bold shrink-0">未送信: つながりません</span><span className="flex-1 truncate text-muted">書いた内容は入力欄に残っています。つながったら送るボタンで送れます</span></div>}
@@ -2641,7 +2646,6 @@ function Phone() {
           <div className="flex items-end gap-1">
             <IconBtn label="画像とスキルを足す" d={ICONS.plus} onClick={() => setSheet("attach")} tone="text-muted" />
             <textarea aria-label="返事" rows={Math.min(6, Math.max(1, draft.split("\n").length))} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={reply ? `${reply} に答える` : s.x.fresh ? "最初の指示を書く" : "返事を書く"} className="flex-1 min-w-0 min-h-[44px] rounded-2xl border border-line bg-ground px-3 py-2.5 text-[16px] leading-6 resize-none" />
-            {s.x.sect === "作業中" && draft.trim() && <button className="h-11 px-2 text-[12px] font-bold text-wait shrink-0" onClick={() => { const n = queue.length; setDraft(""); setQueue([]); say(n ? `AI を止めて、届く前の指示 ${n} 件と一緒にすぐに送りました` : "AI を止めて、すぐに送りました"); }}>止めて送る</button>}
             <button aria-label="送る" disabled={!draft.trim()} onClick={() => { const t = draft.trim(); setDraft(""); setReply(null); if (s.x.sect === "作業中") { setQueue((q) => [...q, t]); say("預けました。今の作業が終わると届きます"); } else if (offline) say("未送信として残しました。つながったら送れます"); else say("送りました", () => { setDraft(t); setMsg(null); }); }} className="w-11 h-11 rounded-full grid place-items-center bg-accent text-ground disabled:bg-raised disabled:text-muted shrink-0"><Icon d={ICONS.send} /></button>
           </div>
         </div>
@@ -2977,6 +2981,8 @@ const SKETCH_VIEWS = {
   "phone-chat--close": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sheet": "close" } }),
   "phone-chat-working": phone([{ p: "chat", x: LIST[6] }], { keep: { "phone.queue": ["BOM 付きのときも確かめて"] } }),
   "phone-chat-working--draft": phone([{ p: "chat", x: LIST[6] }], { keep: { "phone.queue": ["BOM 付きのときも確かめて"], "phone.draft": "Shift_JIS のファイルも試して" } }),
+  "phone-chat-working--queue2": phone([{ p: "chat", x: LIST[6] }], { keep: { "phone.queue": ["BOM 付きのときも確かめて", "直したら README の例も更新して"] } }),
+  "phone-chat--queued": phone([{ p: "chat", x: { ...LIST[5], why: "再試行の上限を調べています", stopped: true } }], { keep: { "phone.queue": ["再試行の上限を設定で変えられるようにして"] } }),
   "phone-read-timeline": phone([{ p: "chat", x: LIST[1] }, { p: "read", kind: "timeline", x: LIST[1] }]),
   "phone-newconv": phone([{ p: "projects" }, { p: "newconv", id: "shop-api" }]),
   "phone-chat--new": phone([{ p: "projects" }, { p: "chat", x: NEW_CONV("shop-api") }]),
