@@ -778,6 +778,7 @@ topic の一覧と形は `features/runtime.md`「配信」が正本である。�
 | --- | --- | --- | --- |
 | 行のセクションと理由の判定 (会話・issue・スレッド) | ドメイン | `src/server/modules/inbox/domain/section.ts` | 足す |
 | 会話の行と issue の行の `background_waiting`・`background_finished` の判定と、その状況の文 (`background_waiting` の文は `features/work-monitor.md` の書き方の関数を使う)。会話の行の `idle` は、判断待ちの質問、生きている裏のタスク、終わった裏のタスクの順に判定する。issue の行の `idle` は、生きている裏のタスク、終わった裏のタスク、開発者の発言で始まった番、反応しない裏のタスクの順に判定する | ドメイン | `src/server/modules/inbox/domain/section.ts`, `src/server/modules/inbox/domain/conversation.ts`, `src/shared/activity/background-wait.ts` | 足す |
+| 番の終わりの待ちを外す。理由 `summarizing` とその状況の文を消し、一覧の材料から `recap_seq`・`recap_failed_at` の読み出しを外す | ドメインとインフラ (Repository) | `src/server/modules/inbox/domain/section.ts`、`src/server/modules/inbox/domain/conversation.ts`、`src/server/modules/inbox/domain/status-text.ts`、`src/server/modules/inbox/domain/ports.ts`、`src/server/modules/inbox/adapter/inbox-repository.ts`、`src/shared/inbox/schema.ts` | 足す |
 | 最後の番が開発者の発言で始まったかの判定 (「SDK が始めた番の決め方」)。一覧と `flow` の報告の判定の両方が使う | 共有 | `src/shared/activity/turn-origin.ts` | 作る |
 | カードのカラムと記号の判定 (「ボードのカラム」の表)、要対応の止まっている段階 (`stage`)。会話の行は、会話の工程の分類で応答・精査・設計・実装中に分け、実装の工程のまま閉じた会話を完了にする | ドメイン | `src/server/modules/inbox/domain/board.ts` | 作る |
 | 一覧の行の材料に、会話の工程 (`stage`、`stage_changed_at`) と、実装の工程のまま閉じた開発者が始めた会話を読む → conversations | インフラ (Repository) | `src/server/modules/inbox/domain/ports.ts`, `src/server/modules/inbox/adapter/inbox-repository.ts` | 足す |

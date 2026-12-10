@@ -445,14 +445,16 @@ issue を読み書きするツール:
 | --- | --- | --- | --- | --- |
 | `ask_developer` | `questions` (1〜20 件。1 件は `text` (1〜2,000 字) を持つ) | 「開発者に渡しました。答えは、この会話への発言で届きます」 | 件数か字数が範囲の外 | `features/recap.md`「質問の受け取り」 |
 
+- `ask_developer` の説明は「開発者に判断を求める質問を 1 件ずつ渡します。渡した質問は、画面の右の「判断すること」と一覧の判断待ちに出ます。サブエージェントからは呼ばず、この会話で呼んでください」とする
+
 - `ask_developer` は、判断を求める質問を 1 件ずつ受け取る。受け取った質問は、ランナーが成功の結果を記録するときに質問の一覧に足す (`features/recap.md`「質問の受け取り」)。ツールの処理そのものは何も書かない
 - `ask_developer` は、答えを待たずにすぐ戻る。AI は続けて作業してもよく、番を終えてもよい。質問は、開発者が後で発言するか判断済みにするまで残る
 - `ask_developer` は issue を扱わない。上の「共通の決まり」のうち、issue についての決まりは当てない
 - `ask_developer` は `autoAllow` を真にする。直近と一覧の表示だけを変え、ファイルにも issue にも触れないので、許可の確認で開発者を待たせない
 - `report_needs_human` の `questions` も、成功の結果を記録するときに質問の一覧に足す (`features/recap.md`「質問の受け取り」)。精査・設計・実装の会話には `ask_developer` を渡さず、判断を求める先を `report_needs_human` の 1 つにする
 
-決定: 開発者が始めた会話とスレッドでは、判断を求める質問を `ask_developer` で受け取る。精査・設計・実装の会話では `report_needs_human` で受け取る
-理由: 精査・設計・実装の会話は、判断を求めると issue を停止中にする決まりで、`report_needs_human` がその入口である。同じ会話に 2 つの入口を渡すと、どちらを使うかが AI の読み方で分かれ、issue が停止中にならないまま判断を待つことがある。開発者が始めた会話とスレッドには issue の状態が無いので、記録だけをするツールを渡す
+決定: 開発者が始めた会話では、判断を求める質問を `ask_developer` で受け取る。精査・設計・実装の会話では `report_needs_human` で受け取る。スレッドにはどちらも渡さない
+理由: 精査・設計・実装の会話は、判断を求めると issue を停止中にする決まりで、`report_needs_human` がその入口である。同じ会話に 2 つの入口を渡すと、どちらを使うかが AI の読み方で分かれ、issue が停止中にならないまま判断を待つことがある。開発者が始めた会話には issue の状態が無いので、記録だけをするツールを渡す。スレッドは、渡した質問を出す場所が無い (`features/recap.md`「判断の求め方の指示」)
 採らなかった案: すべての会話に `ask_developer` を渡す (精査・設計・実装の会話で、issue を止めずに判断を待つ経路ができる)。`report_needs_human` を開発者が始めた会話にも渡す (issue を持たない会話で、番号の引数と停止の決まりが当てはまらない)
 
 #### 会話の種類ごとに渡すツール
@@ -460,7 +462,7 @@ issue を読み書きするツール:
 | 会話の種類 (`conversations.kind`) | 渡すツール |
 | --- | --- |
 | `chat` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_conversation_stage`、`ask_developer` |
-| `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`ask_developer` |
+| `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment` |
 | `triage` | `issue_get`、`issue_list`、`issue_update`、`issue_comment`、`report_triage`、`report_needs_human` |
 | `design` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_design`、`report_needs_human` |
 | `impl` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_stage`、`report_review`、`report_ready_for_merge`、`report_ci_failed`、`report_implementation_done`、`report_needs_human` |

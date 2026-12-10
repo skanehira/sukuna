@@ -226,7 +226,7 @@ issue の会話で Space z を押したときは、確かめずに「締めく�
 
 開発者が始めた会話 (`chat`) で AI が issue を作り、その後の番が判断待ちの質問なしで終わると、ランナーがその会話を閉じる (BR-113)。相談して issue を作った会話は、そこで作業が済むためである。閉じた後の扱いは「閉じる」と同じで、会話は一覧から外れ (実装の工程のまま閉じた会話は完了のカラムに移る。`features/inbox.md`「ボードのカラム」)、続きを送ると開き直す。
 
-判定は、ランナーが番の終わり (`turn_end`) を記録するときに行う。ランナーは `turn_end` を保存するトランザクションの中で判定し、閉じるときは同じトランザクションで `closed_at` も書く。AI が番の中で渡した質問は、番が終わる前に質問の一覧に入っている (`features/recap.md`「質問の受け取り」) ので、判定は番の終わりの時点の質問の一覧で決まる。
+判定は、ランナーが番の終わり (`turn_end`) を記録するときに行う。ランナーは `turn_end` を保存するトランザクションの中で判定し、閉じるときは同じトランザクションで `closed_at` も書く。判定と閉じる書き込みはセーブポイント (入れ子のトランザクション) の中で行う。そこで例外が起きたら、セーブポイントまで戻してログに残し、閉じずに番の終わりの記録だけを確定する。判定の失敗で番の終わりの記録まで巻き戻ると、会話が作業中のまま残るためである。AI が番の中で渡した質問は、番が終わる前に質問の一覧に入っている (`features/recap.md`「質問の受け取り」) ので、判定は番の終わりの時点の質問の一覧で決まる。
 
 次の条件をすべて満たすときに閉じる。
 
@@ -515,10 +515,10 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | 閉じたあとのメッセージの文を `result` と `keptBranch` から決める | UI | `src/front/lib/lifecycle/closing-worktree.ts` | 作る |
 | 閉じる操作の口 (Space z と `:close`、一覧・ツリー・プロジェクトの画面の会話の行の `dd` から呼ぶ口)。遷移の関数で確かめと閉じる要求を進め、確かめ中は溜めるあいだ (`features/buffer-ui.md`「画面を切り替えるあいだのキー」) を始めて終える。閉じたあとに一覧を開くか元の画面を読み直す | UI | `src/front/lib/lifecycle/workspace.tsx` | 足す |
 | 一覧・ツリー・プロジェクトの画面に、閉じる操作の口と取り下げの API を渡す | UI | `src/front/desktop.tsx` | 足す |
-| 自動で閉じるかの判定 (閉じる条件の表)、`no_question_turn_at` を書くかの判定、数える issue の番号の求め方 | ドメイン | `src/runner/modules/conversation/domain/auto-close.ts` | 作る |
+| 自動で閉じるかの判定 (閉じる条件の表)、`no_question_turn_at` を書くかの判定、数える issue の番号の求め方。入力から、最後の番かと、スレッドの最後の番が反映済みかを外す | ドメイン | `src/runner/modules/conversation/domain/auto-close.ts` | 作る |
 | 判定に要る値 (会話とスレッドの状態・判断待ちの質問・届く前の指示・裏のタスク・この会話が作った issue) を読み、`closed_at`・`no_question_turn_at` を書く → conversations、questions、issues、queued_instructions | インフラ (Repository) | `src/runner/modules/conversation/adapter/auto-close-store.ts` | 作る |
 | 記録 `auto_closed` を、作業場所の予約と確かめを行わない記録の追加の口で足す → conversation_events | インフラ (Repository) | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
-| `turn_end` を保存するトランザクションの終わり (記録の `beforeCommit`) で判定と書き込みを呼ぶ | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts` | 足す |
+| `turn_end` を保存するトランザクションの終わり (記録の `beforeCommit`) で、セーブポイントの中で判定と書き込みを呼ぶ。例外はセーブポイントまで戻してログに残す | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts` | 足す |
 | 閉じたときに、知らせ (`conversation` と `conversation_auto_closed`) を画面のサーバーへ送り、会話とスレッドの実行を直列の処理の中で手放す。会話の実行に、閉じたことを伝える口を足す | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/app.ts`、`src/runner/modules/conversation/usecase/release.ts` | 足す |
 | 知らせ `conversation_auto_closed` のスキーマ | 共有 | `src/shared/ipc.ts` | 足す |
 | 知らせ `conversation_auto_closed` を受けて、会話とスレッドの通知を取り下げる | API ハンドラ | `src/server/ws-hub.ts`、`src/server/modules/conversation/usecase/close.ts` | 足す |
@@ -558,7 +558,8 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | （US-048）閉じた会話を開いただけでは、会話は再開せず、一覧に戻らない | 結合 |
 | （US-076）未送信のストックがある会話を閉じてから再開すると、ストックが残っている | 結合 |
 | （US-084）会話で AI が issue を作り、その応答が質問なしで終わると、会話が閉じて一覧から外れ、会話の末尾に作った issue の番号と閉じたことが表示される | 結合 |
-| （US-084）issue を作った応答が質問で終わると、会話は閉じずに判断待ちに残り、開発者が答えた後の応答が質問なしで終わると閉じる | 結合 |
+| （US-084）issue を作った応答で AI が質問を渡すツールで判断を求めると、会話は閉じずに判断待ちに残り、開発者が答えた後の応答が質問なしで終わると閉じる | 結合 |
+| （US-084）issue を作った後、AI が質問を渡すツールを使わずに発言の文章だけで問いを書いて応答を終えると、会話は閉じる | 結合 |
 | （US-084）自動で閉じた会話に続きを送って再開すると、新しい issue を作るまでは、質問なしで応答が終わっても閉じない | 結合 |
 | （US-084）閉じていないスレッドの AI が動いているときは、issue を作った応答が質問なしで終わっても、会話は閉じない | 結合 |
 | （US-048）会話の削除を選んで確認に答えると、会話とそのスレッドが削除される | 結合 |
