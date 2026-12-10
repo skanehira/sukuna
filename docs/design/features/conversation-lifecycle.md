@@ -21,8 +21,8 @@
 **主な決まり**:
 
 - 閉じても、会話の内容は残る (BR-029)
-- 閉じると、会話の worktree を消す。ほかに閉じていない会話が使っているときと、未コミットの変更か未 push のコミットがあるときは残す。ブランチは残す (BR-032)
-- worktree を消した会話に続きを送ると、プロジェクトのディレクトリで再開する
+- 閉じると、会話の worktree と、アプリが作ったそのブランチを消す。ほかに閉じていない会話が使っているときと、未コミットの変更か未 push のコミットがあるときは残す (BR-032)
+- worktree を消した会話に続きを送ると、同じ場所に既定ブランチの最新から worktree を作り直して再開する (BR-128)
 - AI が issue を作った後の応答が質問なしで終わると、自動で閉じる。自動で閉じた会話を再開した後は、新しい issue を作るまで閉じない。作業中か判断待ちか、裏のタスクが残るスレッドがあるときは閉じない (BR-113)
 - 閉じても、未送信のストック、送る前の回答、書きかけ、届く前の指示は残り、再開すると元のまま戻る。動いているスレッドの AI は閉じるときに止める (BR-097)
 - 残りがあるときだけ、閉じてよいかを尋ねる。AI が作業中なら、尋ねるときにそれを出し、閉じるときに止める (BR-123)
@@ -215,7 +215,7 @@ issue の会話で Space z を押したときは、確かめずに「締めく�
 - 開き直したら、配信の `inbox` へ `changed` を送る。会話は、その時点の状態で一覧に戻る
 - 開き直しても、利用枠の戻りを待つタイマーは張り直さない。続きを送った指示で動く
 - 会話を開く・記録を読む・既読の位置を保存する・閉じる前に残りを確かめることでは、開き直さない (BR-096)
-- worktree を消した会話は、作業ディレクトリがプロジェクトのディレクトリに移っている (`features/worktree-terminal.md`「消す」)。開き直すと、プロジェクトのディレクトリで続く。worktree を作り直しはしない
+- worktree を消した会話は、作業ディレクトリがプロジェクトのディレクトリに移っている (`features/worktree-terminal.md`「消す」)。開き直した指示を届けるときに、ランナーが消した worktree と同じパスに worktree を作り直し、その中で続ける (`features/worktree-terminal.md`「消した worktree を作り直す」)
 - 閉じた会話を開いたときは、メッセージ「閉じた会話です。続きを書いて送ると再開します」を出す
 - 閉じた会話に入力欄から指示を送ったときは、メッセージ「会話を再開し、一覧に戻しました」を出す。送った発言は会話に出るので「送りました」は言わない。一覧へ移る理由は画面のほかに手がかりが無いので、メッセージで伝える
 - 開き直したあとの最初の指示は、保存した `session_id` で会話を再開して届ける (`features/runtime.md`「Agent SDK を包む Port」の再開)。Claude Code が記録を消していて再開できなければ、会話は失敗で止まり、その理由を会話の末尾に出す
@@ -270,7 +270,7 @@ issue の会話で Space z を押したときは、確かめずに「締めく�
 
 ### 閉じた会話の worktree を消す
 
-会話を閉じるか削除すると、画面のサーバーは、その会話がいま作業ディレクトリにしている worktree を、使い終えていれば消す (BR-032)。会話の内容とブランチは残す。
+会話を閉じるか削除すると、画面のサーバーは、その会話がいま作業ディレクトリにしている worktree を、使い終えていれば消す (BR-032)。worktree を消したら、アプリが作ったそのブランチも消す (`features/worktree-terminal.md`「ブランチを消す」)。会話の内容は残す。
 
 | 契機 | 消す処理を呼ぶところ |
 | --- | --- |
@@ -305,7 +305,7 @@ issue の会話で Space z を押したときは、確かめずに「締めく�
 - 残した worktree を、後から消し直すことはしない。残した worktree は worktree の一覧に「未コミット 3」などの添え書きで出るので、開発者が `dd` で消す。知らせ `conversation_auto_closed` が届かずに消せなかった worktree も同じに残る
 
 決定: 会話を閉じたら、確認を挟まずに worktree を消す
-理由: 消すのは、未コミットの変更も未 push のコミットも無い worktree だけで、追跡しているファイルの変更はブランチと既定ブランチに残る。会話はほとんどが worktree を作って始まり、閉じるたびに確認を求めると、片付けを開発者の操作に戻すことになる。.gitignore で無視するファイル (依存のフォルダ、手元の設定ファイルなど) は消えるが、worktree の一覧の `dd` と同じ扱いである
+理由: 消すのは、未コミットの変更も未 push のコミットも無い worktree だけで、追跡しているファイルの変更は既定ブランチかリモートのブランチに入っている。会話はほとんどが worktree を作って始まり、閉じるたびに確認を求めると、片付けを開発者の操作に戻すことになる。.gitignore で無視するファイル (依存のフォルダ、手元の設定ファイルなど) は消えるが、worktree の一覧の `dd` と同じ扱いである
 採らなかった案: 閉じる前の確認で、worktree を消すかを選ばせる (自動で閉じた会話には確認の場が無く、worktree が溜まる)
 
 決定: 閉じたときに消せなかった worktree は、そのまま残す
@@ -322,7 +322,7 @@ issue の会話で Space z を押したときは、確かめずに「締めく�
 
 | `result` | メッセージ |
 | --- | --- |
-| `removed` | 「会話: <題名> を閉じ、worktree <名前> を消しました。Space b の一覧から開き直せます」 |
+| `removed` | 「会話: <題名> を閉じ、worktree <名前> を消しました。Space b の一覧から開き直せます」。アプリが作ったブランチを残したとき (応答の `keptBranch`) は、「Space b」の前に「ブランチ <ブランチの名前> は残しました: <理由の文>。」を挟む。理由の文は `features/worktree-terminal.md`「ブランチを消す」の表の文である |
 | `blocked` | 「会話: <題名> を閉じました。worktree <名前> は残しました: <理由の文>」。理由の文は上の 3 の文か、`features/worktree-terminal.md`「消す」の表の文 |
 | `unknown` | 「会話: <題名> を閉じました。worktree <名前> を消せるか確かめられなかったので残しました」 |
 | `shared`、または `worktree` が `null` | 「会話: <題名> を閉じました。Space b の一覧から開き直せます」。ほかの会話が使う worktree を残すのは、開発者が対応することではないので、理由を出さない |
@@ -378,7 +378,7 @@ Space b (または :convs) で、主のウィンドウ「会話とスレッド�
 8. 配信の `inbox` へ `changed` を送る。元の会話が残る場合は、その会話にもストックとスレッドの `changed` を送る。削除した会話を開いているタブは、次の API 呼び出しで 404 を受ける
 9. 削除した会話の worktree を消す (「閉じた会話の worktree を消す」)。スレッドだけを削除したときは、元の会話が使い続けるので何もしない
 
-- 消さないもの: ブランチ、変更の残る worktree、Claude Code の会話の記録、タイムラインのファイル、旧版が残した決まったことのファイル (`features/operations.md`「データの置き場所」の `decisions/`)
+- 消さないもの: 変更の残る worktree とそのブランチ、アプリが作っていないブランチ、Claude Code の会話の記録、タイムラインのファイル、旧版が残した決まったことのファイル (`features/operations.md`「データの置き場所」の `decisions/`)
 - この会話から作った issue も消さない。`issues.created_conversation_id` はそのまま残し、issue の画面が「作った会話は削除されています」と出す (`features/issue.md`)
 - 確認は y / n で挟む (方針 P6、DESIGN.md「画面の共通の作り」)。確認で y 以外を押したら、何もしない
 
@@ -433,8 +433,9 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 { "stopIfWorking": true }
 ```
 
-- 200: `{ "closedAt": 1764100000000, "worktree": { "name": "chat-20261206-2229", "result": "removed", "message": null } }`
+- 200: `{ "closedAt": 1764100000000, "worktree": { "name": "chat-20261206-2229", "result": "removed", "message": null, "keptBranch": null } }`
 - `worktree` は、会話の `worktree_id` が空か自動フローの worktree を指すとき、確かめる前に開き直されたとき、worktree がもう無いときに `null` にする。`result` は `removed` / `shared` / `blocked` / `unknown` で、意味は「閉じた会話の worktree を消す」の表に従う。`message` は `blocked` のときだけ理由の文を入れる
+- `keptBranch` は、`result` が `removed` で、アプリが作ったブランチを残したときだけ `{ "name": "chat-20261206-2229", "message": "未 push のコミットがあるため残しました" }` の形で入れる。ほかは `null` にする (`features/worktree-terminal.md`「ブランチを消す」)
 - 404 `not_found`: 会話が無い
 - 409 `conflict`: 会話が `chat` ではない。AI が作業中で `stopIfWorking` が false (「AI が作業中です。止めて閉じるか、やめてください」)
 - 503 `runner_unavailable`: ランナーにつながらない。会話は閉じない
@@ -487,7 +488,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 
 | 処理 | 層 | 実装先ファイル | 作る / 足す |
 | --- | --- | --- | --- |
-| API の入出力のスキーマ (閉じる前に確かめる残りと、閉じる応答の `worktree` を含む) | 共有 | `src/shared/lifecycle.ts` | 足す |
+| API の入出力のスキーマ (閉じる前に確かめる残りと、閉じる応答の `worktree` とその `keptBranch` を含む) | 共有 | `src/shared/lifecycle.ts` | 足す |
 | 閉じられるか・削除できるかの判定 (種類と状態) | ドメイン | `src/server/modules/conversation/domain/lifecycle.ts` | 足す |
 | Git の出力 (`git status`、`git rev-list`) の読み取り | ドメイン | `src/server/modules/conversation/domain/closing-summary.ts` | 足す |
 | 閉じる前に確かめる残り → conversations、stock_items | ユースケース | `src/server/modules/conversation/usecase/get-closing-summary.ts` | 足す |
@@ -497,7 +498,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | ストックの送信で開き直して工程を空にしたら、`conversation:<id>` の `changed` を `parts` に `stage` を入れて出す | ユースケース | `src/server/modules/stock/usecase/send-stock.ts` | 足す |
 | 削除 → conversations (子の行は ON DELETE CASCADE で消える)、notifications、stock_items (`thread_conversation_id`)。コミットのあとに画像のディレクトリを消す | ユースケース | `src/server/modules/conversation/usecase/delete.ts` | 足す |
 | 削除で消す画像のディレクトリの口と、その実物の配線 | ドメイン、インフラ | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts` | 足す |
-| 閉じた会話の worktree を消すか決めて消す (「閉じた会話の worktree を消す」の表の 1 と、`remove-worktree.ts` の結果から `result` を決める) → worktrees、conversations | ユースケース | `src/server/modules/workspace/usecase/remove-closed-worktree.ts` | 作る |
+| 閉じた会話の worktree を消すか決めて消す (「閉じた会話の worktree を消す」の表の 1 と、`remove-worktree.ts` の結果から `result` と `keptBranch` を決める) → worktrees、conversations | ユースケース | `src/server/modules/workspace/usecase/remove-closed-worktree.ts` | 作る |
 | worktree を消す処理に、閉じた会話の片付けの指定を足す。指定があれば、取った排他の中で「閉じた会話の worktree を消す」の表の 2 と 3 を確かめてから、`features/worktree-terminal.md`「消す」の表の 1〜6 の判定と消す手順に進む | ユースケース | `src/server/modules/workspace/usecase/remove-worktree.ts` | 足す |
 | worktree の Repository の口に、会話の作業場所と生きている裏のタスクの有無を読む口を足す。worktree の一覧の会話に、スレッドの元の会話と生きている裏のタスクの有無を足す | ドメイン (Port)、インフラ (Repository) | `src/server/modules/workspace/domain/worktree-ports.ts`、`src/server/modules/workspace/adapter/worktree-repository.ts` | 足す |
 | 閉じる・自動で閉じる・削除の後に、上の口を呼ぶ。閉じる API の応答に `worktree` を入れる。閉じる・削除の前に、会話の worktree と生きている裏のタスクの有無を読む | ユースケース | `src/server/modules/conversation/usecase/close.ts`、`src/server/modules/conversation/usecase/delete.ts` | 足す |
@@ -511,7 +512,7 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | 閉じる前の確認の残りの行 (名前と値の文) を、確かめの応答から決める。PC のモーダルとスマホの締めくくりのシートが同じ関数を使う | UI | `src/front/lib/lifecycle/remaining-rows.ts` | 作る |
 | 閉じる前の確認のモーダル。残りの行を並べ、`y` とそれ以外のキーを受ける。`features/buffer-ui.md`「機能が描くモーダル」の土台で開く | UI | `src/front/components/lifecycle/CloseConfirmModal.tsx` | 作る |
 | 会話とスレッドの一覧と検索の結果。どちらも部品のウィンドウ (`src/front/items/` の `ItemWindow`) で描く | UI | `src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
-| 閉じたあとのメッセージの文を `result` から決める | UI | `src/front/lib/lifecycle/closing-worktree.ts` | 作る |
+| 閉じたあとのメッセージの文を `result` と `keptBranch` から決める | UI | `src/front/lib/lifecycle/closing-worktree.ts` | 作る |
 | 閉じる操作の口 (Space z と `:close`、一覧・ツリー・プロジェクトの画面の会話の行の `dd` から呼ぶ口)。遷移の関数で確かめと閉じる要求を進め、確かめ中は溜めるあいだ (`features/buffer-ui.md`「画面を切り替えるあいだのキー」) を始めて終える。閉じたあとに一覧を開くか元の画面を読み直す | UI | `src/front/lib/lifecycle/workspace.tsx` | 足す |
 | 一覧・ツリー・プロジェクトの画面に、閉じる操作の口と取り下げの API を渡す | UI | `src/front/desktop.tsx` | 足す |
 | 自動で閉じるかの判定 (閉じる条件の表)、`no_question_turn_at` を書くかの判定、数える issue の番号の求め方 | ドメイン | `src/runner/modules/conversation/domain/auto-close.ts` | 作る |
@@ -535,8 +536,8 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 5. **再表示時の整合**: 閉じる前の確認: 状態機械の表で決めた。残りは閉じる操作のたびに読む。会話とスレッドの一覧と検索の結果は、開くたびと、配信の `inbox` の `changed` を受けたときに読み直す。読み直した行はウィンドウの行を丸ごと置き換え、カーソルは同じ行の識別子の行へ移す (BR-083、`features/buffer-ui.md`「追記と行の書き換え」の `replaceAll`)
 6. **表示の寿命**: 閉じる前の確認のモーダルは、`y` で閉じるか、ほかのキーでやめるか、別の画面へ移ると消える。「残っているものを確かめています」「会話を閉じています」のメッセージは、応答が届くか別の画面へ移ると消える。メッセージの寿命は `features/notices.md` に従う。一覧の状況の「閉じた」は、開き直すまで出る。自動で閉じたことを示す区切りの行は、会話の記録として残り続ける
 7. **送る前のデータ**: 閉じても、ストック、送る前の回答、書きかけ、届く前の指示はサーバーに残り、開き直すとそのまま使える (方針 P1、BR-097)。削除すると、会話とスレッドの分をまとめて消す
-8. **状態の移り変わり**: 閉じる前の確認: 状態機械の表で決めた。会話は、閉じると `closed_at` が入り、開発者が送ってランナーが受け付けると空に戻る。AI が issue を作った後の番が質問なしで終わると、ランナーが閉じる (「issue を作った会話を自動で閉じる」)。閉じると、会話の worktree が消え、作業ディレクトリがプロジェクトのディレクトリに移ることがある。閉じるときに止めた会話は `stopped` のまま残り、送ると再開する。止めたスレッドは閉じずに `stopped` で残る。閉じた会話のスレッドにも返信でき、返信すると元の会話も開き直す
-9. **自動で進むこと**: 閉じる前の確認で残りが無いと、モーダルを出さずに閉じる要求を送る (閉じる前の確認: 状態機械の表で決めた)。自動で閉じるのは、AI が issue を作った会話だけである (「issue を作った会話を自動で閉じる」)。ほかの会話は自動では閉じない。閉じたときと削除したときに、会話の worktree を消す。残した worktree を後から消し直さない。閉じると、利用枠の戻りを待つタイマーが外れ、自動では再開しない。開き直してもタイマーは張り直さない。開き直すのは開発者が送ったときだけである (方針 P2)
+8. **状態の移り変わり**: 閉じる前の確認: 状態機械の表で決めた。会話は、閉じると `closed_at` が入り、開発者が送ってランナーが受け付けると空に戻る。AI が issue を作った後の番が質問なしで終わると、ランナーが閉じる (「issue を作った会話を自動で閉じる」)。閉じると、会話の worktree が消え、作業ディレクトリがプロジェクトのディレクトリに移ることがある。開き直して指示を届けるときに、同じパスに worktree が作り直され、作業ディレクトリが元のパスに戻る。閉じるときに止めた会話は `stopped` のまま残り、送ると再開する。止めたスレッドは閉じずに `stopped` で残る。閉じた会話のスレッドにも返信でき、返信すると元の会話も開き直す
+9. **自動で進むこと**: 閉じる前の確認で残りが無いと、モーダルを出さずに閉じる要求を送る (閉じる前の確認: 状態機械の表で決めた)。自動で閉じるのは、AI が issue を作った会話だけである (「issue を作った会話を自動で閉じる」)。ほかの会話は自動では閉じない。閉じたときと削除したときに、会話の worktree とアプリが作ったそのブランチを消す。残した worktree とブランチを後から消し直さない。worktree を消した会話に指示を届けるときは、ランナーが worktree を作り直す (`features/worktree-terminal.md`「消した worktree を作り直す」)。閉じると、利用枠の戻りを待つタイマーが外れ、自動では再開しない。開き直してもタイマーは張り直さない。開き直すのは開発者が送ったときだけである (方針 P2)
 10. **端末と画面をまたぐこと**: 閉じたこと・開き直したこと・削除したことはサーバーで共有し、配信でほかの端末の一覧とツリーも変える (方針 P3)。閉じる前の確認の状態、一覧のカーソル、検索の語と結果は、ブラウザのタブごとに持つ
 11. **並びと数え方**: 会話とスレッドの一覧と検索の結果は、最後の更新が新しい順に並べる。スレッドは元の会話の下に、スレッドの id (ULID) の順に並べる。経過は `last_activity_at` から数える (BR-084)。未送信のストックは `stocked` の件を数え、動いているスレッドは `working` / `waiting_answer` / `waiting_permission` の件を数える
 
@@ -560,12 +561,12 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 | （US-084）自動で閉じた会話に続きを送って再開すると、新しい issue を作るまでは、質問なしで応答が終わっても閉じない | 結合 |
 | （US-084）閉じていないスレッドの AI が動いているときは、issue を作った応答が質問なしで終わっても、会話は閉じない | 結合 |
 | （US-048）会話の削除を選んで確認に答えると、会話とそのスレッドが削除される | 結合 |
-| （US-076）未コミットの変更と未 push のコミットが無い worktree で動く会話を閉じると、worktree が消え、ブランチと会話の内容は残る | 結合 |
+| （US-076）未コミットの変更と未 push のコミットが無い worktree で動く会話を閉じると、worktree とアプリが作ったブランチが消え、会話の内容は残る | 結合 |
 | （US-076）未コミットの変更か未 push のコミットがある worktree で動く会話を閉じると、会話は閉じ、worktree は残り、残した理由が表示される | 結合 |
 | （US-076）閉じていないほかの会話が使う worktree は、会話を閉じても残る | 結合 |
 | （US-084）issue を作って自動で閉じた会話の worktree も、閉じたときと同じ条件で消える | 結合 |
 | （US-048）会話を削除すると、その会話の worktree も、閉じたときと同じ条件で消える | 結合 |
-| （US-048）worktree を消した会話に続きを送ると、プロジェクトのディレクトリで会話が再開する | 結合 |
+| （US-048）worktree を消した会話に続きを送ると、同じ場所に既定ブランチの最新から worktree が作り直され、その中で会話が再開する | 結合 |
 | （US-062）語を入力して検索すると、一致する issue と会話が並び、選ぶと開く | 結合 |
 | （US-024）会話を閉じる、探す、再開するまでを、Vim と同じ操作感のキーボード操作だけで行える | E2E |
 
@@ -579,11 +580,11 @@ DESIGN.md「API 一覧」のうち、本機能の 5 本を持つ。エラーの�
 - 「一覧・ツリー・プロジェクトの画面で、残っているものが無い会話の行の閉じる操作をすると…」の E2E は、前提データで残っているものが無い会話を 1 つ用意する。一覧の会話の行で `dd` を押して閉じるまでをキー操作だけで行う。確かめるのは、モーダルが出ないこと、主のウィンドウが一覧のままであること、会話を開いていないこと (URL が一覧のまま)、閉じた会話の行が一覧から外れることまでとする。メッセージの文言は、画面の単体テストで確かめる。ツリーとプロジェクトの画面の会話の行の `dd` が同じ処理を通ることと、ツリーで主のウィンドウに開いている会話を閉じると一覧へ移ることも、画面の単体テストで確かめる
 - US-084 の結合は、本物の SQLite と Agent SDK の偽物で、ランナーと画面のサーバーの API を通して確かめる。偽物の台本に `issue_create` を呼ばせ、番ごとの更新の要約の偽物で質問の有無を返す。閉じたことは、一覧の API に出ないこと、`closed_at`、記録 `auto_closed` の issue の番号で確かめる。閉じたあとに会話の実行を手放したことは、Agent SDK の偽物で実行が閉じられたことで確かめる。区切りの行の文言は画面の単体テストで確かめる
 - 閉じるかの判定は入出力を持たない関数なので、property テスト (`auto-close.prop.test.ts`) で「閉じる条件の表をすべて満たすときに限り閉じる」と「列を書くのは表の上から 6 行を満たすときに限る」を確かめる。seed の扱いは DESIGN.md「開発・検証コマンド」に従う
-- worktree を消す行の結合は、画面のサーバーを本物の SQLite と git の Port の偽物 (`features/runtime.md`「git の偽物」) で動かす。会話を始めるときに作った worktree で会話を始めてから、閉じる API を呼ぶ。消えたことは 4 つで確かめる。git の偽物から worktree が消えてブランチが残ること、`worktrees.removed_at` が入ること、会話の `cwd` がプロジェクトのディレクトリで `worktree_id` が空であること、閉じる API の応答の `worktree` である。残る行は、未コミットのファイル、未 push のコミット、閉じていないほかの会話をそれぞれ用意し、応答の `worktree` の `result` と `message` を完全一致で比べる。スレッドの扱いは、元の会話を閉じると止まるスレッドが表の 2 に数えられないことを、同じ結合で確かめる。生きている裏のタスクを残した会話を閉じると `blocked` になることも、同じ結合で確かめる
+- worktree を消す行の結合は、画面のサーバーを本物の SQLite と git の Port の偽物 (`features/runtime.md`「git の偽物」) で動かす。会話を始めるときに作った worktree で会話を始めてから、閉じる API を呼ぶ。消えたことは 4 つで確かめる。1 つ目は、git の偽物から worktree とアプリが作ったブランチが消えることである。残りは、`worktrees.removed_at` が入ること、会話の `cwd` がプロジェクトのディレクトリで `worktree_id` が空であること、閉じる API の応答の `worktree` である。残る行は、未コミットのファイル、未 push のコミット、閉じていないほかの会話をそれぞれ用意し、応答の `worktree` の `result` と `message` を完全一致で比べる。スレッドの扱いは、元の会話を閉じると止まるスレッドが表の 2 に数えられないことを、同じ結合で確かめる。生きている裏のタスクを残した会話を閉じると `blocked` になることも、同じ結合で確かめる
 - 並行の分岐も同じ結合で確かめる。知らせを受ける前に開き直された会話では `worktree` が `null` になり worktree が残ること、worktree の排他をテストが先に取っているときは `unknown` になることである
 - 自動で閉じる行は、US-084 の結合と同じ筋書きで、知らせ `conversation_auto_closed` を受けた画面のサーバーが worktree を消すことを確かめる。削除の行は、削除の API のあとに同じことを確かめる
-- 再開の行は、worktree を消した会話に指示を送り、Agent SDK の偽物に渡った作業ディレクトリがプロジェクトのディレクトリであることを確かめる
-- 閉じたあとのメッセージは、閉じる API の応答の `result` の 4 つの場合を、画面の単体テストで確かめる
+- 再開の行は、worktree を消した会話に指示を送って確かめる。git の偽物に、消した worktree と同じパスの worktree が既定ブランチから作られることを確かめる。Agent SDK の偽物に渡った作業ディレクトリが、そのパスであることも確かめる。会話の `worktree_id` が新しい worktree を指し、`removed_worktree_id` が空になることも確かめる。消した worktree のブランチが残っているときは、`-2` の付いたブランチで作ることを同じ結合で確かめる。作れない (同じパスにフォルダがある) ときは、プロジェクトのディレクトリで再開し、`removed_worktree_id` が残ることを確かめる
+- 閉じたあとのメッセージは、閉じる API の応答の `result` の 4 つの場合と、`removed` で `keptBranch` がある場合を、画面の単体テストで確かめる
 - 閉じる前の確認の遷移の関数は、表の行を写したモデルとのモデルベースのテストで確かめる (`~/.claude/guidelines/core/testing.md`「状態機械の表はモデルベースのテストで確かめる」)
 
 E2E 対象動線: （US-024）会話を閉じる、探す、再開するまでを、Vim と同じ操作感のキーボード操作だけで行える

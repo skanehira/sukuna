@@ -64,11 +64,11 @@
 - 開発者が再開を選ぶか指示を送ると、`flow` が worktree を作り直す。設計の最初の指示と開発者の指示を 1 通で届ける (`features/issue-flow.md`「停止中から戻る」の `retryStageWorktree`)
 - 設計の会話の作業ディレクトリ (`conversations.cwd`) と `worktree_id` は、この worktree にする
 - 設計の AI への最初の指示に、この worktree で設計書を書き、終えたらコミットしてから `report_design` で報告することを含める (`features/issue-flow.md`「設計の AI」)
-- 設計を反映しても、設計の worktree はその場では確かめず、`worktree_kept` も記録しない。issue が完了か取り下げになったときに、`features/implementation-flow.md`「worktree の片付け」が実装の worktree と一緒に片付ける。完了のときの選び方と、承認した版の `headCommit` の例外は同節に従う。ブランチは残す
+- 設計を反映しても、設計の worktree はその場では確かめず、`worktree_kept` も記録しない。issue が完了か取り下げになったときに、`features/implementation-flow.md`「worktree の片付け」が実装の worktree と一緒に片付ける。完了のときの選び方と、承認した版の `headCommit` の例外は同節に従う。設計のブランチも、worktree と一緒に同節の手順で消す
 - 取り下げでは結果を先に返し、対象の AI の番が止まってから worktree を確認する。作成時の記録と Git 登録・フォルダが一致するものは、端末の終了も確認して片付ける。判定・削除・復旧は `features/implementation-flow.md`「worktree の片付け」と同じ手順を使う
 - 変更を含むものや、作成時の記録を確認できないものは `worktree_kept` を記録して残す。同じパスに作り直された worktree は片付けの対象から外す
 - 作業場所を一時的に予約できなければ、次の評価で確かめ直す。端末の終了を確かめるための接続が無ければ片付けを保留し、接続が戻ったら取り下げの記録から片付けを再開する。接続待ちで `worktree_kept` を記録した場合は `awaitingTerminal: true` を付ける
-- Git 登録もフォルダもすでに無ければ、片付け済みにする。旧 worktree の ID を持つ会話だけを、プロジェクトのディレクトリへ戻す。`worktree_removed` には保持した設計のブランチを `retainedBranch` として記録する
+- Git 登録もフォルダもすでに無ければ、片付け済みにする。旧 worktree の ID を持つ会話だけを、プロジェクトのディレクトリへ戻す。設計のブランチは `features/worktree-terminal.md`「ブランチを消す」の手順で消し、残したときだけ `worktree_removed` の `retainedBranch` に記録する
 - 取り下げ後に Git の一覧、作業場所の状態、未反映のコミット数のいずれかを確認できなければ、作業場所を残し、エラーの通知を 1 回出す (`features/notices.md`「通知の中身」)
 - 承認後の設計の会話は読めるが、指示は送れない (`features/issue.md`「担当の会話」)
 
@@ -432,7 +432,7 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 | 承認と差し戻しの事前の検査と、ランナーへの受け渡し | ユースケース | `src/server/modules/flow/usecase/approve-design.ts`、`src/server/modules/flow/usecase/reject-design.ts` | 足す |
 | 設計の差分を git で求める (`git diff <base> <head>` を行の形に直す) | インフラ (git の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
 | API ハンドラ (`/api/issues/:id/design` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/design-routes.ts` | 足す |
-| 設計の worktree を作る、片付ける → worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/design-workspace.ts` | 足す |
+| 設計の worktree を作る、片付ける → worktrees, conversations。取り下げの片付けでも、worktree を消したあとと、すでに無かったときに、設計のブランチを `features/worktree-terminal.md`「ブランチを消す」の手順で消す | ユースケース | `src/runner/modules/flow/usecase/design-workspace.ts` | 足す |
 | 設計の完了を記録する。差し戻しの後の報告では、`rejection_reasons` を `rejectionReasons` に写す。衝突の解消待ちの報告の検査と、承認の引き継ぎ → issue_events, issues | ユースケース | `src/runner/modules/flow/usecase/submit-design.ts` | 足す |
 | `report_design` の戻りの文を、引き継ぎの結果から選ぶ | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` | 足す |
 | 報告した番の終わりを受けて、引き継いだ承認の反映を始める | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
@@ -485,14 +485,14 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 | （US-037）AI が衝突を解いた版で、衝突した箇所のほかも変わっていると、反映されずに issue が設計レビューに戻る | 結合 |
 | （US-037）どちらの変更を残すか決められない衝突では、AI が開発者に尋ねて止まり、答えると衝突の解消が続いて反映される | 結合 |
 | （US-037）AI が衝突を 2 回解いた後もぶつかると、反映が止まり、理由が表示されて issue は設計レビューのままになる | 結合 |
-| （US-037）設計を反映した issue が完了すると、設計の worktree が消え、設計のブランチは残る | 結合 |
+| （US-037）設計を反映した issue が完了すると、設計の worktree と設計のブランチが消える | 結合 |
 | （US-024）設計を読み、指摘をストックし、承認か差し戻しをするまでを、Vim と同じ操作感のキーボード操作だけで行える | E2E |
 
 - 単体: 「設計」の表示の行の組み立てを、設計 API の応答の見本から確かめる (修正方針・確かめたい点・差分・状態ごとの先頭の行)。文言は完全一致で比べる。Markdown の行は、`markdown` の印と `id` を含めて行の全体を比べる。改行と空行を含む確かめたい点が 2 件続く見本で、点ごとに `id` が 1 つずつになり、見出しの行に印が付かないことを確かめる
 - 単体 (部品のウィンドウ): 閉じていないコードの囲みを含む確かめたい点の次の点が、コードとして描かれないことを確かめる
 - 単体 (部品のウィンドウ): 「設計」の表示で `V` で差分の 2 行を選んで Space c を押すと、2 行の `line` の引用でストックに入ることを確かめる。表示を取り直してもカーソルが同じ差分の行に残ること、ストックの一覧から移るとその行にカーソルが置かれること、「残り n 行」の行に番号が出ず Enter と `zo` で開くことも確かめる
 - 結合: ランナーの `flow` を、本物の SQLite と、git の Port の偽物 (`features/runtime.md`「git の偽物」) で動かす。Agent SDK は台本どおりにイベントを流す偽物、`gh` は Port の偽物に差し替える。Agent SDK の偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の AI のコミットは、台本の `shell` の段に登録した処理が git の偽物に作る。直接入れる反映は、承認した設計のコミットで既定ブランチを進める呼び出しが git の偽物に届くことで確かめ、PR の反映は偽物の `gh` に PR の作成と merge 済みの状態を返させて確かめる
-- 結合 (反映の片付け): 直接入れる反映で既定ブランチが先に進んでいて反映用のコミットを作る場合と、PR で入れる反映の場合の 2 つで承認する。反映の直後に `worktree_kept` も `worktree_removed` も記録されないことを確かめる。続けて実装を完了させ、`worktree_removed` が `retainedBranch` 付きで記録され、git の偽物から設計の worktree が消えてブランチが残ることを確かめる。設計の会話の作業ディレクトリがプロジェクトのディレクトリに移ることも確かめる。git の偽物では、設計のブランチのコミットを、既定ブランチに同じ変更が入った別のコミットとして持たせる
+- 結合 (反映の片付け): 直接入れる反映で既定ブランチが先に進んでいて反映用のコミットを作る場合と、PR で入れる反映の場合の 2 つで承認する。反映の直後に `worktree_kept` も `worktree_removed` も記録されないことを確かめる。続けて実装を完了させ、`worktree_removed` が `retainedBranch` 無しで記録され、git の偽物から設計の worktree と設計のブランチが消えることを確かめる。`refs/sukuna/design/<issue の id>` が承認した版の `headCommit` を指し、完了した issue の設計 API が差分を返すことも確かめる。設計の会話の作業ディレクトリがプロジェクトのディレクトリに移ることも確かめる。git の偽物では、設計のブランチのコミットを、既定ブランチに同じ変更が入った別のコミットとして持たせる
 - 結合 (反映の失敗): GitHub を使わないプロジェクトで、git の偽物の台本に直接入れる反映の失敗を入れて承認する。`design_reflect_failed` の文が設計 API に出て、状態が設計レビューのままであることを確かめる。エラーの通知に設計の会話が付くことも確かめる
 - 結合 (衝突を解いて反映): git の偽物の台本に、反映の merge が衝突する結果と衝突した中身を入れて承認する。issue が設計待ちになり、設計の会話に衝突を解く指示が `flow` から届くことを確かめる。偽物の AI の台本の `shell` の段に登録した処理が、git の偽物で既定ブランチを取り込み、衝突した箇所だけを直したコミットを作る。続けて `report_design` を呼ぶ。承認し直さずに、直したコミットを既定ブランチに入れる呼び出しが git の偽物に届くことを確かめる。GitHub を使うプロジェクト (リモートのブランチを偽物の状態に持つ) と使わないプロジェクトの両方で流す。既定ブランチに両方の変更が入り、先頭が merge のコミットでないことは、`commit-tree` の本物の git のテストで確かめる (`features/runtime.md`「git の偽物」)
 - 結合 (引き継がない): 上と同じ筋書きで、偽物の AI が衝突した箇所の外の行も書き換える。issue が設計レビューに戻り、設計 API の `conflict` が `carried: false`、`reason: "changed"` と書き換えたファイルを返すことを確かめる

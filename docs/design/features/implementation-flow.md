@@ -380,7 +380,9 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 - 消せる worktree は、同書「消す」の確認を行う。ランナーは画面のサーバーから、同じ worktree の管理ターミナルが終了したと確認してから、フォルダと Git の worktree 登録を消す。確認を得られないときは片付けを保留し、接続が戻ったときに改めて確認する
 - 初期化済みのサブモジュールや状態を確かめられないサブモジュールがあれば、worktree を保持する。
 - Git の登録を指す名前を変えずに、作業ディレクトリの実物を非公開の一時パスへ移す。Git 登録と実物の双方を、作成時の記録に照合してから削除する。確認できなければ残す
-- ブランチは、別の Git 操作がそのブランチを開く場合に備えて保持する。worktree を消したあとに `worktree_removed` (`{ "worktreeId": "...", "path": "..." }`) を足す
+- worktree を消したら、続けてアプリが作ったブランチを `features/worktree-terminal.md`「ブランチを消す」の手順で消す。自動フローは古いブランチを開き直さない。完了した issue を直させるときも、新しいブランチで作る (本書「worktree を作る」)
+- ブランチの扱いまで終えたら、`worktree_removed` (`{ "worktreeId": "...", "path": "...", "retainedBranch": "sukuna/issue-42" }`) を足す。`retainedBranch` は、アプリが作ったブランチを残したときだけ入れる
+- 起動時の復旧 (「ランナーの再起動のあと」) で worktree を消し終えたときも、同じ手順でブランチを消す
 - 消さないときは、`worktree_kept` (`{ "worktreeId": "...", "path": "...", "uncommittedFiles": <数>, "unpushedCommits": <数> }`) を足し、ランナーの `issue` の知らせを出す (UC-010 E2)。画面のサーバーはそれを受けて `inbox` に `changed` を出す (`features/runtime.md`「配信」)
 - 残したことは、一覧とプロジェクトのボードの完了と取り下げの issue のカード (`features/inbox.md`) と、issue の画面の末尾 (`features/issue.md`) に「worktree を残しました: <パス>」と出す
 - 残したことは通知にしない。開発者の対応が要る変化ではなく、issue の画面とプロジェクトの画面で分かるためである
@@ -432,7 +434,8 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | PR の用意・CI の失敗・段階・レビューの報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
 | CI の失敗で止めるか直させるかの判定と、区切りより後に直した周回の数え方 (「CI の失敗」の表) | ドメイン | `src/runner/modules/flow/domain/ci-failure.ts` | 作る |
 | 完了の報告と照らす PR の用意の報告の選び方 (「merge を確かめる PR」)。PR の用意の報告を数える既存の関数 (`implementationReady`) は、merge の許可と rebase の許可の引き継ぎも使うので変えず、別の関数を足す | ドメイン | `src/runner/modules/flow/domain/impl-history.ts` | 足す |
-| 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
+| 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations。片付けで worktree を消したあとと、起動時の復旧で消し終えたあとに、ブランチを消す (`features/worktree-terminal.md`「ブランチを消す」) | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
+| ランナーの git の Port に、ブランチを開いている worktree を読む口、ブランチの先端で未 push を数える口、先端を条件にブランチを消す口を足す | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/runner-git.ts` | 足す |
 | worktree の作成と削除 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
 | PR の状態の確認 (`gh pr view`) | インフラ (GitHub の Port) | `src/runner/modules/flow/adapter/gh-cli.ts` | 足す |
 
@@ -467,7 +470,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | （US-038）直すのに人の判断が要る CI の失敗か、3 回直しても通らない CI か、60 分で終わらない CI では、merge されずに issue が停止中になり、失敗した検査と止まった理由が表示される | 結合 |
 | （US-054）merge の前に自分が確認すると指定した issue は、PR ができると停止中になり、許可すると merge される | 結合 |
 | （US-011）実装の途中で AI が質問を書くと、issue が停止中になり、答えると保存した作業の続きから再開する | 結合 |
-| （US-013）issue が完了になると、自動フローが作った worktree が片付けられる | 結合 |
+| （US-013）issue が完了になると、自動フローが作った worktree とそのブランチが片付けられる | 結合 |
 | （US-013）未コミットの変更か未 push のコミットがある worktree は消されずに残り、残したことが知らされる | 結合 |
 | （US-060）GitHub を使わないプロジェクトでは、検証を通った変更が、PR を作らずに既定ブランチへ merge される | 結合 |
 | （US-038）CI の失敗で止まった issue に開発者が指示を送ったあとで PR が merge されると、issue が完了になる | 結合 |
