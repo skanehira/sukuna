@@ -83,7 +83,7 @@
 | `triage_reported` | 精査 |
 | `design_submitted`、`design_rejected` | 設計 |
 | `review_reported`、`implementation_revision_requested`、`implementation_done` | 実装 |
-| `state_changed` で `to` が `stopped` のもの | `from` の段階 (`triage` は精査、`design` と `design_review` は設計、`implementing` は実装)。`from` が `ready` のものは数えない |
+| `state_changed` で `to` が `stopped` のもの | `from` の段階 (`triage` は精査、`design` と `design_review` は設計、`implementing` は実装)。`from` が `stopped` のものは、その前に停止中へ移した記録と同じ段階に数える。`from` が `ready` のものは数えない |
 | `report_nudged` | payload の会話の `kind` の段階 |
 | 段階の会話の `user_message`・`permission_decision`・`stopped`・`resumed` | その会話の `kind` の段階 |
 
