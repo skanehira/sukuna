@@ -612,7 +612,8 @@
 | 画像のビューアの指の操作の判定 (デシジョンテーブル。拡大しているかと操作から、拡大率・位置・見ている画像を決める) | ドメイン | `src/front/phone/image-viewer.ts` | 作る |
 | 会話の画像の並べ方。送った画像を吹き出しの下に、畳んだツールの行にまとめた結果の画像をその行の下に並べ、吹き出しから「画像 <k> / <n>」の文字を外す。入力欄の縮小、「×」で外して書きかけを保存する処理、上げ終えるまでの「読み込み中」の枠 | UI | `src/front/phone/screens/ConversationScreen.tsx` | 足す |
 | Markdown の画像の記法の行の下に並びを出す。相対パスを解く基準 (会話か、無しか) を受け取る | UI | `src/front/phone/Markdown.tsx` | 足す |
-| Markdown の表を、横に送れる囲みの中の表として出す。表の行に元の行の番号を、セルの文字に元の桁を持たせ、引用の印を表の左の外に出す。セルの画像を表の下に 1 つの並びにまとめる | UI | `src/front/phone/Markdown.tsx` | 足す |
+| Markdown の表を、横に送れる囲みの中の表として出す。表の行に元の行の番号を、セルの文字に元の桁を持たせ、引用の印を表の左の外に出す。セルの画像を表の下に 1 つの並びにまとめる。列の寄せ方と、セルが何列目かは、PC の `src/front/lib/files/markdown-table.ts` の `aligns`・`rowCells` で決め、スマホのために作らない | UI | `src/front/phone/Markdown.tsx`、`src/front/lib/files/markdown-table.ts` | 足す |
+| 見出しの行と区切りの行の印から 1 つを選ぶ優先の順を、PC の印の計算と同じ順で返す | UI | `src/front/lib/stock/marks.ts` | 足す |
 | 画像のビューアを、URL を変えずに履歴に積んで開き、戻るで閉じる | UI | `src/front/phone/routes.ts`、`src/front/phone/PhoneApp.tsx` | 足す |
 | 設計レビュー・PR の確認・issue の概要の Markdown の画像からビューアを開く | UI | `src/front/phone/screens/IssueScreens.tsx` | 足す |
 | Markdown の閉じた Mermaid のブロックの行を出さずに図の枠を出し、描いている途中・描けなかったときの文を枠に出す。図を押すと、同じかたまりの描き終えた図の並びでビューアを開く。ブロックの検出・1 回だけ描く処理・Mermaid の呼び出し・描き終えた図の並び・画像として読み込ませる data URL は、PC の `src/front/lib/files/markdown-mermaid.ts` の `mermaidBlocks`・`renderOnce`・`renderWithMermaid`・`diagramsInSource`・`diagramImageUrl` を使い、スマホのために作らない。描く処理は、単体のテストで偽物に差し替えられるように受け取る | UI | `src/front/phone/Markdown.tsx` | 足す |
@@ -624,6 +625,7 @@
 | スマホの端末で流す E2E の設定 | テスト | `./playwright.config.ts` | 足す |
 | スマホの E2E | テスト | `e2e/phone.spec.ts` | 作る |
 | スマホの Mermaid の図の E2E と、偽の Agent SDK が Mermaid のブロックを含む発言を返す筋書き | テスト | `e2e/phone.spec.ts`、`e2e/agent-scripts/conversation.json` | 足す |
+| スマホの Markdown の表の E2E と、偽の Agent SDK が画面より広い表を含む発言を返す筋書き | テスト | `e2e/phone.spec.ts`、`e2e/agent-scripts/conversation.json` | 足す |
 
 - Markdown の表示は、PC が使っている `@lezer/markdown` の構文木から React の要素を作る。新しい依存は足さない。Mermaid の図も、PC と同じ `mermaid` の依存を使う
 - 会話の行の位置は、PC の会話の行を組む関数 (`src/front/lib/conversation/lines.ts` の `eventLines`) と引用を作る関数 (`src/front/lib/stock/quote.ts` の `conversationSource`・`makeQuote`) を使って決める。スマホのために数え方を作らない
