@@ -175,3 +175,20 @@ describe("表の行の境の横線", () => {
     ]);
   });
 });
+
+describe("引用の中の表", () => {
+  it("区切りの行の寄せ方で寄せ、空のセルを足さない", () => {
+    const doc = Text.of(["> | a | b |", "> | --- | --: |", "> | c | d |"]);
+    const ranges = markdownRanges(doc, 0, 0, doc.length, { width: (text) => text.length });
+    const cells = ranges.filter((range) =>
+      String(range.value.spec.class ?? "").includes("cm-file-table-cell"),
+    );
+
+    expect({
+      aligns: cells.map(
+        (range) => /text-align:(\w+)/.exec(String(range.value.spec.attributes?.style))?.[1],
+      ),
+      emptyCells: ranges.filter((range) => range.value.spec.widget !== undefined).length,
+    }).toEqual({ aligns: [undefined, "right", undefined, "right"], emptyCells: 0 });
+  });
+});

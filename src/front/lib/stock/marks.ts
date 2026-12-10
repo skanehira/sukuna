@@ -4,6 +4,12 @@ import { matchesQuotedLine, sameDesignPosition, type QuoteSource } from "./quote
 type StockSymbol = "!" | "?" | "»" | "✓" | "→";
 export type StockMark = { symbol: "›" } | { symbol: StockSymbol; item: StockItem };
 const order = ["›", "!", "?", "»", "✓", "→"];
+
+export function strongestSymbol(symbols: readonly (string | undefined)[]): string | undefined {
+  const shown = symbols.filter((symbol) => symbol !== undefined);
+  return shown.sort((left, right) => order.indexOf(left) - order.indexOf(right))[0];
+}
+
 const compare = (left: { seq: number; line: number }, right: { seq: number; line: number }) =>
   left.seq - right.seq || left.line - right.line;
 

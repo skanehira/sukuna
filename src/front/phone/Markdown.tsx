@@ -1,7 +1,14 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState, type ReactNode } from "react";
 import { findImages, imageLabel, imageOf, type ImageBase } from "../lib/files/markdown-images";
-import { markdownSpans, plainDoc, type InlineFormat } from "../lib/files/markdown-ranges";
+import {
+  markdownSpans,
+  plainDoc,
+  type InlineFormat,
+  type MarkdownDoc,
+} from "../lib/files/markdown-ranges";
 import { markdown } from "../lib/files/markdown-syntax";
+import { aligns, rowCells, type Align } from "../lib/files/markdown-table";
+import { strongestSymbol } from "../lib/stock/marks";
 import { ImageStrip } from "./images";
 import { quoteLineAttribute } from "./quote";
 import type { ViewerImage } from "./routes";
@@ -13,6 +20,32 @@ type Segment =
   | ({ kind: "atom" } & Atom);
 type LineStyle = { heading: number; code: boolean; rule: boolean; quote: boolean };
 export type MarkdownLine = { text: string; segments: Segment[]; style: LineStyle };
+type TableRow = { line: number; head: boolean; cells: Segment[][] };
+type MarkdownTable = {
+  first: number;
+  last: number;
+  delimiter: number;
+  align: Align[];
+  prefix: Segment[];
+  quote: boolean;
+  rows: TableRow[];
+};
+type MarkdownBlock =
+  | { kind: "line"; index: number; line: MarkdownLine }
+  | { kind: "table"; table: MarkdownTable };
+type SourceRow = {
+  line: number;
+  head: boolean;
+  start: number;
+  cells: (Interval & { column: number })[];
+};
+type SourceTable = {
+  first: number;
+  last: number;
+  delimiter: number;
+  align: Align[];
+  rows: SourceRow[];
+};
 
 const formatClass: Record<InlineFormat, string> = {
   strong: "font-bold",
@@ -53,17 +86,105 @@ function structuralAtoms(tree: ReturnType<typeof markdown.parse>, text: string):
         });
       } else if (ref.name === "QuoteMark") {
         atoms.push({ from: ref.from, to: spacesAfter(ref.to, 1), label: "" });
-      } else if (ref.name === "TableDelimiter") {
-        atoms.push({ from: ref.from, to: ref.to, label: mark.includes("-") ? "" : "│" });
       }
     },
   });
   return atoms;
 }
 
-export function markdownLines(text: string): MarkdownLine[] {
+function sourceTables(
+  tree: ReturnType<typeof markdown.parse>,
+  doc: MarkdownDoc,
+  text: string,
+): SourceTable[] {
+  const tables: SourceTable[] = [];
+  const lineOf = (pos: number) => doc.lineAt(pos).number - 1;
+  const column = (pos: number) => pos - doc.lineAt(pos).from;
+  tree.iterate({
+    enter(ref) {
+      if (ref.name !== "Table") return undefined;
+      const table: SourceTable = {
+        first: lineOf(ref.from),
+        last: lineOf(ref.to),
+        delimiter: -1,
+        align: [],
+        rows: [],
+      };
+      for (let child = ref.node.firstChild; child !== null; child = child.nextSibling) {
+        if (child.name === "TableDelimiter") {
+          table.align = aligns(text.slice(child.from, child.to));
+          table.delimiter = lineOf(child.from);
+        } else if (child.name === "TableHeader" || child.name === "TableRow")
+          table.rows.push({
+            line: lineOf(child.from),
+            head: child.name === "TableHeader",
+            start: column(child.from),
+            cells: rowCells(child).map((cell) => ({
+              from: column(cell.node.from),
+              to: column(cell.node.to),
+              column: cell.column,
+            })),
+          });
+      }
+      tables.push(table);
+      return false;
+    },
+  });
+  return tables;
+}
+
+function markdownBlocks(text: string): MarkdownBlock[] {
   const tree = markdown.parse(text);
   const doc = plainDoc(text);
+  const tables = sourceTables(tree, doc, text);
+  const lines = markdownLines(text, tree, doc, tables);
+  const blocks: MarkdownBlock[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const source = tables.find((table) => table.first === index);
+    if (!source) {
+      blocks.push({ kind: "line", index, line: lines[index] });
+      continue;
+    }
+    blocks.push({ kind: "table", table: markdownTable(source, lines) });
+    index = source.last;
+  }
+  return blocks;
+}
+
+function markdownTable(source: SourceTable, lines: MarkdownLine[]): MarkdownTable {
+  const columns = Math.max(
+    source.align.length,
+    ...source.rows.flatMap((row) => row.cells.map((cell) => cell.column + 1)),
+  );
+  const head = source.rows[0];
+  return {
+    first: source.first,
+    last: source.last,
+    delimiter: source.delimiter,
+    align: source.align,
+    prefix: lines[head.line].segments.filter((segment) => segment.from < head.start),
+    quote: lines[head.line].style.quote,
+    rows: source.rows.map((row) => ({
+      line: row.line,
+      head: row.head,
+      cells: Array.from({ length: columns }, (_, column) => {
+        const cell = row.cells.find((item) => item.column === column);
+        return cell
+          ? lines[row.line].segments.filter(
+              (segment) => segment.from >= cell.from && segment.from < cell.to,
+            )
+          : [];
+      }),
+    })),
+  };
+}
+
+function markdownLines(
+  text: string,
+  tree: ReturnType<typeof markdown.parse>,
+  doc: MarkdownDoc,
+  tables: SourceTable[],
+): MarkdownLine[] {
   const spans = markdownSpans(doc, 0, 0, text.length, tree);
   const slice = (from: number, to: number) => text.slice(from, to);
   const hidden: Interval[] = [];
@@ -92,6 +213,9 @@ export function markdownLines(text: string): MarkdownLine[] {
             : { rule: true },
       );
   }
+  const edges = new Map<number, number[]>();
+  for (const row of tables.flatMap((table) => table.rows))
+    edges.set(row.line, [row.start, ...row.cells.flatMap((cell) => [cell.from, cell.to])]);
   for (const atom of atoms) {
     if (atom.label === "" && text.slice(atom.from, atom.to).startsWith(">"))
       style(doc.lineAt(atom.from).number, { quote: true });
@@ -109,7 +233,8 @@ export function markdownLines(text: string): MarkdownLine[] {
     const lineAtoms = local(atoms);
     const lineHidden = local(hidden);
     const lineMarks = local(marks);
-    const cuts = new Set([0, lineText.length]);
+    const lineEdges = new Set(edges.get(index));
+    const cuts = new Set([0, lineText.length, ...lineEdges]);
     for (const item of [...lineAtoms, ...lineHidden, ...lineMarks]) {
       cuts.add(item.from);
       cuts.add(item.to);
@@ -136,6 +261,7 @@ export function markdownLines(text: string): MarkdownLine[] {
       if (
         last?.kind === "text" &&
         last.from + last.text.length === from &&
+        !lineEdges.has(from) &&
         last.formats.join() === formats.join()
       )
         last.text += lineText.slice(from, to);
@@ -155,16 +281,33 @@ export function markdownLines(text: string): MarkdownLine[] {
   });
 }
 
+const quoteClass = "border-l-2 border-line pl-2 text-muted";
+
 function lineClass({ heading, code, rule, quote }: LineStyle): string {
   if (code) return "whitespace-pre overflow-x-auto bg-raised px-2 font-mono text-[13px]";
   if (rule) return "my-2 h-px bg-line";
   return [
     "min-h-[1em] whitespace-pre-wrap break-words",
     heading ? (headingClass[heading] ?? "font-bold") : "",
-    quote ? "border-l-2 border-line pl-2 text-muted" : "",
+    quote ? quoteClass : "",
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+function SegmentView({ segment }: { segment: Segment }) {
+  return segment.kind === "atom" ? (
+    <span data-col={segment.from} data-col-end={segment.to} className="select-none text-muted">
+      {segment.label ? `${segment.label} ` : ""}
+    </span>
+  ) : (
+    <span
+      data-col={segment.from}
+      className={segment.formats.map((format) => formatClass[format]).join(" ")}
+    >
+      {segment.text}
+    </span>
+  );
 }
 
 export function MarkdownLineView({
@@ -182,26 +325,135 @@ export function MarkdownLineView({
       {...(quoteLine === undefined ? {} : { [quoteLineAttribute]: quoteLine })}
     >
       {mark ? <span className="absolute -left-4 select-none text-accent">{mark}</span> : null}
-      {line.segments.map((segment) =>
-        segment.kind === "atom" ? (
-          <span
-            key={segment.from}
-            data-col={segment.from}
-            data-col-end={segment.to}
-            className="select-none text-muted"
-          >
-            {segment.label ? `${segment.label} ` : ""}
-          </span>
-        ) : (
-          <span
-            key={segment.from}
-            data-col={segment.from}
-            className={segment.formats.map((format) => formatClass[format]).join(" ")}
-          >
-            {segment.text}
-          </span>
-        ),
-      )}
+      {line.segments.map((segment) => (
+        <SegmentView key={segment.from} segment={segment} />
+      ))}
+    </div>
+  );
+}
+
+type Edges = { left: boolean; right: boolean };
+const noEdges: Edges = { left: false, right: false };
+
+function TableScroller({ children }: { children: ReactNode }) {
+  const [edges, setEdges] = useState(noEdges);
+  const update = useCallback((element: HTMLElement) => {
+    const next = {
+      left: element.scrollLeft >= 1,
+      right: element.scrollWidth - element.clientWidth - element.scrollLeft >= 1,
+    };
+    setEdges((current) =>
+      current.left === next.left && current.right === next.right ? current : next,
+    );
+  }, []);
+  const observe = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return undefined;
+      const observer = new ResizeObserver(() => update(element));
+      observer.observe(element);
+      if (element.firstElementChild) observer.observe(element.firstElementChild);
+      return () => observer.disconnect();
+    },
+    [update],
+  );
+  return (
+    <div className="relative min-w-0 flex-1">
+      <div
+        ref={observe}
+        className="overflow-x-auto"
+        onScroll={(event) => update(event.currentTarget)}
+      >
+        {children}
+      </div>
+      {edges.left ? (
+        <div
+          aria-hidden
+          data-shadow="left"
+          className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-black/15 to-transparent"
+        />
+      ) : null}
+      {edges.right ? (
+        <div
+          aria-hidden
+          data-shadow="right"
+          className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-black/15 to-transparent"
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function TableRowView({
+  row,
+  align,
+  quoteLine,
+  mark,
+}: {
+  row: TableRow;
+  align: Align[];
+  quoteLine?: number;
+  mark?: string;
+}) {
+  const Cell = row.head ? "th" : "td";
+  return (
+    <tr {...(quoteLine === undefined ? {} : { [quoteLineAttribute]: quoteLine })}>
+      {row.cells.map((segments, column) => (
+        <Cell
+          key={column}
+          className={`border border-line px-2 py-1 align-top ${row.head ? "bg-raised font-bold" : ""}`}
+          style={{ textAlign: align[column] ?? "left" }}
+        >
+          {column === 0 && mark ? (
+            <span className="absolute -left-4 select-none font-normal text-accent">{mark}</span>
+          ) : null}
+          <div className="w-max max-w-[16em] whitespace-pre-wrap break-words">
+            {segments.map((segment) => (
+              <SegmentView key={segment.from} segment={segment} />
+            ))}
+          </div>
+        </Cell>
+      ))}
+    </tr>
+  );
+}
+
+function MarkdownTableView({
+  table,
+  quoteLine,
+  markOf,
+}: {
+  table: MarkdownTable;
+  quoteLine?: (line: number) => number | undefined;
+  markOf?: (line: number) => string | undefined;
+}) {
+  const row = (item: TableRow) => (
+    <TableRowView
+      key={item.line}
+      row={item}
+      align={table.align}
+      quoteLine={quoteLine?.(item.line)}
+      mark={
+        item.head
+          ? strongestSymbol([markOf?.(item.line), markOf?.(table.delimiter)])
+          : markOf?.(item.line)
+      }
+    />
+  );
+  return (
+    <div className={`flex ${table.quote ? quoteClass : ""}`}>
+      {table.prefix.length ? (
+        <span className="whitespace-pre">
+          {table.prefix.map((segment) => (
+            <SegmentView key={segment.from} segment={segment} />
+          ))}
+        </span>
+      ) : null}
+      <TableScroller>
+        <table className="w-max border-collapse text-[14px] leading-snug">
+          <thead>{table.rows.filter((item) => item.head).map(row)}</thead>
+          <tbody>{table.rows.filter((item) => !item.head).map(row)}</tbody>
+        </table>
+      </TableScroller>
     </div>
   );
 }
@@ -230,7 +482,7 @@ export function Markdown({
   quoteLine?: (line: number) => number | undefined;
   markOf?: (line: number) => string | undefined;
 }) {
-  const lines = useMemo(() => markdownLines(text), [text]);
+  const blocks = useMemo(() => markdownBlocks(text), [text]);
   const images = useMemo(
     () =>
       markdownImages(text, imageConversation === null ? null : { conversation: imageConversation }),
@@ -246,24 +498,38 @@ export function Markdown({
         index,
       );
   };
+  const strip = (row: LineImage[]) =>
+    row.length ? (
+      <ImageStrip
+        images={row}
+        numbered={false}
+        onOpen={(at) => open(row[at])}
+        onFailed={(url) => setFailed((current) => new Set(current).add(url))}
+      />
+    ) : null;
   return (
     <div className="text-[15px] leading-relaxed">
-      {lines.map((line, index) => {
-        const row = images.filter((image) => image.line === index);
-        return (
-          <Fragment key={index}>
-            <MarkdownLineView line={line} quoteLine={quoteLine?.(index)} mark={markOf?.(index)} />
-            {row.length ? (
-              <ImageStrip
-                images={row}
-                numbered={false}
-                onOpen={(at) => open(row[at])}
-                onFailed={(url) => setFailed((current) => new Set(current).add(url))}
-              />
-            ) : null}
+      {blocks.map((block) =>
+        block.kind === "line" ? (
+          <Fragment key={block.index}>
+            <MarkdownLineView
+              line={block.line}
+              quoteLine={quoteLine?.(block.index)}
+              mark={markOf?.(block.index)}
+            />
+            {strip(images.filter((image) => image.line === block.index))}
           </Fragment>
-        );
-      })}
+        ) : (
+          <Fragment key={block.table.first}>
+            <MarkdownTableView table={block.table} quoteLine={quoteLine} markOf={markOf} />
+            {strip(
+              images.filter(
+                (image) => image.line >= block.table.first && image.line <= block.table.last,
+              ),
+            )}
+          </Fragment>
+        ),
+      )}
     </div>
   );
 }

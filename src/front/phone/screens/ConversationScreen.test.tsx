@@ -2040,17 +2040,24 @@ it("送った返事の取り消しの応答を待つあいだは「今すぐ送�
   });
 });
 
-function selectText(text: string, from: number, to: number) {
+function textNodeOf(text: string): Text {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let node = walker.nextNode();
-  while (node && node.textContent !== text) node = walker.nextNode();
-  if (!node) throw new Error(`文字列「${text}」がありません`);
+  for (let node = walker.nextNode(); node; node = walker.nextNode())
+    if (node.textContent === text) return node as Text;
+  throw new Error(`文字列「${text}」がありません`);
+}
+
+function selectBetween(start: [text: string, offset: number], end: [text: string, offset: number]) {
   const range = document.createRange();
-  range.setStart(node, from);
-  range.setEnd(node, to);
+  range.setStart(textNodeOf(start[0]), start[1]);
+  range.setEnd(textNodeOf(end[0]), end[1]);
   const selection = document.getSelection()!;
   selection.removeAllRanges();
   selection.addRange(range);
+}
+
+function selectText(text: string, from: number, to: number) {
+  selectBetween([text, from], [text, to]);
 }
 
 it("（US-081）AI の回答の文字を選んで質問を書いてストックし、ストックのシートから送る", async () => {
@@ -2091,6 +2098,50 @@ it("（US-081）AI の回答の文字を選んで質問を書いてストック�
     ],
   ]);
   expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "all" }]]);
+});
+
+it("（US-081）AI の発言の表で、1 行目の 2 列目から 2 行目の 1 列目までを選んで質問をストックすると、見えていない 3 列目と縦棒も含めて、PC と同じ行と桁の引用にする", async () => {
+  const fixture = conversationFixture(snapshot(), [
+    userMessage(1, "状態を教えて"),
+    assistantText(
+      2,
+      [
+        "状態は次のとおりです。",
+        "",
+        "| 名前 | 状態 | 備考 |",
+        "| --- | --- | --- |",
+        "| **在庫** | 引き当て済み | 30 分で戻す |",
+        "| 予約 | 待ち | なし |",
+      ].join("\n"),
+    ),
+  ]);
+  await open(fixture);
+  selectBetween(["引き当て済み", 2], ["予約", 1]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "質問" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "質問" }), {
+    target: { value: "戻すのは誰?" },
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "ストックする" }));
+  });
+
+  expect(fixture.stockApi.add.mock.calls).toEqual([
+    [
+      "c1",
+      {
+        kind: "question",
+        text: "戻すのは誰?",
+        quote: {
+          kind: "conversation",
+          mode: "char",
+          text: "当て済み | 30 分で戻す |\n| 予",
+          start: { seq: 2, line: 4, col: 13 },
+          end: { seq: 2, line: 5, col: 3 },
+        },
+      },
+    ],
+  ]);
 });
 
 it("AI の発言の文字を選んだあとに開発者の発言を選び直すと、選んだ範囲の帯と「質問」「指示」を消す", async () => {

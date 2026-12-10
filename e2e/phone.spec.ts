@@ -95,6 +95,47 @@ test("（US-081）スマホで会話を始めると、その会話の画面が�
   await capture(page, "画像を添えた最初の指示が会話に並び、AI が作業を始める");
 });
 
+test("（US-081）スマホで Markdown の表を開くと、列を揃えた表で出て、画面より広い表は表だけを横に送って読める", async ({
+  page,
+  request,
+}) => {
+  const started = await request.post("/api/conversations", {
+    data: { projectId: "e2e-shop-api", workspace: { kind: "project" } },
+  });
+  await expect(started).toBeOK();
+  const { conversation } = (await started.json()) as { conversation: { id: string } };
+  await expect(
+    await request.post(`/api/conversations/${conversation.id}/messages`, {
+      data: { text: "スマホで表を見せて", images: [], mode: "send", clientMessageId: randomUUID() },
+    }),
+  ).toBeOK();
+
+  await page.goto(`/conversations/${conversation.id}`);
+  const table = page.getByRole("table");
+  await expect(table).toBeVisible();
+  const scroller = table.locator("xpath=..");
+  const lastColumn = table.getByRole("columnheader", { name: "次に起きること" });
+  await expect(lastColumn).not.toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-shadow="right"]')).toBeVisible();
+  await capture(page, "会話を開くと AI の発言の表が列を揃えて出て、右端に影が出る");
+
+  await scroller.hover();
+  await page.mouse.wheel(1000, 0);
+  await expect(lastColumn).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[data-shadow="left"]')).toBeVisible();
+  const others = await scroller.evaluate((element) => {
+    const scrolled = [];
+    for (let parent = element.parentElement; parent; parent = parent.parentElement)
+      if (parent.scrollLeft !== 0) scrolled.push(parent.tagName);
+    return {
+      scrolled,
+      pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  });
+  expect(others).toEqual({ scrolled: [], pageOverflow: false });
+  await capture(page, "表を左に送ると右の列が見え、会話の画面は横に動かない");
+});
+
 const issueTest = test.extend<{ project: string }>({
   project: async ({ browserName }, use) => {
     const home = process.env.SUKUNA_E2E_HOME;
