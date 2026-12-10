@@ -87,7 +87,7 @@
 | `branch` | 文字列 | 設計のブランチ名 |
 | `baseCommit` | コミットの ID | 差分の起点。報告を受けた時点で、ブランチと元のブランチ (`origin/<既定ブランチ>` か手元の既定ブランチ) の merge-base を `flow` が求める |
 | `headCommit` | コミットの ID | 報告を受けた時点のブランチの先頭 |
-| `rejectionReasons` | オブジェクトの配列か `null` | 差し戻しの理由の分類。前の `design_submitted` より後に `design_rejected` があり、報告に `rejection_reasons` があるときだけ写す。ほかは `null` とする。各要素は `category` (下の「差し戻しの理由の分類」の値) と `summary` (指摘の要約) |
+| `rejectionReasons` | オブジェクトの配列か `null` | 差し戻しの理由の分類。報告に `rejection_reasons` があり、最後の `design_rejected` が、最後の設計の始まり (`to` が `design` で `cause` が `triage_reported` の `state_changed`) と最後の `design_submitted` の両方より後にあるときだけ写す。ほかは `null` とする。各要素は `category` (下の「差し戻しの理由の分類」の値) と `summary` (指摘の要約) |
 | `resolvedConflict` | オブジェクト。衝突の解消待ちの報告のときだけ持つ | `paths` (衝突したファイルのパスの配列)、`carried` (承認を引き継いだか。真偽)、`reason` (引き継がなかった理由。`changed` / `file_conflict` / `empty` / `mode_changed` / `unregistering`。引き継いだときは `null`)、`changedPaths` (`changed` と `file_conflict` のときの、該当するファイルのパスの配列。ほかは空)。判定は本書「既定ブランチとの衝突を解く」 |
 
 - 設計書の変更の有無は、AI の申告ではなく、`baseCommit` から `headCommit` までの差分が空かどうかで決める

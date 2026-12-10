@@ -5,7 +5,7 @@
 
 ## 何を作るか
 
-自動フローの精査・設計・実装の結果を、ハーネスの版ごとと期間ごとに数え、ハーネスを直したときの良し悪しを比べられるようにする機能である。
+自動フローの精査・設計・実装の結果を、指定した期間についてハーネスの版ごとに数え、ハーネスを直したときの良し悪しを比べられるようにする機能である。
 
 **使う人**: 開発者と、ハーネスを直す AI
 
@@ -60,7 +60,7 @@
 | merge の前の確認での直しの指示 | `issue_events` の `implementation_revision_requested` | `features/pr-review.md`「指示を送ったときの移り変わり」 |
 | merge のあとの直し | `issue_events` の `reopened_for_fix` | `features/pr-review.md`「merge の後に直させる」 |
 | 使ったハーネスの版 | `conversation_events` の `turn_end` の `harness` | `features/harness.md`「使った版の記録」 |
-| 開発者の指示 | `conversation_events` の `user_message` の `origin` | `features/conversation.md` |
+| 開発者の指示と操作 | `conversation_events` の `user_message` の `origin`、`permission_decision`、`stopped`、`resumed` | `features/runtime.md`「会話の記録の種類」 |
 
 - この機能は、記録を読むだけで書かない。指標を保存せず、要求のたびに記録から求める
 - この機能より前の記録は、新しい項目を持たない。差し戻しは「分類なし」に、レビューは「報告なし」に数え、直すための issue の印は無いものとして数える
@@ -83,23 +83,23 @@
 | `triage_reported` | 精査 |
 | `design_submitted`、`design_rejected` | 設計 |
 | `review_reported`、`implementation_revision_requested`、`implementation_done` | 実装 |
-| `state_changed` で `to` が `stopped` のもの | `from` の段階 (`triage` は精査、`design` は設計、`implementing` は実装) |
+| `state_changed` で `to` が `stopped` のもの | `from` の段階 (`triage` は精査、`design` と `design_review` は設計、`implementing` は実装)。`from` が `ready` のものは数えない |
 | `report_nudged` | payload の会話の `kind` の段階 |
-| 段階の会話の `user_message` | その会話の `kind` の段階 |
+| 段階の会話の `user_message`・`permission_decision`・`stopped`・`resumed` | その会話の `kind` の段階 |
 
 - 期間に入る取り組みは、始まりの時刻が `from` 以上 `to` 未満のものである。結果の記録は、期間の後に起きたものも数える
+- 段階の会話の番が 1 度も終わっていない取り組みは数えない。一時停止のあいだに始まり、まだ AI が動いていない取り組みが当たる
 - 取り組みの終わりは、実装では `implementation_done`、どの段階でも取り下げ (`state_changed` の `cause` が `withdraw`) とする
 
 ### 版の帰属
 
-取り組みの版は、段階の会話の `turn_end` のうち、取り組みの始まり以後で最初のものの `harness` で決める。
+取り組みの版は、段階の会話の `turn_end` を、取り組みの始まり以後の古い順に見て決める。
 
-| その `turn_end` | 版 |
+| 見ている `turn_end` | 版 |
 | --- | --- |
-| 無い (番が 1 度も終わっていない) | 版なし |
-| `harness` が無い (ハーネスを設定していない、取得できていない) | 版なし |
-| `harness.loaded` が偽 (プラグインを読み込めなかった) | 版なし |
-| それ以外 | `harness` の `name`・`version`・`commit` |
+| `harness` が無い (ハーネスを設定していない、取得できていない) | 版なし。後の番は見ない |
+| `harness.loaded` が偽 (`init` の前に終わった番か、プラグインを読み込めなかった番) | 次の `turn_end` を見る。次が無ければ版なし |
+| `harness.loaded` が真 | その `harness` の `name`・`version`・`commit` |
 
 - 行の分け方は、要求の `group` で決める。`version` なら `name` と `version` の組で 1 行にする。`commit` なら `name` と `commit` の組で 1 行にする。`version` が `null` の版は、`version` でも `null` を 1 つの値として扱う
 - 取り組みの途中で版が替わっても、行は替えない
@@ -114,11 +114,19 @@
 
 | 記録 | 介入か |
 | --- | --- |
-| 停止中 (`question`・`failed`・`ci_failed`) への `state_changed` | 介入 |
-| 停止中 (`usage_limit`・`dependency_withdrawn`・`merge_confirm`) への `state_changed` | 介入でない。利用枠の戻りと依存先はハーネスの結果でなく、merge の前の確認は開発者が先に指定した確認である |
+| 停止中 (`question`・`failed`・`ci_failed`) への `state_changed` | 介入。`failed` は、worktree を作れなかったときも含む |
+| 停止中 (`usage_limit`・`dependency_withdrawn`・`merge_confirm`) への `state_changed` | 介入でない。利用枠切れは自動で再開し、依存先の取り下げは開発者が別の issue でした操作の結果で、merge の前の確認は開発者が先に指定した確認である |
 | `implementation_revision_requested` | 介入 |
-| 実装の会話の `user_message` で、`origin` が `developer` か `stock` のもの | 介入。ただし、`reopened_for_fix` で始まった取り組みでは、始まりに届けた指示を数えない |
+| 実装の会話の `user_message` で、`origin` が `developer`・`queued`・`interrupt`・`stock`・`answer_text` のもの | 介入。ただし、`reopened_for_fix` で始まった取り組みでは、その記録の後で最初の、これらの `origin` の `user_message` を数えない (直しを始めた指示である) |
+| 実装の会話の `permission_decision` | 介入 |
+| 実装の会話の `stopped` で、`reason` が `user` のもの (開発者が AI を止めた) | 介入 |
+| 実装の会話の `resumed` で、`by` が `developer` のもの | 介入 |
 | `merge_allowed` | 介入でない |
+| 開発者が GitHub で PR を直接 merge した `implementation_done` | それだけでは介入でない。その前に止まったか指示を送っていれば、その記録で介入になる |
+
+決定: 介入は、ハーネスの良し悪しではなく、merge までに開発者の手が要ったかで数える
+理由: 指標の問いは「人の手を借りずに merge まで進んだか」である。手が要った理由の内訳は、停止の理由ごとの数で別に見られる
+採らなかった案: ハーネスのせいの停止だけを数える (worktree の失敗のように、手は要ったのに数えない取り組みができ、割合が実際より良く見える)
 
 merge した実装の取り組みに、merge から 14 日のあいだに次のどれかが起きたら、手戻りがあったとする。merge の時刻は、その取り組みの `implementation_done` の時刻である。
 
@@ -126,7 +134,7 @@ merge した実装の取り組みに、merge から 14 日のあいだに次の�
 | --- | --- |
 | 同じ issue の `reopened_for_fix` | その記録の時刻 |
 | 同じ issue の再開 (`state_changed` の `cause` が `reopen`) | その記録の時刻 |
-| ほかの issue の `triage_reported` の `fixes` が、この issue の番号を含む | その issue の `created` の時刻 |
+| 同じプロジェクトのほかの issue の `triage_reported` の `fixes` が、この issue の番号を含む | その issue の `created` の時刻 |
 
 - 手戻りは、その issue で、出来事より前に merge した最後の取り組みに数える
 - 直すための issue は、merge より後に作られたものだけを数える
@@ -142,17 +150,18 @@ merge した実装の取り組みに、merge から 14 日のあいだに次の�
 | 指標 | 分子 / 合計 | 分母 / 件数 |
 | --- | --- | --- |
 | 人の介入なしで merge まで進んだ割合 | 介入が無く、merge した実装の取り組み | 終わった実装の取り組み (merge した、または issue が「取り下げ」になった) |
-| merge のあとの手戻りの割合 | 手戻りがあった、merge した実装の取り組み | merge から 14 日たった、または手戻りがすでにあった、merge した実装の取り組み |
-| 設計の差し戻しの割合 | 設計の取り組みの `design_rejected` の数 | 設計の取り組みの `design_submitted` のうち、`resolvedConflict` を持たないものの数 |
+| merge のあとの手戻りの割合 | 手戻りがあった、merge した実装の取り組み | merge から要求を受けた時刻までに 14 日たった、または手戻りがすでにあった、merge した実装の取り組み |
+| 設計の差し戻しの割合 | 設計の取り組みの `design_rejected` のうち、その前で最後の `design_submitted` が `resolvedConflict` を持たないものの数 | 設計の取り組みの `design_submitted` のうち、`resolvedConflict` を持たないものの数 |
 | merge の前の確認で直させた割合 | 停止中 (`merge_confirm`) から指示で実装中に戻した `implementation_revision_requested` がある実装の取り組み | 停止中 (`merge_confirm`) になった実装の取り組み |
 | 人に判断を任せて止まった割合 | 停止中 (`question` か `ci_failed`) になった取り組み (全段階) | 取り組み (全段階) |
 | 報告を催促した割合 | `report_nudged` がある取り組み (全段階) | 取り組み (全段階) |
-| レビューの周回数 | 取り組みごとの `review_reported` の `round` の最大の合計 | `review_reported` がある実装の取り組み |
+| レビューの周回数 | 取り組みごとの周回数の合計。取り組みの `review_reported` を古い順に見て、`round` が前の報告の `round` 以下に戻るたびに区切り、区切りごとの `round` の最大を足したものを、その取り組みの周回数とする | `review_reported` がある実装の取り組み |
 | 初回のレビューの high の件数 | 取り組みごとの、最初の `round` が 1 の `review_reported` の `high` の合計 | `round` が 1 の `review_reported` がある実装の取り組み |
 
 - 段階ごとの内訳として、取り組みの数、停止の理由ごとの停止の数、止まった取り組みの数、催促した取り組みの数も返す
-- 設計では、差し戻しの理由の分類ごとの数を返す。差し戻しの分類は、その差し戻しの後で最初の `design_submitted` の `rejectionReasons` から取る。1 つの差し戻しに分類が 2 つあれば、それぞれに 1 を数える。後の提出が無いか、`rejectionReasons` が `null` なら、「分類なし」に 1 を数える
+- 設計では、差し戻しの理由の分類ごとの数を返す。差し戻しの分類は、その差し戻しの後で最初の `design_submitted` の `rejectionReasons` から取る。1 つの差し戻しは、現れた分類ごとに 1 を数える。同じ分類の要素が 2 つあっても 1 と数える。後の提出が無いか、`rejectionReasons` が `null` なら、「分類なし」に 1 を数える
 - 実装では、merge した取り組みのうち `review_reported` の無いものの数と、14 日たっていない merge の数も返す
+- 例: dev-impl が r1〜r5 のあと止まり、回答のあと r1 から数え直して r2 で終えたら、その取り組みの周回数は 5 + 2 = 7 である
 
 ## API
 
@@ -233,9 +242,10 @@ merge した実装の取り組みに、merge から 14 日のあいだに次の�
 | 記録の読み出し → issues, issue_events, conversations, conversation_events | インフラ (Repository) | `src/server/modules/flow/adapter/flow-metrics-repository.ts` | 作る |
 | 期間とプロジェクトから記録を集め、集計を呼ぶ | ユースケース | `src/server/modules/flow/usecase/get-flow-metrics.ts` | 作る |
 | API ハンドラ | API ハンドラ | `src/server/modules/flow/adapter/flow-metrics-routes.ts` | 作る |
-| ハンドラを `/api` に登録する | インフラ | `src/server/app.ts` | 足す |
+| ハンドラを `/api` に登録する (`createApp` のオプションに依存を足す) | インフラ | `src/server/app.ts` | 足す |
+| 依存を組み立てて `createApp` に渡す (本番と開発のサーバー) | インフラ | `src/server/main.ts`、`src/server/dev.ts` | 足す |
 
-- 読み出しは、期間に始まった取り組みを持つ issue の `issue_events` の全件と、その issue の段階の会話の `turn_end` と `user_message` を読む。直すための issue の印は、`triage_reported` のうち `fixes` を持つものをすべて読む
+- 読み出しは、期間に始まった取り組みを持つ issue の `issue_events` の全件と、その issue の段階の会話の `turn_end`・`user_message`・`permission_decision`・`stopped`・`resumed` を読む。直すための issue の印は、同じプロジェクトの `triage_reported` のうち `fixes` を持つものをすべて読む
 - `turn_end` は、`conversation_events (conversation_id, type, seq)` の索引で会話ごとに引く
 - テーブルの定義は DESIGN.md「データスキーマ」参照
 
@@ -263,6 +273,8 @@ merge した実装の取り組みに、merge から 14 日のあいだに次の�
 | （US-087）設計の差し戻しの割合と、差し戻しの理由の分類ごとの数が返り、分類の報告が無い差し戻しは分類なしに数えられる | 単体 |
 | （US-087）レビューの周回数と、初回のレビューの high の件数の平均が、レビューの報告のある実装の取り組みについて返る | 単体 |
 | （US-087）指標は、片方だけを良くできる 2 つを組にして返り、それぞれの割合に分子と分母が付く | 単体 |
+| （US-087）質問か CI の失敗で止まった取り組みの割合と、報告を催促した取り組みの割合が、精査・設計・実装をまとめて返る | 単体 |
+| （US-087）merge の前の確認で止まった実装の取り組みのうち、開発者が指示で直させたものの割合が返る | 単体 |
 
 - 結合は、本物の SQLite に、issue と記録と会話の `turn_end` を前提データで入れ、画面のサーバーの API を呼んで確かめる
 - 単体は、`flow-metrics.ts` の集計の関数に記録の並びを渡して確かめる。時計は使わず、`now` を引数で渡す

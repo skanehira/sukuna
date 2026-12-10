@@ -426,7 +426,7 @@ issue を読み書きするツール:
 
 - `report_triage` の `urgent` が真なら、優先度の無い issue を高にする (`features/issue-flow.md`「精査の結果」)
 - `report_design` の `policy` が空白だけなら受け付けない (`features/design-review.md`)
-- `report_design` の `rejection_reasons` の `category` の値と意味は、ツールの説明に書く。AI はツールの説明から値を選ぶ
+- `report_design` の `rejection_reasons` の `category` の値と意味は、入力のスキーマの説明 (Zod の `describe`) に書き、ツールの入力の説明として AI に見せる。`report_triage` の `fixes` と `report_review` の各引数も、同じく説明を付ける
 - `report_triage` の `fixes` に、このプロジェクトに無い番号か、報告する issue 自身の番号があれば受け付けない。文は「#<番号> は fixes に入れられません: <理由>」とする
 - 承認のツールは作らない。承認は開発者だけが行う (BR-045)
 
@@ -470,7 +470,7 @@ issue を読み書きするツール:
 
 | 処理 | 層 | 実装先ファイル | 作る / 足す |
 | --- | --- | --- | --- |
-| issue の項目・API・ツールの入出力の Zod のスキーマ | 共有 | `src/shared/issue/schema.ts` | 足す |
+| issue の項目・API・ツールの入出力の Zod のスキーマ。ツールの引数の説明 (`describe`) を含む | 共有 | `src/shared/issue/schema.ts` | 足す |
 | 循環の検査、項目の長さと件数の検査、番号の書式 | 共有 (純粋な関数) | `src/shared/issue/rules.ts` | 足す |
 | 一覧と内容の組み立て → issues, issue_dependencies, issue_events, conversations | ユースケース | `src/server/modules/issue/usecase/list-issues.ts`、`src/server/modules/issue/usecase/get-issue.ts` | 足す |
 | 下書きの作成と編集 → issues, issue_dependencies | ユースケース | `src/server/modules/issue/usecase/save-draft.ts` | 足す |
