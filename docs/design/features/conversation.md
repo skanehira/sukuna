@@ -70,7 +70,7 @@
 - 閉じると利用枠の戻りを待つタイマーが外れるので、閉じた会話は枠が戻っても自動では再開しない (`features/conversation-lifecycle.md`)
 - 割り込みで続く指示を受理した場合は、その指示で `working` に移る。受理できなかった場合の停止記録と表示は、`features/runtime.md`「Agent SDK のメッセージからの写し方」の番の終わりの表に従う
 - 利用枠切れの判定は DESIGN.md「既知の制約」の規則に従う。戻る時刻は `conversations.resets_at` に Unix ミリ秒で持つ。時刻が無いときは、末尾の行の時刻の代わりに「15 分ごとに再開を試みます」と出す
-- `failed` の説明には、エラーの種類を日本語にした 1 文を出す (例: 「API が混み合っています」「認証に失敗しました。この Mac の Claude Code にログインし直してください」)
+- `failed` の説明には、エラーの種類を日本語にした 1 文を出す (例: 「API が混み合っています」「認証に失敗しました。この Mac の Claude Code にログインし直してください」。Codex の会話では「この Mac の Codex にログインし直してください」)
 
 ### 開発者の操作と画面に起きること
 
@@ -841,14 +841,15 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
 ### AI の実行の設定
 
 - 会話の実行を開くとき、ランナーは次を渡す。再開するたびに同じものを渡す (DESIGN.md「既知の制約」)
+  - 会話のプロバイダー。会話を作るときにプロジェクトのプロバイダーを写し、あとで変えない。スレッドは元の会話のものを写す (`features/provider.md`「プロバイダーとモデルの選び方」)
   - 会話の `cwd`。追加の読み取りディレクトリは渡さない
-  - プロジェクトのモデルと許可の扱い。値の読み方は `features/project-settings.md` が決める
+  - プロジェクトのモデルと許可の扱い。値の読み方は `features/project-settings.md` が決める。会話のプロバイダーがプロジェクトと違えば、モデルはプロバイダーの既定にする
   - アプリのツール (`features/issue.md`「AI に渡すツール」)
   - 追加の指示。`features/issue.md`「issue の扱いの追加の指示」の文と、`features/recap.md`「判断の求め方の指示」の文を、どの会話の実行にも渡す。開発者が始めた会話 (`kind` が `chat`) には、`features/work-monitor.md`「開発者が始めた会話の工程」の追加の指示の文も渡す
   - ハーネスの現在の版があれば、その版のディレクトリ。渡し方は `features/harness.md`「実行に渡すもの」に従う
   - `features/harness.md`「ハーネスの追加の指示」の文。版の有無で文が替わり、どの会話の実行にも渡す
-- ユーザー設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks) は、端末の Claude Code と同じに読み込ませる。例外は、ハーネスを渡す実行で止める端末用のハーネスのプラグインだけである (DESIGN.md「AI の実行の作り」)
-- Agent SDK の会話の識別子は、アプリの会話 ID と分けて持つ。通常の新規会話ではアプリが UUID を作って実行に渡し、`init` を受けてから `conversations.session_id` に保存する。分岐で得た識別子は成立済みとして保存する。保存と再開の規則は、`features/runtime.md`「Agent SDK を包む Port」に従う
+- ユーザー設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks。Codex の会話では `~/.codex` の設定、スキル、プラグイン、`AGENTS.md`、hooks) は、端末の Claude Code と Codex と同じに読み込ませる。例外は、ハーネスを渡す実行で止める端末用のハーネスだけである (DESIGN.md「AI の実行の作り」、`features/provider.md`「Codex の実行」)
+- Agent SDK の会話の識別子 (Codex ではスレッドの ID) は、アプリの会話 ID と分けて持つ。通常の新規会話ではアプリが UUID を作って実行に渡し、`init` を受けてから `conversations.session_id` に保存する。分岐で得た識別子は成立済みとして保存する。保存と再開の規則は、`features/runtime.md`「Agent SDK を包む Port」に従う
 
 ## API
 
@@ -876,7 +877,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 {
   "conversation": {
     "id": "01J...", "projectId": "01J...", "projectName": "shop-api", "kind": "chat",
-    "issueId": null, "parentConversationId": null, "title": "予約 API の壁打ち",
+    "issueId": null, "parentConversationId": null, "title": "予約 API の壁打ち", "provider": "claude",
     "cwd": "/Users/.../shop-api", "worktree": null,
     "runState": "usage_limited", "stopReason": "usage_limit", "resetsAt": 1764140400000,
     "lastSeq": 128, "lastReadSeq": 120, "lastPosition": 96, "closedAt": null
@@ -890,6 +891,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 }
 ```
 
+- `provider` は会話のプロバイダー (`claude` / `codex`。`features/provider.md`)
 - `worktree` は `{ "id", "name", "branch" }` か null
 - `pendingPermission` は `{ "requestId", "seq", "toolName", "summary" }` か null
 - `backgroundWait` は、`conversations.background_wait` (`features/runtime.md`「待っている内訳」) の項目名を camelCase にしたものである。持っているタスクが無ければ null にする

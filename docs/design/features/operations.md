@@ -45,7 +45,7 @@
 
 - Mac Studio が Tailscale につながっている
 - macOS の自動ログインを有効にしている。プロセスはログインしたユーザーのサービス (LaunchAgent) として動くので、ログインするまで起動しない。Claude Code のログイン情報もログインのキーチェーンにある
-- Node.js、`git`、`gh`、Claude Code が入っていて、Claude Code にログインしている
+- Node.js、`git`、`gh` が入っている。AI のプロバイダーに使うもの (Claude Code か Codex。両方でもよい) に、この Mac でログインしている。Codex CLI はアプリの依存に入るので、別に入れなくてよい (`features/provider.md`)
 
 導入の手順:
 

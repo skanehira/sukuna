@@ -572,6 +572,8 @@ const opts = (...xs) => xs.map((x) => (Array.isArray(x) ? { value: x[0], label: 
 const FIELDS = {
   バックアップ: { type: "text" },
   ハーネス: { type: "text", allowEmpty: true },
+  /* プロバイダー (features/provider.md)。モデルの選択肢はプロバイダーの一覧から作る */
+  プロバイダー: { type: "choice", options: opts(["claude", "Claude Code"], ["codex", "Codex"]) },
   モデル: { type: "choice", options: opts(["", "Claude Code の既定"], "opus", "sonnet", "haiku") },
   許可の扱い: { type: "choice", options: opts(["bypassPermissions", "確認しない (bypassPermissions)"], ["acceptEdits", "編集だけ確認しない (acceptEdits)"], ["default", "毎回確認する (default)"]) },
   自動で処理する段階: { type: "multi", options: opts("精査", "設計", "実装") },
@@ -586,7 +588,7 @@ const FIELDS = {
   優先度: { type: "choice", options: opts("高", "中", "低", "なし") },
   "merge 前の確認": { type: "choice", options: opts("する", "しない") },
 };
-const CONF0 = { モデル: "opus", 許可の扱い: "bypassPermissions", 自動で処理する段階: ["精査", "設計", "実装"], 実装の同時実行: 5, merge: "自動", 設計書の反映のしかた: "直接", 名前: "shop-api", パス: "/Users/me/src/shop-api", "GitHub を使う": "使う", 既定ブランチ: "main", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)", ハーネス: "skanehira/harness" };
+const CONF0 = { プロバイダー: "claude", モデル: "opus", 許可の扱い: "bypassPermissions", 自動で処理する段階: ["精査", "設計", "実装"], 実装の同時実行: 5, merge: "自動", 設計書の反映のしかた: "直接", 名前: "shop-api", パス: "/Users/me/src/shop-api", "GitHub を使う": "使う", 既定ブランチ: "main", バックアップ: "毎日 03:00  (最終: 今日 03:00、7 日分)", ハーネス: "skanehira/harness" };
 const FORM0 = { 題名: "在庫の引き当てを追加する", 本文: "## 背景\n予約の作成時に在庫を引き当てる。\n\n- 期限は `30 分`", 親: "#40", 依存: "", 優先度: "高", "merge 前の確認": "しない" };
 const shownOf = (name, value) => {
   const f = FIELDS[name];
@@ -617,7 +619,7 @@ const settingsOf = (paused, conf, ui) => {
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
     { k: "head", t: "プロジェクト shop-api" },
-    ...["モデル", "許可の扱い", "自動で処理する段階", "実装の同時実行", "merge", "設計書の反映のしかた"].flatMap(row),
+    ...["プロバイダー", "モデル", "許可の扱い", "自動で処理する段階", "実装の同時実行", "merge", "設計書の反映のしかた"].flatMap(row),
     kv("このプロジェクトの自動フロー", "動作中", { of: "field" }),
     ...["名前", "パス", "GitHub を使う", "既定ブランチ"].flatMap(row),
     { k: "action", t: "GitHub の issue を下書きとして取り込む", act: "import" },
@@ -3056,6 +3058,7 @@ const SKETCH_VIEWS = {
   "pc-settings--number": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldAt": "実装の同時実行" } }),
   "pc-settings--editing": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldEdit": { field: "既定ブランチ", text: "develop" } } }),
   "pc-settings--choice": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldOpen": "許可の扱い" } }),
+  "pc-settings--provider": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldOpen": "プロバイダー" } }),
   "pc-settings--register": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/sh" } } }),
   "pc-settings--register-candidates": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "" } } }),
   "pc-settings--register-repo": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/shop-api/", closed: true } } }),
