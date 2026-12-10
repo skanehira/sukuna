@@ -126,6 +126,7 @@ export function createRunnerRecapRepository(
         .select({
           id: conversations.id,
           cwd: conversations.cwd,
+          provider: conversations.provider,
           reflectedSeq: conversations.recapSeq,
           failedAt: conversations.recapFailedAt,
         })

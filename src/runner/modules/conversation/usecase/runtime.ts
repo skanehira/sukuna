@@ -1,3 +1,4 @@
+import type { UsageWindows } from "../../../../shared/status-line";
 import {
   queuedStockIds,
   type ConversationContent,
@@ -12,7 +13,7 @@ import {
   queueReceipts,
 } from "./accepted-delivery";
 import { RunOptions } from "./run-options";
-import type { Command, CommandCache } from "../domain/agent-port";
+import { CodexExecutionUnavailable, type Command, type CommandCache } from "../domain/agent-port";
 import {
   ConversationWorkspaceChanged,
   ConversationWriteBusy,
@@ -21,7 +22,7 @@ import {
 import { WorktreeActivityBusy } from "../../../../shared/workspace/worktree-activity";
 import { RUNNER_IPC_TIMEOUT_MS, STOCK_SEND_SETTLEMENT_TIMEOUT_MS } from "../../../../shared/ipc";
 import { deliverQueue } from "./deliver-queue";
-import { start } from "./start";
+import { createConversation, start } from "./start";
 import { send } from "./send";
 import { stop } from "./stop";
 import { resume } from "./resume";
@@ -81,7 +82,6 @@ import { UsageLimitTimer } from "./usage-limit-timer";
 import { recordRateLimit, recordRateLimitWindow } from "./record-rate-limit";
 import { recordInitStatusLine, recordTurnStatusLine, type ContextUsage } from "./status-line";
 import { UsageWindowsQuery, type UsageWindowsDeps } from "./usage-windows";
-import type { UsageWindows } from "../../../../shared/status-line";
 import type { HarnessCurrent } from "../../../../shared/settings/harness";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
 import { unavailableRunnerError } from "../../../../shared/ipc";
@@ -223,7 +223,7 @@ type BackgroundPlan = {
 
 const flowKinds: readonly string[] = ["triage", "design", "impl"];
 const reopenWaitMs = RUNNER_IPC_TIMEOUT_MS + 5_000;
-type Execution = Pick<OpenParams, "model" | "permissionMode"> & {
+type Execution = Pick<OpenParams, "model" | "permissionMode" | "provider"> & {
   cwd: string;
   worktreeId: string | null;
   session: AgentSession;
@@ -610,7 +610,7 @@ export class ConversationRuntime {
   private execution(
     c: Conversation,
     worktreeId: string | null,
-    rebuild?: { sessionAt: string; dropsTurn: string } | null,
+    rebuild?: NonNullable<OpenParams["resumeAt"]> | null,
   ): Execution {
     const opened = this.executions.get(c.id);
     if (opened) return opened;
@@ -647,6 +647,7 @@ export class ConversationRuntime {
     }
     execution = {
       cwd: c.cwd,
+      provider: c.provider,
       model: settings.model,
       permissionMode: settings.permissionMode,
       worktreeId,
@@ -834,9 +835,7 @@ export class ConversationRuntime {
         const resuming =
           c.runState === "stopped" || c.runState === "failed" || c.runState === "usage_limited";
         const settings =
-          opened && resuming && turnHasEnded(opened)
-            ? this.store.projectOptions(c.projectId)
-            : null;
+          opened && resuming && turnHasEnded(opened) ? this.runOptions.projectSettings(c) : null;
         if (
           opened &&
           (opened.streamEnded ||
@@ -924,7 +923,7 @@ export class ConversationRuntime {
             id,
             [...(acceptance?.events ?? []), ...(deferred ? [] : [event])],
             () => {
-              if (newConversation) this.store.create(newConversation);
+              if (newConversation) createConversation(this.store, newConversation);
               acceptance?.before?.();
               if (options.reopensAfterAcceptance)
                 resumeClosedAt = this.store.get(id)?.closedAt ?? null;
@@ -994,6 +993,8 @@ export class ConversationRuntime {
                 },
               },
             ]);
+          if (error instanceof CodexExecutionUnavailable)
+            return err({ code: "internal", message: error.message });
           throw error;
         }
         if (refusal) return err(refusal);
@@ -1131,7 +1132,7 @@ export class ConversationRuntime {
     this.executions.delete(id);
     this.forgetBackgroundTasks(id);
   }
-  openExecution(c: Conversation, rebuild: { sessionAt: string; dropsTurn: string } | null) {
+  openExecution(c: Conversation, rebuild: NonNullable<OpenParams["resumeAt"]> | null) {
     const execution = this.store.withWorkspace(c.id, (worktreeId) =>
       this.execution(c, worktreeId, rebuild),
     );
@@ -1482,6 +1483,7 @@ export class ConversationRuntime {
     )
       execution.awaitingRebuildResult = false;
     if (output.kind === "prompt_started") {
+      if (output.turnId !== undefined) this.store.recordTurnId(id, output.uuid, output.turnId);
       execution.startedPrompts.add(output.uuid);
       this.wakePromptWaiters(execution);
       return;
@@ -1523,8 +1525,9 @@ export class ConversationRuntime {
     }
     if (output.kind === "rate_limit") {
       execution.rate = output;
-      recordRateLimit(this.store, output, this.options.clock.now());
-      recordRateLimitWindow(this.usageWindows, output);
+      if (execution.provider === "claude")
+        recordRateLimit(this.store, output, this.options.clock.now());
+      recordRateLimitWindow(this.usageWindows, execution.provider, output);
       this.log(id, JSON.stringify(output.raw));
       return;
     }
@@ -1568,7 +1571,7 @@ export class ConversationRuntime {
       });
       execution.contextUsage = null;
       delete execution.effort;
-      void this.usageQuery.afterTurn(execution.session, (message, error) =>
+      void this.usageQuery.afterTurn(execution.provider, execution.session, (message, error) =>
         this.options.warn?.(
           { conversationId: id, issueId: this.store.get(id)?.issueId ?? null },
           message,
@@ -1754,11 +1757,12 @@ export class ConversationRuntime {
     id: string,
     execution: Execution,
   ): Promise<Command[] | undefined> {
-    const projectId = this.store.get(id)?.projectId;
-    if (!projectId) return undefined;
+    const conversation = this.store.get(id);
+    if (!conversation) return undefined;
+    const { projectId, provider } = conversation;
     const commands = await execution.session.commands();
     if (execution.harnessGeneration === this.harnessGeneration)
-      this.options.commands?.remember(id, projectId, commands);
+      this.options.commands?.remember(id, projectId, provider, commands);
     return commands;
   }
   harnessChanged(): void {
@@ -1768,7 +1772,8 @@ export class ConversationRuntime {
   async commands(id: string): Promise<Result<CommandsResult, CommandsError>> {
     const conversation = this.store.get(id);
     if (!conversation) return err({ code: "not_found", message: "会話がありません。" });
-    const projectId = conversation.projectId;
+    const { projectId, provider } = conversation;
+    const projectKey = `${provider}:${projectId}`;
     const execution = this.executions.get(id);
     if (execution?.initialized) {
       const live = await this.rememberLiveCommands(id, execution).catch((error: unknown) => {
@@ -1777,23 +1782,24 @@ export class ConversationRuntime {
       });
       if (live) return ok({ commands: live, loading: false });
     }
-    const remembered = this.options.commands?.read(id, projectId);
+    const remembered = this.options.commands?.read(id, projectId, provider);
     if (remembered) return ok({ commands: remembered, loading: false });
-    const failure = this.commandFailures.get(projectId);
+    const failure = this.commandFailures.get(projectKey);
     if (failure !== undefined) {
-      this.commandFailures.delete(projectId);
+      this.commandFailures.delete(projectKey);
       return err({
         code: "commands_failed",
         message: `スキルの一覧を読み込めませんでした: ${failure}`,
       });
     }
-    if (!this.commandLoads.has(projectId)) {
+    if (!this.commandLoads.has(projectKey)) {
       const lease = this.options.harness?.borrow() ?? null;
       const generation = this.harnessGeneration;
       const load = Promise.resolve()
         .then(() =>
           this.options.agent.commands({
             cwd: conversation.cwd,
+            provider,
             ...(lease ? { harness: { path: lease.current.path } } : {}),
           }),
         )
@@ -1802,14 +1808,14 @@ export class ConversationRuntime {
         )
         .then((result) => {
           if (generation !== this.harnessGeneration) return;
-          if (result.isOk()) this.options.commands?.remember(id, projectId, result.value);
-          else this.commandFailures.set(projectId, result.error.message);
+          if (result.isOk()) this.options.commands?.remember(id, projectId, provider, result.value);
+          else this.commandFailures.set(projectKey, result.error.message);
         })
         .finally(() => {
           lease?.release();
-          this.commandLoads.delete(projectId);
+          this.commandLoads.delete(projectKey);
         });
-      this.commandLoads.set(projectId, load);
+      this.commandLoads.set(projectKey, load);
     }
     return ok({ commands: [], loading: true });
   }

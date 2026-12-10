@@ -1,8 +1,10 @@
+import type { Provider } from "../../../../shared/provider";
 import type { RunState } from "../../../../shared/events";
 
 export type RecapConversation = {
   id: string;
   cwd: string;
+  provider: Provider;
   reflectedSeq: number;
   failedAt: number | null;
 };

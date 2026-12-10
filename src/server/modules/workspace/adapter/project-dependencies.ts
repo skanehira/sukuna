@@ -5,7 +5,7 @@ import { err, ok } from "neverthrow";
 import { ulid } from "ulid";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { createGhRunner, type GhRunner } from "../../../../shared/gh/gh-runner";
-import { projectStopResponseSchema } from "../../../../shared/ipc";
+import { projectStopResponseSchema, providerModelsPath } from "../../../../shared/ipc";
 import { reserveProjectActivity } from "../../../../shared/project/sqlite-project-run-activity";
 import { runnerUnavailable } from "../../../runner-link";
 import { createProjectGithub } from "../../issue/adapter/gh-cli";
@@ -44,7 +44,7 @@ async function listDirectories(reader: DirectoryReader, path: string): Promise<D
 
 type Options = {
   runner(): { forward(method: string, path: string, input?: unknown): Promise<Response> };
-  changed(projectId: string): void;
+  changed(projectId: string, providerChanged?: boolean): void;
   notifications?: ProjectDependencies["notifications"];
   git?: ProjectGit;
   gh?: GhRunner;
@@ -105,8 +105,9 @@ export function createProjectDependencies(
           });
     },
     notifications: options.notifications,
-    async changed(id) {
-      options.changed(id);
+    models: (provider) => options.runner().forward("GET", providerModelsPath(provider)),
+    async changed(id, providerChanged) {
+      options.changed(id, providerChanged);
       await options
         .runner()
         .forward("POST", "/flow/notify", { project_id: id })

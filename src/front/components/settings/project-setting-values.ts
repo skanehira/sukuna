@@ -1,3 +1,9 @@
+import {
+  claudeModelList,
+  providerNames,
+  providerSchema,
+  type ModelInfo,
+} from "../../../shared/provider";
 import type { ProjectPatch, ProjectSettings } from "../../../shared/api/project";
 import type { FieldDef, FieldValue } from "../../buffer/line";
 
@@ -5,7 +11,7 @@ export type EditableProjectSetting = Exclude<keyof ProjectPatch, "flowPaused">;
 
 type Setting = {
   key: EditableProjectSetting | "path";
-  field: (project: ProjectSettings) => Omit<FieldDef, "name">;
+  field: (project: ProjectSettings, models: ModelInfo[] | undefined) => Omit<FieldDef, "name">;
   toPatch?: (value: FieldValue) => unknown;
 };
 
@@ -14,16 +20,31 @@ const options = (entries: [string, string][]) =>
 
 export const projectSettings: readonly Setting[] = [
   {
-    key: "model",
+    key: "provider",
     field: (project) => ({
+      label: "プロバイダー",
+      type: "choice",
+      value: project.provider,
+      options: options(
+        providerSchema.options.map((provider) => [provider, providerNames[provider]]),
+      ),
+      editable: true,
+    }),
+  },
+  {
+    key: "model",
+    field: (project, models) => ({
       label: "モデル",
       type: "choice",
       value: project.model ?? "",
       options: options([
-        ["", "Claude Code の既定"],
-        ["opus", "opus"],
-        ["sonnet", "sonnet"],
-        ["haiku", "haiku"],
+        ["", `${providerNames[project.provider]} の既定`],
+        ...(project.provider === "claude" ? claudeModelList : (models ?? [])).map(
+          (model): [string, string] => [model.id, model.displayName],
+        ),
+        ...(project.provider === "codex" && models === undefined && project.model
+          ? [[project.model, project.model] as [string, string]]
+          : []),
       ]),
       editable: true,
     }),
@@ -128,8 +149,12 @@ export const projectSettings: readonly Setting[] = [
   },
 ];
 
-export function projectField(setting: Setting, project: ProjectSettings): FieldDef {
-  return { name: `project.${project.id}.${setting.key}`, ...setting.field(project) };
+export function projectField(
+  setting: Setting,
+  project: ProjectSettings,
+  models?: ModelInfo[],
+): FieldDef {
+  return { name: `project.${project.id}.${setting.key}`, ...setting.field(project, models) };
 }
 
 export function projectPatch(
@@ -140,5 +165,8 @@ export function projectPatch(
   const setting = projectSettings.find((entry) => entry.key === match?.[2]);
   if (!match || !setting || setting.key === "path") return null;
   const patch = { [setting.key]: setting.toPatch ? setting.toPatch(value) : value };
-  return { id: match[1], patch: patch as ProjectPatch };
+  return {
+    id: match[1],
+    patch: (setting.key === "provider" ? { ...patch, model: null } : patch) as ProjectPatch,
+  };
 }

@@ -109,6 +109,7 @@ export const eventSchema = z.discriminatedUnion("type", [
         .object({
           sdk_uuid: z.string(),
           resume_at: z.string().nullable(),
+          turn_id: z.string().optional(),
           first: z.boolean(),
           before: retractBeforeSchema,
         })
@@ -204,7 +205,7 @@ export const eventSchema = z.discriminatedUnion("type", [
         cache_creation_input_tokens: z.number(),
         cache_read_input_tokens: z.number(),
       }),
-      cost_usd: z.number(),
+      cost_usd: z.number().nullable(),
       duration_ms: z.number(),
       permission_denials: z.number(),
       terminal_reason: z.string().optional(),

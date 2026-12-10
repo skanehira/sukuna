@@ -834,6 +834,22 @@ describe("値の欄", () => {
     ]);
   });
 
+  it("開いた選択肢が確定前に編集できなくなると、値を保存せずに閉じる", () => {
+    let editable = true;
+    const save = vi.fn(async () => {});
+    const { window } = setup([fieldLine({ ...choiceField, canEdit: () => editable })], {
+      onFieldSave: save,
+    });
+
+    press(window, "<CR>2");
+    expect(screen.getByRole("menu", { name: "許可の扱いの選択肢" })).toBeVisible();
+    editable = false;
+    press(window, "<CR>");
+
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(save.mock.calls).toEqual([]);
+  });
+
   it("選択肢を開いたまま別のウィンドウの行を押すと、保存せずに選択肢が閉じ、選択肢のヒントが残らない", () => {
     const save = vi.fn(async () => {});
     const controller = new BufferController();

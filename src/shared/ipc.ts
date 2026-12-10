@@ -7,6 +7,9 @@ import { timelineAnchorSchema, validTimelineAnchors } from "./progress/draft";
 import { restoreConversationDraftSchema, type PublicConversation } from "./conversation/api";
 import { usageWindowsSchema } from "./status-line";
 
+export const providerModelsPath = (provider: string) =>
+  `/providers/${encodeURIComponent(provider)}/models`;
+
 export const RUNNER_IPC_TIMEOUT_MS = 10_000;
 export const RUNNER_IPC_DEADLINE_HEADER = "x-sukuna-ipc-deadline";
 

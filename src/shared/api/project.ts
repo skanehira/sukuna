@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { providerSchema } from "../provider";
 
-const model = z.enum(["opus", "sonnet", "haiku"]).nullable();
+const model = z.string().nullable();
 const permissionMode = z.enum(["bypassPermissions", "acceptEdits", "default"]);
 const autoStage = z.enum(["triage", "design", "impl"]);
 
@@ -10,6 +11,7 @@ export const projectRegistrationSchema = z.strictObject({
 });
 
 const projectSettingsFields = {
+  provider: providerSchema,
   model,
   permissionMode,
   autoStages: z

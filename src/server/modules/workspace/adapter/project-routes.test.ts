@@ -33,6 +33,7 @@ const rootNote = "リポジトリの最上位のパスで登録しました";
 const defaultSettings = {
   usesGithub: false,
   defaultBranch: "main",
+  provider: "claude",
   model: null,
   permissionMode: "bypassPermissions",
   autoStages: ["triage", "design", "impl"],
@@ -55,6 +56,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
   const clock = new WorkspaceClock();
   const environment = testEnvironment(home);
   const agent = new ScriptedAgent({
+    models: [{ id: "codex-test", displayName: "Codex Test", isDefault: true }],
     rules: [
       {
         match: "^limit$",
@@ -325,14 +327,22 @@ it("設定を全項目で検査し、一部が不正な間は書き込みも配�
   expect(await f.request("/api/projects/p1")).toEqual({ status: 200, body: updated });
   const notify = { method: "POST", path: "/flow/notify", input: { project_id: "p1" } };
   expect(f.calls).toEqual([notify, notify]);
-  expect(f.messages).toEqual(
-    [1, 2].map((seq) => ({
-      topic: "inbox",
-      seq,
-      type: "changed",
-      payload: { conversation_ids: [], issue_ids: [], project_ids: ["p1"] },
-    })),
-  );
+  const changed = (seq: number) => ({
+    topic: "inbox",
+    seq,
+    type: "changed",
+    payload: { conversation_ids: [], issue_ids: [], project_ids: ["p1"] },
+  });
+  expect(f.messages).toEqual([
+    changed(1),
+    {
+      topic: "app",
+      seq: 2,
+      type: "usage_windows",
+      payload: { windows: { claude: null, codex: null }, providers: ["claude"] },
+    },
+    changed(3),
+  ]);
 });
 
 it("作業中と利用枠待ちを止めて解除し、同じ記録と設定で戻しても再開しない", async () => {
@@ -1190,4 +1200,79 @@ it("同じissueの再登録時の待機を記録しても、次に承認待ち�
   } finally {
     reopened.close();
   }
+});
+
+it("プロバイダーだけを替えると、以前のモデルを保存した設定から外す", async () => {
+  const f = await fixture();
+  await f.register();
+  const before = await f.request("/api/projects/p1", "PATCH", { model: "sonnet" });
+
+  const changed = await f.request("/api/projects/p1", "PATCH", { provider: "codex" });
+
+  const expected = {
+    status: 200,
+    body: { ...(before.body as Record<string, unknown>), provider: "codex", model: null },
+  };
+  expect(changed).toEqual(expected);
+  expect(await f.request("/api/projects/p1")).toEqual(expected);
+});
+
+it("無効な Codex のモデル ID で PATCH すると、保存済みのプロバイダーとモデルを保つ", async () => {
+  const f = await fixture();
+  await f.register();
+  const path = "/api/projects/p1";
+  const before = await f.request(path, "PATCH", { model: "sonnet" });
+
+  const rejected = await f.request(path, "PATCH", { provider: "codex", model: "invalid model" });
+
+  expect(rejected).toEqual({
+    status: 400,
+    body: {
+      error: {
+        code: "invalid_input",
+        message:
+          "Codex のモデルの ID は英数字、ピリオド、アンダースコア、コロン、ハイフンで 1〜100 字にしてください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(before);
+});
+
+it("プロジェクトの切り替え後も、以前の会話は元のプロバイダーの既定で開く", async () => {
+  const f = await fixture();
+  await f.register();
+  const { conversationId } = (
+    await f.runner.runtime.start({
+      projectId: "p1",
+      kind: "chat",
+      cwd: f.repository,
+      title: "以前",
+    })
+  )._unsafeUnwrap();
+  await f.request("/api/projects/p1", "PATCH", { provider: "codex", model: "codex-test:1.2" });
+
+  const newId = await f.start("done", "idle");
+  (
+    await f.runner.runtime.send(conversationId, { text: "done", images: [], origin: "developer" })
+  )._unsafeUnwrap();
+
+  expect(f.agent.opened.map(({ provider, model }) => ({ provider, model }))).toEqual([
+    { provider: "codex", model: "codex-test:1.2" },
+    { provider: "claude", model: null },
+  ]);
+  expect(f.runner.runtime.store.get(newId)?.provider).toBe("codex");
+  expect(f.runner.runtime.store.get(conversationId)?.provider).toBe("claude");
+});
+
+it("プロバイダーのモデルの一覧をランナーから読み、未知のプロバイダーは 404 を返す", async () => {
+  const f = await fixture();
+
+  expect(await f.request("/api/providers/codex/models")).toEqual({
+    status: 200,
+    body: { models: [{ id: "codex-test", displayName: "Codex Test", isDefault: true }] },
+  });
+  expect(await f.request("/api/providers/unknown/models")).toEqual({
+    status: 404,
+    body: { error: { code: "not_found", message: "プロバイダーが見つかりません。" } },
+  });
 });

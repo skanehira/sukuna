@@ -1,3 +1,4 @@
+import { claudeModelList } from "../../../../shared/provider";
 import {
   query,
   forkSession,
@@ -337,6 +338,9 @@ export class ClaudeAgentSdk implements AgentPort {
       },
     };
   }
+  async models() {
+    return ok(claudeModelList);
+  }
   async commands(params: { cwd: string; harness?: { path: string } }) {
     const input = new AsyncQueue<SDKUserMessage>();
     const harness = harnessOptions(params.harness);
@@ -373,9 +377,9 @@ export class ClaudeAgentSdk implements AgentPort {
       run?.close();
     }
   }
-  async fork(sessionId: string, opts: { dir: string }) {
+  async fork(sessionId: string, { dir }: { dir: string }) {
     try {
-      return ok(await this.sdk.forkSession(sessionId, opts));
+      return ok(await this.sdk.forkSession(sessionId, { dir }));
     } catch (error) {
       return err({
         message: error instanceof Error ? error.message : "会話の分岐に失敗しました。",
@@ -395,7 +399,7 @@ export class ClaudeAgentSdk implements AgentPort {
       run = this.sdk.query({
         prompt: params.prompt,
         options: {
-          model: params.model,
+          model: "haiku",
           systemPrompt: params.system,
           title: params.title,
           tools: [],

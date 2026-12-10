@@ -146,6 +146,7 @@ for (const { side, scenario } of cases) {
           title: match[1] === first ? "元の会話" : "履歴の会話",
           kind: "chat",
           issueId: null,
+          provider: "claude",
           parentConversationId: null,
           cwd: "/fixture/history-shop",
           worktree: null,

@@ -1,3 +1,4 @@
+import { claudeModelList, type Provider } from "../../../../shared/provider";
 import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import { err, ok, type Result } from "neverthrow";
@@ -130,12 +131,16 @@ export class ScriptedAgent implements AgentPort {
     if (answer === "fail") return err({ message: "利用量の問い合わせに失敗しました。" });
     return ok(answer ?? { available: false, fiveHour: null, sevenDay: null });
   }
+  async models(provider: Provider) {
+    return ok(provider === "claude" ? claudeModelList : this.script.models);
+  }
   commands(_params: { cwd: string }): Promise<Result<Command[], AgentError>> {
     return Promise.resolve(ok(this.script.commands));
   }
   open(params: OpenParams): AgentSession {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
+    const codex = params.provider === "codex";
     const session = this.script.session ?? fakeSession;
     const pushInit = () =>
       output.push({
@@ -487,6 +492,7 @@ export class ScriptedAgent implements AgentPort {
                   contextWindows: { [session.model]: values.contextWindow },
                 }
               : {}),
+            ...(codex ? { costUsd: null } : {}),
             terminalReason: step.terminal_reason ?? null,
           });
           turnOpen = false;
@@ -497,12 +503,18 @@ export class ScriptedAgent implements AgentPort {
       if (cancelled && !ended) endTurnWithError();
     };
     const endTurnWithError = () => {
-      output.push(turnEnd("error_during_execution"));
+      const end = turnEnd("error_during_execution");
+      output.push(codex ? { ...end, costUsd: null } : end);
       turnOpen = false;
     };
     const startTurn = (steps: Steps, after: Steps | undefined, prompt?: string) => {
       if (turnsStarted++ > 0) pushInit();
-      if (prompt !== undefined) output.push({ kind: "prompt_started", uuid: prompt });
+      if (prompt !== undefined)
+        output.push({
+          kind: "prompt_started",
+          uuid: prompt,
+          ...(codex ? { turnId: this.uuid() } : {}),
+        });
       cancelled = false;
       turnOpen = true;
       turnAbort = new AbortController();

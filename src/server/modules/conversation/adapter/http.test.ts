@@ -1128,6 +1128,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
         issueId: null,
         parentConversationId: null,
         title: "新しい会話",
+        provider: "claude",
         cwd: f.home,
         worktree: null,
         runState: "idle",
@@ -4041,4 +4042,35 @@ it("（US-015）入力欄から送った発言を、AI が応答を始める前�
     draft: { text: "直して", images: [image], updatedAt: 1000, updatedBy: "retract-me" },
     rebuild: { sessionAt: kept?.sdkUuid, dropsTurn: f.agent.messages.at(-1)?.uuid },
   });
+});
+
+it("Codex の発言を取り消すと、保存した番の ID を渡して開き直す", async () => {
+  const f = await fixture({
+    rules: [{ match: "^直して", steps: [{ hold: true }] }],
+    fallback: [{ text: "受け取りました" }, { end: "success" }],
+  });
+  f.database.sqlite.prepare("UPDATE projects SET provider = 'codex' WHERE id = 'p'").run();
+  const id = await f.start();
+  await f.send(id, "最初");
+  await settled(f, id, "idle");
+
+  await f.send(id, "直して", "retract-codex");
+  const retracted = await f.request(`/conversations/${id}/messages/retract-codex/retract`, "POST");
+
+  const messages = f.runner().runtime.store.events(id);
+  const input = messages.find(
+    (event) => event.type === "user_message" && event.payload.text === "直して",
+  );
+  const prior = messages.find((event) => event.type === "assistant_text");
+  const rebuild = f.agent.opened.at(-1)?.resumeAt;
+  expect(retracted.status).toBe(200);
+  expect(rebuild).toEqual({
+    sessionAt: prior?.sdkUuid,
+    dropsTurn: f.agent.messages.at(-1)?.uuid,
+    turnId: expect.any(String),
+  });
+  expect(rebuild?.turnId).toBe(
+    input?.type === "user_message" ? input.payload.retract?.turn_id : undefined,
+  );
+  expect(rebuild?.turnId).not.toBe(rebuild?.dropsTurn);
 });

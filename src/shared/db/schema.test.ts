@@ -26,6 +26,7 @@ const expectedColumns: Record<string, string[]> = {
     "confirm_before_merge_default",
     "flow_paused",
     "removed_at",
+    "provider",
   ],
   conversations: [
     "id",
@@ -53,6 +54,7 @@ const expectedColumns: Record<string, string[]> = {
     "no_question_turn_at",
     "stage",
     "stage_changed_at",
+    "provider",
   ],
   conversation_events: ["conversation_id", "seq", "type", "payload", "sdk_uuid", "created_at"],
   drafts: ["conversation_id", "text", "images", "updated_at", "updated_by", "timeline_anchors"],

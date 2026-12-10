@@ -1,3 +1,4 @@
+import type { Provider } from "../../../../shared/provider";
 import type { Result } from "neverthrow";
 import type { ProjectPatch, ProjectSettings } from "../../../../shared/api/project";
 import type { DirectoryListing } from "./path-candidates";
@@ -68,7 +69,8 @@ export type ProjectDependencies = {
   id(): string;
   stop(projectId: string): Promise<Result<string[], ProjectError>>;
   reserve(projectId: string): Result<{ release(): void }, ProjectError>;
-  changed(projectId: string): Promise<void>;
+  changed(projectId: string, providerChanged?: boolean): Promise<void>;
+  models(provider: Provider): Promise<Response>;
   notifications?: {
     dismissProject(id: string, at: number): void;
     restoreProject(id: string): void;

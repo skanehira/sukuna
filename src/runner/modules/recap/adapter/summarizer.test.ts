@@ -42,7 +42,7 @@ it("要約を会話から独立した記録なしの Haiku 呼び出しで中断
     },
     forkSession: async () => ({ sessionId: "unused" }),
   });
-  const result = createSummarizer(sdk).summarize(input, source.signal);
+  const result = createSummarizer(sdk).summarize(input, source.signal, "claude");
   expect(captured).toMatchObject({
     model: "haiku",
     title: "会話の質問の一覧を更新",

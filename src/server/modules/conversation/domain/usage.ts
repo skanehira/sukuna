@@ -84,7 +84,7 @@ export function summarizeUsage(records: UsageRecords, now: number): UsageReport 
     if (!parsed.success || parsed.data.type !== "turn_end" || turn.createdAt > now) continue;
 
     const { usage, cost_usd: cumulative } = parsed.data.payload;
-    const cost = perTurnCost(cumulative, turn.previousCost ?? 0);
+    const cost = cumulative === null ? 0 : perTurnCost(cumulative, turn.previousCost ?? 0);
     if (turn.createdAt < now - usagePeriod) continue;
 
     const owner = root(turn.conversationId);

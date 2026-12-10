@@ -12,9 +12,10 @@ const system = `あなたは会話で AI が開発者に求めた判断の一覧
 
 export function createSummarizer(agent: Pick<AgentPort, "complete">): SummarizerPort {
   return {
-    async summarize(input, signal) {
+    async summarize(input, signal, provider) {
       const result = await agent.complete({
-        model: "haiku",
+        model: "small",
+        provider,
         title: "会話の質問の一覧を更新",
         system,
         prompt: JSON.stringify(input),

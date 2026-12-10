@@ -4,7 +4,6 @@ import useSWR from "swr";
 import { ulid } from "ulid";
 import { meResponseSchema } from "../../shared/api";
 import type { WorktreeItem } from "../../shared/api/worktree";
-import type { UsageWindows } from "../../shared/status-line";
 import { reducedMotionPreference } from "../components/working-line";
 import { createBuildCheck } from "../lib/build-check";
 import { createConversationActions } from "../lib/conversation/actions";
@@ -126,12 +125,15 @@ function AppStatusRow({ services }: { services: PhoneConversationServices }) {
     services.connection.subscribe,
     services.connection.snapshot,
   );
-  const windows = useSyncExternalStore(services.windows.subscribe, services.windows.snapshot);
+  const { usage, now } = useSyncExternalStore(
+    services.windows.subscribe,
+    services.windows.snapshot,
+  );
   return (
     <StatusRow
       connected={connected}
       working={null}
-      text={formatStatusLine({ conversation: null, windows, now: services.env.now() })}
+      text={formatStatusLine({ conversation: null, ...usage, now })}
     />
   );
 }
@@ -480,10 +482,7 @@ export function mountPhone(): void {
       },
     },
     connection: routing.connection,
-    windows: {
-      snapshot: (): UsageWindows | null => statusLine.snapshot().windows,
-      subscribe: statusLine.subscribe,
-    },
+    windows: statusLine,
     motion: reducedMotionPreference(window),
     flash: flash.show,
     stock: {

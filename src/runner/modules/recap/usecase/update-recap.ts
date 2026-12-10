@@ -194,7 +194,10 @@ export class RecapUpdates {
       });
       for (let attempt = 0; attempt < 2; attempt++) {
         signal.throwIfAborted();
-        const output = await Promise.race([summarizer.summarize(input, signal), cancelled]);
+        const output = await Promise.race([
+          summarizer.summarize(input, signal, conversation.provider),
+          cancelled,
+        ]);
         signal.throwIfAborted();
         const summary = applySummary(output, input, { entries, ...references });
         if (summary) return summary;

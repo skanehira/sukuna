@@ -1,3 +1,7 @@
+import {
+  readUsageProviders,
+  readUsageWindows,
+} from "./modules/conversation/adapter/usage-windows-repository";
 import type Database from "better-sqlite3";
 import type { RunnerNotice } from "../shared/ipc";
 import { clientMessageSchema, type ServerMessage } from "../shared/ws";
@@ -47,6 +51,7 @@ export class WsHub {
   private seq = 0;
   private runnerConnected = false;
   private database: Database.Database;
+  private providersKey: string;
   private notifications?: ReturnType<typeof createNotifications>;
   private snapshotPending = true;
   private notificationError?: (error: unknown) => void;
@@ -54,6 +59,7 @@ export class WsHub {
   private autoClosed?: HubOptions["autoClosed"];
   constructor(database: Database.Database, options?: HubOptions) {
     this.database = database;
+    this.providersKey = readUsageProviders(database).join();
     this.timeline = options?.timeline;
     this.autoClosed = options?.autoClosed;
     if (!options?.inbox) return;
@@ -247,6 +253,11 @@ export class WsHub {
   private broadcast(message: ServerMessage): void {
     for (const client of this.clients.keys()) this.send(client, message);
   }
+  private usageWindowsChanged(): void {
+    const payload = readUsageWindows(this.database);
+    this.providersKey = payload.providers.join();
+    this.broadcast({ topic: "app", seq: ++this.seq, type: "usage_windows", payload });
+  }
   settingsChanged(): void {
     this.broadcast({ topic: "app", seq: ++this.seq, type: "settings_changed", payload: {} });
   }
@@ -319,19 +330,15 @@ export class WsHub {
       }
       this.publish({ topic, seq: notice.seq, type: "changed", payload: {} });
       this.inbox([], [notice.issue_id], [notice.project_id]);
-    } else if (notice.kind === "project") this.inbox([], [], [notice.project_id]);
-    else if (notice.kind === "conversation_auto_closed")
+    } else if (notice.kind === "project") {
+      this.inbox([], [], [notice.project_id]);
+      if (this.providersKey !== readUsageProviders(this.database).join())
+        this.usageWindowsChanged();
+    } else if (notice.kind === "conversation_auto_closed")
       this.autoClosed?.(notice.conversation_id, notice.closed_at);
     else if (notice.kind === "harness") this.settingsChanged();
-    else if (notice.kind === "usage_windows") {
-      const message: ServerMessage = {
-        topic: "app",
-        seq: ++this.seq,
-        type: "usage_windows",
-        payload: notice.windows,
-      };
-      for (const client of this.clients.keys()) this.send(client, message);
-    } else if (notice.kind === "notice") {
+    else if (notice.kind === "usage_windows") this.usageWindowsChanged();
+    else if (notice.kind === "notice") {
       const { kind: _, ...alert } = notice;
       this.updateNotifications(() => this.notifications?.recordAlert(alert));
     }

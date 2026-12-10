@@ -29,6 +29,7 @@ const snapshot: Snapshot = {
     title: "決済",
     kind: "chat",
     issueId: null,
+    provider: "claude",
     parentConversationId: null,
     cwd: "/booking-web",
     worktree: null,

@@ -1,4 +1,5 @@
 import { err } from "neverthrow";
+import type { Provider } from "../../../../shared/provider";
 import type { UsageWindow, UsageWindows } from "../../../../shared/status-line";
 import type { AgentSession, UsageWindowAnswer } from "../domain/agent-port";
 import type { Clock } from "../domain/clock";
@@ -12,8 +13,12 @@ export type UsageWindowsDeps = {
 };
 export type UsageWindowsChange = { fiveHour?: UsageWindow | null; sevenDay?: UsageWindow | null };
 
-export function updateUsageWindows(deps: UsageWindowsDeps, change: UsageWindowsChange): void {
-  const current = deps.store.usageWindows();
+export function updateUsageWindows(
+  deps: UsageWindowsDeps,
+  provider: Provider,
+  change: UsageWindowsChange,
+): void {
+  const current = deps.store.usageWindows(provider);
   const fiveHour = change.fiveHour === undefined ? (current?.fiveHour ?? null) : change.fiveHour;
   const sevenDay = change.sevenDay === undefined ? (current?.sevenDay ?? null) : change.sevenDay;
   if (
@@ -22,7 +27,7 @@ export function updateUsageWindows(deps: UsageWindowsDeps, change: UsageWindowsC
   )
     return;
   const next = { fiveHour, sevenDay, observedAt: deps.clock.now() };
-  deps.store.saveUsageWindows(next);
+  deps.store.saveUsageWindows(next, provider);
   deps.changed(next);
 }
 
@@ -34,17 +39,19 @@ const answeredWindow = (window: UsageWindowAnswer): UsageWindow | null | undefin
 
 export class UsageWindowsQuery {
   private deps: UsageWindowsDeps;
-  private lastQueriedAt: number | null = null;
+  private lastQueriedAt = new Map<Provider, number>();
   constructor(deps: UsageWindowsDeps) {
     this.deps = deps;
   }
   async afterTurn(
+    provider: Provider,
     session: Pick<AgentSession, "usageWindows">,
     warn: (message: string, error: unknown) => void,
   ): Promise<void> {
     const now = this.deps.clock.now();
-    if (this.lastQueriedAt !== null && now - this.lastQueriedAt < USAGE_QUERY_INTERVAL_MS) return;
-    this.lastQueriedAt = now;
+    const last = this.lastQueriedAt.get(provider);
+    if (last !== undefined && now - last < USAGE_QUERY_INTERVAL_MS) return;
+    this.lastQueriedAt.set(provider, now);
     const result = await session
       .usageWindows()
       .catch((error: unknown) =>
@@ -55,7 +62,7 @@ export class UsageWindowsQuery {
       return;
     }
     if (!result.value.available) return;
-    updateUsageWindows(this.deps, {
+    updateUsageWindows(this.deps, provider, {
       fiveHour: answeredWindow(result.value.fiveHour),
       sevenDay: answeredWindow(result.value.sevenDay),
     });

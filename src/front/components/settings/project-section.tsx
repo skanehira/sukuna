@@ -2,7 +2,8 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- バッファの操作と配信の購読を画面の表示期間に登録する
 import { useEffect } from "react";
 import useSWR, { useSWRConfig } from "swr";
-import type { ProjectSettings } from "../../../shared/api/project";
+import type { ModelInfo } from "../../../shared/provider";
+import type { ProjectPatch, ProjectSettings } from "../../../shared/api/project";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferController, BufferSnapshot } from "../../buffer/controller";
 import type { ActionContext } from "../../buffer/keymap/registry";
@@ -30,6 +31,7 @@ const usageTitle = "利用量を見る";
 export type ProjectSectionOptions = {
   api: ProjectSettingsApi;
   projects: InboxStore["projects"];
+  subscribeApp?: (receive: (message?: ServerMessage) => void) => () => void;
   subscribeInbox: (receive: (message?: ServerMessage) => void) => () => void;
   projectForConversation?: (id: string) => string | undefined;
 };
@@ -64,9 +66,22 @@ function pair(id: string, label: string, value: string): LineInfo {
   return { kind: "pair", id, colDef: "settings", text: `${label}  ${value}`, cols: [label, value] };
 }
 
-function fieldLines(project: ProjectSettings): LineInfo[] {
+type ModelChoices = {
+  entries?: ModelInfo[];
+  error?: string;
+  refresh(this: void): void;
+  canEdit(this: void): boolean;
+};
+
+function fieldLines(project: ProjectSettings, models: ModelChoices): LineInfo[] {
   return projectSettings.flatMap((setting) => {
-    const field = projectField(setting, project);
+    const field = projectField(setting, project, models.entries);
+    field.valueFromServer = true;
+    if (setting.key === "model") {
+      field.onOpen = models.refresh;
+      field.editScope = project.provider;
+    }
+    if (setting.key === "model" || setting.key === "provider") field.canEdit = models.canEdit;
     const line: LineInfo = {
       kind: "field",
       id: `settings.project.${setting.key}`,
@@ -83,14 +98,16 @@ function fieldLines(project: ProjectSettings): LineInfo[] {
           ),
           line,
         ]
-      : [line];
+      : setting.key === "model" && models.error
+        ? [line, { kind: "note", text: models.error }]
+        : [line];
   });
 }
 
-function projectLines(project: ProjectSettings): LineInfo[] {
+function projectLines(project: ProjectSettings, models: ModelChoices): LineInfo[] {
   return [
     { kind: "heading", id: "settings.project", text: `プロジェクト ${project.name}` },
-    ...fieldLines(project),
+    ...fieldLines(project, models),
     menu(
       forProject(projectFlowAction, project.id),
       `このプロジェクトの${flowLabel(project.flowPaused)}`,
@@ -123,6 +140,7 @@ function selectedProjectId(
 }
 
 const projectKey = (id: string) => ["project-settings", id] as const;
+const savingModelSettings = new WeakMap<ProjectSettingsApi, Set<string>>();
 
 type Removal = {
   isCurrent: () => boolean;
@@ -221,12 +239,20 @@ export function useProjectSection(
   store: SettingsStore,
   selectedId: string | null,
 ): ProjectSection {
-  const { api, projects, subscribeInbox } = options;
+  const { api, projects, subscribeApp, subscribeInbox } = options;
   const settings = useSyncExternalStore(store.subscribe, store.snapshot);
   const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
   const id = selectedProjectId(index, selectedId);
   const { mutate: updateCache } = useSWRConfig();
-  const { data, error, mutate } = useSWR(
+  const refreshProject = useCallback((id: string) => updateCache(projectKey(id)), [updateCache]);
+  const updateProject = useCallback(
+    async (id: string, patch: ProjectPatch) => {
+      await api.update(id, patch);
+      await refreshProject(id);
+    },
+    [api, refreshProject],
+  );
+  const { data, error } = useSWR(
     id ? projectKey(id) : null,
     ([, projectId]) => api.get(projectId),
     {
@@ -241,6 +267,20 @@ export function useProjectSection(
   const detailMissing = error instanceof ProjectSettingsRequestError && error.status === 404;
   const missing = selectedId !== null && (!id || detailMissing);
   const project = detailMissing || missing ? undefined : data;
+  const provider = project?.provider;
+  const {
+    data: models,
+    error: modelError,
+    mutate: refreshModels,
+  } = useSWR(
+    provider ? (["provider-models", provider] as const) : null,
+    ([, selectedProvider]) => api.models(selectedProvider),
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+    },
+  );
   const confirmRemoval = useProjectRemoval(
     controller,
     options,
@@ -249,11 +289,18 @@ export function useProjectSection(
   );
   useEffect(() => {
     if (!id) return;
-    return subscribeInbox((message) => {
+    const stopInbox = subscribeInbox((message) => {
       if (!message || (message.type === "changed" && message.payload.project_ids?.includes(id)))
-        void mutate().catch(() => undefined);
+        void refreshProject(id).catch(() => undefined);
     });
-  }, [id, mutate, subscribeInbox]);
+    const stopApp = subscribeApp?.((message) => {
+      if (message?.type === "settings_changed") void refreshProject(id).catch(() => undefined);
+    });
+    return () => {
+      stopInbox();
+      stopApp?.();
+    };
+  }, [id, refreshProject, subscribeApp, subscribeInbox]);
 
   useEffect(() => {
     if (!settings) return;
@@ -308,7 +355,7 @@ export function useProjectSection(
           `このプロジェクトの${flowLabel(project.flowPaused)}`,
           async () => {
             const paused = !project.flowPaused;
-            await updateCache(projectKey(id), () => api.update(id, { flowPaused: paused }));
+            await updateProject(id, { flowPaused: paused });
             await projects.refresh();
           },
         ),
@@ -331,7 +378,7 @@ export function useProjectSection(
     selectedId,
     settings,
     store,
-    updateCache,
+    updateProject,
   ]);
 
   const saveField = useCallback(
@@ -341,9 +388,21 @@ export function useProjectSection(
       const { id, patch } = target;
       if (selectedId !== null && selectedProjectId(projects.snapshot(), selectedId) !== id)
         throw new Error("プロジェクトが見つかりません");
-      await updateCache(projectKey(id), () => api.update(id, patch));
+      if (patch.model === undefined && patch.provider === undefined) {
+        await updateProject(id, patch);
+        return;
+      }
+      const saving = savingModelSettings.get(api) ?? new Set<string>();
+      if (saving.has(id)) throw new Error("プロバイダーかモデルを保存しています");
+      savingModelSettings.set(api, saving);
+      saving.add(id);
+      try {
+        await updateProject(id, patch);
+      } finally {
+        saving.delete(id);
+      }
     },
-    [api, projects, selectedId, updateCache],
+    [api, projects, selectedId, updateProject],
   );
 
   const listingError = index.error?.message;
@@ -363,7 +422,18 @@ export function useProjectSection(
         ]
       : undefined,
     projectLines: project
-      ? projectLines(project)
+      ? projectLines(project, {
+          entries: modelError ? undefined : models?.models,
+          ...(project.provider === "codex" && modelError instanceof Error
+            ? {
+                error: modelError.message.startsWith("Codex のモデルの一覧を読めませんでした:")
+                  ? modelError.message
+                  : `Codex のモデルの一覧を読めませんでした: ${modelError.message}`,
+              }
+            : {}),
+          refresh: () => void refreshModels().catch(() => undefined),
+          canEdit: () => !savingModelSettings.get(api)?.has(project.id),
+        })
       : waiting
         ? [{ kind: "skeleton", text: "プロジェクトを読み込み中" }]
         : [
@@ -379,7 +449,7 @@ export function useProjectSection(
             onHome: () => void controller.navigate("/"),
             onReload: () => {
               void projects.refresh();
-              if (id) void mutate().catch(() => undefined);
+              if (id) void refreshProject(id).catch(() => undefined);
             },
           },
         }

@@ -26,6 +26,7 @@ const snapshot: Snapshot = {
     title: "決済",
     kind: "chat",
     issueId: null,
+    provider: "claude",
     parentConversationId: null,
     cwd: "/p",
     worktree: null,

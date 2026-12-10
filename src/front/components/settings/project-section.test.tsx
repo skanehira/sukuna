@@ -20,7 +20,7 @@ import { createProjectSettingsApi } from "../../lib/project-settings-api";
 import { parseRoute } from "../../lib/routes";
 import { createSettingsStore } from "../../lib/settings-store";
 import { loadSettingsScreen, registerSettingsCommands } from "../../lib/settings-workspace";
-import { itemRows, itemWindow } from "../../items/item-window.test-support";
+import { itemRows, itemWindow, keyInit } from "../../items/item-window.test-support";
 
 const first: ProjectSettings = {
   id: "p1",
@@ -28,6 +28,7 @@ const first: ProjectSettings = {
   path: "/tmp/shop-api",
   usesGithub: true,
   defaultBranch: "main",
+  provider: "claude",
   model: null,
   permissionMode: "bypassPermissions",
   autoStages: ["triage", "design", "impl"],
@@ -72,13 +73,30 @@ const directories: Record<string, PathCandidates> = {
 const readBody = (init?: RequestInit) =>
   typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
 
+function deferredResponse() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 const disposals: (() => void)[] = [];
 afterEach(() => {
   cleanup();
   disposals.splice(0).forEach((dispose) => dispose());
 });
 
-async function setup(seed = [first], url = "/settings", responseError?: string) {
+async function setup(
+  seed = [first],
+  url = "/settings",
+  responseError?: string,
+  options: {
+    models?: (provider: ProjectSettings["provider"]) => Promise<Response>;
+    saveProvider?: (updated: ProjectSettings) => Promise<Response>;
+    saveModel?: (updated: ProjectSettings) => Promise<Response>;
+  } = {},
+) {
   const details = new Map(seed.map((project) => [project.id, { ...project }]));
   let globalPaused = false;
   const load = vi.fn(async () => ({ ...settingsSeed, flowPaused: globalPaused }));
@@ -86,6 +104,11 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
     if (typeof input !== "string") throw new Error("文字列の URL を指定してください");
     const path = input;
     const method = init?.method ?? "GET";
+    if (path === "/api/providers/claude/models" || path === "/api/providers/codex/models")
+      return (
+        options.models?.(path === "/api/providers/claude/models" ? "claude" : "codex") ??
+        Response.json({ models: [] })
+      );
     if (path === "/api/issues/closed-issue" && method === "GET") {
       return Response.json({ issue: { projectId: second.id } });
     }
@@ -127,7 +150,12 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
     if (detail && method === "PATCH") {
       if (responseError)
         return Response.json({ error: { message: responseError } }, { status: 400 });
-      const updated = { ...detail, ...projectPatchSchema.parse(readBody(init)) };
+      const patch = projectPatchSchema.parse(readBody(init));
+      const updated = { ...detail, ...patch };
+      if (patch.provider !== undefined && options.saveProvider)
+        return options.saveProvider(updated);
+      if (patch.provider === undefined && patch.model !== undefined && options.saveModel)
+        return options.saveModel(updated);
       details.set(id, updated);
       return Response.json(updated);
     }
@@ -192,20 +220,24 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
   disposals.push(stopRealtime, stopCommands);
   const rendered = await loadSettingsScreen(parseRoute(url), controller, store, () => "", projects);
   if (rendered?.kind !== "ready") throw new Error("設定の画面を開けない");
+  const swrConfig = { provider: () => new Map(), dedupingInterval: 0 };
+  const view = (shown: boolean) => (
+    <SWRConfig value={swrConfig}>
+      {shown ? <Layout controller={controller} main={rendered.content} /> : null}
+    </SWRConfig>
+  );
+  let rerender!: ReturnType<typeof render>["rerender"];
   await act(async () => {
-    render(
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <Layout controller={controller} main={rendered.content} />
-      </SWRConfig>,
-    );
+    ({ rerender } = render(view(true)));
   });
   const buffer = () => itemWindow("設定");
   const rows = () => itemRows(buffer());
   const row = (name: string) => rows().findIndex((line) => line.textContent?.includes(name));
   const press = async (key: string) => {
     await act(async () => {
-      fireEvent.keyDown(buffer(), { key });
-      fireEvent.keyUp(buffer(), { key });
+      const input = keyInit(key);
+      fireEvent.keyDown(buffer(), input);
+      fireEvent.keyUp(buffer(), input);
     });
   };
   const select = async (name: string) => {
@@ -258,6 +290,10 @@ async function setup(seed = [first], url = "/settings", responseError?: string) 
   };
   return {
     controller,
+    async reopen() {
+      await act(async () => rerender(view(false)));
+      await act(async () => rerender(view(true)));
+    },
     writeField,
     choose,
     navigate,
@@ -340,6 +376,7 @@ it("設計順に値と操作を並べ、パスとフローの状態行を編集�
   const projectRows = app.rows().map((row) => row.textContent ?? "");
   const expected = [
     "プロジェクト shop-api",
+    "プロバイダー",
     "モデル",
     "許可の扱い",
     "自動で処理する段階",
@@ -673,3 +710,341 @@ it.each([{ keys: ["k", "j"], mode: "NORMAL", operation: "カーソルを元の�
     expect(app.writes()).toEqual([]);
   },
 );
+
+it.each([
+  { action: "カーソルで選んだ値を確定する", digits: "", next: ["astra", "sol"], saved: "sol" },
+  { action: "番号が同じ値を指す", digits: "2", next: ["sol", "astra"], saved: "sol" },
+  { action: "番号が別の値を指す", digits: "2", next: ["astra", "sol"], saved: null },
+  { action: "カーソルが指す値が消える", digits: "", next: ["astra"], saved: null },
+])(
+  "開いたモデル一覧を読み直しても別の値を保存しない ($action)",
+  async ({ digits, next, saved }) => {
+    let answer!: (response: Response) => void;
+    let reads = 0;
+    const list = (ids: string[]) =>
+      Response.json({ models: ids.map((id) => ({ id, displayName: id, isDefault: false })) });
+    const app = await setup(
+      [{ ...first, provider: "codex", model: "sol" }],
+      "/settings",
+      undefined,
+      {
+        models: async () =>
+          reads++ === 0
+            ? list(["sol"])
+            : new Promise((resolve) => {
+                answer = resolve;
+              }),
+      },
+    );
+    await app.select("モデル  sol");
+    await waitFor(() => expect(reads).toBe(1));
+    await app.press("Enter");
+    expect(screen.getByRole("menu")).toHaveTextContent("2sol");
+    if (digits) await app.press(digits);
+    await act(async () => answer(list(next)));
+    if (saved === null) {
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(app.writes()).toEqual([]);
+    } else {
+      await app.press("Enter");
+      expect(app.writes()).toEqual([
+        { path: "/api/projects/p1", method: "PATCH", body: { model: saved } },
+      ]);
+    }
+  },
+);
+
+it.each([
+  { digits: "1", swapped: 10, selected: null },
+  { digits: "01", swapped: 10, selected: null },
+  { digits: "1", swapped: 2, selected: "sol" },
+])(
+  "モデルの番号を入力中に、その後も指定できる番号の対応が変わると選択を取り消す ($digits 入力後に $swapped 番を交換)",
+  async ({ digits, swapped, selected }) => {
+    const models = Array.from({ length: 8 }, (_, index) => `model-${index + 2}`);
+    const initial = [...models, "sol", "astra"];
+    const refreshed = initial.slice();
+    const index = swapped - 2;
+    refreshed.splice(index, 2, initial[index + 1], initial[index]);
+    const list = (ids: string[]) =>
+      Response.json({ models: ids.map((id) => ({ id, displayName: id, isDefault: false })) });
+    const refresh = deferredResponse();
+    let reads = 0;
+    const app = await setup(
+      [{ ...first, provider: "codex", model: "sol" }],
+      "/settings",
+      undefined,
+      {
+        models: async () => (reads++ === 0 ? list(initial) : refresh.promise),
+      },
+    );
+
+    await app.select("モデル  sol");
+    await waitFor(() => expect(reads).toBe(1));
+    await app.press("Enter");
+    expect(screen.getAllByRole("menuitemradio")[9].textContent).toBe("10sol");
+    for (const digit of digits) await app.press(digit);
+    await act(async () => refresh.resolve(list(refreshed)));
+
+    if (selected === null) expect(screen.queryByRole("menu")).toBeNull();
+    await app.press("0");
+    await app.press("Enter");
+    expect(app.writes().map(({ body }) => body)).toEqual(selected ? [{ model: selected }] : []);
+  },
+);
+
+it("Claude Code のモデルの保存応答より先に Codex への変更が届くと、Codex の既定を表示し続ける", async () => {
+  const response = deferredResponse();
+  const app = await setup([first], "/settings", undefined, {
+    saveModel: async (updated) => {
+      app.details.set(first.id, updated);
+      return response.promise;
+    },
+  });
+
+  await app.choose("モデル", "sonnet");
+  const previous = app.details.get(first.id)!;
+  await act(async () => {
+    app.details.set(first.id, { ...previous, provider: "codex", model: null });
+    app.inboxChanged([first.id]);
+  });
+  await app.select("プロバイダー  Codex");
+  await act(async () => response.resolve(Response.json(previous)));
+
+  expect(app.buffer()).toHaveTextContent("モデル Codex の既定");
+  expect(app.writes().map(({ body }) => body)).toEqual([{ model: "sonnet" }]);
+});
+
+it("Codex への切替応答より先に別画面で選んだモデルが届くと、そのモデルを表示し続ける", async () => {
+  const response = deferredResponse();
+  const app = await setup([{ ...first, model: "sonnet" }], "/settings", undefined, {
+    models: async () =>
+      Response.json({ models: [{ id: "sol", displayName: "Sol", isDefault: false }] }),
+    saveProvider: async (updated) => {
+      app.details.set(first.id, updated);
+      return response.promise;
+    },
+  });
+
+  await app.choose("プロバイダー", "Codex");
+  const previous = app.details.get(first.id)!;
+  await act(async () => {
+    app.details.set(first.id, { ...previous, model: "sol" });
+    app.inboxChanged([first.id]);
+  });
+  await app.select("モデル  Sol");
+  await act(async () => response.resolve(Response.json(previous)));
+
+  expect(app.buffer()).toHaveTextContent("モデル Sol");
+  expect(app.writes().map(({ body }) => body)).toEqual([{ provider: "codex", model: null }]);
+});
+
+it("別画面で保存前のモデルに戻した場合も、古い保存応答で表示を書き換えない", async () => {
+  const response = deferredResponse();
+  const project = { ...first, model: "opus" };
+  const app = await setup([project], "/settings", undefined, {
+    saveModel: async (updated) => {
+      app.details.set(first.id, updated);
+      return response.promise;
+    },
+  });
+
+  await app.choose("モデル", "sonnet");
+  expect(app.buffer()).toHaveTextContent("モデル sonnet");
+  const previous = app.details.get(first.id)!;
+  await act(async () => {
+    app.details.set(first.id, project);
+    app.inboxChanged([first.id]);
+  });
+  await act(async () => response.resolve(Response.json(previous)));
+
+  expect(app.buffer()).toHaveTextContent("モデル opus");
+});
+
+it("配信による設定の読み直しが保存後の読み直しより遅れても、Codex の新しいモデルを表示する", async () => {
+  const response = deferredResponse();
+  const notificationRead = deferredResponse();
+  const app = await setup([{ ...first, model: "sonnet" }], "/settings", undefined, {
+    models: async () =>
+      Response.json({ models: [{ id: "sol", displayName: "Sol", isDefault: false }] }),
+    saveProvider: async (updated) => {
+      app.details.set(first.id, updated);
+      return response.promise;
+    },
+  });
+
+  await app.choose("プロバイダー", "Codex");
+  const previous = app.details.get(first.id)!;
+  app.fetcher.mockImplementationOnce((path) => {
+    expect(path).toBe("/api/projects/p1");
+    return notificationRead.promise;
+  });
+  await act(async () => {
+    app.details.set(first.id, { ...previous, model: "sol" });
+    app.inboxChanged([first.id]);
+  });
+  await act(async () => response.resolve(Response.json(previous)));
+  await act(async () => notificationRead.resolve(Response.json(previous)));
+
+  expect(app.buffer()).toHaveTextContent("モデル Sol");
+});
+
+it("モデルの送信前にプロバイダーが切り替わると、同じ ID が候補にあっても以前の変更を送らない", async () => {
+  const app = await setup([first], "/settings", undefined, {
+    models: async () =>
+      Response.json({ models: [{ id: "opus", displayName: "Opus", isDefault: false }] }),
+  });
+  await app.select("モデル");
+  vi.useFakeTimers();
+  try {
+    await app.press("<C-a>");
+    expect(app.buffer()).toHaveTextContent("モデル opus");
+
+    await act(async () => {
+      app.details.set(first.id, { ...first, provider: "codex" });
+      app.inboxChanged([first.id]);
+    });
+    await app.press("j");
+
+    expect(app.buffer()).toHaveTextContent("モデル Codex の既定");
+    expect(app.writes()).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("モデル一覧を開いている間にプロバイダーが切り替わると、以前の選択を閉じて新しい値を保つ", async () => {
+  const app = await setup([first], "/settings", undefined, {
+    models: async () =>
+      Response.json({ models: [{ id: "sol", displayName: "Sol", isDefault: false }] }),
+  });
+
+  await app.select("モデル");
+  await app.press("Enter");
+  expect(screen.getByRole("menu", { name: "モデルの選択肢" })).toBeVisible();
+  await act(async () => {
+    app.details.set(first.id, { ...first, provider: "codex", model: "sol" });
+    app.inboxChanged([first.id]);
+  });
+
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(app.buffer()).toHaveTextContent("モデル Sol");
+  expect(app.writes()).toEqual([]);
+});
+
+it("同じプロバイダーの設定を読み直しても、連続で変更したモデルをまとめて保存する", async () => {
+  const app = await setup();
+  await app.select("モデル");
+  vi.useFakeTimers();
+  try {
+    await app.press("<C-a>");
+    await app.press("<C-a>");
+    await act(async () => {
+      app.details.set(first.id, { ...first, permissionMode: "default" });
+      app.inboxChanged([first.id]);
+    });
+
+    expect(app.buffer()).toHaveTextContent("モデル sonnet");
+    expect(app.buffer()).toHaveTextContent("許可の扱い 毎回確認する (default)");
+    expect(app.writes()).toEqual([]);
+    await act(async () => vi.advanceTimersByTimeAsync(500));
+
+    expect(app.writes().map(({ body }) => body)).toEqual([{ model: "sonnet" }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([true, false])(
+  "プロバイダーの保存待ちはモデルの変更を止め、応答後に操作を再開する (成功=%s)",
+  async (success) => {
+    let finish!: () => void;
+    const app = await setup([{ ...first, model: "sonnet" }], "/settings", undefined, {
+      models: async () =>
+        Response.json({ models: [{ id: "sol", displayName: "Sol", isDefault: false }] }),
+      saveProvider: async (updated) =>
+        new Promise((resolve) => {
+          finish = () => {
+            const current = app.details.get(first.id)!;
+            if (success) {
+              app.details.set(first.id, {
+                ...current,
+                provider: updated.provider,
+                model: updated.model,
+              });
+              resolve(Response.json(updated));
+            } else {
+              resolve(Response.json({ error: { message: "保存できません" } }, { status: 400 }));
+            }
+          };
+        }),
+    });
+    await app.choose("プロバイダー", "Codex");
+    await app.select("モデル");
+    await app.press("<CR>");
+    expect(screen.queryByRole("menu")).toBeNull();
+    await app.press("<C-a>");
+    expect(app.buffer()).toHaveTextContent("モデル sonnet");
+    await app.press("<C-x>");
+    expect(app.buffer()).toHaveTextContent("モデル sonnet");
+    await app.choose("許可の扱い", "毎回確認する (default)");
+    expect(app.writes().map(({ body }) => body)).toEqual([
+      { provider: "codex", model: null },
+      { permissionMode: "default" },
+    ]);
+
+    await act(async () => finish());
+    if (success) {
+      await app.select("モデル  Codex の既定");
+      await app.choose("モデル", "Sol");
+      expect(app.buffer()).toHaveTextContent("毎回確認する (default)");
+      expect(app.writes().at(-1)?.body).toEqual({ model: "sol" });
+    } else {
+      await app.select("モデル  sonnet");
+      await app.choose("モデル", "haiku");
+      expect(app.writes().at(-1)?.body).toEqual({ model: "haiku" });
+    }
+  },
+);
+
+it("モデルの保存待ちに設定を開き直しても、応答までは同じプロジェクトのプロバイダーの変更を止める", async () => {
+  let finish!: () => void;
+  const app = await setup([first, second], "/settings", undefined, {
+    saveModel: async (updated) =>
+      new Promise((resolve) => {
+        finish = () => {
+          app.details.set(first.id, updated);
+          resolve(Response.json(updated));
+        };
+      }),
+  });
+  await app.choose("モデル", "sonnet");
+  await app.reopen();
+  await app.select("プロバイダー");
+  await app.press("<CR>");
+  expect(screen.queryByRole("menu")).toBeNull();
+  await app.press("<C-a>");
+  expect(app.buffer()).toHaveTextContent("プロバイダー Claude Code");
+
+  app.details.delete(first.id);
+  app.details.set(first.id, first);
+  await act(async () => app.refreshProjects());
+  await app.select("プロジェクト web");
+  await app.choose("プロバイダー", "Codex");
+  expect(app.writes().map(({ path, body }) => [path, body])).toEqual([
+    ["/api/projects/p1", { model: "sonnet" }],
+    ["/api/projects/p2", { provider: "codex", model: null }],
+  ]);
+
+  await act(async () => finish());
+  app.details.delete(second.id);
+  app.details.set(second.id, second);
+  await act(async () => app.refreshProjects());
+  await app.select("モデル  sonnet");
+  await app.choose("プロバイダー", "Codex");
+  expect(app.writes().at(-1)).toEqual({
+    path: "/api/projects/p1",
+    method: "PATCH",
+    body: { provider: "codex", model: null },
+  });
+});

@@ -14,6 +14,7 @@ import {
   projects,
   settings,
 } from "../../../../shared/db/schema";
+import { usageWindowsKeys } from "../../../../shared/status-line";
 import { newIssue } from "../../../../shared/issue/rules";
 import { createUsageDependencies } from "./usage-routes";
 
@@ -62,7 +63,13 @@ function seedConversation(
     })
     .run();
 }
-function turn(conversationId: string, seq: number, createdAt: number, input: number, cost: number) {
+function turn(
+  conversationId: string,
+  seq: number,
+  createdAt: number,
+  input: number,
+  cost: number | null,
+) {
   database.db
     .insert(conversationEvents)
     .values({
@@ -89,7 +96,7 @@ function request() {
   return createApp({
     build: "test",
     usage: createUsageDependencies(
-      () => database.db,
+      () => database,
       () => now,
     ),
   }).request("/api/usage", undefined, incomingWith("127.0.0.1", 5000));
@@ -174,7 +181,7 @@ function windowsRequest() {
   return createApp({
     build: "test",
     usage: createUsageDependencies(
-      () => database.db,
+      () => database,
       () => now,
     ),
   }).request("/api/usage/windows", undefined, incomingWith("127.0.0.1", 5000));
@@ -190,14 +197,79 @@ it("ランナーが保存した利用枠の最後の値を返す", async () => {
   const response = await windowsRequest();
   expect({ status: response.status, value: await response.json() }).toEqual({
     status: 200,
-    value: { windows },
+    value: { windows: { claude: windows, codex: null }, providers: ["claude"] },
   });
 });
 
-it("利用枠をまだ受け取っていなければ windows を null で返す", async () => {
+it("保存済みの利用枠を返し、登録を解除すると対象のプロバイダーだけを一覧から外す", async () => {
+  const windows = {
+    claude: {
+      fiveHour: null,
+      sevenDay: { percent: 78, resetsAt: 1_796_540_400_000 },
+      observedAt: now - 1,
+    },
+    codex: {
+      fiveHour: { percent: 23, resetsAt: null },
+      sevenDay: null,
+      observedAt: now,
+    },
+  };
+  database.db
+    .insert(settings)
+    .values([
+      { key: usageWindowsKeys.claude, value: windows.claude },
+      { key: usageWindowsKeys.codex, value: windows.codex },
+    ])
+    .run();
+  database.db
+    .insert(projects)
+    .values({
+      id: "codex",
+      name: "Codex",
+      path: home + "/codex",
+      defaultBranch: "main",
+      provider: "codex",
+    })
+    .run();
+
+  const joined = await windowsRequest();
+  expect({ status: joined.status, value: await joined.json() }).toEqual({
+    status: 200,
+    value: { windows, providers: ["claude", "codex"] },
+  });
+
+  database.sqlite.prepare("UPDATE projects SET removed_at = ? WHERE id = 'codex'").run(now);
+  const removed = await windowsRequest();
+
+  expect({ status: removed.status, value: await removed.json() }).toEqual({
+    status: 200,
+    value: { windows, providers: ["claude"] },
+  });
+});
+
+it("利用枠をまだ受け取っていなければ各プロバイダーの利用枠を null で返す", async () => {
   const response = await windowsRequest();
   expect({ status: response.status, value: await response.json() }).toEqual({
     status: 200,
-    value: { windows: null },
+    value: { windows: { claude: null, codex: null }, providers: ["claude"] },
+  });
+});
+
+it("料金が null の番を挟むと、トークンには含め、料金の差は直前に料金があった番から求める", async () => {
+  seedConversation("main");
+  turn("main", 1, now - 8 * 24 * hour, 100, 3);
+  turn("main", 2, now - hour, 5, null);
+  turn("main", 3, now, 1, 4);
+
+  const response = await request();
+
+  const totals = { tokens5h: 18, tokens7d: 18, costUsd7d: 1 };
+  expect({ status: response.status, value: await response.json() }).toEqual({
+    status: 200,
+    value: {
+      now,
+      rateLimit: null,
+      projects: [{ projectId: "p", name: "在庫", total: totals, issues: [], withoutIssue: totals }],
+    },
   });
 });

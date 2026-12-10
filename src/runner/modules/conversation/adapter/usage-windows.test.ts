@@ -28,7 +28,7 @@ function fixture(previous?: UsageWindows) {
     removeTempHome(home);
   });
   const store = new SqliteConversationStore(database.sqlite, database.directories.state);
-  if (previous) store.saveUsageWindows(previous);
+  if (previous) store.saveUsageWindows(previous, "claude");
   const clock = { time: 1_000, now: () => clock.time, setTimeout: () => () => {} };
   const changes: UsageWindows[] = [];
   const warnings: { message: string; error: unknown }[] = [];
@@ -51,7 +51,7 @@ function fixture(previous?: UsageWindows) {
     changes,
     warnings,
     afterTurn: (result: Result<UsageWindowsAnswer, AgentError>) =>
-      query.afterTurn(session(result), warn),
+      query.afterTurn("claude", session(result), warn),
     calls: () => calls,
   };
 }
@@ -61,7 +61,7 @@ describe("番の終わりの利用量の問い合わせ", () => {
     const f = fixture();
     await f.afterTurn(answer());
     const expected = { fiveHour: null, sevenDay, observedAt: 1_000 };
-    expect({ saved: f.store.usageWindows(), changes: f.changes }).toEqual({
+    expect({ saved: f.store.usageWindows("claude"), changes: f.changes }).toEqual({
       saved: expected,
       changes: [expected],
     });
@@ -86,7 +86,7 @@ describe("番の終わりの利用量の問い合わせ", () => {
     await f.afterTurn(answer());
     expect({
       calls: f.calls(),
-      saved: f.store.usageWindows(),
+      saved: f.store.usageWindows("claude"),
       changes: f.changes,
       warnings: f.warnings,
     }).toEqual({
@@ -102,10 +102,11 @@ describe("番の終わりの利用量の問い合わせ", () => {
     const warnings: unknown[] = [];
     const query = new UsageWindowsQuery({ store: f.store, clock: f.clock, changed: () => {} });
     await query.afterTurn(
+      "claude",
       { usageWindows: () => Promise.reject(new Error("壊れた答え")) },
       (message, error) => warnings.push({ message, error }),
     );
-    expect({ warnings, saved: f.store.usageWindows() }).toEqual({
+    expect({ warnings, saved: f.store.usageWindows("claude") }).toEqual({
       warnings: [{ message: "利用量を問い合わせられませんでした。", error: "壊れた答え" }],
       saved: null,
     });
@@ -144,7 +145,7 @@ describe("番の終わりの利用量の問い合わせ", () => {
     };
     const f = fixture(previous);
     await f.afterTurn(result);
-    const saved = f.store.usageWindows();
+    const saved = f.store.usageWindows("claude");
     expect({ fiveHour: saved?.fiveHour, sevenDay: saved?.sevenDay }).toEqual(expected);
   });
 
@@ -152,7 +153,7 @@ describe("番の終わりの利用量の問い合わせ", () => {
     const previous = { fiveHour: null, sevenDay, observedAt: 1 };
     const f = fixture(previous);
     await f.afterTurn(answer());
-    expect({ saved: f.store.usageWindows(), changes: f.changes }).toEqual({
+    expect({ saved: f.store.usageWindows("claude"), changes: f.changes }).toEqual({
       saved: previous,
       changes: [],
     });
@@ -202,9 +203,10 @@ describe("利用枠のイベント", () => {
     const f = fixture(previous);
     recordRateLimitWindow(
       { store: f.store, clock: f.clock, changed: (windows) => f.changes.push(windows) },
+      "claude",
       event,
     );
-    const saved = f.store.usageWindows();
+    const saved = f.store.usageWindows("claude");
     expect({ fiveHour: saved?.fiveHour, sevenDay: saved?.sevenDay }).toEqual(expected);
   });
 
@@ -212,6 +214,7 @@ describe("利用枠のイベント", () => {
     const f = fixture();
     recordRateLimitWindow(
       { store: f.store, clock: f.clock, changed: (windows) => f.changes.push(windows) },
+      "claude",
       { ...rate, resetsAt: null },
     );
     const expected = {
@@ -219,9 +222,29 @@ describe("利用枠のイベント", () => {
       sevenDay: null,
       observedAt: 1_000,
     };
-    expect({ saved: f.store.usageWindows(), changes: f.changes }).toEqual({
+    expect({ saved: f.store.usageWindows("claude"), changes: f.changes }).toEqual({
       saved: expected,
       changes: [expected],
     });
   });
+});
+
+it("Claude Code の利用枠を取得した直後でも、Codex の利用枠を取得して別々に保存する", async () => {
+  const f = fixture();
+  const query = new UsageWindowsQuery({ store: f.store, clock: f.clock, changed: () => {} });
+  const warn = (message: string) => {
+    throw new Error(message);
+  };
+
+  await query.afterTurn("claude", { usageWindows: async () => answer() }, warn);
+  await query.afterTurn(
+    "codex",
+    {
+      usageWindows: async () => answer({ sevenDay: { percent: 12, resetsAt: null } }),
+    },
+    warn,
+  );
+
+  expect(f.store.usageWindows("claude")?.sevenDay?.percent).toBe(78);
+  expect(f.store.usageWindows("codex")?.sevenDay?.percent).toBe(12);
 });

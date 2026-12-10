@@ -1,3 +1,4 @@
+import type { Provider } from "../../../../shared/provider";
 import type { ConversationStore } from "../domain/conversation-store";
 import type { RateLimit } from "../domain/stop-reason";
 import { updateUsageWindows, type UsageWindowsDeps } from "./usage-windows";
@@ -12,6 +13,7 @@ export function recordRateLimit(store: ConversationStore, rate: RateLimit, now: 
 const windowKeys = { five_hour: "fiveHour", seven_day: "sevenDay" } as const;
 export function recordRateLimitWindow(
   deps: UsageWindowsDeps,
+  provider: Provider,
   rate: { rateLimitType: string | null; utilization: number | null; resetsAt: number | null },
 ): void {
   const key =
@@ -19,12 +21,12 @@ export function recordRateLimitWindow(
       ? windowKeys[rate.rateLimitType]
       : null;
   if (key === null || rate.utilization === null) return;
-  updateUsageWindows(deps, {
+  updateUsageWindows(deps, provider, {
     [key]: {
       percent: rate.utilization * 100,
       resetsAt:
         rate.resetsAt === null
-          ? (deps.store.usageWindows()?.[key]?.resetsAt ?? null)
+          ? (deps.store.usageWindows(provider)?.[key]?.resetsAt ?? null)
           : rate.resetsAt * 1000,
     },
   });

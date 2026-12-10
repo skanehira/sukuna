@@ -10,7 +10,10 @@ export function fork(
 ): Promise<Result<{ conversationId: string }, DeliveryError>> {
   return withConversationAdmission(this, id, "thread", callerCancelled, async (parent) => {
     if (parent.sessionId === null) return err(conflict());
-    const forked = await this.options.agent.fork(parent.sessionId, { dir: parent.cwd });
+    const forked = await this.options.agent.fork(parent.sessionId, {
+      dir: parent.cwd,
+      provider: parent.provider,
+    });
     if (forked.isErr()) return err({ code: "internal", message: forked.error.message });
     return this.start({
       ...input,

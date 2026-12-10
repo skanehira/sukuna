@@ -1,3 +1,4 @@
+import type { Provider } from "../provider";
 import type { WaitTaskView } from "../activity/background-wait";
 import type { PublicStatusLine } from "../status-line";
 import { z } from "zod";
@@ -127,6 +128,7 @@ export type PublicConversation = {
   issueId: string | null;
   parentConversationId: string | null;
   title: string;
+  provider: Provider;
   cwd: string;
   worktree: { id: string; name: string; branch: string } | null;
   runState: RunState;

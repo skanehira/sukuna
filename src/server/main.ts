@@ -132,7 +132,7 @@ const server = serve(
       }),
 
       design: createDesignDependencies(() => getDatabase().db, getRunnerLink, log),
-      usage: createUsageDependencies(() => getDatabase().db),
+      usage: createUsageDependencies(getDatabase),
       flowMetrics: createFlowMetricsDependencies(() => getDatabase().db),
       githubImport: createGithubImportDependencies(
         () => getDatabase().db,
@@ -153,7 +153,11 @@ const server = serve(
       ),
       projects: createProjectDependencies(getDatabase, {
         runner: getRunnerLink,
-        changed: (id) => getWsHub().notice({ kind: "project", project_id: id }),
+        changed: (id, providerChanged) => {
+          const hub = getWsHub();
+          hub.notice({ kind: "project", project_id: id });
+          if (providerChanged) hub.settingsChanged();
+        },
         notifications: {
           dismissProject: (id, at) => getWsHub().projectRemoved(id, at),
           restoreProject: (id) => getWsHub().projectRestored(id),

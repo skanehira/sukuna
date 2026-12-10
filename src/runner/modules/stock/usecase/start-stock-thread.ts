@@ -58,7 +58,10 @@ export async function startStockThread(
     )
       return fail(stockChanged.message);
     const parentActive = activeStates.includes(parent.runState);
-    const fork = await runtime.options.agent.fork(source.sessionId, { dir: source.cwd });
+    const fork = await runtime.options.agent.fork(source.sessionId, {
+      dir: source.cwd,
+      provider: source.provider,
+    });
     if (fork.isErr()) return fail(fork.error.message);
     const text = formatThreadQuestion({ ...item, stale }, parentActive);
     const expired = () => (cancelled() || runtime.closing ? cancelledStockSend : null);

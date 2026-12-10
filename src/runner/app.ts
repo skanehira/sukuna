@@ -37,6 +37,7 @@ import { ConversationRuntime } from "./modules/conversation/usecase/runtime";
 import { switchWorkspace } from "./modules/conversation/usecase/switch-workspace";
 import { recover } from "./modules/conversation/usecase/recover";
 import { SqliteConversationStore } from "./modules/conversation/adapter/sqlite-conversation-store";
+import { ProviderRouter } from "./modules/conversation/adapter/provider-router";
 import { ScriptedAgent } from "./modules/conversation/adapter/scripted-agent";
 import { ClaudeAgentSdk } from "./modules/conversation/adapter/claude-agent-sdk";
 import { createImageFiles } from "./modules/conversation/adapter/image-files";
@@ -95,15 +96,19 @@ export async function startRunnerApp(options: {
         ? new ScriptedAgent(
             agentScriptSchema.parse(JSON.parse(readFileSync(env.agentScript ?? "", "utf8"))),
           )
-        : new ClaudeAgentSdk(undefined, children.spawn, clock, (context, message, error) =>
-            log({
-              level: "warn",
-              component: "runner.agent",
-              message,
-              conversation_id: context.conversationId,
-              ...(context.issueId === null ? {} : { issue_id: context.issueId }),
-              error,
-            }),
+        : new ProviderRouter(
+            new ClaudeAgentSdk(undefined, children.spawn, clock, (context, message, error) =>
+              log({
+                level: "warn",
+                component: "runner.agent",
+                message,
+                conversation_id: context.conversationId,
+                ...(context.issueId === null ? {} : { issue_id: context.issueId }),
+                error,
+              }),
+            ),
+            undefined,
+            clock,
           ));
     const flowRepo = createStageRepository(database, () => clock.now());
     const allows = createFlowGate({

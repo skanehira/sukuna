@@ -333,7 +333,8 @@ Git のリポジトリは、直下に `.git` のディレクトリがあるも�
 ```json
 {
   "id": "01J...", "name": "shop-api", "path": "/Users/me/src/shop-api",
-  "usesGithub": true, "defaultBranch": "main", "model": null, "permissionMode": "bypassPermissions",
+  "usesGithub": true, "defaultBranch": "main", "provider": "claude",
+  "model": null, "permissionMode": "bypassPermissions",
   "autoStages": ["triage", "design", "impl"], "designMergeMode": "direct", "implConcurrency": 5,
   "confirmBeforeMergeDefault": false, "flowPaused": false, "globalFlowPaused": false, "stopTargetCount": 2
 }

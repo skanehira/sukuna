@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerModelsSchema, type Provider } from "../../shared/provider";
 import {
   pathCandidatesSchema,
   projectRegistrationResponseSchema,
@@ -52,6 +53,12 @@ export function createProjectSettingsApi(fetcher: typeof fetch) {
     },
     get: (id: string) =>
       request(projectPath(id), projectSettingsSchema, "プロジェクトの設定を読み込めませんでした"),
+    models: (provider: Provider) =>
+      request(
+        `/api/providers/${provider}/models`,
+        providerModelsSchema,
+        "モデルの一覧を読み込めませんでした",
+      ),
     register: (path: string) =>
       request(
         "/api/projects",

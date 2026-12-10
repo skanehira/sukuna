@@ -24,6 +24,7 @@ test("残りのある会話で閉じる前の確認を n でやめて指示を�
       projectName: project,
       kind: "chat",
       issueId: null,
+      provider: "claude",
       parentConversationId: null,
       title: "予約 API の壁打ち",
       cwd: "/fixture/shop-api",

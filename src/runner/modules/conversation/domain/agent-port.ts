@@ -2,7 +2,15 @@ import type { Result } from "neverthrow";
 import type { z } from "zod";
 import type { questionsSchema } from "../../../../shared/events";
 
+import type { ModelInfo, Provider } from "../../../../shared/provider";
+
 export type AgentError = { message: string };
+export const codexExecutionUnavailable = "Codex の実行はまだ使えません";
+export class CodexExecutionUnavailable extends Error {
+  constructor() {
+    super(codexExecutionUnavailable);
+  }
+}
 export type QuestionRequest = {
   requestId: string;
   questions: z.infer<typeof questionsSchema>;
@@ -30,11 +38,12 @@ export type AppTool = {
   ): Promise<{ text: string; isError: boolean }>;
 };
 export type OpenParams = {
+  provider: Provider;
   sessionId: string;
   resume: boolean;
-  resumeAt?: { sessionAt: string; dropsTurn: string };
+  resumeAt?: { sessionAt: string; dropsTurn: string; turnId?: string };
   cwd: string;
-  model: "opus" | "sonnet" | "haiku" | null;
+  model: string | null;
   permissionMode: "bypassPermissions" | "default" | "acceptEdits" | "plan";
   appendSystemPrompt: string;
   additionalDirectories?: string[];
@@ -45,7 +54,8 @@ export type OpenParams = {
   onPermission(req: PermissionRequest): Promise<PermissionDecision>;
 };
 export type CompleteParams = {
-  model: "haiku";
+  provider: Provider;
+  model: "small";
   system: string;
   prompt: string;
   title: string;
@@ -57,15 +67,17 @@ export interface AgentPort {
   open(params: OpenParams): AgentSession;
   fork(
     sessionId: string,
-    opts: { dir: string },
+    opts: { dir: string; provider: Provider },
   ): Promise<Result<{ sessionId: string }, AgentError>>;
   complete(
     params: CompleteParams,
   ): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, AgentError>>;
   commands(params: {
     cwd: string;
+    provider: Provider;
     harness?: { path: string };
   }): Promise<Result<Command[], AgentError>>;
+  models(provider: Provider): Promise<Result<ModelInfo[], AgentError>>;
 }
 export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
@@ -147,7 +159,7 @@ export type AgentOutput =
       parentToolUseId: string | null;
     }
   | { kind: "assistant_error"; error: string }
-  | { kind: "prompt_started"; uuid: string }
+  | { kind: "prompt_started"; uuid: string; turnId?: string }
   | {
       kind: "rate_limit";
       status: "allowed" | "allowed_warning" | "rejected";
@@ -191,7 +203,7 @@ export type AgentOutput =
       kind: "turn_end";
       subtype: string;
       usage: TokenUsage;
-      costUsd: number;
+      costUsd: number | null;
       durationMs: number;
       apiDurationMs: number;
       contextWindows: Record<string, number>;
@@ -201,7 +213,12 @@ export type AgentOutput =
     };
 
 export interface CommandCache {
-  remember(conversationId: string, projectId: string, commands: Command[]): void;
+  remember(
+    conversationId: string,
+    projectId: string,
+    provider: Provider,
+    commands: Command[],
+  ): void;
   clear(): void;
-  read(conversationId: string, projectId: string): Command[] | undefined;
+  read(conversationId: string, projectId: string, provider: Provider): Command[] | undefined;
 }

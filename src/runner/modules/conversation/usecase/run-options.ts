@@ -162,11 +162,22 @@ export class RunOptions {
       Promise.resolve(ok<PreparedDelivery>({ input }))
     );
   }
+  projectSettings(
+    conversation: Conversation,
+  ): Pick<OpenParams, "provider" | "model" | "permissionMode"> {
+    const project = this.store.projectOptions(conversation.projectId);
+    return {
+      provider: conversation.provider,
+      model: project.provider === conversation.provider ? project.model : null,
+      permissionMode: project.permissionMode,
+    };
+  }
   build(
     conversation: Conversation,
     harness: HarnessCurrent | null = null,
   ): Pick<
     OpenParams,
+    | "provider"
     | "cwd"
     | "model"
     | "permissionMode"
@@ -183,7 +194,7 @@ export class RunOptions {
       ...(harness ? { harness: { path: harness.path } } : {}),
       cwd: conversation.cwd,
       appTools: this.tools.all(conversation.kind),
-      ...this.store.projectOptions(conversation.projectId),
+      ...this.projectSettings(conversation),
       appendSystemPrompt: this.providers
         .map((provider) => provider(conversation, harness))
         .filter(Boolean)

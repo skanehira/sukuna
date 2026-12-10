@@ -1,3 +1,5 @@
+import type { Provider } from "../../../../shared/provider";
+
 export type SummaryInput = {
   questions: { id: string; text: string }[];
   entries: (
@@ -7,5 +9,5 @@ export type SummaryInput = {
 };
 
 export interface SummarizerPort {
-  summarize(input: SummaryInput, signal: AbortSignal): Promise<unknown>;
+  summarize(input: SummaryInput, signal: AbortSignal, provider: Provider): Promise<unknown>;
 }

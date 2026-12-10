@@ -3,7 +3,6 @@ import useSWR from "swr";
 import { startsAssistantResponse, type Answers } from "../../../shared/events";
 import { formatElapsed } from "../../../shared/inbox/elapsed";
 import { isSubagentRecord, recordOwners } from "../../../shared/conversation/subagents";
-import type { UsageWindows } from "../../../shared/status-line";
 import type { MotionPreference } from "../../components/working-line";
 import type { ConversationActions } from "../../lib/conversation/actions";
 import { ConversationApiError } from "../../lib/conversation/api";
@@ -31,6 +30,7 @@ import {
   type TabStorage,
 } from "../../lib/recap/read-tracking";
 import { formatStatusLine, statusLineElements } from "../../lib/status-line/format";
+import type { StatusLineSource, StatusLineValues } from "../../lib/status-line/use-status-line";
 import type { LifecycleApi } from "../../lib/lifecycle/api";
 import { remainingRows, type RemainingRow } from "../../lib/lifecycle/remaining-rows";
 import { stockMarks, type StockMark } from "../../lib/stock/marks";
@@ -73,9 +73,8 @@ export type PhoneConversationServices = {
     snapshot(this: void): boolean;
     subscribe(this: void, listener: () => void): () => void;
   };
-  windows: {
-    snapshot(this: void): UsageWindows | null;
-    subscribe(this: void, listener: () => void): () => void;
+  windows: Pick<StatusLineSource, "subscribe"> & {
+    snapshot(this: void): Pick<StatusLineValues, "usage" | "now">;
   };
   motion: MotionPreference;
   flash: (text: string) => void;
@@ -1301,7 +1300,10 @@ function ConversationStatus({
   connected: boolean;
 }) {
   const { services, store } = conversation;
-  const windows = useSyncExternalStore(services.windows.subscribe, services.windows.snapshot);
+  const { usage, now } = useSyncExternalStore(
+    services.windows.subscribe,
+    services.windows.snapshot,
+  );
   const { data: progress } = useSWR(
     services.progress && store.working() ? ["phone-progress", store.id] : null,
     () => services.progress!({ kind: "conversation", id: store.id }),
@@ -1327,8 +1329,9 @@ function ConversationStatus({
       }
       text={formatStatusLine({
         conversation: store.state.data?.statusLine ?? null,
-        windows,
-        now: services.env.now(),
+        conversationProvider: store.state.data?.conversation.provider,
+        ...usage,
+        now,
       })}
     />
   );
@@ -1543,7 +1546,10 @@ function ConversationView({
     services.connection.subscribe,
     services.connection.snapshot,
   );
-  const windows = useSyncExternalStore(services.windows.subscribe, services.windows.snapshot);
+  const { usage, now } = useSyncExternalStore(
+    services.windows.subscribe,
+    services.windows.snapshot,
+  );
   const data = store.state.data!;
   const heading = title(data);
   const working = store.working();
@@ -1719,8 +1725,9 @@ function ConversationView({
         <StatusSheet
           elements={statusLineElements({
             conversation: data.statusLine ?? null,
-            windows,
-            now: services.env.now(),
+            conversationProvider: data.conversation.provider,
+            ...usage,
+            now,
           })}
           onClose={navigation.closeSheet}
         />
