@@ -103,7 +103,9 @@ class PhoneConversation {
   unsent: string | null = null;
   imagesLost = false;
   sending = false;
+  sendingNow = false;
   retracting = false;
+  resuming = false;
   private messageId: string | null = null;
   private reply: Reply | null = null;
   private readonly uploads = new Set<Promise<void>>();
@@ -140,7 +142,14 @@ class PhoneConversation {
         },
         undo: {
           resume: async () => {
-            await actions.resume(store.id);
+            this.resuming = true;
+            this.changed();
+            try {
+              await actions.resume(store.id);
+            } finally {
+              this.resuming = false;
+              this.changed();
+            }
             void store.refresh().catch(() => {});
           },
           retract: async () => {
@@ -378,10 +387,9 @@ class PhoneConversation {
         });
     }
   }
-  private undoableReply(interrupt: boolean): boolean {
+  private undoableReply(): boolean {
     const data = this.store.state.data;
     return (
-      !interrupt &&
       data !== null &&
       (data.conversation.kind === "chat" || data.conversation.kind === "thread") &&
       !this.store.working() &&
@@ -389,27 +397,43 @@ class PhoneConversation {
       data.backgroundWait === null
     );
   }
-  async send(interrupt: boolean): Promise<void> {
+  async send(): Promise<void> {
     if (this.retracting) return this.notify(retractPending);
     const content = this.store.draft.content();
-    const queue = this.store.state.data?.queue ?? [];
-    if (!content.text.trim() && !content.images.length && !(interrupt && queue.length)) return;
+    if (!content.text.trim() && !content.images.length) return;
     const reply: Reply = {
       clientMessageId: null,
       delivery: Promise.resolve({ queued: false }),
     };
-    reply.delivery = this.deliver(content, interrupt, reply);
+    reply.delivery = this.deliver(content, reply);
     this.reply = reply;
-    this.undo.dispatch({
-      type: "request",
-      operation: "reply",
-      undoable: this.undoableReply(interrupt),
-    });
+    this.undo.dispatch({ type: "request", operation: "reply", undoable: this.undoableReply() });
     await reply.delivery.catch(() => {});
+  }
+  async sendQueueNow(): Promise<void> {
+    const delivery = this.deliverQueue();
+    this.reply = { clientMessageId: null, delivery };
+    this.undo.dispatch({ type: "request", operation: "reply", undoable: false });
+    await delivery.catch(() => {});
+  }
+  private async deliverQueue(): Promise<{ queued: boolean }> {
+    this.sendingNow = true;
+    this.changed();
+    try {
+      const { result } = await this.services.actions.send(
+        this.store.id,
+        { text: "", images: [] },
+        { interrupt: true, clientMessageId: this.services.env.id() },
+      );
+      void this.store.refresh().catch(() => {});
+      return { queued: result === "queued" };
+    } finally {
+      this.sendingNow = false;
+      this.changed();
+    }
   }
   private async deliver(
     content: ReturnType<ConversationStore["draft"]["content"]>,
-    interrupt: boolean,
     reply: Pick<Reply, "clientMessageId">,
   ): Promise<{ queued: boolean }> {
     this.cancelSave?.();
@@ -425,7 +449,7 @@ class PhoneConversation {
       const sentMessageId = this.messageId;
       reply.clientMessageId = sentMessageId;
       const { result } = await this.services.actions.send(this.store.id, content, {
-        interrupt,
+        interrupt: false,
         clientMessageId: sentMessageId,
       });
       if (this.messageId === sentMessageId) this.messageId = null;
@@ -954,7 +978,6 @@ function Composer({
   const store = conversation.store;
   const sheet = useSyncExternalStore(navigation.subscribe, navigation.sheet);
   const content = store.draft.content();
-  const working = store.working();
   const lines = content.text.split("\n").length;
   const upload = async (files: FileList | null) => {
     navigation.closeSheet();
@@ -986,26 +1009,14 @@ function Composer({
           className="min-h-11 flex-1 resize-none rounded border border-line px-2 py-2 text-base disabled:opacity-50"
           onChange={(event) => conversation.edit(event.target.value)}
         />
-        <div className="flex flex-col gap-1">
-          {working ? (
-            <button
-              type="button"
-              disabled={conversation.sending || conversation.retracting}
-              className="h-11 rounded border border-line px-2 text-[13px] text-wait disabled:opacity-50"
-              onClick={() => void conversation.send(true)}
-            >
-              止めて送る
-            </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={conversation.sending || conversation.retracting}
-            className="h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
-            onClick={() => void conversation.send(false)}
-          >
-            送る
-          </button>
-        </div>
+        <button
+          type="button"
+          disabled={conversation.sending || conversation.sendingNow || conversation.retracting}
+          className="h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
+          onClick={() => void conversation.send()}
+        >
+          送る
+        </button>
       </div>
       {conversation.unsent ? (
         <p role="alert" className="px-1 pt-1 text-[13px] text-wait">
@@ -1302,20 +1313,30 @@ function Timeline({
       {queue.map((item) => (
         <div
           key={item.id}
-          className="mx-4 my-2 flex items-start gap-2 rounded-lg border border-dashed border-line p-2"
+          className="mx-4 my-2 flex flex-wrap items-start gap-2 rounded-lg border border-dashed border-line px-2 pt-2"
         >
           <span className="shrink-0 rounded bg-raised px-1 text-xs text-muted">
             届いていない指示
           </span>
           <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-[15px]">{item.text}</p>
-          <button
-            type="button"
-            disabled={conversation.retracting}
-            className="h-11 shrink-0 px-2 text-[13px] text-accent disabled:opacity-50"
-            onClick={() => void conversation.deleteQueue(item.id)}
-          >
-            取り消す
-          </button>
+          <div className="flex basis-full justify-end gap-1">
+            <button
+              type="button"
+              disabled={conversation.sendingNow || conversation.retracting || conversation.resuming}
+              className="h-11 min-w-11 px-2 text-[13px] font-bold text-accent disabled:opacity-50"
+              onClick={() => void conversation.sendQueueNow()}
+            >
+              {queue.length > 1 ? `${queue.length} 件を今すぐ送る` : "今すぐ送る"}
+            </button>
+            <button
+              type="button"
+              disabled={conversation.sendingNow || conversation.retracting}
+              className="h-11 min-w-11 px-2 text-[13px] text-accent disabled:opacity-50"
+              onClick={() => void conversation.deleteQueue(item.id)}
+            >
+              取り消す
+            </button>
+          </div>
         </div>
       ))}
       <div
