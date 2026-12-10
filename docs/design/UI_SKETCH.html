@@ -2460,14 +2460,27 @@ function PImgs({ list, num = true, right = false, onOpen, mark }) {
     </div>
   );
 }
-function PViewer({ list, k, setK, onClose }) {
-  const [w, h, c] = list[k];
+/* diagram のときは Mermaid の図の並び (phone.md「図のビューア」)。名前とボタンの語を替え、図の後ろに ground の地を敷いて、画面に収まる大きさまで広げる */
+function PViewer({ list, k, setK, onClose, diagram = false }) {
+  const what = diagram ? "図" : "画像";
+  const src = diagram ? "data:image/svg+xml;utf8," + encodeURIComponent(mermaidSvg(list[k])) : P_SHOT(...list[k]);
   return (
-    <div data-sketch-change="phone-img:画像のビューア" className="absolute inset-0 z-30 bg-black flex flex-col text-white" role="dialog" aria-label="画像のビューア">
-      <div className="h-12 shrink-0 flex items-center justify-between px-3"><span className="font-mono text-[14px]">画像 {k + 1} / {list.length}</span><button className="h-11 min-w-11 px-2 text-[15px] font-bold" onClick={onClose}>閉じる</button></div>
-      <div className="flex-1 min-h-0 grid place-items-center px-2"><img src={P_SHOT(w, h, c)} alt={`画像 ${k + 1} / ${list.length}`} className="max-w-full max-h-full object-contain" /></div>
-      {list.length > 1 && <div className="h-14 shrink-0 flex items-center justify-between px-3"><button aria-label="前の画像" disabled={k === 0} className="w-11 h-11 rounded-full border border-white/40 text-[20px] disabled:opacity-30" onClick={() => setK(k - 1)}>‹</button><span /><button aria-label="次の画像" disabled={k === list.length - 1} className="w-11 h-11 rounded-full border border-white/40 text-[20px] disabled:opacity-30" onClick={() => setK(k + 1)}>›</button></div>}
+    <div data-sketch-change={diagram ? "94:図のビューア" : "phone-img:画像のビューア"} className="absolute inset-0 z-30 bg-black flex flex-col text-white" role="dialog" aria-label="画像のビューア">
+      <div className="h-12 shrink-0 flex items-center justify-between px-3"><span className="font-mono text-[14px]">{what} {k + 1} / {list.length}</span><button className="h-11 min-w-11 px-2 text-[15px] font-bold" onClick={onClose}>閉じる</button></div>
+      <div className="flex-1 min-h-0 grid place-items-center px-2">{diagram
+        ? <img src={src} alt={`図 ${k + 1} / ${list.length}`} className="h-full w-auto max-w-full object-contain rounded bg-ground" />
+        : <img src={src} alt={`画像 ${k + 1} / ${list.length}`} className="max-w-full max-h-full object-contain" />}</div>
+      {list.length > 1 && <div className="h-14 shrink-0 flex items-center justify-between px-3"><button aria-label={`前の${what}`} disabled={k === 0} className="w-11 h-11 rounded-full border border-white/40 text-[20px] disabled:opacity-30" onClick={() => setK(k - 1)}>‹</button><span /><button aria-label={`次の${what}`} disabled={k === list.length - 1} className="w-11 h-11 rounded-full border border-white/40 text-[20px] disabled:opacity-30" onClick={() => setK(k + 1)}>›</button></div>}
     </div>
+  );
+}
+/* Mermaid の図の枠 (phone.md「図の枠」)。高さ 16rem に揃え、図は縦横比を保って収める。ブロックのコードの行は出さない */
+const P_DIAGRAMS = [MERMAID_STEPS];
+function PDiagram({ steps, onOpen }) {
+  return (
+    <button data-sketch-change="94:Mermaid の図の枠" onClick={onOpen} aria-label="図 1 / 1" className="block w-full h-64 rounded-md border border-line bg-ground select-none">
+      <img src={"data:image/svg+xml;utf8," + encodeURIComponent(mermaidSvg(steps))} alt="" className="mx-auto h-full max-w-full object-contain" />
+    </button>
   );
 }
 const P_AI = [
@@ -2499,7 +2512,7 @@ function Phone() {
   const [reply, setReply] = useState(null);
   const [sheet, setSheet] = useState(() => once("phone.sheet"));
   /* 画像のビューア: 並びと見ている画像。URL を変えずに開く */
-  const [viewer, setViewer] = useState(() => (once("phone.viewer") ? { list: P_SHOTS.tool, k: 0 } : null));
+  const [viewer, setViewer] = useState(() => { const v = once("phone.viewer"); return v === "diagram" ? { list: P_DIAGRAMS, k: 0, diagram: true } : v ? { list: P_SHOTS.tool, k: 0 } : null; });
   const [attached, setAttached] = useState(() => (once("phone.attach") ? [[1280, 800, "#0891b2"], [1170, 2532, "#db2777"]] : []));
   useEffect(() => { syncScreen(); }, [stack]);
   const [note, setNote] = useState("");
@@ -2590,7 +2603,7 @@ function Phone() {
     ...ISSUES.filter((i) => i.project === pid && !["完了", "取り下げ"].includes(i.state)).map((i) => LIST.find((x) => x.title.startsWith(`#${i.id} `)) || { title: `#${i.id} ${i.title}`, why: i.why || i.state, project: pid, ago: i.ago, sect: i.state, go: issueGo(i) })];
   return (
     <div className="mx-auto w-full max-w-[390px] h-[800px] rounded-[2rem] border border-line bg-ground shadow-overlay overflow-hidden flex flex-col relative">
-      {viewer && <PViewer list={viewer.list} k={viewer.k} setK={(k) => setViewer((v) => ({ ...v, k }))} onClose={() => setViewer(null)} />}
+      {viewer && <PViewer list={viewer.list} k={viewer.k} diagram={viewer.diagram} setK={(k) => setViewer((v) => ({ ...v, k }))} onClose={() => setViewer(null)} />}
       {s.p === "inbox" && (<>
         <Top title="一覧" right={plus} />
         <div className="flex-1 overflow-auto">
@@ -2637,6 +2650,8 @@ function Phone() {
             </div>
             <p className="select-text">予約の画面は次のとおりです。<br /><span className="text-muted select-none">[画像: 予約の画面]</span></p>
             <PImgs list={P_SHOTS.md} num={false} mark="phone-img:Markdown の画像" onOpen={(k) => setViewer({ list: P_SHOTS.md, k })} />
+            <p className="select-text">予約の流れは次のとおりです。</p>
+            <PDiagram steps={P_DIAGRAMS[0]} onOpen={() => setViewer({ list: P_DIAGRAMS, k: 0, diagram: true })} />
             <Diff file="docs/design/features/stock.md" rows={["12 - 在庫は出荷時に減らす。", "12 + 在庫は予約の作成時に引き当て、出荷時に減らす。", "13 + 引き当ては 30 分で期限切れになる。"]} />
             <div id="pq1" className="rounded-lg bg-surface border border-line p-3">
               <p className="font-bold">{CONV[at("q1")].t}</p>
@@ -3018,6 +3033,7 @@ const SKETCH_VIEWS = {
   "phone-chat--sent": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sent": "期限は設定で変えられるようにして" } }),
   "phone-chat--images": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.attach": true } }),
   "phone-chat--image-viewer": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.viewer": true } }),
+  "phone-chat--diagram-viewer": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.viewer": "diagram" } }),
   "phone-chat--select": phone([{ p: "chat", x: LIST[1] }], { once: { "phone.sel": "p1", "phone.selText": "在庫が足りないときは、予約を作らずにエラーを返します。" } }),
   "phone-chat--offline": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.draft": "期限は設定で変えられるようにして" }, once: { "phone.offline": true } }),
   "phone-chat--stock": phone([{ p: "chat", x: LIST[1] }], { keep: { "phone.stock": [{ id: "p2", kind: "指示", text: "期限は設定で変えられるようにして" }, { id: "p1", kind: "質問", text: "在庫が足りないときの応答は?" }] }, once: { "phone.sheet": "stock" } }),
