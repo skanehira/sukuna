@@ -21,7 +21,7 @@
 - 会話は、始めたときのプロバイダーで最後まで動く。スレッドは元の会話のプロバイダーを継ぐ (BR-129)
 - プロバイダーを替えると、そのプロジェクトのモデルはプロバイダーの既定に戻る (BR-129)
 - 質問、許可の確認、停止、割り込み、スレッド、発言の取り消し、アプリのツール、ハーネスの読み込みは、どちらのプロバイダーでも同じ操作で使える (BR-130)
-- 題名の要約と質問の一覧の更新も、その会話のプロバイダーで行う。Claude Code を入れていない Mac でも、Codex だけで動く (BR-130)
+- 題名の要約も、その会話のプロバイダーで行う。Claude Code を入れていない Mac でも、Codex だけで動く (BR-130)
 - Codex の会話では、料金の目安、タイムライン、サブエージェントの中の発言を出さない。Codex は料金を知らせず、タイムラインは Claude Code のプラグインのファイルを読む機能だからである
 - 既定のプロバイダーは Claude Code である
 
@@ -65,7 +65,7 @@
 | 会話の実行を開く (新しい会話、再開、開き直し、分岐した直後) で、会話の `provider` がプロジェクトと同じ | 会話の `provider` | プロジェクトの `model`。null ならプロバイダーの既定 |
 | 会話の実行を開く で、会話の `provider` がプロジェクトと違う | 会話の `provider` | null (プロバイダーの既定) |
 | 分岐 (`fork`) | 元の会話の `provider` | (開かない) |
-| 1 回きりの呼び出し (題名の要約、番ごとの更新) | 対象の会話の `provider` | 下の「小さいモデル」 |
+| 1 回きりの呼び出し (題名の要約) | 対象の会話の `provider` | 下の「小さいモデル」 |
 | 一覧だけを取る呼び出し (スキルの候補) | 対象の会話の `provider` | (使わない) |
 | モデルの一覧 (設定の画面) | 問い合わせたプロバイダー | (使わない) |
 
@@ -85,7 +85,7 @@
 
 決定: Codex の小さいモデルは、モデルの一覧の既定のモデルを、最も低い effort で使う
 理由: Codex のモデルの名前は版とアカウントで変わり、決まった名前で指すと動かなくなる。既定のモデルは必ず一覧にある
-採らなかった案: モデルの名前をアプリに書く (モデルが一覧から消えると、題名と質問の一覧の更新が止まる)。設定の画面に小さいモデルの行を足す (行が増え、開発者が選ぶ手間が増える)
+採らなかった案: モデルの名前をアプリに書く (モデルが一覧から消えると、題名の要約が止まる)。設定の画面に小さいモデルの行を足す (行が増え、開発者が選ぶ手間が増える)
 
 ### モデルの一覧
 
@@ -288,7 +288,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | 呼び出しの `provider` で実物を選ぶ `AgentPort` | アダプター | `src/runner/modules/conversation/adapter/provider-router.ts` | 作る |
 | 会話の行を作るときの `provider` の決め方と、実行を開くときのモデルの決め方 (「プロバイダーとモデルの選び方」) | ユースケース | `src/runner/modules/conversation/usecase/start.ts`、`src/runner/modules/conversation/usecase/run-options.ts`、`src/runner/modules/conversation/usecase/fork.ts` | 足す |
 | 会話の `provider` の読み書き → conversations | アダプター | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/runner/modules/conversation/domain/conversation-store.ts` | 足す |
-| 小さいモデルの呼び出しに会話の `provider` を渡す | ユースケース | `src/runner/modules/conversation/usecase/summarize-title.ts`、`src/runner/modules/recap/adapter/summarizer.ts` | 足す |
+| 小さいモデルの呼び出しに会話の `provider` を渡す | ユースケース | `src/runner/modules/conversation/usecase/summarize-title.ts` | 足す |
 | スキルの一覧の覚え方を、プロジェクトとプロバイダーの組で分ける | アダプター | `src/runner/modules/conversation/adapter/command-cache.ts` | 足す |
 | app-server のプロセスの起動、JSON-RPC の読み書き、要求への応答 | アダプター | `src/runner/modules/conversation/adapter/codex-rpc.ts` | 作る |
 | Codex の実物 (`AgentPort` の各操作、スレッドの設定、許可の扱いの写し方、質問と許可の確認、アプリのツール、ハーネスの渡し方、利用枠) | アダプター | `src/runner/modules/conversation/adapter/codex-app-server.ts` | 作る |
@@ -337,7 +337,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | （US-088）Codex の会話から分岐したスレッドは、元の会話の文脈を持って Codex で動く | 単体 |
 | （US-088）Codex の会話で送った発言を取り消すと、AI の文脈からもその発言が消える | 単体 |
 | （US-088）ハーネスを設定すると、Codex の会話にもその版のスキルが渡り、端末用に入れたハーネスのスキルは止められる | 単体 |
-| （US-088）Codex の会話の題名と質問の一覧は、Claude Code を呼ばずに Codex の小さいモデルで作られる | 単体 |
+| （US-088）Codex の会話の題名は、Claude Code を呼ばずに Codex の小さいモデルで作られる | 単体 |
 | （US-088）Codex の会話が利用枠切れで止まると、会話は利用枠切れになり、戻る時刻のあとに自動で再開する | 単体 |
 
 E2E 対象動線: （US-088）設定の画面でプロジェクトのプロバイダーを Codex に替えると、モデルの行が `Codex の既定` に戻り、選択肢が Codex のモデルの一覧に替わる
