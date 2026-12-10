@@ -37,6 +37,16 @@ test("（US-029）スマホで AI の質問に答えるか指示を送ると、A
   const options = page.getByRole("group", { name: "Q1" });
   await expect(options).toBeVisible();
   await capture(page, "会話を開くと AI の質問が出る");
+  // 質問文は枠線の上に重ねず、枠の内側に置く。重なると、折り返した質問文を枠線が横切る。
+  const frame = await options.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const text = element.querySelector("legend")!.getBoundingClientRect();
+    return {
+      textTop: text.top,
+      borderBottom: box.top + parseFloat(getComputedStyle(element).borderTopWidth),
+    };
+  });
+  expect(frame.textTop).toBeGreaterThanOrEqual(frame.borderBottom);
 
   await options.getByRole("button", { name: "30 分" }).click();
   await expect(options.getByRole("button", { name: "✓ 30 分" })).toBeVisible();

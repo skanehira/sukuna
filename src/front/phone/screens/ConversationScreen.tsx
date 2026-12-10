@@ -596,10 +596,11 @@ function QuestionBlock({
           aria-label={`Q${index + 1}`}
           className="rounded-lg border border-line bg-surface p-3"
         >
-          <legend className="px-1 text-[15px] font-bold">
+          {/* 浮かせると、折り返した質問文が枠線の上に重ならず、枠の内側に入る */}
+          <legend className="float-left w-full text-[15px] font-bold">
             Q{index + 1}. {item.question}
           </legend>
-          <div className="mt-2 flex flex-col gap-2">
+          <div className="clear-both flex flex-col gap-2 pt-2">
             {item.options.map((option) => {
               const selected = answers[index]?.choices.includes(option.label) ?? false;
               return (
@@ -615,8 +616,8 @@ function QuestionBlock({
                 >
                   {selected ? "✓ " : ""}
                   {option.label}
-                  {/推奨|recommended/i.test(`${option.label} ${option.description ?? ""}`) &&
-                  !option.label.includes("推奨") ? (
+                  {/推奨|recommended/i.test(option.description ?? "") &&
+                  !/推奨|recommended/i.test(option.label) ? (
                     <span className="ml-2 text-xs text-accent">推奨</span>
                   ) : null}
                 </button>

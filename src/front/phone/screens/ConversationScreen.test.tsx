@@ -864,6 +864,24 @@ it("（US-057）PC で書きかけた入力は、スマホで同じ会話を開�
   expect(screen.getByRole("textbox", { name: "返事" })).toHaveValue("PC で書いた続き");
 });
 
+it("選択肢の名前に推奨と書いてあれば推奨の印を重ねず、説明だけに書いてあれば印を付ける", async () => {
+  const asked = question(2, ["各行に出す (Recommended)", "並びの最後に 1 つだけ"]) as {
+    payload: { questions: { options: { label: string; description: string }[] }[] };
+  };
+  asked.payload.questions[0]!.options[1]!.description = "推奨";
+  const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
+    userMessage(1, "決めて"),
+    asked as never,
+  ]);
+  await open(fixture);
+
+  expect(
+    within(screen.getByRole("group", { name: "Q1" }))
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["各行に出す (Recommended)", "並びの最後に 1 つだけ推奨"]);
+});
+
 it("（US-057）PC で AI の質問に答えると、スマホでもその質問は回答済みになり、選んだ選択肢に印が付く", async () => {
   const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
     userMessage(1, "期限を決めて"),
