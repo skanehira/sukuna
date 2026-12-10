@@ -153,8 +153,10 @@ test("（US-014）画像が 3 枚あるツールの結果を開くと、画像�
   const one = await shownImage(dialog, "画像 1 / 3");
   await page.keyboard.press("h");
   await expect(dialog).toHaveAccessibleName("画像 1 / 3");
+  await capture(page, "h で 1 枚目まで替え、1 枚目でもう一度 h を押しても画像 1 / 3 のままの状態");
   await page.keyboard.press("l");
   const back = await shownImage(dialog, "画像 2 / 3");
+  await capture(page, "l で 2 枚目に戻り、モーダルに画像 2 / 3 が出た状態");
   expect({
     distinct: new Set([one, two, three]).size,
     back: back === two,
