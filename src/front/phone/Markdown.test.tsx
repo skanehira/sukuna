@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vite-plus/test";
-import { Markdown } from "./Markdown";
+import { SWRConfig } from "swr";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { diagramImageUrl } from "../lib/files/markdown-mermaid";
+import { DiagramRenderer, Markdown } from "./Markdown";
 
 afterEach(() => cleanup());
 
@@ -267,3 +269,155 @@ it.each([
     }
   },
 );
+
+describe("Mermaid の図", () => {
+  const svgs: Record<string, string> = {
+    "graph TD": '<svg viewBox="0 0 200 100"><text>TD</text></svg>',
+    "graph LR": '<svg viewBox="0 0 300 100"><text>LR</text></svg>',
+  };
+  const drawing = () => {
+    const waiting = new Map<string, () => void>();
+    const draw = (code: string) =>
+      new Promise<string>((resolve, reject) => {
+        waiting.set(code, () =>
+          svgs[code] === undefined ? reject(new Error("Parse error")) : resolve(svgs[code]),
+        );
+      });
+    const finish = async (code: string) => {
+      await act(async () => waiting.get(code)!());
+    };
+    return { draw, finish };
+  };
+  const show = (
+    text: string,
+    draw: (code: string) => Promise<string>,
+    props: Partial<Parameters<typeof Markdown>[0]> = {},
+  ) =>
+    render(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <DiagramRenderer value={draw}>
+          <Markdown text={text} imageConversation={null} onOpenImages={() => {}} {...props} />
+        </DiagramRenderer>
+      </SWRConfig>,
+    );
+  const shown = (container: HTMLElement) =>
+    [...container.firstElementChild!.children].map((child) =>
+      child.querySelector("img")
+        ? `[${child.querySelector("button")?.getAttribute("aria-label")}: ${child.querySelector("img")!.getAttribute("src")}]`
+        : child.textContent,
+    );
+
+  it("描いているあいだは枠に「Mermaid の図を描いています」を出し、押せるボタンにしない", () => {
+    const { draw } = drawing();
+    const { container } = show("```mermaid\ngraph TD\n```", draw);
+
+    expect({
+      shown: shown(container),
+      buttons: screen.queryAllByRole("button").length,
+    }).toEqual({ shown: ["Mermaid の図を描いています"], buttons: 0 });
+  });
+
+  it("描けない図は枠に理由を出してボタンにせず、図を押すと、同じかたまりの描き終えた図だけをソースの順にビューアに並べて押した図から出す", async () => {
+    const { draw, finish } = drawing();
+    const open = vi.fn();
+    const { container } = show(
+      "```mermaid\ngraph TD\n```\n```mermaid\ngraph ??\n```\n```mermaid\ngraph LR\n```",
+      draw,
+      { onOpenImages: open },
+    );
+    await finish("graph TD");
+    await finish("graph ??");
+    await finish("graph LR");
+
+    fireEvent.click(screen.getByRole("button", { name: "図 2 / 2" }));
+
+    const urls = [diagramImageUrl(svgs["graph TD"]), diagramImageUrl(svgs["graph LR"])];
+    expect({ shown: shown(container), opened: open.mock.calls }).toEqual({
+      shown: [
+        `[図 1 / 2: ${urls[0]}]`,
+        "Mermaid の図を描けませんでした: Parse error",
+        `[図 2 / 2: ${urls[1]}]`,
+      ],
+      opened: [
+        [
+          [
+            { url: urls[0], alt: "図 1 / 2" },
+            { url: urls[1], alt: "図 2 / 2" },
+          ],
+          1,
+          "diagram",
+        ],
+      ],
+    });
+  });
+
+  it("同じかたまりの図の一部だけを描き終えたら、残りの図を待たずに、その図だけを描き終えた図の数で名付けたボタンにし、押すとその図だけをビューアに出す", async () => {
+    const { draw, finish } = drawing();
+    const open = vi.fn();
+    const { container } = show("```mermaid\ngraph TD\n```\n```mermaid\ngraph LR\n```", draw, {
+      onOpenImages: open,
+    });
+    await finish("graph TD");
+
+    fireEvent.click(screen.getByRole("button", { name: "図 1 / 1" }));
+
+    const url = diagramImageUrl(svgs["graph TD"]);
+    expect({ shown: shown(container), opened: open.mock.calls }).toEqual({
+      shown: [`[図 1 / 1: ${url}]`, "Mermaid の図を描いています"],
+      opened: [[[{ url, alt: "図 1 / 1" }], 0, "diagram"]],
+    });
+  });
+
+  it("同じかたまりの図の一部だけを描き終えたら、書きかけで図が増えても、その図だけを描き終えた図の数で名付けたボタンにし、押すとその図だけをビューアに出す", async () => {
+    const { draw, finish } = drawing();
+    const open = vi.fn();
+    const twoBlocks = "```mermaid\ngraph TD\n```\n```mermaid\ngraph LR\n```";
+    const { container, rerender } = show(twoBlocks, draw, { onOpenImages: open });
+    await finish("graph TD");
+    rerender(
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <DiagramRenderer value={draw}>
+          <Markdown
+            text={`${twoBlocks}\n\`\`\`mermaid\ngraph ZZ\n\`\`\``}
+            imageConversation={null}
+            onOpenImages={open}
+          />
+        </DiagramRenderer>
+      </SWRConfig>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "図 1 / 1" }));
+
+    const url = diagramImageUrl(svgs["graph TD"]);
+    expect({ shown: shown(container), opened: open.mock.calls }).toEqual({
+      shown: [`[図 1 / 1: ${url}]`, "Mermaid の図を描いています", "Mermaid の図を描いています"],
+      opened: [[[{ url, alt: "図 1 / 1" }], 0, "diagram"]],
+    });
+  });
+
+  it("閉じたブロックは開きから閉じのフェンスまでの行を図の枠に替え、替えた行も行の数え方に残して、後ろの行と閉じていないブロックのコードの行を元の行の位置で引用に使い、替えた行の最初の印を枠の左に出す", async () => {
+    const { draw, finish } = drawing();
+    const marks: Record<number, string> = { 2: "?", 3: "!" };
+    const { container } = show("前\n```mermaid\ngraph TD\n```\n後\n~~~mermaid\ngraph LR", draw, {
+      quoteLine: (line) => line + 10,
+      markOf: (line) => marks[line],
+    });
+    await finish("graph TD");
+
+    expect({
+      lines: [...container.querySelectorAll("[data-quote-line]")].map((line) => [
+        line.getAttribute("data-quote-line"),
+        line.textContent,
+      ]),
+      frame: screen.getByRole("button", { name: "図 1 / 1" }).parentElement!.textContent,
+    }).toEqual({
+      lines: [
+        ["10", "前"],
+        ["14", "後"],
+        ["15", ""],
+        ["16", "graph LR"],
+      ],
+      frame: "?",
+    });
+  });
+});

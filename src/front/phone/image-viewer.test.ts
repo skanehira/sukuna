@@ -1,10 +1,17 @@
 import { expect, it } from "vite-plus/test";
-import { touchEnded, viewerGesture, type ViewerFrame, type ViewerView } from "./image-viewer";
+import {
+  diagramScaleLimit,
+  touchEnded,
+  viewerGesture,
+  type ViewerFrame,
+  type ViewerView,
+} from "./image-viewer";
 
 const frame: ViewerFrame = {
   count: 3,
   image: { width: 300, height: 200 },
   view: { width: 400, height: 800 },
+  limit: 4,
 };
 const fit: ViewerView = { index: 1, scale: 1, x: 0, y: 0 };
 const zoomed: ViewerView = { index: 1, scale: 2, x: 0, y: 0 };
@@ -15,6 +22,15 @@ it.each([
   { label: "4 倍より大きく", scale: 4.5, expected: 4 },
 ])("2 本の指で $label 変えると、拡大率は $expected 倍になる", ({ scale, expected }) => {
   expect(viewerGesture(fit, { kind: "pinch", scale }, frame)).toEqual({ ...fit, scale: expected });
+});
+
+it.each([
+  { label: "元の大きさの 2 倍で出す拡大率が 4 倍より小さい図は、4 倍", fitted: 600, expected: 4 },
+  { label: "1 倍の大きさがまだ測れない図は、4 倍", fitted: 0, expected: 4 },
+])("図の拡大率の上限は、$label (元の幅 1000px)", ({ fitted, expected }) => {
+  expect(
+    diagramScaleLimit({ width: 1000, height: 2500 }, { width: fitted, height: fitted * 2.5 }),
+  ).toBe(expected);
 });
 
 it("拡大した画像を 2 本の指で 1 倍まで狭めると、ずらした位置も真ん中に戻る", () => {

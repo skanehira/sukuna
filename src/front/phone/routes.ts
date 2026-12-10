@@ -95,7 +95,8 @@ export type PhoneSheet =
   | "prompt";
 
 export type ViewerImage = { url: string; alt: string };
-export type ViewerOpening = { images: readonly ViewerImage[]; index: number };
+export type ViewerKind = "diagram";
+export type ViewerOpening = { images: readonly ViewerImage[]; index: number; kind?: ViewerKind };
 
 export type PhoneNavigation = {
   current(this: void): string;
@@ -107,7 +108,7 @@ export type PhoneNavigation = {
   openOverlay(this: void, overlay: PhoneOverlay): void;
   openSheet(this: void, sheet: PhoneSheet): void;
   closeSheet(this: void): void;
-  openViewer(this: void, images: readonly ViewerImage[], index: number): void;
+  openViewer(this: void, images: readonly ViewerImage[], index: number, kind?: ViewerKind): void;
   closeViewer(this: void): void;
   replace(this: void, url: string, options?: { focusInput: boolean }): void;
   takeInputFocus(this: void): boolean;
@@ -201,9 +202,9 @@ export function createHistoryNavigation(browser: HistoryWindow, load = ""): Phon
       else replace(current());
     },
     viewer: () => (viewerOpen() ? viewing!.opening : null),
-    openViewer: (images, index) => {
+    openViewer: (images, index, kind) => {
       tokens += 1;
-      viewing = { token: tokens, opening: { images, index } };
+      viewing = { token: tokens, opening: kind ? { images, index, kind } : { images, index } };
       push({ viewer: tokens, load, stacked: true }, current());
     },
     closeViewer: () => {

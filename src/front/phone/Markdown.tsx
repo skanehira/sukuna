@@ -1,5 +1,24 @@
-import { Fragment, useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import useSWR from "swr";
 import { findImages, imageLabel, imageOf, type ImageBase } from "../lib/files/markdown-images";
+import {
+  diagramsInSource,
+  mermaidBlocks,
+  renderOnce,
+  renderWithMermaid,
+  type MermaidBlock,
+  type MermaidRender,
+  type ModalDiagrams,
+} from "../lib/files/markdown-mermaid";
 import {
   markdownSpans,
   plainDoc,
@@ -11,7 +30,7 @@ import { aligns, rowCells, type Align } from "../lib/files/markdown-table";
 import { strongestSymbol } from "../lib/stock/marks";
 import { ImageStrip } from "./images";
 import { quoteLineAttribute } from "./quote";
-import type { ViewerImage } from "./routes";
+import type { ViewerImage, ViewerKind } from "./routes";
 
 type Interval = { from: number; to: number };
 type Atom = Interval & { label: string };
@@ -467,7 +486,88 @@ function markdownImages(text: string, base: ImageBase | null): LineImage[] {
   );
 }
 
-export type OpenImages = (images: readonly ViewerImage[], index: number) => void;
+export type OpenImages = (images: readonly ViewerImage[], index: number, kind?: ViewerKind) => void;
+
+export const DiagramRenderer = createContext<MermaidRender>(renderWithMermaid);
+
+type Settled = ReadonlyMap<string, { reason: string } | "drawn">;
+type FrameState = { reason: string } | { url: string; name: string; found: ModalDiagrams };
+type LineDiagram = MermaidBlock & { first: number; last: number };
+
+const noneSettled: Settled = new Map();
+const settledBy = new WeakMap<MermaidRender, Settled>();
+const settledListeners = new Set<() => void>();
+
+function settle(render: MermaidRender, code: string, outcome: { reason: string } | "drawn") {
+  const current = settledBy.get(render) ?? noneSettled;
+  if (current.has(code)) return;
+  settledBy.set(render, new Map(current).set(code, outcome));
+  for (const listener of settledListeners) listener();
+}
+
+function subscribeSettled(listener: () => void) {
+  settledListeners.add(listener);
+  return () => {
+    settledListeners.delete(listener);
+  };
+}
+
+function drawAll(render: MermaidRender, codes: readonly string[]) {
+  return Promise.all(
+    codes.map((code) =>
+      renderOnce(render, code).then(
+        () => settle(render, code, "drawn"),
+        (error: unknown) =>
+          settle(render, code, {
+            reason: error instanceof Error ? error.message : String(error),
+          }),
+      ),
+    ),
+  );
+}
+
+function lineDiagrams(text: string): LineDiagram[] {
+  const doc = plainDoc(text);
+  return mermaidBlocks(text).map((block) => ({
+    ...block,
+    first: doc.lineAt(block.from).number - 1,
+    last: doc.lineAt(block.end).number - 1,
+  }));
+}
+
+const frameClass = "h-64 w-full rounded-md border border-line bg-ground text-[13px] text-muted";
+
+function DiagramFrame({
+  state,
+  mark,
+  onOpen,
+}: {
+  state: FrameState | undefined;
+  mark: string | undefined;
+  onOpen: (found: ModalDiagrams) => void;
+}) {
+  return (
+    <div className="relative py-1 select-none">
+      {mark ? <span className="absolute -left-4 text-accent">{mark}</span> : null}
+      {state === undefined ? (
+        <div className={`grid place-items-center ${frameClass}`}>Mermaid の図を描いています</div>
+      ) : "reason" in state ? (
+        <div className={`overflow-y-auto px-3 py-2 ${frameClass}`}>
+          Mermaid の図を描けませんでした: {state.reason}
+        </div>
+      ) : (
+        <button
+          type="button"
+          aria-label={state.name}
+          className={`flex items-center justify-center overflow-hidden ${frameClass}`}
+          onClick={() => onOpen(state.found)}
+        >
+          <img src={state.url} alt="" className="max-h-full max-w-full" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 export function Markdown({
   text,
@@ -483,6 +583,44 @@ export function Markdown({
   markOf?: (line: number) => string | undefined;
 }) {
   const blocks = useMemo(() => markdownBlocks(text), [text]);
+  const render = useContext(DiagramRenderer);
+  const diagrams = useMemo(() => lineDiagrams(text), [text]);
+  const codes = diagrams.map(({ code }) => code);
+  useSWR(
+    codes.length ? ["phone-mermaid", render, ...codes] : null,
+    ([, renderer, ...list]) => drawAll(renderer, list),
+    { revalidateOnFocus: false, revalidateOnReconnect: false },
+  );
+  const settled = useSyncExternalStore(
+    subscribeSettled,
+    () => settledBy.get(render) ?? noneSettled,
+  );
+  const frames = useMemo(
+    () =>
+      new Map(
+        diagrams.map((diagram): [LineDiagram, FrameState | undefined] => {
+          const found = diagramsInSource(text, render, (block) => block.from === diagram.from);
+          if (found)
+            return [
+              diagram,
+              {
+                url: found.urls[found.index],
+                name: `図 ${found.index + 1} / ${found.urls.length}`,
+                found,
+              },
+            ];
+          const outcome = settled.get(diagram.code);
+          return [diagram, typeof outcome === "object" ? outcome : undefined];
+        }),
+      ),
+    [diagrams, text, render, settled],
+  );
+  const openDiagram = (found: ModalDiagrams) =>
+    onOpenImages(
+      found.urls.map((url, index) => ({ url, alt: `図 ${index + 1} / ${found.urls.length}` })),
+      found.index,
+      "diagram",
+    );
   const images = useMemo(
     () =>
       markdownImages(text, imageConversation === null ? null : { conversation: imageConversation }),
@@ -509,27 +647,40 @@ export function Markdown({
     ) : null;
   return (
     <div className="text-[15px] leading-relaxed">
-      {blocks.map((block) =>
-        block.kind === "line" ? (
-          <Fragment key={block.index}>
-            <MarkdownLineView
-              line={block.line}
-              quoteLine={quoteLine?.(block.index)}
-              mark={markOf?.(block.index)}
+      {blocks.map((block) => {
+        if (block.kind === "table")
+          return (
+            <Fragment key={block.table.first}>
+              <MarkdownTableView table={block.table} quoteLine={quoteLine} markOf={markOf} />
+              {strip(
+                images.filter(
+                  (image) => image.line >= block.table.first && image.line <= block.table.last,
+                ),
+              )}
+            </Fragment>
+          );
+        const { index, line } = block;
+        const diagram = diagrams.find(({ first, last }) => first <= index && index <= last);
+        if (diagram) {
+          if (diagram.first !== index) return null;
+          let mark: string | undefined;
+          for (let at = diagram.first; at <= diagram.last && !mark; at++) mark = markOf?.(at);
+          return (
+            <DiagramFrame
+              key={index}
+              state={frames.get(diagram)}
+              mark={mark}
+              onOpen={openDiagram}
             />
-            {strip(images.filter((image) => image.line === block.index))}
+          );
+        }
+        return (
+          <Fragment key={index}>
+            <MarkdownLineView line={line} quoteLine={quoteLine?.(index)} mark={markOf?.(index)} />
+            {strip(images.filter((image) => image.line === index))}
           </Fragment>
-        ) : (
-          <Fragment key={block.table.first}>
-            <MarkdownTableView table={block.table} quoteLine={quoteLine} markOf={markOf} />
-            {strip(
-              images.filter(
-                (image) => image.line >= block.table.first && image.line <= block.table.last,
-              ),
-            )}
-          </Fragment>
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }

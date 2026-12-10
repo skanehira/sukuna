@@ -1,8 +1,11 @@
 import { useRef, useState, useSyncExternalStore, type TouchEvent } from "react";
 import { loadedSize, recordSize } from "../lib/files/markdown-images";
 import {
+  diagramScaleLimit,
+  imageScaleLimit,
   touchEnded,
   viewerGesture,
+  type Size,
   type TouchPoint,
   type ViewerFrame,
   type ViewerGesture,
@@ -143,7 +146,11 @@ const pointOf = (touch: { clientX: number; clientY: number }): Point => ({
 });
 const spread = (touches: TouchEvent["touches"]) =>
   Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY);
-const noFrame = { image: { width: 0, height: 0 }, view: { width: 0, height: 0 } };
+const noFrame = {
+  image: { width: 0, height: 0 },
+  view: { width: 0, height: 0 },
+  limit: imageScaleLimit,
+};
 
 export function ImageViewer({
   opening,
@@ -155,6 +162,9 @@ export function ImageViewer({
   onClose: () => void;
 }) {
   const { images } = opening;
+  const diagram = opening.kind === "diagram";
+  const what = diagram ? "図" : "画像";
+  const [natural, setNatural] = useState<{ url: string; size: Size } | null>(null);
   const [view, setView] = useState<ViewerView>({ index: opening.index, scale: 1, x: 0, y: 0 });
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const facing = useSyncExternalStore(orientation.subscribe, orientation.snapshot);
@@ -167,14 +177,27 @@ export function ImageViewer({
     setSeenFacing(facing);
     setView(viewerGesture(view, { kind: "rotate" }, { count: images.length, ...noFrame }));
   }
-  const frame = (): ViewerFrame => ({
-    count: images.length,
-    image: {
+  const frame = (): ViewerFrame => {
+    const fitted = {
       width: picture.current?.offsetWidth ?? 0,
       height: picture.current?.offsetHeight ?? 0,
-    },
-    view: { width: area.current?.clientWidth ?? 0, height: area.current?.clientHeight ?? 0 },
-  });
+    };
+    const limit = diagram
+      ? diagramScaleLimit(
+          {
+            width: picture.current?.naturalWidth ?? 0,
+            height: picture.current?.naturalHeight ?? 0,
+          },
+          fitted,
+        )
+      : imageScaleLimit;
+    return {
+      count: images.length,
+      image: fitted,
+      view: { width: area.current?.clientWidth ?? 0, height: area.current?.clientHeight ?? 0 },
+      limit,
+    };
+  };
   const apply = (gesture: ViewerGesture) =>
     setView((current) => viewerGesture(current, gesture, frame()));
   const started = (event: TouchEvent) => {
@@ -208,6 +231,9 @@ export function ImageViewer({
   };
   const image = images[view.index];
   const many = images.length > 1;
+  const size = natural?.url === image.url ? natural.size : null;
+  const fit =
+    diagram && size ? { width: `min(100cqw, ${(size.width / size.height) * 100}cqh)` } : {};
   const stepButton =
     "h-11 w-11 rounded-full border border-surface/40 text-[20px] disabled:opacity-30";
   return (
@@ -218,7 +244,7 @@ export function ImageViewer({
     >
       <div className="flex h-12 shrink-0 items-center justify-between px-3">
         <h2 className="font-mono text-[14px]">
-          画像 {view.index + 1} / {images.length}
+          {what} {view.index + 1} / {images.length}
         </h2>
         <button
           type="button"
@@ -231,7 +257,7 @@ export function ImageViewer({
       <div
         ref={area}
         data-viewer-area
-        className="grid min-h-0 flex-1 touch-none place-items-center overflow-hidden"
+        className={`grid min-h-0 flex-1 touch-none place-items-center overflow-hidden ${diagram ? "[container-type:size]" : ""}`}
         onTouchStart={started}
         onTouchMove={moved}
         onTouchEnd={ended}
@@ -240,7 +266,7 @@ export function ImageViewer({
         }}
       >
         {failed.has(image.url) ? (
-          <p className="text-[15px]">画像が見つかりません</p>
+          <p className="text-[15px]">{diagram ? "図を出せませんでした" : "画像が見つかりません"}</p>
         ) : (
           <img
             key={view.index}
@@ -249,8 +275,20 @@ export function ImageViewer({
             alt={image.alt}
             draggable={false}
             {...referrer(image.url)}
-            className="max-h-full max-w-full object-contain"
-            style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
+            className={
+              diagram && size
+                ? "h-auto max-w-none rounded bg-ground"
+                : "max-h-full max-w-full object-contain"
+            }
+            style={{
+              ...fit,
+              transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+            }}
+            onLoad={(event) => {
+              const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+              if (diagram && width > 0 && height > 0)
+                setNatural({ url: image.url, size: { width, height } });
+            }}
             onError={() => setFailed((current) => new Set(current).add(image.url))}
           />
         )}
@@ -259,7 +297,7 @@ export function ImageViewer({
         <div className="flex h-14 shrink-0 items-center justify-between px-3">
           <button
             type="button"
-            aria-label="前の画像"
+            aria-label={`前の${what}`}
             disabled={view.index === 0}
             className={stepButton}
             onClick={() => apply({ kind: "step", delta: -1 })}
@@ -268,7 +306,7 @@ export function ImageViewer({
           </button>
           <button
             type="button"
-            aria-label="次の画像"
+            aria-label={`次の${what}`}
             disabled={view.index === images.length - 1}
             className={stepButton}
             onClick={() => apply({ kind: "step", delta: 1 })}
