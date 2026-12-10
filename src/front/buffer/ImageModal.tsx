@@ -16,12 +16,12 @@ export function diagramLayout(natural: Size, area: Size): DiagramLayout {
 const focusOnMount = (element: HTMLDivElement | null) => element?.focus();
 const stepHints: Record<"image" | "diagram", Hint[]> = {
   image: [
-    ["image.next", "次の画像"],
     ["image.prev", "前の画像"],
+    ["image.next", "次の画像"],
   ],
   diagram: [
-    ["image.next", "次の図"],
     ["image.prev", "前の図"],
+    ["image.next", "次の図"],
   ],
 };
 const moveActions = ["image.down", "image.up", "image.left", "image.right"];
