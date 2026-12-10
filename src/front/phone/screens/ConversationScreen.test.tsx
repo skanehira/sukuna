@@ -357,7 +357,7 @@ it("返事を送ったあとに書き足した文は、取り消す前に書き�
   });
 });
 
-it("「取り消す」を押してから取り消しの応答が届くまでは、入力欄と「足す」「送る」「止めて送る」を使えず、応答が届くと戻った文が入力欄に入って使えるようになる", async () => {
+it("「取り消す」を押してから取り消しの応答が届くまでは、入力欄と「足す」「送る」を使えず、応答が届くと戻った文が入力欄に入って使えるようになる", async () => {
   const data = snapshot();
   const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
   fixture.api.send.mockImplementationOnce(async () => {
@@ -396,7 +396,7 @@ it("「取り消す」を押してから取り消しの応答が届くまでは�
   );
   const composer = () => ({
     reply: replyBox().value,
-    disabled: (["足す", "送る", "止めて送る"] as const).reduce(
+    disabled: (["足す", "送る"] as const).reduce(
       (all, name) => ({
         ...all,
         [name]: (screen.getByRole("button", { name }) as HTMLButtonElement).disabled,
@@ -413,13 +413,13 @@ it("「取り消す」を押してから取り消しの応答が届くまでは�
   const retracting = composer();
   await act(async () => respond());
 
-  const locked = { 返事: true, 足す: true, 送る: true, 止めて送る: true };
+  const locked = { 返事: true, 足す: true, 送る: true };
   expect({ saving, retracting, responded: composer() }).toEqual({
     saving: { reply: "書き足す", disabled: locked },
     retracting: { reply: "書き足す", disabled: locked },
     responded: {
       reply: "書き足す\n\n直して",
-      disabled: { 返事: false, 足す: false, 送る: false, 止めて送る: false },
+      disabled: { 返事: false, 足す: false, 送る: false },
     },
   });
 });
@@ -1741,20 +1741,280 @@ it("複数選べる問いで 2 つ選び、ほかの問いに答えずに送る�
   ]);
 });
 
-it("AI が作業中に書いて「止めて送る」を押すと、止めて届ける送り方で送る", async () => {
+const queued = (id: string, text: string, position: number): Snapshot["queue"][number] => ({
+  id,
+  text,
+  images: [],
+  position,
+  stockItemId: null,
+  clientId: null,
+  createdAt: 0,
+});
+
+const queueRow = (text: string) => within(screen.getByText(text).parentElement!);
+
+it("AI が作業中に書いて「送る」を押すと、AI を止めずに預ける送り方で送る", async () => {
   const fixture = conversationFixture(snapshot({ runState: "working" }), [
     userMessage(1, "実装して"),
   ]);
   await open(fixture, true);
-  fireEvent.change(replyBox(), { target: { value: "方針を変えて" } });
+  fireEvent.change(replyBox(), { target: { value: "BOM 付きのときも確かめて" } });
 
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "止めて送る" }));
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
   });
 
   expect(fixture.api.send.mock.calls.map(([, body]) => [body.text, body.mode])).toEqual([
-    ["方針を変えて", "interrupt"],
+    ["BOM 付きのときも確かめて", "send"],
   ]);
+});
+
+it("（US-029）AI が作業中に届いていない指示の行の「今すぐ送る」を押すと、本文の無い割り込みで届け、入力欄の書きかけは送らずに残す", async () => {
+  const data = snapshot({ runState: "working" });
+  data.queue = [queued("q1", "BOM 付きのときも確かめて", 1)];
+  data.draft = { text: "書きかけ", images: [], updatedAt: 50_000, updatedBy: "pc-tab" };
+  const fixture = conversationFixture(data, [userMessage(1, "文字化けを直して")]);
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.queue = [];
+    return { result: "delivered", queueItem: null };
+  });
+  await open(fixture, true);
+
+  await act(async () => {
+    fireEvent.click(
+      queueRow("BOM 付きのときも確かめて").getByRole("button", { name: "今すぐ送る" }),
+    );
+  });
+
+  expect({
+    sent: fixture.api.send.mock.calls,
+    reply: replyBox().value,
+    row: screen.queryByText("BOM 付きのときも確かめて"),
+  }).toEqual({
+    sent: [["c1", { text: "", images: [], mode: "interrupt", clientMessageId: "id-2" }]],
+    reply: "書きかけ",
+    row: null,
+  });
+});
+
+it("（US-029）AI を止めた後に届いていない指示が 2 件残っていると、どちらの行にも「2 件を今すぐ送る」を出し、後の行から押しても本文の無い割り込みを 1 回だけ送る", async () => {
+  const data = snapshot({ runState: "stopped", stopReason: "user" });
+  data.queue = [queued("q1", "BOM 付きのときも確かめて", 1), queued("q2", "テストも足して", 2)];
+  const fixture = conversationFixture(data, [userMessage(1, "文字化けを直して")]);
+  await open(fixture);
+  const labels = ["BOM 付きのときも確かめて", "テストも足して"].map(
+    (text) => queueRow(text).getAllByRole("button")[0].textContent,
+  );
+
+  await act(async () => {
+    fireEvent.click(queueRow("テストも足して").getByRole("button", { name: "2 件を今すぐ送る" }));
+  });
+
+  expect({
+    labels,
+    sent: fixture.api.send.mock.calls.map(([, body]) => [body.text, body.images, body.mode]),
+  }).toEqual({
+    labels: ["2 件を今すぐ送る", "2 件を今すぐ送る"],
+    sent: [["", [], "interrupt"]],
+  });
+});
+
+it("「今すぐ送る」を押してから応答が届くまで、すべての行の「今すぐ送る」「取り消す」と入力欄の「送る」を押せない", async () => {
+  const data = snapshot({ runState: "working" });
+  data.queue = [queued("q1", "BOM 付きのときも確かめて", 1), queued("q2", "テストも足して", 2)];
+  const fixture = conversationFixture(data, [userMessage(1, "文字化けを直して")]);
+  let respond = () => {};
+  fixture.api.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        respond = () => resolve({ result: "delivered", queueItem: null });
+      }),
+  );
+  await open(fixture, true);
+  fireEvent.change(replyBox(), { target: { value: "書きかけ" } });
+  const disabled = () => ({
+    rows: ["BOM 付きのときも確かめて", "テストも足して"].map((text) =>
+      queueRow(text)
+        .getAllByRole("button")
+        .map((button) => [button.textContent, (button as HTMLButtonElement).disabled]),
+    ),
+    send: (screen.getByRole("button", { name: "送る" }) as HTMLButtonElement).disabled,
+  });
+
+  await act(async () => {
+    fireEvent.click(
+      queueRow("BOM 付きのときも確かめて").getByRole("button", { name: "2 件を今すぐ送る" }),
+    );
+  });
+  const pending = disabled();
+  await act(async () => respond());
+
+  expect({ pending, responded: disabled() }).toEqual({
+    pending: {
+      rows: [
+        [
+          ["2 件を今すぐ送る", true],
+          ["取り消す", true],
+        ],
+        [
+          ["2 件を今すぐ送る", true],
+          ["取り消す", true],
+        ],
+      ],
+      send: true,
+    },
+    responded: {
+      rows: [
+        [
+          ["2 件を今すぐ送る", false],
+          ["取り消す", false],
+        ],
+        [
+          ["2 件を今すぐ送る", false],
+          ["取り消す", false],
+        ],
+      ],
+      send: false,
+    },
+  });
+});
+
+it("「今すぐ送る」が失敗すると、行を残して「送れませんでした: <サーバーの文>」を出し、入力欄の書きかけを未送信にせず、行の「今すぐ送る」「取り消す」と入力欄の「送る」を押せる状態に戻す", async () => {
+  const data = snapshot({ runState: "working" });
+  data.queue = [queued("q1", "BOM 付きのときも確かめて", 1)];
+  data.draft = { text: "書きかけ", images: [], updatedAt: 50_000, updatedBy: "pc-tab" };
+  const fixture = conversationFixture(data, [userMessage(1, "文字化けを直して")]);
+  fixture.api.send.mockRejectedValueOnce(
+    new ConversationApiError(400, "invalid_input", "入力を確認してください。"),
+  );
+  await open(fixture, true);
+
+  await act(async () => {
+    fireEvent.click(
+      queueRow("BOM 付きのときも確かめて").getByRole("button", { name: "今すぐ送る" }),
+    );
+  });
+
+  expect({
+    row: queueRow("BOM 付きのときも確かめて").getAllByRole("button").length,
+    alerts: screen.getAllByRole("alert").map((alert) => alert.textContent),
+    reply: replyBox().value,
+    unsent: fixture.services.unsent.get("c1"),
+    disabled: [
+      ...queueRow("BOM 付きのときも確かめて").getAllByRole("button"),
+      screen.getByRole("button", { name: "送る" }),
+    ].map((button) => [button.textContent, (button as HTMLButtonElement).disabled]),
+  }).toEqual({
+    row: 2,
+    alerts: ["送れませんでした: 入力を確認してください。"],
+    reply: "書きかけ",
+    unsent: null,
+    disabled: [
+      ["今すぐ送る", false],
+      ["取り消す", false],
+      ["送る", false],
+    ],
+  });
+});
+
+it("停止の取り消しの帯が出ているときに「今すぐ送る」を押すと、帯を消す", async () => {
+  const data = snapshot({ runState: "working" });
+  data.queue = [queued("q1", "BOM 付きのときも確かめて", 1)];
+  const fixture = conversationFixture(data, [userMessage(1, "文字化けを直して")]);
+  await open(fixture, true);
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "止める" }));
+  });
+  const shown = screen.getByRole("status", { name: "取り消しの帯" }).firstChild?.textContent;
+
+  await act(async () => {
+    fireEvent.click(
+      queueRow("BOM 付きのときも確かめて").getByRole("button", { name: "今すぐ送る" }),
+    );
+  });
+
+  expect({ shown, after: screen.queryByRole("status", { name: "取り消しの帯" }) }).toEqual({
+    shown: "AI を止めました。作業は保存され、指示待ちになります",
+    after: null,
+  });
+});
+
+it.each([
+  { outcome: "応答が届くと押せる", fails: false },
+  { outcome: "再開に失敗しても押せる", fails: true },
+])(
+  "停止の帯の「取り消す」で送った再開の応答を待つあいだは「今すぐ送る」を押せず、$outcome",
+  async ({ fails }) => {
+    const data = snapshot({ runState: "working" });
+    data.queue = [queued("q1", "BOM 付きのときも確かめて", 1)];
+    const fixture = conversationFixture(data, [userMessage(1, "文字化けを直して")]);
+    let respond = () => {};
+    fixture.api.resume.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          respond = () => (fails ? reject(new TypeError("Failed to fetch")) : resolve({}));
+        }),
+    );
+    await open(fixture, true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "止める" }));
+    });
+    const now = () =>
+      queueRow("BOM 付きのときも確かめて").getByRole("button", {
+        name: "今すぐ送る",
+      }) as HTMLButtonElement;
+
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByRole("status", { name: "取り消しの帯" })).getByRole("button", {
+          name: "取り消す",
+        }),
+      );
+    });
+    const resuming = now().disabled;
+    await act(async () => respond());
+
+    expect({ resuming, resumed: now().disabled }).toEqual({ resuming: true, resumed: false });
+  },
+);
+
+it("送った返事の取り消しの応答を待つあいだは「今すぐ送る」を押せず、応答が届くと押せる", async () => {
+  const data = snapshot();
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.draft = null;
+    data.queue = [queued("q1", "ほかの端末の指示", 1)];
+    return { result: "delivered", queueItem: null };
+  });
+  let respond = () => {};
+  fixture.api.retract.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        respond = () => resolve({ draft: null });
+      }),
+  );
+  await open(fixture);
+  fireEvent.change(replyBox(), { target: { value: "直して" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const now = () =>
+    queueRow("ほかの端末の指示").getByRole("button", { name: "今すぐ送る" }) as HTMLButtonElement;
+
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("status", { name: "取り消しの帯" })).getByRole("button", {
+        name: "取り消す",
+      }),
+    );
+  });
+  const retracting = now().disabled;
+  await act(async () => respond());
+
+  expect({ retracting, retracted: now().disabled }).toEqual({
+    retracting: true,
+    retracted: false,
+  });
 });
 
 function selectText(text: string, from: number, to: number) {
