@@ -320,6 +320,8 @@ const WORKING_THINKING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(np
 const WAITING = mk([...WORKING_HEAD, workingGroup(["tool", "● Bash(npm test -- csv)  成功 12 件"]), ["tool", "● Agent(設計との突き合わせのレビュー)  裏で実行中"], ["tool", "● Agent(テストの質のレビュー)  裏で実行中"], ["text", "レビューを 2 体、裏で起動しました。終わりを待ちます。"]]);
 /* 裏の作業を待つ issue の一覧の状況の文 (inbox.md「状況の文」の background_waiting) */
 const WAITING_WHY = { alive: "裏の作業を待っています: サブエージェント 2 体", unresponsive: "裏の作業が反応しません: サブエージェント 1 体" };
+/* スマホの「会話を始める」で始めた、指示をまだ送っていない会話 (phone.md「画面ごとの操作」) */
+const NEW_CONV = (project) => ({ title: "新しい会話", project, fresh: true, why: "", ago: "いま", sect: "指示待ち", go: { s: "conv", project, conv: 99 } });
 const LIST = [
   { sect: "判断待ち", project: "shop-api", title: "#44 返金の扱いを決める", why: "利用枠切れで停止", ago: "3時間前", go: { s: "issue", project: "shop-api", issue: 44, tab: 0 } },
   { sect: "判断待ち", project: "shop-api", title: "会話: 予約 API の壁打ち", why: "質問 2 件: 期限切れの戻し方 ほか", ago: "5分前", unread: true, go: { s: "conv", project: "shop-api", conv: 0 } },
@@ -2493,7 +2495,6 @@ function Phone() {
   const [queue, setQueue] = useKept("phone.queue", []);
   const [offline] = useState(() => !!once("phone.offline"));
   const [title, setTitle] = useState("");
-  const [first, setFirst] = useState("");
   const [fold, setFold] = useState(false);
   const [q, setQ] = useState("");
   const timer = useRef(null);
@@ -2528,7 +2529,7 @@ function Phone() {
   /* 状況の行: 画面の下端に 1 行。作業中の表示を左に置く。押せない。全部の値は会話の「…」の「状況」のシートで見せる */
   const StatusRow = ({ conv }) => {
     const working = conv && conv.sect === "作業中";
-    const line = conv ? "6m37s | $3.57 | ctx:15% | 5h:36% →12/1 18:00, 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8" : "5h:36% →12/1 18:00, 7d:78% →12/6 16:00";
+    const line = conv && !conv.fresh ? "6m37s | $3.57 | ctx:15% | 5h:36% →12/1 18:00, 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8" : "5h:36% →12/1 18:00, 7d:78% →12/6 16:00";
     return (
       <div data-sketch-change="phone:状況の行" className="shrink-0 h-6 px-3 flex items-center gap-2 border-t border-line bg-surface text-[12px] min-w-0">
         {offline && <span className="text-wait font-bold shrink-0">つながりません</span>}
@@ -2618,7 +2619,11 @@ function Phone() {
               </div>)}
           </div>
         </div>
-        </>) : (
+        </>) : s.x.fresh ? (
+          <div className="flex-1 overflow-auto px-3 py-3 text-[15px] leading-6">
+            <p data-sketch-change="newconv:空の会話の案内" className="text-muted">指示を書いて送ると、AI が作業を始めます。入力欄の左の + で、画像とスキルを添えられます。</p>
+          </div>
+        ) : (
           <div className="flex-1 overflow-auto px-3 py-3 text-[15px] leading-6">
             <div className="border-l-2 border-line pl-3 space-y-2">
               <div className="text-[12px] text-muted"><span className="font-bold text-ink">AI</span> · {s.x.ago}</div>
@@ -2631,11 +2636,11 @@ function Phone() {
         {offline && <div data-sketch-change="phone:入力欄に残る未送信" className="shrink-0 px-3 py-1 border-t border-line text-[13px] flex items-center gap-2"><span className="text-wait font-bold shrink-0">未送信: つながりません</span><span className="flex-1 truncate text-muted">書いた内容は入力欄に残っています。つながったら送るボタンで送れます</span></div>}
         {sel && selText && <div data-sketch-change="phone:選んだ範囲の帯" className="shrink-0 px-3 py-2 border-t border-line bg-raised flex items-center gap-2 text-[13px]"><span className="flex-1 truncate text-muted">選んだ範囲: {selText}</span><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("質問")}>質問</button><button className="h-11 px-3 rounded-lg border border-line bg-surface font-bold" onClick={() => setSheet("指示")}>指示</button></div>}
         <StatusRow conv={s.x} />
-        <div className="shrink-0 border-t border-line bg-surface p-2">
+        <div data-sketch-change={s.x.fresh ? "newconv:最初の指示を書く入力欄" : undefined} className="shrink-0 border-t border-line bg-surface p-2">
           {reply && <div className="flex items-center text-[12px] text-accent font-bold px-2 pb-1">{reply} への返事<button aria-label="返事の相手を外す" className="ml-1 text-muted w-11 h-11" onClick={() => setReply(null)}>×</button></div>}
           <div className="flex items-end gap-1">
             <IconBtn label="画像とスキルを足す" d={ICONS.plus} onClick={() => setSheet("attach")} tone="text-muted" />
-            <textarea aria-label="返事" rows={Math.min(6, Math.max(1, draft.split("\n").length))} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={reply ? `${reply} に答える` : "返事を書く"} className="flex-1 min-w-0 min-h-[44px] rounded-2xl border border-line bg-ground px-3 py-2.5 text-[16px] leading-6 resize-none" />
+            <textarea aria-label="返事" rows={Math.min(6, Math.max(1, draft.split("\n").length))} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={reply ? `${reply} に答える` : s.x.fresh ? "最初の指示を書く" : "返事を書く"} className="flex-1 min-w-0 min-h-[44px] rounded-2xl border border-line bg-ground px-3 py-2.5 text-[16px] leading-6 resize-none" />
             {s.x.sect === "作業中" && draft.trim() && <button className="h-11 px-2 text-[12px] font-bold text-wait shrink-0" onClick={() => { const n = queue.length; setDraft(""); setQueue([]); say(n ? `AI を止めて、届く前の指示 ${n} 件と一緒にすぐに送りました` : "AI を止めて、すぐに送りました"); }}>止めて送る</button>}
             <button aria-label="送る" disabled={!draft.trim()} onClick={() => { const t = draft.trim(); setDraft(""); setReply(null); if (s.x.sect === "作業中") { setQueue((q) => [...q, t]); say("預けました。今の作業が終わると届きます"); } else if (offline) say("未送信として残しました。つながったら送れます"); else say("送りました", () => { setDraft(t); setMsg(null); }); }} className="w-11 h-11 rounded-full grid place-items-center bg-accent text-ground disabled:bg-raised disabled:text-muted shrink-0"><Icon d={ICONS.send} /></button>
           </div>
@@ -2688,13 +2693,12 @@ function Phone() {
         <StatusRow />
       </>)}
       {s.p === "newconv" && (<>
-        <Bar title="会話を始める" sub="送ると、AI が作業を始めます" />
+        <Bar title="会話を始める" sub="" />
         <div className="flex-1 overflow-auto px-4 py-3 space-y-3 text-[16px]">
           <label className="block"><span className="block text-[12px] font-bold text-muted mb-1">プロジェクト</span><select aria-label="プロジェクト" defaultValue={s.id || "shop-api"} className="w-full h-11 rounded-lg border border-line bg-surface px-3">{PROJECTS.map((p) => <option key={p.id}>{p.id}</option>)}</select></label>
-          <label className="block"><span className="block text-[12px] font-bold text-muted mb-1">作業する場所</span><select aria-label="作業する場所" className="w-full h-11 rounded-lg border border-line bg-surface px-3"><option>プロジェクトのディレクトリ</option><option>新しい worktree</option><option>既存の worktree: try-cache</option></select></label>
-          <label className="block"><span className="block text-[12px] font-bold text-muted mb-1">最初の指示</span><textarea aria-label="最初の指示" rows={5} value={first} onChange={(e) => setFirst(e.target.value)} className="w-full rounded-lg border border-line bg-surface px-3 py-2" /></label>
+          <label className="block"><span className="block text-[12px] font-bold text-muted mb-1">作業する場所</span><select aria-label="作業する場所" className="w-full h-11 rounded-lg border border-line bg-surface px-3"><option>新しい worktree</option><option>プロジェクトのディレクトリ</option><option>既存の worktree: try-cache</option></select></label>
         </div>
-        <Foot><button disabled={!first.trim()} className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold disabled:bg-raised disabled:text-muted" onClick={() => { const why = first.trim(); setFirst(""); setStack((st) => [...st.slice(0, -1), { p: "chat", x: { title: "会話: 新しい会話", project: s.id || "shop-api", why, ago: "いま", sect: "作業中", go: { s: "conv", project: s.id || "shop-api", conv: 99 } } }]); say("会話を始めました"); }}>{first.trim() ? "送って始める" : "最初の指示を書くと始められる"}</button></Foot>
+        <Foot><span data-sketch-change="newconv:始めるだけのボタン" className="flex-1 flex"><button className="flex-1 h-12 rounded-lg bg-accent text-ground font-bold" onClick={() => setStack((st) => [...st.slice(0, -1), { p: "chat", x: NEW_CONV(s.id || "shop-api") }])}>始める</button></span></Foot>
       </>)}
       {s.p === "new" && (<>
         <Bar title="issue を作る" sub="確定すると、AI が精査を始めます" />
@@ -2974,6 +2978,7 @@ const SKETCH_VIEWS = {
   "phone-chat-working": phone([{ p: "chat", x: LIST[6] }], { keep: { "phone.queue": ["BOM 付きのときも確かめて"] } }),
   "phone-read-timeline": phone([{ p: "chat", x: LIST[1] }, { p: "read", kind: "timeline", x: LIST[1] }]),
   "phone-newconv": phone([{ p: "projects" }, { p: "newconv", id: "shop-api" }]),
+  "phone-chat--new": phone([{ p: "projects" }, { p: "chat", x: NEW_CONV("shop-api") }]),
   "phone-review": phone([{ p: "review", x: LIST[3] }]),
   "phone-review--reject": phone([{ p: "review", x: LIST[3] }], { once: { "phone.sheet": "reject" } }),
   "phone-pr": phone([{ p: "pr", x: LIST[2] }]),
