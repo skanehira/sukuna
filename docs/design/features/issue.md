@@ -415,16 +415,19 @@ issue を読み書きするツール:
 
 | 名前 | 引数 | 受け付ける状態 | 戻り | 正本 |
 | --- | --- | --- | --- | --- |
-| `report_triage` | `number`、`result` (`design` / `parent`)、`kind`、`urgent?` (緊急枠。真偽、既定は偽)、`score?` (0〜1000)、`summary` (1〜2,000 字) | 精査待ち | 移った先の状態を伝える文 | `features/issue-flow.md`「精査の結果」 |
-| `report_design` | `number`、`policy` (修正方針。1〜20,000 字)、`checks` (人に確かめたい点。0〜50 件、1 件 2,000 字まで) | 設計待ち (設計書の PR の merge 待ちを除く) | 「設計レビューにしました。番を終えてください」。衝突の解消待ちでは、報告の検査と承認の引き継ぎの結果の文 (`features/design-review.md`「既定ブランチとの衝突を解く」) | `features/design-review.md`「設計の完了の記録」 |
+| `report_triage` | `number`、`result` (`design` / `parent`)、`kind`、`urgent?` (緊急枠。真偽、既定は偽)、`score?` (0〜1000)、`fixes?` (この issue が直す、merge 済みの issue の番号。0〜20 件)、`summary` (1〜2,000 字) | 精査待ち | 移った先の状態を伝える文 | `features/issue-flow.md`「精査の結果」 |
+| `report_design` | `number`、`policy` (修正方針。1〜20,000 字)、`checks` (人に確かめたい点。0〜50 件、1 件 2,000 字まで)、`rejection_reasons?` (差し戻しの理由の分類。1〜20 件。`category` は `features/design-review.md`「差し戻しの理由の分類」の値、`summary` は 1〜500 字) | 設計待ち (設計書の PR の merge 待ちを除く) | 「設計レビューにしました。番を終えてください」。衝突の解消待ちでは、報告の検査と承認の引き継ぎの結果の文 (`features/design-review.md`「既定ブランチとの衝突を解く」) | `features/design-review.md`「設計の完了の記録」 |
 | `report_needs_human` | `number`、`questions` (1〜20 件。`text` は 2,000 字まで、`options?` は 10 件まで)、`summary` (0〜2,000 字) | 精査待ち、設計待ち、実装中 | 「停止中にしました。番を終えてください。回答はこの会話に届きます」 | `features/issue-flow.md`「人の判断が要るとき」 |
 | `report_stage` | `number`、`stage` (`review` / `pr` / `merge`) | 実装中 | 「記録しました」 | `features/implementation-flow.md`「実装の段階の記録」 |
+| `report_review` | `number`、`round` (レビューの周回の番号。1〜20)、`high`・`medium`・`decision`・`preexisting` (severity ごとの指摘の件数。それぞれ 0〜500) | 実装中 | 「記録しました」 | `features/implementation-flow.md`「レビューの記録」 |
 | `report_ready_for_merge` | `number`、`pr_url?`、`head_sha` (40 桁の 16 進)、`rebased?` (既定は偽)、`summary` (0〜2,000 字) | 実装中 | 次にすることの文 | `features/implementation-flow.md`「PR の用意ができたとき」 |
 | `report_ci_failed` | `number`、`checks` (1〜100 件。`name`、`bucket` (`fail` / `cancel` / `pending`)、`link?`)、`timed_out`、`needs_human?` (直すのに人の判断が要る理由。1〜2,000 字)、`summary` (0〜2,000 字) | 実装中 | 止めたときは「停止中にしました。番を終えてください」、直させるときは「CI の失敗を直してください (<n> 回目)。直して push したら、report_ready_for_merge を呼び直してください」 | `features/implementation-flow.md`「CI の失敗」 |
 | `report_implementation_done` | `number`、`pr_url?`、`merge_commit` (40 桁の 16 進)、`summary` (0〜2,000 字) | 実装中 | 「完了にしました。番を終えてください」か、merge を確かめられない理由 | `features/implementation-flow.md`「完了」 |
 
 - `report_triage` の `urgent` が真なら、優先度の無い issue を高にする (`features/issue-flow.md`「精査の結果」)
 - `report_design` の `policy` が空白だけなら受け付けない (`features/design-review.md`)
+- `report_design` の `rejection_reasons` の `category` の値と意味は、ツールの説明に書く。AI はツールの説明から値を選ぶ
+- `report_triage` の `fixes` に、このプロジェクトに無い番号か、報告する issue 自身の番号があれば受け付けない。文は「#<番号> は fixes に入れられません: <理由>」とする
 - 承認のツールは作らない。承認は開発者だけが行う (BR-045)
 
 会話の工程を知らせるツール:
@@ -444,7 +447,7 @@ issue を読み書きするツール:
 | `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment` |
 | `triage` | `issue_get`、`issue_list`、`issue_update`、`issue_comment`、`report_triage`、`report_needs_human` |
 | `design` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_design`、`report_needs_human` |
-| `impl` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_stage`、`report_ready_for_merge`、`report_ci_failed`、`report_implementation_done`、`report_needs_human` |
+| `impl` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_stage`、`report_review`、`report_ready_for_merge`、`report_ci_failed`、`report_implementation_done`、`report_needs_human` |
 
 - `designed` を付けて作れるのは、`chat`・`thread`・`design` の会話だけである。`/dev-spec` と、設計で分けた子のためである
 - 精査・設計・実装の会話から分岐したスレッドは `thread` として扱い、報告のツールを渡さない。スレッドで尋ねても issue の状態は変わらない
@@ -531,7 +534,7 @@ issue を読み書きするツール:
 - AI に作らせる行は、`chat` の会話の台本が `issue_create` を呼ぶと、精査待ちの issue ができ、`createdConversationId` がその会話になることを確かめる。会話の中のツールの行から issue を開く表示は `features/conversation.md` の単体テストが持つ。作った会話を削除すると `createdConversation.deleted` が真になり、行が「作った会話は削除されています」になることも確かめる
 - 取り下げの 2 行は、偽物の AI が作業中 (`hold`) の issue を取り下げると、会話が止まり、状態が取り下げになり、依存元が停止中 (`dependency_withdrawn`) になることを 1 つのテストで確かめる
 - 一覧かツリーの取り下げの行は、画面の単体テストで、一覧とツリーのそれぞれの issue の行で `dd` を押すと確認の文が出て、`y` で取り下げの API が呼ばれ、成功した直後に読み直すとその行が無くなることを確かめる。取り下げそのものの結果は、上の取り下げの 2 行の結合テストが持つ
-- ツールの検査 (別の issue への報告、状態の合わない報告、下書きの `issue_update`、`designed` を渡せない会話) は、`tool-handlers.ts` の結合テストで確かめる
+- ツールの検査 (別の issue への報告、状態の合わない報告、下書きの `issue_update`、`designed` を渡せない会話、`report_triage` の `fixes` の無い番号と自分の番号) は、`tool-handlers.ts` の結合テストで確かめる
 - 「親と依存の欄の読み方」の表は、1 行ずつ単体で確かめる
 - 本文の Markdown の行は、作成・編集の画面の行の組み立てを `IssueView` の見本から単体で確かめる。下書きと確定した issue の 2 つの見本で、項目の行の値の桁 (空か注記か) と、かたまりの行の `markdown` の印・`id`・`editLabel` を行の全体で比べる。部品のウィンドウの単体テストで、かたまりの上の Enter と `i` で本文の入力欄が開くことも確かめる
 - E2E: `Space o` で画面を開き、題名の欄で `Enter` を押して題名を書いて `Enter` で保存する。本文の行で `i` を押して入力欄に本文を書き、Normal の `Enter` で保存する。「確定する」を番号 + `Enter` で実行する。プロジェクトのボードの issue のカードの `cc` で開いた編集の画面で、優先度の欄で `Enter` を押して選択肢を開き、番号 + `Enter` で選ぶ。ここまでをキーボードだけで行う。確定の後に精査が始まったことは、移ったプロジェクトの画面からその issue を開き、精査の会話が出ることで確かめる

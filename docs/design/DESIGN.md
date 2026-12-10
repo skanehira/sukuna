@@ -308,6 +308,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | GET | `/api/settings` | アプリの設定 (キーの割り当てを含む) | `features/operations.md` |
 | PUT | `/api/settings/keymap` | キーの割り当てを変える | `features/operations.md` |
 | PUT | `/api/settings/harness` | ハーネスのリポジトリを設定する | `features/harness.md` |
+| GET | `/api/flow-metrics` | 自動フローの指標を、ハーネスの版ごとに数える | `features/flow-metrics.md` |
 | POST | `/api/backup/restore` | バックアップから復元する | `features/operations.md` |
 | GET | `/api/backup/restore/:requestId` | 依頼した復元の結果を確認する | `features/operations.md` |
 

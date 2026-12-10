@@ -34,6 +34,12 @@
 - 設計レビュー中に設計の会話で発言を送ったときも、差し戻しとして扱う。状態を変えずに尋ねたいときは、質問をスレッドで送る (BR-098)
 - 承認しても、送っていないストックの指示は消えずに残る
 
+## 部品と設計手法
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| 設計の完了の記録と差し戻しの理由の分類 | 契約 | 状態機械: 記録の項目を足すだけで、設計レビューの状態の移り変わりは変えない。移り変わりは `features/issue-flow.md` の表が持つ |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
@@ -81,6 +87,7 @@
 | `branch` | 文字列 | 設計のブランチ名 |
 | `baseCommit` | コミットの ID | 差分の起点。報告を受けた時点で、ブランチと元のブランチ (`origin/<既定ブランチ>` か手元の既定ブランチ) の merge-base を `flow` が求める |
 | `headCommit` | コミットの ID | 報告を受けた時点のブランチの先頭 |
+| `rejectionReasons` | オブジェクトの配列か `null` | 差し戻しの理由の分類。前の `design_submitted` より後に `design_rejected` があり、報告に `rejection_reasons` があるときだけ写す。ほかは `null` とする。各要素は `category` (下の「差し戻しの理由の分類」の値) と `summary` (指摘の要約) |
 | `resolvedConflict` | オブジェクト。衝突の解消待ちの報告のときだけ持つ | `paths` (衝突したファイルのパスの配列)、`carried` (承認を引き継いだか。真偽)、`reason` (引き継がなかった理由。`changed` / `file_conflict` / `empty` / `mode_changed` / `unregistering`。引き継いだときは `null`)、`changedPaths` (`changed` と `file_conflict` のときの、該当するファイルのパスの配列。ほかは空)。判定は本書「既定ブランチとの衝突を解く」 |
 
 - 設計書の変更の有無は、AI の申告ではなく、`baseCommit` から `headCommit` までの差分が空かどうかで決める
@@ -297,7 +304,7 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 
 1. issue が設計レビューで、反映中でないことを確かめる。違えば、差し戻しとして扱わない (入口が会話かストックなら、ふつうの指示として届ける)
 2. `design_rejected` を記録し、issue を設計待ちにする
-3. 設計の会話の続きとして、AI に 1 通で届ける。先頭に「設計レビューで差し戻されました。次の指摘に沿って設計を直し、コミットしてから report_design で報告してください」を付け、その後に指摘を続ける。引用の付け方は `features/stock-thread.md` のストックの指示と同じにする
+3. 設計の会話の続きとして、AI に 1 通で届ける。先頭に「設計レビューで差し戻されました。次の指摘に沿って設計を直し、コミットしてから report_design で報告してください。報告の rejection_reasons には、それぞれの指摘をどの種類の問題と見たかを入れてください」を付け、その後に指摘を続ける。引用の付け方は `features/stock-thread.md` のストックの指示と同じにする
 4. 届ける指示の `origin` は、メニューと会話の発言からは `developer`、ストックからは `stock` とする。会話には、前置きを含めて開発者の発言として出す。届けたストックの指示は送った印になる
 5. AI が `report_design` で報告すると、新しい `design_submitted` が記録され、issue は設計レビューに戻る。一覧と通知に出るかは `features/inbox.md` に従う
 
@@ -311,6 +318,27 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 - 受理した指摘を配達するか預かりに戻すまでは、同じプロジェクトの登録解除に 409 を返す。
 - メニューからの差し戻しでは、送った版だけを、ランナーが指摘の保存と同じトランザクションで空にする。版の照合条件は `features/runtime.md`「書くプロセスの分担」に定める。会話から送る場合は `features/conversation.md`「書きかけの入力と未送信」に従う
 - 前に設計で分けた子の直し方は、`features/issue-flow.md`「設計の AI」の読み替えの表の「直しのモード」の行にある
+
+#### 差し戻しの理由の分類
+
+差し戻された設計を報告し直すとき、設計の AI は、受けた指摘を次の種類に分けて `report_design` の `rejection_reasons` で報告する。1 つの差し戻しに、種類の違う指摘がいくつあってもよい。分類は `features/flow-metrics.md` が、ハーネスの版ごとの差し戻しの理由として数える。
+
+| 値 | 指摘の中身 | 例 |
+| --- | --- | --- |
+| `requirement_missed` | issue が求めたことが、設計に無い | 本文の「こうなる」にある一覧の並べ替えが、設計書に無い |
+| `behavior_wrong` | 決めた振る舞いが、開発者の意図と違う | 完了した issue も一覧に残す設計を、消すよう指摘された |
+| `inconsistent` | ほかの設計書・既存の実装・規約と食い違う | API のエラーの形が、DESIGN.md の共通の形と違う |
+| `unclear` | 書き方が分かりにくいか、判断の材料が足りない | 確かめたい点が、設計書を読まないと判断できない |
+| `scope` | 範囲か分け方が過不足している | 頼んでいない画面まで変えている。1 件で足りる作業を 3 件に分けた |
+| `request_changed` | 開発者が要望を足すか変えた。設計の誤りではない | レビューの途中で、書き出しの形式を CSV から JSON に変えたくなった |
+| `other` | 上のどれにも当たらない | |
+
+- 分類するのは、指摘を受けて直す設計の AI である。差し戻すときに開発者は選ばない
+- `rejection_reasons` が無い報告も受け付ける。その差し戻しは、分類なしとして数える
+
+決定: 差し戻しの理由は、指摘を受けた設計の AI が、報告し直すときに分類する
+理由: 差し戻しの入口は、メニュー・会話の発言・ストックの 3 つあり、会話とストックには分類を選ぶ場所が無い。開発者に選ばせると、2 つの入口の差し戻しが分類なしになり、差し戻すたびに手間も増える。設計の AI は、指摘を読んで直すので、指摘の中身を知っている
+採らなかった案: 差し戻すときに開発者が選ぶ (上の理由)。記録をあとで別の AI に読ませて分類する (AI を起動する仕組みが新しく要る)
 
 ## API
 
@@ -405,14 +433,14 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 | 設計の差分を git で求める (`git diff <base> <head>` を行の形に直す) | インフラ (git の Port) | `src/server/modules/workspace/adapter/git-cli.ts` | 足す |
 | API ハンドラ (`/api/issues/:id/design` の 3 本) | API ハンドラ | `src/server/modules/flow/adapter/design-routes.ts` | 足す |
 | 設計の worktree を作る、片付ける → worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/design-workspace.ts` | 足す |
-| 設計の完了を記録する。衝突の解消待ちの報告の検査と、承認の引き継ぎ → issue_events, issues | ユースケース | `src/runner/modules/flow/usecase/submit-design.ts` | 足す |
+| 設計の完了を記録する。差し戻しの後の報告では、`rejection_reasons` を `rejectionReasons` に写す。衝突の解消待ちの報告の検査と、承認の引き継ぎ → issue_events, issues | ユースケース | `src/runner/modules/flow/usecase/submit-design.ts` | 足す |
 | `report_design` の戻りの文を、引き継ぎの結果から選ぶ | ユースケース | `src/runner/modules/flow/usecase/on-report.ts` | 足す |
 | 報告した番の終わりを受けて、引き継いだ承認の反映を始める | ユースケース | `src/runner/modules/flow/usecase/on-conversation-signal.ts` | 足す |
 | 承認を引き継げるかの判定 (合成の結果と解いた版で、衝突の印で囲まれた範囲の外が同じか。衝突の印が残っていないか) | ドメイン | `src/runner/modules/flow/domain/conflict-carry.ts` | 作る |
 | 反映 (変更なし・直接・PR)、衝突を見つけたときの記録と衝突を解く指示、失敗の記録 → issue_events, issues | ユースケース | `src/runner/modules/flow/usecase/reflect-design.ts` | 足す |
 | 衝突を解く指示の文 | ドメイン | `src/runner/modules/flow/domain/instructions.ts` | 足す |
 | 評価で、衝突の解消待ちの issue に衝突を解く指示を送る | ユースケース | `src/runner/modules/flow/usecase/evaluate-project.ts` | 足す |
-| 差し戻しの受理 → issue_events, issues, stock_items, settings。メニューから送った版の初期化 → drafts | ユースケース | `src/runner/modules/flow/usecase/reject-design.ts` | 足す |
+| 差し戻しの受理と、AI に届ける文の先頭の文 → issue_events, issues, stock_items, settings。メニューから送った版の初期化 → drafts | ユースケース | `src/runner/modules/flow/usecase/reject-design.ts` | 足す |
 | 受理した指摘の配達と復元 → settings, conversation_events, conversations, queued_instructions | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/usecase/recover.ts` | 足す |
 | git と `gh` の実行 (衝突したファイルの一覧、合成の結果とコミットのファイルの読み出しを含む) | インフラ (Port) | `src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/gh-cli.ts` | 足す |
 | 入出力の Zod のスキーマ | 共有 | `src/shared/api/design.ts` | 足す |
@@ -448,6 +476,7 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 | （US-009）設計を承認すると、issue が実装待ちになる | 結合 |
 | （US-009）設計を差し戻すと、指摘が設計した会話の続きで AI に届き、直し終えると issue が設計レビューに戻る | E2E |
 | （US-009）設計レビュー中の issue の会話で発言を送ると、issue が設計待ちに戻り、直し終えると設計レビューに戻る | 結合 |
+| （US-087）差し戻された設計を AI が報告し直すと、AI が指摘を分けた理由の分類が設計の完了の記録に残る | 結合 |
 | （US-037）設計を承認すると、設計書の変更が既定ブランチに反映される | 結合 |
 | （US-037）設計書の変更が無い issue を承認すると、何も反映されずに実装待ちになる | 結合 |
 | （US-037）既定ブランチへ直接入れない設定のプロジェクトで承認すると、設計書の PR が作られ、CI が通ると AI が merge して実装待ちになる | 結合 |
@@ -472,6 +501,7 @@ issue の中の「設計」の表示である (UI_SKETCH.html の `pc-issue-desi
 - 結合 (衝突を解いて反映の行の前提): 既定ブランチを取り込まずに報告したときと、衝突の印を残して報告したときに、`report_design` が失敗の文を返し、issue が衝突の解消待ちのまま残ることを確かめる
 - property (引き継ぐ・引き継がないの行の前提。`src/runner/modules/flow/domain/conflict-carry.prop.test.ts`): 衝突の印入りの合成の結果を生成する。範囲を置き換える文は、範囲の外の行と同じ行を含まないように生成する (含むと、外の行を消した版が置き換えだけの版と同じ並びになるため)。印で囲まれた範囲を任意の文 (印の行を含まない) に置き換えた版は、引き継げると判定されること (正の性質)。範囲の外の行を 1 行消すか書き換えた版と、範囲に接しない位置に行を 1 行足した版は、引き継げないと判定されること。判定の表の理由 (`mode_changed`・`file_conflict`・`changed`・`empty`) を上から順に見ることは、単体テストで表の行ごとに確かめる
 - 単体 (画面の状態の表を 1 行ずつ確かめる): 「設計」の表示の先頭の行を、衝突の解消待ち・停止中 (停止前が衝突の解消待ち。停止中の理由ごと)・引き継げなかった設計レビュー (`reason` ごと)・引き継いで反映済みの応答の見本から確かめる。<パス> の並べ方 (3 件まで、4 件以上は「ほか <n> 件」) も確かめる
+- 理由の分類の行は、差し戻しの後に偽物の AI が `rejection_reasons` 付きで `report_design` を呼び、`design_submitted` に `rejectionReasons` が残ることを確かめる。差し戻しの無い最初の報告では、`rejection_reasons` を渡しても `null` になることも確かめる
 - 会話で発言を送る行は、会話の送信の API から入り、issue が設計待ちになり、偽物の AI が `report_design` を呼ぶと設計レビューに戻ることを結合で確かめる。差し戻しの E2E と同じ処理 (`rejectDesign`) を通るので、E2E にしない
 - 承認の行は、キーボード操作の E2E が承認までをなぞるので、結合で状態の移り変わりだけを確かめる
 - E2E (US-009 の差し戻し): 設計レビューの issue を前提データで用意し、メニューから指摘を書いて差し戻す。偽物の AI が `report_design` を呼ぶと、設計の表示が設計レビューに戻ることを確かめる

@@ -111,6 +111,7 @@ stateDiagram-v2
 | worktree とターミナル | [worktree とターミナル](features/worktree-terminal.md) | worktree を作って消し、ターミナルでコマンドを実行する。動いているターミナルには左のツリーから戻れる |
 | 設定と運用 | [プロジェクトの設定](features/project-settings.md) | プロジェクトを登録し、AI の動かし方と自動フローを設定する |
 | 設定と運用 | [ハーネスの読み込み](features/harness.md) | 設定したハーネスのリポジトリを取得し、AI にプラグインとして渡して、番ごとに使った版を記録する |
+| 設定と運用 | [自動フローの指標](features/flow-metrics.md) | 精査・設計・実装の結果を、ハーネスの版ごとと期間ごとに、組にした指標で数えて API で返す |
 | 設定と運用 | [導入と運用](features/operations.md) | 常駐、接続範囲、更新、バックアップ、キーの割り当て |
 | スマホ | [スマホの画面](features/phone.md) | 外出先のスマホから、自分待ちの会話と issue を見つけ、タッチで返事・承認・停止・issue の作成をする |
 | 土台 | [画面の土台](features/buffer-ui.md) | 文字の位置で選んで引用するウィンドウは Vim のバッファで、一覧・設定・設計と差分の表示は React の部品で作る。ターミナルは端末の表示のまま操作する。どれも Vim と同じキーで動かす |

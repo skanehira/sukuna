@@ -41,6 +41,12 @@
 - 子を持つ issue は親として扱い、設計も実装もしない
 - 一時停止のあいだと、自動で処理する段階から外した段階では、新しい AI を始めない。動いている AI は止めない
 
+## 部品と設計手法
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| 精査の結果の記録 (直す相手の issue の番号) | 契約 | 状態機械: 記録の項目を足すだけで、精査の結果による状態の移り変わりは変えない |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
@@ -162,12 +168,12 @@
 | --- | --- | --- | --- |
 | `state_changed` | 状態を移した | `{ "from": "<値>", "to": "<値>", "stopReason": "<値>" \| null, "detail": "<1 行>" \| null, "cause": "<きっかけ>" }` | 本書 |
 | `ai_started` | 段階の AI に最初の指示か続きの指示を送った | `{ "kind": "triage" \| "design" \| "impl", "conversationId": "...", "reason": "start" \| "reopen" \| "worktree_retry" \| "resume_dependency" \| "restart" \| "design_pr_merge" \| "design_conflict" }` | 本書 |
-| `triage_reported` | 精査の結果を受けた | `{ "result": "design" \| "parent", "kind": "<種別>", "urgent": <真偽>, "score": <数> \| null, "priority": "<値>" \| null, "summary": "..." }` | 本書 |
+| `triage_reported` | 精査の結果を受けた | `{ "result": "design" \| "parent", "kind": "<種別>", "urgent": <真偽>, "score": <数> \| null, "priority": "<値>" \| null, "fixes": [<番号>], "summary": "..." }` | 本書 |
 | `needs_human_reported` | 人の判断が要る報告を受けた | `{ "questions": [ { "text": "...", "options": ["..."] } ], "summary": "..." }` | 本書 |
 | `report_nudged` | 報告の無い番の終わりに催促した | `{ "conversationId": "..." }` | 本書 |
 | `created` / `edited` / `comment` | issue を作った、項目を直した、コメントを書いた | `features/issue.md` の表 | `features/issue.md` |
 | `design_submitted` / `design_approved` / `design_reflected` / `design_reflect_failed` / `design_pr_created` / `design_conflict_found` / `design_rejected` | 設計の完了、承認、反映、既定ブランチとの衝突、差し戻し | `features/design-review.md` の表 | `features/design-review.md` |
-| `stage_changed` / `ready_for_merge` / `ci_failed` / `implementation_done` / `worktree_kept` / `worktree_removed` | 実装の段階と結果 | `features/implementation-flow.md` の表 | `features/implementation-flow.md` |
+| `stage_changed` / `review_reported` / `ready_for_merge` / `ci_failed` / `implementation_done` / `worktree_kept` / `worktree_removed` | 実装の段階、レビューの周回、結果 | `features/implementation-flow.md` の表 | `features/implementation-flow.md` |
 | `merge_allowed` / `implementation_revision_requested` / `reopened_for_fix` | merge の許可、停止中の修正指示の受理、完了した issue の直し | `features/pr-review.md` | `features/pr-review.md` |
 
 - `ai_started` の `reason`: `start` は段階の最初の指示、`reopen` は再開した issue の精査の最初の指示、`worktree_retry` は worktree を作り直したあとの最初の指示である。ほかの値は、その指示を書いた節にある
@@ -267,6 +273,7 @@
 | 3. 振り分ける | 質問・確認だけ、人の判断が要る、読み取れない | `report_needs_human` で報告する。コメントの型は `references/templates.md` を質問の文に使う |
 | 3. 振り分ける | それ以外 (`needs-design`) | `report_triage` の `result` を `design` にする |
 | 3. 振り分ける | 種別のラベルを付ける | `report_triage` の `kind` に `bug` / `enhancement` / `refactoring` / `question` を入れる |
+| 3. 振り分ける | (スキルに無い) | この issue が、merge 済みの issue の変更が持ち込んだ不具合を直すものなら、その issue の番号を `report_triage` の `fixes` に入れる。merge の前からある不具合と、後から足す要望には入れない |
 | 4. 採点する | 11 観点で採点し、スコアを本文の `## 優先度` に書く | 同じに採点する。本文の末尾に `## 優先度` を足すのは `issue_update` で行う。スコアは `report_triage` の `score` にも入れる |
 | 4. 採点する | 親の `## 優先度` を写す | 同じに行う。親は `issue_get` の `parent` で分かる |
 | 4. 採点する | 本文に `スコア` がすでにあれば採点し直さない | 同じに行う。`report_triage` の `score` にはその値を入れる |
@@ -280,7 +287,7 @@
 
 `report_triage` を受けたら、`flow` は次の順に決める。
 
-1. `triage_reported` を足す。`issues.kind` に種別を入れる
+1. `triage_reported` を足す。`issues.kind` に種別を入れる。`fixes` は報告の値を重ねずに写し、無ければ空の配列にする
 2. `issues.priority` が空なら、優先度を決めて入れる。開発者が決めた優先度があれば変えない (BR-038)
 3. 子があれば、結果の値を問わず実装待ち (親) へ移す
 4. 子が無く、結果が `design` なら、設計済みの issue は実装待ちへ、それ以外は設計待ちへ移す
@@ -339,7 +346,7 @@
 | 7. 出す | 子を作り、コミットし、push して PR を作り、ラベルを付け替え、PR の URL をコメントする | コミットまで行い、`report_design` で報告する。`policy` に修正方針の要約を、`checks` に人に確かめたい点を 1 件ずつ入れる。push・PR・ラベル・コメントは行わない |
 | 7. 出す | 止める (`needs-human` を足し、ブランチを消す) | `report_needs_human` で報告する。ブランチと worktree は消さない |
 | 8. 最終報告 | issue ごとに 1 行で並べる | `report_design` の `policy` の最初の 1 行に書く |
-| 直しのモード | PR 番号で起動し、人の指摘を受けて直す | 使わない。差し戻しの指摘は、この会話の続きに届く。設計書と本文を直し、手順 6 の検査をやり直して、もう一度 `report_design` で報告する。前に分けた子は `issue_update` で直す。要らなくなった子は `report_design` の `checks` に書き、開発者に取り下げを求める |
+| 直しのモード | PR 番号で起動し、人の指摘を受けて直す | 使わない。差し戻しの指摘は、この会話の続きに届く。設計書と本文を直し、手順 6 の検査をやり直して、もう一度 `report_design` で報告する。報告の `rejection_reasons` に、指摘をどの種類の問題と見たかを入れる。前に分けた子は `issue_update` で直す。要らなくなった子は `report_design` の `checks` に書き、開発者に取り下げを求める |
 | 会話の入口 (`CLAUDE_JOB_DIR`) | コメントに `claude attach` の行を足す | 行わない |
 
 ### 設計済みの issue と親の issue
@@ -551,6 +558,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | （US-011）AI が決められない点を質問として書くと、issue が停止中になり、答えると止まった段階から再開する | 結合 |
 | （US-032）精査か設計の AI が失敗か利用枠切れで止まると、理由が記録されて停止中になり、再開を選ぶと止まった段階から始まる | 結合 |
 | （US-008）子を持つ issue を確定すると、親として扱われ、設計も実装も始まらない | 結合 |
+| （US-087）精査の AI が、merge 済みの issue の不具合を直す issue だと報告すると、直す相手の issue の番号が精査の結果の記録に残る | 結合 |
 | （US-039）段階の AI がバックグラウンドのタスクの終わりを待って番を終えても、催促も停止もされず、タスクが終わったあとの番で報告すると、issue が次の状態へ進む | 結合 |
 | （US-039）裏で動くサブエージェントが 30 分を超えて動き続けても、出力が 15 分を超えて途絶えない限り、催促も停止もされない | 結合 |
 | （US-039）出力が 15 分を超えて途絶えたサブエージェントだけが残ると、反応の無い作業を書いた催促が届き、催促の後の番の終わりにも生きている裏の作業が無ければ、issue が停止中になる | 結合 |
@@ -559,6 +567,7 @@ issue を取り下げると、その issue に依存する issue のうち、下
 | （US-039）段階の AI に開発者が話しかけたあとでも、自動フローの番が起動した裏の作業の終わりで始まった番が報告なしで終わると、催促が届く | 結合 |
 
 - 結合: ランナーの `flow` を、本物の SQLite で動かす。Agent SDK は台本どおりに動く偽物に差し替え、台本でアプリのツール (`report_triage`、`report_design`、`report_needs_human`、`issue_create`) を呼ばせる。偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。設計の worktree は git の Port の偽物に作る (`features/runtime.md`「git の偽物」)。バックグラウンドのタスクは、台本の `background` の段で始め、テストが偽物の `finishBackground` で終わらせる。サブエージェントの活動は偽物の `progressBackground` で流し、15 分と 30 分の待ちは時計を偽物に差し替えて進める。US-039 のバックグラウンドのタスクの行は、精査か設計の段階と、実装の段階 (`report_ready_for_merge`) の両方で確かめる。判定の処理が段階で分かれているためである (`features/implementation-flow.md`「報告の催促」)
+- 直す相手の issue の行は、精査の台本が `report_triage` を `fixes` 付きで呼び、`triage_reported` の `fixes` にその番号が残ることを確かめる
 - 移り変わりの表は、ドメインの `transition.ts` を表の行ごとの単体テストでも確かめる。表の行を足したら、テストの行も足す
 - `/dev-spec` の行は、`chat` の会話の台本が `issue_create` で親と子 (`designed: true`) を作ると、親が実装待ち (親)、子が精査のあと実装待ちになることを確かめる。設計書を作るのはスキルの振る舞いで、アプリは関わらないので確かめない
 - 失敗と利用枠切れの行は、台本で失敗と利用枠切れの番の終わりを流し、時計を偽物に差し替えて枠の戻りの再開を進める。実時間は待たない

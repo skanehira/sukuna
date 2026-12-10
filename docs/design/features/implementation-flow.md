@@ -27,6 +27,12 @@
 - 未コミットの変更か未 push のコミットがある worktree は消さずに残し、残したことを一覧とプロジェクトのボードの完了のカードと issue の画面に出す (BR-051)
 - 親の issue は実装せず、子がすべて閉じたら閉じる (BR-036)
 
+## 部品と設計手法
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| レビューの記録 (`report_review` と `review_reported`) | 契約 | 状態機械: 報告を記録するだけで、issue の状態も実装の段階も変えない |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
@@ -134,6 +140,7 @@
 | 2.1 着手 | ラベルを `in-progress` にし、開始のコメントを書く | ラベルは変えない。開始のコメントは `issue_comment` で書く |
 | 2.2 実装 | implementer に `issue_number` を渡し、implementer が `gh issue view` で本文を読む | `issue_get` で読んだ題名と本文を `<SCRATCH>/issue-<番号>.md` に書き、`issue_file: <パス>` の行を足して渡す。「issue の本文は gh issue view ではなく issue_file を読む」と添える |
 | 2.3 レビュー | review-impl に `issue_number` を渡す | 2.2 と同じに `issue_file` を渡す。始める前に `report_stage` (`review`) を呼ぶ |
+| 2.3 レビュー | review JSON を検収し、親の裁定と収束の判定を行う | 同じに行う。r<k> の JSON が検収を通るたびに、親の裁定の前に `report_review` で `round` に k を、`high`・`medium`・`decision`・`preexisting` に JSON の指摘の severity ごとの件数を入れて報告する。r1 は受け持ちの JSON をまとめた後の件数を報告する。検収の失敗で同じ r<k> を起動し直したときは、通った後に 1 回だけ報告する |
 | 2.3 issue にする指摘 | PR のコメントに残す | 同じに行う。GitHub を使わないプロジェクトでは `issue_comment` で残す |
 | 2.4 コミット・検証 | 論理単位でコミットし、全体の検証を 1 巡する | 同じに行う |
 | 2.4 PR の push と `--head` | ブランチ `issue-<N>` を push し、`workflow-create-pr` の `--head` に渡す | 指示のブランチ (`sukuna/issue-<番号>`、名前に `-<k>` が付けば同じものが付く) を使う |
@@ -196,6 +203,19 @@ merge の手順 (GitHub を使わないプロジェクト)
 
 - 同じ段階が続けて来たときは、2 件目を記録しない。`ci_fix` は、`round` も同じときだけ同じ段階とみなす
 - 段階は表示のためだけに使い、状態の移り変わりには使わない
+
+### レビューの記録
+
+実装の AI がレビューの周回を終えるたびに `report_review` で報告し、`flow` が `issue_events` に種類 `review_reported` の行を足す。payload は `{ "round": <数>, "high": <数>, "medium": <数>, "decision": <数>, "preexisting": <数> }` とする。`features/flow-metrics.md` が、レビューの周回数と初回のレビューの high の件数に数える。
+
+- `flow` は状態が実装中であることだけを確かめ、ほかは確かめずに記録する。状態を変えず、段階 (`stage_changed`) も足さない
+- 同じ `round` の報告が 2 回来ても、どちらも記録する。指標は、取り組みの中で最大の `round` と、最初の `round` が 1 の報告だけを読む
+- 件数は、レビュワーが出した指摘の数である。親が誤検出と裁定した指摘も数える
+- AI にどう報告させるかは、「実装の AI の最初の指示」の読み替えの表の 2.3 の行で伝える。ハーネスのスキルの本文には書かない
+
+決定: レビューの周回と件数は、実装の AI が新しい報告のツールで知らせる
+理由: 周回と件数は、AI の手元のレビューの JSON にしか無い。`report_stage` (`review`) は同じ段階の 2 件目を記録しないので、周回を数えられない。状態を変えない報告にすれば、記録が欠けても実装の流れは止まらない
+採らなかった案: `report_stage` の `review` に件数を足す (同じ段階の 2 件目を記録しない決まりと食い違う)。完了の報告の `summary` の文から読み取る (文の書き方が版ごとに変わり、数えられない)
 
 ### PR の用意ができたとき
 
@@ -343,7 +363,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 
 ### 報告の催促
 
-`features/issue-flow.md`「番の終わりで報告が無いとき」で数える実装の報告は、`report_ready_for_merge`・`report_ci_failed`・`report_implementation_done`・`report_needs_human` の 4 つである。`report_stage` は数えない。催促の文の報告のツール名は `report_ready_for_merge` とする。直させた `report_ci_failed` (`fixRound` が入るもの) は報告に数えず、それより前の報告も数えない。催促 (`report_nudged`) も、直させた `report_ci_failed` より後のものだけを数える。直させたあとに AI が報告し直さずに番を終えると、1 回催促し、催促の後の番も報告が無ければ停止中 (`failed`) にする。`features/issue-flow.md`「番の終わりで報告が無いとき」の「最後の `ai_started` より後」は、実装では、最後の `ai_started` と最後の直させた `report_ci_failed` のうち後のほうより後と読む。
+`features/issue-flow.md`「番の終わりで報告が無いとき」で数える実装の報告は、`report_ready_for_merge`・`report_ci_failed`・`report_implementation_done`・`report_needs_human` の 4 つである。`report_stage` と `report_review` は数えない。催促の文の報告のツール名は `report_ready_for_merge` とする。直させた `report_ci_failed` (`fixRound` が入るもの) は報告に数えず、それより前の報告も数えない。催促 (`report_nudged`) も、直させた `report_ci_failed` より後のものだけを数える。直させたあとに AI が報告し直さずに番を終えると、1 回催促し、催促の後の番も報告が無ければ停止中 (`failed`) にする。`features/issue-flow.md`「番の終わりで報告が無いとき」の「最後の `ai_started` より後」は、実装では、最後の `ai_started` と最後の直させた `report_ci_failed` のうち後のほうより後と読む。
 
 ### worktree の片付け
 
@@ -409,7 +429,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | 最初の指示の文、読み替えの表、merge の手順の文 | ドメイン | `src/runner/modules/flow/domain/impl-instructions.ts` | 足す |
 | 実装を始める → issues, issue_events, conversations, worktrees | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
 | 実装の報告の催促で、報告と催促を数える範囲を直させた `report_ci_failed` より後にする (「報告の催促」) → issue_events | ユースケース | `src/runner/modules/flow/usecase/start-implementation.ts` | 足す |
-| PR の用意・CI の失敗・段階の報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
+| PR の用意・CI の失敗・段階・レビューの報告を受ける → issues, issue_events | ユースケース | `src/runner/modules/flow/usecase/on-impl-report.ts` | 足す |
 | CI の失敗で止めるか直させるかの判定と、区切りより後に直した周回の数え方 (「CI の失敗」の表) | ドメイン | `src/runner/modules/flow/domain/ci-failure.ts` | 作る |
 | 完了の報告と照らす PR の用意の報告の選び方 (「merge を確かめる PR」)。PR の用意の報告を数える既存の関数 (`implementationReady`) は、merge の許可と rebase の許可の引き継ぎも使うので変えず、別の関数を足す | ドメイン | `src/runner/modules/flow/domain/impl-history.ts` | 足す |
 | 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
@@ -440,6 +460,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | --- | --- |
 | （US-010）issue が実装待ちになり、依存先がすべて閉じていると、issue 用の worktree で実装の AI が始まる | 結合 |
 | （US-010）実装の AI が始まると、AI は実装し、テストを通し、レビューの指摘を直してから PR を作る | 単体 |
+| （US-087）実装の AI がレビューの周回ごとに周回の番号と severity ごとの指摘の件数を報告すると、issue の記録に残り、issue の状態と工程は変わらない | 結合 |
 | （US-038）merge の前の確認を指定していない issue で CI が通ると、AI が PR を merge し、issue が完了になる | 結合 |
 | （US-010）実装待ちの issue がプロジェクトの上限より多いとき、優先度の高い順に上限の件数だけ実装が始まり、残りは空くまで待つ | 結合 |
 | （US-038）CI が失敗すると、AI が直して PR の用意を報告し直し、CI が通ると merge されて issue が完了になる | 結合 |
@@ -456,6 +477,7 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 
 - 結合: ランナーの `flow` を、本物の SQLite と、git の Port の偽物 (既定ブランチとリモートのブランチを状態に持つ。`features/runtime.md`「git の偽物」) で動かす。Agent SDK は台本どおりに動く偽物、`gh` は Port の偽物 (決めた PR の状態と merge の結果を返す) に差し替える。Agent SDK の偽物は、名前が `mcp__sukuna__` で始まるツールの呼び出しでは、登録した処理を実際に呼ぶ (`features/runtime.md`)。報告のツールを呼ぶ台本で、`flow` の処理まで通す
 - 「AI は実装し、テストを通し、レビューの指摘を直してから PR を作る」は AI のスキルの振る舞いで、アプリが渡すのは最初の指示だけである。単体テストで、最初の指示に `dev-impl` の手順、読み替えの表の全行、worktree のパス、merge の手順が入ることを完全一致で確かめる
+- レビューの記録の行は、偽物の AI の台本で `report_review` を `round` 1 と 2 で呼び、`review_reported` が 2 行残ることを確かめる。issue の状態と `stage_changed` が変わらないことも確かめる
 - 上限の行は、実装待ちの issue を 7 件 (優先度と依存を混ぜる) 用意し、上限 5 で実効の優先度の高い 5 件だけが始まり、1 件の完了で次の 1 件が始まることを確かめる
 - merge 前の確認の行は、許可の受け付け (`features/pr-review.md`) から入り、偽物の AI が merge の完了を報告すると完了になることまで確かめる
 - worktree の行は、git の偽物の状態で、未コミットのファイルがある場合、squash の merge の後に手元だけのコミットを足した場合、何も残っていない場合の 3 つを作って確かめる。git の出力から未コミットのファイルと手元だけのコミットを読む処理は、アダプタのテストで git の出力の見本から確かめる。残したときは、`worktree_kept` が記録され、`notifications` に行が増えないことも確かめる
