@@ -145,7 +145,10 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | `settings` のキー `inbox_notification_sequence` | 画面のサーバー | 表示通知の最後の発行番号 (`features/inbox.md`「通知の文面」) |
 | `settings` のキー `implementation-worktree:<worktree の id>` | ランナー | 実装と設計の worktree の登録・フォルダ・片付け先・自前の Git ロックを照合する (`features/implementation-flow.md`「worktree の片付け」) |
 | `settings` のほかのキー、`projects` | 画面のサーバー | 開発者の操作 |
-| `worktrees` の行の作成 (`origin = user`) | 画面のサーバー、ランナー | 画面のサーバーは、開発者が作った worktree と、一覧でアプリの外で作ったと分かった worktree を作る。ランナーは、消した worktree を作り直すときだけ作る (`features/worktree-terminal.md`「書くプロセス」) |
+| `worktrees` の行の作成 (`origin = user`) | 画面のサーバー、ランナー | 画面のサーバーは開発者が作った worktree と、一覧で外から見つけた worktree を登録する。ランナーは消した worktree を作り直すか、CLI の会話で使った worktree を引き継ぐときに登録する |
+| `worktrees.keep_after_conversation` | ランナー | CLI の会話から引き継ぐ worktree に付け、会話の確定と同時に書く (`features/conversation-resume.md`「CLI の会話を開く」) |
+| `cli_session_imports` | ランナー、画面のサーバー | ランナーが試行と成功の記録を書く。画面のサーバーは、会話の削除と同時に対応行のリンクを外す |
+| `conversations.codex_import_tools` | ランナー | Codex の引き継ぎとスレッドの分岐、プロバイダーの切り替えで書く (`features/provider.md`「アプリのツール」) |
 | `worktrees` の行の作成 (`origin = flow`) | ランナー (自動フロー) | 自動フローが段階の worktree を作る (`features/worktree-terminal.md`「書くプロセス」) |
 | `worktrees` の `removed_at` | 消したプロセス | 開発者が消すと画面のサーバー、自動フローが片付けるとランナーが書く (`features/worktree-terminal.md`「書くプロセス」) |
 | `notifications`、`push_subscriptions` | 画面のサーバー | 通知と Web Push を出すのは画面のサーバーだけである (`features/inbox.md`) |

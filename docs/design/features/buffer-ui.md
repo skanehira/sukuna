@@ -798,7 +798,8 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 | `:issue <番号>` | 今のプロジェクトの issue を開く。プロジェクトが決まらない画面では `:issue <プロジェクト> <番号>` | `issue` |
 | `:issue edit` | 開いている issue の編集の画面を開く | `issue` |
 | `:project <名前>` | プロジェクトを開く | `inbox` |
-| `:pause` / `:resume` | 自動フローを止める / 再開する | `project-settings` |
+| `:resume` | プロジェクトの会話を探す | `conversation-resume` |
+| `:pause` / `:flow-resume` | 自動フローを一時停止する / 再開する | `project-settings` |
 | `:stop` | AI を止める | `conversation` |
 | `:images clear` | 入力欄に貼った画像をすべて外す | `conversation` |
 | `:close` | 会話を締めくくる | `conversation-lifecycle` |
@@ -986,7 +987,7 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 
 ### 機能が描くモーダル
 
-画像のモーダルのほかに、開く機能が中身を描くモーダルを出せる。使うのは、会話を始めるモーダル (`features/conversation.md`「会話を始めるモーダル」) と、会話を閉じる前の確認のモーダル (`features/conversation-lifecycle.md`「閉じる前の確認」) である。土台が受け持つのは次のことで、中身の描き方とキーの動きは開く機能が決める。
+画像のモーダルのほかに、開く機能が中身を描くモーダルを出せる。使うのは、会話を始めるモーダル (`features/conversation.md`「会話を始めるモーダル」) 、会話を閉じる前の確認のモーダル (`features/conversation-lifecycle.md`「閉じる前の確認」)、会話を探すモーダル (`features/conversation-resume.md`) である。土台が受け持つのは次のことで、中身の描き方とキーの動きは開く機能が決める。
 
 - キーの受け方は画像のモーダルと同じにする。Command を伴うキーだけをブラウザに渡し、ほかのキーはすべてモーダルが受け取る
 - ステータス行より上の画面全体に、画像のモーダルと同じ地を重ねる。ステータス行とメッセージ行は、地の上に見えたままにする

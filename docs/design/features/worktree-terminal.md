@@ -183,7 +183,7 @@ worktree が消えた会話に開発者が何かを送ると、ランナーは�
 
 ### 書くプロセス
 
-`worktrees` の行を作るプロセスは、`origin` で決まる。開発者の worktree と、一覧でアプリの外で作ったと分かった worktree (`origin = user`) は画面のサーバーが、自動フローの worktree (`origin = flow`) はランナーの `flow` が作る。例外として、消した worktree を作り直すとき (「消した worktree を作り直す」) は、ランナーが `origin = user` の行を作る。
+`worktrees` の行を作るプロセスは、`origin` で決まる。開発者の worktree と、一覧でアプリの外で作ったと分かった worktree (`origin = user`) は画面のサーバーが、自動フローの worktree (`origin = flow`) はランナーの `flow` が作る。ランナーも、消した worktree を作り直すときと、CLI の会話から既存の worktree を引き継ぐときに `origin = user` の行を作る。引き継ぐときの登録と保護は `features/conversation-resume.md`「CLI の会話を開く」に従う。
 
 - `flow` と、消した worktree を作り直すランナーは、`git worktree add` の前に `worktrees` の行を足す。add に失敗したら、その行の `removed_at` に時刻を入れる。一覧が、作っている途中の worktree を、アプリが作っていない worktree として記録しないためである
 - 一覧は、記録に無い worktree のうち、名前が `issue-` か `design-` で始まるものを記録に足さず、一覧にも出さない。自動フローの名前の worktree を `user` として記録すると、自動フローの記録と重なるためである

@@ -290,11 +290,17 @@ const at = (id) => CONV.findIndex((l) => l.id === id);
 /* 見本では、shop-api の 3 つ目の会話を最初から閉じた会話にしておく */
 const convKey = (pid, n) => `conv-${pid}--${n}`;
 const CLOSED0 = [convKey("shop-api", 2)];
+const RESUME_CLI = [
+  { id: "resume-claude", source: "Claude Code", project: "shop-api", title: "予約枠の競合を調べる", elapsed: "25分前", minutes: 25, workspaceMissing: true },
+  { id: "resume-codex", source: "Codex CLI", project: "shop-api", title: "決済の再試行テストを整理する", elapsed: "1時間前", minutes: 60 },
+];
 const OTHER = {
   "決済の二重確定を直す": ["決済が二重に確定するのを直して。", "再試行と Webhook の両方で確定していました。Webhook の側だけで確定する形に直しました。", "● Update(src/payment/confirm.ts)  追加 8 行、削除 5 行", "テストを足し、PR を merge しました。"],
   "エラー処理の調査": ["決済 API のエラーが続く原因を調べて。", "原因は再試行の上限でした。3 回で打ち切っていて、一時的な障害でも失敗になります。", "● Read(src/payment/retry.ts)  62 行", "上限を 5 回にし、間隔を倍々に伸ばす案を用意しました。"],
   "README の見直し": ["README が古いので、構成から見直したい。", "構成の案を 3 つ出しました。", "A: 使い方を先頭に置く / B: 導入手順を先頭に置く / C: 目的と設計を先頭に置く", "A を勧めます。"],
   "画面の相談": ["予約の変更画面は、1 画面にまとめたい。", "日付と人数を同じ画面で変えられる形にします。確認の画面は別に出します。"],
+  "予約枠の競合を調べる": ["同じ枠を同時に予約したときの挙動を調べて。", "同じ枠への書き込みが重なるケースを確認しました。次はリクエストを並行に送るテストを追加します。"],
+  "決済の再試行テストを整理する": ["決済の再試行で、同じ処理を二度行わないか確認して。", "一時エラーから復帰するケースと、再試行の上限に達するケースがあります。重複した通知を受けるケースも加えると確認できます。"],
 };
 const otherConv = (name) => { const t = OTHER[name] || ["この会話を始めます。", "どうぞ。"]; return mk([["you", "あなた"], ["text", t[0]], ["ai", "AI"], ...t.slice(1).map((x) => [x.startsWith("●") ? "tool" : "text", x])]); };
 const WORKING_HEAD = [
@@ -563,7 +569,8 @@ const HELP = [
   hk("Space k", "worktree"), hk("Space g", "ターミナル"), hk("Ctrl+]", "Normal へ戻る", "ターミナル"),
   { k: "head", t: "コマンド" },
   hk(":h", "このヘルプ"), hk(":home", "一覧"), hk(":set", "設定"), hk(":issue 43", "番号の issue を開く"), hk(":project shop-api", "プロジェクトを開く"),
-  hk(":pause / :resume", "自動フローを止める / 再開する"), hk(":stop", "AI を止める", "会話"), hk(":q", "右のウィンドウを閉じる。無ければ戻る"), hk(":messages", "このタブで出したメッセージの一覧"), hk(":map <キー> <コマンド>", "キーの割り当てを変える (すべてのキーを変えられる)"),
+  hk(":resume", "プロジェクトの会話を探す"), hk(":pause", "自動フローを一時停止する"), hk(":flow-resume", "自動フローを再開する"),
+  hk(":stop", "AI を止める", "会話"), hk(":q", "右のウィンドウを閉じる。無ければ戻る"), hk(":messages", "このタブで出したメッセージの一覧"), hk(":map <キー> <コマンド>", "キーの割り当てを変える (すべてのキーを変えられる)"),
   { k: "head", t: "移動と選択 (Vim と同じ)" },
   hk("h j k l", "1 文字・1 行"), hk("w b e", "単語"), hk("0 ^ $", "行頭・行末"), hk("gg / G", "先頭・末尾"), hk("{ }", "段落"), hk("Ctrl+d / Ctrl+u", "半画面"),
   hk("/ ? n N *", "検索"), hk("f t ; ,", "行の中の文字へ"), hk("v / V / Ctrl+v", "文字・行・矩形の選択"), hk("iw ap など", "テキストオブジェクト", "選択中"), hk("y", "コピー"),
@@ -688,8 +695,8 @@ function linesOf(v, ctx) {
   }
 }
 const TABS = ["会話", "設計", "差分"];
-function convNameOf(v) { return (PROJECTS.find((p) => p.id === v.project)?.convs[v.conv || 0]) || "新しい会話"; }
-const convName = (v) => (PROJECTS.find((p) => p.id === v.project)?.convs[v.conv || 0]) || "新しい会話";
+function convNameOf(v) { return RESUME_CLI.find((session) => session.project === v.project && session.id === v.conv)?.title || PROJECTS.find((p) => p.id === v.project)?.convs[v.conv || 0] || "新しい会話"; }
+const convName = convNameOf;
 const issueName = (v) => { const i = ISSUES.find((x) => x.id === v.issue && x.project === v.project); return i ? `#${i.id} ${i.title}` : `#${v.issue}`; };
 const titleOf = (v) => ({
   home: "一覧", project: `プロジェクト ${v.project}`, issue: `${v.project} / ${issueName(v)}`,
@@ -1003,7 +1010,7 @@ function Buffer({ lines, marks, side, crash, posKey, startLine, demo, act, onKey
       extensions: [vim(), signGutter(lines, marks),
         drawSelection(), highlightActiveLine(), EditorView.lineWrapping, EditorState.allowMultipleSelections.of(true),
         EditorState.readOnly.of(true), EditorView.editable.of(false), EditorState.changeFilter.of(() => false),
-        EditorView.contentAttributes.of({ tabindex: "0", "aria-label": "バッファ" }), EditorView.decorations.of(decorate(lines, doc, demo)), THEME(side),
+        EditorView.contentAttributes.of({ tabindex: posKey ? "0" : "-1", "aria-label": "バッファ" }), EditorView.decorations.of(decorate(lines, doc, demo)), THEME(side),
         EditorView.domEventHandlers({ focus: () => { latest.current.onFocus?.(); }, dblclick: () => { latest.current.act?.("enter"); } }),
         /* 読み取り専用なので入力モードには入れない。i と a は入力欄を開き、dd と cc はストックの取り消しと編集に使う。Vim より先にキーを見る */
         Prec.highest(EditorView.domEventHandlers({ keydown: (e, w) => {
@@ -1028,7 +1035,7 @@ function Buffer({ lines, marks, side, crash, posKey, startLine, demo, act, onKey
           if (t < 1 || t > st.doc.lines) { t = ln - d; while (skip(t)) t -= d; }
           const w = u.view; setTimeout(() => { if (view.current === w && t >= 1 && t <= w.state.doc.lines) w.dispatch({ selection: { anchor: w.state.doc.line(t).from }, scrollIntoView: true }); }, 0);
         }),
-        EditorView.updateListener.of((u) => { if (u.selectionSet) { POS[posKey] = u.state.selection.main.head; latest.current.onLine?.(u.state.doc.lineAt(u.state.selection.main.head).number - 1); } })],
+        EditorView.updateListener.of((u) => { if (u.selectionSet) { if (posKey) POS[posKey] = u.state.selection.main.head; latest.current.onLine?.(u.state.doc.lineAt(u.state.selection.main.head).number - 1); } })],
     });
   };
   const bind = () => getCM(view.current)?.on("vim-mode-change", (e) => {
@@ -1042,7 +1049,7 @@ function Buffer({ lines, marks, side, crash, posKey, startLine, demo, act, onKey
     const top = Math.max(0, lines.findIndex((l) => !["head", "sect"].includes(l.k) && !NOCUR(l)));
     let at0 = startLine || top; while (at0 < lines.length - 1 && NOCUR(lines[at0])) at0 += 1; while (at0 > 0 && NOCUR(lines[at0])) at0 -= 1;
     const demoLine = demo && first.line(lines.findIndex((line) => line.id === "d1") + 1);
-    const head = demoLine ? demoLine.from + 4 : POS[posKey] ?? first.line(Math.min(at0 + 1, first.lines)).from;
+    const head = demoLine ? demoLine.from + 4 : (posKey ? POS[posKey] : undefined) ?? first.line(Math.min(at0 + 1, first.lines)).from;
     view.current = new EditorView({ parent: host.current, state: make(head) });
     if (startLine) view.current.dispatch({ effects: EditorView.scrollIntoView(head, { y: "start" }) });
     HANDLERS.set(view.current, (name, args) => latest.current.act?.(name, args));
@@ -1662,6 +1669,148 @@ function Notices({ view, notes, cur, btn, boxRef, onKey, onPick, onDismiss, onAc
     </div>
   );
 }
+function resumeMatches(title, query) {
+  const text = title.normalize("NFKC").toLowerCase(), term = query.trim().normalize("NFKC").toLowerCase();
+  if (!term) return { rank: 0, start: 0, span: 0 };
+  const start = text.indexOf(term);
+  if (start >= 0) return { rank: text === term ? 0 : start === 0 ? 1 : 2, start, span: term.length };
+  const [head, ...tail] = [...term];
+  let best = null;
+  for (let first = text.indexOf(head); first >= 0; first = text.indexOf(head, first + head.length)) {
+    let cursor = first + head.length;
+    for (const letter of tail) {
+      const position = text.indexOf(letter, cursor);
+      cursor = position < 0 ? -1 : position + letter.length;
+      if (cursor < 0) break;
+    }
+    if (cursor < 0) break;
+    const span = cursor - first;
+    if (!best || span < best.span) best = { rank: 3, start: first, span };
+  }
+  return best;
+}
+function moveResumeFocus(event) {
+  const controls = Array.from(event.currentTarget.querySelectorAll("button:not(:disabled), input:not(:disabled)"));
+  const offset = event.shiftKey ? -1 : 1;
+  const current = controls.indexOf(document.activeElement);
+  controls[(current + offset + controls.length) % controls.length]?.focus();
+}
+function ResumePicker({ state, setState, closed, gone, onClose, onOpen }) {
+  const { project, query, picked, workspace, pending } = state;
+  const preview = useRef(null);
+  const local = PROJECTS.find((item) => item.id === project)?.convs || [];
+  const candidates = project ? [
+    ...local.map((title, conv) => ({ title: title || "(題名なし)", go: { s: "conv", project, conv }, minutes: [5, 120, 4320][conv] })),
+    ...RESUME_CLI.filter((session) => session.project === project).map(({ id, ...session }) => ({ ...session, go: { s: "conv", project, conv: id } })),
+  ].filter(({ go }) => !gone.includes(convKey(go.project, go.conv))) : PROJECTS.map(({ id }) => ({ title: id, project: id }));
+  const rows = candidates.map((row) => ({ ...row, match: resumeMatches(row.title, query) }))
+    .filter(({ match }) => match)
+    .sort((a, b) => a.match.rank - b.match.rank || a.match.span - b.match.span || a.match.start - b.match.start || (a.minutes ?? 0) - (b.minutes ?? 0));
+  const selected = rows[picked];
+  const selectedKey = selected?.go ? convKey(project, selected.go.conv) : selected?.project;
+  useEffect(() => {
+    if (selectedKey) document.getElementById(`resume-candidate-${picked}`)?.scrollIntoView({ block: "nearest" });
+  }, [selectedKey, picked]);
+  const heading = project ? "会話を探す" : "プロジェクトを選ぶ";
+  const choose = (row) => {
+    if (!row || pending) return;
+    if (row.workspaceMissing) setState({ ...state, workspace: row });
+    else if (row.go) onOpen(row.go);
+    else setState({ project: row.project, query: "", picked: 0 });
+  };
+  const onKey = (event) => {
+    if (event.nativeEvent.isComposing || event.metaKey) return;
+    const { key, ctrlKey } = event;
+    const down = key === "ArrowDown" || (ctrlKey && key === "n");
+    const up = key === "ArrowUp" || (ctrlKey && key === "p");
+    if (isEsc(event)) onClose();
+    else if (key === "Tab") moveResumeFocus(event);
+    else if ((up || down) && rows.length && !pending) setState({ ...state, picked: (picked + (up ? -1 : 1) + rows.length) % rows.length });
+    else if (key === "Enter" && event.repeat) event.preventDefault();
+    else if (key === "Enter" && event.target.tagName !== "BUTTON") choose(selected);
+    else if (["PageUp", "PageDown"].includes(key) && preview.current) {
+      const pane = preview.current.querySelector(".cm-scroller");
+      pane?.scrollBy({ top: pane.clientHeight * (key === "PageUp" ? -1 : 1) });
+    } else return;
+    event.preventDefault();
+  };
+  if (workspace) {
+    const back = () => setState({ ...state, workspace: null });
+    const options = [{ key: "main", label: "プロジェクトのディレクトリ" }, { key: "try-cache", label: "try-cache" }];
+    return (
+      <div className="absolute inset-x-0 top-0 bottom-7 z-20 flex items-center justify-center bg-black/55 p-3" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+        <section role="dialog" aria-label="作業場所を選ぶ" aria-modal="true" data-sketch-change="resume:作業場所を選び直す" className="w-full max-w-lg rounded-lg border border-line bg-surface shadow-float" onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.metaKey) return;
+          if (isEsc(event)) { event.preventDefault(); back(); }
+          if (event.key === "Tab") { event.preventDefault(); moveResumeFocus(event); }
+          if (event.key === "Enter" && event.repeat) event.preventDefault();
+        }}>
+          <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+            <h2 className="text-[14px] font-bold">作業場所を選ぶ</h2>
+            <button onClick={back} className="ml-auto rounded px-2 py-1 text-[12px] text-muted hover:bg-raised">戻る</button>
+          </header>
+          <div className="space-y-2 p-4 text-[13px]">
+            <p className="font-bold">{workspace.title}</p>
+            <p className="text-muted">元の作業場所が見つかりません。{project} で使う作業場所を選んでください。</p>
+            {options.map(({ key, label }, index) => <button key={key} autoFocus={index === 0} className="block w-full rounded-md border border-line px-2.5 py-1.5 text-left hover:bg-raised" onClick={() => onOpen(workspace.go, key)}>{label}</button>)}
+          </div>
+        </section>
+      </div>
+    );
+  }
+  return (
+    <div className="absolute inset-x-0 top-0 bottom-7 z-20 flex items-center justify-center bg-black/55 p-3" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-label={heading} aria-modal="true" onKeyDown={onKey} data-sketch-change="resume:会話の検索とプレビュー"
+        className={`flex w-full flex-col overflow-hidden rounded-lg border border-line bg-surface shadow-float ${project ? "h-[min(34rem,100%)] max-w-5xl" : "max-h-full max-w-lg"}`}>
+        <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+          <h2 className="text-[14px] font-bold">{heading}</h2>
+          {project && <button disabled={pending} onClick={() => setState({ project: null, query: "", picked: 0 })} className="max-w-[45%] truncate rounded border border-line px-2 py-0.5 text-[12px] text-muted hover:bg-raised" aria-label={`プロジェクトを変更 ${project}`}>{project} ▾</button>}
+          <button onClick={onClose} className="ml-auto rounded px-2 py-1 text-[12px] text-muted hover:bg-raised">閉じる</button>
+        </header>
+        <div className={`min-h-0 flex-1 ${project ? "grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "flex flex-col"}`}>
+          <div className={`flex min-h-0 min-w-0 flex-col ${project ? "border-r border-line" : ""}`}>
+            <div className="shrink-0 border-b border-line p-3">
+              <input key={project ?? "projects"} autoFocus role="combobox" aria-label={project ? "会話の題名を検索" : "プロジェクト名を検索"}
+                aria-expanded="true" aria-controls="resume-candidates" aria-activedescendant={selected ? `resume-candidate-${picked}` : undefined}
+                value={query} readOnly={pending} placeholder={project ? "会話の題名を検索" : "プロジェクト名を検索"}
+                onChange={(event) => setState({ ...state, query: event.target.value, picked: 0 })}
+                className="w-full rounded-md border border-accent bg-surface px-2.5 py-1.5 text-[13px]" />
+            </div>
+            <div id="resume-candidates" role="listbox" aria-label={project ? "会話の候補" : "プロジェクトの候補"} className="min-h-0 overflow-y-auto px-2 py-2">
+              {rows.map((row, index) => {
+                const key = row.go ? convKey(row.go.project, row.go.conv) : row.project;
+                const activity = row.go && LIST.find((item) => goKey(item.go) === key);
+                const status = closed.includes(key) ? "閉じた" : activity?.sect || "指示待ち";
+                const meta = row.source ? [row.source, row.elapsed] : ["Sukuna", status, activity?.ago || "3日前"];
+                return (
+                  <div key={key} id={`resume-candidate-${index}`} role="option" aria-selected={index === picked}
+                    onMouseDown={(event) => event.preventDefault()} onClick={() => { if (!pending) project ? setState({ ...state, picked: index }) : choose(row); }}
+                    className={`cursor-pointer rounded-md px-2.5 py-1.5 text-[13px] ${index === picked ? "bg-sel" : "hover:bg-raised"}`}>
+                    <p className="break-words font-medium">{row.title}</p>
+                    {row.go && <p className="text-[12px] text-muted">{meta.join(" · ")}</p>}
+                  </div>
+                );
+              })}
+              {!rows.length && <p className="p-2 text-[13px] text-muted">{project ? (candidates.length ? "一致する会話はありません" : "このプロジェクトに会話はありません") : "一致するプロジェクトはありません"}</p>}
+            </div>
+          </div>
+          {project && <div className="flex min-h-0 min-w-0 flex-col">
+            <div className="flex min-h-12 items-center gap-2 border-b border-line px-3 py-2 text-[13px]">
+              <span className="text-muted">プレビュー</span>
+              {selected && <><span className="min-w-0 flex-1 truncate font-bold">{selected.title}</span>{pending ? <span role="status" className="text-[12px] text-muted">引き継ぎ中</span> : <button className="app-btn shrink-0" onClick={() => choose(selected)}>{selected.source ? "Sukuna で開く" : "開く"}</button>}</>}
+            </div>
+            {selected && <div ref={preview} onMouseDown={(event) => event.preventDefault()} className="flex min-h-0 flex-1 flex-col">
+              <Buffer key={selectedKey} side="main" lines={linesOf(selected.go, {}).filter(({ k }) => !["action", "choice", "sep"].includes(k))} />
+            </div>}
+          </div>}
+        </div>
+        <footer className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line bg-ground px-4 py-2 text-[12px] text-muted">
+          {!pending && <><span>↑↓ 候補を選ぶ</span><span>Enter {project ? "開く" : "決める"}</span></>}{project && <span>PgUp / PgDn 履歴をスクロール</span>}<span>Esc 閉じる</span>
+        </footer>
+      </section>
+    </div>
+  );
+}
 function PC() {
   const [hist, setHist] = useKept("pc.hist", [{ s: "home" }]);
   const v = hist[hist.length - 1];
@@ -1719,6 +1868,7 @@ function PC() {
   const [viewer, setViewer] = useState(() => once("pc.viewer"));
   /* 会話を始めるモーダル (conversation.md「会話を始めるモーダル」)。text は欄の文字、focus は欄 (field) かボタン (btn)、btn はカーソルのボタン、sel は選んでいる候補 */
   const [starter, setStarter] = useState(() => once("pc.starter"));
+  const [resumePicker, setResumePicker] = useState(() => once("pc.resumePicker"));
   const [providerMenu, setProviderMenu] = useState(() => once("pc.providerMenu"));
   const [providers, setProviders] = useState(() => once("pc.providers") || {});
   const providerChanges = providers[goKey(v)] || [];
@@ -2207,11 +2357,13 @@ function PC() {
     else if (name === "set") open({ s: "settings" });
     else if (name === "close") onAct("main")("closeconv");
     else if (name === "convs") open({ s: "convs" });
+    else if (name === "resume") setResumePicker({ project: v.project ?? null, query: "", picked: 0 });
     else if (name === "q") { if (right) closeRight(); else back(); }
     else if (name === "issue") { const i = ISSUES.find((x) => String(x.id) === arg); open(i ? issueGo(i) : { s: "404" }); }
     else if (name === "project") open(PROJECTS.some((p) => p.id === arg) ? { s: "project", project: arg } : { s: "404" });
     else if (name === "rg" || name === "find") { if (!arg) return showMessage("検索する語を入れてください", "error"); setQuery(arg); open({ s: name === "rg" ? "grep" : "search" }); }
-    else if (name === "pause" || name === "resume") act("pause");
+    else if (name === "pause") setPaused(true);
+    else if (name === "flow-resume") setPaused(false);
     else if (name === "stop") act("stop");
     else if (name === "404" || name === "loading") open({ s: name });
     else if (name === "offline") setOffline((o) => !o);
@@ -2279,9 +2431,9 @@ function PC() {
   const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === " " && idle ? " " : "") : lead.current === " " && (k === "s" || k === "w") ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
   /* 入力欄とコマンド欄は自分でフォーカスを取る。それ以外は、操作中のウィンドウへ戻す */
   useEffect(() => {
-    if (mode === "COMMAND") return;
+    if (mode === "COMMAND" || resumePicker) return;
     if (mode === "TERMINAL" || (v.s === "terminal" && focus === "main")) box.current?.focus(); else if (focus === "notes") notesBox.current?.focus(); else views.current[focus]?.focus();
-  }, [mode, key, focus, right, input?.uid]);
+  }, [mode, key, focus, right, input?.uid, Boolean(resumePicker)]);
   useEffect(() => { syncScreen(); }, [hist, right]);
   /* 入力欄が開いて主のウィンドウが縮んでも、カーソルの行が隠れないようにする */
   useEffect(() => { if (!input) return; const t = setTimeout(() => { const w = views.current.main; if (w && !w.item) w.dispatch({ effects: EditorView.scrollIntoView(w.state.selection.main.head, { y: "nearest" }) }); }, 50); return () => clearTimeout(t); }, [input?.uid]);
@@ -2346,7 +2498,7 @@ function PC() {
     : v.s === "issueForm" || v.s === "settings" ? <ColHead kind="field" side={side} /> : null;
 
   return (
-    <div ref={box} data-app-frame tabIndex={-1} onKeyDown={onTerm} onKeyDownCapture={onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
+    <div ref={box} data-app-frame tabIndex={-1} onKeyDown={resumePicker ? undefined : onTerm} onKeyDownCapture={resumePicker ? undefined : onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
       <div ref={windowRow} data-window-row className="relative flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: [...(treeOpen ? ["15rem"] : []), "minmax(0,1fr)", ...(right ? [`${shownW}rem`] : [])].join(" ") }}>
         {treeOpen && <Frame title="プロジェクト" focused={focus === "tree"}>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
@@ -2413,6 +2565,9 @@ function PC() {
             onSave={(value) => { setProviders((old) => ({ ...old, [goKey(v)]: [...providerChanges, value] })); setProviderMenu({}); }} />
         </div>
       </div>}
+      {resumePicker && <ResumePicker state={resumePicker} setState={setResumePicker} closed={closed} gone={gone}
+        onClose={() => { setResumePicker(null); views.current[focus]?.focus(); }}
+        onOpen={(go, chosenWorktree) => { if (chosenWorktree) setWt(chosenWorktree); setResumePicker(null); open(go); }} />}
       {starter && (() => {
         const c = starterCands(starter.text), ok = PROJECTS.some((x) => x.id === starter.text);
         const BTNS = [["worktree を作って始める", "新しい worktree を作り、その中で会話を始める"], ["始める", "プロジェクトのディレクトリで会話を始める"]];
@@ -2470,7 +2625,7 @@ function PC() {
           : <span className="flex-1" />}
       </div>}
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
-        {(() => { const shownMode = starter?.focus === "field" ? "INSERT" : mode; return <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(shownMode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[shownMode] || "bg-muted"}`}>{shownMode}</span>; })()}
+        {(() => { const resumeSearch = resumePicker && !resumePicker.workspace && !resumePicker.pending; const shownMode = starter?.focus === "field" || resumeSearch ? "INSERT" : mode; return <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(shownMode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[shownMode] || "bg-muted"}`}>{shownMode}</span>; })()}
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
         <span data-sketch-change="statusline:Claude Code の値" className="font-mono text-ink truncate min-w-0">{v.s === "conv" || (v.s === "issue" && v.tab === 0) ? (providerChanges.length ? providerWindowDemo(currentProvider) : STATUSLINE_DEMO.conv) : STATUSLINE_DEMO.usage}</span>
         {working && (v.s === "conv" || (v.s === "issue" && v.tab === 0)) && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
@@ -3047,6 +3202,12 @@ const MSG_LOG_DEMO = [
 const QUEUE_DEMO = [{ id: 1, text: "BOM 付きのときも確かめて" }, { id: 2, text: "終わったらテストの件数を教えて" }];
 const SKETCH_VIEWS = {
   "pc-home": pc({ s: "home" }),
+  "pc-home--resume-project": pc({ s: "home" }, null, { once: { "pc.resumePicker": { project: null, query: "", picked: 0 } } }),
+  "pc-conv--resume-list": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 4 } } }),
+  "pc-conv--resume": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "予壁", picked: 0 } } }),
+  "pc-conv--resume-cli": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 2 } } }),
+  "pc-conv--resume-workspace": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 1, workspace: { ...RESUME_CLI[0], go: { s: "conv", project: "shop-api", conv: RESUME_CLI[0].id } } } } }),
+  "pc-conv--resume-pending": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 2, pending: true } } }),
   "pc-home--whichkey": pc({ s: "home" }, null, { once: { "pc.leader": " " } }),
   "pc-home--new-conv": pc({ s: "home" }, null, { once: { "pc.starter": { text: "", focus: "field", btn: 0, sel: 0, note: null } } }),
   "pc-conv--new-conv": pc(CONV_V, null, { once: { "pc.starter": { text: "shop-api", focus: "btn", btn: 0, sel: 0, note: null } } }),
