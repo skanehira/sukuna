@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import type { PublishResponse } from "../../../shared/api/pr";
 import type { BufferController } from "../../buffer/controller";
 import type { Quote, StockItem } from "../../../shared/stock";
+import { providerNames } from "../../../shared/provider";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import { quoteSummary } from "../../lib/stock/quote";
@@ -129,24 +130,29 @@ export function StockWindow({
         { kind: "note", text: "この会話のストックはありません。" },
         { kind: "note", text: "箇所を選び、Space q で質問、Space c で指示を書きます。" },
       );
+    const destination = state.destination ?? {};
+    const provider = destination.provider ? providerNames[destination.provider] : undefined;
     if (items.length)
       rows.push(
-        { kind: "section", text: `送る (送り先: ${title})` },
+        { kind: "section", text: `送る (送り先: ${title}${provider ? ` / ${provider}` : ""})` },
         {
           kind: "menu",
           text: `全部送る (${items.length} 件)`,
-          open: () => stock.send("all"),
+          id: "stock.send.all",
+          open: () => stock.send("all", destination),
           main: true,
         },
         {
           kind: "menu",
           text: `質問だけ送る (${questions} 件)`,
-          open: () => stock.send("questions"),
+          id: "stock.send.questions",
+          open: () => stock.send("questions", destination),
         },
         {
           kind: "menu",
           text: `指示だけ送る (${items.length - questions} 件)`,
-          open: () => stock.send("instructions"),
+          id: "stock.send.instructions",
+          open: () => stock.send("instructions", destination),
         },
       );
     return rows;

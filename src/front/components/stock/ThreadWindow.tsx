@@ -5,6 +5,7 @@ import useSWR from "swr";
 import type { Quote } from "../../../shared/stock";
 import { isThreadRight } from "../../buffer/right-window";
 import type { BufferController } from "../../buffer/controller";
+import { ConversationSettingsButton } from "../conversation/ConversationSettings";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
@@ -335,7 +336,19 @@ export function ThreadWindow({
   ]);
   const title = snapshot.data?.conversation.title;
   return (
-    <Frame side="right" title={title ? `スレッド: ${title}` : "スレッド"}>
+    <Frame
+      side="right"
+      title={title ? `スレッド: ${title}` : "スレッド"}
+      aside={
+        target ? (
+          <ConversationSettingsButton
+            store={session.store}
+            controller={controller}
+            provider={target.provider}
+          />
+        ) : undefined
+      }
+    >
       <FileBuffer
         side="right"
         viewName={stockThreadView}

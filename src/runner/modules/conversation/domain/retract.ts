@@ -1,3 +1,4 @@
+import { messageRetractionWindowMs } from "../../../../shared/conversation/api";
 import { startsAssistantResponse, type StoredEvent } from "../../../../shared/events";
 
 export type UserMessageRecord = Extract<StoredEvent, { type: "user_message" }>;
@@ -7,7 +8,6 @@ export type RetractJudgement =
   | { kind: "refused"; message: string }
   | { kind: "retractable"; message: UserMessageRecord; retract: RetractRecord };
 
-export const retractWindowMs = 5_000;
 export const retractMessages = {
   notRetractable: "この発言は取り消せません",
   expired: "取り消せる時間を過ぎました",
@@ -31,19 +31,22 @@ export function judgeRetract(
   events: readonly StoredEvent[],
   clientId: string,
   now: number,
+  seq?: number,
 ): RetractJudgement {
   const retracted = retractedSeqs(events);
-  const message = events.find(
+  const message = events.findLast(
     (event): event is UserMessageRecord =>
       event.type === "user_message" &&
-      !retracted.has(event.seq) &&
+      (seq === undefined || event.seq === seq) &&
       (event.payload.client_ids ?? []).includes(clientId),
   );
-  if (!message) return { kind: "missing" };
+  if (!message || retracted.has(message.seq)) return { kind: "missing" };
+  if (events.some((event) => event.type === "provider_changed" && event.seq > message.seq))
+    return { kind: "refused", message: retractMessages.notRetractable };
   const retract = message.payload.retract;
   if (!retract) return { kind: "refused", message: retractMessages.notRetractable };
   const receipt = message.payload.client_receipts?.find((entry) => entry.client_id === clientId);
-  if (now - (receipt?.received_at ?? message.createdAt) > retractWindowMs)
+  if (now - (receipt?.received_at ?? message.createdAt) > messageRetractionWindowMs)
     return { kind: "refused", message: retractMessages.expired };
   if (responseStarted(events, message.seq))
     return { kind: "refused", message: retractMessages.responded };

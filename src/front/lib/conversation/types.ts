@@ -3,6 +3,7 @@ import type { PublicStatusLine } from "../../../shared/status-line";
 import type { Answers, ConversationEvent, RunState, StopReason } from "../../../shared/events";
 import type {
   ConversationContent,
+  ConversationProviderChange,
   ConversationDirectory,
   ConversationDraft,
   ConversationDraftRequest,
@@ -27,6 +28,8 @@ export type Conversation = {
   parentConversationId: string | null;
   title: string;
   provider: Provider;
+  providerRevision?: number;
+  providerSwitchBlocked?: string | null;
   cwd: string;
   worktree: { id: string; name: string; branch: string } | null;
   runState: RunState;
@@ -45,6 +48,7 @@ export type Snapshot = {
   pendingPermission: { requestId: string; seq: number; toolName: string; summary: string } | null;
   backgroundWait: BackgroundWaitView | null;
   statusLine?: PublicStatusLine;
+  providerSwitchPreview?: { handoff: boolean; discardsAnswers: boolean };
 };
 export type Commands = { commands: { name: string; description: string }[]; loading: boolean };
 export type FileList = { files: string[]; truncated: boolean };
@@ -56,7 +60,15 @@ export type Project = {
   issues: { id: string; number: number; title: string; state: string }[];
 };
 export type EventsPage = { events: Event[]; lastSeq: number; hasMore: boolean };
-export type MessageResult = { result: "delivered" | "queued"; queueItem: QueueItem | null };
+export type MessageResult =
+  | {
+      result: "delivered";
+      queueItem: null;
+      deliveredSeq?: number;
+      retractable?: boolean;
+      responseDate?: number;
+    }
+  | { result: "queued"; queueItem: QueueItem | null };
 export type ConversationApi = {
   get(this: void, id: string): Promise<Snapshot>;
   events(this: void, id: string, after: number): Promise<EventsPage>;
@@ -66,8 +78,19 @@ export type ConversationApi = {
     projectId: string,
     worktree: boolean,
   ): Promise<{ conversation: Conversation; notice?: string | null }>;
+  switchProvider(
+    this: void,
+    id: string,
+    provider: Provider,
+    expectedRevision: number,
+  ): Promise<ConversationProviderChange>;
   send(this: void, id: string, body: ConversationMessage): Promise<MessageResult>;
-  retract(this: void, id: string, clientMessageId: string): Promise<{ draft: Draft | null }>;
+  retract(
+    this: void,
+    id: string,
+    clientMessageId: string,
+    seq?: number,
+  ): Promise<{ draft: Draft | null }>;
   saveDraft(
     this: void,
     id: string,

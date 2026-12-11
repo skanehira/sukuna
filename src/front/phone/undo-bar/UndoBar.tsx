@@ -11,7 +11,7 @@ import {
 
 type Schedule = (callback: () => void, ms: number) => () => void;
 export type UndoRequests = {
-  send: { stop?: () => Promise<unknown>; reply?: () => Promise<{ queued: boolean }> };
+  send: { stop?: () => Promise<unknown>; reply?: () => Promise<{ queued: boolean } | undefined> };
   undo: Partial<Record<"resume" | "retract", () => Promise<unknown>>>;
 };
 type UndoBarView = { state: UndoBarState; message: string | null };
@@ -24,6 +24,7 @@ export class UndoController {
   private view: UndoBarView = { state: emptyUndoBar, message: null };
   private readonly listeners = new Set<() => void>();
   private cancelTimer: (() => void) | null = null;
+  private requestRevision = 0;
   private cancelMessage: (() => void) | null = null;
   private visible = true;
   private heldMessage: string | null = null;
@@ -66,20 +67,31 @@ export class UndoController {
   private request<T>(
     operation: UndoRequestKind,
     run: (() => Promise<T>) | undefined,
-    response: (value: T) => UndoBarEvent,
+    response: (value: T) => UndoBarEvent | undefined,
   ): void {
+    const revision = ++this.requestRevision;
     void run?.().then(
-      (value) => this.dispatch(response(value)),
-      (error: unknown) => this.dispatch({ type: "failure", operation, message: reason(error) }),
+      (value) => {
+        if (revision !== this.requestRevision) return;
+        const event = response(value);
+        if (event) this.dispatch(event);
+      },
+      (error: unknown) =>
+        this.dispatch({
+          type: "failure",
+          operation,
+          message: reason(error),
+          superseded: revision !== this.requestRevision,
+        }),
     );
   }
   private apply(effect: UndoBarEffect): void {
     if (effect.type === "send" && effect.operation === "reply")
-      this.request("reply", this.requests.send.reply, ({ queued }) => ({
-        type: "response",
-        operation: "reply",
-        queued,
-      }));
+      this.request(
+        "reply",
+        this.requests.send.reply,
+        (result) => result && { type: "response", operation: "reply", queued: result.queued },
+      );
     else if (effect.type === "send")
       this.request("stop", this.requests.send.stop, () => ({
         type: "response",
@@ -95,7 +107,7 @@ export class UndoController {
       this.cancelTimer = this.schedule(() => {
         this.cancelTimer = null;
         this.dispatch({ type: "timeout" });
-      }, undoMs);
+      }, effect.remainingMs ?? undoMs);
     else if (effect.type === "stop_timer") {
       this.cancelTimer?.();
       this.cancelTimer = null;

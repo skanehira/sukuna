@@ -6,12 +6,30 @@
     "thinking": true,
     "fast": false
   },
+  "sessions": {
+    "codex": {
+      "model": "gpt-6.2-sol",
+      "modelDisplayName": "GPT-6.2 Sol",
+      "thinking": true,
+      "fast": false
+    }
+  },
   "usage_windows": {
     "available": true,
     "fiveHour": null,
     "sevenDay": { "percent": 78, "resetsAt": 4100223600000 }
   },
   "rules": [
+    {
+      "provider": "claude",
+      "match": "会話の切り替えを試す$",
+      "steps": [{ "text": "Claude Code で会話の前提を整理しました。" }, { "end": "success" }]
+    },
+    {
+      "provider": "codex",
+      "match": "会話の切り替えを試す$",
+      "steps": [{ "text": "Codex で引き継いだ会話を続けました。" }, { "end": "success" }]
+    },
     {
       "match": "^決済の期限の扱いをサブエージェントに調べさせて$",
       "steps": [

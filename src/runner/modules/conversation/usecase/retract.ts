@@ -17,12 +17,13 @@ export function retract(
   id: string,
   clientId: string,
   callerCancelled?: () => boolean,
+  seq?: number,
 ): Promise<Result<{ draft: ConversationDraft | null }, OperationError>> {
   return this.serial(
     id,
     async () => {
       if (!this.store.get(id)) return err({ code: "not_found", message: "会話が見つかりません。" });
-      const judged = judgeRetract(this.store.events(id), clientId, this.options.clock.now());
+      const judged = judgeRetract(this.store.events(id), clientId, this.options.clock.now(), seq);
       if (judged.kind === "missing")
         return err({ code: "not_found", message: "取り消す発言がありません。" });
       if (judged.kind === "refused") return err(conflict(judged.message));
@@ -81,7 +82,7 @@ async function rebuildAndRecord(
     id,
     [{ type: "retracted", payload: { seq: message.seq, client_id: clientId } }],
     () => {
-      if (record.first) runtime.store.forgetSession(id);
+      if (record.first) runtime.store.forgetSession(id, runtime.store.providerRevision(id) > 0);
       restoreDraft(runtime, id, message, clientId);
     },
   );

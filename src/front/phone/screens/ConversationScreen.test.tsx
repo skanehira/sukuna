@@ -43,6 +43,28 @@ async function open(fixture: ReturnType<typeof conversationFixture>, tail = fals
 
 const replyBox = () => screen.getByRole("textbox", { name: "返事" }) as HTMLTextAreaElement;
 
+function receiveDeliveredReply(fixture: ReturnType<typeof conversationFixture>) {
+  const store = fixture.stores.get("c1")!;
+  const body = fixture.api.send.mock.lastCall![1];
+  store.receiveEvent({
+    type: "user_message",
+    seq: store.receivedThrough() + 1,
+    createdAt: fixture.clock.now(),
+    payload: {
+      text: body.text,
+      images: [],
+      origin: "developer",
+      client_ids: [body.clientMessageId],
+      retract: {
+        sdk_uuid: "sent",
+        resume_at: null,
+        first: true,
+        before: { run_state: "idle", stop_reason: null, resets_at: null },
+      },
+    },
+  });
+}
+
 it("（US-028）判断待ちの会話を開くと、未読の先頭に「ここから未読」を出して、そこを画面の上端に出す", async () => {
   const fixture = conversationFixture(snapshot({ lastReadSeq: 2, runState: "waiting_answer" }), [
     userMessage(1, "期限を決めて"),
@@ -309,6 +331,7 @@ it.each(["chat", "thread"] as const)(
     fireEvent.change(replyBox(), { target: { value: "直して" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "送る" }));
+      receiveDeliveredReply(fixture);
     });
     const bar = screen.getByRole("status", { name: "取り消しの帯" });
     const sent = fixture.api.send.mock.calls[0]?.[1].clientMessageId;
@@ -343,6 +366,7 @@ it("返事を送ったあとに書き足した文は、取り消す前に書き�
   fireEvent.change(replyBox(), { target: { value: "直して" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
   fireEvent.change(replyBox(), { target: { value: "書き足す" } });
 
@@ -386,6 +410,7 @@ it("「取り消す」を押してから取り消しの応答が届くまでは�
   fireEvent.change(replyBox(), { target: { value: "直して" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
   fireEvent.change(replyBox(), { target: { value: "書き足す" } });
   fixture.api.saveDraft.mockImplementationOnce(
@@ -447,6 +472,7 @@ it("まとめて選んだ画像を送り終える前に「取り消す」を押�
   fireEvent.change(replyBox(), { target: { value: "直して" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
   fireEvent.click(screen.getByRole("button", { name: "足す" }));
   await act(async () => {
@@ -505,6 +531,7 @@ it("「取り消す」を押してから取り消しの応答が届くまでは�
   fireEvent.change(replyBox(), { target: { value: "直して" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
   const row = () =>
     within(screen.getByText("ほかの端末の指示").parentElement!).getByRole("button", {
@@ -583,6 +610,7 @@ it.each([
     fireEvent.change(replyBox(), { target: { value: "直して" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "送る" }));
+      receiveDeliveredReply(fixture);
     });
     fireEvent.click(screen.getByRole("button", { name: "足す" }));
     await act(async () => {
@@ -635,6 +663,7 @@ it("返事を送ったあとに書き足した文を保存できないと、取�
   fireEvent.change(replyBox(), { target: { value: "直して" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
   fireEvent.change(replyBox(), { target: { value: "書き足す" } });
   fixture.api.saveDraft.mockRejectedValueOnce(new Error("サーバーにつながりません"));
@@ -744,7 +773,7 @@ it("返事の取り消しの帯は、送った返事の記録が届いても残�
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
   });
-  await act(async () => fixture.stores.get("c1")!.receiveEvent(userMessage(2, "直して")));
+  await act(async () => receiveDeliveredReply(fixture));
   const shown = screen.getByRole("status", { name: "取り消しの帯" }).firstChild?.textContent;
 
   await act(async () => fixture.stores.get("c1")!.receiveEvent(assistantText(3, "見ます")));
@@ -2100,6 +2129,7 @@ it("送った返事の取り消しの応答を待つあいだは「今すぐ送�
   fireEvent.change(replyBox(), { target: { value: "直して" } });
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
   const now = () =>
     queueRow("ほかの端末の指示").getByRole("button", { name: "今すぐ送る" }) as HTMLButtonElement;
@@ -2177,7 +2207,9 @@ it("（US-081）AI の回答の文字を選んで質問を書いてストック�
       },
     ],
   ]);
-  expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "all" }]]);
+  expect(fixture.stockApi.send.mock.calls).toEqual([
+    ["c1", { kinds: "all", clientRequestId: expect.any(String) }],
+  ]);
 });
 
 it("（US-081）AI の発言の表で、1 行目の 2 列目から 2 行目の 1 列目までを選んで質問をストックすると、見えていない 3 列目と縦棒も含めて、PC と同じ行と桁の引用にする", async () => {
@@ -2258,7 +2290,9 @@ it("ストックのシートで「質問だけ」を押すと、質問のスト�
     fireEvent.click(screen.getByRole("button", { name: "質問だけ" }));
   });
 
-  expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "questions" }]]);
+  expect(fixture.stockApi.send.mock.calls).toEqual([
+    ["c1", { kinds: "questions", clientRequestId: expect.any(String) }],
+  ]);
 });
 
 it("残りの無い会話を締めくくると、確かめずに閉じて一覧へ戻り、「会話を閉じました。検索から開き直せます」を出す", async () => {
@@ -3069,6 +3103,7 @@ it("送った返事の「取り消す」を押してから取り消しの応答�
   await open(fixture);
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    receiveDeliveredReply(fixture);
   });
 
   await act(async () => {
@@ -3153,4 +3188,1240 @@ it("「読み込み中」の枠があるときに「送る」を押すと、上�
     reply: "",
     thumbnails: ["/api/conversations/c1/images/b"],
   });
+});
+
+it("古いプロバイダーへの送信を断られて開き直しても、保存した添付を送り直せる", async () => {
+  const data = withDraft("画像を見て", ["a", "b"]);
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.conversation = { ...data.conversation, provider: "codex", providerRevision: 2 };
+    throw new ConversationApiError(
+      409,
+      "conflict",
+      "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+    );
+  });
+  await open(fixture);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+  cleanup();
+  fixture.forgetStores();
+  await open(fixture);
+  expect(screen.getByRole("alert").textContent).toContain("プロバイダーが変更されました");
+  expect(thumbnails()).toEqual([
+    "/api/conversations/c1/images/a",
+    "/api/conversations/c1/images/b",
+  ]);
+  await act(async () => fireEvent.change(replyBox(), { target: { value: "画像を確認して" } }));
+  await act(async () => fixture.clock.advance(1000));
+  expect(fixture.api.saveDraft.mock.lastCall?.[1].images).toEqual(["a", "b"]);
+});
+
+function switchOnNextSend(fixture: ReturnType<typeof conversationFixture>, data: Snapshot) {
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.conversation = { ...data.conversation, provider: "codex", providerRevision: 2 };
+    throw new ConversationApiError(
+      409,
+      "conflict",
+      "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+    );
+  });
+}
+
+it.each(["先発だけ成功", "後発だけ成功"] as const)(
+  "競合後の下書き保存が逆順に届いても最後の編集を開き直せる（%s）",
+  async (outcome) => {
+    const data = withDraft("変更前", ["a"]);
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    switchOnNextSend(fixture, data);
+    let finishOldSave!: () => void;
+    fixture.api.saveDraft.mockImplementationOnce(async (_id, body) => {
+      const saved = {
+        text: body.text,
+        images: body.images,
+        updatedAt: body.editedAt,
+        updatedBy: body.clientId,
+      };
+      if (outcome === "先発だけ成功") data.draft = saved;
+      return new Promise((resolve, reject) => {
+        finishOldSave = () =>
+          outcome === "先発だけ成功"
+            ? resolve({ draft: saved, applied: true })
+            : reject(new TypeError("Failed to fetch"));
+      });
+    });
+    if (outcome === "先発だけ成功")
+      fixture.api.saveDraft.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await open(fixture);
+    await act(async () => fireEvent.change(replyBox(), { target: { value: "競合時の編集" } }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    await act(async () => fireEvent.change(replyBox(), { target: { value: "競合の後に追記" } }));
+    await act(async () => fixture.clock.advance(500));
+    const backup = fixture.services.unsent.get("c1");
+    expect(backup?.text).toBe("競合の後に追記");
+    expect(backup?.images).toBe(outcome === "先発だけ成功");
+    await act(async () => finishOldSave());
+    expect(fixture.services.unsent.get("c1")).toEqual(backup);
+
+    cleanup();
+    fixture.forgetStores();
+    await open(fixture);
+    expect(replyBox().value).toBe("競合の後に追記");
+    expect(thumbnails()).toEqual(
+      outcome === "後発だけ成功" ? ["/api/conversations/c1/images/a"] : [],
+    );
+  },
+);
+
+it.each(["入力を消去", "新しい送り先に送信"] as const)(
+  "%sして空になった入力欄に、遅れた下書きの保存失敗で古い文が戻らない",
+  async (action) => {
+    const data = withDraft("変更前", []);
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    switchOnNextSend(fixture, data);
+    let failSave!: (error: Error) => void;
+    fixture.api.saveDraft.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          failSave = reject;
+        }),
+    );
+    await open(fixture);
+    await act(async () => fireEvent.change(replyBox(), { target: { value: "古い書きかけ" } }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    expect(fixture.services.unsent.get("c1")?.text).toBe("古い書きかけ");
+    if (action === "入力を消去") {
+      await act(async () => fireEvent.change(replyBox(), { target: { value: "" } }));
+      await act(async () => fixture.clock.advance(500));
+    } else {
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    }
+    expect(fixture.services.unsent.get("c1")).toBeNull();
+    await act(async () => failSave(new TypeError("Failed to fetch")));
+    cleanup();
+    fixture.forgetStores();
+    await open(fixture);
+    expect(replyBox().value).toBe("");
+    expect(fixture.services.unsent.get("c1")).toBeNull();
+  },
+);
+
+it.each(["確定", "未確定", "別端末が保存"] as const)(
+  "プロバイダー変更後に下書き保存の応答が途切れて開き直すと、保存が%sの添付を識別する",
+  async (outcome) => {
+    const data = withDraft("変更前", ["a", "b"]);
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    fixture.api.send.mockImplementationOnce(async () => {
+      data.conversation = { ...data.conversation, provider: "codex", providerRevision: 2 };
+      throw new ConversationApiError(
+        409,
+        "conflict",
+        "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+      );
+    });
+    let rejectSave!: (error: Error) => void;
+    fixture.api.saveDraft.mockImplementationOnce(async (_id, body) => {
+      if (outcome === "確定") {
+        data.draft = {
+          text: body.text,
+          images: body.images,
+          updatedAt: body.editedAt,
+          updatedBy: body.clientId,
+        };
+      }
+      return new Promise((_resolve, reject) => {
+        rejectSave = reject;
+      });
+    });
+    await open(fixture);
+    await act(async () => fireEvent.change(replyBox(), { target: { value: "添付を確認して" } }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    const save = fixture.api.saveDraft.mock.lastCall?.[1];
+    expect(save?.images).toEqual(["a", "b"]);
+    await act(async () => fixture.clock.advance(100));
+    if (outcome === "別端末が保存") {
+      data.draft = {
+        text: "別の端末の編集",
+        images: ["c"],
+        updatedAt: save!.editedAt + 1,
+        updatedBy: "another-device",
+      };
+    }
+    await act(async () => rejectSave(new TypeError("Failed to fetch")));
+    cleanup();
+    fixture.forgetStores();
+    await open(fixture);
+    expect({ text: replyBox().value, images: thumbnails() }).toEqual(
+      outcome === "別端末が保存"
+        ? { text: "別の端末の編集", images: ["/api/conversations/c1/images/c"] }
+        : {
+            text: "添付を確認して",
+            images:
+              outcome === "確定"
+                ? ["/api/conversations/c1/images/a", "/api/conversations/c1/images/b"]
+                : [],
+          },
+    );
+    if (outcome !== "別端末が保存")
+      expect(screen.getByRole("alert").textContent).toContain("プロバイダーが変更されました");
+  },
+);
+
+it.each(["初回履歴", "再接続の再送", "ライブ通知"] as const)(
+  "%sで切り替えの記録だけを受け取っても、送り先を更新して入力中の文を保つ",
+  async (source) => {
+    const data = withDraft("保存した書きかけ", []);
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    const boundary = {
+      type: "provider_changed",
+      seq: 2,
+      createdAt: 2,
+      payload: { from: "claude", to: "codex" },
+    } as const;
+    const switchProvider = () => {
+      data.conversation = {
+        ...data.conversation,
+        provider: "codex",
+        providerRevision: 2,
+        lastSeq: 2,
+      };
+    };
+    if (source === "初回履歴") {
+      fixture.api.events.mockImplementationOnce(async () => {
+        switchProvider();
+        return { events: [userMessage(1, "始めて"), boundary], lastSeq: 2, hasMore: false };
+      });
+    }
+    await open(fixture);
+    if (source !== "初回履歴") {
+      await act(async () => fireEvent.change(replyBox(), { target: { value: "入力中の文" } }));
+      const store = fixture.stores.get("c1")!;
+      if (source === "再接続の再送") store.expectReplay();
+      switchProvider();
+      await act(async () =>
+        store.receive({
+          topic: "conversation:c1",
+          type: "event",
+          seq: boundary.seq,
+          payload: { ...boundary, conversation_id: "c1", created_at: 2, sdk_uuid: null },
+        }),
+      );
+    }
+    expect(screen.getByText("プロバイダーを Codex に切り替えました")).toBeVisible();
+    expect(screen.getByText("Codex", { exact: true })).toBeVisible();
+    expect(replyBox().value).toBe(source === "初回履歴" ? "保存した書きかけ" : "入力中の文");
+  },
+);
+
+it("古い会話の取得が切り替え後に届いても送り先と入力中の文を保つ", async () => {
+  const data = snapshot();
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  await open(fixture);
+  const store = fixture.stores.get("c1")!;
+  let returnOld!: () => void;
+  const old = structuredClone(data);
+  fixture.api.get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        returnOld = () => resolve(old);
+      }),
+  );
+  const earlier = store.refresh();
+  await act(async () => fireEvent.change(replyBox(), { target: { value: "入力中の文" } }));
+  data.conversation = { ...data.conversation, provider: "codex", providerRevision: 2, lastSeq: 2 };
+  await act(async () =>
+    store.receive({
+      topic: "conversation:c1",
+      type: "event",
+      seq: 2,
+      payload: {
+        type: "provider_changed",
+        payload: { from: "claude", to: "codex" },
+        seq: 2,
+        created_at: 2,
+        conversation_id: "c1",
+        sdk_uuid: null,
+      },
+    }),
+  );
+  expect(screen.getByText("Codex", { exact: true })).toBeVisible();
+  await act(async () => {
+    returnOld();
+    await earlier;
+  });
+  expect(screen.getByText("Codex", { exact: true })).toBeVisible();
+  expect(replyBox().value).toBe("入力中の文");
+});
+
+it.each(["旧受付の手動再送", "旧受付のHTTPだけが遅着", "切り替え後の初受付"] as const)(
+  "受付記録と切り替えの順でスマホの取り消しを決める: %s",
+  async (scenario) => {
+    const data = snapshot();
+    data.conversation.providerRevision = 0;
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    const bar = () => screen.queryByRole("status", { name: "取り消しの帯" });
+    const record = (seq: number, id: string) =>
+      store.receiveEvent({
+        type: "user_message",
+        seq,
+        createdAt: fixture.clock.now(),
+        payload: {
+          text: "確認して",
+          origin: "developer",
+          images: [],
+          client_ids: [id],
+          retract: {
+            sdk_uuid: "sent",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+    fixture.api.send.mockImplementationOnce(async (_id, body) => {
+      if (scenario === "切り替え後の初受付") throw new TypeError("Failed to fetch");
+      record(2, body.clientMessageId);
+      if (scenario === "旧受付の手動再送") throw new TypeError("Failed to fetch");
+      await pending;
+      return { result: "delivered", queueItem: null, deliveredSeq: 2 };
+    });
+    let complete!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      complete = resolve;
+    });
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      send();
+    });
+    const revision = scenario === "切り替え後の初受付" ? 2 : 4;
+    await act(async () => {
+      data.conversation = {
+        ...data.conversation,
+        provider: "codex",
+        providerRevision: revision,
+        lastSeq: revision,
+      };
+      if (revision === 4) store.receiveEvent(assistantText(3, "確認しました"));
+      store.receiveEvent({
+        type: "provider_changed",
+        seq: revision,
+        createdAt: fixture.clock.now(),
+        payload: { from: "claude", to: "codex" },
+      });
+      await store.refresh();
+    });
+    expect(bar()).toBeNull();
+    expect(screen.getByText("Codex", { exact: true })).toBeVisible();
+    if (scenario === "旧受付のHTTPだけが遅着") await act(async () => complete());
+    else {
+      fixture.api.send.mockResolvedValueOnce({
+        result: "delivered",
+        queueItem: null,
+        deliveredSeq: scenario === "切り替え後の初受付" ? 3 : 2,
+        retractable: true,
+      });
+      await act(async () => send());
+      const [first, again] = fixture.api.send.mock.calls.map(([, body]) => body);
+      expect([first.expectedProviderRevision, again.expectedProviderRevision]).toEqual([
+        0,
+        revision,
+      ]);
+      expect(again.clientMessageId).toBe(first.clientMessageId);
+      if (scenario === "切り替え後の初受付") {
+        expect(within(bar()!).getByRole("button", { name: "取り消す" })).toBeEnabled();
+        await act(async () => record(3, again.clientMessageId));
+      }
+    }
+    if (scenario === "切り替え後の初受付") {
+      expect(bar()).toHaveTextContent("送りました");
+      await act(async () =>
+        fireEvent.click(within(bar()!).getByRole("button", { name: "取り消す" })),
+      );
+      expect(fixture.api.retract).toHaveBeenCalledExactlyOnceWith(
+        "c1",
+        fixture.api.send.mock.lastCall![1].clientMessageId,
+        3,
+      );
+    } else {
+      const current = bar();
+      if (current) {
+        fixture.api.retract.mockRejectedValueOnce(
+          new ConversationApiError(409, "conflict", "変更前の発言です"),
+        );
+        await act(async () =>
+          fireEvent.click(within(current).getByRole("button", { name: "取り消す" })),
+        );
+      }
+      expect({
+        bar: current?.firstChild?.textContent,
+        retracts: fixture.api.retract.mock.calls,
+      }).toEqual({
+        bar: undefined,
+        retracts: [],
+      });
+    }
+  },
+);
+
+it.each(["AIの応答", "プロバイダーの切り替え"] as const)(
+  "%sが返事の記録より先に届くと、スマホの取り消しを確定しない",
+  async (barrier) => {
+    const data = snapshot();
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    let finish!: () => void;
+    fixture.api.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ result: "delivered", queueItem: null, deliveredSeq: 2 });
+        }),
+    );
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    const bar = () => screen.queryByRole("status", { name: "取り消しの帯" });
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    expect(within(bar()!).getByRole("button", { name: "取り消す" })).toBeDisabled();
+
+    await act(async () => {
+      if (barrier === "AIの応答") store.receiveEvent(assistantText(3, "見ます"));
+      else {
+        data.conversation = { ...data.conversation, provider: "codex", providerRevision: 3 };
+        store.receiveEvent({
+          type: "provider_changed",
+          seq: 3,
+          createdAt: fixture.clock.now(),
+          payload: { from: "claude", to: "codex" },
+        });
+      }
+      finish();
+    });
+    expect(bar()).toBeNull();
+
+    await act(async () => receiveDeliveredReply(fixture));
+    expect(bar()).toBeNull();
+    expect(fixture.api.retract).not.toHaveBeenCalled();
+  },
+);
+
+it.each([false, true])(
+  "通常の返事はHTTPの受付後すぐ取り消せる（受付番号あり %s）",
+  async (header) => {
+    const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+    fixture.api.send.mockResolvedValueOnce({
+      result: "delivered",
+      queueItem: null,
+      ...(header ? { deliveredSeq: 2, retractable: true } : {}),
+    });
+    await open(fixture);
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    const button = screen.getByRole("button", { name: "取り消す" });
+    const disabledOnReceipt = button.hasAttribute("disabled");
+    await act(async () => fireEvent.click(button));
+    expect({ disabledOnReceipt, retracts: fixture.api.retract.mock.calls }).toEqual({
+      disabledOnReceipt: false,
+      retracts: [
+        header
+          ? ["c1", fixture.api.send.mock.lastCall![1].clientMessageId, 2]
+          : ["c1", fixture.api.send.mock.lastCall![1].clientMessageId],
+      ],
+    });
+  },
+);
+
+it.each([
+  { eventFirst: true, oldFirst: true },
+  { eventFirst: false, oldFirst: true },
+  { eventFirst: false, oldFirst: false },
+])(
+  "10分を過ぎた再送では新しい受付を取り消せる（新しい記録がHTTPより先 $eventFirst、旧履歴が先着 $oldFirst）",
+  async ({ eventFirst, oldFirst }) => {
+    const data = snapshot({ providerRevision: 0 });
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    const serverOffset = oldFirst ? 6_000 : -6_000;
+    const oldAcceptedAt = fixture.clock.now() + serverOffset;
+    const record = (seq: number, id: string): Event => ({
+      type: "user_message",
+      seq,
+      createdAt: seq === 2 ? oldAcceptedAt : fixture.clock.now() + serverOffset,
+      payload: {
+        origin: "developer",
+        text: "確認して",
+        images: [],
+        client_ids: [id],
+        retract: {
+          sdk_uuid: "turn-" + seq,
+          resume_at: null,
+          first: true,
+          before: { run_state: "idle", stop_reason: null, resets_at: null },
+        },
+      },
+    });
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    fixture.api.send.mockImplementationOnce(async (_id, input) => {
+      if (oldFirst) store.receiveEvent(record(2, input.clientMessageId));
+      throw new TypeError("Failed to fetch");
+    });
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      send();
+    });
+    await act(async () => {
+      fixture.clock.advance(600001);
+      data.conversation = {
+        ...data.conversation,
+        provider: "codex",
+        providerRevision: 4,
+        lastSeq: 4,
+      };
+      store.receiveEvent(assistantText(3, "見ます"));
+      store.receiveEvent({
+        type: "provider_changed",
+        seq: 4,
+        createdAt: fixture.clock.now(),
+        payload: { from: "claude", to: "codex" },
+      });
+      await store.refresh();
+    });
+    fixture.api.send.mockImplementationOnce(async (_id, input) => {
+      await Promise.resolve();
+      if (eventFirst) store.receiveEvent(record(5, input.clientMessageId));
+      return {
+        result: "delivered",
+        queueItem: null,
+        ...(eventFirst
+          ? { deliveredSeq: 5, retractable: true }
+          : { responseDate: Math.floor((fixture.clock.now() + serverOffset) / 1000) * 1000 }),
+      };
+    });
+    await act(async () => send());
+    const [first, second] = fixture.api.send.mock.calls.map(([, input]) => input);
+    expect([
+      first.expectedProviderRevision,
+      second.expectedProviderRevision,
+      second.clientMessageId,
+    ]).toEqual([0, 4, first.clientMessageId]);
+    if (!oldFirst) await act(async () => store.receiveEvent(record(2, first.clientMessageId)));
+    if (!eventFirst) {
+      expect(screen.getByRole("button", { name: "取り消す" })).toBeDisabled();
+      await act(async () => store.receiveEvent(record(5, second.clientMessageId)));
+    }
+    const button = screen.getByRole("button", { name: "取り消す" });
+    expect(button).toBeEnabled();
+    await act(async () => fireEvent.click(button));
+    expect(fixture.api.retract).toHaveBeenCalledExactlyOnceWith("c1", second.clientMessageId, 5);
+  },
+);
+
+it("取り消し期限を過ぎたHTTPの受付は、発言の通知が後から届いても帯を出さない", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  fixture.api.send.mockResolvedValueOnce({
+    result: "delivered",
+    queueItem: null,
+    deliveredSeq: 2,
+    retractable: false,
+  });
+  await open(fixture);
+  await act(async () => {
+    fireEvent.change(replyBox(), { target: { value: "確認して" } });
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const bar = () => screen.queryByRole("status", { name: "取り消しの帯" });
+  expect(bar()).toBeNull();
+  await act(async () => receiveDeliveredReply(fixture));
+  expect(bar()).toBeNull();
+  expect(fixture.api.retract).not.toHaveBeenCalled();
+});
+
+it.each([
+  { condition: "履歴が先着", elapsed: 1000, recordFirst: true, open: true },
+  { condition: "履歴が遅着", elapsed: 1000, recordFirst: false, open: true },
+  {
+    condition: "秒単位のDateだけでは期限切れと分からない",
+    elapsed: 4600,
+    clockOffset: 900,
+    recordFirst: false,
+    open: true,
+  },
+  { condition: "期限切れの履歴が遅着", elapsed: 5001, recordFirst: false, open: false },
+  { condition: "Dateなしで観測から5秒経過", elapsed: 5001, recordFirst: true, open: false },
+  {
+    condition: "Dateの取得後に期限を過ぎて履歴が遅着",
+    elapsed: 1000,
+    lateBy: 4001,
+    recordFirst: false,
+    open: false,
+  },
+  {
+    condition: "元の受付から5秒で終了",
+    elapsed: 4000,
+    recordFirst: true,
+    expires: true,
+    open: false,
+  },
+  { condition: "切り替えが先着", elapsed: 1000, recordFirst: true, switched: true, open: false },
+] as const)("スマホで送信応答を失ってから受付番号なしで再送する: $condition", async (scenario) => {
+  const data = snapshot({ providerRevision: 0 });
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  await open(fixture);
+  const store = fixture.stores.get("c1")!;
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  let record = () => {};
+  fixture.api.send.mockImplementationOnce(async (_id, input) => {
+    const clientId = input.clientMessageId;
+    const acceptedAt =
+      fixture.clock.now() + (scenario.clockOffset ?? (scenario.elapsed > 5000 ? 6000 : 0));
+    record = () =>
+      store.receiveEvent({
+        type: "user_message",
+        seq: 2,
+        createdAt: acceptedAt,
+        payload: {
+          text: input.text,
+          origin: "developer",
+          images: [],
+          client_ids: [clientId],
+          client_receipts: [{ client_id: clientId, result: "delivered", received_at: acceptedAt }],
+          retract: {
+            sdk_uuid: "received",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+    if (scenario.recordFirst) record();
+    throw new TypeError("Failed to fetch");
+  });
+  await act(async () => {
+    fireEvent.change(replyBox(), { target: { value: "確認して" } });
+    send();
+  });
+  fixture.api.send.mockImplementationOnce(async () => ({
+    result: "delivered",
+    queueItem: null,
+    ...("clockOffset" in scenario
+      ? {
+          responseDate:
+            Math.floor((fixture.clock.now() + (scenario.clockOffset ?? 0)) / 1000) * 1000,
+        }
+      : "lateBy" in scenario
+        ? { responseDate: fixture.clock.now() }
+        : !scenario.recordFirst && !scenario.open
+          ? { responseDate: fixture.clock.now() + 6000 }
+          : {}),
+  }));
+  await act(async () => {
+    fixture.clock.advance(scenario.elapsed);
+    if ("switched" in scenario) {
+      data.conversation = {
+        ...data.conversation,
+        provider: "codex",
+        providerRevision: 3,
+        lastSeq: 3,
+      };
+      store.receiveEvent({
+        type: "provider_changed",
+        seq: 3,
+        createdAt: fixture.clock.now(),
+        payload: { from: "claude", to: "codex" },
+      });
+      await store.refresh();
+    }
+    send();
+  });
+  const ids = fixture.api.send.mock.calls.map(([, input]) => input.clientMessageId);
+  expect(ids).toEqual([ids[0], ids[0]]);
+  const { lateBy } = scenario;
+  if (lateBy !== undefined) await act(async () => fixture.clock.advance(lateBy));
+  if (!scenario.recordFirst) await act(async () => record());
+  if ("expires" in scenario) {
+    expect(screen.getByRole("button", { name: "取り消す" })).toBeEnabled();
+    await act(async () => fixture.clock.advance(1000));
+    expect(screen.queryByRole("status", { name: "取り消しの帯" })).toBeNull();
+  }
+  const button = screen.queryByRole("button", { name: "取り消す" });
+  const enabled = button !== null && !button.hasAttribute("disabled");
+  if (button) await act(async () => fireEvent.click(button));
+  expect({ enabled, undone: fixture.api.retract.mock.calls }).toEqual({
+    enabled: scenario.open,
+    undone: scenario.open ? [["c1", ids[0], 2]] : [],
+  });
+});
+
+it.each([
+  { runState: "idle", header: false },
+  { runState: "working", header: false },
+  { runState: "working", header: true },
+] as const)(
+  "元の発言を再送して取り消す（状態 $runState、受付番号あり $header）",
+  async ({ runState, header }) => {
+    const data = snapshot({ providerRevision: 0 });
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    fixture.api.send.mockImplementationOnce(async (_id, input) => {
+      const acceptedAt = fixture.clock.now();
+      store.receiveEvent({
+        type: "user_message",
+        seq: 2,
+        createdAt: acceptedAt,
+        payload: {
+          text: input.text,
+          origin: "developer",
+          images: [],
+          client_ids: [input.clientMessageId],
+          client_receipts: [
+            { client_id: input.clientMessageId, result: "delivered", received_at: acceptedAt },
+          ],
+          retract: {
+            sdk_uuid: "received",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+      throw new TypeError("Failed to fetch");
+    });
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      send();
+    });
+    expect(replyBox()).toHaveValue("確認して");
+    await act(async () => {
+      fixture.clock.advance(1000);
+      data.conversation = { ...data.conversation, runState, lastSeq: 2 };
+      store.receive({
+        type: "state",
+        topic: "conversation:c1",
+        seq: 2,
+        payload: { run_state: runState, stop_reason: null, resets_at: null },
+      });
+    });
+    expect(store.snapshot().data?.conversation).toMatchObject({ runState, lastSeq: 2 });
+    fixture.api.send.mockResolvedValueOnce({
+      result: "delivered",
+      queueItem: null,
+      ...(header ? { deliveredSeq: 2, retractable: true } : {}),
+    });
+    await act(async () => send());
+    const ids = fixture.api.send.mock.calls.map(([, input]) => input.clientMessageId);
+    expect(ids).toEqual([ids[0], ids[0]]);
+    const button = screen.queryByRole("button", { name: "取り消す" });
+    if (button) await act(async () => fireEvent.click(button));
+    expect({
+      enabled: !!button && !button.hasAttribute("disabled"),
+      retracts: fixture.api.retract.mock.calls,
+    }).toEqual({ enabled: true, retracts: [["c1", ids[0], 2]] });
+  },
+);
+
+it.each([-6_000, 0, 6_000])(
+  "ブラウザーとの時刻差が %dms でも番号を返さない初受付をスマホで取り消す",
+  async (offset) => {
+    const data = snapshot({ providerRevision: 0 });
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    fixture.api.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    fixture.api.send.mockImplementationOnce(async (_id, input) => {
+      const acceptedAt = fixture.clock.now() - offset;
+      store.receiveEvent({
+        type: "user_message",
+        seq: 2,
+        createdAt: acceptedAt,
+        payload: {
+          text: input.text,
+          origin: "developer",
+          images: [],
+          client_ids: [input.clientMessageId],
+          client_receipts: [
+            { client_id: input.clientMessageId, result: "delivered", received_at: acceptedAt },
+          ],
+          retract: {
+            sdk_uuid: "received",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+      return { result: "delivered", queueItem: null };
+    });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    const ids = fixture.api.send.mock.calls.map(([, input]) => input.clientMessageId);
+    expect(ids).toEqual([ids[0], ids[0]]);
+    const button = screen.queryByRole("button", { name: "取り消す" });
+    if (button) await act(async () => fireEvent.click(button));
+    expect({
+      enabled: !!button && !button.hasAttribute("disabled"),
+      retracts: fixture.api.retract.mock.calls,
+    }).toEqual({ enabled: true, retracts: [["c1", ids[0], 2]] });
+  },
+);
+
+it.each(["送信成功", "送信失敗"] as const)(
+  "遅れた再送の%sから後で押した停止の帯を保つ",
+  async (result) => {
+    const data = snapshot({ providerRevision: 0 });
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    fixture.api.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    });
+    let finish!: () => void;
+    fixture.api.send.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () => {
+            if (result === "送信成功") resolve({ result: "delivered", queueItem: null });
+            else reject(new TypeError("Failed to fetch"));
+          };
+        }),
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    expect(screen.getByRole("button", { name: "取り消す" })).toBeDisabled();
+    await act(async () => {
+      data.conversation = { ...data.conversation, runState: "working", lastSeq: 2 };
+      await store.refresh();
+      fireEvent.click(screen.getByRole("button", { name: "止める" }));
+    });
+    expect(fixture.api.stop).toHaveBeenCalledExactlyOnceWith("c1");
+    await act(async () => {
+      finish();
+      receiveDeliveredReply(fixture);
+    });
+    expect(screen.getByRole("status", { name: "取り消しの帯" })).toHaveTextContent(
+      "AI を止めました",
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "取り消す" })));
+    expect(fixture.api.resume).toHaveBeenCalledExactlyOnceWith("c1");
+    expect(fixture.api.retract).not.toHaveBeenCalled();
+    if (result === "送信失敗") {
+      expect(replyBox()).toHaveValue("確認して");
+      expect(screen.getByText("未送信: Failed to fetch")).toBeVisible();
+    }
+  },
+);
+
+it("作業中に新しく送った指示が預けられると取り消しの帯を出さない", async () => {
+  const data = snapshot({ runState: "working", lastSeq: 2 });
+  const fixture = conversationFixture(data, [
+    userMessage(1, "始めて"),
+    assistantText(2, "作業中です"),
+  ]);
+  let finish!: () => void;
+  fixture.api.send.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => {
+          const item = queued("next", "次も確認して", 1);
+          data.queue = [item];
+          resolve({ result: "queued", queueItem: item });
+        };
+      }),
+  );
+  await open(fixture);
+  await act(async () => {
+    fireEvent.change(replyBox(), { target: { value: "次も確認して" } });
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const bar = () => screen.queryByRole("status", { name: "取り消しの帯" });
+  expect(bar()).toBeNull();
+  await act(async () => finish());
+  expect(screen.getByText("次も確認して")).toBeVisible();
+  expect(bar()).toBeNull();
+  expect(fixture.api.retract).not.toHaveBeenCalled();
+});
+
+it.each([
+  { date: true, delay: 0, wait: 10_000 },
+  { date: true, delay: 4_700, wait: 10_000 },
+  { date: true, delay: 6_200, wait: 10_000 },
+  { date: false, delay: 0, wait: 10_000 },
+  { date: false, delay: 0, wait: 1_000 },
+])(
+  "スマホで長い通信後の初受付を取り消す（前回から $wait ms、Dateあり $date、通信に $delay ms）",
+  async ({ date, delay, wait }) => {
+    const serverOffset = 600;
+    const data = snapshot({ providerRevision: 0 });
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    const send = () => fireEvent.click(screen.getByRole("button", { name: "送る" }));
+    fixture.api.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await act(async () => {
+      fireEvent.change(replyBox(), { target: { value: "確認して" } });
+      send();
+    });
+    let finish!: () => void;
+    fixture.api.send.mockImplementationOnce(
+      async (_id, input) =>
+        new Promise((resolve) => {
+          finish = () => {
+            const acceptedAt = fixture.clock.now() + serverOffset;
+            store.receiveEvent({
+              type: "user_message",
+              seq: 2,
+              createdAt: acceptedAt,
+              payload: {
+                origin: "developer",
+                text: input.text,
+                images: [],
+                client_ids: [input.clientMessageId],
+                client_receipts: [
+                  {
+                    client_id: input.clientMessageId,
+                    result: "delivered",
+                    received_at: acceptedAt,
+                  },
+                ],
+                retract: {
+                  sdk_uuid: "received",
+                  resume_at: null,
+                  first: true,
+                  before: { run_state: "idle", stop_reason: null, resets_at: null },
+                },
+              },
+            });
+            resolve({
+              result: "delivered",
+              queueItem: null,
+              ...(date ? { responseDate: Math.floor(acceptedAt / 1_000) * 1_000 } : {}),
+            });
+          };
+        }),
+    );
+    await act(async () => {
+      fixture.clock.advance(wait);
+      send();
+    });
+    await act(async () => {
+      fixture.clock.advance(delay);
+      finish();
+    });
+    const ids = fixture.api.send.mock.calls.map(([, input]) => input.clientMessageId);
+    expect(ids).toEqual([ids[0], ids[0]]);
+    if (delay) await act(async () => fixture.clock.advance(1000));
+    const button = screen.queryByRole("button", { name: "取り消す" });
+    if (button) await act(async () => fireEvent.click(button));
+    expect({
+      enabled: !!button && !button.hasAttribute("disabled"),
+      retracts: fixture.api.retract.mock.calls,
+    }).toEqual({ enabled: true, retracts: [["c1", ids[0], 2]] });
+  },
+);
+
+it.each([
+  { laterSend: false, hidden: false },
+  { laterSend: true, hidden: false },
+  { laterSend: true, hidden: true },
+])(
+  "遅れて届いた停止の失敗理由を表示する（後から指示を預ける $laterSend、画面を隠す $hidden）",
+  async ({ laterSend, hidden }) => {
+    const data = snapshot({ runState: "working", lastSeq: 2 });
+    const fixture = conversationFixture(data, [
+      userMessage(1, "始めて"),
+      assistantText(2, "作業中です"),
+    ]);
+    const item = queued("next", "次も確認して", 1);
+    fixture.api.send.mockImplementationOnce(async () => {
+      data.queue = [item];
+      return { result: "queued", queueItem: item };
+    });
+    let fail!: () => void;
+    fixture.api.stop.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = () =>
+            reject(new ConversationApiError(503, "runner_unavailable", "ランナーにつながりません"));
+        }),
+    );
+    await open(fixture);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "止める" })));
+    expect(fixture.api.stop).toHaveBeenCalledExactlyOnceWith("c1");
+    if (laterSend) {
+      await act(async () => {
+        fireEvent.change(replyBox(), { target: { value: "次も確認して" } });
+        fireEvent.click(screen.getByRole("button", { name: "送る" }));
+      });
+      expect(screen.getByText("次も確認して")).toBeVisible();
+    }
+    if (hidden) await act(async () => fixture.setVisible(false));
+    await act(async () => fail());
+    if (hidden) {
+      expect(screen.queryByRole("alert")).toBeNull();
+      await act(async () => fixture.clock.advance(3_000));
+      await act(async () => fixture.setVisible(true));
+    }
+    expect(fixture.stores.get("c1")!.snapshot().data?.conversation.runState).toBe("working");
+    expect(screen.queryByRole("status", { name: "取り消しの帯" })).toBeNull();
+    expect(screen.queryByRole("alert")?.textContent).toBe(
+      "AI を止められませんでした: ランナーにつながりません",
+    );
+  },
+);
+
+it.each(["resume", "retract", "sendNow"] as const)(
+  "遅れて届いた %s の失敗理由を新しい帯の上に表示する",
+  async (operation) => {
+    const data = snapshot({ runState: operation === "retract" ? "idle" : "working", lastSeq: 2 });
+    const fixture = conversationFixture(data, [
+      userMessage(1, "始めて"),
+      assistantText(2, "作業中です"),
+    ]);
+    const bar = () => screen.queryByRole("status", { name: "取り消しの帯" });
+    const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+    const write = (value: string) => fireEvent.change(replyBox(), { target: { value } });
+    const error = new ConversationApiError(503, "runner_unavailable", "ランナーにつながりません");
+    let fail!: () => void;
+    const delayed = <T,>(): Promise<T> =>
+      new Promise((_, reject) => {
+        fail = () => reject(error);
+      });
+    if (operation === "resume") fixture.api.resume.mockImplementationOnce(() => delayed());
+    if (operation === "retract") fixture.api.retract.mockImplementationOnce(() => delayed());
+    if (operation === "sendNow") {
+      data.queue = [queued("before", "先の指示", 1)];
+      fixture.api.send.mockImplementationOnce(() => delayed());
+    }
+    await open(fixture);
+    const store = fixture.stores.get("c1")!;
+    if (operation === "resume") {
+      await act(async () => click("止める"));
+      await act(async () => {
+        data.conversation = { ...data.conversation, runState: "stopped", stopReason: "user" };
+        await store.refresh();
+        click("取り消す");
+      });
+      expect(fixture.api.resume).toHaveBeenCalledExactlyOnceWith("c1");
+      await act(async () => {
+        write("次も確認して");
+        click("送る");
+      });
+      expect(bar()).toHaveTextContent("送りました");
+    } else if (operation === "retract") {
+      await act(async () => {
+        write("いまの指示");
+        click("送る");
+      });
+      await act(async () => {
+        data.conversation = { ...data.conversation, runState: "working" };
+        await store.refresh();
+        click("取り消す");
+      });
+      expect(fixture.api.retract).toHaveBeenCalledTimes(1);
+      await act(async () => click("止める"));
+      expect(bar()).toHaveTextContent("AI を止めました");
+    } else {
+      await act(async () => click("今すぐ送る"));
+      expect(fixture.api.send).toHaveBeenCalledTimes(1);
+      await act(async () => click("止める"));
+      expect(bar()).toHaveTextContent("AI を止めました");
+    }
+    await act(async () => fixture.clock.advance(1_000));
+    await act(async () => fail());
+    const expectedBar = operation === "resume" ? "送りました" : "AI を止めました";
+    expect(bar()).toHaveTextContent(expectedBar);
+    expect(within(bar()!).getByRole("button", { name: "取り消す" })).toBeEnabled();
+    const feedback = {
+      resume: "再開できませんでした",
+      retract: "取り消せませんでした",
+      sendNow: "送れませんでした",
+    }[operation];
+    expect(screen.queryByRole("alert")?.textContent).toBe(feedback + ": ランナーにつながりません");
+    await act(async () => fixture.clock.advance(3_999));
+    expect(bar()).toHaveTextContent(expectedBar);
+    await act(async () => fixture.clock.advance(1));
+    expect(bar()).toBeNull();
+  },
+);
+
+it("Dateのない遅着は正しい発言番号を送り、期限切れの拒否が来ても返事と書きかけを保つ", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "始めて")]);
+  await open(fixture);
+  const store = fixture.stores.get("c1")!;
+  const acceptedAt = fixture.clock.now();
+  fixture.api.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(async () => {
+    fireEvent.change(replyBox(), { target: { value: "確認して" } });
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  fixture.api.retract.mockRejectedValueOnce(
+    new ConversationApiError(409, "conflict", "取り消せる時間を過ぎました"),
+  );
+  await act(async () => {
+    fixture.clock.advance(6000);
+    fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  });
+  const id = fixture.api.send.mock.lastCall![1].clientMessageId;
+  await act(async () =>
+    store.receiveEvent({
+      type: "user_message",
+      seq: 2,
+      createdAt: acceptedAt,
+      payload: {
+        origin: "developer",
+        text: "確認して",
+        images: [],
+        client_ids: [id],
+        retract: {
+          sdk_uuid: "received",
+          resume_at: null,
+          first: true,
+          before: { run_state: "idle", stop_reason: null, resets_at: null },
+        },
+      },
+    }),
+  );
+  fireEvent.change(replyBox(), { target: { value: "書きかけを残す" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "取り消す" })));
+  expect(fixture.api.retract).toHaveBeenCalledExactlyOnceWith("c1", id, 2);
+  expect(screen.getByText("取り消せませんでした: 取り消せる時間を過ぎました")).toBeVisible();
+  expect(screen.getByText("確認して")).toBeVisible();
+  expect(replyBox()).toHaveValue("書きかけを残す");
+});
+
+it.each([
+  { barrier: "assistant", date: false },
+  { barrier: "provider", date: false },
+  { barrier: "nonretractable", date: false },
+  { barrier: "assistant", date: true },
+  { barrier: "provider", date: true },
+  { barrier: "nonretractable", date: true },
+  { barrier: "snapshot", date: false },
+  { barrier: "assistant", date: false, laterStop: true },
+  { barrier: "assistant", date: false, timesOut: true },
+  { barrier: "nonretractable", date: false, acceptedSeq: 2 },
+] as const)("旧履歴の次に新しい受付が届くスマホの再送: %j", async (scenario) => {
+  const { barrier, date } = scenario;
+  const expected = !(
+    "laterStop" in scenario ||
+    "timesOut" in scenario ||
+    "acceptedSeq" in scenario
+  );
+  const data = snapshot({ providerRevision: 0 });
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  await open(fixture);
+  const store = fixture.stores.get("c1")!;
+  const send = () => fireEvent.click(screen.getByRole("button", { name: "送る" }));
+  const start = fixture.clock.now();
+  fixture.api.send.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(async () => {
+    fireEvent.change(replyBox(), { target: { value: "確認して" } });
+    send();
+  });
+  await act(async () => {
+    fixture.clock.advance(600_001);
+    if (barrier === "provider") {
+      data.conversation = {
+        ...data.conversation,
+        provider: "codex",
+        providerRevision: 4,
+        lastSeq: 4,
+      };
+      await store.refresh();
+    } else if (barrier === "snapshot") {
+      data.conversation.lastSeq = 5;
+      await store.refresh();
+    }
+  });
+  fixture.api.send.mockResolvedValueOnce({
+    result: "delivered",
+    queueItem: null,
+    ...(date ? { responseDate: Math.floor(fixture.clock.now() / 1_000) * 1_000 } : {}),
+    ...("acceptedSeq" in scenario ? { deliveredSeq: scenario.acceptedSeq } : {}),
+  });
+  await act(async () => send());
+  const ids = fixture.api.send.mock.calls.map(([, input]) => input.clientMessageId);
+  expect(ids).toEqual([ids[0], ids[0]]);
+  const record = (seq: number, acceptedAt: number) =>
+    store.receiveEvent({
+      type: "user_message",
+      seq,
+      createdAt: acceptedAt,
+      payload: {
+        origin: "developer",
+        text: "確認して",
+        images: [],
+        client_ids: [ids[0]],
+        client_receipts: [{ client_id: ids[0], result: "delivered", received_at: acceptedAt }],
+        ...(seq === 2 && barrier === "nonretractable"
+          ? {}
+          : {
+              retract: {
+                sdk_uuid: "received",
+                resume_at: null,
+                first: true,
+                before: { run_state: "idle", stop_reason: null, resets_at: null },
+              },
+            }),
+      },
+    });
+  await act(async () => {
+    if ("timesOut" in scenario) fixture.clock.advance(4000);
+    record(2, start);
+    store.receiveEvent(
+      barrier === "nonretractable" || barrier === "snapshot"
+        ? { seq: 3, createdAt: start + 1, type: "resumed", payload: { by: "developer" } }
+        : assistantText(3, "初回への返事"),
+    );
+    if (barrier === "provider") {
+      store.receiveEvent({
+        seq: 4,
+        createdAt: fixture.clock.now() - 1,
+        type: "provider_changed",
+        payload: { from: "claude", to: "codex" },
+      });
+    } else
+      store.receiveEvent({
+        seq: 4,
+        createdAt: fixture.clock.now() - 1,
+        type: "resumed",
+        payload: { by: "developer" },
+      });
+  });
+  const oldButton = screen.queryByRole("button", { name: "取り消す" });
+  expect(oldButton && !oldButton.hasAttribute("disabled")).toBeFalsy();
+  if ("laterStop" in scenario) {
+    await act(async () => {
+      data.conversation = { ...data.conversation, runState: "working" };
+      await store.refresh();
+      fireEvent.click(screen.getByRole("button", { name: "止める" }));
+    });
+    expect(fixture.api.stop).toHaveBeenCalledExactlyOnceWith("c1");
+  }
+  if ("timesOut" in scenario) await act(async () => fixture.clock.advance(1000));
+  await act(async () => record(5, fixture.clock.now()));
+  if ("laterStop" in scenario)
+    expect(screen.getByRole("status", { name: "取り消しの帯" })).toHaveTextContent(
+      "AI を止めました",
+    );
+  const button = screen.queryByRole("button", { name: "取り消す" });
+  if (button) await act(async () => fireEvent.click(button));
+  expect({
+    enabled: !!button && !button.hasAttribute("disabled"),
+    retracts: fixture.api.retract.mock.calls,
+  }).toEqual({
+    enabled: expected || "laterStop" in scenario,
+    retracts: expected ? [["c1", ids[0], 5]] : [],
+  });
+  if ("laterStop" in scenario) expect(fixture.api.resume).toHaveBeenCalledExactlyOnceWith("c1");
 });

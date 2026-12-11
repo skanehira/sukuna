@@ -85,6 +85,10 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     events: async () => ({ events: [], lastSeq: 0, hasMore: false }),
     projects: async () => [],
     start: async () => ({ conversation: snapshot.conversation }),
+    switchProvider: async (_id, provider, revision) => ({
+      provider,
+      providerRevision: revision + 1,
+    }),
     send: vi.fn<ConversationApi["send"]>(async () => ({ result: "delivered", queueItem: null })),
     retract: vi.fn(async () => ({ draft: null })),
     saveDraft: vi.fn(async (_id, body) => ({
@@ -2445,6 +2449,7 @@ describe("会話の画面", () => {
         expect(api.sendStock).toHaveBeenCalledWith("c1", {
           kinds: "instructions",
           stockIds: ["stock-1"],
+          clientRequestId: "message-id",
         });
       else
         expect(api.send).toHaveBeenCalledWith("c1", {
@@ -2494,7 +2499,7 @@ describe("会話の画面", () => {
       {
         url: "/api/conversations/c1/stock/send",
         method: "POST",
-        body: { kinds: "instructions", stockIds: ["stock-1"] },
+        body: { kinds: "instructions", stockIds: ["stock-1"], clientRequestId: "message-id" },
       },
     ]);
   });
@@ -3300,7 +3305,7 @@ describe("（US-015）送った発言の取り消し", () => {
       prompt: prompt().state.doc.toString(),
     }).toEqual({
       notice: { message: "送りました。u で取り消せます", kind: "info" },
-      retracted: [["c1", "message-id"]],
+      retracted: [["c1", "message-id", sent.seq]],
       prompt: "直して",
     });
   });
@@ -3609,7 +3614,7 @@ describe("（US-015）送った発言の取り消し", () => {
       notice: { message: retractPending, kind: "error" },
       sent: ["直して"],
       uploads: ["image-1.png"],
-      retracted: [["c1", "message-id"]],
+      retracted: [["c1", "message-id", sent.seq]],
     });
   });
 
@@ -3661,7 +3666,7 @@ describe("（US-015）送った発言の取り消し", () => {
 
     expect({ refused, retracted: retract.mock.calls }).toEqual({
       refused: 0,
-      retracted: [["c1", "message-id"]],
+      retracted: [["c1", "message-id", sent.seq]],
     });
   });
 
@@ -3685,7 +3690,7 @@ describe("（US-015）送った発言の取り消し", () => {
     expect({
       retracted: pending.retract.mock.calls,
       prompt: prompt().state.doc.toString(),
-    }).toEqual({ retracted: [["c1", "message-id"]], prompt: "直して" });
+    }).toEqual({ retracted: [["c1", "message-id", sent.seq]], prompt: "直して" });
   });
 
   it("AI の最初の記録が届くと「送りました。u で取り消せます」を消す", async () => {
@@ -3771,3 +3776,23 @@ describe("（US-015）送った発言の取り消し", () => {
     });
   });
 });
+
+it.each([{ key: "Escape" }, { key: "[", ctrlKey: true }])(
+  "会話の設定は $key で閉じ、開く前のウィンドウに戻る",
+  async (key) => {
+    await mount();
+    const view = main();
+    view.focus();
+    fireEvent.click(screen.getByRole("button", { name: "会話の設定" }));
+    const dialog = screen.getByRole("dialog", { name: "会話の設定" });
+    const close = within(dialog).getByRole("button", { name: "閉じる" });
+    const select = within(dialog).getByRole("combobox", { name: "プロバイダー" });
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(select).toHaveFocus();
+    await act(async () => fireEvent.keyDown(select, key));
+    expect(dialog).not.toBeInTheDocument();
+    expect(view.contentDOM).toHaveFocus();
+  },
+);

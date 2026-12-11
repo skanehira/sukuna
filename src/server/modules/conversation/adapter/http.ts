@@ -11,6 +11,7 @@ import {
   sendConversationAnswersSchema,
   startPublicConversationSchema,
   switchPublicWorkspaceSchema,
+  switchConversationProviderSchema,
 } from "../../../../shared/conversation/api";
 import {
   emptyDraft,
@@ -29,6 +30,7 @@ import { editQueue, cancelQueue } from "../usecase/edit-queue";
 import { uploadImage } from "../usecase/upload-image";
 import { readImage } from "../usecase/read-image";
 import { resumeConversation } from "../usecase/resume";
+import { providerChangeReplySchema } from "../../../../shared/ipc";
 import type { Context } from "hono";
 const invalid = { code: "invalid_input", message: "入力を確認してください。" };
 function respond(
@@ -89,51 +91,85 @@ export function createConversationRoutes(
       return c.json({ error: missingConversation }, 404);
     await next();
   });
+  app.put("/conversations/:id/provider", async (c) => {
+    const input = await body(c, switchConversationProviderSchema);
+    if (!input.success) return c.json({ error: invalid }, 400);
+    const result = await deps.runner.call(
+      "POST",
+      `/conversations/${encodeURIComponent(c.req.param("id"))}/provider`,
+      { provider: input.data.provider, expected_revision: input.data.expectedRevision },
+      {
+        missingRouteMessage: "ランナーを更新してから、プロバイダーを切り替えてください。",
+      },
+    );
+    if (result.isErr() || result.value.status !== 200) return wire(c, result);
+    const reply = providerChangeReplySchema.safeParse(result.value.body);
+    if (!reply.success)
+      return c.json(
+        { error: { code: "internal", message: "プロバイダーの変更結果を確認できませんでした。" } },
+        500,
+      );
+    deps.repository.discardSecretAnswersBefore(c.req.param("id"), reply.data.provider_revision);
+    return c.json({
+      provider: reply.data.provider,
+      providerRevision: reply.data.provider_revision,
+    });
+  });
   app.put("/conversations/:id/workspace", async (c) => {
     const input = await body(c, switchPublicWorkspaceSchema);
     return input.success
       ? wire(c, await switchWorkspace(c.req.param("id"), input.data.worktreeId, deps, worktrees))
       : c.json({ error: invalid }, 400);
   });
-  app.get("/conversations/:id", async (c) => {
-    const id = c.req.param("id");
-    const conversation = deps.repository.conversation(id);
-    if (!conversation) return c.json({ error: missingConversation }, 404);
-    const permission =
-      conversation.runState === "waiting_permission"
-        ? deps.repository
-            .events(id, 0, Number.MAX_SAFE_INTEGER)
-            .findLast((e) => e.type === "permission_request")
-        : undefined;
-    const request = permission?.type === "permission_request" ? permission : undefined;
-    const input = request?.payload.input as Record<string, unknown> | undefined;
-    const wait = deps.repository.backgroundWait(id);
-    const pending = deps.repository.pendingAnswers(id);
-    return c.json({
-      conversation,
-      draft: emptyDraft(deps.repository.draft(id)),
-      queue: deps.repository.queue(id),
-      pendingAnswers: pending
-        ? { questionSeq: pending.questionSeq, answers: pending.answers }
-        : null,
-      pendingPermission: request
-        ? {
-            requestId: request.payload.request_id,
-            seq: request.seq,
-            toolName: request.payload.tool_name,
-            summary:
-              request.payload.title ??
-              (typeof input?.command === "string"
-                ? input.command
-                : typeof input?.file_path === "string"
-                  ? input.file_path
-                  : ""),
-          }
-        : null,
-      backgroundWait: wait ? { tasks: waitTaskViews(wait) } : null,
-      statusLine: deps.repository.statusLine(id),
-    });
-  });
+  app.get("/conversations/:id", (c) =>
+    deps.repository.readSnapshot(() => {
+      const id = c.req.param("id");
+      const conversation = deps.repository.conversation(id);
+      if (!conversation) return c.json({ error: missingConversation }, 404);
+      const permission =
+        conversation.runState === "waiting_permission"
+          ? deps.repository
+              .events(id, 0, Number.MAX_SAFE_INTEGER)
+              .findLast((e) => e.type === "permission_request")
+          : undefined;
+      const request = permission?.type === "permission_request" ? permission : undefined;
+      const input = request?.payload.input as Record<string, unknown> | undefined;
+      const wait = deps.repository.backgroundWait(id);
+      const pending = deps.repository.pendingAnswers(id);
+      return c.json({
+        conversation,
+        ...(conversation.providerSwitchBlocked === null
+          ? {
+              providerSwitchPreview: deps.repository.providerSwitchPreview(
+                id,
+                conversation.lastSeq,
+              ),
+            }
+          : {}),
+        draft: emptyDraft(deps.repository.draft(id)),
+        queue: deps.repository.queue(id),
+        pendingAnswers: pending
+          ? { questionSeq: pending.questionSeq, answers: pending.answers }
+          : null,
+        pendingPermission: request
+          ? {
+              requestId: request.payload.request_id,
+              seq: request.seq,
+              toolName: request.payload.tool_name,
+              summary:
+                request.payload.title ??
+                (typeof input?.command === "string"
+                  ? input.command
+                  : typeof input?.file_path === "string"
+                    ? input.file_path
+                    : ""),
+            }
+          : null,
+        backgroundWait: wait ? { tasks: waitTaskViews(wait) } : null,
+        statusLine: deps.repository.statusLine(id),
+      });
+    }),
+  );
   app.get("/conversations/:id/commands", async (c) =>
     wire(
       c,
@@ -164,18 +200,18 @@ export function createConversationRoutes(
     "/conversations/:id/messages",
     createMessageHandler({
       receiptMetadata: true,
+      now: () => deps.now(),
       runner: deps.runner,
       repository: {
+        messageRetractable: (...args) => deps.repository.messageRetractable(...args),
+        legacyMessageSeq: (...args) => deps.repository.legacyMessageSeq(...args),
         queueItem: (id, itemId) =>
           deps.repository.queue(id).find((item) => item.id === itemId) ?? null,
       },
       prepareAcceptance: (id, input) => prepareMessageAcceptance(id, input, deps),
     }),
   );
-  app.post(
-    "/conversations/:id/messages/:clientMessageId/retract",
-    createRetractHandler({ runner: deps.runner }),
-  );
+  app.post("/conversations/:id/messages/:clientMessageId/retract", createRetractHandler(deps));
   app.put("/conversations/:id/draft", async (c) => {
     const input = await body(c, saveConversationDraftSchema);
     return input.success

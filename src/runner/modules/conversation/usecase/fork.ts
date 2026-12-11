@@ -1,5 +1,6 @@
 import { err, type Result } from "neverthrow";
 import { conflict, type ConversationRuntime, type DeliveryError } from "./runtime";
+import { providerFirstThreadMessage } from "../../../../shared/conversation/provider-switch";
 import { withConversationAdmission } from "./start";
 
 export function fork(
@@ -9,6 +10,9 @@ export function fork(
   callerCancelled = () => false,
 ): Promise<Result<{ conversationId: string }, DeliveryError>> {
   return withConversationAdmission(this, id, "thread", callerCancelled, async (admitted) => {
+    const revision = this.store.providerRevision(id);
+    if (revision > 0 && !this.store.hasProviderTurn(id, revision))
+      return err(conflict(providerFirstThreadMessage));
     if (admitted.sessionId === null) return err(conflict());
     await this.restoreWorktree(id);
     const snapshot = this.store.readTimelineSnapshot((reader) => {

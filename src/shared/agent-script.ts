@@ -1,4 +1,4 @@
-import { modelInfoSchema } from "./provider";
+import { modelInfoSchema, providerSchema } from "./provider";
 import { z } from "zod";
 import { hunkSchema, questionsSchema } from "./events";
 const textStepSchema = z.object({
@@ -87,14 +87,20 @@ const stepSchema = z.union([
 const usageWindowSchema = z
   .object({ percent: z.number().nullable(), resetsAt: z.number().nullable() })
   .nullable();
+const sessionSchema = z.object({
+  model: z.string(),
+  modelDisplayName: z.string().nullable(),
+  thinking: z.boolean().nullable(),
+  fast: z.boolean(),
+});
+
 export const agentScriptSchema = z.object({
   models: z.array(modelInfoSchema).default([]),
-  session: z
+  session: sessionSchema.optional(),
+  sessions: z
     .object({
-      model: z.string(),
-      modelDisplayName: z.string().nullable(),
-      thinking: z.boolean().nullable(),
-      fast: z.boolean(),
+      claude: sessionSchema.optional(),
+      codex: sessionSchema.optional(),
     })
     .optional(),
   plugin_load: z.literal("fail").optional(),
@@ -112,6 +118,7 @@ export const agentScriptSchema = z.object({
   rules: z.array(
     z.object({
       match: z.string(),
+      provider: providerSchema.optional(),
       steps: z.array(stepSchema),
       after_background: z.array(stepSchema).optional(),
     }),

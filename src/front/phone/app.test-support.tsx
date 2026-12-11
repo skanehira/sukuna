@@ -55,6 +55,7 @@ export function appServices(
     }),
     worktrees: vi.fn(async () => []),
     watchIssue: vi.fn(() => () => {}),
+    watchTimeline: vi.fn(() => () => {}),
     startConversation: vi.fn(async () => ({
       conversation: snapshot().conversation,
       notice: null,

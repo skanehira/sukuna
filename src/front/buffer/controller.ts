@@ -641,12 +641,17 @@ export class BufferController {
     this.options.notify?.(message, kind);
     this.update({ notice: { message, kind } });
   };
-  private undoClaims = 0;
-  claimUndo(): number {
-    return ++this.undoClaims;
+  private undoSequence = 0;
+  private undoClaim = 0;
+  reserveUndo(): number {
+    return ++this.undoSequence;
+  }
+  claimUndo(order = this.reserveUndo()): number {
+    this.undoClaim = Math.max(this.undoClaim, order);
+    return order;
   }
   latestUndo(claim: number): boolean {
-    return claim === this.undoClaims;
+    return claim === this.undoClaim;
   }
   dismissNotice(message: string): void {
     if (this.state.notice?.message === message) this.update({ notice: null });

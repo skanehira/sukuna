@@ -1491,3 +1491,28 @@ it.each(["initialize", "skills/extraRoots/set"] as const)(
     }
   },
 );
+
+it("切り替えの確認は同じ接続で最後のページまで読み、実行中の端末を閉じない", async () => {
+  const { agent, connections } = setup({
+    "thread/backgroundTerminals/list": (params) => {
+      const { cursor } = params as { cursor: string | null };
+      return cursor === null
+        ? { data: [], nextCursor: "next" }
+        : { data: [{ processId: "background-job" }], nextCursor: null };
+    },
+  });
+  const session = agent.open(settings);
+  try {
+    expect((await session.backgroundTerminals!())._unsafeUnwrap()).toBe(true);
+    expect(connections).toHaveLength(1);
+    expect(
+      connections[0].calls.filter(({ method }) => method.startsWith("thread/backgroundTerminals/")),
+    ).toEqual([
+      { method: "thread/backgroundTerminals/list", params: { threadId: "thread", cursor: null } },
+      { method: "thread/backgroundTerminals/list", params: { threadId: "thread", cursor: "next" } },
+    ]);
+    expect(connections[0].close).not.toHaveBeenCalled();
+  } finally {
+    session.close();
+  }
+});

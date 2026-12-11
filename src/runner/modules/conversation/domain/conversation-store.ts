@@ -111,6 +111,15 @@ export interface ConversationStore extends WorktreeRestoreStore {
   workspaceSwitchSettled(attempt: WorkspaceSwitchAttempt, now: number): boolean;
   recordWorkspaceSwitch(attempt: WorkspaceSwitchAttempt, id: string, now: number): void;
   get(id: string): Conversation | null;
+  providerRevision(id: string): number;
+  providerSwitchBlocked(id: string, liveWork: boolean): string | null;
+  hasProviderTurn(id: string, revision: number): boolean;
+  hasLegacyQueuedAnswers(id: string, before: number): boolean;
+  providerHandoff(
+    id: string,
+    revision: number,
+  ): Iterable<import("../../../../shared/conversation/provider-handoff").HandoffMessage>;
+  resetForProvider(id: string, provider: Provider): void;
   projectOptions(id: string): {
     provider: Provider;
     model: string | null;
@@ -119,7 +128,7 @@ export interface ConversationStore extends WorktreeRestoreStore {
   list(): Conversation[];
   create(conversation: Conversation): void;
   session(id: string, sessionId: string): void;
-  forgetSession(id: string): void;
+  forgetSession(id: string, preserveTitle?: boolean): void;
   retractedClient(id: string, clientId: string): boolean;
   retractedMessage(id: string, seq: number): boolean;
   pendingRebuild(id: string): NonNullable<OpenParams["resumeAt"]> | null;

@@ -15,14 +15,16 @@ export class CommandCache {
     this.conversations.set(conversationId, { projectKey, commands });
     this.projects.set(projectKey, commands);
   }
+  forget(conversationId: string): void {
+    this.conversations.delete(conversationId);
+  }
   clear(): void {
     this.conversations.clear();
     this.projects.clear();
   }
   read(conversationId: string, projectId: string, provider: Provider): Command[] | undefined {
-    return (
-      this.conversations.get(conversationId)?.commands ??
-      this.projects.get(`${provider}:${projectId}`)
-    );
+    const key = `${provider}:${projectId}`;
+    const remembered = this.conversations.get(conversationId);
+    return remembered?.projectKey === key ? remembered.commands : this.projects.get(key);
   }
 }

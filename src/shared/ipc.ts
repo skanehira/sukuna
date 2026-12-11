@@ -1,3 +1,4 @@
+import { providerRevisionSchema, providerSchema } from "./provider";
 import { stockSendSchema } from "./stock";
 import { designCommitSchema } from "./api/design";
 import { z } from "zod";
@@ -42,8 +43,18 @@ export const startConversationSchema = z.object({
   issue_id: z.string().nullable().optional(),
   parent_conversation_id: z.string().nullable().optional(),
 });
+export const switchProviderIpcSchema = z.strictObject({
+  provider: providerSchema,
+  expected_revision: providerRevisionSchema,
+});
+export const providerChangeReplySchema = z.object({
+  provider: providerSchema,
+  provider_revision: providerRevisionSchema,
+});
+
 export const sendMessageSchema = z
   .object({
+    expected_provider_revision: providerRevisionSchema.optional(),
     receipt_metadata: z.boolean().optional(),
     restore_draft: restoreConversationDraftSchema.optional(),
     stock_ids: z.array(z.string().min(1)).min(1).optional(),
@@ -168,7 +179,9 @@ export const runnerNoticeSchema = z.discriminatedUnion("kind", [
 export type RunnerNotice = z.infer<typeof runnerNoticeSchema>;
 
 export const STOCK_SEND_SETTLEMENT_TIMEOUT_MS = 20_000;
-export const sendStockIpcSchema = stockSendSchema.extend({ attempt_id: z.uuid().optional() });
+export const sendStockIpcSchema = stockSendSchema.omit({ clientRequestId: true }).extend({
+  attempt_id: z.uuid().optional(),
+});
 export type StockSendIpcInput = z.infer<typeof sendStockIpcSchema>;
 export const threadProposalIpcResponseSchema = z.strictObject({
   run_state: z.literal("working"),

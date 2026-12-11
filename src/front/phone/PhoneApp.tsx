@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { ulid } from "ulid";
 import { meResponseSchema } from "../../shared/api";
 import type { WorktreeItem } from "../../shared/api/worktree";
+import type { LifecycleFeed } from "../components/lifecycle/use-lifecycle";
 import { reducedMotionPreference } from "../components/working-line";
 import { createBuildCheck } from "../lib/build-check";
 import { createConversationActions } from "../lib/conversation/actions";
@@ -82,6 +83,7 @@ export type PhoneServices = {
   files: (collection: FileScope["collection"]) => PhoneFilesApi;
   worktrees: (project: string) => Promise<WorktreeItem[]>;
   watchIssue: (id: string, changed: () => void) => () => void;
+  watchTimeline: LifecycleFeed;
   startConversation: (
     projectId: string,
     workspace: ConversationWorkspaceChoice,
@@ -179,6 +181,7 @@ function Screen({
       <TimelineScreen
         target={overlay.target}
         progress={services.conversations.progress}
+        subscribe={services.watchTimeline}
         navigation={navigation}
       />
     );
@@ -389,7 +392,7 @@ export function mountPhone(): void {
     storage: window.sessionStorage,
   });
   const api = createConversationApi(request);
-  const env = { clientId: ulid(), id: ulid, now, schedule };
+  const env = { clientId: ulid(), id: ulid, now, monotonicNow: () => performance.now(), schedule };
   const stores = new Map<string, ConversationStore>();
   const shown = new Set<ConversationStore>();
   const routing = createRealtimeRouting({
@@ -487,6 +490,7 @@ export function mountPhone(): void {
     flash: flash.show,
     stock: {
       api: createStockApi(request),
+      id: env.id,
       watch: (id, receive) => routing.subscribe(`conversation:${id}`, receive),
     },
     selection: documentSelection(document),
@@ -507,6 +511,7 @@ export function mountPhone(): void {
     pr: createPrApi(request),
     files: (collection) => files[collection],
     worktrees: worktrees.list,
+    watchTimeline: routing.subscribe,
     watchIssue: (id, changed) => {
       const topic = `issue:${id}`;
       const unsubscribe = routing.subscribe(topic, (message) => {

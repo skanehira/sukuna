@@ -59,6 +59,11 @@ export function createUsageDependencies(
             WHERE prior.conversation_id = conversation_events.conversation_id
               AND prior.seq < conversation_events.seq AND prior.type = 'turn_end'
               AND json_extract(prior.payload, '$.cost_usd') IS NOT NULL
+              AND NOT EXISTS (
+                SELECT 1 FROM conversation_events AS boundary
+                WHERE boundary.conversation_id=prior.conversation_id AND boundary.type='provider_changed'
+                  AND boundary.seq > prior.seq AND boundary.seq < conversation_events.seq
+              )
             ORDER BY prior.seq DESC LIMIT 1
           )`,
           })

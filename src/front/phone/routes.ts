@@ -85,6 +85,7 @@ export type PhoneOverlay =
 export type PhoneSheet =
   | "threads"
   | "more"
+  | "conversation-settings"
   | "stock"
   | "status"
   | "close"

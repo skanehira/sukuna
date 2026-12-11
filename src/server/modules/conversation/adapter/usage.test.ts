@@ -273,3 +273,35 @@ it("料金が null の番を挟むと、トークンには含め、料金の差�
     },
   });
 });
+
+it("同じプロバイダーに戻したあとの累計料金は切り替え前の累計との差を取らない", async () => {
+  seedConversation("switched");
+  turn("switched", 1, now - hour, 4, 8);
+  database.db
+    .insert(conversationEvents)
+    .values([
+      {
+        conversationId: "switched",
+        seq: 2,
+        createdAt: now - hour,
+        type: "provider_changed",
+        payload: { from: "claude", to: "codex" },
+      },
+      {
+        conversationId: "switched",
+        seq: 4,
+        createdAt: now - hour,
+        type: "provider_changed",
+        payload: { from: "codex", to: "claude" },
+      },
+    ])
+    .run();
+  turn("switched", 3, now - hour, 4, null);
+  turn("switched", 5, now - hour, 4, 2);
+  turn("switched", 6, now - hour, 4, 5);
+
+  const response = await request();
+  expect(await response.json()).toMatchObject({
+    projects: [{ projectId: "p", total: { tokens5h: 40, tokens7d: 40, costUsd7d: 13 } }],
+  });
+});

@@ -991,6 +991,46 @@ class CodexSession implements AgentSession {
     }
   }
 
+  hasActiveWork(): boolean {
+    return (
+      this.turnId !== undefined || this.pendingDeliveries.size > 0 || this.subagentTurns.size > 0
+    );
+  }
+
+  async backgroundTerminals() {
+    const read = async () => {
+      await this.ready;
+      const { rpc, threadId } = this;
+      if (!rpc || !threadId || this.closed) throw new Error("Codex の実行は終了しました。");
+      const checked = new Set<string>();
+      const deadline = this.clock.now() + modelTimeout;
+      while (!this.closed && this.clock.now() < deadline) {
+        const targets = [threadId, ...this.subagentThreads].filter((id) => !checked.has(id));
+        if (!targets.length) return false;
+        const terminals = await Promise.all(
+          targets.map((id) =>
+            collect(
+              pages(
+                rpc,
+                "thread/backgroundTerminals/list",
+                { threadId: id },
+                codexProtocol.terminals,
+              ),
+            ),
+          ),
+        );
+        if (terminals.some((list) => list.length > 0)) return true;
+        targets.forEach((id) => checked.add(id));
+      }
+      throw deadlineError(modelTimeout);
+    };
+    try {
+      return ok(await codexDeadline(this.clock, modelTimeout, read()));
+    } catch (error) {
+      return errorResult(error);
+    }
+  }
+
   private async terminateTerminals(rpc: CodexConnection, ids: string[]) {
     const results = await Promise.allSettled(
       ids.map(async (threadId) => {

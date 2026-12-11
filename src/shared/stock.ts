@@ -1,9 +1,17 @@
 import { z } from "zod";
 import { runStateSchema } from "./events";
+import { providerRevisionSchema } from "./provider";
+
+export const unresolvedStockSendMessage =
+  "ストックの送信結果を確かめられませんでした。一覧を読み直してください。";
+export const expiredStockSendMessage =
+  "ストックの送信結果の保存期限が切れました。一覧を読み直してください。";
 
 export const stockSendSchema = z.strictObject({
   kinds: z.enum(["all", "questions", "instructions"]),
   stockIds: z.array(z.string().min(1)).optional(),
+  clientRequestId: z.string().min(1).max(128).optional(),
+  expectedProviderRevision: providerRevisionSchema.optional(),
 });
 export type StockSendInput = z.infer<typeof stockSendSchema>;
 export const stockSendResponseSchema = z.strictObject({

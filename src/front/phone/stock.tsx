@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import useSWR from "swr";
+import type { ConversationStore } from "../lib/conversation/conversation-store";
 import type { Quote, StockItem, StockSendInput, Thread } from "../../shared/stock";
 import type { ServerMessage } from "../../shared/ws";
 import type { StockApi } from "../lib/stock/api";
@@ -15,6 +16,7 @@ export type PhoneSelection = {
 };
 export type PhoneStockServices = {
   api: StockApi;
+  id(this: void): string;
   watch(this: void, id: string, receive: (message?: ServerMessage) => void): () => void;
 };
 export function documentSelection(document: Document): PhoneSelection {
@@ -172,10 +174,16 @@ export function usePhoneStock(
   services: { stock: PhoneStockServices; selection: PhoneSelection },
   notify: (text: string) => void,
   navigation: PhoneNavigation,
+  conversation?: ConversationStore,
 ) {
   const [value] = useState(() => {
     const host = new PhoneStockHost(notify, navigation);
-    const session = id ? new StockSession(id, services.stock.api, host) : null;
+    const session = id
+      ? new StockSession(id, services.stock.api, host, services.stock.id, undefined, {
+          current: () => conversation?.snapshot().data?.conversation,
+          sync: (error) => conversation?.syncProviderOnConflict(error),
+        })
+      : null;
     const subscribe = (listener: () => void) => {
       if (!session) return () => {};
       const stopSession = session.subscribe(listener);
@@ -290,11 +298,13 @@ const sendLabels: [StockSendInput["kinds"], string][] = [
 export function StockSheet({
   session,
   title,
+  providerRevision,
   onClose,
   notify,
 }: {
   session: StockSession;
   title: string;
+  providerRevision?: number;
   onClose: () => void;
   notify: (text: string) => void;
 }) {
@@ -353,7 +363,9 @@ export function StockSheet({
             className="h-11 flex-1 rounded border border-line text-[13px] font-bold disabled:opacity-50"
             onClick={() => {
               setSending(true);
-              void run(() => session.send(kinds)).finally(() => setSending(false));
+              void run(() => session.send(kinds, { providerRevision })).finally(() =>
+                setSending(false),
+              );
             }}
           >
             {text}

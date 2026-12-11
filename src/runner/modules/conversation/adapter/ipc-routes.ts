@@ -1,3 +1,4 @@
+import { deliveredMessageSeqSchema } from "../../../../shared/conversation/api";
 import { answersChanged } from "../../../../shared/conversation/answers";
 import { withConversationAdmission } from "../usecase/start";
 import { providerSchema } from "../../../../shared/provider";
@@ -7,6 +8,7 @@ import { z } from "zod";
 import {
   allowMergeIpcSchema,
   answerSchema,
+  switchProviderIpcSchema,
   checkedAnswerSchema,
   completeReleaseSchema,
   forkConversationSchema,
@@ -162,6 +164,9 @@ export function createIpcRoutes(
   route("/conversations/:id/finish/propose", empty, (id, _p, _params, cancelled) =>
     proposeThreadFinish(runtime, id, cancelled),
   );
+  route("/conversations/:id/provider", switchProviderIpcSchema, (id, p, _params, cancelled) =>
+    runtime.switchProvider(id, p.provider, p.expected_revision, cancelled),
+  );
   route("/conversations/:id/messages", sendMessageSchema, async (id, p, _params, cancelled) => {
     let duplicate = false;
     const result = await runtime.send(
@@ -171,6 +176,7 @@ export function createIpcRoutes(
         images: p.images,
         interrupt: p.interrupt,
         clientId: p.client_id,
+        expectedProviderRevision: p.expected_provider_revision,
         origin: p.origin,
         timelineComments: p.timeline_comments,
         timelineAnchors: p.timeline_anchors,
@@ -187,6 +193,12 @@ export function createIpcRoutes(
   });
   route("/conversations/:id/messages/:clientId/retract", empty, (id, _p, params, cancelled) =>
     runtime.retract(id, params.clientId ?? "", cancelled),
+  );
+  route(
+    "/conversations/:id/messages/:clientId/retract-record",
+    z.object({ seq: deliveredMessageSeqSchema }),
+    (id, input, params, cancelled) =>
+      runtime.retract(id, params.clientId ?? "", cancelled, input.seq),
   );
   route("/conversations/:id/queue/deliver", empty, (id, _p, _params, cancelled) =>
     runtime.deliverQueue(id, cancelled),

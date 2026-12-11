@@ -1,3 +1,4 @@
+import { messageRetractionWindowMs } from "../../../shared/conversation/api";
 import {
   endsPartialReply,
   eventSchema,
@@ -6,15 +7,21 @@ import {
 } from "../../../shared/events";
 import { isSubagentRecord, SubagentOwners } from "../../../shared/conversation/subagents";
 import { countsFromEvent, turnProgress } from "../../../shared/activity/last-action";
+import type { Provider } from "../../../shared/provider";
+import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
+import { ConversationApiError } from "./api";
 import type { ServerMessage } from "../../../shared/ws";
 import { DraftSync } from "./draft-sync";
 import { addOutputSample, outputRate, type OutputSample } from "./output-rate";
 import type { ConversationApi, Event, Snapshot } from "./types";
 
+export type MessageAttempt = { clientId: string; after: number };
+
 export type ConversationEnvironment = {
   clientId: string;
   id(): string;
   now(): number;
+  monotonicNow?(): number;
   schedule(callback: () => void, ms: number): () => void;
 };
 export type WorkingSignals = {
@@ -55,10 +62,15 @@ export class ConversationStore {
   private responseInputSeq: number | null = null;
   private contiguousSeq = 0;
   private readonly pendingEvents = new Map<number, Event>();
+  private readonly observedMessages = new WeakMap<Event, number>();
   private replay: { through: number } | null = null;
   private nextFetch = 0;
   private appliedFetch = 0;
+  private supersededThrough = 0;
+  private providerRevision = 0;
+  private lastAssistantResponse = 0;
   private latestRefresh: Promise<void> | undefined;
+  private boundaryRefresh: Promise<void> | undefined;
   private readonly listeners = new Set<() => void>();
   private readonly draftNoticeListeners = new Set<(notice: string) => void>();
   private readonly workingListeners = new Set<() => void>();
@@ -76,6 +88,7 @@ export class ConversationStore {
     this.env = env;
     this.hooks = hooks;
     this.state = { data: initial ?? null, version: 0 };
+    this.providerRevision = initial?.conversation.providerRevision ?? 0;
     this.draft = new DraftSync(env.clientId, initial?.draft ?? null);
   }
   snapshot = () => this.state;
@@ -127,14 +140,33 @@ export class ConversationStore {
       after = next;
     }
     if (replay?.through === Infinity) replay.through = after;
-    return true;
+    await this.refreshProviderBoundary(current);
+    return !current || current();
+  }
+  private async refreshProviderBoundary(current?: () => boolean): Promise<void> {
+    while (
+      (!current || current()) &&
+      this.providerRevision > (this.expectedProviderRevision ?? 0)
+    ) {
+      const revision = this.providerRevision;
+      await this.refresh(false, current);
+      if (this.providerRevision === revision) return;
+    }
   }
   refresh(preserveDraft = false, current?: () => boolean): Promise<void> {
     const request = ++this.nextFetch;
     const draft = this.draft;
     const version = draft.readVersion();
     const pending = this.api.get(this.id).then((data) => {
-      if (request < this.appliedFetch || (current && !current())) return;
+      const revision = data.conversation.providerRevision ?? 0;
+      if (request <= this.supersededThrough || (current && !current())) return;
+      if (
+        revision < this.providerRevision ||
+        (revision === this.providerRevision && request < this.appliedFetch)
+      )
+        return;
+      const changed = revision > (this.state.data?.conversation.providerRevision ?? 0);
+      this.providerRevision = revision;
       this.appliedFetch = request;
       if (
         !this.state.data &&
@@ -144,10 +176,112 @@ export class ConversationStore {
         !draft.dirty()
       )
         draft.loadInitial(data.draft);
-      this.adopt(data, preserveDraft || this.draft !== draft, version);
+      this.adopt(data, changed || preserveDraft || this.draft !== draft, version);
     });
     this.latestRefresh = pending;
     return pending;
+  }
+  get expectedProviderRevision(): number | undefined {
+    return this.state.data?.conversation.providerRevision;
+  }
+  retractionTime(): number {
+    return this.env.monotonicNow?.() ?? this.env.now();
+  }
+  startMessageAttempt(): MessageAttempt {
+    return {
+      clientId: this.env.id(),
+      after: Math.max(this.contiguousSeq, this.state.data?.conversation.lastSeq ?? 0),
+    };
+  }
+  retractionState({
+    clientId,
+    after,
+    providerRevision,
+    acceptedSeq,
+    beforeRecord,
+    retried,
+    responseReceivedAt,
+    responseDate,
+  }: MessageAttempt & {
+    providerRevision: number;
+    acceptedSeq?: number;
+    beforeRecord?: boolean;
+    retried?: boolean;
+    responseReceivedAt?: number;
+    responseDate?: number;
+  }): { kind: "pending" | "open" | "closed"; seq?: number; retractForMs?: number } {
+    if (beforeRecord === false) return { kind: "closed" };
+    const waitingForReceipt = retried && acceptedSeq === undefined;
+    const now = this.retractionTime();
+    const waitForMs =
+      waitingForReceipt && responseReceivedAt !== undefined
+        ? messageRetractionWindowMs - Math.max(0, now - responseReceivedAt)
+        : undefined;
+    if (waitForMs !== undefined && waitForMs <= 0) return { kind: "closed" };
+    const pending = { kind: "pending", retractForMs: waitForMs } as const;
+    const ineligible = waitingForReceipt ? pending : ({ kind: "closed" } as const);
+    if (waitingForReceipt && this.contiguousSeq < (this.state.data?.conversation.lastSeq ?? 0))
+      return pending;
+    const message = this.events.findLast(
+      (event) =>
+        event.type === "user_message" &&
+        (acceptedSeq === undefined ? event.seq > after : event.seq === acceptedSeq) &&
+        event.payload.client_ids?.includes(clientId),
+    );
+    const seq = acceptedSeq ?? message?.seq;
+    if (seq === undefined) {
+      if (!beforeRecord) return pending;
+      return this.providerRevision > providerRevision || this.lastAssistantResponse > after
+        ? { kind: "closed" }
+        : { kind: "open" };
+    }
+    let retractForMs = waitForMs;
+    if (waitingForReceipt && message?.type === "user_message") {
+      const receipt = message.payload.client_receipts?.find(
+        (entry) => entry.client_id === clientId,
+      );
+      const acceptedAt = receipt?.received_at ?? message.createdAt;
+      const observedAt = this.observedMessages.get(message) ?? now;
+      const elapsedUntilNow = Math.max(0, now - observedAt);
+      const estimatedAge =
+        responseDate === undefined || responseReceivedAt === undefined
+          ? elapsedUntilNow
+          : Math.max(
+              elapsedUntilNow,
+              responseDate - acceptedAt + Math.max(0, now - responseReceivedAt),
+            );
+      retractForMs = Math.min(
+        messageRetractionWindowMs - estimatedAge,
+        waitForMs ?? messageRetractionWindowMs,
+      );
+      if (retractForMs <= 0) return pending;
+    }
+    if (seq <= this.providerRevision || seq < this.lastAssistantResponse) return ineligible;
+    if (message?.type === "user_message")
+      return message.payload.retract ? { kind: "open", seq, retractForMs } : ineligible;
+    if (seq <= this.contiguousSeq) return ineligible;
+    return beforeRecord ? { kind: "open", seq, retractForMs } : pending;
+  }
+  async switchProvider(provider: Provider, expectedRevision: number): Promise<void> {
+    try {
+      const saved = await this.api.switchProvider(this.id, provider, expectedRevision);
+      this.providerRevision = Math.max(this.providerRevision, saved.providerRevision);
+    } catch (error) {
+      await this.refresh(true).catch(() => {});
+      throw error;
+    }
+    await this.refresh(true);
+  }
+  async syncProviderOnConflict(error: unknown): Promise<boolean> {
+    if (
+      error instanceof ConversationApiError &&
+      error.status === 409 &&
+      error.message === staleProviderMessage
+    ) {
+      await this.refresh(true).catch(() => {});
+      return true;
+    }
+    return false;
   }
   async settleRefresh(current: () => boolean): Promise<void> {
     while (current()) {
@@ -160,16 +294,17 @@ export class ConversationStore {
       if (latest === this.latestRefresh) return;
     }
   }
-  async saveDraft(): Promise<void> {
+  async saveDraft(): Promise<boolean> {
     const draft = this.draft;
-    if (!draft.dirty()) return;
+    if (!draft.dirty()) return true;
     const request = draft.request();
     const result = await this.api.saveDraft(this.id, request);
-    draft.saved(request, result.draft);
+    const saved = draft.saved(request, result.draft);
     this.emit();
+    return saved;
   }
   supersedeFetches(): void {
-    this.appliedFetch = ++this.nextFetch;
+    this.supersededThrough = this.nextFetch;
   }
   private adopt(data: Snapshot, preserveDraft: boolean, readVersion: number): void {
     if (this.hooks.adopt) {
@@ -184,7 +319,14 @@ export class ConversationStore {
   receiveEvent(event: Event): void {
     if (event.seq <= this.contiguousSeq || this.pendingEvents.has(event.seq)) return;
     this.pendingEvents.set(event.seq, event);
+    if (event.type === "user_message") this.observedMessages.set(event, this.retractionTime());
+    const assistantResponse = startsAssistantResponse(event.type);
+    if (event.type === "provider_changed")
+      this.providerRevision = Math.max(this.providerRevision, event.seq);
+    if (assistantResponse)
+      this.lastAssistantResponse = Math.max(this.lastAssistantResponse, event.seq);
     let next = this.pendingEvents.get(this.contiguousSeq + 1);
+    if (!next && (assistantResponse || event.type === "provider_changed")) this.emit();
     while (next) {
       this.pendingEvents.delete(next.seq);
       this.contiguousSeq = next.seq;
@@ -236,6 +378,8 @@ export class ConversationStore {
       startsAssistantResponse(event.type)
     )
       archived.push(this.archiveQuestion(this.question, undefined, true));
+    if (event.type === "provider_changed" && this.question)
+      archived.push(this.archiveQuestion(this.question, undefined, true));
     if (event.type === "question") {
       if (this.question) archived.push(this.archiveQuestion(this.question));
       this.question = event;
@@ -255,6 +399,10 @@ export class ConversationStore {
     const data = this.state.data;
     if (data?.pendingAnswers?.questionSeq === question.seq) data.pendingAnswers = null;
     return { question, chronological, ...(answers ? { answers } : {}) };
+  }
+  pendingPermission() {
+    const permission = this.state.data?.pendingPermission;
+    return permission && permission.seq > this.providerRevision ? permission : null;
   }
   pendingAnswers(): Answers {
     const pending = this.state.data?.pendingAnswers;
@@ -291,6 +439,14 @@ export class ConversationStore {
     const thinking =
       value.data.type === "tool_use" && turnProgress(this.events).action === "考え中";
     this.receiveEvent({ ...value.data, seq: message.seq, createdAt: message.payload.created_at });
+    if (!this.boundaryRefresh && this.providerRevision > (this.expectedProviderRevision ?? 0)) {
+      this.boundaryRefresh = Promise.resolve()
+        .then(() => this.refreshProviderBoundary())
+        .catch(() => {})
+        .finally(() => {
+          this.boundaryRefresh = undefined;
+        });
+    }
     if (countsFromEvent(value.data.type))
       this.updateWorking({
         outputTokens: null,

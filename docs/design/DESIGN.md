@@ -494,6 +494,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Vite+ のテストは、`it.each` の題名の `$<列名>` に日本語が続くと、その日本語までを列名として読み、`undefined` と出す。`$label` の直後には空白か括弧を置く。`-t` に合うテストが 1 件も無くても終了コードは 0 なので、`-t` で選んだテストが走ったことを件数で確かめる
 - `http://macstudio:<port>` は安全なオリジンではない。Service Worker、通知の許可、Web Push の購読、クリップボードの読み取り (Clipboard API の `read`) は使えない。使えるかは実行時に判定し、使えないときは通知の購読を試みない (PoC `web-push-tailscale`)。クリップボードの扱いは `features/conversation.md`「貼り付けた画像」に従う
 - Playwright の `Desktop Chrome` は `navigator.userAgentData.platform` を `Windows` にする。macOS かの判定は `navigator.platform` で行い、E2E では `addInitScript` で `navigator.platform` を差し替える
+- Playwright のテスト内で作る別のブラウザコンテキストは、テストの端末設定を継ぐ。スマホのテストから PC の画面を開くときは、`Desktop Chrome` の端末設定を指定する。
 - Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す
 - Chromium は、クリップボードへの書き込みと読み取りが重なると、読み取りを拒む。E2E でクリップボードに入れ直すときは、前の貼り付けの結果が画面に出るのを待ってから書き込む
 - Chromium の `scrollWidth` は整数に丸めた値で、文字の幅の端数を切り捨てることがある。`scrollWidth` と同じ幅の箱に文字を入れると、末尾が「…」で切れる。ツリーの全文の表示は、`scrollWidth` に 1px を足した幅で作る

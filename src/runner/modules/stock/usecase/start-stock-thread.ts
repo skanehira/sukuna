@@ -1,3 +1,4 @@
+import { providerFirstThreadMessage } from "../../../../shared/conversation/provider-switch";
 import type { StockSendReceipt } from "../../../../shared/stock-send-receipts";
 import type { Conversation } from "../../conversation/domain/conversation-store";
 import { activeStates, type ConversationRuntime } from "../../conversation/usecase/runtime";
@@ -9,6 +10,9 @@ import { cancelledStockSend, stockChanged, StockSendRefused } from "./stock-send
 type QuestionResult = StockSendResponse["questions"][number];
 
 export function canForkStockHistory(runtime: ConversationRuntime, source: Conversation): boolean {
+  const revision = runtime.store.providerRevision(source.id);
+  if (revision > 0)
+    return source.sessionId !== null && runtime.store.hasProviderTurn(source.id, revision);
   return (
     source.sessionId !== null &&
     runtime.store
@@ -44,7 +48,10 @@ export async function startStockThread(
       ok: false,
       error: {
         code: "no_session",
-        message: "元の会話に AI の応答がまだ無いため、スレッドを始められません",
+        message:
+          runtime.store.providerRevision(source.id) > 0
+            ? providerFirstThreadMessage
+            : "元の会話に AI の応答がまだ無いため、スレッドを始められません",
       },
     };
   if (cancelled() || runtime.closing) return fail(cancelledStockSend.message);

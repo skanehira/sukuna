@@ -1,3 +1,4 @@
+import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
 import { ChangeSet } from "@codemirror/state";
 import { describe, expect, it } from "vite-plus/test";
 import type { ConversationMessage } from "../../../shared/conversation/api";
@@ -17,7 +18,7 @@ const event = (seq: number): Event => ({
   type: "assistant_text",
   payload: { text: `発言${seq}`, parent_tool_use_id: null },
 });
-function fixture(view: "conversation" | "stock-thread" = "conversation") {
+function fixture(view: "conversation" | "stock-thread" = "conversation", now = () => 0) {
   const data: Snapshot = {
     conversation: {
       id: "c1",
@@ -58,6 +59,10 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     },
     projects: async () => [],
     start: async () => ({ conversation: data.conversation }),
+    switchProvider: async (_id, provider, revision) => ({
+      provider,
+      providerRevision: revision + 1,
+    }),
     send: async () => {
       data.draft = null;
       return { result: "delivered", queueItem: null };
@@ -117,7 +122,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     "c1",
     api,
     controller,
-    { clientId: "tab", id: () => `message-${++nextId}`, now: () => 0, schedule: () => () => {} },
+    { clientId: "tab", id: () => `message-${++nextId}`, now, schedule: () => () => {} },
     { view },
   );
   session.bind(handle);
@@ -4739,4 +4744,905 @@ describe("結果が画面に見える操作", () => {
       notice: null,
     });
   });
+});
+
+it("古い表示の送信が競合すると送り先を読み直し、書きかけと添付を保つ", async () => {
+  const f = fixture();
+  f.data.conversation.providerRevision = 0;
+  f.data.draft = { text: "確認してから送る", images: ["添付"], updatedAt: 1, updatedBy: "tab" };
+  await f.session.load();
+  let submissions = 0;
+  f.api.send = async (_id, input) => {
+    submissions++;
+    expect(input).toMatchObject({
+      expectedProviderRevision: 0,
+      text: "確認してから送る",
+      images: ["添付"],
+    });
+    f.data.conversation.provider = "codex";
+    f.data.conversation.providerRevision = 2;
+    f.data.draft = null;
+    throw new ConversationApiError(
+      409,
+      "conflict",
+      "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+    );
+  };
+
+  const disconnect = f.session.connect();
+  const draft = f.controller.options.prompt!()!;
+  await expect(draft.submit!(draft.initialText!)).rejects.toThrow(/プロバイダーが変更されました/);
+  disconnect();
+
+  expect(submissions).toBe(1);
+  expect(f.session.snapshot().data?.conversation).toMatchObject({
+    provider: "codex",
+    providerRevision: 2,
+  });
+  expect(f.session.store.draft.content()).toMatchObject({
+    text: "確認してから送る",
+    images: ["添付"],
+  });
+});
+
+it("最新の区切りより古い取得を捨て、同じ変更番号の取得は開始順で反映する", async () => {
+  const f = fixture();
+  await f.session.load();
+  const pending = [deferred(), deferred(), deferred()];
+  const replies: Snapshot[] = [
+    f.data,
+    {
+      ...f.data,
+      conversation: {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 2,
+        providerSwitchBlocked: null,
+      },
+    },
+    {
+      ...f.data,
+      conversation: {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 2,
+        providerSwitchBlocked: "作業中",
+      },
+    },
+  ];
+  let request = 0;
+  f.api.get = async () => {
+    const index = request++;
+    await pending[index]!.promise;
+    return replies[index]!;
+  };
+
+  const old = f.session.refresh();
+  f.session.receiveEvent({
+    type: "provider_changed",
+    payload: { from: "claude", to: "codex" },
+    seq: 2,
+    createdAt: 2,
+  });
+  const first = f.session.refresh();
+  const latest = f.session.refresh();
+  pending[2]!.resolve();
+  await latest;
+  pending[1]!.resolve();
+  pending[0]!.resolve();
+  await Promise.all([old, first]);
+  expect(f.session.snapshot().data?.conversation).toMatchObject({
+    provider: "codex",
+    providerRevision: 2,
+    providerSwitchBlocked: "作業中",
+  });
+});
+
+it.each(["回答欄", "回答確認", "別操作の確認"] as const)(
+  "プロバイダー変更を受けたときの%s",
+  async (mode) => {
+    const { f, controller, disconnect } = await answeringFixture([firstQuestion, anotherQuestion]);
+    f.data.pendingAnswers = {
+      questionSeq: 2,
+      answers: { "0": { choices: ["方式A"], text: null } },
+    };
+    await f.session.refresh();
+    try {
+      if (mode === "回答欄") await controller.run("conversation.answer.0", answerContext);
+      else await controller.run("conversation.answers.send", answerContext);
+      if (mode === "別操作の確認")
+        controller.confirm("別の操作を続けますか?", answerContext, () => {});
+      f.session.receiveEvent({
+        seq: 3,
+        createdAt: 3,
+        type: "provider_changed",
+        payload: { from: "claude", to: "codex" },
+      });
+      expect(controller.snapshot().prompt).toBeNull();
+      expect(controller.snapshot().confirmation?.text ?? null).toBe(
+        mode === "別操作の確認" ? "別の操作を続けますか?" : null,
+      );
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it.each(["先に切り替わる", "受け付けた指示を再送する", "切り替え後の指示"] as const)(
+  "取り消しの案内と u の対象は現在の送り先で受け付けた指示に限る（%s）",
+  async (order) => {
+    const f = fixture();
+    f.data.conversation.providerRevision = 0;
+    await f.session.load();
+    const disconnect = f.session.connect();
+    const sent = deferred();
+    const boundarySeq = order === "切り替え後の指示" ? 2 : 3;
+    const change = async () => {
+      f.data.conversation = {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: boundarySeq,
+      };
+      f.session.receiveEvent({
+        type: "provider_changed",
+        seq: boundarySeq,
+        createdAt: boundarySeq,
+        payload: { from: "claude", to: "codex" },
+      });
+      await f.session.refresh();
+    };
+    const recorded = (seq: number, id: string) =>
+      f.session.receiveEvent({
+        type: "user_message",
+        seq,
+        createdAt: seq,
+        payload: {
+          origin: "developer",
+          text: "確認して",
+          images: [],
+          client_ids: [id],
+          retract: {
+            sdk_uuid: "sent",
+            resume_at: null,
+            first: false,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+    const attempts: string[] = [];
+    const undone: string[] = [];
+    f.api.retract = async (_id, clientId) => {
+      undone.push(clientId);
+      return { draft: null };
+    };
+    f.api.send = async (_id, input) => {
+      const clientId = input.clientMessageId;
+      attempts.push(clientId);
+      if (attempts.length === 1) {
+        recorded(order === "切り替え後の指示" ? 3 : 2, clientId);
+        if (order === "受け付けた指示を再送する") throw new TypeError("Failed to fetch");
+        await sent.promise;
+      }
+      return { result: "delivered", queueItem: null };
+    };
+    const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+    try {
+      if (order === "切り替え後の指示") await change();
+      const first = submit();
+      if (order === "受け付けた指示を再送する")
+        await expect(first).rejects.toThrow("Failed to fetch");
+      if (order !== "切り替え後の指示") await change();
+      sent.resolve();
+      if (order === "受け付けた指示を再送する") {
+        await submit();
+        expect(attempts).toEqual([attempts[0], attempts[0]]);
+      } else await first;
+      const available = order === "切り替え後の指示";
+      expect(f.controller.snapshot().notice?.message).toBe(
+        available ? "送りました。u で取り消せます" : undefined,
+      );
+      await f.controller.run("item.undo", answerContext);
+      expect(undone).toEqual(available ? [attempts[0]] : []);
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it.each([
+  { source: "古い表示の409", eventFirst: false },
+  { source: "受付前の通信切れ", eventFirst: false },
+  { source: "古い表示の409", eventFirst: true },
+  { source: "切り替え後の新規送信", eventFirst: false },
+])(
+  "切り替え後に受け付けた発言を取り消せる: $source / WSが先 $eventFirst",
+  async ({ source, eventFirst }) => {
+    const f = fixture();
+    f.data.conversation.providerRevision = 0;
+    await f.session.load();
+    const disconnect = f.session.connect();
+    const attempts: { id: string; revision?: number }[] = [];
+    const undone: string[] = [];
+    const change = () => {
+      f.data.conversation = {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 2,
+        lastSeq: 2,
+      };
+      f.session.receiveEvent({
+        type: "provider_changed",
+        seq: 2,
+        createdAt: 2,
+        payload: { from: "claude", to: "codex" },
+      });
+    };
+    const record = (id: string) =>
+      f.session.receiveEvent({
+        type: "user_message",
+        seq: 3,
+        createdAt: 3,
+        payload: {
+          origin: "developer",
+          text: "確認して",
+          images: [],
+          client_ids: [id],
+          retract: {
+            sdk_uuid: "sent",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+    f.api.retract = async (_id, clientId) => {
+      undone.push(clientId);
+      return { draft: null };
+    };
+    f.api.send = async (_id, input) => {
+      attempts.push({ id: input.clientMessageId, revision: input.expectedProviderRevision });
+      if (attempts.length === 1 && source === "古い表示の409") {
+        change();
+        throw new ConversationApiError(409, "conflict", staleProviderMessage);
+      }
+      if (attempts.length === 1 && source === "受付前の通信切れ")
+        throw new TypeError("Failed to fetch");
+      if (eventFirst) record(input.clientMessageId);
+      return { result: "delivered", queueItem: null, deliveredSeq: 3 };
+    };
+    const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+    try {
+      if (source === "古い表示の409") await expect(submit()).rejects.toThrow(staleProviderMessage);
+      else {
+        if (source === "受付前の通信切れ")
+          await expect(submit()).rejects.toThrow("Failed to fetch");
+        change();
+        await f.session.refresh();
+      }
+      await submit();
+      const id = attempts.at(-1)!.id;
+      expect(attempts).toEqual(
+        source === "切り替え後の新規送信"
+          ? [{ id, revision: 2 }]
+          : [
+              { id, revision: 0 },
+              { id, revision: 2 },
+            ],
+      );
+      if (!eventFirst) record(id);
+      const notice = f.controller.snapshot().notice?.message;
+      await f.controller.run("item.undo", answerContext);
+      expect({ notice, undone }).toEqual({ notice: "送りました。u で取り消せます", undone: [id] });
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it.each(["AIの応答が先に届く", "新しい取り消し操作が先に確定する"] as const)(
+  "発言の遅着で取り消しの案内とuを復活させない: %s",
+  async (order) => {
+    const f = fixture();
+    await f.session.load();
+    const disconnect = f.session.connect();
+    const notices: string[] = [];
+    const undone: string[] = [];
+    let id = "";
+    f.controller.options.notify = (message) => notices.push(message);
+    f.api.send = async (_id, input) => {
+      id = input.clientMessageId;
+      return { result: "delivered", queueItem: null, deliveredSeq: 2 };
+    };
+    f.api.retract = async (_id, clientId) => {
+      undone.push(clientId);
+      return { draft: null };
+    };
+    try {
+      await f.controller.options.prompt!()!.submit!("確認して");
+      let newer: number | undefined;
+      if (order === "新しい取り消し操作が先に確定する") newer = f.controller.claimUndo();
+      else f.session.receiveEvent(event(3));
+      f.session.receiveEvent({
+        type: "user_message",
+        seq: 2,
+        createdAt: 2,
+        payload: {
+          origin: "developer",
+          text: "確認して",
+          images: [],
+          client_ids: [id],
+          retract: {
+            sdk_uuid: "sent",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+      await f.controller.run("item.undo", answerContext);
+      expect(notices).not.toContain("送りました。u で取り消せます");
+      expect(undone).toEqual([]);
+      if (newer !== undefined) expect(f.controller.latestUndo(newer)).toBe(true);
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it.each([
+  { header: false, oldFirst: true },
+  { header: true, oldFirst: true },
+  { header: false, oldFirst: false },
+])(
+  "10分を過ぎた再送は新しい受付の発言を取り消す（受付番号あり $header、旧履歴が先着 $oldFirst）",
+  async ({ header, oldFirst }) => {
+    let now = 1;
+    const f = fixture("conversation", () => now);
+    f.data.conversation.providerRevision = 0;
+    await f.session.load();
+    const disconnect = f.session.connect();
+    let attempt = 0;
+    let id = "";
+    const serverOffset = oldFirst ? 6_000 : -6_000;
+    const record = (seq: number) =>
+      f.session.receiveEvent({
+        type: "user_message",
+        seq,
+        createdAt: (seq === 2 ? 1 : 600002) + serverOffset,
+        payload: {
+          origin: "developer",
+          text: "確認して",
+          images: [],
+          client_ids: [id],
+          retract: {
+            sdk_uuid: "receipt-" + seq,
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+    const undone: unknown[][] = [];
+    f.api.retract = async (_id, clientId, seq) => {
+      undone.push([clientId, seq]);
+      return { draft: null };
+    };
+    f.api.send = async (_id, input) => {
+      if (attempt++ === 0) {
+        id = input.clientMessageId;
+        if (oldFirst) record(2);
+        throw new TypeError("Failed to fetch");
+      }
+      expect(input.clientMessageId).toBe(id);
+      expect(input.expectedProviderRevision).toBe(4);
+      return {
+        result: "delivered",
+        queueItem: null,
+        ...(header
+          ? { deliveredSeq: 5 }
+          : { responseDate: Math.floor((now + serverOffset) / 1000) * 1000 }),
+      };
+    };
+    const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+    try {
+      await expect(submit()).rejects.toThrow("Failed to fetch");
+      now = 600002;
+      f.session.receiveEvent(event(3));
+      f.data.conversation = {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 4,
+        lastSeq: 4,
+      };
+      f.session.receiveEvent({
+        type: "provider_changed",
+        seq: 4,
+        createdAt: 600001,
+        payload: { from: "claude", to: "codex" },
+      });
+      await f.session.refresh();
+      await submit();
+      if (!oldFirst) {
+        record(2);
+        expect(f.controller.snapshot().notice?.message).toBeUndefined();
+      }
+      record(5);
+      const notice = f.controller.snapshot().notice?.message;
+      await f.controller.run("item.undo", answerContext);
+      expect({ notice, undone }).toEqual({
+        notice: "送りました。u で取り消せます",
+        undone: [[id, 5]],
+      });
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it.each([
+  { condition: "履歴が先着", elapsed: 1_000, recordFirst: true, open: true },
+  { condition: "履歴が遅着", elapsed: 1_000, recordFirst: false, open: true },
+  {
+    condition: "秒単位のDateだけでは期限切れと分からない",
+    elapsed: 4600,
+    clockOffset: 900,
+    recordFirst: false,
+    open: true,
+  },
+  { condition: "期限切れの履歴が遅着", elapsed: 5_001, recordFirst: false, open: false },
+  { condition: "Dateなしで観測から5秒経過", elapsed: 5_001, recordFirst: true, open: false },
+  {
+    condition: "Dateの取得後に期限を過ぎて履歴が遅着",
+    elapsed: 1000,
+    lateBy: 4001,
+    recordFirst: false,
+    open: false,
+  },
+  {
+    condition: "AIの最初の応答が先着",
+    elapsed: 1_000,
+    recordFirst: true,
+    responds: true,
+    open: false,
+  },
+] as const)("PCで送信応答を失ってから受付番号なしで再送する: $condition", async (scenario) => {
+  let now = 10_000;
+  const f = fixture("conversation", () => now);
+  await f.session.load();
+  const disconnect = f.session.connect();
+  const requests: string[] = [];
+  const undone: unknown[][] = [];
+  let record = () => {};
+  f.api.retract = async (_id, clientId, seq) => {
+    undone.push([clientId, seq]);
+    return { draft: null };
+  };
+  f.api.send = async (_id, input) => {
+    const clientId = input.clientMessageId;
+    requests.push(clientId);
+    if (requests.length === 1) {
+      const acceptedAt = now + (scenario.clockOffset ?? (scenario.elapsed > 5000 ? 6000 : 0));
+      record = () =>
+        f.session.receiveEvent({
+          type: "user_message",
+          seq: 2,
+          createdAt: acceptedAt,
+          payload: {
+            origin: "developer",
+            text: "確認して",
+            images: [],
+            client_ids: [clientId],
+            client_receipts: [
+              { client_id: clientId, result: "delivered", received_at: acceptedAt },
+            ],
+            retract: {
+              sdk_uuid: "received",
+              resume_at: null,
+              first: true,
+              before: { run_state: "idle", stop_reason: null, resets_at: null },
+            },
+          },
+        });
+      if (scenario.recordFirst) record();
+      throw new TypeError("Failed to fetch");
+    }
+    return {
+      result: "delivered",
+      queueItem: null,
+      ...("clockOffset" in scenario
+        ? { responseDate: Math.floor((now + (scenario.clockOffset ?? 0)) / 1000) * 1000 }
+        : "lateBy" in scenario
+          ? { responseDate: now }
+          : !scenario.recordFirst && !scenario.open
+            ? { responseDate: now + 6000 }
+            : {}),
+    };
+  };
+  const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+  try {
+    await expect(submit()).rejects.toThrow("Failed to fetch");
+    now += scenario.elapsed;
+    if ("responds" in scenario) f.session.receiveEvent(event(3));
+    await submit();
+    expect(requests).toEqual([requests[0], requests[0]]);
+    now += scenario.lateBy ?? 0;
+    if (!scenario.recordFirst) record();
+    const notice = f.controller.snapshot().notice?.message;
+    await f.controller.run("item.undo", answerContext);
+    expect({ notice, undone }).toEqual({
+      notice: scenario.open ? "送りました。u で取り消せます" : undefined,
+      undone: scenario.open ? [[requests[0], 2]] : [],
+    });
+  } finally {
+    disconnect();
+  }
+});
+
+it.each([
+  { offset: 0, newer: false, open: true },
+  { offset: -6_000, newer: false, open: true },
+  { offset: 6_000, newer: false, open: true },
+  { offset: 0, newer: true, open: false },
+])(
+  "番号を返さない初受付をPCで取り消す（時刻差 $offset ms、後続の取り消し操作 $newer）",
+  async ({ offset, newer, open }) => {
+    const now = 10_000;
+    const f = fixture("conversation", () => now);
+    await f.session.load();
+    const disconnect = f.session.connect();
+    const requests: string[] = [];
+    const undone: unknown[][] = [];
+    let record!: () => void;
+    f.api.retract = async (_id, clientId, seq) => {
+      undone.push([clientId, seq]);
+      return { draft: null };
+    };
+    f.api.send = async (_id, input) => {
+      const clientId = input.clientMessageId;
+      requests.push(clientId);
+      if (requests.length === 1) throw new TypeError("Failed to fetch");
+      const acceptedAt = now - offset;
+      record = () =>
+        f.session.receiveEvent({
+          type: "user_message",
+          seq: 2,
+          createdAt: acceptedAt,
+          payload: {
+            origin: "developer",
+            text: "確認して",
+            images: [],
+            client_ids: [clientId],
+            client_receipts: [
+              { client_id: clientId, result: "delivered", received_at: acceptedAt },
+            ],
+            retract: {
+              sdk_uuid: "received",
+              resume_at: null,
+              first: true,
+              before: { run_state: "idle", stop_reason: null, resets_at: null },
+            },
+          },
+        });
+      return { result: "delivered", queueItem: null };
+    };
+    const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+    try {
+      await expect(submit()).rejects.toThrow("Failed to fetch");
+      await submit();
+      expect(requests).toEqual([requests[0], requests[0]]);
+      const newerUndo = newer ? f.controller.claimUndo() : undefined;
+      record();
+      const notice = f.controller.snapshot().notice?.message;
+      await f.controller.run("item.undo", answerContext);
+      expect({ notice, undone }).toEqual({
+        notice: open ? "送りました。u で取り消せます" : undefined,
+        undone: open ? [[requests[0], 2]] : [],
+      });
+      if (newerUndo !== undefined) expect(f.controller.latestUndo(newerUndo)).toBe(true);
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it.each([
+  { date: true, delay: 0, wait: 10_000 },
+  { date: true, delay: 4_700, wait: 10_000 },
+  { date: false, delay: 0, wait: 10_000 },
+  { date: false, delay: 0, wait: 1_000 },
+])(
+  "PCで長い通信後の初受付を取り消す（前回から $wait ms、Dateあり $date、通信に $delay ms）",
+  async ({ date, delay, wait }) => {
+    let now = 100_000;
+    const serverOffset = 600;
+    const f = fixture("conversation", () => now);
+    await f.session.load();
+    const disconnect = f.session.connect();
+    const requests: string[] = [];
+    const undone: unknown[][] = [];
+    f.api.retract = async (_id, clientId, seq) => {
+      undone.push([clientId, seq]);
+      return { draft: null };
+    };
+    f.api.send = async (_id, input) => {
+      const clientId = input.clientMessageId;
+      requests.push(clientId);
+      if (requests.length === 1) throw new TypeError("Failed to fetch");
+      now += delay;
+      const acceptedAt = now + serverOffset;
+      f.session.receiveEvent({
+        type: "user_message",
+        seq: 2,
+        createdAt: acceptedAt,
+        payload: {
+          origin: "developer",
+          text: "確認して",
+          images: [],
+          client_ids: [clientId],
+          client_receipts: [{ client_id: clientId, result: "delivered", received_at: acceptedAt }],
+          retract: {
+            sdk_uuid: "received",
+            resume_at: null,
+            first: true,
+            before: { run_state: "idle", stop_reason: null, resets_at: null },
+          },
+        },
+      });
+      return {
+        result: "delivered",
+        queueItem: null,
+        ...(date ? { responseDate: Math.floor(acceptedAt / 1_000) * 1_000 } : {}),
+      };
+    };
+    const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+    try {
+      await expect(submit()).rejects.toThrow("Failed to fetch");
+      now += wait;
+      await submit();
+      expect(requests).toEqual([requests[0], requests[0]]);
+      const notice = f.controller.snapshot().notice?.message;
+      await f.controller.run("item.undo", answerContext);
+      expect({ notice, undone }).toEqual({
+        notice: "送りました。u で取り消せます",
+        undone: [[requests[0], 2]],
+      });
+    } finally {
+      disconnect();
+    }
+  },
+);
+
+it("Dateのない遅着は発言番号でランナーに照合させ、期限切れなら発言と書きかけが残る", async () => {
+  let now = 1000;
+  const f = fixture("conversation", () => now);
+  await f.session.load();
+  const disconnect = f.session.connect();
+  const requests: string[] = [];
+  const undone: unknown[][] = [];
+  f.api.send = async (_id, input) => {
+    requests.push(input.clientMessageId);
+    if (requests.length === 1) throw new TypeError("Failed to fetch");
+    return { result: "delivered", queueItem: null };
+  };
+  f.api.retract = async (_id, clientId, seq) => {
+    undone.push([clientId, seq]);
+    throw new ConversationApiError(409, "conflict", "取り消せる時間を過ぎました");
+  };
+  const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+  try {
+    await expect(submit()).rejects.toThrow("Failed to fetch");
+    now += 6000;
+    await submit();
+    const id = requests[0]!;
+    f.session.receiveEvent({
+      type: "user_message",
+      seq: 2,
+      createdAt: 1000,
+      payload: {
+        origin: "developer",
+        text: "確認して",
+        images: [],
+        client_ids: [id],
+        retract: {
+          sdk_uuid: "received",
+          resume_at: null,
+          first: true,
+          before: { run_state: "idle", stop_reason: null, resets_at: null },
+        },
+      },
+    });
+    f.session.store.draft.edit({ text: "書きかけを残す", images: [] }, now);
+    await f.controller.run("item.undo", answerContext);
+    expect(undone).toEqual([[id, 2]]);
+    expect(f.controller.snapshot().notice?.message).toBe("取り消せる時間を過ぎました");
+    expect(f.shown()).toContain("確認して");
+    expect(f.session.store.draft.content().text).toBe("書きかけを残す");
+  } finally {
+    disconnect();
+  }
+});
+
+it.each([
+  { barrier: "assistant", date: false },
+  { barrier: "provider", date: false },
+  { barrier: "nonretractable", date: false },
+  { barrier: "assistant", date: true },
+  { barrier: "provider", date: true },
+  { barrier: "nonretractable", date: true },
+  { barrier: "snapshot", date: false },
+  { barrier: "assistant", date: false, laterUndo: true },
+  { barrier: "assistant", date: false, timesOut: true },
+  { barrier: "nonretractable", date: false, acceptedSeq: 2 },
+] as const)("旧履歴の次に新しい受付が届くPCの再送: %j", async (scenario) => {
+  const { barrier, date } = scenario;
+  let now = 100_000;
+  const f = fixture("conversation", () => now);
+  f.data.conversation.providerRevision = 0;
+  await f.session.load();
+  const disconnect = f.session.connect();
+  const requests: string[] = [];
+  const undone: unknown[][] = [];
+  const record = (seq: number, acceptedAt: number) =>
+    f.session.receiveEvent({
+      type: "user_message",
+      seq,
+      createdAt: acceptedAt,
+      payload: {
+        origin: "developer",
+        text: "確認して",
+        images: [],
+        client_ids: [requests[0]],
+        client_receipts: [{ client_id: requests[0], result: "delivered", received_at: acceptedAt }],
+        ...(seq === 2 && barrier === "nonretractable"
+          ? {}
+          : {
+              retract: {
+                sdk_uuid: "received",
+                resume_at: null,
+                first: true,
+                before: { run_state: "idle", stop_reason: null, resets_at: null },
+              },
+            }),
+      },
+    });
+  f.api.retract = async (_id, clientId, seq) => {
+    undone.push([clientId, seq]);
+    return { draft: null };
+  };
+  f.api.send = async (_id, input) => {
+    requests.push(input.clientMessageId);
+    if (requests.length === 1) throw new TypeError("Failed to fetch");
+    return {
+      result: "delivered",
+      queueItem: null,
+      ...(date ? { responseDate: Math.floor(now / 1_000) * 1_000 } : {}),
+      ...("acceptedSeq" in scenario ? { deliveredSeq: scenario.acceptedSeq } : {}),
+    };
+  };
+  const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+  const start = now;
+  const expected = !(
+    "laterUndo" in scenario ||
+    "timesOut" in scenario ||
+    "acceptedSeq" in scenario
+  );
+  try {
+    await expect(submit()).rejects.toThrow("Failed to fetch");
+    now += 600_001;
+    if (barrier === "provider") {
+      f.data.conversation = {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 4,
+        lastSeq: 4,
+      };
+      await f.session.refresh();
+    } else if (barrier === "snapshot") {
+      f.data.conversation.lastSeq = 5;
+      await f.session.refresh();
+    }
+    await submit();
+    expect(requests).toEqual([requests[0], requests[0]]);
+    if ("timesOut" in scenario) now += 4000;
+    record(2, start);
+    f.session.receiveEvent(
+      barrier === "nonretractable" || barrier === "snapshot"
+        ? { seq: 3, createdAt: start + 1, type: "resumed", payload: { by: "developer" } }
+        : event(3),
+    );
+    if (barrier === "provider") {
+      f.session.receiveEvent({
+        seq: 4,
+        createdAt: now - 1,
+        type: "provider_changed",
+        payload: { from: "claude", to: "codex" },
+      });
+    } else
+      f.session.receiveEvent({
+        seq: 4,
+        createdAt: now - 1,
+        type: "resumed",
+        payload: { by: "developer" },
+      });
+    expect(f.controller.snapshot().notice?.message).toBeUndefined();
+    if ("timesOut" in scenario) now += 1000;
+    const newer = "laterUndo" in scenario ? f.controller.claimUndo() : undefined;
+    record(5, now);
+    const notice = f.controller.snapshot().notice?.message;
+    await f.controller.run("item.undo", answerContext);
+    expect({ notice, undone }).toEqual({
+      notice: expected ? "送りました。u で取り消せます" : undefined,
+      undone: expected ? [[requests[0], 5]] : [],
+    });
+    if (newer !== undefined) expect(f.controller.latestUndo(newer)).toBe(true);
+  } finally {
+    disconnect();
+  }
+});
+
+it("曖昧な発言をuで取り消す途中で別の受付が届いても、押した時点の発言番号を送る", async () => {
+  let now = 1;
+  const f = fixture("conversation", () => now);
+  await f.session.load();
+  const disconnect = f.session.connect();
+  let clientId: string | undefined;
+  const undone: unknown[][] = [];
+  const saving = deferred();
+  const release = deferred();
+  const record = (seq: number, text: string) =>
+    f.session.receiveEvent({
+      type: "user_message",
+      seq,
+      createdAt: seq === 2 ? 1 : now,
+      payload: {
+        origin: "developer",
+        text,
+        images: [],
+        client_ids: [clientId!],
+        retract: {
+          sdk_uuid: `sent-${seq}`,
+          resume_at: null,
+          first: true,
+          before: { run_state: "idle", stop_reason: null, resets_at: null },
+        },
+      },
+    });
+  f.api.send = async (_id, input) => {
+    if (!clientId) {
+      clientId = input.clientMessageId;
+      throw new TypeError("Failed to fetch");
+    }
+    expect(input.clientMessageId).toBe(clientId);
+    return { result: "delivered", queueItem: null };
+  };
+  f.api.retract = async (_id, id, seq) => {
+    undone.push([id, seq]);
+    throw new ConversationApiError(409, "conflict", "取り消せる時間を過ぎました");
+  };
+  const saveDraft = f.api.saveDraft;
+  f.api.saveDraft = async (...args) => {
+    saving.resolve();
+    await release.promise;
+    return saveDraft(...args);
+  };
+  const submit = () => f.controller.options.prompt!()!.submit!("確認して");
+  try {
+    await expect(submit()).rejects.toThrow("Failed to fetch");
+    now += 600001;
+    await submit();
+    record(2, "先の発言");
+    expect(f.controller.snapshot().notice?.message).toBe("送りました。u で取り消せます");
+    f.session.store.draft.edit({ text: "書きかけを保つ", images: [] }, now);
+    const undo = f.controller.run("item.undo", answerContext);
+    await saving.promise;
+    record(3, "次の発言");
+    release.resolve();
+    await undo;
+    expect(undone).toEqual([[clientId, 2]]);
+    expect(f.shown()).toEqual(expect.arrayContaining(["先の発言", "次の発言"]));
+    expect(f.session.store.draft.content().text).toBe("書きかけを保つ");
+  } finally {
+    release.resolve();
+    disconnect();
+  }
 });

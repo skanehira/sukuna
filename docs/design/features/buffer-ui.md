@@ -746,6 +746,7 @@ type KeymapEntry = {
 | `Space /` | `files.grep` | ファイルの中身を検索する | Normal | `files` |
 | `Space f` | `search.open` | issue と会話を検索する | Normal | `conversation-lifecycle` |
 | `Space n` | `conversation.new` | 会話を始めるモーダルを開く (`features/conversation.md`「会話を始めるモーダル」) | Normal | `conversation` |
+| `Space ,` | `conversation.settings` | 会話の設定を開く | Normal (会話) | `provider` |
 | `Space b` | `conversation.list` | 会話とスレッドの一覧 (閉じたものを含む) | Normal | `conversation-lifecycle` |
 | `Space z` | `conversation.close` | 会話を締めくくる | Normal (会話) | `conversation-lifecycle` |
 | `Space x` | `agent.stop` | AI を止める | Normal (会話、issue) | `conversation` |
@@ -778,7 +779,7 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 
 | Space のあと | 割り当て (このうち今の画面で動くものだけを候補に出す) |
 | --- | --- |
-| (Space だけ) | q 質問、c 指示、l ストック、s +送る、r スレッド、a サブエージェント、i 直近、t タイムライン、e ファイル、/ 中身を検索、f issue と会話を検索、n 会話を始める、b 会話とスレッドの一覧、z 会話を締めくくる、o issue を作る、k worktree、g ターミナル、h 一覧、u 通知、m ツリーを開く・閉じる、x AI を止める |
+| (Space だけ) | q 質問、c 指示、l ストック、s +送る、r スレッド、a サブエージェント、i 直近、t タイムライン、e ファイル、/ 中身を検索、f issue と会話を検索、n 会話を始める、, 会話の設定、b 会話とスレッドの一覧、z 会話を締めくくる、o issue を作る、k worktree、g ターミナル、h 一覧、u 通知、m ツリーを開く・閉じる、x AI を止める |
 | `s` | a 全部送る、q 質問だけ送る、c 指示だけ送る、g GitHub に投稿する |
 
 - 候補の並びは、既定の割り当ての順に、設定で足したものを後ろに続ける。続けて押せるキーの組は「+」を付けた名前で出す
@@ -841,7 +842,7 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 | --- | --- |
 | 開く・戻る | `open`、`back`、`view.prev`、`view.next`、`jump.back`、`home`、`conversation.new`、`conversation.list`、`conversation.close`、`files.open-path`、`notifications.open` |
 | ウィンドウ | `win.left`、`win.right`、`win.down`、`win.up`、`right.close`、`tree.toggle` |
-| 会話 | `prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.ime.` で始まる動作 (`features/prompt-ime.md`「日本語入力のキー」)、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.row.prev`、`image.row.next`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
+| 会話 | `conversation.settings`、`prompt.open`、`prompt.submit`、`prompt.interrupt`、`prompt.prev`、`prompt.next`、`prompt.completion.next`、`prompt.completion.prev`、`prompt.completion.accept`、`prompt.completion.close`、`prompt.ime.` で始まる動作 (`features/prompt-ime.md`「日本語入力のキー」)、`prompt.image.prev`、`prompt.image.next`、`prompt.image.delete`、`prompt.image.open`、`prompt.image.leave`、`prompt.image.insert`、`image.row.prev`、`image.row.next`、`image.next`、`image.prev`、`image.close`、`agent.stop`、`diff.expand`、`diff.collapse` |
 | 質問と指示 | `stock.question`、`stock.instruct`、`stock.list`、`item.edit`、`item.delete`、`item.undo`、`mark.next`、`mark.prev`、`stock.send.all`、`stock.send.questions`、`stock.send.instructions`、`stock.publish`、`thread.list`、`subagent.list` |
 | 状況を思い出す | `recap.recent` |
 | そのほか | `menu.prev`、`menu.next`、`cmdline`、`issue.new`、`timeline.open`、`timeline.next`、`timeline.prev`、`files.tree`、`files.folder-open`、`files.folder-close`、`files.grep`、`search.open`、`worktree.list`、`terminal.open`、`terminal.normal`、`field.increment`、`field.decrement` |
@@ -987,7 +988,14 @@ Space を押すと、メッセージ行の上に、続けて押せるキーの�
 
 ### 機能が描くモーダル
 
-画像のモーダルのほかに、開く機能が中身を描くモーダルを出せる。使うのは、会話を始めるモーダル (`features/conversation.md`「会話を始めるモーダル」) 、会話を閉じる前の確認のモーダル (`features/conversation-lifecycle.md`「閉じる前の確認」)、会話を探すモーダル (`features/conversation-resume.md`) である。土台が受け持つのは次のことで、中身の描き方とキーの動きは開く機能が決める。
+画像のモーダルに加え、開く機能が中身とキーの動きを決めるモーダルを使える。各モーダルの操作は次の機能設計書に従う。
+
+- 会話を始めるモーダルは `features/conversation.md`「会話を始めるモーダル」
+- 会話の設定は `features/provider.md`「会話の設定」
+- 会話を閉じる前の確認は `features/conversation-lifecycle.md`「閉じる前の確認」
+- 会話を探すモーダルは `features/conversation-resume.md`
+
+土台は次の処理を受け持つ。
 
 - キーの受け方は画像のモーダルと同じにする。Command を伴うキーだけをブラウザに渡し、ほかのキーはすべてモーダルが受け取る
 - ステータス行より上の画面全体に、画像のモーダルと同じ地を重ねる。ステータス行とメッセージ行は、地の上に見えたままにする

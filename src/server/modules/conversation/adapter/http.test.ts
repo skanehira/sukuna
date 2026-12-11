@@ -1202,6 +1202,8 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
         parentConversationId: null,
         title: "新しい会話",
         provider: "claude",
+        providerRevision: 0,
+        providerSwitchBlocked: null,
         cwd: f.home,
         worktree: null,
         runState: "idle",
@@ -1217,6 +1219,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       pendingAnswers: null,
       pendingPermission: null,
       backgroundWait: null,
+      providerSwitchPreview: { handoff: false, discardsAnswers: false },
       statusLine: {
         model: null,
         effort: null,
@@ -4084,6 +4087,61 @@ it("送っていない発言を取り消そうとすると、ランナーが断�
   });
 });
 
+it("受付番号を指定して取り消すと、番号と送信IDが合う発言だけを書きかけに戻す", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  expect(await f.send(id, "戻す内容", "accepted")).toEqual(delivered);
+  const message = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "user_message")!;
+  expect(
+    (
+      await f.request(
+        `/conversations/${id}/messages/accepted/retract?seq=${message.seq + 1}`,
+        "POST",
+      )
+    ).status,
+  ).toBe(404);
+  expect(
+    (await f.request(`/conversations/${id}/messages/other/retract?seq=${message.seq}`, "POST"))
+      .status,
+  ).toBe(404);
+  const result = await f.request(
+    `/conversations/${id}/messages/accepted/retract?seq=${message.seq}`,
+    "POST",
+  );
+  expect(result).toMatchObject({ status: 200, body: { draft: { text: "戻す内容" } } });
+  expect(
+    f
+      .runner()
+      .runtime.store.events(id)
+      .find((event) => event.type === "retracted")?.payload,
+  ).toEqual({ seq: message.seq, client_id: "accepted" });
+});
+
+it("期限を過ぎた発言を番号で取り消しても、ランナーは履歴と書きかけを保つ", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  expect(await f.send(id, "確認する発言", "expired")).toEqual(delivered);
+  const store = f.runner().runtime.store;
+  const receipt = store.events(id).find((event) => event.type === "user_message")!;
+  await f.clock.advance(5001);
+  const draft = { text: "残す書きかけ", images: [], updatedAt: f.clock.now(), updatedBy: "tab" };
+  store.writeDraft(id, draft);
+  const before = store.events(id);
+  const result = await f.request(
+    `/conversations/${id}/messages/expired/retract?seq=${receipt.seq}`,
+    "POST",
+  );
+  expect(result).toEqual({
+    status: 409,
+    body: { error: { code: "conflict", message: "取り消せる時間を過ぎました" } },
+  });
+  expect(store.events(id)).toEqual(before);
+  expect(store.draft(id)).toEqual(draft);
+});
+
 it("（US-015）入力欄から送った発言を、AI が応答を始める前に取り消すと、AI の会話を発言の手前から作り直し、文と画像が書きかけに戻って会話は送る前の状態に戻る", async () => {
   const f = await fixture({
     rules: [{ match: "^直して", steps: [{ hold: true }] }],
@@ -4359,4 +4417,91 @@ it("画面サーバーの再起動で秘密の下書きを失った後の保存�
   restarted.transaction(() => restarted.saveAnswers(id, draft, f.clock.now(), [0]));
 
   expect(restarted.pendingAnswers(id)).toEqual({ ...draft, revision: original.revision + 1 });
+});
+
+it("会話の切り替えは同じプロバイダーなら再記録せず、旧表示からの切り替えと指示を断る", async () => {
+  const f = await fixture();
+  const id = await f.start();
+  const path = `/conversations/${id}/provider`;
+  expect(await f.request(path, "PUT", { provider: "codex", expectedRevision: -1 })).toEqual(
+    invalid,
+  );
+  const changed = await f.request(path, "PUT", { provider: "codex", expectedRevision: 0 });
+  expect(changed).toEqual({ status: 200, body: { provider: "codex", providerRevision: 1 } });
+  expect(await f.request(path, "PUT", { provider: "codex", expectedRevision: 0 })).toEqual(changed);
+  expect((await f.request(path, "PUT", { provider: "claude", expectedRevision: 0 })).status).toBe(
+    409,
+  );
+  expect(await f.send(id, "旧画面の指示")).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+      },
+    },
+  });
+  expect((await f.snapshot(id)).body.conversation).toMatchObject({
+    provider: "codex",
+    providerRevision: 1,
+    lastSeq: 1,
+    providerSwitchBlocked: null,
+  });
+  expect(f.agent.sent).toEqual([]);
+});
+
+it("切り替えが確定すると状態を読み直す前に秘密の下書きを破棄する", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  void f.agent.opened[0]
+    .onQuestion({
+      requestId: "private-before-switch",
+      questions: [question("秘密の項目")],
+      secret: [0],
+    })
+    .catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  const answers = { "0": { choices: [], text: "破棄する架空の回答" } };
+
+  const saved = vi.spyOn(Map.prototype, "set");
+  let memory: Map<string, unknown> | undefined;
+  try {
+    expect(
+      (await f.request(`/conversations/${id}/answers`, "PUT", { questionSeq: q.seq, answers }))
+        .status,
+    ).toBe(200);
+    const call = saved.mock.calls.findIndex(
+      ([, value]) =>
+        (value as { answers?: typeof answers } | undefined)?.answers?.["0"]?.text ===
+        answers["0"].text,
+    );
+    memory = saved.mock.contexts[call] as Map<string, unknown> | undefined;
+    expect(memory?.has(id)).toBe(true);
+  } finally {
+    saved.mockRestore();
+  }
+  expect(
+    (
+      await f.request(`/conversations/${id}/provider`, "PUT", {
+        provider: "codex",
+        expectedRevision: 0,
+      })
+    ).status,
+  ).toBe(409);
+  expect(memory?.has(id)).toBe(true);
+  expect((await f.runner().runtime.stop(id)).isOk()).toBe(true);
+  expect(
+    (
+      await f.request(`/conversations/${id}/provider`, "PUT", {
+        provider: "codex",
+        expectedRevision: 0,
+      })
+    ).status,
+  ).toBe(200);
+  expect(memory?.has(id)).toBe(false);
 });

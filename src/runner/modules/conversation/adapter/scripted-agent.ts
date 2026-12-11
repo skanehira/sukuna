@@ -141,7 +141,7 @@ export class ScriptedAgent implements AgentPort {
     this.opened.push(params);
     const output = new AsyncQueue<AgentOutput>();
     const codex = params.provider === "codex";
-    const session = this.script.session ?? fakeSession;
+    const session = this.script.sessions?.[params.provider] ?? this.script.session ?? fakeSession;
     const pushInit = () =>
       output.push({
         kind: "init",
@@ -554,7 +554,11 @@ export class ScriptedAgent implements AgentPort {
       output,
       send: ({ text, uuid }) => {
         this.sent.push({ sessionId: params.sessionId, text });
-        const rule = this.script.rules.find((r) => new RegExp(r.match).test(text));
+        const rule = this.script.rules.find(
+          (r) =>
+            (r.provider === undefined || r.provider === params.provider) &&
+            new RegExp(r.match).test(text),
+        );
         if (playing) {
           const inserted = (rule?.steps ?? this.script.fallback ?? []).filter(
             (step) => !("end" in step),
@@ -569,6 +573,7 @@ export class ScriptedAgent implements AgentPort {
           uuid,
         );
       },
+      backgroundTerminals: () => Promise.resolve(ok(false)),
       initialized: () =>
         Promise.resolve(
           rebuildRefused

@@ -14,6 +14,7 @@ import {
   type ConversationMessage,
 } from "../../../shared/conversation/api";
 import { answersChanged } from "../../../shared/conversation/answers";
+import { expiredStockSendMessage } from "../../../shared/stock";
 import type { ChangeDesc } from "@codemirror/state";
 import {
   commentsFromAnchors,
@@ -25,7 +26,7 @@ import {
 } from "../../../shared/progress/draft";
 import { consultationContent, mapTimelineAnchors, replaceRange } from "./timeline-draft";
 import { consultationPrefix, continueWork } from "../work-actions";
-import { endsPartialReply, startsAssistantResponse, type Answers } from "../../../shared/events";
+import { endsPartialReply, type Answers } from "../../../shared/events";
 import { isLaunchTool, isSubagentRecord } from "../../../shared/conversation/subagents";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferHandle } from "../../buffer/Buffer";
@@ -40,12 +41,14 @@ import { canPlaceCursor } from "../../buffer/no-cursor";
 import type { WorkMonitor } from "./work-monitor";
 import type { RecapSession } from "../recap/session";
 import type { ShownRead } from "../recap/shown-read";
+import { openConversationSettings } from "../../components/conversation/ConversationSettings";
 import { DraftSync, sameDraftContent } from "./draft-sync";
 import {
   ConversationStore,
   type ArchivedQuestion,
   type ConversationEnvironment,
   type QuestionEvent,
+  type MessageAttempt,
 } from "./conversation-store";
 import { createConversationActions, type ConversationActions } from "./actions";
 import {
@@ -66,6 +69,8 @@ import {
   resultSummaryId,
   stoppedText,
   withAiSpeaker,
+  retiredPermissionRequests,
+  retiredPermissionText,
   type ConversationLine,
   type ResultSource,
   type ToolResultEvent,
@@ -101,7 +106,12 @@ type DeferredDraftSave = {
   pending?: DraftRequest;
   queued?: boolean;
 };
-type QueueUndo = { item: QueueItem; draft: CancelledDraft | null; pending?: UndoRequest };
+type QueueUndo = {
+  item: QueueItem;
+  draft: CancelledDraft | null;
+  pending?: UndoRequest;
+  stockRequest?: { clientRequestId: string; expectedProviderRevision?: number };
+};
 type QueueEdit = {
   item: QueueItem;
   base: DraftContent;
@@ -212,9 +222,20 @@ export class ConversationSession {
   private finishingDraft = false;
   private readonly draftWrites = new Set<Promise<boolean>>();
   private cancelSave: (() => void) | null = null;
-  private messageId: string | null = null;
+  private message: MessageAttempt | null = null;
   private undo: QueueUndo | null = null;
-  private sent: { clientId: string; announced: boolean; claim: number } | null = null;
+  private sent: {
+    clientId: string;
+    acceptedSeq?: number;
+    after: number;
+    responseReceivedAt: number;
+    targetSeq?: number;
+    responseDate?: number;
+    providerRevision: number;
+    retried: boolean;
+    available: boolean;
+    order: number;
+  } | null = null;
   private cancelRetractNotice: (() => void) | null = null;
   private retracting = false;
   private deferredDraftSave: DeferredDraftSave | null = null;
@@ -231,7 +252,8 @@ export class ConversationSession {
   readonly controller: BufferController;
   private env: ConversationEnvironment;
   private readonly questionRemovers: (() => void)[] = [];
-  private dismissAnswerConfirmation: (() => void) | undefined;
+  private answerPrompt: { questionSeq: number; promptId: number } | undefined;
+  private answerConfirmation: { questionSeq: number; dismiss: () => void } | undefined;
   private readonly view: "conversation" | "stock-thread";
   private readonly completion: ConversationCompletion;
   constructor(
@@ -260,6 +282,7 @@ export class ConversationSession {
         adopt: (data, preserveDraft, readVersion) => this.adopt(data, preserveDraft, readVersion),
         event: (event, owner, archived) => this.applyEvent(event, owner, archived),
         received: () => {
+          this.updateRetractable();
           this.recap?.received();
           this.shownRead?.received(this.store.receivedThrough());
         },
@@ -318,7 +341,13 @@ export class ConversationSession {
     return this.id;
   }
   private adopt(data: Snapshot, preserveDraft: boolean, readVersion: number): void {
+    const previousRevision = this.store.expectedProviderRevision ?? 0;
     this.state = { ...this.state, data };
+    if ((data.conversation.providerRevision ?? 0) > previousRevision) {
+      this.completion.providerChanged(this.id);
+      this.dismissRetiredAnswers(data.conversation.providerRevision!);
+    }
+    this.updateRetractable();
     const result =
       preserveDraft || this.undo?.pending
         ? { replaced: false, notice: null }
@@ -362,15 +391,23 @@ export class ConversationSession {
       await this.actions.resume(this.id);
       await this.refresh();
     });
+    this.bindAction(conversationActions.settings, () => {
+      if (this.state.data) openConversationSettings(this.store, this.controller);
+    });
     this.bindAction(conversationActions.sendQueue, async () => {
       this.requireUndoResult();
-      await this.actions.sendQueue(this.id, this.env.id());
+      try {
+        await this.actions.sendQueue(this.id, this.env.id(), this.store.expectedProviderRevision);
+      } catch (error) {
+        await this.store.syncProviderOnConflict(error);
+        throw error;
+      }
       await this.refresh();
     });
     this.bindAction(conversationActions.deleteItem, () => this.deleteQueue());
     this.bindAction(conversationActions.editItem, () => this.editQueue());
     this.bindAction(conversationActions.undoItem, () =>
-      this.sent && this.controller.latestUndo(this.sent.claim)
+      this.sent?.available && this.controller.latestUndo(this.sent.order)
         ? this.retractSent(this.sent)
         : this.undoQueue(),
     );
@@ -403,8 +440,7 @@ export class ConversationSession {
       hideCompletion();
       connecting = false;
       this.viewConnection = null;
-      this.dismissAnswerConfirmation?.();
-      this.dismissAnswerConfirmation = undefined;
+      this.dismissRetiredAnswers(Infinity);
       this.questionRemovers.splice(0).forEach((remove) => remove());
       disconnectRecap?.();
       hideRead?.();
@@ -671,8 +707,16 @@ export class ConversationSession {
   }
   private applyEvent(event: Event, owner: string | null, archived: readonly ArchivedQuestion[]) {
     if (owner !== null) this.recordOwners.set(event.seq, owner);
-    if (event.type === "user_message") this.announceRetractable();
-    if (startsAssistantResponse(event.type)) this.controller.dismissNotice(retractableNotice);
+    if (event.type === "provider_changed") {
+      this.dismissRetiredAnswers(event.seq);
+      const retired = retiredPermissionRequests(this.events);
+      for (const block of this.blocks) {
+        if (block.event.type !== "permission_request" || !retired.has(block.event.seq)) continue;
+        this.replaceBlock(block, [
+          { kind: "note", text: retiredPermissionText(block.event), seq: block.event.seq },
+        ]);
+      }
+    }
     if (event.type === "retracted") {
       const sent = this.blocks.find(
         (block) => block.event.seq === event.payload.seq && block.event.type === "user_message",
@@ -894,10 +938,28 @@ export class ConversationSession {
               [index]: { choices: current[index]?.choices ?? [], text },
             });
           },
-          close: () => {},
+          close: () => {
+            this.answerPrompt = undefined;
+          },
         });
+        this.answerPrompt = {
+          questionSeq: question.seq,
+          promptId: this.controller.snapshot().promptId,
+        };
       });
     });
+  }
+  private dismissRetiredAnswers(revision: number): void {
+    const prompt = this.answerPrompt;
+    if (prompt && prompt.questionSeq < revision) {
+      if (this.controller.snapshot().promptId === prompt.promptId) this.controller.closePrompt();
+      this.answerPrompt = undefined;
+    }
+    const confirmation = this.answerConfirmation;
+    if (confirmation && confirmation.questionSeq < revision) {
+      confirmation.dismiss();
+      this.answerConfirmation = undefined;
+    }
   }
   private answersForCurrentQuestion(): Answers {
     return this.store.pendingAnswers();
@@ -919,11 +981,14 @@ export class ConversationSession {
     missing: number,
     answers: Answers,
   ): void {
-    this.dismissAnswerConfirmation = this.controller.confirm(
-      `答えていない質問が ${missing} 件あります。このまま送りますか?`,
-      context,
-      () => this.sendAnswers(context, answers, questionSeq),
-    );
+    this.answerConfirmation = {
+      questionSeq,
+      dismiss: this.controller.confirm(
+        `答えていない質問が ${missing} 件あります。このまま送りますか?`,
+        context,
+        () => this.sendAnswers(context, answers, questionSeq),
+      ),
+    };
   }
   private async sendAnswers(
     context: ActionContext,
@@ -985,7 +1050,7 @@ export class ConversationSession {
     const questionLines = this.question
       ? this.questionLines(this.question, this.answersForCurrentQuestion(), "pending")
       : [];
-    const permission = data.pendingPermission;
+    const permission = this.store.pendingPermission();
     if (permission) {
       const title = splitLines({
         kind: "ask",
@@ -999,6 +1064,7 @@ export class ConversationSession {
       ] as const;
       for (const [index, [decision, label]] of choices.entries()) {
         this.action(`conversation.permission.${decision}`, label, async () => {
+          if (this.store.pendingPermission()?.seq !== permission.seq) return;
           await this.actions.answerPermission(this.id, permission.requestId, decision);
           await this.refresh();
         });
@@ -1376,6 +1442,7 @@ export class ConversationSession {
   }
   private sendEditedQueue(text: string): Promise<boolean> {
     this.requireUndoResult();
+    const expectedProviderRevision = this.store.expectedProviderRevision;
     const editing = this.queueEditing!;
     this.syncQueueText(editing, text);
     return this.holdQueueEdit(
@@ -1391,8 +1458,10 @@ export class ConversationSession {
             images: [],
             mode: "interrupt",
             clientMessageId: editing.messageId,
+            ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
           });
         } catch (error) {
+          await this.store.syncProviderOnConflict(error);
           if (this.queueEditing === editing)
             this.controller.patchPrompt({ unsent: this.reason(error) });
           throw error;
@@ -1495,7 +1564,7 @@ export class ConversationSession {
       )
     )
       return;
-    this.messageId = null;
+    this.message = null;
     this.controller.openPrompt(this.prompt());
     void this.saveDraft();
   }
@@ -1508,15 +1577,22 @@ export class ConversationSession {
   }
   async continueTimeline(title: string): Promise<void> {
     this.requireUndoResult();
+    const expectedProviderRevision = this.store.expectedProviderRevision;
     await continueWork(title, (text) =>
-      this.api.send(this.id, {
-        text,
-        images: [],
-        mode: "send",
-        clientMessageId: this.env.id(),
-        preserveDraft: true,
-        timeline_comments: [],
-      }),
+      this.api
+        .send(this.id, {
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
+          text,
+          images: [],
+          mode: "send",
+          clientMessageId: this.env.id(),
+          preserveDraft: true,
+          timeline_comments: [],
+        })
+        .catch(async (error: unknown) => {
+          await this.store.syncProviderOnConflict(error);
+          throw error;
+        }),
     );
     await this.refresh();
   }
@@ -1544,7 +1620,7 @@ export class ConversationSession {
       )
     )
       return;
-    this.messageId = null;
+    this.message = null;
     if (scheduleSave) {
       this.cancelSave?.();
       this.cancelSave = this.env.schedule(() => {
@@ -1781,41 +1857,57 @@ export class ConversationSession {
         state.prompt.draftBinding !== undefined
       );
     };
-    let sentMessageId: string | null = null;
     if (!text.trim() && !images.length && !stockIds.length && !this.state.data?.queue.length)
       throw new Error("内容が空です。書いてから送ってください");
     this.cancelSave?.();
     try {
       if (!this.online) throw new Error("サーバーにつながりません");
       if (hasUnlocatedEdits({ text, ...structured })) throw new Error(unlocatedConsultationNotice);
-      this.messageId ??= this.env.id();
-      sentMessageId = this.messageId;
+      const expectedProviderRevision = this.store.expectedProviderRevision;
+      const retried = this.message !== null;
+      this.message ??= this.store.startMessageAttempt();
+      const submitted = this.message;
+      const order = this.controller.reserveUndo();
       const conversation = this.state.data?.conversation;
       const reopening = conversation?.kind === "chat" && conversation.closedAt !== null;
       const result = await this.actions.send(
         this.id,
         { text, images, ...structured },
-        { interrupt, clientMessageId: sentMessageId, stockIds },
+        {
+          interrupt,
+          clientMessageId: submitted.clientId,
+          stockIds,
+          expectedProviderRevision,
+        },
       );
+      const responseReceivedAt = this.store.retractionTime();
       if (reopening) this.controller.notify("会話を再開し、一覧に戻しました");
-      if (result.result === "delivered") {
-        this.sent = {
-          clientId: sentMessageId,
-          announced: false,
-          claim: this.controller.claimUndo(),
+      if (result.result === "delivered" && !interrupt && (!this.sent || order > this.sent.order)) {
+        const target = {
+          ...submitted,
+          acceptedSeq: result.deliveredSeq,
+          responseDate: result.responseDate,
+          responseReceivedAt,
+          retried,
+          providerRevision: expectedProviderRevision ?? 0,
         };
-        this.announceRetractable();
+        if (result.retractable !== false && this.store.retractionState(target).kind !== "closed") {
+          this.clearRetractable();
+          this.sent = { ...target, available: false, order };
+          this.updateRetractable();
+        }
       }
       const unchanged = this.draft === draft && draft.version() === version;
       if (unchanged) this.draft = new DraftSync(this.env.clientId, null);
       else await this.saveDraft();
-      if (this.messageId === sentMessageId) this.messageId = null;
+      if (this.message === submitted) this.message = null;
       if (submissionIsOpen()) this.controller.patchPrompt({ unsent: undefined });
       void this.refresh().catch((error: unknown) =>
         this.controller.notify(this.reason(error), "error"),
       );
       return unchanged;
     } catch (error) {
+      if (await this.store.syncProviderOnConflict(error)) void this.saveDraft();
       if (submissionIsOpen()) this.controller.patchPrompt({ unsent: this.reason(error) });
       throw error;
     }
@@ -1945,30 +2037,67 @@ export class ConversationSession {
       this.settleQueueEdits();
     }
   }
-  private announceRetractable(): void {
+  private updateRetractable(): void {
     const sent = this.sent;
-    if (!sent || sent.announced) return;
-    const message = this.events.find(
-      (event) => event.type === "user_message" && event.payload.client_ids?.includes(sent.clientId),
-    );
-    if (message?.type !== "user_message" || !message.payload.retract) return;
-    sent.announced = true;
+    if (!sent) return;
+    const status = this.store.retractionState(sent);
+    if (
+      status.kind === "closed" ||
+      (status.kind === "pending" && status.retractForMs === undefined && sent.available)
+    ) {
+      this.clearRetractable();
+      return;
+    }
+    if (status.kind === "pending") {
+      if (sent.available) {
+        this.controller.dismissNotice(retractableNotice);
+        sent.available = false;
+        sent.targetSeq = undefined;
+        this.cancelRetractNotice?.();
+        this.cancelRetractNotice = null;
+      }
+      if (this.cancelRetractNotice === null && status.retractForMs !== undefined)
+        this.cancelRetractNotice = this.env.schedule(() => {
+          if (this.sent === sent) this.clearRetractable();
+        }, Math.ceil(status.retractForMs));
+      return;
+    }
+    if (sent.available && sent.targetSeq === status.seq && this.cancelRetractNotice) return;
+    sent.targetSeq = status.seq;
+    this.controller.claimUndo(sent.order);
+    if (!this.controller.latestUndo(sent.order)) {
+      this.clearRetractable();
+      return;
+    }
+    sent.available = true;
     this.controller.notify(retractableNotice);
     this.cancelRetractNotice?.();
     this.cancelRetractNotice = this.env.schedule(
-      () => this.controller.dismissNotice(retractableNotice),
-      retractNoticeMs,
+      () => {
+        if (this.sent !== sent) return;
+        this.cancelRetractNotice = null;
+        if (sent.retried && sent.acceptedSeq === undefined) this.updateRetractable();
+        else this.clearRetractable();
+      },
+      Math.ceil(Math.min(retractNoticeMs, status.retractForMs ?? retractNoticeMs)),
     );
   }
-  private async retractSent(sent: { clientId: string }): Promise<void> {
+  private clearRetractable(): void {
+    if (this.sent?.available) this.controller.dismissNotice(retractableNotice);
+    this.sent = null;
+    this.cancelRetractNotice?.();
+    this.cancelRetractNotice = null;
+  }
+  private async retractSent(sent: { clientId: string; targetSeq?: number }): Promise<void> {
     if (this.retracting) return;
+    const { clientId, targetSeq } = sent;
     this.retracting = true;
     try {
       await this.settleUploads();
       await Promise.all(this.draftWrites);
       if (!(await this.saveDraft())) throw new Error("書きかけを保存できませんでした");
-      const { draft } = await this.actions.retract(this.id, sent.clientId);
-      if (this.sent === sent) this.sent = null;
+      const { draft } = await this.actions.retract(this.id, clientId, targetSeq);
+      if (this.sent === sent && this.sent.targetSeq === targetSeq) this.clearRetractable();
       this.draft = new DraftSync(this.env.clientId, draft);
     } finally {
       this.retracting = false;
@@ -1983,6 +2112,7 @@ export class ConversationSession {
     await this.settleQueueEditWork(undo.item.id);
     if (this.undo !== undo || this.queueOperation) return;
     this.queueOperation = true;
+    const expectedProviderRevision = this.store.expectedProviderRevision;
     try {
       const { item } = undo;
       const stocks = queuedStockIds(item);
@@ -1992,17 +2122,38 @@ export class ConversationSession {
       if (undo.pending) {
         await this.api.send(this.id, {
           ...undo.pending.message,
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
           ...(stocks.length ? { stockIds: [...stocks] } : {}),
         });
         this.reconcileRestoredDraft(undo);
       } else if (stocks.length) {
-        await this.api.sendStock(this.id, { kinds: "instructions", stockIds: [...stocks] });
+        undo.stockRequest ??= {
+          clientRequestId: this.env.id(),
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
+        };
+        await this.api.sendStock(this.id, {
+          kinds: "instructions",
+          stockIds: [...stocks],
+          ...undo.stockRequest,
+        });
       }
       this.undo = null;
       const failedSave = this.deferredDraftSave?.local === this.draft && !(await this.saveDraft());
       await this.refresh(failedSave);
     } catch (error) {
-      if (error instanceof ConversationApiError && error.status === 409 && undo.pending) {
+      const providerConflict = await this.store.syncProviderOnConflict(error);
+      const expiredStockSend =
+        undo.stockRequest &&
+        error instanceof ConversationApiError &&
+        error.message === expiredStockSendMessage;
+      if (providerConflict || expiredStockSend) undo.stockRequest = undefined;
+      if (expiredStockSend) await this.refresh().catch(() => {});
+      if (
+        !providerConflict &&
+        error instanceof ConversationApiError &&
+        error.status === 409 &&
+        undo.pending
+      ) {
         this.deferredDraftSave = { local: this.draft, conflicted: true };
         this.undo = null;
       }

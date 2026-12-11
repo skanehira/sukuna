@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { devices, expect, test } from "@playwright/test";
 import Database from "better-sqlite3";
 import { databasePath } from "./database-path";
 import { test as designTest, title as designTitle } from "./design-review-fixture";
@@ -244,3 +244,53 @@ issueTest(
     await capture(page, "確定した issue がプロジェクトに並ぶ");
   },
 );
+
+test("（US-088）スマホからプロバイダーを切り替えると、同じ会話を開いた PC に届く", async ({
+  page,
+  browser,
+  request,
+  baseURL,
+}) => {
+  const created = await request.post("/api/conversations", {
+    data: { projectId: "e2e-shop-api", workspace: { kind: "project" } },
+  });
+  await expect(created).toBeOK();
+  const { conversation } = (await created.json()) as { conversation: { id: string } };
+  const url = `/conversations/${conversation.id}`;
+  const desktop = await browser.newContext({
+    ...devices["Desktop Chrome"],
+    baseURL,
+    viewport: { width: 1200, height: 850 },
+  });
+  try {
+    const pc = await desktop.newPage();
+    await pc.goto(url);
+    await pc.getByRole("button", { name: "会話の設定" }).click();
+    const pcDialog = pc.getByRole("dialog", { name: "会話の設定" });
+    const pcSelect = pcDialog.getByRole("combobox", { name: "プロバイダー" });
+    await expect(pcSelect).toBeEnabled();
+    await expect(pcSelect).toHaveValue("claude");
+
+    await page.goto(url);
+    await page.getByRole("button", { name: "この会話", exact: true }).click();
+    await capture(page, "phone の「この会話」メニュー");
+    await page.getByRole("button", { name: "会話の設定", exact: true }).click();
+    const settings = page.getByRole("dialog", { name: "会話の設定" });
+    await settings.getByRole("combobox", { name: "プロバイダー" }).selectOption("codex");
+    const save = settings.getByRole("button", { name: "切り替える" });
+    await capture(page, "phone で Codex を選んだ状態");
+    await save.click();
+    await expect(pcSelect).toHaveValue("codex");
+    await expect(pcDialog.getByRole("button", { name: "切り替える" })).toBeDisabled();
+    await capture(pc, "スマホの変更後、desktop の設定も Codex になる");
+    await settings.getByRole("button", { name: "閉じる" }).click();
+    await expect(settings).toBeHidden();
+    await expect(
+      page.locator('[data-event-type="provider_changed"]').filter({ hasText: "Codex" }),
+    ).toBeVisible();
+    await expect(page.getByText("Codex", { exact: true })).toBeVisible();
+    await capture(page, "phone で会話に戻ると切り替えの区切りが出る");
+  } finally {
+    await desktop.close();
+  }
+});

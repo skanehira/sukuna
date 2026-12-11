@@ -1,3 +1,4 @@
+import { formatAnswer, formatAnswerMessage } from "../../../../shared/conversation/answers";
 import { err, ok, type Result } from "neverthrow";
 import type { ConversationRuntime, DeliveryError, InputAcceptance } from "./runtime";
 import {
@@ -29,7 +30,8 @@ export async function answer(
           e.payload.request_id === requestId &&
           (questionSeq === undefined || e.seq === questionSeq),
       );
-    if (question?.type !== "question") return err(conflict());
+    if (question?.type !== "question" || question.seq <= this.store.providerRevision(id))
+      return err(conflict());
     const secret = new Set(question.payload.secret ?? []);
     const forRecord = Object.fromEntries(
       Object.entries(answers).map(([index, answer]) => [
@@ -55,12 +57,7 @@ export async function answer(
     };
     const refused = check();
     if (refused) return err(refused);
-    const formatted = question.payload.questions.map((_, index) => {
-      const answer = answers[String(index)];
-      const choices = answer?.choices.join("、") ?? "";
-      const text = answer?.text ?? "";
-      return choices && text ? `${choices}: ${text}` : choices || text || "(開発者は答えなかった)";
-    });
+    const formatted = formatAnswer(question.payload, answers);
     const execution = this.executions.get(id);
     const waiting =
       execution?.question?.request.requestId === requestId ? execution.question : undefined;
@@ -106,14 +103,10 @@ export async function answer(
       this,
       id,
       {
-        text: question.payload.questions
-          .map(
-            (q, index) =>
-              `Q: ${q.question}\nA: ${secret.has(index) ? "(秘密の回答)" : formatted[index]}`,
-          )
-          .join("\n\n"),
+        text: formatAnswerMessage(question.payload, answers),
         images: [],
         origin: "answer_text",
+        deliveryContext: { answerDerived: true },
       },
       acceptance,
     );

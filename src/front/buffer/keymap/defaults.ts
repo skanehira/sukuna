@@ -35,6 +35,7 @@ const normal: [string, string][] = [
   ["<Space>/", "files.grep"],
   ["<Space>f", "search.open"],
   ["<Space>n", "conversation.new"],
+  ["<Space>,", "conversation.settings"],
   ["<Space>b", "conversation.list"],
   ["<Space>z", "conversation.close"],
   ["<Space>o", "issue.new"],

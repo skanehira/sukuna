@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createImageFiles } from "./image-files";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createTempHome,
   openMigratedDatabase,
@@ -2909,3 +2909,510 @@ describe("サブエージェントの記録", () => {
     ]);
   });
 });
+
+function switchProvider(
+  f: ReturnType<typeof fixture>,
+  id: string,
+  expected_revision = 0,
+  provider: "claude" | "codex" = "codex",
+) {
+  return createIpcRoutes(f.runtime, () => {}).request(`/conversations/${id}/provider`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ provider, expected_revision }),
+  });
+}
+
+describe("会話のプロバイダーの切り替え", () => {
+  it("利用枠切れで切り替えると旧プロバイダーで自動再開せず、次の指示から切り替え先を使う", async () => {
+    const f = fixture({
+      rules: [
+        {
+          match: "^limit$",
+          steps: [
+            { rate_limit: { status: "rejected", resetsAt: 190 } },
+            { end: "error_during_execution" },
+          ],
+        },
+      ],
+      fallback: [{ end: "success" }],
+    });
+    const id = await f.start("chat", "limit");
+    await f.until(id, () => f.store.get(id)?.runState === "usage_limited");
+    const response = await switchProvider(f, id);
+    expect(response.status).toBe(200);
+    const { provider_revision } = await response.json();
+    await f.clock.advance(150000);
+    expect(f.agent.sent.map(({ text }) => text)).toEqual(["limit"]);
+    expect(f.store.get(id)).toMatchObject({
+      provider: "codex",
+      runState: "idle",
+      sessionId: null,
+      resetsAt: null,
+      cwd: "/tmp",
+      title: "会話",
+    });
+    expect(f.store.statusLine(id)).toBeNull();
+    (
+      await f.runtime.send(id, { ...send("次の指示"), expectedProviderRevision: provider_revision })
+    )._unsafeUnwrap();
+    expect(f.agent.opened.map(({ provider }) => provider)).toEqual(["claude", "codex"]);
+  });
+
+  it.each(["working", "waiting_answer", "queued"] as const)(
+    "作業または未配達の指示がある %s では切り替えを断る",
+    async (state) => {
+      const f = fixture({
+        rules: [
+          {
+            match: "^hold",
+            steps:
+              state === "waiting_answer"
+                ? [
+                    {
+                      ask: [
+                        {
+                          question: "続けますか",
+                          header: "確認",
+                          options: [],
+                          multi_select: false,
+                        },
+                      ],
+                    },
+                    { hold: true },
+                  ]
+                : [{ hold: true }],
+          },
+        ],
+        fallback: [{ end: "success" }],
+      });
+      const id = await f.start("chat", "hold");
+      if (state === "queued") {
+        (await f.runtime.send(id, send("後で送信")))._unsafeUnwrap();
+        (await f.runtime.stop(id))._unsafeUnwrap();
+        expect(f.store.queue(id)).toHaveLength(1);
+      } else await f.until(id, () => f.store.get(id)?.runState === state);
+      const response = await switchProvider(f, id);
+      expect(response.status).toBe(409);
+      expect((await response.json()).error.message).toBe(
+        state === "queued"
+          ? "届く前の指示を送るか取り消すと切り替えられます。"
+          : "AI の作業や回答待ちが終わると切り替えられます。",
+      );
+      expect(f.store.get(id)?.provider).toBe("claude");
+    },
+  );
+
+  it("古い表示の未受付の送信を断り、受付済みの再送は元の結果を返す", async () => {
+    const f = fixture({ rules: [], fallback: [{ text: "返答" }, { end: "success" }] });
+    const id = await f.start();
+    const earlier = (await f.runtime.send(id, send("先の指示")))._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    f.store.writeDraft(id, {
+      text: "書きかけ",
+      images: ["existing-image"],
+      updatedAt: 100000,
+      updatedBy: "old-screen",
+    });
+    expect((await switchProvider(f, id)).status).toBe(200);
+
+    const retry = await f.runtime.send(id, send("先の指示"));
+    expect(retry._unsafeUnwrap()).toEqual(earlier);
+    const stale = await f.runtime.send(id, send("書きかけ"));
+    expect(stale._unsafeUnwrapErr()).toEqual({
+      code: "conflict",
+      message: "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+    });
+    expect(f.agent.sent.map(({ text }) => text)).toEqual(["先の指示"]);
+    expect(f.store.draft(id)).toMatchObject({ text: "書きかけ", images: ["existing-image"] });
+  });
+
+  it.each([
+    { mode: "そのまま" },
+    { mode: "編集後", edited: true },
+    { mode: "旧記録の区切りが保存された", legacy: true, storedBoundaries: true },
+    { mode: "旧記録の区切りが保存されなかった", legacy: true },
+    { mode: "編集中に由来が消えた旧記録", legacy: true, edited: true },
+    { mode: "先に通常指示を預けた旧記録", legacy: true, storedBoundaries: true, queuedFirst: true },
+    {
+      mode: "通常指示が元の回答を引用する旧記録",
+      legacy: true,
+      storedBoundaries: true,
+      edited: true,
+      quoted: true,
+    },
+    { mode: "回答の末尾を追記した旧記録", legacy: true, appended: true },
+  ])(
+    "預けた回答が混在する $mode では、由来を特定できる指示を引き継ぐ",
+    async ({
+      legacy = false,
+      edited = false,
+      queuedFirst = false,
+      quoted = false,
+      appended = false,
+      storedBoundaries = false,
+    }) => {
+      const f = fixture({
+        rules: [
+          {
+            match: "^ask",
+            steps: [
+              { ask: [{ question: "方針", header: "方針", options: [], multi_select: false }] },
+              { end: "success" },
+            ],
+          },
+          { match: "^hold", steps: [{ hold: true }] },
+        ],
+        fallback: [{ end: "success" }],
+      });
+      const id = await f.start("chat", "ask");
+      await f.until(id, () => f.store.get(id)?.runState === "waiting_answer");
+      const question = f.store.events(id).find((event) => event.type === "question")!;
+      (await f.runtime.stop(id))._unsafeUnwrap();
+      (await f.runtime.send(id, send("hold")))._unsafeUnwrap();
+      const earlier = "先に預けた通常指示";
+      if (queuedFirst) (await f.runtime.send(id, send(earlier)))._unsafeUnwrap();
+      expect(
+        (
+          await f.runtime.answer(id, question.payload.request_id, {
+            "0": { choices: ["秘密にする回答"], text: null },
+          })
+        )._unsafeUnwrap().result,
+      ).toBe("queued");
+      const originalAnswer = "Q: 方針\nA: 秘密にする回答";
+      const answer = appended
+        ? originalAnswer + "\n\n回答に追記した秘密"
+        : edited
+          ? "編集した回答 (Q/A 形式を取り除いた)"
+          : originalAnswer;
+      if (edited || appended)
+        f.database.sqlite
+          .prepare("UPDATE queued_instructions SET text=? WHERE conversation_id=?")
+          .run(answer, id);
+      const normal = [
+        "Q: 通常指示で使う書式\nA: 通常指示の本文",
+        ...(quoted ? [originalAnswer] : []),
+      ].join("\n\n");
+      if (storedBoundaries) (await f.runtime.send(id, send(normal)))._unsafeUnwrap();
+      (await f.runtime.stop(id))._unsafeUnwrap();
+      const input = storedBoundaries
+        ? { ...send("", "queue-delivery"), timelineComments: [] }
+        : send(normal);
+      (await f.runtime.send(id, input))._unsafeUnwrap();
+      await f.until(id, () => f.store.get(id)?.runState === "idle");
+      expect(f.agent.sent.at(-1)?.text).toBe(
+        [...(queuedFirst ? [earlier] : []), answer, normal].join("\n\n"),
+      );
+
+      if (legacy) {
+        f.database.sqlite
+          .prepare(
+            `UPDATE conversation_events SET payload=json_remove(payload, '$.queued_id', '$.handoff_text')
+           WHERE conversation_id=? AND type IN ('answer', 'user_message')`,
+          )
+          .run(id);
+      }
+      const response = await switchProvider(f, id);
+      expect(response.status).toBe(200);
+      const { provider_revision } = await response.json();
+      (
+        await f.runtime.send(id, {
+          ...send("切り替え後の指示"),
+          expectedProviderRevision: provider_revision,
+        })
+      )._unsafeUnwrap();
+      const received = f.agent.sent.at(-1)?.text;
+      const retained = [...(queuedFirst ? [earlier] : []), normal].join("\n\n");
+      expect(received).toContain('開発者: "hold"');
+      if (legacy && (!storedBoundaries || edited))
+        expect(received).not.toContain(JSON.stringify(retained).slice(1, -1));
+      else expect(received).toContain(JSON.stringify(retained));
+      expect(received).not.toContain(JSON.stringify(answer).slice(1, -1));
+      expect(received).not.toContain("回答に追記した秘密");
+    },
+  );
+
+  it("引き継ぎは配達済みの発言と本文だけを含み、アプリの発言には今回の指示だけを残す", async () => {
+    const f = fixture({ rules: [], fallback: [{ end: "success" }] });
+    const id = await f.start();
+    const textEvent = (text: string, origin: "developer" | "stock" | "answer_text") => ({
+      type: "user_message" as const,
+      payload: { text, origin, images: [{ path: "/omitted.png", media_type: "image/png" }] },
+    });
+    const retractable = {
+      ...textEvent("取り消した本文", "developer"),
+      payload: {
+        ...textEvent("取り消した本文", "developer").payload,
+        retract: {
+          sdk_uuid: "undone",
+          resume_at: null,
+          first: false,
+          before: { run_state: "idle" as const, stop_reason: null, resets_at: null },
+        },
+      },
+    };
+    const records = f.runtime.record(id, [
+      textEvent("元の指示", "developer"),
+      { type: "assistant_text", payload: { text: "元の返答", parent_tool_use_id: null } },
+      textEvent("ストックの質問", "stock"),
+      textEvent("質問への回答", "answer_text"),
+      {
+        type: "assistant_text",
+        payload: { text: "サブエージェントの出力", parent_tool_use_id: "tool" },
+      },
+      {
+        type: "tool_use",
+        payload: {
+          tool_use_id: "tool",
+          name: "Read",
+          input: "ツールの入力",
+          parent_tool_use_id: null,
+        },
+      },
+      {
+        type: "tool_result",
+        payload: {
+          tool_use_id: "tool",
+          content: "ツールの出力",
+          is_error: false,
+          truncated: false,
+          bytes: 10,
+        },
+      },
+      retractable,
+      { type: "assistant_text", payload: { text: "取り消した番の出力", parent_tool_use_id: null } },
+    ]);
+    f.runtime.record(id, [
+      { type: "retracted", payload: { seq: records.at(-2)!.seq, client_id: "undone" } },
+    ]);
+    const response = await switchProvider(f, id);
+    expect(response.status).toBe(200);
+    const { provider_revision } = await response.json();
+
+    (
+      await f.runtime.send(id, {
+        ...send("今回の指示"),
+        expectedProviderRevision: provider_revision,
+      })
+    )._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    const text = f.agent.sent.at(-1)?.text;
+    expect(text).toMatch(/元の指示[\s\S]*元の返答[\s\S]*今回の指示/);
+    expect(text).not.toMatch(
+      /取り消した|ストックの質問|質問への回答|サブエージェントの出力|ツールの(入力|出力)|omitted.png/,
+    );
+    expect(
+      f.store.events(id).findLast((event) => event.type === "user_message")?.payload.text,
+    ).toBe("今回の指示");
+
+    (
+      await f.runtime.send(id, { ...send("次の指示"), expectedProviderRevision: provider_revision })
+    )._unsafeUnwrap();
+    expect(f.agent.sent.at(-1)?.text).toBe("次の指示");
+  });
+});
+
+it("引き継ぎの発言は使う分だけ読み、途中で止めた後も同じ SQLite に記録できる", async () => {
+  const f = fixture({ rules: [], fallback: [{ end: "success" }] });
+  const id = await f.start();
+  f.runtime.record(id, [
+    {
+      type: "user_message",
+      payload: { text: "前の発言", origin: "developer", images: [] },
+    },
+    {
+      type: "assistant_text",
+      payload: { text: "直近の発言", parent_tool_use_id: null },
+    },
+  ]);
+  const revision = f.store.get(id)!.lastSeq + 1;
+  const prepare = vi.spyOn(f.database.sqlite, "prepare");
+  const messages = f.store.providerHandoff(id, revision);
+  expect(prepare).not.toHaveBeenCalled();
+  for (const message of messages) {
+    expect(message).toEqual({ speaker: "AI", text: "直近の発言" });
+    break;
+  }
+  f.runtime.record(id, [
+    {
+      type: "assistant_text",
+      payload: { text: "次の記録", parent_tool_use_id: null },
+    },
+  ]);
+  expect(f.store.events(id).at(-1)?.payload).toMatchObject({ text: "次の記録" });
+});
+
+it("スラッシュコマンドは引き継げる最初の発言だけで拒否し、候補の読み取りを閉じる", async () => {
+  const f = fixture({ rules: [], fallback: [{ end: "success" }] });
+  const id = await f.start();
+  const { provider_revision } = await (await switchProvider(f, id)).json();
+  let closed = false;
+  vi.spyOn(f.runtime.store, "providerHandoff").mockImplementation(function* () {
+    try {
+      yield { speaker: "開発者", text: "引き継げる発言" };
+      throw new Error("スラッシュコマンドの判定に次の発言は不要");
+    } finally {
+      closed = true;
+    }
+  });
+  const response = await f.runtime.send(id, {
+    ...send("/skill"),
+    expectedProviderRevision: provider_revision,
+  });
+  expect(response._unsafeUnwrapErr()).toMatchObject({
+    code: "conflict",
+    message: expect.stringContaining("スラッシュコマンド以外"),
+  });
+  expect(closed).toBe(true);
+});
+
+it("切り替え先の正常な番が終わるまで、再開時も引き継ぎを添え、スラッシュコマンドと分岐を断る", async () => {
+  const f = fixture({
+    rules: [
+      { provider: "codex", match: "最初の失敗$", steps: [{ end: "error_during_execution" }] },
+    ],
+    fallback: [{ text: "最初の返答" }, { end: "success" }],
+  });
+  const id = await f.start("chat", "前のプロバイダーの指示");
+  await f.until(id, () => f.store.get(id)?.runState === "idle");
+  const { provider_revision } = await (await switchProvider(f, id)).json();
+  const nextSend = (text: string) =>
+    f.runtime.send(id, { ...send(text), expectedProviderRevision: provider_revision });
+  expect((await nextSend("   /skill"))._unsafeUnwrapErr().message).toMatch(
+    /スラッシュコマンド以外/,
+  );
+  expect(f.agent.opened.map((run) => run.provider)).toEqual(["claude"]);
+  (await nextSend("最初の失敗"))._unsafeUnwrap();
+  await f.until(id, () => f.store.get(id)?.runState === "failed");
+  expect(
+    (await f.runtime.fork(id, { title: "質問", kind: "thread" }))._unsafeUnwrapErr().message,
+  ).toMatch(/切り替え先で一度/);
+  (await f.runtime.resume(id))._unsafeUnwrap();
+  await f.until(id, () => f.store.get(id)?.runState === "idle");
+  expect(f.agent.sent.at(-1)?.text).toMatch(/前のプロバイダーの指示[\s\S]*中断したところから/);
+  const { conversationId } = (
+    await f.runtime.fork(id, { title: "質問", kind: "thread" })
+  )._unsafeUnwrap();
+  expect(f.store.get(conversationId)?.provider).toBe("codex");
+  (await nextSend("/skill"))._unsafeUnwrap();
+  expect(f.agent.sent.at(-1)?.text).toBe("/skill");
+});
+
+it("最初の指示を取り消しても切り替え先と題名と履歴は残り、送り直すと引き継ぐ", async () => {
+  const f = fixture({
+    rules: [{ provider: "codex", match: "新しい指示$", steps: [{ hold: true }] }],
+    fallback: [{ text: "先の返答" }, { end: "success" }],
+  });
+  const id = await f.start("chat", "最初の指示");
+  await f.until(id, () => f.store.get(id)?.runState === "idle");
+  const { provider_revision } = await (await switchProvider(f, id)).json();
+  const message = { ...send("新しい指示", "undo"), expectedProviderRevision: provider_revision };
+  (await f.runtime.send(id, message))._unsafeUnwrap();
+  const result = (await f.runtime.retract(id, "undo"))._unsafeUnwrap();
+  expect(result.draft).toMatchObject({ text: "新しい指示" });
+  expect(f.store.get(id)).toMatchObject({
+    title: "会話",
+    provider: "codex",
+    runState: "idle",
+    sessionId: null,
+  });
+  expect(
+    f.store
+      .events(id)
+      .some((event) => event.type === "assistant_text" && event.payload.text === "先の返答"),
+  ).toBe(true);
+  (await f.runtime.send(id, { ...message, clientId: "undo-retry" }))._unsafeUnwrap();
+  expect(f.agent.sent.at(-1)?.text).toMatch(/先の返答[\s\S]*新しい指示/);
+});
+
+it.each(["端末あり", "確認エラー"] as const)(
+  "Codex の裏の作業が %s のときは実行を閉じずに切り替えを断る",
+  async (mode) => {
+    const f = fixture({ rules: [], fallback: [{ end: "success" }] });
+    const open = f.agent.open.bind(f.agent);
+    let closed = false;
+    f.agent.open = (params) => {
+      const session = open(params);
+      return {
+        ...session,
+        backgroundTerminals: () =>
+          Promise.resolve(mode === "端末あり" ? ok(true) : err({ message: "timed out" })),
+        close() {
+          closed = true;
+          session.close();
+        },
+      };
+    };
+    const id = await f.start();
+    const { provider_revision } = await (await switchProvider(f, id)).json();
+    (
+      await f.runtime.send(id, {
+        ...send("裏の作業を始める"),
+        expectedProviderRevision: provider_revision,
+      })
+    )._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    const denied = await switchProvider(f, id, provider_revision, "claude");
+    expect(denied.status).toBe(409);
+    expect((await denied.json()).error.message).toBe(
+      mode === "端末あり"
+        ? "Codex の裏で動いているコマンドが終わってから切り替えてください。"
+        : "Codex の裏の作業を確認できませんでした。",
+    );
+    expect(closed).toBe(false);
+    expect(f.store.get(id)?.provider).toBe("codex");
+  },
+);
+
+it.each(["番号指定", "IDのみ"] as const)(
+  "旧受付を10分以内は返し、期限後は同じIDの新しい発言を取り消す（%s）",
+  async (form) => {
+    const f = fixture({
+      rules: [{ provider: "codex", match: "確認して$", steps: [{ hold: true }] }],
+      fallback: [{ text: "先の返答" }, { end: "success" }],
+    });
+    const id = await f.start();
+    const first = (await f.runtime.send(id, send("確認して", "same")))._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    const { provider_revision } = await (await switchProvider(f, id)).json();
+    await f.clock.advance(600000);
+    const recent = await f.runtime.send(id, {
+      ...send("確認して", "same"),
+      expectedProviderRevision: provider_revision,
+    });
+    expect(recent._unsafeUnwrap()).toEqual(first);
+    await f.clock.advance(1);
+    const second = (
+      await f.runtime.send(id, {
+        ...send("確認して", "same"),
+        expectedProviderRevision: provider_revision,
+      })
+    )._unsafeUnwrap();
+    expect(first.result).toBe("delivered");
+    expect(second.result).toBe("delivered");
+    if (first.result !== "delivered" || second.result !== "delivered")
+      throw new Error("not delivered");
+    expect(first.seq).toBeLessThan(provider_revision);
+    expect(second.seq).toBeGreaterThan(provider_revision);
+    if (form === "番号指定")
+      expect(
+        (await f.runtime.retract(id, "same", undefined, first.seq))._unsafeUnwrapErr(),
+      ).toMatchObject({ code: "conflict" });
+    const result = await f.runtime.retract(
+      id,
+      "same",
+      undefined,
+      form === "番号指定" ? second.seq : undefined,
+    );
+    expect(result.isOk() ? result.value.draft?.text : result.error).toEqual("確認して");
+    expect(f.store.events(id).findLast((event) => event.type === "retracted")?.payload).toEqual({
+      seq: second.seq,
+      client_id: "same",
+    });
+    expect(
+      (
+        await f.runtime.retract(id, "same", undefined, form === "番号指定" ? second.seq : undefined)
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ code: "not_found" });
+  },
+);

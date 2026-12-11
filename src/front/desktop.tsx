@@ -162,6 +162,7 @@ export function mountDesktop(): void {
       clientId: ulid(),
       id: ulid,
       now: () => Date.now(),
+      monotonicNow: () => performance.now(),
       schedule: (fn, ms) => {
         const id = window.setTimeout(fn, ms);
         return () => window.clearTimeout(id);
@@ -209,6 +210,7 @@ export function mountDesktop(): void {
     conversations: conversationApi,
     stock: stockApi,
     completion: conversations.completion,
+    id: ulid,
   });
   const treeTerminals = { open: worktrees.openFromTree, end: worktreeApi.endTerminal };
   const stopTreeActions = registerTreeActions(controller, inbox, rowActions, treeTerminals);

@@ -1,7 +1,9 @@
-import type { ConversationApi } from "./types";
+import type { ConversationApi, MessageResult } from "./types";
 import {
   conversationCommandsSchema,
   conversationDirectorySchema,
+  deliveredMessageSequenceHeader,
+  deliveredMessageRetractableHeader,
 } from "../../../shared/conversation/api";
 import { filesResponseSchema } from "../../../shared/files";
 
@@ -60,9 +62,27 @@ export function createConversationApi(fetcher: typeof fetch): ConversationApi {
         projectId,
         workspace: { kind: worktree ? "new_worktree" : "project" },
       }),
-    send: (id, body) => request(`${path(id)}/messages`, "POST", body),
-    retract: (id, clientMessageId) =>
-      request(`${path(id)}/messages/${encodeURIComponent(clientMessageId)}/retract`, "POST"),
+    switchProvider: (id, provider, expectedRevision) =>
+      request(`${path(id)}/provider`, "PUT", { provider, expectedRevision }),
+    send: (id, body) =>
+      request(`${path(id)}/messages`, "POST", body, async (response) => {
+        const result: MessageResult = await response.json();
+        if (result.result !== "delivered") return result;
+        const seq = Number(response.headers.get(deliveredMessageSequenceHeader));
+        const retractable = response.headers.get(deliveredMessageRetractableHeader);
+        const date = Date.parse(response.headers.get("Date") ?? "");
+        return {
+          ...result,
+          ...(Number.isSafeInteger(seq) && seq > 0 ? { deliveredSeq: seq } : {}),
+          ...(retractable === null ? {} : { retractable: retractable === "true" }),
+          ...(Number.isFinite(date) ? { responseDate: date } : {}),
+        };
+      }),
+    retract: (id, clientMessageId, seq) =>
+      request(
+        `${path(id)}/messages/${encodeURIComponent(clientMessageId)}/retract${seq === undefined ? "" : `?seq=${seq}`}`,
+        "POST",
+      ),
     saveDraft: (id, body) => request(`${path(id)}/draft`, "PUT", body),
     saveAnswers: (id, questionSeq, answers) =>
       request(`${path(id)}/answers`, "PUT", { questionSeq, answers }),

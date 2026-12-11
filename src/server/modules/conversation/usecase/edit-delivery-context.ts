@@ -50,6 +50,7 @@ export function editDeliveryContext(
 ): { context?: QueueDeliveryContext } | null {
   const context = previous.deliveryContext;
   if (!context) return {};
+  if (context.answerDerived) return { context };
   const originalText = context.original?.text ?? "";
   const source =
     context.originalRanges ??

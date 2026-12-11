@@ -43,6 +43,7 @@ export function createWorktreeWorkspace({
   conversations,
   stock,
   completion,
+  id,
 }: {
   browser: Window;
   controller: BufferController;
@@ -50,6 +51,7 @@ export function createWorktreeWorkspace({
   conversations: Pick<ConversationApi, "get" | "projects">;
   stock: StockApi;
   completion: ConversationCompletion;
+  id(this: void): string;
 }) {
   const storage = browser.sessionStorage;
   const selection = worktreeSelection(storage);
@@ -118,7 +120,7 @@ export function createWorktreeWorkspace({
     );
   }
 
-  const compose = createTerminalComposer(controller, findDestination, stock, completion);
+  const compose = createTerminalComposer(controller, findDestination, stock, completion, id);
   const openTerminal = async (input: OpenTerminalInput) => {
     const opened = await api.openTerminal(input);
     if (input.conversationId || !opened.conversationId) return opened;

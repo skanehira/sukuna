@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerSchema } from "./provider";
 import { timelineInputCommentSchema } from "./progress/schema";
 
 export const runStateSchema = z.enum([
@@ -87,6 +88,7 @@ export const eventSchema = z.discriminatedUnion("type", [
       timeline_legacy_texts: z.array(z.string()).optional(),
       client_ids: z.array(z.string()).optional(),
       queued_ids: z.array(z.string()).optional(),
+      handoff_text: z.string().optional(),
       question_ids: z.array(z.string()).optional(),
       client_receipts: z
         .array(
@@ -181,7 +183,12 @@ export const eventSchema = z.discriminatedUnion("type", [
   ),
   event(
     "answer",
-    z.object({ request_id: z.string(), answers: answersSchema, as_message: z.boolean() }),
+    z.object({
+      request_id: z.string(),
+      answers: answersSchema,
+      as_message: z.boolean(),
+      queued_id: z.string().optional(),
+    }),
   ),
   event(
     "permission_request",
@@ -216,6 +223,7 @@ export const eventSchema = z.discriminatedUnion("type", [
       duration_ms: z.number(),
       permission_denials: z.number(),
       terminal_reason: z.string().optional(),
+      input_seq: z.number().int().positive().optional(),
       harness: z
         .object({
           name: z.string(),
@@ -238,6 +246,7 @@ export const eventSchema = z.discriminatedUnion("type", [
       tasks_stopped: z.literal(true).optional(),
     }),
   ),
+  event("provider_changed", z.object({ from: providerSchema, to: providerSchema })),
   event("resumed", z.object({ by: z.enum(["developer", "usage_limit", "flow"]) })),
   event("retracted", z.object({ seq: z.number().int().positive(), client_id: z.string() })),
   event("auto_closed", z.object({ issues: z.array(z.number().int().positive()) })),
@@ -272,6 +281,7 @@ export function startsAssistantResponse(type: ConversationEvent["type"]): boolea
 export function endsPartialReply(event: ConversationEvent): boolean {
   return (
     event.type === "turn_end" ||
+    event.type === "provider_changed" ||
     event.type === "retracted" ||
     (event.type === "assistant_text" && event.payload.parent_tool_use_id === null)
   );

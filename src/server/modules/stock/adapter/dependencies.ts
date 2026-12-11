@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { stockSendResponseSchema } from "../../../../shared/stock";
 import { releaseReservationSchema, threadProposalIpcResponseSchema } from "../../../../shared/ipc";
@@ -10,7 +10,7 @@ import type { RunnerLink } from "../../../runner-link";
 import { runnerUnavailable } from "../../../runner-link";
 import type { StockDependencies, StockError } from "../domain/ports";
 import { createStockRepository } from "./stock-repository";
-import { createStockSendSettlement } from "./settle-send";
+import { createStockSendPreparation, createStockSendSettlement } from "./settle-send";
 const ipcError = z.object({
   error: z.object({
     code: z.enum([
@@ -52,12 +52,17 @@ export function createStockDependencies(options: {
   return {
     repository: createStockRepository(() => options.database().db),
     readFile: (id, path) => readFile({ kind: "conversation", id }, path, options.workspace),
-    stockSendAttempt: randomUUID,
-    send: (id, input, attemptId) =>
-      forward(`/conversations/${encodeURIComponent(id)}/stock/send`, stockSendResponseSchema, {
-        ...input,
-        attempt_id: attemptId,
-      }),
+    stockSendOperationId: (id, clientRequestId) =>
+      createHash("sha256")
+        .update(JSON.stringify([id, clientRequestId]))
+        .digest("hex"),
+    prepareSend: createStockSendPreparation(options.database),
+    send: (id, input) =>
+      forward(
+        `/conversations/${encodeURIComponent(id)}/stock/send`,
+        stockSendResponseSchema,
+        input,
+      ),
     settleSend: createStockSendSettlement(options.database),
     propose: async (id) =>
       (

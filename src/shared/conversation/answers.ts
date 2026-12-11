@@ -1,4 +1,4 @@
-import type { Answers } from "../events";
+import type { Answers, ConversationEvent } from "../events";
 
 export const answersChanged = {
   code: "answers_changed",
@@ -19,6 +19,32 @@ export function sameAnswers(left: Answers, right: Answers): boolean {
       );
     })
   );
+}
+
+export function formatAnswer(
+  question: Extract<ConversationEvent, { type: "question" }>["payload"],
+  answers: Answers,
+) {
+  return question.questions.map((_, index) => {
+    const answer = answers[String(index)];
+    const choices = answer?.choices.join("、") ?? "";
+    const text = answer?.text ?? "";
+    return choices && text ? `${choices}: ${text}` : choices || text || "(開発者は答えなかった)";
+  });
+}
+
+export function formatAnswerMessage(
+  question: Extract<ConversationEvent, { type: "question" }>["payload"],
+  answers: Answers,
+): string {
+  const formatted = formatAnswer(question, answers);
+  const secret = new Set(question.secret);
+  return question.questions
+    .map(
+      (item, index) =>
+        `Q: ${item.question}\nA: ${secret.has(index) ? "(秘密の回答)" : formatted[index]}`,
+    )
+    .join("\n\n");
 }
 
 export function publicAnswers(answers: Answers, secret: number[] | undefined): Answers {

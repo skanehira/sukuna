@@ -1,3 +1,4 @@
+import type { MessageRetractionReads } from "./message-port";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { PublicStatusLine } from "../../../../shared/status-line";
 import type { Result } from "neverthrow";
@@ -32,10 +33,15 @@ export interface ConversationWorktrees {
   ): Promise<Result<ConversationWorktree & { notice: string | null }, ConversationError>>;
 }
 export type PendingAnswerDraft = PendingAnswers & { revision: number };
-export interface ConversationRepository {
+export interface ConversationRepository extends MessageRetractionReads {
   transaction<T>(operation: () => T): T;
   project(id: string): { id: string; path: string } | null;
+  readSnapshot<T>(operation: () => T): T;
   conversation(id: string): PublicConversation | null;
+  providerSwitchPreview(
+    id: string,
+    lastSeq: number,
+  ): { handoff: boolean; discardsAnswers: boolean };
   workspaceSwitchReceipt(
     attempt: WorkspaceSwitchAttempt,
     now: number,
@@ -60,6 +66,8 @@ export interface ConversationRepository {
   statusLine(id: string): PublicStatusLine;
   saveAnswers(id: string, pending: PendingAnswers, now: number, secret?: number[]): void;
   discardSecretAnswers(id: string, questionSeq: number): void;
+  discardSecretAnswersBefore(id: string, providerRevision: number): void;
+  reconcileSecretAnswers(id?: string): void;
   reopen(id: string): { reopened: string[]; stageCleared: string[] };
 }
 export type ImageStorage = {

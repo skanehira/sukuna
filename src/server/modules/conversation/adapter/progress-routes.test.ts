@@ -49,7 +49,9 @@ afterEach(() => {
 function app(runner?: MessageDependencies["runner"]) {
   return createApp({
     build: "test",
-    messages: runner ? { runner, repository: createMessageRepository(database.db) } : undefined,
+    messages: runner
+      ? { runner, repository: createMessageRepository(database), now: Date.now }
+      : undefined,
     progress: {
       repository: createProgressRepository(database.db, database.sqlite),
     },

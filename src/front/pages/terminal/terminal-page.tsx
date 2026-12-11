@@ -63,6 +63,7 @@ export function createTerminalComposer(
   findDestination: (id: string) => Promise<Pick<Conversation, "title"> | null>,
   stock: StockApi,
   completion: ConversationCompletion,
+  id: () => string,
 ) {
   const missing = "送り先の会話がありません。会話か issue を開いてから押してください";
   return async function compose(
@@ -89,11 +90,15 @@ export function createTerminalComposer(
       controller.notify(missing, "error");
       return "missing";
     }
-    new StockSession(conversationId, stock, controller, completion).compose(kind, target.title, {
-      kind: "terminal",
-      mode: selected.mode,
-      text: selected.text,
-    });
+    new StockSession(conversationId, stock, controller, id, completion).compose(
+      kind,
+      target.title,
+      {
+        kind: "terminal",
+        mode: selected.mode,
+        text: selected.text,
+      },
+    );
   };
 }
 
