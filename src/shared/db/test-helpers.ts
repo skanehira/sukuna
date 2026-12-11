@@ -47,7 +47,7 @@ export type IndexInfo = {
   unique: boolean;
   partial: boolean;
   origin: string;
-  columns: string[];
+  columns: (string | null)[];
 };
 
 export function indexesOf(sqlite: Database.Database, table: string): IndexInfo[] {
@@ -67,6 +67,6 @@ export function indexesOf(sqlite: Database.Database, table: string): IndexInfo[]
     columns: sqlite
       .prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno")
       .all(row.name)
-      .map((column) => (column as { name: string }).name),
+      .map((column) => (column as { name: string | null }).name),
   }));
 }

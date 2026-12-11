@@ -138,15 +138,44 @@ const expectedColumns: Record<string, string[]> = {
 
 const expectedIndexes: {
   table: string;
-  columns: string[];
+  columns: (string | null)[];
   unique: boolean;
   partial: boolean;
 }[] = [
   { table: "conversations", columns: ["project_id", "closed_at"], unique: false, partial: false },
   { table: "conversations", columns: ["issue_id"], unique: false, partial: false },
   { table: "conversations", columns: ["parent_conversation_id"], unique: false, partial: false },
+  {
+    table: "conversation_events",
+    columns: ["conversation_id", "type", null, "seq"],
+    unique: false,
+    partial: true,
+  },
   { table: "issues", columns: ["project_id", "state"], unique: false, partial: false },
+  { table: "issues", columns: ["parent_id"], unique: false, partial: true },
+  { table: "issues", columns: ["created_conversation_id"], unique: false, partial: true },
+  {
+    table: "issue_dependencies",
+    columns: ["depends_on_id", "issue_id"],
+    unique: false,
+    partial: false,
+  },
   { table: "stock_items", columns: ["conversation_id", "state"], unique: false, partial: false },
+  { table: "worktrees", columns: ["project_id", "path"], unique: false, partial: false },
+  { table: "questions", columns: ["conversation_id", "seq"], unique: false, partial: false },
+  {
+    table: "queued_instructions",
+    columns: ["conversation_id", "position"],
+    unique: false,
+    partial: false,
+  },
+  {
+    table: "notifications",
+    columns: ["target_kind", "target_id", "created_at"],
+    unique: false,
+    partial: false,
+  },
+  { table: "notifications", columns: ["created_at", "id"], unique: false, partial: true },
 ];
 
 describe("データベースのスキーマ", () => {
@@ -179,7 +208,7 @@ describe("データベースのスキーマ", () => {
           index.partial === expected.partial &&
           index.columns.join(",") === expected.columns.join(","),
       );
-      expect(matches).toHaveLength(1);
+      expect(matches, `${expected.table} (${expected.columns.join(", ")})`).toHaveLength(1);
     }
     const primary = indexesOf(opened.sqlite, "conversation_events").find(
       (index) => index.origin === "pk",

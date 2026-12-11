@@ -209,7 +209,15 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 - 移行先の `journal` の要素は `{ at, toolUseId, agentId?, ops }`。操作の形は `features/work-monitor.md`「タイムラインの読み方」に従う
 - 移行先の `reports` は `{ at, text }`、`comments` は `{ at, taskId, text }` の配列である。各 `at` は元の Unix 時刻のミリ秒で、本文は元の文字列を保存する。元のファイルに相談が無ければ空の配列を保存する
 - `timeline_reports` は `(conversation_id, through_seq)` を主キーにする。同じ末尾の番号を二重に保存しない。会話 ID の外部キーに `ON DELETE CASCADE` を付ける。表示は `created_at`、同時刻なら `through_seq` の降順とする (`features/work-monitor.md`「定期レポートの生成」)
-- インデックス: `conversation_events (conversation_id, seq)` を主キーにする。`conversation_events (conversation_id, type, seq)`、`conversations (project_id, closed_at)`、`conversations (issue_id)`、`conversations (parent_conversation_id)`、`issues (project_id, state)`、`stock_items (conversation_id, state)` に付ける。どれも一覧と会話を開くときの絞り込みに使う
+- 会話イベントの主キーは `conversation_events (conversation_id, seq)` とする。一覧と会話を開くときは、次のインデックスで絞り込む。
+  - `conversation_events (conversation_id, type, seq)`
+  - `conversations (project_id, closed_at)`、`conversations (issue_id)`、`conversations (parent_conversation_id)`
+  - `issues (project_id, state)`、`stock_items (conversation_id, state)`
+- ツールの呼び出しと結果を照合するときは、`conversation_events` の会話 ID、種類、ペイロード内の `tool_use_id`、通し番号を使う。`tool_use` と `tool_result` のうち、SQLite が JSON を解析できる行にインデックスを付ける。
+- 指示は `queued_instructions (conversation_id, position)` で取得し、質問は `questions (conversation_id, seq)` で探す。
+- `issues (parent_id)` で子 issue を探し、`issues (created_conversation_id)` で自動終了の判定に使う issue を探す。どちらも値がある行にインデックスを付ける。
+- `issue_dependencies (depends_on_id, issue_id)` で、指定した issue に依存する issue を探す。`worktrees (project_id, path)` で、削除済みの worktree も検索する。
+- 通知の重複を確認するときは `notifications (target_kind, target_id, created_at)` で絞り込む。未解除の通知は `notifications (created_at, id)` を逆順に読み、表示する件数まで取る。
 - 一覧の状態や最後の発言を求めるために、会話のイベントのうち、種類ごとの最新の 1 件、`stopped` の全件、サブエージェントでない AI の発言 (`parent_tool_use_id` が無い `assistant_text`) の最新の 1 件だけを読む。種類ごとの最新の 1 件は、サブエージェントの記録 (`parent_tool_use_id` がある記録と、`subagent_started`・`subagent_ended`) を除いて選ぶ。会話の本文に出ない記録で、未読と最後にしたことが変わらないようにするためである (`features/subagent.md`「会話の本文での扱い」)。索引で新しい順に読み、サブエージェントの記録を飛ばした最初の 1 件を選ぶ。飛ばす行は、最後の会話の AI の記録より後のサブエージェントの記録だけである。一覧の決まり (`features/inbox.md`) が使うのはこれらだけだからである。全件を読むと、イベントの行数に比例して一覧の取得が遅くなる。`conversation_events (conversation_id, type, seq)` は、種類ごとの最新の 1 件と `stopped` を、会話ごとに索引で引くために使う
 - 一覧に計画の進捗を出すときは、対象の会話の計画ツールの呼び出しと結果や、引き継いだ計画の操作も読む (`features/work-monitor.md`「タイムラインの読み方」)。
 - 一意の制約: `projects (path)`、`issues (project_id, number)`、`issues (project_id, github_number)` (値があるときだけ)、`worktrees (project_id, path)` (`removed_at` が空のときだけ)、`conversation_events (conversation_id, sdk_uuid)` (値があるときだけ。Agent SDK の同じメッセージを二重に保存しない)

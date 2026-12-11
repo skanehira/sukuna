@@ -13,6 +13,37 @@ function countMigrations(sqlite: Database.Database): number {
 }
 
 describe("マイグレーション", () => {
+  it("SQLiteが解析できない深さのツール入力があっても索引を追加し、その入力を保存できる", () => {
+    const home = createTempHome();
+    const opened = openDatabase(directoriesIn(home));
+    const payload = `{"tool_use_id":"deep","name":"Read","input":${"[".repeat(1100)}0${"]".repeat(1100)}}`;
+    try {
+      const queryIndexes = migrations.findIndex(({ tag }) => tag === "0017_query_indexes");
+      expect(queryIndexes).toBeGreaterThan(0);
+      applyMigrations(opened.sqlite, migrations.slice(0, queryIndexes))._unsafeUnwrap();
+      opened.sqlite.exec(
+        "INSERT INTO conversations (id, project_id, kind, cwd) VALUES ('c', 'p', 'chat', '/work')",
+      );
+      const insert = opened.sqlite.prepare(
+        "INSERT INTO conversation_events (conversation_id, seq, type, payload, created_at) VALUES ('c', ?, 'tool_use', ?, 10)",
+      );
+      insert.run(1, payload);
+
+      applyMigrations(opened.sqlite, migrations)._unsafeUnwrap();
+      insert.run(2, payload);
+
+      expect(
+        opened.sqlite.prepare("SELECT seq, payload FROM conversation_events ORDER BY seq").all(),
+      ).toEqual([
+        { seq: 1, payload },
+        { seq: 2, payload },
+      ]);
+    } finally {
+      opened.close();
+      removeTempHome(home);
+    }
+  });
+
   it("構造化コメントの列を足しても既存のキューと会話イベントをそのまま読める", () => {
     const home = createTempHome();
     const opened = openDatabase(directoriesIn(home));
