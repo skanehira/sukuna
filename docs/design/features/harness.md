@@ -226,11 +226,11 @@ type TurnEndHarness = {
   name: string; // plugin.json の name
   version: string | null; // plugin.json の version
   commit: string; // 40 文字のコミット
-  loaded: boolean; // その番の init の plugins に、渡した版のディレクトリのパスがあった
+  loaded: boolean; // 渡した版を読み込んだことを init で確認できた
 };
 ```
 
-- `loaded` は、その番の `init` で受けたプラグインの一覧 (`features/runtime.md` の `AgentOutput` の `init` の `plugins`) に、渡したパスと同じパスの行があれば真にする。パスは、両方を実体のパス (`realpath`) に直して比べる (DESIGN.md「既知の制約」の `/var` と `/private/var` の項)。`init` を受ける前に終わった番では偽にする
+- `loaded` は、`AgentOutput` の `init.plugins` に渡した版のパスがあれば真にする。Claude Code は番ごとの `init`、Codex は実行を開いたときの `init` を使う。Codex は、同じ実行の次の番にも確認結果を使う。パスは実体のパス (`realpath`) に直して比べる。該当する `init` を受ける前に終わった番では偽にする
 - 実行を開いて最初に受けた `init` に渡したパスが無ければ、ランナーはその会話の知らせ (`notice`、`level` は `error`) を 1 回だけ出す。文は「ハーネスのプラグインを読み込めませんでした: <理由>」とし、理由は `init` の `plugin_errors` のうちそのパスの行の `message`、無ければ「理由は分かりません」とする
 - 記録は会話の記録だけに置き、issue の記録 (`issue_events`) には写さない。issue の段階の AI がどの版で動いたかは、その issue の会話の `turn_end` から読む。自動フローの指標も、この記録を読んで段階の取り組みの版を決める (`features/flow-metrics.md`「版の帰属」)
 

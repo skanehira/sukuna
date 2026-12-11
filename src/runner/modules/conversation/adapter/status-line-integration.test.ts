@@ -10,6 +10,9 @@ import type { AgentScript } from "../../../../shared/agent-script";
 import type { UsageWindows } from "../../../../shared/status-line";
 import { ConversationRuntime, type RuntimeSignal } from "../usecase/runtime";
 import type { AgentPort } from "../domain/agent-port";
+import type { Clock } from "../domain/clock";
+import { CodexAppServer } from "./codex-app-server";
+import type { CodexConnection, CodexRpcEvents } from "./codex-rpc";
 import { CommandCache } from "./command-cache";
 import { createIpcRoutes } from "./ipc-routes";
 import { ProviderRouter } from "./provider-router";
@@ -35,7 +38,13 @@ function fixture(script: AgentScript, previousWindows?: UsageWindows) {
   return runtimeFixture(new ScriptedAgent(script), previousWindows);
 }
 
-function runtimeFixture(agent: AgentPort, previousWindows?: UsageWindows) {
+function runtimeFixture(
+  agent: AgentPort,
+  previousWindows?: UsageWindows,
+  options?: Partial<
+    Pick<ConstructorParameters<typeof ConversationRuntime>[0], "clock" | "harness">
+  >,
+) {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
   const store = new SqliteConversationStore(database.sqlite, database.directories.state);
@@ -55,7 +64,8 @@ function runtimeFixture(agent: AgentPort, previousWindows?: UsageWindows) {
     agent,
     commands: new CommandCache(),
     images: createImageFiles(home),
-    clock: { now: () => 5_000, setTimeout: () => () => {} },
+    clock: options?.clock ?? { now: () => 5_000, setTimeout: () => () => {} },
+    harness: options?.harness,
     id: () => `id-${++n}`,
     uuid: () => `session-${++n}`,
     log: () => {},
@@ -214,29 +224,6 @@ function post(f: ReturnType<typeof runtimeFixture>) {
   };
 }
 
-it("Codex が未提供なら、会話の作成は許し、実行を求めた IPC に失敗理由を返す", async () => {
-  const claude = new ScriptedAgent(noSteps);
-  const f = runtimeFixture(new ProviderRouter(claude));
-  f.setProvider("codex");
-  const request = post(f);
-
-  const inline = await request("/conversations", { ...requestStart, message: "指示" });
-  const created = await request("/conversations", requestStart);
-  expect(created.status).toBe(200);
-  const id = created.body.conversation_id;
-  expect(f.store.get(id)).toMatchObject({ runState: "idle", provider: "codex" });
-  const sent = await request(`/conversations/${id}/messages`, sendInput);
-  const resumed = await request(`/conversations/${id}/resume`, {});
-
-  const failure = {
-    status: 500,
-    body: { error: { code: "internal", message: "Codex の実行はまだ使えません" } },
-  };
-  expect({ inline, sent, resumed }).toEqual({ inline: failure, sent: failure, resumed: failure });
-  expect(f.store.events(id).map(({ type }) => type)).toEqual(["stopped", "stopped"]);
-  expect(claude.opened).toEqual([]);
-});
-
 it("実行を開くときの予期しない例外は IPC に公開しない", async () => {
   const agent = new ScriptedAgent(noSteps);
   agent.open = () => {
@@ -378,29 +365,126 @@ it("スキル一覧の読み込み失敗は同じプロジェクトの別プロ�
   });
 });
 
-it("利用枠イベントの窓をプロバイダー別に保存し、利用量画面には Claude Code の状態を残す", async () => {
-  const agent = (status: "allowed_warning" | "allowed", utilization: number) =>
-    new ScriptedAgent({
-      rules: [],
-      fallback: [
-        {
-          rate_limit: { status, rateLimitType: "seven_day", utilization, resetsAt: 1_796_540_400 },
+function codexFixture(
+  clock?: Clock,
+  skillPath = "/tmp/fixture/SKILL.md",
+  options?: { holdStart?: Promise<unknown>; previousUsageWindows?: () => UsageWindows | null },
+) {
+  const model = {
+    id: "test-model",
+    model: "test-model",
+    displayName: "Test Model",
+    isDefault: true,
+    supportedReasoningEfforts: [],
+  };
+  let handlers!: CodexRpcEvents;
+  const turns: string[] = [];
+  const openings: { method: string; params: unknown }[] = [];
+  const agent = new CodexAppServer({
+    stateDir: "/tmp",
+    clock,
+    previousUsageWindows: options?.previousUsageWindows,
+    spawn: (_cwd, _flags, events): CodexConnection => {
+      handlers = events;
+      return {
+        request: async (method, params, schema) => {
+          if (method === "thread/start" || method === "thread/resume")
+            openings.push({ method, params });
+          if (method === "turn/start") {
+            const turn = { id: `turn-${turns.length + 1}` };
+            turns.push(turn.id);
+            events.notification("turn/started", { threadId: "thread", turn });
+            await options?.holdStart;
+            return schema.parse({ turn });
+          }
+          return schema.parse(
+            {
+              initialize: {},
+              "thread/start": { thread: { id: "thread" }, model: model.id },
+              "thread/resume": { thread: { id: "thread" }, model: model.id },
+              "account/read": { account: { type: "chatgpt" }, requiresOpenaiAuth: true },
+              "model/list": { data: [model], nextCursor: null },
+              "skills/list": {
+                data: [
+                  {
+                    skills: [
+                      { name: "fixture", description: "skill", enabled: true, path: skillPath },
+                    ],
+                    errors: [],
+                  },
+                ],
+              },
+              "skills/extraRoots/set": {},
+              "thread/backgroundTerminals/list": { data: [], nextCursor: null },
+              "turn/interrupt": {},
+              "account/rateLimits/read": { rateLimits: null },
+            }[method],
+          );
         },
-        { end: "success" },
-      ],
+        notify: () => {},
+        close: () => {},
+      };
+    },
+    tools: () => [],
+    harnessIdentity: () => ({ name: "fixture", version: "1" }),
+    warn: () => {},
+  });
+  const complete = (error?: string) =>
+    handlers.notification("turn/completed", {
+      threadId: "thread",
+      turn: {
+        id: turns.at(-1),
+        status: error ? "failed" : "completed",
+        ...(error ? { error: { message: "利用枠", codexErrorInfo: error } } : {}),
+      },
     });
-  const f = runtimeFixture(
-    new ProviderRouter(agent("allowed_warning", 0.75), agent("allowed", 0.5)),
-  );
+  const notifyLimits = (rateLimits: unknown) =>
+    handlers.notification("account/rateLimits/updated", { rateLimits });
+  return {
+    agent,
+    turns,
+    openings,
+    complete,
+    notifyLimits,
+    get events() {
+      return handlers;
+    },
+  };
+}
+
+it("利用枠イベントの窓をプロバイダー別に保存し、利用量画面には Claude Code の状態を残す", async () => {
+  const claude = new ScriptedAgent({
+    rules: [],
+    fallback: [
+      {
+        rate_limit: {
+          status: "allowed_warning",
+          rateLimitType: "seven_day",
+          utilization: 0.75,
+          resetsAt: 1_796_540_400,
+        },
+      },
+      { end: "success" },
+    ],
+  });
+  const codex = codexFixture();
+  const f = runtimeFixture(new ProviderRouter(claude, codex.agent));
   f.setProvider("claude");
   await f.turnEnds(await f.start("Claude Code へ依頼"), 1);
   f.setProvider("codex");
-  await f.turnEnds(await f.start("Codex へ依頼"), 1);
+  const id = await f.start("Codex へ依頼");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  codex.notifyLimits({
+    secondary: { usedPercent: 50, windowDurationMins: 10080, resetsAt: 1_796_540_400 },
+  });
+  codex.complete();
+  await f.turnEnds(id, 1);
 
   expect({
     claude: f.store.usageWindows("claude"),
     codex: f.store.usageWindows("codex"),
     rateLimit: f.store.rateLimit(),
+    notifications: f.windows,
   }).toEqual({
     claude: { fiveHour: null, sevenDay: { ...sevenDay, percent: 75 }, observedAt: 5_000 },
     codex: { fiveHour: null, sevenDay: { ...sevenDay, percent: 50 }, observedAt: 5_000 },
@@ -410,5 +494,217 @@ it("利用枠イベントの窓をプロバイダー別に保存し、利用量�
       observedAt: 5_000,
       overageStatus: null,
     },
+    notifications: [
+      { fiveHour: null, sevenDay: { ...sevenDay, percent: 75 }, observedAt: 5_000 },
+      { fiveHour: null, sevenDay: { ...sevenDay, percent: 50 }, observedAt: 5_000 },
+    ],
   });
+});
+
+it("開始の応答が来なくても、Codex が番の終了を知らせると停止が完了する", async () => {
+  const codex = codexFixture(undefined, undefined, { holdStart: new Promise(() => {}) });
+  const f = runtimeFixture(codex.agent);
+  f.setProvider("codex");
+  const id = await f.start("指示");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  const stopped = f.runtime.stop(id);
+  await expect.poll(() => f.runtime.executions.get(id)?.intent).toBe("user");
+  codex.events.notification("turn/completed", {
+    threadId: "thread",
+    turn: { id: codex.turns[0], status: "interrupted" },
+  });
+
+  await expect(stopped).resolves.toMatchObject({ value: { runState: "stopped" } });
+  expect(f.store.events(id).filter(({ type }) => type === "stopped")).toHaveLength(1);
+});
+
+it("互いに開いた Codex の実行で疎な知らせが交互に来ても、アカウントの窓が残る", async () => {
+  const codex = codexFixture();
+  const f = runtimeFixture(codex.agent);
+  f.setProvider("codex");
+  await f.start("最初の指示");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  const first = codex.events;
+  const secondId = await f.start("別の指示");
+  await expect.poll(() => codex.turns.length).toBe(2);
+  const next = codex.events;
+  try {
+    const reset = 1_796_540_400;
+    first.notification("account/rateLimits/updated", {
+      rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: reset } },
+    });
+    next.notification("account/rateLimits/updated", {
+      rateLimits: { secondary: { usedPercent: 13, windowDurationMins: 10080 } },
+    });
+    first.notification("account/rateLimits/updated", {
+      rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300 } },
+    });
+    codex.complete("usageLimitExceeded");
+
+    await expect.poll(() => f.store.get(secondId)?.resetsAt).toBe(reset * 1000);
+    expect(f.store.usageWindows("codex")).toMatchObject({
+      fiveHour: { percent: 100, resetsAt: reset * 1000 },
+      sevenDay: { percent: 13, resetsAt: null },
+    });
+  } finally {
+    first.notification("turn/completed", {
+      threadId: "thread",
+      turn: { id: codex.turns[0], status: "completed" },
+    });
+  }
+});
+
+it("まだ通知を受けていない Codex の実行も、保存済みの窓の戻り時刻を使う", async () => {
+  const reset = 1_796_540_400_000;
+  const windows = { fiveHour: { percent: 100, resetsAt: reset }, sevenDay: null, observedAt: 1 };
+  const codex = codexFixture(undefined, undefined, {
+    previousUsageWindows: () => f.store.usageWindows("codex"),
+  });
+  const f: ReturnType<typeof runtimeFixture> = runtimeFixture(codex.agent);
+  f.setProvider("codex");
+  f.store.saveUsageWindows(windows, "codex");
+  const id = await f.start("指示");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  codex.complete("usageLimitExceeded");
+
+  await expect.poll(() => f.store.get(id)?.resetsAt).toBe(reset);
+});
+
+it("停止した Codex の実行は版を返し、次のスキル一覧を取り直す", async () => {
+  const codex = codexFixture(undefined, "/synthetic/harness/SKILL.md");
+  const release = vi.fn();
+  const f = runtimeFixture(codex.agent, undefined, {
+    harness: {
+      borrow: () => ({
+        current: {
+          name: "fixture",
+          version: "1",
+          commit: "a".repeat(40),
+          path: "/synthetic/harness",
+          preparedAt: 0,
+        },
+        release,
+      }),
+      samePath: (left, right) => left === right,
+    },
+  });
+  f.setProvider("codex");
+  const id = await f.start("指示");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  const consuming = f.runtime.executions.get(id)?.consuming;
+  await expect.poll(() => f.runtime.executions.get(id)?.initialized).toBe(true);
+  expect((await f.runtime.commands(id))._unsafeUnwrap().loading).toBe(false);
+  expect(release).not.toHaveBeenCalled();
+  codex.events.closed(new Error("合成の切断"));
+  await consuming;
+  expect(f.store.get(id)?.runState).toBe("failed");
+  expect(f.store.events(id).filter(({ type }) => type === "stopped")).toHaveLength(1);
+  expect(release).toHaveBeenCalledTimes(1);
+  expect(f.runtime.executions.has(id)).toBe(false);
+  f.runtime.harnessChanged();
+  expect((await f.runtime.commands(id))._unsafeUnwrap()).toEqual({ commands: [], loading: true });
+  await flushCommands();
+  expect((await f.runtime.commands(id))._unsafeUnwrap()).toEqual({
+    commands: [{ name: "fixture", description: "skill" }],
+    loading: false,
+  });
+});
+
+it("Codex が同じスレッドを利用枠から再開するとき、更新した版で実行を開き直す", async () => {
+  let now = 5_000;
+  const timers = new Map<symbol, { callback: () => void | Promise<void>; at: number }>();
+  const clock: Clock = {
+    now: () => now,
+    setTimeout: (callback, duration) => {
+      const key = Symbol();
+      timers.set(key, { callback, at: now + duration });
+      return () => {
+        timers.delete(key);
+      };
+    },
+  };
+  const codex = codexFixture(clock);
+  let version = "a";
+  const open = vi.spyOn(codex.agent, "open");
+  const released = vi.fn();
+  const f = runtimeFixture(codex.agent, undefined, {
+    clock,
+    harness: {
+      borrow: () => {
+        const borrowed = version;
+        return {
+          current: {
+            name: "fixture",
+            version: borrowed,
+            commit: borrowed.repeat(40),
+            path: "/synthetic/" + borrowed,
+            preparedAt: now,
+          },
+          release: () => released(borrowed),
+        };
+      },
+      samePath: (left, right) => left === right,
+    },
+  });
+  f.setProvider("codex");
+  const id = await f.start("指示");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  codex.notifyLimits({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 100 } });
+  codex.complete("usageLimitExceeded");
+  await expect.poll(() => f.store.get(id)?.runState).toBe("usage_limited");
+  const next = [...timers.values()].find(({ at }) => at === 160_000);
+  expect(next?.at).toBe(160_000);
+  version = "b";
+  f.runtime.harnessChanged();
+  now = 160_000;
+  await next?.callback();
+  await expect.poll(() => codex.turns.length).toBe(2);
+  expect(open.mock.calls.map(([params]) => params.harness?.path)).toEqual([
+    "/synthetic/a",
+    "/synthetic/b",
+  ]);
+  expect(codex.openings.at(-1)).toMatchObject({
+    method: "thread/resume",
+    params: { threadId: "thread" },
+  });
+  expect(released.mock.calls).toEqual([["a"]]);
+  codex.complete();
+  await f.turnEnds(id, 2);
+});
+
+it("同じ文面の Codex の質問に対する秘密の回答を、対応する ID にだけ返す", async () => {
+  const codex = codexFixture();
+  const f = runtimeFixture(codex.agent);
+  f.setProvider("codex");
+  const id = await f.start("指示");
+  await expect.poll(() => codex.turns.length).toBe(1);
+  const response = codex.events.request(19, "item/tool/requestUserInput", {
+    threadId: "thread",
+    turnId: "turn-1",
+    itemId: "item",
+    questions: [
+      { id: "public", question: "確認", header: "Public", options: null },
+      { id: "secret", question: "確認", header: "Secret", options: null, isSecret: true },
+    ],
+  });
+  void response.catch(() => {});
+  await expect.poll(() => f.store.get(id)?.runState).toBe("waiting_answer");
+  (
+    await f.runtime.answer(id, "19", {
+      0: { choices: [], text: "通常の回答" },
+      1: { choices: [], text: "架空の非公開値" },
+    })
+  )._unsafeUnwrap();
+  expect(await response).toEqual({
+    answers: { public: { answers: ["通常の回答"] }, secret: { answers: ["架空の非公開値"] } },
+  });
+  const answer = f.store.events(id).find((event) => event.type === "answer");
+  expect(answer?.payload).toMatchObject({
+    answers: {
+      "0": { text: "通常の回答" },
+      "1": { choices: [], text: "(秘密の回答)" },
+    },
+  });
+  codex.complete();
+  await f.turnEnds(id, 1);
 });

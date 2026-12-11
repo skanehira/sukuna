@@ -1,16 +1,9 @@
 import { err, ok } from "neverthrow";
 import type { ModelInfo, Provider } from "../../../../shared/provider";
-import {
-  CodexExecutionUnavailable,
-  codexExecutionUnavailable,
-  type AgentPort,
-  type CompleteParams,
-  type OpenParams,
-} from "../domain/agent-port";
+import type { AgentPort, CompleteParams, OpenParams } from "../domain/agent-port";
 import type { Clock } from "../domain/clock";
 import { systemClock } from "./system-clock";
 
-const unavailable = { message: codexExecutionUnavailable };
 const modelCacheMs = 10 * 60_000;
 const modelTimeoutMs = 8_000;
 
@@ -19,40 +12,37 @@ export class ProviderRouter implements AgentPort {
   private codexModelLoad?: ReturnType<AgentPort["models"]>;
 
   private readonly claude: AgentPort;
-  private readonly codex: AgentPort | undefined;
+  private readonly codex: AgentPort;
   private readonly clock: Clock;
 
-  constructor(claude: AgentPort, codex?: AgentPort, clock: Clock = systemClock) {
+  constructor(claude: AgentPort, codex: AgentPort, clock: Clock = systemClock) {
     this.claude = claude;
     this.codex = codex;
     this.clock = clock;
   }
 
-  private agent(provider: Provider): AgentPort | undefined {
+  private agent(provider: Provider): AgentPort {
     return provider === "claude" ? this.claude : this.codex;
   }
 
   open(params: OpenParams) {
-    const agent = this.agent(params.provider);
-    if (!agent) throw new CodexExecutionUnavailable();
-    return agent.open(params);
+    return this.agent(params.provider).open(params);
   }
 
   async fork(sessionId: string, opts: Parameters<AgentPort["fork"]>[1]) {
-    return this.agent(opts.provider)?.fork(sessionId, opts) ?? err(unavailable);
+    return this.agent(opts.provider).fork(sessionId, opts);
   }
 
   async complete(params: CompleteParams) {
-    return this.agent(params.provider)?.complete(params) ?? err(unavailable);
+    return this.agent(params.provider).complete(params);
   }
 
   async commands(params: Parameters<AgentPort["commands"]>[0]) {
-    return this.agent(params.provider)?.commands(params) ?? err(unavailable);
+    return this.agent(params.provider).commands(params);
   }
 
   async models(provider: Provider) {
     if (provider === "claude") return this.claude.models(provider);
-    if (!this.codex) return err(unavailable);
     if (this.codexModels && this.codexModels.expiresAt > this.clock.now())
       return ok(this.codexModels.models);
     if (!this.codexModelLoad)

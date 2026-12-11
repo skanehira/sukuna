@@ -31,6 +31,7 @@ export interface ConversationWorktrees {
     name?: string,
   ): Promise<Result<ConversationWorktree & { notice: string | null }, ConversationError>>;
 }
+export type PendingAnswerDraft = PendingAnswers & { revision: number };
 export interface ConversationRepository {
   transaction<T>(operation: () => T): T;
   project(id: string): { id: string; path: string } | null;
@@ -54,10 +55,11 @@ export interface ConversationRepository {
   events(id: string, after?: number, limit?: number): StoredEvent[];
   unansweredQuestion(id: string): Extract<StoredEvent, { type: "question" }> | null;
   hasQuestionBefore(id: string, beforeSeq: number): boolean;
-  pendingAnswers(id: string): PendingAnswers | null;
+  pendingAnswers(id: string): PendingAnswerDraft | null;
   backgroundWait(id: string): BackgroundWait | null;
   statusLine(id: string): PublicStatusLine;
-  saveAnswers(id: string, pending: PendingAnswers, now: number): void;
+  saveAnswers(id: string, pending: PendingAnswers, now: number, secret?: number[]): void;
+  discardSecretAnswers(id: string, questionSeq: number): void;
   reopen(id: string): { reopened: string[]; stageCleared: string[] };
 }
 export type ImageStorage = {

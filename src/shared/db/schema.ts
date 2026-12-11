@@ -175,6 +175,7 @@ export const pendingAnswers = sqliteTable(
     questionSeq: integer("question_seq").notNull(),
     answers: text("answers", { mode: "json" }).notNull(),
     updatedAt: integer("updated_at").notNull(),
+    revision: integer("revision").notNull().default(0),
   },
   (table) => [primaryKey({ columns: [table.conversationId, table.questionSeq] })],
 );

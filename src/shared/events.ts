@@ -171,7 +171,14 @@ export const eventSchema = z.discriminatedUnion("type", [
         .nullable(),
     }),
   ),
-  event("question", z.object({ request_id: z.string(), questions: questionsSchema })),
+  event(
+    "question",
+    z.object({
+      request_id: z.string(),
+      questions: questionsSchema,
+      secret: z.array(z.number().int().nonnegative()).optional(),
+    }),
+  ),
   event(
     "answer",
     z.object({ request_id: z.string(), answers: answersSchema, as_message: z.boolean() }),

@@ -147,7 +147,7 @@ export interface ConversationStore extends WorktreeRestoreStore {
   dequeue(id: string, deliveredSeq?: number): void;
   duplicate(id: string, clientId: string, since: number): SendResult | null;
   isUnanswered(id: string, questionSeq: number): boolean;
-  pendingAnswers(id: string, questionSeq: number): Answers | null;
+  pendingAnswers(id: string, questionSeq: number): { answers: Answers; revision: number } | null;
   finishAnswers(id: string, questionSeq: number): void;
   clearQuestionsBefore(id: string, startSeq: number): boolean;
   saveRateLimit(value: unknown): void;

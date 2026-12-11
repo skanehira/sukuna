@@ -15,9 +15,9 @@ import { stageInstructions } from "./modules/conversation/domain/stage-instructi
 import { registerStageTool } from "./modules/conversation/adapter/stage-tool";
 import { createRunnerAllowMerge } from "./modules/flow/adapter/allow-merge-dependencies";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { createHarness } from "./modules/settings/usecase/harness";
+import { createHarness, readHarnessPlugin } from "./modules/settings/usecase/harness";
 import type { HarnessGit } from "./modules/settings/domain/harness-git";
 import { createHarnessGit } from "./modules/settings/adapter/harness-git";
 import {
@@ -42,6 +42,8 @@ import { SqliteConversationStore } from "./modules/conversation/adapter/sqlite-c
 import { ProviderRouter } from "./modules/conversation/adapter/provider-router";
 import { ScriptedAgent } from "./modules/conversation/adapter/scripted-agent";
 import { ClaudeAgentSdk } from "./modules/conversation/adapter/claude-agent-sdk";
+import { CodexAppServer } from "./modules/conversation/adapter/codex-app-server";
+import { spawnCodex } from "./modules/conversation/adapter/codex-rpc";
 import { createImageFiles } from "./modules/conversation/adapter/image-files";
 import { ChildProcesses } from "./modules/conversation/adapter/child-processes";
 import { systemClock } from "./modules/conversation/adapter/system-clock";
@@ -88,7 +90,9 @@ export async function startRunnerApp(options: {
         component: "runner.recovery",
         message: `子プロセスを停止しました: ${stoppedChildren.join(", ")}`,
       });
-    const agent =
+    const store = new SqliteConversationStore(database.sqlite, database.directories.state);
+    const harnessFiles = createHarnessFiles(env.directories.state);
+    const agent: AgentPort =
       options.agent ??
       (env.agent === "fake"
         ? new ScriptedAgent(
@@ -105,7 +109,37 @@ export async function startRunnerApp(options: {
                 error,
               }),
             ),
-            undefined,
+            new CodexAppServer({
+              stateDir: env.directories.state,
+              spawn: spawnCodex(children.spawn, clock),
+              clock,
+              tools: () => runtime.tools.all(),
+              previousDuration: (id) => store.statusLine(id)?.apiDurationMs ?? 0,
+              previousUsageWindows: () => store.usageWindows("codex"),
+              canonicalPath: (path) => {
+                try {
+                  return realpathSync(path);
+                } catch {
+                  return path;
+                }
+              },
+              harnessIdentity: (path) => {
+                const plugin = readHarnessPlugin(
+                  harnessFiles.read(`${path}/.claude-plugin/plugin.json`),
+                );
+                if (!plugin) throw new Error(".claude-plugin/plugin.json を読めません");
+                return plugin;
+              },
+              warn: (context, message, error) =>
+                log({
+                  level: "warn",
+                  component: "runner.agent",
+                  message,
+                  ...(context ? { conversation_id: context.conversationId } : {}),
+                  ...(context?.issueId ? { issue_id: context.issueId } : {}),
+                  error,
+                }),
+            }),
             clock,
           ));
     const flowRepo = createStageRepository(database, () => clock.now());
@@ -117,13 +151,12 @@ export async function startRunnerApp(options: {
       },
     });
     const imageFiles = createImageFiles(env.directories.data);
-    const store = new SqliteConversationStore(database.sqlite, database.directories.state);
     const commands = new CommandCache();
     const harnessGitStop = new AbortController();
     const harness = createHarness({
       git: options.harnessGit ?? createHarnessGit(harnessGitStop.signal),
       stopGit: () => harnessGitStop.abort(),
-      files: createHarnessFiles(env.directories.state),
+      files: harnessFiles,
       settings: createHarnessSettings(database.db),
       clock,
       uuid: randomUUID,
@@ -138,7 +171,7 @@ export async function startRunnerApp(options: {
           error,
         }),
     });
-    const runtime = new ConversationRuntime({
+    const runtime: ConversationRuntime = new ConversationRuntime({
       canResume: (conversation) =>
         Promise.resolve(
           (conversation.kind === "triage" ||

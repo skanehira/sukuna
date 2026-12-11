@@ -1,10 +1,10 @@
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
-import { ok } from "neverthrow";
+import { err, ok } from "neverthrow";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { startRunnerApp } from "../../../../runner/app";
-import { ProviderRouter } from "../../../../runner/modules/conversation/adapter/provider-router";
+import type { AgentPort } from "../../../../runner/modules/conversation/domain/agent-port";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import {
   createTempHome,
@@ -62,7 +62,7 @@ async function fixture(
     beforeOrigin?: () => Promise<void>;
     providerSupportResponse?: () => Promise<Response | undefined>;
     legacyRunner?: boolean;
-    noCodexAdapter?: boolean;
+    codexModelLookupFails?: boolean;
   } = {},
 ) {
   const home = realpathSync(createTempHome());
@@ -91,12 +91,18 @@ async function fixture(
     ],
     fallback: [{ text: "作業中" }, { hold: true }],
   });
+  const modelAgent: AgentPort = agent;
+  if (options.codexModelLookupFails) {
+    const models = modelAgent.models.bind(modelAgent);
+    modelAgent.models = async (provider) =>
+      provider === "codex" ? err({ message: "Codex のモデルに接続できません" }) : models(provider);
+  }
   const runner = await startRunnerApp({
     database,
     environment,
     log: () => {},
     clock,
-    agent: options.noCodexAdapter ? new ProviderRouter(agent) : agent,
+    agent: modelAgent,
   });
   cleanups.push(() => runner.shutdown());
   let socket = environment.socket;
@@ -1295,8 +1301,8 @@ it("旧ランナーでは Codex への変更を断り、Claude Code のモデル
   expect(await f.request(path)).toEqual(saved);
 });
 
-it("Codex の実行を持たないランナーでも、プロバイダーに対応していれば Codex の設定を保存する", async () => {
-  const f = await fixture({ noCodexAdapter: true });
+it("Codex のモデル一覧を取得できなくても、プロバイダーだけなら Codex に変更できる", async () => {
+  const f = await fixture({ codexModelLookupFails: true });
   await f.register();
   const path = "/api/projects/p1";
   expect((await f.request("/api/providers/codex/models")).status).toBe(502);

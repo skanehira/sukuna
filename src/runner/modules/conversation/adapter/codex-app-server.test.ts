@@ -1,0 +1,832 @@
+import { expect, it, vi } from "vite-plus/test";
+import { z } from "zod";
+import type { AgentOutput, AppTool, OpenParams } from "../domain/agent-port";
+import { codexProtocol } from "./codex-protocol";
+import { CodexAppServer } from "./codex-app-server";
+import type { CodexConnection, CodexRpcEvents } from "./codex-rpc";
+
+const tool: AppTool = {
+  name: "create_issue",
+  description: "Create an issue",
+  input: { title: z.string().transform((title) => title.trim()) },
+  alwaysLoad: false,
+  handler: async (input) => ({ text: JSON.stringify(input), isError: false }),
+};
+const stageTool = { ...tool, name: "report_stage" };
+const context = { conversationId: "chat", projectId: "project", issueId: null };
+const settings: OpenParams = {
+  provider: "codex",
+  sessionId: "source",
+  resume: false,
+  cwd: "/project",
+  model: null,
+  permissionMode: "default",
+  appendSystemPrompt: "Use mcp__sukuna__create_issue",
+  appTools: [tool],
+  context,
+  onQuestion: async () => ({ "0": "Blue", "1": "合成の非公開値" }),
+  onPermission: async () => ({ behavior: "deny", message: "拒否" }),
+};
+const model = {
+  id: "default-model",
+  model: "default-model",
+  displayName: "Default Model",
+  isDefault: true,
+  supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+};
+
+function setup(replies: Record<string, (params: unknown) => unknown> = {}) {
+  const connections: {
+    events: CodexRpcEvents;
+    calls: { method: string; params: unknown }[];
+    flags: string[];
+    close: ReturnType<typeof vi.fn>;
+  }[] = [];
+  const agent = new CodexAppServer({
+    stateDir: "/state",
+    spawn: (_cwd, flags, events): CodexConnection => {
+      const calls: { method: string; params: unknown }[] = [];
+      const close = vi.fn();
+      connections.push({ events, calls, flags, close });
+      return {
+        request: async (method, params, schema) => {
+          calls.push({ method, params });
+          const response =
+            replies[method] ??
+            {
+              initialize: () => ({}),
+              "account/read": () => ({ requiresOpenaiAuth: true, account: { type: "chatgpt" } }),
+              "model/list": () => ({ data: [model], nextCursor: null }),
+              "thread/start": () => ({
+                thread: { id: "thread" },
+                model: model.id,
+                reasoningEffort: "medium",
+              }),
+              "thread/resume": () => ({
+                thread: { id: "source" },
+                model: model.id,
+                reasoningEffort: "medium",
+              }),
+              "thread/backgroundTerminals/list": () => ({ data: [], nextCursor: null }),
+              "turn/start": () => ({ turn: { id: "turn" } }),
+            }[method];
+          return schema.parse((await response?.(params)) ?? {});
+        },
+        notify: (method, params) => calls.push({ method, params }),
+        close,
+      };
+    },
+    tools: () => [tool, stageTool],
+    harnessIdentity: () => ({ name: "harness", version: "1.2.3" }),
+    warn: () => {},
+  });
+  return { agent, connections };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function notify(events: CodexRpcEvents, method: string, params: Record<string, unknown>) {
+  events.notification(method, { threadId: "thread", turnId: "turn", ...params });
+}
+
+it("許可を毎回確認する会話のファイル変更は、拒否を app-server へ返す", async () => {
+  const onPermission = vi.fn((request) => settings.onPermission(request));
+  const { agent, connections } = setup();
+  const session = agent.open({ ...settings, onPermission });
+  expect((await session.initialized?.())?.isOk()).toBe(true);
+  const { events, calls } = connections[0];
+  expect(calls.find(({ method }) => method === "thread/start")?.params).toMatchObject({
+    approvalPolicy: "untrusted",
+    sandbox: "read-only",
+    developerInstructions: "Use sukuna__create_issue",
+    config: {
+      projects: { "/project": { trust_level: "trusted" } },
+      features: { default_mode_request_user_input: true },
+    },
+  });
+  const changes = [{ path: "/project/file", diff: "hello", kind: { type: "add" } }];
+  notify(events, "item/started", {
+    item: { type: "fileChange", id: "file", changes, status: "inProgress" },
+  });
+  expect(
+    await events.request(4, "item/fileChange/requestApproval", {
+      threadId: "thread",
+      turnId: "turn",
+      itemId: "file",
+      grantRoot: "/project",
+    }),
+  ).toEqual({ decision: "decline" });
+  expect(onPermission).toHaveBeenCalledWith(
+    expect.objectContaining({ toolName: "Edit", input: changes, blockedPath: "/project" }),
+  );
+  session.close();
+});
+
+it("Codex の選択式の質問の回答を、質問 ID の配列に写す", async () => {
+  const onQuestion = vi.fn((request) => settings.onQuestion(request));
+  const { agent, connections } = setup();
+  const session = agent.open({ ...settings, onQuestion });
+  await session.initialized?.();
+  const result = await connections[0].events.request(8, "item/tool/requestUserInput", {
+    threadId: "thread",
+    turnId: "turn",
+    itemId: "item",
+    questions: [
+      {
+        id: "color",
+        header: "Color",
+        question: "Color",
+        options: [{ label: "Blue", description: "Choose blue" }],
+      },
+      { id: "secret-color", header: "Secret", question: "Color", options: null, isSecret: true },
+    ],
+  });
+  expect(result).toEqual({
+    answers: {
+      color: { answers: ["Blue"] },
+      "secret-color": { answers: ["合成の非公開値"] },
+    },
+  });
+  expect(onQuestion).toHaveBeenCalledWith(
+    expect.objectContaining({
+      answerKey: "index",
+      secret: [1],
+      questions: [
+        {
+          question: "Color",
+          header: "Color",
+          options: [{ label: "Blue", description: "Choose blue" }],
+          multi_select: false,
+        },
+        { question: "Color", header: "Secret", options: [], multi_select: false },
+      ],
+    }),
+  );
+  session.close();
+});
+
+it("すべてのアプリのツールを渡し、会話に許された処理だけを実行する", async () => {
+  const handler = vi.fn((input, context) => tool.handler(input, context));
+  const { agent, connections } = setup();
+  const session = agent.open({ ...settings, appTools: [{ ...tool, handler }] });
+  await session.initialized?.();
+  const { calls, events } = connections[0];
+  expect(calls.find(({ method }) => method === "thread/start")?.params).toMatchObject({
+    dynamicTools: [
+      {
+        type: "function",
+        name: "sukuna__create_issue",
+        inputSchema: { properties: { title: { type: "string" } } },
+      },
+      { type: "function", name: "sukuna__report_stage" },
+    ],
+  });
+  const call = {
+    threadId: "thread",
+    turnId: "turn",
+    callId: "call",
+    arguments: { title: "Example" },
+  };
+  expect(
+    await events.request(1, "item/tool/call", { ...call, tool: "sukuna__create_issue" }),
+  ).toEqual({
+    contentItems: [{ type: "inputText", text: '{"title":"Example"}' }],
+    success: true,
+  });
+  expect(
+    await events.request(2, "item/tool/call", { ...call, tool: "sukuna__report_stage" }),
+  ).toMatchObject({ success: false });
+  expect(handler.mock.calls).toEqual([[{ title: "Example" }, context]]);
+  session.close();
+});
+
+it("開いたスレッドからの分岐は同じプロセスに頼み、分岐先の ID を返す", async () => {
+  const { agent, connections } = setup({
+    "thread/fork": () => ({ thread: { id: "fork" } }),
+  });
+  const cwd = "/project.with dots";
+  const config = { projects: { [cwd]: { trust_level: "trusted" } } };
+  const session = agent.open({ ...settings, cwd, resume: true });
+  await session.initialized?.();
+  expect(connections[0].calls).toContainEqual({
+    method: "thread/resume",
+    params: expect.objectContaining({ cwd, config: expect.objectContaining(config) }),
+  });
+  expect((await agent.fork("source", { dir: cwd, provider: "codex" }))._unsafeUnwrap()).toEqual({
+    sessionId: "fork",
+  });
+  expect(connections).toHaveLength(1);
+  expect(connections[0].calls).toContainEqual({
+    method: "thread/fork",
+    params: expect.objectContaining({ threadId: "source", cwd, config }),
+  });
+  session.close();
+});
+
+it("取り消す番がページの後ろに残っていれば、その手前からスレッドを作り直す", async () => {
+  const { agent, connections } = setup({
+    "thread/turns/list": (params) =>
+      (params as { cursor?: string }).cursor === "more"
+        ? { data: [{ id: "old" }], nextCursor: null }
+        : { data: [{ id: "new" }], nextCursor: "more" },
+  });
+  const session = agent.open({
+    ...settings,
+    resume: true,
+    resumeAt: { sessionAt: "n", dropsTurn: "n", turnId: "old" },
+  });
+  expect((await session.initialized?.())?.isOk()).toBe(true);
+  expect(connections[0].calls).toContainEqual({
+    method: "thread/revert",
+    params: { threadId: "source", beforeTurnId: "old" },
+  });
+  session.close();
+});
+
+it("借りた版のスキルを先に渡し、版の外にある同名の端末用スキルを止める", async () => {
+  const { agent, connections } = setup({
+    "skills/list": () => ({
+      data: [
+        {
+          skills: [
+            {
+              name: "harness:dev",
+              path: "/version/skills/dev/SKILL.md",
+              enabled: true,
+              description: "Versioned",
+            },
+            {
+              name: "harness:dev",
+              path: "/terminal/skills/dev/SKILL.md",
+              enabled: true,
+              description: "Terminal",
+            },
+            {
+              name: "other",
+              path: "/terminal/other/SKILL.md",
+              enabled: true,
+              description: "Other",
+            },
+          ],
+          errors: [],
+        },
+      ],
+    }),
+  });
+  const session = agent.open({ ...settings, harness: { path: "/version" } });
+  await session.initialized?.();
+  expect(connections[1].flags.join(" ")).toContain("/terminal/skills/dev/SKILL.md");
+  expect(connections[1].flags.join(" ")).not.toContain("/terminal/other/SKILL.md");
+  expect(connections[1].calls.map(({ method }) => method).slice(0, 4)).toEqual([
+    "initialize",
+    "initialized",
+    "skills/extraRoots/set",
+    "thread/start",
+  ]);
+  const output = session.output[Symbol.asyncIterator]();
+  expect((await output.next()).value).toMatchObject({
+    kind: "init",
+    plugins: [{ path: "/version", name: "harness", version: "1.2.3" }],
+  });
+  session.close();
+});
+
+const usage = { inputTokens: 58, cachedInputTokens: 20, outputTokens: 13 };
+
+it("題名を作る短い実行は既定のモデルの最小 effort を使い、最後の文を返す", async () => {
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      const { events } = connections[0];
+      notify(events, "item/completed", {
+        item: { type: "agentMessage", id: "note", text: "Working" },
+      });
+      notify(events, "item/completed", {
+        item: { type: "agentMessage", id: "answer", text: "New title" },
+      });
+      notify(events, "thread/tokenUsage/updated", {
+        tokenUsage: { total: usage, last: usage, modelContextWindow: 100 },
+      });
+      notify(events, "turn/completed", {
+        turn: { id: "turn", status: "completed", durationMs: 10 },
+      });
+      return { turn: { id: "turn" } };
+    },
+  });
+  expect(
+    (
+      await agent.complete({
+        provider: "codex",
+        model: "small",
+        purpose: "title",
+        system: "Summarize",
+        prompt: "Prompt",
+        title: "Title",
+      })
+    )._unsafeUnwrap(),
+  ).toEqual({ text: "New title", inputTokens: 38, outputTokens: 13 });
+  expect(connections[0].calls).toContainEqual({
+    method: "thread/start",
+    params: expect.objectContaining({
+      developerInstructions: expect.stringContaining("最後のユーザーメッセージ"),
+      config: expect.objectContaining({ include_environment_context: false }),
+    }),
+  });
+  expect(connections[0].calls).toContainEqual({
+    method: "turn/start",
+    params: expect.objectContaining({ effort: "low" }),
+  });
+  expect(connections[0].close).toHaveBeenCalled();
+});
+
+it("利用枠の疎な知らせは以前の窓を残し、利用枠切れの戻る時刻にも使う", async () => {
+  const { agent, connections } = setup({
+    "account/rateLimits/read": () => ({
+      rateLimits: {
+        primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 100 },
+        secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 200 },
+      },
+    }),
+  });
+  const session = agent.open(settings);
+  await session.initialized?.();
+  (await session.usageWindows())._unsafeUnwrap();
+  const { events } = connections[0];
+  notify(events, "turn/started", { turn: { id: "turn" } });
+  const sparse = {
+    primary: null,
+    secondary: { usedPercent: 92, windowDurationMins: 10080, futureMetadata: "raw" },
+    rateLimitReachedType: null,
+  };
+  notify(events, "account/rateLimits/updated", { rateLimits: sparse });
+  notify(events, "turn/completed", {
+    turn: {
+      id: "turn",
+      status: "failed",
+      error: { message: "Limit", codexErrorInfo: "usageLimitExceeded" },
+    },
+  });
+  session.close();
+  const output: AgentOutput[] = [];
+  for await (const entry of session.output) output.push(entry);
+  expect(output.flatMap((entry) => (entry.kind === "rate_limit" ? [entry.raw] : []))).toEqual([
+    sparse,
+    sparse,
+  ]);
+  expect(output.slice(-4)).toMatchObject([
+    {
+      kind: "usage_windows",
+      fiveHour: { percent: 100, resetsAt: 100_000 },
+      sevenDay: { percent: 92, resetsAt: 200_000 },
+    },
+    { kind: "rate_limit", status: "allowed_warning", raw: sparse },
+    { kind: "rate_limit", status: "rejected", resetsAt: 100, raw: sparse },
+    { kind: "turn_end", subtype: "error_during_execution", terminalReason: null },
+  ]);
+});
+
+it("利用枠の完全な照会で消えた窓は、次の疎な知らせでも戻さない", async () => {
+  const { agent, connections } = setup({
+    "account/rateLimits/read": () => ({ rateLimits: {} }),
+  });
+  const session = agent.open(settings);
+  await session.initialized?.();
+  const { events } = connections[0];
+  notify(events, "account/rateLimits/updated", {
+    rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 100 } },
+  });
+  expect((await session.usageWindows())._unsafeUnwrap()).toMatchObject({
+    available: true,
+    fiveHour: null,
+    sevenDay: null,
+  });
+  notify(events, "account/rateLimits/updated", {
+    rateLimits: {
+      secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: 200 },
+      rateLimitReachedType: "workspace_owner_credits_depleted",
+    },
+  });
+  notify(events, "account/rateLimits/updated", {
+    rateLimits: {
+      secondary: { usedPercent: 100, windowDurationMins: 10080 },
+    },
+  });
+  notify(events, "turn/completed", {
+    turn: {
+      id: "turn",
+      status: "failed",
+      error: { message: "Limit", codexErrorInfo: "usageLimitExceeded" },
+    },
+  });
+  session.close();
+  const output: AgentOutput[] = [];
+  for await (const entry of session.output) output.push(entry);
+  expect(output.slice(-5)).toMatchObject([
+    { kind: "usage_windows", fiveHour: null, sevenDay: { percent: 100, resetsAt: 200_000 } },
+    { kind: "rate_limit", status: "rejected", errorCode: "credits_required" },
+    { kind: "usage_windows", fiveHour: null, sevenDay: { percent: 100, resetsAt: 200_000 } },
+    { kind: "rate_limit", status: "rejected", errorCode: "credits_required", resetsAt: 200 },
+    { kind: "turn_end", subtype: "error_during_execution" },
+  ]);
+});
+
+it("コマンドと編集を、Bash の結果と行番号付きの Edit の差分に写す", async () => {
+  const { agent, connections } = setup();
+  const session = agent.open(settings);
+  await session.initialized?.();
+  const { events } = connections[0];
+  const command = {
+    id: "cmd",
+    type: "commandExecution",
+    command: "ls",
+    exitCode: 0,
+    status: "completed",
+    aggregatedOutput: "file",
+  };
+  const file = {
+    id: "patch",
+    type: "fileChange",
+    status: "completed",
+    changes: [
+      {
+        path: "/project/file",
+        kind: { type: "update", move_path: null },
+        diff: "@@ -1 +1,2 @@\n-old\n+new\n+next\n",
+      },
+    ],
+  };
+  for (const item of [command, file]) {
+    notify(events, "item/started", { item });
+    notify(events, "item/completed", { item });
+  }
+  session.close();
+  const output: AgentOutput[] = [];
+  for await (const entry of session.output) output.push(entry);
+  expect(output.slice(-4)).toMatchObject([
+    { kind: "tool_use", uuid: "cmd:tool", name: "Bash", input: { command: "ls" } },
+    { kind: "tool_result", uuid: "cmd:result", content: "file", isError: false },
+    { kind: "tool_use", uuid: "patch:0:tool", name: "Edit", input: { file_path: "/project/file" } },
+    {
+      kind: "tool_result",
+      uuid: "patch:0:result",
+      diff: {
+        change: "update",
+        hunks: [
+          {
+            old_start: 1,
+            old_lines: 1,
+            new_start: 1,
+            new_lines: 2,
+            lines: ["-old", "+new", "+next"],
+          },
+        ],
+      },
+    },
+  ]);
+});
+
+it("知らない app-server の項目を許し、項目の型が不正な知らせを落とす", () => {
+  expect(
+    codexProtocol.notification.safeParse({
+      method: "turn/started",
+      params: { threadId: "t", turn: { id: "1", future: true } },
+    }).success,
+  ).toBe(true);
+  expect(
+    codexProtocol.notification.safeParse({
+      method: "turn/started",
+      params: { threadId: "t", turn: { id: 1 } },
+    }).success,
+  ).toBe(false);
+});
+
+it("app-server の要求・応答・知らせを、省略できる項目が無い形でも受け取る", () => {
+  expect(codexProtocol.frame.parse({ id: 0, result: {} })).toEqual({ id: 0, result: {} });
+  expect(
+    codexProtocol.frame.parse({ id: 1, error: { code: -32600, message: "rejected" } }),
+  ).toMatchObject({ id: 1, error: { message: "rejected" } });
+  expect(codexProtocol.frame.parse({ method: "initialized" })).toEqual({ method: "initialized" });
+  expect(codexProtocol.frame.safeParse({ params: {} }).success).toBe(false);
+});
+
+it("MCP のツール承認では tool_name と tool_params を表示し、許可を返す", async () => {
+  const onPermission = vi.fn(async () => ({ behavior: "allow" as const }));
+  const { agent, connections } = setup();
+  const session = agent.open({ ...settings, onPermission });
+  await session.initialized?.();
+  const input = { key: "example" };
+  expect(
+    await connections[0].events.request(9, "mcpServer/elicitation/request", {
+      threadId: "thread",
+      turnId: "turn",
+      serverName: "fixture",
+      mode: "form",
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "read", tool_params: input },
+    }),
+  ).toMatchObject({ action: "accept" });
+  expect(onPermission).toHaveBeenCalledWith(
+    expect.objectContaining({ toolName: "mcp__fixture__read", input }),
+  );
+  session.close();
+});
+
+it("題名の中断は番が終わる前でも子プロセスを閉じてすぐ失敗を返す", async () => {
+  const controller = new AbortController();
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      queueMicrotask(() => controller.abort(new Error("中断")));
+      return { turn: { id: "turn" } };
+    },
+  });
+  const result = await agent.complete({
+    provider: "codex",
+    model: "small",
+    purpose: "title",
+    system: "Summarize",
+    prompt: "Prompt",
+    title: "Title",
+    signal: controller.signal,
+  });
+  expect(result._unsafeUnwrapErr()).toEqual({ message: "中断" });
+  expect(connections[0].close).toHaveBeenCalled();
+}, 250);
+
+it("番の始まりの知らせが要求の応答より早くても、取り消し用の番号を先に出す", async () => {
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      notify(connections[0].events, "turn/started", { turn: { id: "turn" } });
+      return { turn: { id: "turn" } };
+    },
+  });
+  const session = agent.open(settings);
+  await session.initialized?.();
+  const output = session.output[Symbol.asyncIterator]();
+  await output.next();
+  await output.next();
+  session.send({ text: "Prompt", images: [], uuid: "retractable" });
+  expect((await output.next()).value).toEqual({
+    kind: "prompt_started",
+    uuid: "retractable",
+    turnId: "turn",
+  });
+  expect((await output.next()).value).toMatchObject({ kind: "message_start" });
+  session.close();
+});
+
+it.each([
+  { operation: "番とタスクを止める", backgroundOnly: false, waitForNotification: false },
+  { operation: "タスクだけを止める", backgroundOnly: true, waitForNotification: false },
+  { operation: "開始をまだ知らない番を止める", backgroundOnly: false, waitForNotification: true },
+])("開始の応答を待たずに $operation", async ({ backgroundOnly, waitForNotification }) => {
+  const requested = deferred<void>();
+  const started = deferred<{ turn: { id: string } }>();
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      requested.resolve();
+      return started.promise;
+    },
+  });
+  const session = agent.open(settings);
+  await session.initialized?.();
+  const { events, calls } = connections[0];
+  session.send({ text: "Instruction", images: [] });
+  await requested.promise;
+  const begin = () => {
+    notify(events, "turn/started", { turn: { id: "turn" } });
+    notify(events, "turn/started", { threadId: "child", turn: { id: "child-turn" } });
+    notify(events, "turn/started", { threadId: "old", turn: { id: "old-turn" } });
+    notify(events, "turn/completed", {
+      threadId: "old",
+      turn: { id: "old-turn", status: "completed" },
+    });
+  };
+  try {
+    if (!waitForNotification) begin();
+    const stop = backgroundOnly ? session.stopBackgroundTasks() : session.interrupt();
+    if (waitForNotification) {
+      await Promise.resolve();
+      begin();
+    }
+    await expect
+      .poll(() => calls.filter(({ method }) => method === "turn/interrupt"))
+      .toEqual(
+        expect.arrayContaining([
+          ...(backgroundOnly
+            ? []
+            : [{ method: "turn/interrupt", params: { threadId: "thread", turnId: "turn" } }]),
+          { method: "turn/interrupt", params: { threadId: "child", turnId: "child-turn" } },
+        ]),
+      );
+    expect(calls.filter(({ method }) => method === "turn/interrupt")).toHaveLength(
+      backgroundOnly ? 1 : 2,
+    );
+    await stop;
+  } finally {
+    started.resolve({ turn: { id: "turn" } });
+    session.close();
+  }
+});
+
+it("開始が期限まで分からない停止の要求は、後から始まった番を止めない", async () => {
+  vi.useFakeTimers();
+  const requested = deferred<void>();
+  const started = deferred<{ turn: { id: string } }>();
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      requested.resolve();
+      return started.promise;
+    },
+  });
+  const session = agent.open(settings);
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    await session.initialized?.();
+    await output.next();
+    await output.next();
+    session.send({ text: "Instruction", images: [] });
+    await requested.promise;
+    const { events, calls } = connections[0];
+    const rejected = expect(session.interrupt()).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(5000);
+    await rejected;
+    notify(events, "turn/started", { turn: { id: "turn" } });
+    notify(events, "turn/started", { threadId: "child", turn: { id: "child" } });
+    started.resolve({ turn: { id: "turn" } });
+    await output.next();
+    expect(calls.filter(({ method }) => method === "turn/interrupt")).toEqual([]);
+  } finally {
+    started.resolve({ turn: { id: "turn" } });
+    session.close();
+    vi.useRealTimers();
+  }
+});
+
+it("停止済みの番の開始応答が遅れても、次の指示を届けて今の番を止める", async () => {
+  const requested = deferred<void>();
+  const previous = deferred<{ turn: { id: string } }>();
+  let starts = 0;
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      starts++;
+      if (starts > 1) return { turn: { id: "next" } };
+      requested.resolve();
+      return previous.promise;
+    },
+  });
+  const session = agent.open(settings);
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    await session.initialized?.();
+    await output.next();
+    await output.next();
+    session.send({ text: "最初の指示", images: [], uuid: "first" });
+    await requested.promise;
+    const { events, calls } = connections[0];
+    notify(events, "turn/started", { turn: { id: "turn" } });
+    await session.interrupt();
+    notify(events, "turn/completed", { turn: { id: "turn", status: "interrupted" } });
+    expect((await output.next()).value).toMatchObject({ kind: "prompt_started", uuid: "first" });
+    expect((await output.next()).value).toMatchObject({ kind: "message_start" });
+    expect((await output.next()).value).toMatchObject({ kind: "turn_end" });
+
+    session.send({ text: "次の指示", images: [], uuid: "second" });
+    expect((await output.next()).value).toMatchObject({
+      kind: "prompt_started",
+      uuid: "second",
+      turnId: "next",
+    });
+    previous.resolve({ turn: { id: "turn" } });
+    await session.interrupt();
+    expect(
+      calls.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params),
+    ).toEqual([
+      { threadId: "thread", turnId: "turn" },
+      { threadId: "thread", turnId: "next" },
+    ]);
+  } finally {
+    previous.resolve({ turn: { id: "turn" } });
+    session.close();
+  }
+});
+
+it.each(["通常停止", "タスクだけの停止"])(
+  "%sで割り込みの応答が遅れても、残った親子の端末を止める",
+  async (operation) => {
+    vi.useFakeTimers();
+    const reply = deferred<object>();
+    const { agent, connections } = setup({
+      "turn/interrupt": () => reply.promise,
+      "thread/backgroundTerminals/list": (params) => ({
+        data: [{ processId: `process-${(params as { threadId: string }).threadId}` }],
+        nextCursor: null,
+      }),
+    });
+    const session = agent.open(settings);
+    try {
+      await session.initialized?.();
+      const { events, calls } = connections[0];
+      notify(events, "turn/started", { turn: { id: "turn" } });
+      notify(events, "turn/started", { threadId: "child", turn: { id: "child-turn" } });
+      const stop = operation === "通常停止" ? session.interrupt() : session.stopBackgroundTasks();
+      const rejected = expect(stop).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(5000);
+      await rejected;
+      expect(
+        calls.filter(({ method }) => method === "thread/backgroundTerminals/terminate"),
+      ).toEqual([
+        {
+          method: "thread/backgroundTerminals/terminate",
+          params: { threadId: "thread", processId: "process-thread" },
+        },
+        {
+          method: "thread/backgroundTerminals/terminate",
+          params: { threadId: "child", processId: "process-child" },
+        },
+      ]);
+    } finally {
+      reply.resolve({});
+      session.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["通常停止", "タスクだけの停止", "実行を閉じる"])(
+  "%sで番が終わった子スレッドの端末も止める",
+  async (operation) => {
+    const { agent, connections } = setup({
+      "thread/backgroundTerminals/list": (params) => ({
+        data:
+          (params as { threadId: string }).threadId === "finished" ? [{ processId: "term" }] : [],
+        nextCursor: null,
+      }),
+    });
+    const session = agent.open(settings);
+    await session.initialized?.();
+    const { events, calls } = connections[0];
+    notify(events, "turn/started", { threadId: "finished", turn: { id: "finished-turn" } });
+    notify(events, "turn/completed", {
+      threadId: "finished",
+      turn: { id: "finished-turn", status: "completed" },
+    });
+    try {
+      if (operation === "通常停止") await session.interrupt();
+      else if (operation === "タスクだけの停止") await session.stopBackgroundTasks();
+      else {
+        session.close();
+        for await (const _output of session.output) {
+        }
+      }
+      expect(calls.filter(({ method }) => method === "turn/interrupt")).toEqual([]);
+      expect(
+        calls.filter(({ method }) => method === "thread/backgroundTerminals/terminate"),
+      ).toEqual([
+        {
+          method: "thread/backgroundTerminals/terminate",
+          params: { threadId: "finished", processId: "term" },
+        },
+      ]);
+    } finally {
+      session.close();
+    }
+  },
+);
+
+it("app-server が動作中に切れると、番の失敗で出力を閉じる", async () => {
+  const { agent, connections } = setup();
+  const session = agent.open(settings);
+  await session.initialized?.();
+  const { events } = connections[0];
+  notify(events, "turn/started", { turn: { id: "turn" } });
+  events.closed(new Error("closed"));
+  const output: AgentOutput[] = [];
+  for await (const entry of session.output) output.push(entry);
+  expect(output.slice(-2)).toMatchObject([
+    { kind: "message_start" },
+    { kind: "turn_end", subtype: "error_during_execution", terminalReason: null },
+  ]);
+});
+
+it("利用枠の警告状態と戻る時刻が同じでも、変わった使用率を渡す", async () => {
+  const { agent, connections } = setup();
+  const session = agent.open(settings);
+  await session.initialized?.();
+  for (const usedPercent of [41, 47]) {
+    notify(connections[0].events, "account/rateLimits/updated", {
+      rateLimits: { primary: { usedPercent, windowDurationMins: 300, resetsAt: 600 } },
+    });
+  }
+  session.close();
+  const output: AgentOutput[] = [];
+  for await (const entry of session.output) output.push(entry);
+  expect(output.slice(2)).toMatchObject([
+    { kind: "usage_windows", fiveHour: { percent: 41, resetsAt: 600_000 } },
+    { kind: "rate_limit", status: "allowed" },
+    { kind: "usage_windows", fiveHour: { percent: 47, resetsAt: 600_000 } },
+  ]);
+});

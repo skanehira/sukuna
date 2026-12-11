@@ -71,7 +71,7 @@ const expectedColumns: Record<string, string[]> = {
     "timeline_anchors",
     "delivery_context",
   ],
-  pending_answers: ["conversation_id", "question_seq", "answers", "updated_at"],
+  pending_answers: ["conversation_id", "question_seq", "answers", "updated_at", "revision"],
   stock_items: [
     "id",
     "conversation_id",

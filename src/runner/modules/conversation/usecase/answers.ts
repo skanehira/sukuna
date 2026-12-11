@@ -1,6 +1,10 @@
 import { err, ok, type Result } from "neverthrow";
 import type { ConversationRuntime, DeliveryError, InputAcceptance } from "./runtime";
-import { answersChanged, sameAnswers } from "../../../../shared/conversation/answers";
+import {
+  answersChanged,
+  publicAnswers,
+  sameAnswers,
+} from "../../../../shared/conversation/answers";
 import type { Answers } from "../../../../shared/events";
 import { callerInputAcceptance, conflict, InputRefused } from "./runtime";
 import { sendUnlocked } from "./send";
@@ -14,6 +18,7 @@ export async function answer(
   answers: Answers,
   callerCancelled?: () => boolean,
   questionSeq?: number,
+  draftRevision?: number,
 ): Promise<Result<AnswerOutcome, AnswerError>> {
   const submitAnswer = async (): Promise<Result<AnswerOutcome, DeliveryError>> => {
     const question = this.store
@@ -25,6 +30,13 @@ export async function answer(
           (questionSeq === undefined || e.seq === questionSeq),
       );
     if (question?.type !== "question") return err(conflict());
+    const secret = new Set(question.payload.secret ?? []);
+    const forRecord = Object.fromEntries(
+      Object.entries(answers).map(([index, answer]) => [
+        index,
+        secret.has(Number(index)) ? { choices: [], text: "(秘密の回答)" } : answer,
+      ]),
+    );
     const caller = callerInputAcceptance(callerCancelled);
     const check = () => {
       const cancelled = caller?.check?.();
@@ -32,23 +44,23 @@ export async function answer(
       if (!this.store.isUnanswered(id, question.seq)) return conflict();
       if (questionSeq !== undefined) {
         const pending = this.store.pendingAnswers(id, questionSeq);
-        if (!pending || !sameAnswers(pending, answers)) return savedAnswersConflict;
+        if (
+          !pending ||
+          (secret.size > 0 && pending.revision !== draftRevision) ||
+          !sameAnswers(pending.answers, publicAnswers(answers, question.payload.secret))
+        )
+          return savedAnswersConflict;
       }
       return null;
     };
     const refused = check();
     if (refused) return err(refused);
-    const formatted = Object.fromEntries(
-      question.payload.questions.map((q, index) => {
-        const a = answers[String(index)];
-        const choices = a?.choices.join("、") ?? "";
-        const text = a?.text ?? "";
-        return [
-          q.question,
-          choices && text ? `${choices}: ${text}` : choices || text || "(開発者は答えなかった)",
-        ];
-      }),
-    );
+    const formatted = question.payload.questions.map((_, index) => {
+      const answer = answers[String(index)];
+      const choices = answer?.choices.join("、") ?? "";
+      const text = answer?.text ?? "";
+      return choices && text ? `${choices}: ${text}` : choices || text || "(開発者は答えなかった)";
+    });
     const execution = this.executions.get(id);
     const waiting =
       execution?.question?.request.requestId === requestId ? execution.question : undefined;
@@ -58,7 +70,7 @@ export async function answer(
       events: [
         {
           type: "answer" as const,
-          payload: { request_id: requestId, answers, as_message: !waiting },
+          payload: { request_id: requestId, answers: forRecord, as_message: !waiting },
         },
       ],
       before: () => this.store.finishAnswers(id, question.seq),
@@ -80,7 +92,14 @@ export async function answer(
         },
       );
       delete execution?.question;
-      waiting.resolve(formatted);
+      waiting.resolve(
+        Object.fromEntries(
+          waiting.request.questions.map((question, index) => [
+            waiting.request.answerKey === "index" ? String(index) : question.question,
+            formatted[index],
+          ]),
+        ),
+      );
       return ok({ result: "answered", seq: record?.seq });
     }
     const sent = await sendUnlocked.call(
@@ -88,7 +107,10 @@ export async function answer(
       id,
       {
         text: question.payload.questions
-          .map((q) => `Q: ${q.question}\nA: ${formatted[q.question]}`)
+          .map(
+            (q, index) =>
+              `Q: ${q.question}\nA: ${secret.has(index) ? "(秘密の回答)" : formatted[index]}`,
+          )
           .join("\n\n"),
         images: [],
         origin: "answer_text",

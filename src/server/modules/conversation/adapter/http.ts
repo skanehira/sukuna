@@ -108,11 +108,14 @@ export function createConversationRoutes(
     const request = permission?.type === "permission_request" ? permission : undefined;
     const input = request?.payload.input as Record<string, unknown> | undefined;
     const wait = deps.repository.backgroundWait(id);
+    const pending = deps.repository.pendingAnswers(id);
     return c.json({
       conversation,
       draft: emptyDraft(deps.repository.draft(id)),
       queue: deps.repository.queue(id),
-      pendingAnswers: deps.repository.pendingAnswers(id),
+      pendingAnswers: pending
+        ? { questionSeq: pending.questionSeq, answers: pending.answers }
+        : null,
       pendingPermission: request
         ? {
             requestId: request.payload.request_id,

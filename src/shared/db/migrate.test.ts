@@ -104,7 +104,13 @@ describe("マイグレーション", () => {
     const home = createTempHome();
     const opened = openDatabase(directoriesIn(home));
     try {
-      expect(applyMigrations(opened.sqlite, migrations.slice(0, -1)).isOk()).toBe(true);
+      const deliveryContext = migrations.findIndex(({ statements }) =>
+        statements.some((statement) => statement.includes("ADD `delivery_context`")),
+      );
+      expect(deliveryContext).toBeGreaterThan(0);
+      expect(applyMigrations(opened.sqlite, migrations.slice(0, deliveryContext)).isOk()).toBe(
+        true,
+      );
       opened.sqlite.exec(
         "INSERT INTO conversations (id, project_id, kind, cwd) VALUES ('c','p','chat','/work');" +
           "INSERT INTO queued_instructions (id, conversation_id, text, position, stock_item_id, created_at) VALUES ('q','c','確認する',1,'stock',10)",
@@ -247,6 +253,37 @@ it("プロバイダーの列を足すと既存のプロジェクトと会話が 
     expect(
       opened.sqlite.prepare("SELECT provider FROM conversations WHERE id = 'c'").get(),
     ).toEqual({ provider: "claude" });
+  } finally {
+    opened.close();
+    removeTempHome(home);
+  }
+});
+
+it("回答下書きに版を追加しても、保存済みの通常の回答を保つ", () => {
+  const home = createTempHome();
+  const opened = openDatabase(directoriesIn(home));
+  try {
+    const draftRevision = migrations.findIndex(({ statements }) =>
+      statements.some((statement) =>
+        statement.includes("ALTER TABLE `pending_answers` ADD `revision`"),
+      ),
+    );
+    expect(draftRevision).toBeGreaterThan(0);
+    applyMigrations(opened.sqlite, migrations.slice(0, draftRevision))._unsafeUnwrap();
+    opened.sqlite.exec(
+      "INSERT INTO conversations (id, project_id, kind, cwd) VALUES ('c','p','chat','/work')",
+    );
+    const ordinary = JSON.stringify({ "0": { choices: ["A"], text: null } });
+    opened.sqlite
+      .prepare(
+        "INSERT INTO pending_answers (conversation_id, question_seq, answers, updated_at) VALUES ('c',1,?,123)",
+      )
+      .run(ordinary);
+
+    applyMigrations(opened.sqlite, migrations)._unsafeUnwrap();
+    expect(
+      opened.sqlite.prepare("SELECT answers, updated_at, revision FROM pending_answers").get(),
+    ).toEqual({ answers: ordinary, updated_at: 123, revision: 0 });
   } finally {
     opened.close();
     removeTempHome(home);

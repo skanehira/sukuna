@@ -22,7 +22,7 @@ export function saveAnswers(id: string, pending: PendingAnswers, deps: Conversat
         code: "invalid_input",
         message: "入力を確認してください。",
       });
-    deps.repository.saveAnswers(id, pending, deps.now());
+    deps.repository.saveAnswers(id, pending, deps.now(), question.payload.secret);
     return ok({ pendingAnswers: pending });
   });
   if (result.isOk()) deps.changed(id, ["answers"]);
@@ -67,6 +67,7 @@ export async function sendAnswers(
   const input = {
     request_id: question.payload.request_id,
     question_seq: question.seq,
+    ...(question.payload.secret?.length ? { draft_revision: pending.revision } : {}),
     answers: pending.answers,
   };
   const result = confirmUnanswered
@@ -76,6 +77,7 @@ export async function sendAnswers(
     : await deps.runner.call("POST", path, input);
   if (result.isErr()) return err(result.error);
   if (result.value.status >= 400) return ok(result.value);
+  deps.repository.discardSecretAnswers(id, question.seq);
   const body = result.value.body as { result: string };
   reopen(id, deps);
   return ok({ status: 202, body: { result: body.result } });

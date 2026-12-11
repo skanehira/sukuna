@@ -23,6 +23,7 @@
     "@fontsource/zen-kaku-gothic-new": "^5.3.1",
     "@hono/node-server": "^2.1.11",
     "@lezer/markdown": "^1.8.2",
+    "@openai/codex": "0.172.0",
     "@replit/codemirror-vim": "^6.4.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-serialize": "^0.14.0",

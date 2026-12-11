@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import useSWR from "swr";
+import { publicAnswers } from "../../../shared/conversation/answers";
 import { startsAssistantResponse, type Answers } from "../../../shared/events";
 import { formatElapsed } from "../../../shared/inbox/elapsed";
 import { isSubagentRecord, recordOwners } from "../../../shared/conversation/subagents";
@@ -350,9 +351,28 @@ class PhoneConversation {
     this.imagesLost = entry.images;
   }
   private restoreUnsentAnswers(): void {
-    const entry = this.services.unsent.get(this.store.id)?.answers;
-    if (!entry || this.store.question?.seq !== entry.questionSeq) return;
-    this.localAnswers = { seq: entry.questionSeq, answers: entry.answers };
+    const unsent = this.services.unsent.get(this.store.id);
+    const entry = unsent?.answers;
+    if (!entry) return;
+    const question = this.store.question;
+    if (question?.seq !== entry.questionSeq) {
+      this.services.unsent.keepAnswers(this.store.id, null);
+      return;
+    }
+    const answers = publicAnswers(entry.answers, question.payload.secret);
+    const hasAnswers = Object.keys(answers).length > 0;
+    if (Object.keys(answers).length !== Object.keys(entry.answers).length)
+      this.services.unsent.save(this.store.id, {
+        ...unsent,
+        answers: hasAnswers ? { ...entry, answers } : null,
+      });
+    if (!hasAnswers) return;
+    const server = this.store.pendingAnswers();
+    for (const index of question.payload.secret ?? []) {
+      const answer = server[String(index)];
+      if (answer) answers[String(index)] = answer;
+    }
+    this.localAnswers = { seq: entry.questionSeq, answers };
   }
   private saveUnsaved(): void {
     if (this.store.draft.dirty()) void this.saveDraft();
@@ -651,10 +671,15 @@ class PhoneConversation {
         }
       } catch (error) {
         const latest = this.localAnswers ?? sent;
-        this.services.unsent.keepAnswers(this.store.id, {
-          questionSeq: latest.seq,
-          answers: latest.answers,
-        });
+        const question = this.store.question;
+        const answers =
+          question?.seq === latest.seq
+            ? publicAnswers(latest.answers, question.payload.secret)
+            : {};
+        this.services.unsent.keepAnswers(
+          this.store.id,
+          Object.keys(answers).length ? { questionSeq: latest.seq, answers } : null,
+        );
         this.notify(reason(error));
         return false;
       }

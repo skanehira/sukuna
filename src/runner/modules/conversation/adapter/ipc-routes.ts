@@ -201,10 +201,10 @@ export function createIpcRoutes(
     runtime.fork(id, p, callerCancelled),
   );
   route("/conversations/:id/answers", answerSchema, (id, p, _params, cancelled) =>
-    runtime.answer(id, p.request_id, p.answers, cancelled, p.question_seq),
+    runtime.answer(id, p.request_id, p.answers, cancelled, p.question_seq, p.draft_revision),
   );
   route("/conversations/:id/answers/checked", checkedAnswerSchema, (id, p, _params, cancelled) =>
-    runtime.answer(id, p.request_id, p.answers, cancelled, p.question_seq),
+    runtime.answer(id, p.request_id, p.answers, cancelled, p.question_seq, p.draft_revision),
   );
   route("/conversations/:id/permissions/:requestId", permissionSchema, (id, p, params, cancelled) =>
     runtime.permission(

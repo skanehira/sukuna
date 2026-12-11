@@ -1,7 +1,8 @@
+import type { UsageWindowsAnswer } from "../domain/agent-port";
 import type { Provider } from "../../../../shared/provider";
 import type { ConversationStore } from "../domain/conversation-store";
 import type { RateLimit } from "../domain/stop-reason";
-import { updateUsageWindows, type UsageWindowsDeps } from "./usage-windows";
+import { answeredWindow, updateUsageWindows, type UsageWindowsDeps } from "./usage-windows";
 export function recordRateLimit(store: ConversationStore, rate: RateLimit, now: number): void {
   store.saveRateLimit({
     status: rate.status,
@@ -30,4 +31,20 @@ export function recordRateLimitWindow(
           : rate.resetsAt * 1000,
     },
   });
+}
+
+export function recordUsageWindowsEvent(
+  deps: UsageWindowsDeps,
+  provider: Provider,
+  windows: Omit<UsageWindowsAnswer, "available">,
+): void {
+  updateUsageWindows(
+    deps,
+    provider,
+    {
+      fiveHour: answeredWindow(windows.fiveHour),
+      sevenDay: answeredWindow(windows.sevenDay),
+    },
+    windows.observation,
+  );
 }

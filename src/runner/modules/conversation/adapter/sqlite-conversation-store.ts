@@ -844,9 +844,13 @@ export class SqliteConversationStore implements ConversationStore {
   }
   pendingAnswers(id: string, questionSeq: number) {
     const row = this.sqlite
-      .prepare("SELECT answers FROM pending_answers WHERE conversation_id=? AND question_seq=?")
-      .get(id, questionSeq) as { answers: string } | undefined;
-    return row ? answersSchema.parse(JSON.parse(row.answers)) : null;
+      .prepare(
+        "SELECT answers,revision FROM pending_answers WHERE conversation_id=? AND question_seq=?",
+      )
+      .get(id, questionSeq) as { answers: string; revision: number } | undefined;
+    return row
+      ? { answers: answersSchema.parse(JSON.parse(row.answers)), revision: row.revision }
+      : null;
   }
   finishAnswers(id: string, questionSeq: number): void {
     this.sqlite

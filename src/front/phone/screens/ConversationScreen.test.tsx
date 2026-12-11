@@ -1354,6 +1354,86 @@ it("文章で答える欄の保存がつながらずに失敗すると、端末�
   });
 });
 
+function mixedQuestion(seq: number) {
+  const event = question(seq, []);
+  if (event.type !== "question") throw new Error("質問が必要です");
+  return {
+    ...event,
+    payload: {
+      ...event.payload,
+      questions: [
+        { ...event.payload.questions[0], header: "秘密" },
+        { ...event.payload.questions[0], header: "公開" },
+      ],
+      secret: [0],
+    },
+  };
+}
+
+it("スマホで回答の保存が失敗しても、端末には同じ質問の通常の回答だけを残す", async () => {
+  const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
+    userMessage(1, "質問して"),
+    mixedQuestion(2),
+  ]);
+  fixture.api.saveAnswers.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await open(fixture);
+  fireEvent.change(screen.getByRole("textbox", { name: "Q1 に文章で答える" }), {
+    target: { value: "架空の秘密" },
+  });
+  fireEvent.change(screen.getByRole("textbox", { name: "Q2 に文章で答える" }), {
+    target: { value: "通常の回答" },
+  });
+  await act(async () => fixture.clock.advance(500));
+
+  expect(fixture.services.unsent.get("c1")?.answers?.answers).toEqual({
+    "1": { choices: [], text: "通常の回答" },
+  });
+});
+
+it("端末に残っていた秘密の回答を消し、通常の回答だけを復元して再送する", async () => {
+  const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
+    userMessage(1, "質問して"),
+    mixedQuestion(2),
+  ]);
+  const ordinary = { "1": { choices: [], text: "通常の回答" } };
+  fixture.services.unsent.keepAnswers("c1", {
+    questionSeq: 2,
+    answers: { ...ordinary, "0": { choices: [], text: "架空の秘密" } },
+  });
+  fixture.setConnected(false);
+  await open(fixture);
+
+  expect(
+    (screen.getByRole("textbox", { name: "Q1 に文章で答える" }) as HTMLTextAreaElement).value,
+  ).toBe("");
+  expect(fixture.services.unsent.get("c1")?.answers?.answers).toEqual(ordinary);
+  await act(async () => fixture.setConnected(true));
+  expect(fixture.api.saveAnswers.mock.calls).toEqual([["c1", 2, ordinary]]);
+});
+
+it("秘密の回答の保存中に質問が変わってから失敗しても、前の回答を端末に書き込まない", async () => {
+  const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
+    userMessage(1, "質問して"),
+    mixedQuestion(2),
+  ]);
+  let fail!: (reason: Error) => void;
+  fixture.api.saveAnswers.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  await open(fixture);
+  fireEvent.change(screen.getByRole("textbox", { name: "Q1 に文章で答える" }), {
+    target: { value: "架空の秘密" },
+  });
+  await act(async () => fixture.clock.advance(500));
+  await act(async () => fixture.stores.get("c1")!.receiveEvent(question(3, [])));
+  await act(async () => fail(new TypeError("Failed to fetch")));
+
+  expect(fixture.services.unsent.get("c1")).toBeNull();
+});
+
 it("回答の保存に失敗した後に次の質問が届くと、次の質問の欄に前の質問の答えを出さず、選んだ答えだけを次の質問の回答として保存する", async () => {
   const fixture = conversationFixture(snapshot({ runState: "waiting_answer" }), [
     userMessage(1, "期限を決めて"),

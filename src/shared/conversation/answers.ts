@@ -20,3 +20,9 @@ export function sameAnswers(left: Answers, right: Answers): boolean {
     })
   );
 }
+
+export function publicAnswers(answers: Answers, secret: number[] | undefined): Answers {
+  if (!secret?.length) return answers;
+  const secretKeys = new Set(secret.map(String));
+  return Object.fromEntries(Object.entries(answers).filter(([index]) => !secretKeys.has(index)));
+}
