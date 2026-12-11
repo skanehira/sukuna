@@ -67,8 +67,8 @@ async function fixture() {
       "base64",
     ),
   );
-  const request = async (input: unknown, address = "127.0.0.1") => {
-    const response = await server.request(
+  const post = (input: unknown, address = "127.0.0.1") =>
+    server.request(
       `/api/conversations/${id}/messages`,
       {
         method: "POST",
@@ -77,6 +77,8 @@ async function fixture() {
       },
       incomingWith(address, 1234),
     );
+  const request = async (input: unknown, address = "127.0.0.1") => {
+    const response = await post(input, address);
     return { status: response.status, body: await response.json() };
   };
   cleanups.push(async () => {
@@ -84,7 +86,7 @@ async function fixture() {
     database.close();
     removeTempHome(home);
   });
-  return { home, database, agent, runner, server, id, request, calls, clock };
+  return { home, database, agent, runner, server, id, request, post, calls, clock };
 }
 const input = {
   text: "タイムラインのタスク a「題名」について: 表示の本文\n",
@@ -476,4 +478,26 @@ it("構造化情報のない既存キューは情報省略のまま公開する"
       createdAt: f.clock.time,
     },
   });
+});
+
+it("公開送信は実受付のseqを返し、再送で元の発言を指し、預けた指示には返さない", async () => {
+  const f = await fixture();
+  const initial = await f.post(input);
+  const accepted = f.runner.runtime.store
+    .events(f.id)
+    .find((event) => event.type === "user_message")!;
+  const retry = await f.post(input);
+  const queued = await f.post({ ...input, clientMessageId: "second" });
+  expect(
+    [initial, retry, queued].map((response) => [
+      response.status,
+      response.headers.get("X-Sukuna-Message-Seq"),
+    ]),
+  ).toEqual([
+    [202, String(accepted.seq)],
+    [202, String(accepted.seq)],
+    [202, null],
+  ]);
+  expect(await initial.json()).toEqual({ result: "delivered", queueItem: null });
+  expect(await retry.json()).toEqual({ result: "delivered", queueItem: null });
 });

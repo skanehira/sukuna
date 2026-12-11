@@ -118,7 +118,7 @@ export interface ConversationStore extends WorktreeRestoreStore {
   providerHandoff(
     id: string,
     revision: number,
-  ): import("../../../../shared/conversation/provider-handoff").HandoffMessage[];
+  ): Iterable<import("../../../../shared/conversation/provider-handoff").HandoffMessage>;
   resetForProvider(id: string, provider: Provider): void;
   projectOptions(id: string): {
     provider: Provider;

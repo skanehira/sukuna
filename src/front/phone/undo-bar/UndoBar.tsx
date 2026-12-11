@@ -11,7 +11,7 @@ import {
 
 type Schedule = (callback: () => void, ms: number) => () => void;
 export type UndoRequests = {
-  send: { stop?: () => Promise<unknown>; reply?: () => Promise<{ queued: boolean }> };
+  send: { stop?: () => Promise<unknown>; reply?: () => Promise<{ queued: boolean } | undefined> };
   undo: Partial<Record<"resume" | "retract", () => Promise<unknown>>>;
 };
 type UndoBarView = { state: UndoBarState; message: string | null };
@@ -66,20 +66,23 @@ export class UndoController {
   private request<T>(
     operation: UndoRequestKind,
     run: (() => Promise<T>) | undefined,
-    response: (value: T) => UndoBarEvent,
+    response: (value: T) => UndoBarEvent | undefined,
   ): void {
     void run?.().then(
-      (value) => this.dispatch(response(value)),
+      (value) => {
+        const event = response(value);
+        if (event) this.dispatch(event);
+      },
       (error: unknown) => this.dispatch({ type: "failure", operation, message: reason(error) }),
     );
   }
   private apply(effect: UndoBarEffect): void {
     if (effect.type === "send" && effect.operation === "reply")
-      this.request("reply", this.requests.send.reply, ({ queued }) => ({
-        type: "response",
-        operation: "reply",
-        queued,
-      }));
+      this.request(
+        "reply",
+        this.requests.send.reply,
+        (result) => result && { type: "response", operation: "reply", queued: result.queued },
+      );
     else if (effect.type === "send")
       this.request("stop", this.requests.send.stop, () => ({
         type: "response",

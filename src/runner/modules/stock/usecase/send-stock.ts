@@ -3,7 +3,7 @@ import { prepareAcceptance } from "../../conversation/usecase/run-options";
 import type { StockSendIpcInput } from "../../../../shared/ipc";
 import type { StockSendReceipt } from "../../../../shared/stock-send-receipts";
 import { err, ok, type Result } from "neverthrow";
-import { expiredStockSendMessage, type StockSendResponse } from "../../../../shared/stock";
+import type { StockSendResponse } from "../../../../shared/stock";
 import {
   activeStates,
   conflict,
@@ -38,8 +38,6 @@ export function createSendStock(deps: SendStockDependencies) {
       if (prior) return ok(prior.response);
       if ((input.expectedProviderRevision ?? 0) !== runtime.store.providerRevision(id))
         return err(conflict(staleProviderMessage));
-      if (receipt?.selectionExpired())
-        return err({ code: "internal", message: expiredStockSendMessage });
       const ids = input.stockIds === undefined ? undefined : new Set(input.stockIds);
       const selected = repository.list(id).filter((item) => ids === undefined || ids.has(item.id));
       const questions =

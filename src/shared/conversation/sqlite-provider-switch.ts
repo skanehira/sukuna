@@ -1,6 +1,6 @@
 import { eventSchema } from "../events";
 import { formatAnswerMessage } from "./answers";
-import type { HandoffMessage } from "./provider-handoff";
+import { hasHandoffMessage, type HandoffMessage } from "./provider-handoff";
 import type Database from "better-sqlite3";
 
 export function readProviderRevision(sqlite: Database.Database, id: string): number {
@@ -112,7 +112,7 @@ function withoutLegacyAnswers(
   return retained.join("\n\n");
 }
 
-function* providerHandoffMessages(
+export function* readProviderHandoff(
   sqlite: Database.Database,
   id: string,
   revision: number,
@@ -160,18 +160,8 @@ function* providerHandoffMessages(
   }
 }
 
-export function readProviderHandoff(
-  sqlite: Database.Database,
-  id: string,
-  revision: number,
-): HandoffMessage[] {
-  return [...providerHandoffMessages(sqlite, id, revision)];
-}
-
 export function readProviderSwitchPreview(sqlite: Database.Database, id: string, lastSeq: number) {
-  const messages = providerHandoffMessages(sqlite, id, lastSeq + 1);
-  const handoff = messages.next().done !== true;
-  messages.return(undefined);
+  const handoff = hasHandoffMessage(readProviderHandoff(sqlite, id, lastSeq + 1));
   const revision = readProviderRevision(sqlite, id);
   const unanswered = sqlite
     .prepare(

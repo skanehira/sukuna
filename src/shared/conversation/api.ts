@@ -34,6 +34,8 @@ export type ConversationProviderChange = {
   providerRevision: number;
 };
 
+export const deliveredMessageSequenceHeader = "X-Sukuna-Message-Seq";
+
 export const sendConversationMessageSchema = z
   .object({
     text: z.string().max(100000),

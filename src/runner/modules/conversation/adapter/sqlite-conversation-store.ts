@@ -530,7 +530,7 @@ export class SqliteConversationStore implements ConversationStore {
   hasLegacyQueuedAnswers(id: string, before: number) {
     return readLegacyQueuedAnswers(this.sqlite, id, before).length > 0;
   }
-  providerHandoff(id: string, revision: number) {
+  providerHandoff(id: string, revision: number): ReturnType<typeof readProviderHandoff> {
     return readProviderHandoff(this.sqlite, id, revision);
   }
   resetForProvider(id: string, provider: Provider): void {

@@ -1,4 +1,4 @@
-import { sendStock } from "../usecase/send-stock";
+import { createSendStock } from "../usecase/send-stock";
 import { Hono, type Context } from "hono";
 import type { Result } from "neverthrow";
 import {
@@ -36,6 +36,7 @@ const invalid = (c: Context) =>
   );
 export function createStockRoutes(deps: StockDependencies): Hono {
   const app = new Hono();
+  const sendStock = createSendStock(deps);
   app.get("/conversations/:id/stock", async (c) =>
     response(c, await list(c.req.param("id"), deps)),
   );
@@ -58,9 +59,7 @@ export function createStockRoutes(deps: StockDependencies): Hono {
   app.delete("/stock/:id", async (c) => response(c, await cancel(c.req.param("id"), deps)));
   app.post("/conversations/:id/stock/send", async (c) => {
     const input = stockSendSchema.safeParse(await c.req.json().catch(() => null));
-    return input.success
-      ? response(c, await sendStock(c.req.param("id"), input.data, deps))
-      : invalid(c);
+    return input.success ? response(c, await sendStock(c.req.param("id"), input.data)) : invalid(c);
   });
   app.get("/conversations/:id/threads", (c) => response(c, listThreads(c.req.param("id"), deps)));
   app.post("/threads/:id/finish", async (c) => {

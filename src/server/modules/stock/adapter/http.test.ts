@@ -651,6 +651,62 @@ describe("ストックとスレッド API", () => {
     },
   );
 
+  it("同じ操作を分岐中に再送しても、完了前の一部だけを返さない", async () => {
+    expect((await send("c", "idle 元の会話")).isOk()).toBe(true);
+    await idle();
+    await add();
+    const question = await addQuestion("確認して");
+    const body = { kinds: "all", clientRequestId: "concurrent-fork" };
+    let begin!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fork = agent.fork.bind(agent);
+    agent.fork = async (id, options) => {
+      begin();
+      await held;
+      return fork(id, options);
+    };
+    const identify = vi.spyOn(deps, "stockSendOperationId");
+    const sent = vi.spyOn(link, "forward");
+    const first = sendStock(body);
+    await entered;
+    let returned = false;
+    const duplicate = Promise.resolve(sendStock(body)).then((result) => {
+      returned = true;
+      return result;
+    });
+    try {
+      await vi.waitFor(() => expect(identify).toHaveBeenCalledTimes(2));
+      expect(returned).toBe(false);
+      expect(sent).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+    }
+    const responses = await Promise.all([first, duplicate]);
+    const results = await Promise.all(
+      responses.map(async (response) => ({
+        status: response.status,
+        body: await response.json(),
+      })),
+    );
+    const threads = await listThreads();
+    expect(results).toEqual(
+      Array.from({ length: 2 }, () => ({
+        status: 200,
+        body: {
+          instructions: { count: 1, delivery: "delivered" },
+          questions: [{ stockId: question.id, ok: true, threadId: threads[0].id }],
+        },
+      })),
+    );
+    expect(threads).toHaveLength(1);
+  });
+
   it("同時に再送したストックの受付は一度で、期限後は追加したストックを送らない", async () => {
     const body = { kinds: "all", clientRequestId: "same-click", expectedProviderRevision: 0 };
     await add();
@@ -754,6 +810,183 @@ describe("ストックとスレッド API", () => {
       await (await request("/api/conversations/c/stock")).json(),
     );
     expect(stock.items.map(({ id, state }) => [id, state])).toEqual([[item.id, "stocked"]]);
+  });
+
+  it.each(["空", "質問がすべて失敗"] as const)(
+    "完了の記録を作らない旧ランナーの応答も同じ操作で再取得できる（%s）",
+    async (caseName) => {
+      if (caseName === "質問がすべて失敗") await addQuestion("元のセッションが無い質問");
+      const forwarded = link.forward.bind(link);
+      const spy = vi.spyOn(link, "forward").mockImplementation(async (method, path, input) => {
+        const response = await forwarded(method, path, input);
+        database.sqlite.exec(
+          "DELETE FROM settings WHERE key GLOB 'runner-stock-send:*:outcome:complete'",
+        );
+        return response;
+      });
+      const body = { kinds: "questions", clientRequestId: "legacy-complete" };
+      const initial = await sendStock(body);
+      expect(initial.status).toBe(200);
+      const result = await initial.json();
+      if (caseName === "質問がすべて失敗")
+        expect(result).toMatchObject({ questions: [{ ok: false, error: { code: "no_session" } }] });
+      else expect(result).toEqual({ instructions: { count: 0, delivery: null }, questions: [] });
+
+      const later = await addQuestion("あとから入れた質問");
+      const replay = await sendStock(body);
+      expect({ status: replay.status, body: await replay.json() }).toEqual({
+        status: 200,
+        body: result,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const stock = stockResponseSchema.parse(
+        await (await request("/api/conversations/c/stock")).json(),
+      );
+      expect(stock.items.at(-1)).toMatchObject({ id: later.id, state: "stocked" });
+    },
+  );
+
+  it.each(["空", "質問がすべて失敗"] as const)(
+    "旧ランナーの応答を保存する前に再送しても先着と同じ結果を返す（%s）",
+    async (caseName) => {
+      if (caseName === "質問がすべて失敗") await addQuestion("元のセッションが無い質問");
+      const forward = link.forward.bind(link);
+      let completed!: () => void;
+      const completedByRunner = new Promise<void>((resolve) => {
+        completed = resolve;
+      });
+      let release!: () => void;
+      const hold = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const attempts = vi.spyOn(link, "forward").mockImplementationOnce(async (...args) => {
+        const response = await forward(...args);
+        database.sqlite.exec(
+          "DELETE FROM settings WHERE key GLOB 'runner-stock-send:*:outcome:complete'",
+        );
+        completed();
+        await hold;
+        return response;
+      });
+      const identify = vi.spyOn(deps, "stockSendOperationId");
+      const body = { kinds: "questions", clientRequestId: "legacy-in-progress" };
+      const first = sendStock(body);
+      await completedByRunner;
+      const added = await addQuestion("あとから足した質問");
+      const duplicate = sendStock(body);
+      try {
+        await vi.waitFor(() => expect(identify).toHaveBeenCalledTimes(2));
+        expect(attempts).toHaveBeenCalledTimes(1);
+      } finally {
+        release();
+      }
+      const responses = await Promise.all([first, duplicate]);
+      const results = await Promise.all(
+        responses.map(async (response) => ({
+          status: response.status,
+          body: await response.json(),
+        })),
+      );
+      const expected =
+        caseName === "空"
+          ? { instructions: { count: 0, delivery: null }, questions: [] }
+          : { questions: [{ ok: false, error: { code: "no_session" } }] };
+      expect(results[0]).toMatchObject({ status: 200, body: expected });
+      expect(results[1]).toEqual(results[0]);
+      expect(attempts).toHaveBeenCalledTimes(1);
+      const stock = stockResponseSchema.parse(
+        await (await request("/api/conversations/c/stock")).json(),
+      );
+      expect(stock.items.at(-1)).toMatchObject({ id: added.id, state: "stocked" });
+    },
+  );
+
+  it("同じ操作を受付前の切断中に再送したら、受付停止の確定後に元の対象を送る", async () => {
+    const first = await add();
+    let entered!: () => void;
+    const inFlight = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release!: () => void;
+    const stopped = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const forward = link.forward.bind(link);
+    let delayed!: () => Promise<Response>;
+    const attempts = vi.spyOn(link, "forward").mockImplementationOnce(async (...args) => {
+      delayed = () => forward(...args);
+      entered();
+      await stopped;
+      return Response.json(
+        { error: { code: "runner_unavailable", message: "受付前に切断" } },
+        { status: 503 },
+      );
+    });
+    const identify = vi.spyOn(deps, "stockSendOperationId");
+    const body = { kinds: "instructions", clientRequestId: "interrupted-in-progress" };
+    const initial = sendStock(body);
+    await inFlight;
+    const added = await add();
+    const duplicate = sendStock(body);
+    try {
+      await vi.waitFor(() => expect(identify).toHaveBeenCalledTimes(2));
+      expect(attempts).toHaveBeenCalledTimes(1);
+    } finally {
+      release();
+    }
+    expect((await initial).status).toBe(503);
+    const replay = await duplicate;
+    expect({ status: replay.status, body: await replay.json() }).toEqual({
+      status: 200,
+      body: { instructions: { count: 1, delivery: "delivered" }, questions: [] },
+    });
+    expect((await delayed()).status).toBe(503);
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.map(({ id, state }) => [id, state])).toEqual([
+      [first.id, "sent"],
+      [added.id, "stocked"],
+    ]);
+    expect(agent.sent).toHaveLength(1);
+  });
+
+  it("受付前に途切れた要求が遅れて届いても、前の受付を止めたまま元の対象だけを送る", async () => {
+    const first = await add();
+    const forwarded = link.forward.bind(link);
+    let delayed!: () => Promise<Response>;
+    const intercepted = vi
+      .spyOn(link, "forward")
+      .mockImplementationOnce(async (method, path, input) => {
+        delayed = () => forwarded(method, path, input);
+        return Response.json(
+          { error: { code: "runner_unavailable", message: "受付前に切断" } },
+          { status: 503 },
+        );
+      });
+    const body = { kinds: "instructions", clientRequestId: "late-attempt" };
+    expect((await sendStock(body)).status).toBe(503);
+    const added = await add();
+
+    let delayedStatus: number | undefined;
+    intercepted.mockImplementationOnce(async (method, path, input) => {
+      delayedStatus = (await delayed()).status;
+      return forwarded(method, path, input);
+    });
+    const replay = await sendStock(body);
+    expect({ delayedStatus, status: replay.status, body: await replay.json() }).toEqual({
+      delayedStatus: 503,
+      status: 200,
+      body: { instructions: { count: 1, delivery: "delivered" }, questions: [] },
+    });
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.map(({ id, state }) => [id, state])).toEqual([
+      [first.id, "sent"],
+      [added.id, "stocked"],
+    ]);
+    expect(agent.sent).toHaveLength(1);
   });
 
   it("変更番号0のストックは旧ランナーでも送れ、切り替え済みの会話は旧ランナーに送らない", async () => {

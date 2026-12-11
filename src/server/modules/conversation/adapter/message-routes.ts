@@ -1,6 +1,9 @@
 import type { Handler } from "hono";
 import { z } from "zod";
-import { sendConversationMessageSchema } from "../../../../shared/conversation/api";
+import {
+  deliveredMessageSequenceHeader,
+  sendConversationMessageSchema,
+} from "../../../../shared/conversation/api";
 import { hasUnlocatedEdits, unlocatedConsultationNotice } from "../../../../shared/progress/draft";
 import type { MessageDependencies } from "../domain/message-port";
 
@@ -63,6 +66,8 @@ export function createMessageHandler(deps: MessageDependencies): Handler {
         500,
       );
     accept?.(delivered.data.duplicate ?? false);
+    if (delivered.data.result === "delivered")
+      c.header(deliveredMessageSequenceHeader, String(delivered.data.seq));
     return c.json(
       {
         result: delivered.data.result,

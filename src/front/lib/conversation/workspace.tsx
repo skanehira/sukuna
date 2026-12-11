@@ -166,6 +166,12 @@ export function createConversationWorkspace(
         else if (error instanceof ConversationApiError && error.status === 409)
           await getConversation(id).catch(() => {});
       },
+      refreshProvider: async (id, revision) => {
+        const session = sessions.get(id);
+        if (session && active.has(session)) return;
+        if (revision === undefined || (storedConversation(id)?.providerRevision ?? 0) < revision)
+          await getSnapshot(id);
+      },
       openFile: (id, path, line, col) => openStockFile?.(id, path, line, col),
       queuedId: (id, item) =>
         sessions
@@ -219,7 +225,12 @@ export function createConversationWorkspace(
   };
   const getSnapshot = async (id: string) => {
     const snapshot = await api.get(id);
-    fileScopes.set(id, snapshot.conversation);
+    if (
+      (snapshot.conversation.providerRevision ?? 0) >= (fileScopes.get(id)?.providerRevision ?? 0)
+    )
+      fileScopes.set(id, snapshot.conversation);
+    const stored = storedConversation(id);
+    if (stored) stock?.updateDestination(id, stored);
     return snapshot;
   };
   const getConversation = async (id: string) => (await getSnapshot(id)).conversation;
@@ -375,7 +386,11 @@ export function createConversationWorkspace(
         schedule: (fn, ms) => env.schedule(fn, ms),
       });
     subagents.attach(session, id);
-    session.subscribe(statusChanged);
+    session.subscribe(() => {
+      const stored = storedConversation(id);
+      if (stored) stock?.updateDestination(id, stored);
+      statusChanged();
+    });
     sessions.set(id, session);
     return session;
   };

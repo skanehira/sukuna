@@ -77,3 +77,19 @@ it("ディレクトリの中身は、探すディレクトリを path のクエ�
     paths: ["/api/conversations/c1/directory?path=~%2Fsrc%2Fmy%20dir%2F"],
   });
 });
+
+it.each([
+  ["17", { deliveredSeq: 17 }],
+  [null, {}],
+] as const)("公開送信の受付番号ヘッダーを読み取る（%s）", async (header, receipt) => {
+  const body = { result: "delivered", queueItem: null };
+  const api = createConversationApi(async () =>
+    Response.json(body, {
+      status: 202,
+      headers: header === null ? undefined : { "X-Sukuna-Message-Seq": header },
+    }),
+  );
+  expect(
+    await api.send("c1", { text: "確かめて", images: [], mode: "send", clientMessageId: "c" }),
+  ).toEqual({ ...body, ...receipt });
+});

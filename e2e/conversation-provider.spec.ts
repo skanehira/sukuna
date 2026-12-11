@@ -59,6 +59,7 @@ test("（US-088）PC の会話の設定で切り替えて、同じ履歴と作�
   const dialog = page.getByRole("dialog", { name: "会話の設定" });
   const select = dialog.getByRole("combobox", { name: "プロバイダー" });
   await expect(select).toBeEnabled();
+  await expect(select).toHaveValue("claude");
   await capture(page, "PC で開いた会話の設定");
   await select.selectOption("codex");
   const switchButton = dialog.getByRole("button", { name: "切り替える" });
@@ -66,9 +67,8 @@ test("（US-088）PC の会話の設定で切り替えて、同じ履歴と作�
   await capture(page, "PC で Codex を選んだ状態");
   await switchButton.click();
   await expect(switchButton).toBeDisabled();
-  await expect(
-    page.getByText("プロバイダーを Codex に切り替えました", { exact: true }),
-  ).toBeVisible();
+  await expect(select).toHaveValue("codex");
+  await expect(keyboard.locator(".cm-kind-separator").filter({ hasText: "Codex" })).toBeVisible();
   await dialog.getByRole("button", { name: "閉じる" }).click();
   await expect(keyboard).toBeFocused();
   await expect(page).toHaveURL(url);

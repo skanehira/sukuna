@@ -182,7 +182,6 @@ export const STOCK_SEND_SETTLEMENT_TIMEOUT_MS = 20_000;
 export const sendStockIpcSchema = stockSendSchema.omit({ clientRequestId: true }).extend({
   attempt_id: z.uuid().optional(),
 });
-export const isRetryableStockSendAttempt = (attemptId: string) => attemptId[14] === "8";
 export type StockSendIpcInput = z.infer<typeof sendStockIpcSchema>;
 export const threadProposalIpcResponseSchema = z.strictObject({
   run_state: z.literal("working"),

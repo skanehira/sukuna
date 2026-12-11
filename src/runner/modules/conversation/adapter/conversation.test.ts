@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createImageFiles } from "./image-files";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createTempHome,
   openMigratedDatabase,
@@ -3210,6 +3210,60 @@ describe("会話のプロバイダーの切り替え", () => {
     )._unsafeUnwrap();
     expect(f.agent.sent.at(-1)?.text).toBe("次の指示");
   });
+});
+
+it("引き継ぎの発言は使う分だけ読み、途中で止めた後も同じ SQLite に記録できる", async () => {
+  const f = fixture({ rules: [], fallback: [{ end: "success" }] });
+  const id = await f.start();
+  f.runtime.record(id, [
+    {
+      type: "user_message",
+      payload: { text: "前の発言", origin: "developer", images: [] },
+    },
+    {
+      type: "assistant_text",
+      payload: { text: "直近の発言", parent_tool_use_id: null },
+    },
+  ]);
+  const revision = f.store.get(id)!.lastSeq + 1;
+  const prepare = vi.spyOn(f.database.sqlite, "prepare");
+  const messages = f.store.providerHandoff(id, revision);
+  expect(prepare).not.toHaveBeenCalled();
+  for (const message of messages) {
+    expect(message).toEqual({ speaker: "AI", text: "直近の発言" });
+    break;
+  }
+  f.runtime.record(id, [
+    {
+      type: "assistant_text",
+      payload: { text: "次の記録", parent_tool_use_id: null },
+    },
+  ]);
+  expect(f.store.events(id).at(-1)?.payload).toMatchObject({ text: "次の記録" });
+});
+
+it("スラッシュコマンドは引き継げる最初の発言だけで拒否し、候補の読み取りを閉じる", async () => {
+  const f = fixture({ rules: [], fallback: [{ end: "success" }] });
+  const id = await f.start();
+  const { provider_revision } = await (await switchProvider(f, id)).json();
+  let closed = false;
+  vi.spyOn(f.runtime.store, "providerHandoff").mockImplementation(function* () {
+    try {
+      yield { speaker: "開発者", text: "引き継げる発言" };
+      throw new Error("スラッシュコマンドの判定に次の発言は不要");
+    } finally {
+      closed = true;
+    }
+  });
+  const response = await f.runtime.send(id, {
+    ...send("/skill"),
+    expectedProviderRevision: provider_revision,
+  });
+  expect(response._unsafeUnwrapErr()).toMatchObject({
+    code: "conflict",
+    message: expect.stringContaining("スラッシュコマンド以外"),
+  });
+  expect(closed).toBe(true);
 });
 
 it("切り替え先の正常な番が終わるまで、再開時も引き継ぎを添え、スラッシュコマンドと分岐を断る", async () => {

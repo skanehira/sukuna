@@ -5,6 +5,18 @@ import type { Event } from "./types";
 const event = (seq: number, value: Omit<Event, "seq" | "createdAt">): Event =>
   ({ ...value, seq, createdAt: 0 }) as Event;
 describe("会話の行", () => {
+  it.each([
+    { from: "claude", to: "codex", label: "Codex" },
+    { from: "codex", to: "claude", label: "Claude Code" },
+  ] as const)("送り先を $to に切り替えたことを区切りで伝える", ({ from, to, label }) => {
+    expect(
+      eventLines(
+        { type: "provider_changed", payload: { from, to }, seq: 4, createdAt: 1 },
+        "c1",
+        "/project",
+      ),
+    ).toEqual([{ kind: "separator", text: `プロバイダーを ${label} に切り替えました`, seq: 4 }]);
+  });
   it("AI の発言の本文の行だけに Markdown の印を付け、開発者の発言とツールの行には付けない", () => {
     const marked = (value: Event) =>
       eventLines(value, "c1", "/project").map((line) => line.markdown === true);

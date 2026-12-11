@@ -1,7 +1,8 @@
-import type { ConversationApi } from "./types";
+import type { ConversationApi, MessageResult } from "./types";
 import {
   conversationCommandsSchema,
   conversationDirectorySchema,
+  deliveredMessageSequenceHeader,
 } from "../../../shared/conversation/api";
 import { filesResponseSchema } from "../../../shared/files";
 
@@ -62,7 +63,14 @@ export function createConversationApi(fetcher: typeof fetch): ConversationApi {
       }),
     switchProvider: (id, provider, expectedRevision) =>
       request(`${path(id)}/provider`, "PUT", { provider, expectedRevision }),
-    send: (id, body) => request(`${path(id)}/messages`, "POST", body),
+    send: (id, body) =>
+      request(`${path(id)}/messages`, "POST", body, async (response) => {
+        const result: MessageResult = await response.json();
+        const seq = Number(response.headers.get(deliveredMessageSequenceHeader));
+        return result.result === "delivered" && Number.isSafeInteger(seq) && seq > 0
+          ? { ...result, deliveredSeq: seq }
+          : result;
+      }),
     retract: (id, clientMessageId) =>
       request(`${path(id)}/messages/${encodeURIComponent(clientMessageId)}/retract`, "POST"),
     saveDraft: (id, body) => request(`${path(id)}/draft`, "PUT", body),

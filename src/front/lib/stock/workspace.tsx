@@ -64,6 +64,7 @@ export function createStockWorkspace({
   queuedId,
   lookup,
   syncProvider,
+  refreshProvider,
   prepareThread: prepareThreadSession,
   launchSeq,
 }: {
@@ -76,6 +77,7 @@ export function createStockWorkspace({
   showConversation(this: void, id: string): () => void;
   lookup?(this: void, id: string): Scope | undefined;
   syncProvider?(this: void, id: string, error: unknown): Promise<void>;
+  refreshProvider?(this: void, id: string, revision?: number): Promise<void>;
   queuedId(this: void, conversation: string, stockId: string): string | undefined;
   openFile(this: void, id: string, path: string, line: number, col: number): void | Promise<void>;
   prepareThread?(this: void, session: ConversationSession, parentId: string): void;
@@ -145,12 +147,16 @@ export function createStockWorkspace({
 
   function enter(value: Scope, issueId?: string, review?: StockReview) {
     scopes.set(value.id, value);
+    const store = session(value.id);
+    store.adoptDestination(lookup?.(value.id) ?? value);
     if (active?.id === value.id && active.issueId === issueId && active.review === review) return;
     leave();
-    const store = session(value.id);
-    const stopReceiving = subscribe(`conversation:${value.id}`, (message) =>
-      store.receive(message),
-    );
+    const stopReceiving = subscribe(`conversation:${value.id}`, (message) => {
+      store.receive(message);
+      if (!message || message.type === "resync") void refreshProvider?.(value.id).catch(() => {});
+      else if (message.type === "event" && message.payload.type === "provider_changed")
+        void refreshProvider?.(value.id, message.seq).catch(() => {});
+    });
     active = {
       id: value.id,
       issueId,
@@ -544,7 +550,15 @@ export function createStockWorkspace({
           }[kind],
           () => {
             const value = context();
-            return value?.stock.send(kind);
+            if (!value) return;
+            const right = controller.right.current;
+            if (right?.view === stockView && right.target === value.stock.id) {
+              const rendered = controller
+                .windowLines("right")
+                .find((line) => line.id === `stock.send.${kind}`);
+              if (rendered?.open) return rendered.open();
+            }
+            return value.stock.send(kind);
           },
         ),
       ),
@@ -649,6 +663,9 @@ export function createStockWorkspace({
       if (active?.id === id) leave();
     },
     session,
+    updateDestination(id: string, destination: Scope) {
+      sessions.get(id)?.adoptDestination(destination);
+    },
     right(view: RightView) {
       const value = current();
       if (!value) return null;

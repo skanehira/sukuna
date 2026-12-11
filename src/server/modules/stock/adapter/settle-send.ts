@@ -1,13 +1,18 @@
 import { setTimeout } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
 import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { err, ok, type Result } from "neverthrow";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { conversations, stockItems } from "../../../../shared/db/schema";
 import { STOCK_SEND_SETTLEMENT_TIMEOUT_MS } from "../../../../shared/ipc";
-import { stockSendReceipt } from "../../../../shared/stock-send-receipts";
+import { stockSendOperation, stockSendReceipt } from "../../../../shared/stock-send-receipts";
 import { readProviderRevision } from "../../../../shared/conversation/sqlite-provider-switch";
 import { staleProviderMessage } from "../../../../shared/conversation/provider-switch";
-import { expiredStockSendMessage } from "../../../../shared/stock";
+import {
+  expiredStockSendMessage,
+  unresolvedStockSendMessage,
+  type StockSendResponse,
+} from "../../../../shared/stock";
 import type { StockDependencies, StockError, StockSendPreparation } from "../domain/ports";
 
 type RetryClock = {
@@ -20,7 +25,7 @@ const systemClock: RetryClock = {
 };
 const unresolved = {
   code: "internal" as const,
-  message: "ストックの送信結果を確かめられませんでした。一覧を読み直してください。",
+  message: unresolvedStockSendMessage,
 };
 
 function sqliteBusy(error: unknown): boolean {
@@ -45,9 +50,15 @@ function transaction<T>(
   }
 }
 
-function settle(database: OpenedDatabase, id: string, attemptId: string, interrupted: boolean) {
+function settle(
+  database: OpenedDatabase,
+  id: string,
+  attemptId: string,
+  interrupted: boolean,
+  acknowledged?: StockSendResponse,
+) {
   return transaction(database, (tx) => {
-    const saved = stockSendReceipt(tx, attemptId, id).settle(interrupted);
+    const saved = stockSendReceipt(tx, attemptId, id).settle(interrupted, acknowledged);
     const closedAt = saved?.closedAt ?? null;
     const stageCleared =
       closedAt !== null &&
@@ -94,8 +105,10 @@ async function withSettlementRetry<T>(
 
 export function createStockSendPreparation(
   database: () => OpenedDatabase,
+  clock: RetryClock = systemClock,
+  newAttemptId: () => string = randomUUID,
 ): StockDependencies["prepareSend"] {
-  return (id, { kinds, stockIds, expectedProviderRevision = 0, clientRequestId }, attempt) =>
+  return (id, { kinds, stockIds, expectedProviderRevision = 0 }, operationId) =>
     withSettlementRetry(() => {
       const opened = database();
       return transaction(opened, (tx): StockSendPreparation => {
@@ -114,54 +127,69 @@ export function createStockSendPreparation(
             status: "refused",
             error: { code: "conflict", message: "スレッドからはストックを送れません。" },
           };
+        const operation =
+          operationId === undefined ? undefined : stockSendOperation(tx, operationId);
+        const saved = operation?.read();
+        if (saved === null)
+          return {
+            status: "refused",
+            error: { code: "internal", message: expiredStockSendMessage },
+          };
+        const previous = saved && stockSendReceipt(tx, saved.attemptId, id);
+        if (saved && previous?.settle(false))
+          return { status: "received", attemptId: saved.attemptId };
+
         const revision = readProviderRevision(opened.sqlite, id);
         const stale: StockSendPreparation = {
           status: "refused",
           error: { code: "conflict", message: staleProviderMessage },
         };
-        if (revision !== expectedProviderRevision) return stale;
-        const selection =
-          clientRequestId === undefined
-            ? { kinds, stockIds, expectedProviderRevision }
-            : stockSendReceipt(tx, attempt, id).selectStock(() => {
-                const requested = stockIds === undefined ? null : new Set(stockIds);
-                const selected = tx
-                  .select({ id: stockItems.id, kind: stockItems.kind })
-                  .from(stockItems)
-                  .where(and(eq(stockItems.conversationId, id), eq(stockItems.state, "stocked")))
-                  .all()
-                  .filter(
-                    (item) =>
-                      (kinds === "all" ||
-                        item.kind === (kinds === "questions" ? "question" : "instruction")) &&
-                      (requested === null || requested.has(item.id)),
-                  )
-                  .map((item) => item.id);
-                return { kinds, stockIds: selected, expectedProviderRevision };
-              });
-        if (selection === null)
-          return {
-            status: "refused",
-            error: { code: "internal", message: expiredStockSendMessage },
-          };
-        if (selection.expectedProviderRevision !== revision) return stale;
+        if (
+          revision !== expectedProviderRevision ||
+          (saved && saved.expectedProviderRevision !== revision)
+        )
+          return stale;
+
+        let selected = saved;
+        if (operation && !saved) {
+          const requested = stockIds === undefined ? null : new Set(stockIds);
+          const ids = tx
+            .select({ id: stockItems.id, kind: stockItems.kind })
+            .from(stockItems)
+            .where(and(eq(stockItems.conversationId, id), eq(stockItems.state, "stocked")))
+            .all()
+            .filter(
+              (item) =>
+                (kinds === "all" ||
+                  item.kind === (kinds === "questions" ? "question" : "instruction")) &&
+                (requested === null || requested.has(item.id)),
+            )
+            .map((item) => item.id);
+          selected = operation.save(
+            { kinds, stockIds: ids, expectedProviderRevision },
+            newAttemptId(),
+          );
+        }
+        if (operation && saved && previous?.isCancelled())
+          selected = operation.replaceAttempt(saved, newAttemptId());
+
         return {
           status: "ready",
           input: {
-            kinds: selection.kinds,
-            stockIds: selection.stockIds,
-            attempt_id: attempt,
+            kinds: selected?.kinds ?? kinds,
+            stockIds: selected?.stockIds ?? stockIds,
+            attempt_id: selected?.attemptId ?? newAttemptId(),
             ...(revision === 0 ? {} : { expectedProviderRevision: revision }),
           },
         };
       });
-    }, systemClock);
+    }, clock);
 }
 
 export function createStockSendSettlement(
   database: () => OpenedDatabase,
   clock: RetryClock = systemClock,
 ): StockDependencies["settleSend"] {
-  return (id, attemptId, interrupted) =>
-    withSettlementRetry(() => settle(database(), id, attemptId, interrupted), clock);
+  return (id, attemptId, interrupted, acknowledged) =>
+    withSettlementRetry(() => settle(database(), id, attemptId, interrupted, acknowledged), clock);
 }

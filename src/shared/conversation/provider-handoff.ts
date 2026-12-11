@@ -1,5 +1,14 @@
 export type HandoffMessage = { speaker: "開発者" | "AI"; text: string };
 
+export function hasHandoffMessage(messages: Iterable<HandoffMessage>): boolean {
+  const iterator = messages[Symbol.iterator]();
+  try {
+    return iterator.next().done !== true;
+  } finally {
+    iterator.return?.();
+  }
+}
+
 export function capHandoff(newestFirst: Iterable<HandoffMessage>) {
   let remaining = 24_000;
   const recent: (HandoffMessage & { truncated: boolean })[] = [];

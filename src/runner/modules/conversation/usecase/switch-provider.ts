@@ -1,6 +1,6 @@
 import { err, ok } from "neverthrow";
 import { unavailableRunnerError } from "../../../../shared/ipc";
-import { capHandoff } from "../../../../shared/conversation/provider-handoff";
+import { capHandoff, hasHandoffMessage } from "../../../../shared/conversation/provider-handoff";
 import type { Provider } from "../../../../shared/provider";
 import {
   providerFirstPromptMessage,
@@ -81,18 +81,21 @@ export function switchProvider(
 function pendingHandoff(runtime: ConversationRuntime, id: string) {
   const revision = runtime.store.providerRevision(id);
   return revision > 0 && !runtime.store.hasProviderTurn(id, revision)
-    ? capHandoff(runtime.store.providerHandoff(id, revision))
+    ? runtime.store.providerHandoff(id, revision)
     : [];
 }
 
 export function providerCommandBlocked(runtime: ConversationRuntime, id: string, text: string) {
-  return text.trimStart().startsWith("/") && pendingHandoff(runtime, id).length > 0;
+  return text.trimStart().startsWith("/") && hasHandoffMessage(pendingHandoff(runtime, id));
 }
 
 export function providerPrompt(runtime: ConversationRuntime, id: string, text: string) {
-  const history = pendingHandoff(runtime, id);
+  if (text.trimStart().startsWith("/"))
+    return providerCommandBlocked(runtime, id, text)
+      ? err(conflict(providerFirstPromptMessage))
+      : ok(text);
+  const history = capHandoff(pendingHandoff(runtime, id));
   if (!history.length) return ok(text);
-  if (text.trimStart().startsWith("/")) return err(conflict(providerFirstPromptMessage));
   const quotes = history
     .map(
       ({ speaker, text, truncated }) =>

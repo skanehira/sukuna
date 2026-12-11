@@ -269,6 +269,7 @@ test("（US-088）スマホからプロバイダーを切り替えると、同�
     const pcDialog = pc.getByRole("dialog", { name: "会話の設定" });
     const pcSelect = pcDialog.getByRole("combobox", { name: "プロバイダー" });
     await expect(pcSelect).toBeEnabled();
+    await expect(pcSelect).toHaveValue("claude");
 
     await page.goto(url);
     await page.getByRole("button", { name: "この会話", exact: true }).click();
@@ -285,8 +286,9 @@ test("（US-088）スマホからプロバイダーを切り替えると、同�
     await settings.getByRole("button", { name: "閉じる" }).click();
     await expect(settings).toBeHidden();
     await expect(
-      page.getByText("プロバイダーを Codex に切り替えました", { exact: true }),
+      page.locator('[data-event-type="provider_changed"]').filter({ hasText: "Codex" }),
     ).toBeVisible();
+    await expect(page.getByText("Codex", { exact: true })).toBeVisible();
     await capture(page, "phone で会話に戻ると切り替えの区切りが出る");
   } finally {
     await desktop.close();

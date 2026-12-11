@@ -2,6 +2,8 @@ import { z } from "zod";
 import { runStateSchema } from "./events";
 import { providerRevisionSchema } from "./provider";
 
+export const unresolvedStockSendMessage =
+  "ストックの送信結果を確かめられませんでした。一覧を読み直してください。";
 export const expiredStockSendMessage =
   "ストックの送信結果の保存期限が切れました。一覧を読み直してください。";
 

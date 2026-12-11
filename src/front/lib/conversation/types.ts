@@ -60,7 +60,9 @@ export type Project = {
   issues: { id: string; number: number; title: string; state: string }[];
 };
 export type EventsPage = { events: Event[]; lastSeq: number; hasMore: boolean };
-export type MessageResult = { result: "delivered" | "queued"; queueItem: QueueItem | null };
+export type MessageResult =
+  | { result: "delivered"; queueItem: null; deliveredSeq?: number }
+  | { result: "queued"; queueItem: QueueItem | null };
 export type ConversationApi = {
   get(this: void, id: string): Promise<Snapshot>;
   events(this: void, id: string, after: number): Promise<EventsPage>;

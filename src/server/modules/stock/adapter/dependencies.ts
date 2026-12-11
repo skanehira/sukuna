@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { stockSendResponseSchema } from "../../../../shared/stock";
 import { releaseReservationSchema, threadProposalIpcResponseSchema } from "../../../../shared/ipc";
@@ -52,19 +52,10 @@ export function createStockDependencies(options: {
   return {
     repository: createStockRepository(() => options.database().db),
     readFile: (id, path) => readFile({ kind: "conversation", id }, path, options.workspace),
-    stockSendAttempt: (id, clientRequestId) => {
-      if (clientRequestId === undefined) return randomUUID();
-      const hash = createHash("sha256")
+    stockSendOperationId: (id, clientRequestId) =>
+      createHash("sha256")
         .update(JSON.stringify([id, clientRequestId]))
-        .digest("hex");
-      return [
-        hash.slice(0, 8),
-        hash.slice(8, 12),
-        "8" + hash.slice(13, 16),
-        "8" + hash.slice(17, 20),
-        hash.slice(20, 32),
-      ].join("-");
-    },
+        .digest("hex"),
     prepareSend: createStockSendPreparation(options.database),
     send: (id, input) =>
       forward(

@@ -3776,3 +3776,23 @@ describe("（US-015）送った発言の取り消し", () => {
     });
   });
 });
+
+it.each([{ key: "Escape" }, { key: "[", ctrlKey: true }])(
+  "会話の設定は $key で閉じ、開く前のウィンドウに戻る",
+  async (key) => {
+    await mount();
+    const view = main();
+    view.focus();
+    fireEvent.click(screen.getByRole("button", { name: "会話の設定" }));
+    const dialog = screen.getByRole("dialog", { name: "会話の設定" });
+    const close = within(dialog).getByRole("button", { name: "閉じる" });
+    const select = within(dialog).getByRole("combobox", { name: "プロバイダー" });
+    fireEvent.keyDown(dialog, { key: "Tab" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(select).toHaveFocus();
+    await act(async () => fireEvent.keyDown(select, key));
+    expect(dialog).not.toBeInTheDocument();
+    expect(view.contentDOM).toHaveFocus();
+  },
+);

@@ -3,6 +3,7 @@ import { providerNames, providerSchema, type Provider } from "../../../shared/pr
 import { providerFirstPromptMessage } from "../../../shared/conversation/provider-switch";
 import type { ConversationStore } from "../../lib/conversation/conversation-store";
 import type { BufferController, FeatureModal } from "../../buffer/controller";
+import { eventKey } from "../../buffer/keymap/notation";
 
 const heading = "会話の設定";
 
@@ -61,7 +62,7 @@ export function openConversationSettings(store: ConversationStore, controller: B
       </div>
     ),
     receiveKey(event) {
-      if (event.key === "Escape") {
+      if (eventKey(event) === "<Esc>") {
         event.preventDefault();
         close();
       } else if (event.key === "Tab") {

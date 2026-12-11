@@ -3,6 +3,7 @@ import { staleProviderMessage } from "../../../shared/conversation/provider-swit
 import { ConversationApiError } from "../conversation/api";
 import {
   expiredStockSendMessage,
+  unresolvedStockSendMessage,
   type Quote,
   type StockItem,
   type StockSendInput,
@@ -18,9 +19,11 @@ import type { QuoteSource } from "./quote";
 
 type StockKind = StockItem["kind"];
 type ChangeArea = "stock" | "threads";
+type Destination = { provider?: Provider; providerRevision?: number };
 export type QuoteSources = (lines: readonly LineInfo[]) => QuoteSource | readonly QuoteSource[];
 type State = {
   items: StockItem[];
+  destination?: Destination;
   threads: Thread[];
   draft?: { quote: Quote; token: object };
   placement?: { id: string };
@@ -61,11 +64,14 @@ export class StockSession {
   private readonly listeners = new Set<() => void>();
   private stockRevision = 0;
   private threadsRevision = 0;
+  private readonly expiredSends = new Set<StockSendInput>();
+  private reloadBeforeSend: string | undefined;
   private readonly sends = new Map<
     StockSendInput["kinds"],
     {
       input: StockSendInput;
       selection: Set<string>;
+      needsReconciliation?: true;
     }
   >();
 
@@ -76,7 +82,7 @@ export class StockSession {
   private readonly completion?: ConversationCompletion;
 
   private readonly provider?: {
-    current(): { provider?: Provider; providerRevision?: number } | null | undefined;
+    current(): Destination | null | undefined;
     sync(error: unknown): Promise<unknown> | undefined;
   };
 
@@ -120,12 +126,17 @@ export class StockSession {
     const revision = ++this.stockRevision;
     try {
       const items = await this.api.list(this.id);
-      if (revision === this.stockRevision)
+      if (revision === this.stockRevision) {
+        for (const [kind, pending] of this.sends)
+          if (this.expiredSends.has(pending.input)) this.sends.delete(kind);
+        this.expiredSends.clear();
+        this.reloadBeforeSend = undefined;
         this.publish({
           items,
           loaded: { ...this.state.loaded, stock: true },
           errors: { ...this.state.errors, stock: undefined },
         });
+      }
     } catch (error) {
       if (revision === this.stockRevision)
         this.publish({ errors: { ...this.state.errors, stock: errorMessage(error) } });
@@ -250,12 +261,27 @@ export class StockSession {
     this.adopt(await this.api.restore(id));
   }
 
-  providerName(): string | undefined {
-    const current = this.provider?.current();
-    return current?.provider ? providerNames[current.provider] : undefined;
+  adoptDestination({ provider, providerRevision }: Destination) {
+    const previous = this.state.destination;
+    if ((providerRevision ?? 0) < (previous?.providerRevision ?? 0)) return;
+    if (
+      previous &&
+      previous.provider === provider &&
+      previous.providerRevision === providerRevision
+    )
+      return;
+    this.publish({ destination: { provider, providerRevision } });
   }
 
-  async send(kinds: StockSendInput["kinds"]) {
+  async send(
+    kinds: StockSendInput["kinds"],
+    displayed = this.state.destination ?? this.provider?.current(),
+  ) {
+    const reloadReason = this.reloadBeforeSend;
+    if (reloadReason) {
+      await this.load("stock");
+      throw new Error(reloadReason);
+    }
     const selection = this.state.items
       .filter(
         (item) =>
@@ -265,8 +291,11 @@ export class StockSession {
       )
       .map(({ id, text }) => JSON.stringify([id, text]));
     let pending = this.sends.get(kinds);
-    if (!pending || !selection.every((item) => pending!.selection.has(item))) {
-      const expectedProviderRevision = this.provider?.current()?.providerRevision;
+    if (
+      !pending ||
+      (!pending.needsReconciliation && !selection.every((item) => pending!.selection.has(item)))
+    ) {
+      const expectedProviderRevision = displayed?.providerRevision;
       pending = {
         input: {
           kinds,
@@ -281,9 +310,15 @@ export class StockSession {
       if (this.sends.get(kinds) === pending) this.sends.delete(kinds);
     };
     const result = await this.api.send(this.id, pending.input).catch(async (error: unknown) => {
-      if (error instanceof ConversationApiError && error.message === expiredStockSendMessage) {
+      if (
+        error instanceof ConversationApiError &&
+        error.code === "internal" &&
+        (error.message === expiredStockSendMessage || error.message === unresolvedStockSendMessage)
+      ) {
+        this.reloadBeforeSend = error.message;
+        if (error.message === expiredStockSendMessage) this.expiredSends.add(pending.input);
+        else pending.needsReconciliation = true;
         await this.load();
-        forget();
       } else if (
         error instanceof ConversationApiError &&
         (error.status < 500 || error.code === "worktree_failed")

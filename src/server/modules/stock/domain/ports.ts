@@ -55,22 +55,24 @@ export type ThreadFinishStore = {
   deleteDraft(id: string): void;
 };
 export type StockSendPreparation =
-  | { status: "ready"; input: StockSendIpcInput }
+  | { status: "ready"; input: StockSendIpcInput & { attempt_id: string } }
+  | { status: "received"; attemptId: string }
   | { status: "refused"; error: StockError };
 export type StockDependencies = {
   repository: StockRepositoryPort;
   readFile(id: string, path: string): Promise<Result<FileContentResponse, StockError>>;
-  stockSendAttempt(id: string, clientRequestId?: string): string;
+  stockSendOperationId(id: string, clientRequestId: string): string;
   prepareSend(
     id: string,
     input: StockSendInput,
-    attemptId: string,
+    operationId?: string,
   ): Promise<Result<StockSendPreparation, StockError>>;
   send(id: string, input: StockSendIpcInput): Promise<Result<StockSendResponse, StockError>>;
   settleSend(
     id: string,
     attemptId: string,
     interrupted: boolean,
+    acknowledged?: StockSendResponse,
   ): Promise<
     Result<
       { recovered: StockSendResponse | null; reopened: boolean; stageCleared: boolean },

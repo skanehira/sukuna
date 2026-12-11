@@ -298,11 +298,13 @@ const sendLabels: [StockSendInput["kinds"], string][] = [
 export function StockSheet({
   session,
   title,
+  providerRevision,
   onClose,
   notify,
 }: {
   session: StockSession;
   title: string;
+  providerRevision?: number;
   onClose: () => void;
   notify: (text: string) => void;
 }) {
@@ -361,7 +363,9 @@ export function StockSheet({
             className="h-11 flex-1 rounded border border-line text-[13px] font-bold disabled:opacity-50"
             onClick={() => {
               setSending(true);
-              void run(() => session.send(kinds)).finally(() => setSending(false));
+              void run(() => session.send(kinds, { providerRevision })).finally(() =>
+                setSending(false),
+              );
             }}
           >
             {text}

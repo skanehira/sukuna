@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { OpenedDatabase } from "./db/open";
 import { settings } from "./db/schema";
-import { isRetryableStockSendAttempt, unavailableRunnerError } from "./ipc";
+import { unavailableRunnerError } from "./ipc";
 import type { StockSendInput, StockSendResponse } from "./stock";
 
 type Storage = Pick<OpenedDatabase["db"], "select" | "insert" | "update" | "delete" | "get">;
@@ -11,6 +11,7 @@ type InstructionReceipt = {
   closedAt: number | null;
 };
 type Selection = Required<Pick<StockSendInput, "kinds" | "stockIds" | "expectedProviderRevision">>;
+type Operation = Selection & { attemptId: string; expiresAt: number };
 type Plan = {
   conversationId: string;
   cancelled: boolean;
@@ -24,14 +25,51 @@ type Outcome = (
 
 const scope = "runner-stock-send:";
 const retainForMs = 60_000;
+const now = sql`unixepoch('subsec') * 1000`;
+const expiresAt = (db: Storage) =>
+  db.get<{ expiresAt: number }>(sql`SELECT ${now} + ${retainForMs} AS expiresAt`)!.expiresAt;
+
+function activeSetting(db: Storage, key: string) {
+  return db
+    .select({ value: settings.value })
+    .from(settings)
+    .where(and(eq(settings.key, key), sql`json_extract(${settings.value}, '$.expiresAt') > ${now}`))
+    .get()?.value;
+}
+
+export function stockSendOperation(db: Storage, operationId: string) {
+  const key = scope + operationId + ":selection";
+  const marker = "runner-stock-operation:" + operationId;
+  return {
+    read(): Operation | null | undefined {
+      const saved = activeSetting(db, key) as Operation | undefined;
+      if (saved) return saved;
+      return db.select({ key: settings.key }).from(settings).where(eq(settings.key, marker)).get()
+        ? null
+        : undefined;
+    },
+    save(selection: Selection, attemptId: string) {
+      const operation: Operation = { ...selection, attemptId, expiresAt: expiresAt(db) };
+      db.insert(settings)
+        .values([
+          { key: marker, value: true },
+          { key, value: operation },
+        ])
+        .run();
+      return operation;
+    },
+    replaceAttempt(operation: Operation, attemptId: string) {
+      const next = { ...operation, attemptId };
+      db.update(settings).set({ value: next }).where(eq(settings.key, key)).run();
+      return next;
+    },
+  };
+}
 
 export function stockSendReceipt(db: Storage, attemptId: string, conversationId: string) {
   const key = scope + attemptId;
   const outcomePrefix = key + ":outcome:";
   const questionKey = key + ":questions";
-  const selectionKey = key + ":selection";
-  const operationKey = "runner-stock-operation:" + attemptId;
-  const now = sql`unixepoch('subsec') * 1000`;
   const prune = () =>
     db
       .delete(settings)
@@ -42,24 +80,7 @@ export function stockSendReceipt(db: Storage, attemptId: string, conversationId:
         ),
       )
       .run();
-  const expiresAt = () =>
-    db.get<{ expiresAt: number }>(sql`SELECT ${now} + ${retainForMs} AS expiresAt`)!.expiresAt;
-  const value = (key: string) =>
-    db.select({ value: settings.value }).from(settings).where(eq(settings.key, key)).get()?.value;
-  const activeValue = (key: string) =>
-    db
-      .select({ value: settings.value })
-      .from(settings)
-      .where(
-        and(eq(settings.key, key), sql`json_extract(${settings.value}, '$.expiresAt') > ${now}`),
-      )
-      .get()?.value;
-  const plan = () => activeValue(key) as Plan | undefined;
-  const selection = () => activeValue(selectionKey) as Selection | undefined;
-  const selectionExpired = () =>
-    isRetryableStockSendAttempt(attemptId) &&
-    ((value(key) !== undefined && plan() === undefined) ||
-      (value(operationKey) !== undefined && selection() === undefined));
+  const plan = () => activeSetting(db, key) as Plan | undefined;
   const insertPlan = (planExpiresAt: number, cancelled: boolean) =>
     db
       .insert(settings)
@@ -94,49 +115,12 @@ export function stockSendReceipt(db: Storage, attemptId: string, conversationId:
   const outcomes = sql`${settings.key} GLOB ${outcomePrefix + "*"}`;
   const readOutcomes = () =>
     db.select({ value: settings.value }).from(settings).where(outcomes).all();
-  const hasAcceptedOutcome = () =>
-    readOutcomes().some(({ value }) => {
-      const result = value as Outcome;
-      return result.kind !== "question" || result.accepted.ok;
-    });
 
   return {
-    selectStock(select: () => Selection): Selection | null {
-      if (selectionExpired()) return null;
-      const saved = selection();
-      if (saved) return saved;
-      const selected = select();
-      db.insert(settings)
-        .values([
-          { key: operationKey, value: conversationId },
-          { key: selectionKey, value: { ...selected, expiresAt: expiresAt() } },
-        ])
-        .run();
-      return selected;
-    },
-    selectionExpired,
     start(questionIds: string[]) {
-      if (selectionExpired()) return false;
       prune();
-      const planExpiresAt = expiresAt();
-      if (!insertPlan(planExpiresAt, false)) {
-        const previous = plan();
-        if (
-          !isRetryableStockSendAttempt(attemptId) ||
-          previous?.conversationId !== conversationId ||
-          !previous.cancelled ||
-          hasAcceptedOutcome()
-        )
-          return false;
-        db.update(settings)
-          .set({
-            value: { conversationId, cancelled: false, expiresAt: planExpiresAt } satisfies Plan,
-          })
-          .where(eq(settings.key, key))
-          .run();
-        db.delete(settings).where(eq(settings.key, questionKey)).run();
-        db.delete(settings).where(outcomes).run();
-      }
+      const planExpiresAt = expiresAt(db);
+      if (!insertPlan(planExpiresAt, false)) return false;
       db.insert(settings)
         .values({
           key: questionKey,
@@ -146,6 +130,10 @@ export function stockSendReceipt(db: Storage, attemptId: string, conversationId:
       return true;
     },
     isActive,
+    isCancelled() {
+      const saved = plan();
+      return saved?.conversationId === conversationId && saved.cancelled;
+    },
     instructions(instructions: StockSendResponse["instructions"], closedAt: number | null) {
       record("instructions", { kind: "instructions", accepted: { instructions, closedAt } });
     },
@@ -155,12 +143,12 @@ export function stockSendReceipt(db: Storage, attemptId: string, conversationId:
     complete(response: StockSendResponse) {
       record("complete", { kind: "complete", accepted: response });
     },
-    settle(cancel: boolean) {
+    settle(cancel: boolean, acknowledged?: StockSendResponse) {
       const savedPlan = plan();
       if (!savedPlan) {
-        if (cancel && !selectionExpired()) {
+        if (cancel) {
           prune();
-          insertPlan(expiresAt(), true);
+          insertPlan(expiresAt(db), true);
         }
         return null;
       }
@@ -169,6 +157,18 @@ export function stockSendReceipt(db: Storage, attemptId: string, conversationId:
         db.update(settings)
           .set({ value: { ...savedPlan, cancelled: true } })
           .where(eq(settings.key, key))
+          .run();
+      if (acknowledged)
+        db.insert(settings)
+          .values({
+            key: outcomePrefix + "complete",
+            value: {
+              kind: "complete",
+              accepted: acknowledged,
+              expiresAt: savedPlan.expiresAt,
+            } satisfies Outcome,
+          })
+          .onConflictDoNothing()
           .run();
       const results = readOutcomes();
       let instructions: InstructionReceipt = {
@@ -185,6 +185,7 @@ export function stockSendReceipt(db: Storage, attemptId: string, conversationId:
         else complete = result.accepted;
       }
       if (complete) return { closedAt: instructions.closedAt, response: complete };
+      if (!cancel && !savedPlan.cancelled) return null;
       if (
         instructions.instructions.count === 0 &&
         ![...questions.values()].some((entry) => entry.ok)
