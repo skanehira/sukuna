@@ -1,3 +1,4 @@
+import { cliMessageSchema, cliSessionSchema } from "./conversation/cli-session";
 import { modelInfoSchema, providerSchema } from "./provider";
 import { z } from "zod";
 import { hunkSchema, questionsSchema } from "./events";
@@ -96,6 +97,15 @@ const sessionSchema = z.object({
 
 export const agentScriptSchema = z.object({
   models: z.array(modelInfoSchema).default([]),
+  cli_sessions: z
+    .array(
+      cliSessionSchema.extend({
+        provider: providerSchema,
+        cwd: z.string(),
+        messages: z.array(cliMessageSchema),
+      }),
+    )
+    .default([]),
   session: sessionSchema.optional(),
   sessions: z
     .object({

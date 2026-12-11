@@ -84,7 +84,7 @@ export class ScriptedAgent implements AgentPort {
     requestId: string;
     decision: import("../domain/agent-port").PermissionDecision;
   }[] = [];
-  readonly sent: { sessionId: string; text: string }[] = [];
+  readonly sent: { sessionId: string; text: string; additionalContext?: string }[] = [];
   readonly stoppedTasks: string[] = [];
   private finishers = new Set<(taskId: string) => boolean>();
   private progressors = new Set<(taskId: string) => boolean>();
@@ -552,8 +552,12 @@ export class ScriptedAgent implements AgentPort {
     this.progressors.add(progressor);
     return {
       output,
-      send: ({ text, uuid }) => {
-        this.sent.push({ sessionId: params.sessionId, text });
+      send: ({ text, uuid, additionalContext }) => {
+        this.sent.push({
+          sessionId: params.sessionId,
+          text,
+          ...(additionalContext && { additionalContext }),
+        });
         const rule = this.script.rules.find(
           (r) =>
             (r.provider === undefined || r.provider === params.provider) &&

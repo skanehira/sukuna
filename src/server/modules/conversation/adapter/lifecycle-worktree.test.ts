@@ -778,3 +778,34 @@ describe("結合 (作り直し)", () => {
     });
   });
 });
+
+it("CLI の引き継ぎに使った worktree は、最後の別の会話を閉じて引き継いだ会話を削除しても残る", async () => {
+  const f = await fixture();
+  const imported = await f.start({ kind: "new_worktree", name: "imported" });
+  const other = await f.start({ kind: "worktree", worktreeId: imported.worktreeId });
+  f.serverDb.sqlite
+    .prepare("UPDATE worktrees SET keep_after_conversation=1 WHERE id=?")
+    .run(imported.worktreeId);
+  f.serverDb.sqlite
+    .prepare(
+      "INSERT INTO cli_session_imports (id, project_id, provider, source_session_id, fork_session_id, conversation_id, state) VALUES ('import','p','codex','original','fork',?,'imported')",
+    )
+    .run(imported.id);
+
+  expect(await f.close(imported.id)).toEqual({ status: 200, body: { closedAt, worktree: null } });
+  expect(await f.close(other.id)).toEqual({ status: 200, body: { closedAt, worktree: null } });
+  expect(await f.request("DELETE", `/conversations/${imported.id}`)).toEqual({
+    status: 200,
+    body: { deleted: [imported.id] },
+  });
+
+  expect(f.fake.worktreePaths(f.project)).toContain(imported.path);
+  expect(f.removedAt(imported.worktreeId)).toEqual({ removed_at: null });
+  expect(
+    f.serverDb.sqlite
+      .prepare(
+        "SELECT state, conversation_id, fork_session_id FROM cli_session_imports WHERE id='import'",
+      )
+      .get(),
+  ).toEqual({ state: "detached", conversation_id: null, fork_session_id: "fork" });
+});

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
+  cliSessionImports,
   conversations,
   issues,
   notifications,
@@ -185,6 +186,10 @@ export function createLifecycleRepository(database: () => OpenedDatabase): Lifec
         .where(
           and(eq(notifications.targetKind, "conversation"), inArray(notifications.targetId, ids)),
         )
+        .run();
+      db.update(cliSessionImports)
+        .set({ conversationId: null, state: "detached" })
+        .where(inArray(cliSessionImports.conversationId, ids))
         .run();
       db.delete(conversations).where(inArray(conversations.id, ids)).run();
       db.delete(settings)

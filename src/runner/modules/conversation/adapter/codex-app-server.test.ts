@@ -1516,3 +1516,239 @@ it("切り替えの確認は同じ接続で最後のページまで読み、実�
     session.close();
   }
 });
+
+it("Codex の CLI 一覧には TUI と CLI の履歴だけを含め、アカウントとアーカイブ条件を指定する", async () => {
+  const metadata = { cwd: "/project", updatedAt: 25, preview: "冒頭", name: null };
+  const { agent, connections } = setup({
+    "thread/list": (params) =>
+      (params as { cursor?: string }).cursor === "next"
+        ? {
+            data: [
+              {
+                cwd: "/project",
+                updatedAt: 24,
+                preview: "省略時の題名",
+                id: "unnamed",
+                source: "cli",
+              },
+            ],
+          }
+        : {
+            data: [
+              { ...metadata, id: "legacy", source: "cli", originator: "codex", name: "題名" },
+              { ...metadata, id: "interactive", source: "vscode", originator: "codex-tui" },
+              { ...metadata, id: "editor", source: "vscode", originator: "codex-vscode" },
+            ],
+            nextCursor: "next",
+          },
+  });
+  expect(await agent.cliHistory.list("before")).toEqual({
+    sessions: [
+      { id: "legacy", cwd: "/project", title: "題名", lastActivityAt: 25000 },
+      { id: "interactive", cwd: "/project", title: "冒頭", lastActivityAt: 25000 },
+    ],
+    nextCursor: "next",
+  });
+  expect(connections[0].calls.find(({ method }) => method === "thread/list")?.params).toEqual({
+    cursor: "before",
+    sourceKinds: ["cli", "vscode"],
+    currentAccountOnly: true,
+    archived: false,
+  });
+  expect(await agent.cliHistory.list("next")).toEqual({
+    sessions: [{ id: "unnamed", cwd: "/project", title: "省略時の題名", lastActivityAt: 24000 }],
+    nextCursor: null,
+  });
+});
+
+it.each([
+  { createdAt: 25, updatedAt: 25, startedAt: { unixMilliseconds: 25_123 } },
+  { createdAt: 25, updatedAt: 30, startedAt: { unixMilliseconds: 25_123 } },
+  { createdAt: 26, updatedAt: 30, startedAt: { unixMilliseconds: 25_123 } },
+  { createdAt: 24, updatedAt: 30, startedAt: { unixSeconds: 24 } },
+  { createdAt: undefined, updatedAt: 30, startedAt: undefined },
+])(
+  "Codex の作成時刻を精度とともに渡し、一覧表示には更新時刻を渡す ($createdAt / $updatedAt)",
+  async ({ createdAt, updatedAt, startedAt }) => {
+    const id = "00000000-6223-7000-8000-000000000000";
+    const { agent } = setup({
+      "thread/list": () => ({
+        data: [
+          {
+            id,
+            cwd: "/project",
+            name: "履歴",
+            preview: "本文",
+            source: "cli",
+            createdAt,
+            updatedAt,
+          },
+        ],
+      }),
+    });
+    const { sessions } = await agent.cliHistory.list();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]?.lastActivityAt).toBe(updatedAt * 1000);
+    expect(sessions[0]?.startedAt).toEqual(startedAt);
+  },
+);
+
+it("Codex の履歴は全 item のページを時系列に読み、利用者と AI のテキストだけを返す", async () => {
+  const { agent, connections } = setup({
+    "thread/turns/list": (params) =>
+      (params as { cursor?: string }).cursor
+        ? { data: [{ items: [{ type: "agentMessage", text: "回答" }] }] }
+        : {
+            data: [
+              {
+                items: [
+                  {
+                    type: "userMessage",
+                    content: [
+                      { type: "text", text: "指示" },
+                      { type: "image", url: "ignored" },
+                    ],
+                  },
+                  { type: "subAgentActivity", text: "子の発言" },
+                  { type: "commandExecution", command: "ignored" },
+                ],
+              },
+            ],
+            nextCursor: "next",
+          },
+  });
+  expect(
+    await agent.cliHistory.messages({
+      id: "source",
+      cwd: "/project",
+      title: "履歴",
+      lastActivityAt: 1,
+    }),
+  ).toEqual([
+    { role: "user", text: "指示" },
+    { role: "assistant", text: "回答" },
+  ]);
+  expect(
+    connections[0].calls
+      .filter(({ method }) => method === "thread/turns/list")
+      .map(({ params }) => params),
+  ).toEqual([
+    { threadId: "source", cursor: null, sortDirection: "asc", itemsView: "full" },
+    { threadId: "source", cursor: "next", sortDirection: "asc", itemsView: "full" },
+  ]);
+});
+
+it("Codex CLI の分岐ではプロセスの終了より先に分岐 ID を通知し、終了を待ってから返す", async () => {
+  const reply = deferred<{ thread: { id: string } }>();
+  const closing = deferred<void>();
+  const closed = deferred<void>();
+  const { agent, connections } = setup({ "thread/fork": () => reply.promise });
+  const recordFork = vi.fn();
+  const completed = vi.fn();
+  const fork = agent.cliHistory
+    .fork(
+      { id: "source", cwd: "/project", title: "履歴", lastActivityAt: 1 },
+      "/project",
+      recordFork,
+    )
+    .then(completed);
+  connections[0].close.mockImplementation(() => {
+    closing.resolve();
+    return closed.promise;
+  });
+
+  try {
+    reply.resolve({ thread: { id: "forked" } });
+    await closing.promise;
+    expect(recordFork).toHaveBeenCalledExactlyOnceWith("forked");
+    expect(completed).not.toHaveBeenCalled();
+  } finally {
+    closed.resolve();
+    await fork;
+  }
+  expect(completed).toHaveBeenCalledExactlyOnceWith("forked");
+});
+
+it("CLI から分岐した Codex の再開では利用できるアプリのツールだけを専用 MCP に登録し、終了時に取り消す", async () => {
+  const app = new Hono();
+  let tokens = 0;
+  const bridge = createTimelineMcp(
+    "/runner.sock",
+    "/opt/relay.mjs",
+    "/opt/node",
+    () => "token-" + ++tokens,
+  );
+  bridge.register(app);
+  const { agent, connections } = setup({}, bridge);
+  const session = agent.open({ ...settings, resume: true, codexImportTools: true });
+  try {
+    expect((await session.initialized?.())?.isOk()).toBe(true);
+    const { calls, events } = connections[0];
+    const request = calls.find(({ method }) => method === "thread/resume")?.params as {
+      developerInstructions: string;
+      config: { mcp_servers: { sukuna_import: ReturnType<typeof bridge.open> } };
+    };
+    expect(request.developerInstructions).toBe("Use mcp__sukuna_import__create_issue");
+    const token = request.config.mcp_servers.sukuna_import.env[timelineMcpTokenKey]!;
+    const headers = { "x-sukuna-timeline-token": token };
+    const listed = await app.request("/timeline-mcp/tools", { headers });
+    expect(
+      ((await listed.json()) as { tools: Array<{ name: string }> }).tools.map(({ name }) => name),
+    ).toEqual(["create_issue"]);
+    const approve = (tool_name: string) =>
+      events.request("approval", "mcpServer/elicitation/request", {
+        threadId: "source",
+        serverName: "sukuna_import",
+        _meta: { codex_approval_kind: "mcp_tool_call", tool_name, tool_params: { title: "test" } },
+      });
+    expect(await approve("create_issue")).toEqual({ action: "accept", content: null, _meta: null });
+    expect(await approve("report_stage")).toEqual({
+      action: "decline",
+      content: null,
+      _meta: null,
+    });
+    const response = await app.request("/timeline-mcp/tools", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "create_issue", arguments: { title: " test " } }),
+    });
+    expect(await response.json()).toEqual({
+      content: [{ type: "text", text: '{"title":"test"}' }],
+      isError: false,
+      structuredContent: { sukunaAccepted: true },
+    });
+    session.close();
+    expect((await app.request("/timeline-mcp/tools", { headers })).status).toBe(401);
+  } finally {
+    session.close();
+  }
+});
+
+it("CLI 由来の親から分岐すると別の App Server に頼み、分岐先の書き込みプロセスが終了してから ID を返す", async () => {
+  const { agent, connections } = setup({ "thread/fork": () => ({ thread: { id: "fork" } }) });
+  const parent = agent.open({ ...settings, resume: true, codexImportTools: true });
+  const released = deferred<void>();
+  try {
+    await parent.initialized?.();
+    let settled = false;
+    const fork = agent
+      .fork("source", { dir: "/project", provider: "codex", codexImportTools: true })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
+    expect(connections).toHaveLength(2);
+    const writer = connections[1]!;
+    writer.close.mockReturnValue(released.promise);
+    await expect.poll(() => writer.close.mock.calls.length).toBe(1);
+    expect(settled).toBe(false);
+    released.resolve();
+    expect((await fork)._unsafeUnwrap()).toEqual({ sessionId: "fork" });
+    expect(writer.calls.find(({ method }) => method === "thread/fork")?.params).toMatchObject({
+      threadId: "source",
+    });
+  } finally {
+    released.resolve();
+    parent.close();
+  }
+});

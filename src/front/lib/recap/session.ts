@@ -254,9 +254,8 @@ export class RecapSession {
     if (!current()) return;
     const mounted = this.right !== null;
     this.mountReady = !mounted;
-    controller.openRight({ view: "recent", target: this.conversation.id });
+    controller.openRight({ view: "recent", target: this.conversation.id }, { focus });
     if (mounted) this.repaint();
-    if (!focus) controller.focus("main");
   }
   bindRight(handle: BufferHandle): void {
     this.right = handle;

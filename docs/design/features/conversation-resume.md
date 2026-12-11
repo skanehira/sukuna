@@ -21,7 +21,8 @@
 
 - 開発者が始めた Sukuna の会話と、Sukuna が動く端末に保存された CLI の対話履歴を探せる。
 - CLI の会話を開くと、元と同じプロバイダーで続きを送れる。
-- CLI の会話で使っていた作業場所が利用できればその場所を使い、利用できなければ同じプロジェクト内から選ぶ。
+- CLI の会話で使っていた worktree が消えたら、同じパスに作り直す。復元できなければ、そのプロジェクトに新しい worktree を作る。
+- 別の作業ディレクトリで続けるときは、再開後の最初の指示に作業場所の変更を添えて AI に伝える。
 
 ## 部品と設計手法
 
@@ -150,8 +151,12 @@ UI スケッチは `UI_SKETCH.html#screen=pc-home--resume-project`、`#screen=pc
 - Git worktree の一覧は、Git から読み取る。アプリの既存の worktree 一覧では未登録の worktree が登録されるため、検索のときはその登録処理を呼ばない。
 - ランナーは候補の作業場所を正規化し、登録したプロジェクトと同じ Git 管理領域を使う worktree か確かめる。worktree の中のサブディレクトリから始めた会話も含める。別のクローンや入れ子の別リポジトリは、名前やリモート URL が同じでも候補に入れない。
 - 元のディレクトリが無い場合は、このプロジェクトに登録済みだった作業場所と照合できる場合だけ候補に含める。作業場所の所属を確かめられない場合は候補に入れない。
+- 元の linked worktree を特定するときは、Git の登録が元の作業場所を指すことを確かめる。履歴の作成時刻より前に、ディレクトリと Git の登録が両方あれば、その checkout を使う。更新時刻は候補の並びと表示に使う。
+- 作成時刻で確かめられない場合は、アプリの worktree 登録から履歴の所属を照合する。登録があれば、作業場所の明示選択や worktree の作成で引き継げる。登録も無ければ候補から外す。
 - 両プロバイダーの候補 API ではディレクトリを指定せず、メタデータをページ単位で読む。指定した作業場所だけに絞ると、サブディレクトリから始めた会話や削除済み worktree の会話を拾えない場合がある。ランナーは所属を確かめ、一致した候補だけを画面へ返す。履歴本文は候補を選んだときに読む。
-- 表示と再開の対象は、両 CLI の対話で作り、通常の再開一覧に出る会話とする。Claude Code は `includeProgrammatic: false`、Codex は `sourceKinds: ["cli"]` と `currentAccountOnly: true` を指定する。アーカイブされた履歴は候補の外に置く。両方ともランナーの実行環境にある保存先を使う。
+- 表示と再開の対象は、両 CLI の対話で作り、通常の再開一覧に出る会話とする。ランナーの実行環境にある保存先を使い、アーカイブされた履歴は候補から外す。
+- Claude Code には `includeProgrammatic: false` を指定する。
+- Codex には `sourceKinds: ["cli", "vscode"]` と `currentAccountOnly: true` を指定する。ランナーは、応答の `source` が `cli` の履歴と、`source` が `vscode` で `originator` が `codex-tui` の履歴だけを対象にする。固定版の Codex CLI が共有 App Server を使って作った対話は、後者の組み合わせで返る。個別の読み取りと分岐の前にも同じ条件で照合する。
 - Sukuna が管理している会話のセッション識別子と一致する履歴は、元の Sukuna の候補だけを出す。すでに開いた CLI の履歴に対応する Sukuna の会話があれば、その会話を開く。スレッドや issue の作業用会話に対応する履歴は候補に加えない。
 - 3 種類の候補を同じ順位の規則で絞り込む。検索語が空なら、更新時刻の新しい順に並べる。CLI の読み込みが続いていれば、一覧の下に知らせを出す。追加の候補が届いても、選択中の候補とプレビューは保つ。
 - CLI の一方が失敗しても、ほかの候補と検索は使える。失敗した出どころの名前と「再試行」を出す。選んだプロジェクトを替えたときは、古い要求の応答を捨てる。
@@ -174,7 +179,7 @@ UI スケッチは `UI_SKETCH.html#screen=pc-home--resume-project`、`#screen=pc
 CLI の候補を決めたら、保存済みの発言を引き継いだ Sukuna の新しい会話を開く。Sukuna の会話を開いた時点では AI は指示待ちになり、続きを送ると同じプロバイダーで動く。元の CLI でも元の会話を使える。
 
 1. サーバーはプロジェクトが登録中か確かめる。同じ元の履歴からすでに Sukuna の会話を作っていれば、その識別子を返す。新たに引き継ぐ場合は、履歴の識別子とプロバイダーから、そのプロジェクトに属する会話か確かめる。
-2. ランナーは元の worktree が残っていれば、そのルートを作業場所にする。プロジェクトのディレクトリから始めた会話は、そのディレクトリを使う。元の worktree が消えているか自動フロー専用なら、そのプロジェクトで使える作業場所を選ぶ。選択前に分岐は作らない。
+2. ランナーは「引き継ぎ先の作業場所」に従って作業ディレクトリを決める。作業場所を用意できるまで分岐は作らない。
 3. ランナーは元の CLI 履歴を分岐する。Claude Code は `forkSession`、Codex は `thread/fork` を使う。Claude Code の履歴を探すパスと、続ける先の作業ディレクトリは別に指定する。元の worktree を使う場合、ファイルの変更は CLI と共有される。
 4. 分岐先から発言を読み、Sukuna で読める履歴として保存する。利用者と AI のテキストは、その後にプロバイダー側の保存期限が過ぎても Sukuna で読める。追加で保存するのは会話と発言であり、CLI の設定や裏で動いていた処理は取り込まない。
 5. 分岐先のセッション識別子、元の履歴の出どころ、作業場所、表示用の発言を一緒に確定する。その後、通常の会話画面を開く。次の指示から分岐先の識別子で再開する。
@@ -184,9 +189,29 @@ CLI の候補を決めたら、保存済みの発言を引き継いだ Sukuna �
 - 取り込んだ会話を削除するときは、元の CLI 履歴からその会話への関連も同時に外す。元の履歴が残っていれば、改めて Sukuna で開ける。Sukuna の分岐先だと把握できた識別子は、CLI の新しい候補から除く。
 - 選んだ CLI のプロバイダーを会話のプロバイダーにする。会話の登録処理にプロバイダーを明示して保存する。モデルと許可の扱いは、通常の会話で再開するときの規則を使う。
 - CLI の会話から引き継いだ既存の worktree は、会話を閉じたり削除したりしても残す。その扱いは worktree 自体に保存する。別の Sukuna の会話が最後に閉じられた場合も残す。
-- 引き継ぎに使う worktree は、既存の登録処理で識別子を解決してから、閉じる操作と同じ排他を取る。排他を取ってから所属と存在を再確認し、保護の印と会話の保存を同じ DB の取引で確定する。引き継ぎの完了か失敗まで排他を持つ。
+- 引き継ぎに使う worktree は、閉じる操作と同じ排他で確保する。排他を取った後もその checkout が存在し、同じ Git 管理領域に属するか確かめる。既存 worktree の保護と会話の保存は、同じトランザクションで確定する。引き継ぎの完了か失敗まで排他を持つ。
 - Codex の固定版の `thread/fork` と `thread/resume` に `dynamicTools` は無い。CLI 由来の Codex の会話では、ランナーが登録する会話ごとの MCP 経由で Sukuna のツールを使えるようにする。「Codex で計画のツールを渡す」で使う一時接続と取り消しを再利用する。ツールの登録先、指示に書く名前、会話の記録と許可の扱いは `features/provider.md`「アプリのツール」に従う。
 - 作業場所が無い、アクセスできない、履歴が消えた、分岐の作成や記録の保存が失敗した場合は、理由をモーダル内に出す。検索語と選択を保つ。要求を送った後にモーダルを閉じても、引き継ぎ処理は結果を確定する。応答が届いたら結果を知らせ、表示中の画面を移さない。
+
+#### 引き継ぎ先の作業場所
+
+ランナーは、選んだ履歴が現在のプロジェクトに属すると確かめてから、作業場所を決める。
+
+| 元の作業場所 | 引き継ぎ先 |
+| --- | --- |
+| プロジェクトのディレクトリ | プロジェクトのディレクトリを使う |
+| 有効な既存の worktree | その worktree のルートを使う |
+| 消失した worktree | 元のパスに作り直す。作り直せなければ、プロジェクトの既定ブランチから新しい worktree を作る |
+| 自動フロー専用の worktree | プロジェクトで使える作業場所を開発者が選ぶ |
+
+- 開発者が作業場所を選んだときは、その場所の所属と存在を確かめて使う。確認中に別の場所へ変わったときは、作業場所の選択へ戻す。
+- 同じパスへの復元には、`features/worktree-terminal.md`「消した worktree を作り直す」の作成場所と開始点の規則を使う。復元できるのは、プロジェクトの `.claude/worktrees/` の直下にあり、ファイルも Git の登録も残っていないパスである。アプリの登録が残っていれば、その登録を使って復元する。
+- 新しい worktree の名前と開始点は通常の worktree 作成と同じ規則で決める。作成に失敗した場合は理由を示し、分岐を作らない。Sukuna が作った worktree の片付けには、通常の会話の規則を使う。
+- worktree の作成先は空のディレクトリとして確保する。Git に作成を頼む前に、ディレクトリの実体、開始コミット、予約固有のロック理由を保存する。Git は worktree の登録と同時にその理由でロックする。
+- 作成結果を初めて確定するときは、ディレクトリの実体、Git のロック理由、予定したブランチと開始コミット、チェックアウト済みのインデックスを照合する。実体を記録してから、予約に対応するロックを解除する。再送では記録済みの実体を照合する。分岐前に別の checkout が予約先を使っていれば、予約を外して新しい worktree を作る。
+- 保存の直前に、分岐に使う checkout の実体をもう一度確かめる。置き換わっていれば分岐の識別子を残し、作業場所の選択へ戻す。開発者が別の場所を明示したときは、分岐前に確かめた元の履歴の所属と、同じプロバイダーで今も読めることを確認する。選択先も同じプロジェクトに属する有効な checkout なら、同じ分岐をその場所で再開できる。
+- 作業ディレクトリが変わった場合は、元のディレクトリを会話とともに保存する。ランナーは最初の指示に変更前後のディレクトリを添え、新しい場所で作業を続けるように伝える。Claude Code では、コマンドの解釈と画像付きの入力を保つため、`UserPromptSubmit` の追加コンテキストで渡す。
+- AI の番は開発者が続きを送ると始まる。会話には開発者が送った文をそのまま記録する。再開後に初めてモデルの応答が成功するまで、ランナーは指示を届けるときに作業場所の変更を添える。
 
 ## API
 
@@ -208,7 +233,7 @@ URL の `:source` には `claude` または `codex` を渡す。`:sessionId` は
 | `GET /api/projects/:id/cli-sessions/:source/:sessionId` | `{ messages: [{ role, text }] }` を返す。role は `user` または `assistant` とする |
 | `POST /api/projects/:id/cli-sessions/:source/:sessionId/open` | `{ workspace?, retryUnknownAttemptId? }` を受け取る。workspace は `{ kind: "project" }` か `{ kind: "worktree", worktreeId }`。成功すると `{ conversationId }` を返す |
 
-- プロジェクトか対象の履歴が無い場合は 404 で失敗する。元の作業場所が無くなったことを受理時に確認した場合は、作業場所を選び直せる応答を返す。
+- プロジェクトが登録されていない場合や、対象の履歴の所属を確かめられない場合は 404 で失敗する。確定中に元か選択先の作業場所が変わった場合は、作業場所を選び直せる応答を返す。
 - サーバーが返す識別子や文字列は、通常の会話の API と同様に値を検査して使う。画面からプロバイダーの保存パスや実行ディレクトリを直接指定する値は受け取らない。
 - 作業場所の選択が要るときは 409 `conflict` と `details.reason: "workspace_required"` を返す。分岐結果が不明なら、同じ応答コードに `details.reason: "fork_outcome_unknown"` と試行の `details.attemptId` を添える。
 
@@ -225,10 +250,11 @@ URL の `:source` には `claude` または `codex` を渡す。`:sessionId` は
 | 自動フローのコマンド名と復元時の案内 | UI | `src/front/lib/settings-workspace.tsx`、`src/front/lib/settings-restore.tsx` | 足す |
 | 既存の API の読み取りを使う | API クライアント | `src/front/lib/lifecycle/api.ts`、`src/front/lib/conversation/api.ts` | 足す |
 | CLI の候補・履歴・引き継ぎの API とランナーへの中継 | API ハンドラ、IPC | `src/server/modules/conversation/adapter/http.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
-| CLI 履歴の取得、所属と作業場所の照合、引き継ぎの処理 | ユースケース | `src/runner/modules/conversation/usecase/import-cli-session.ts` | 作る |
+| CLI 履歴の取得、所属と作業場所の照合、引き継ぎの処理 | ユースケース | `src/runner/modules/conversation/usecase/import-cli-session.ts`、`src/runner/modules/conversation/usecase/prepare-cli-worktree.ts` | 作る |
 | CLI 引き継ぎのモーダルの遷移 | UI | `src/front/lib/conversation/import-cli-transition.ts` | 作る |
 | CLI 履歴の一覧・記録・分岐と MCP の登録 | ランナーのアダプター | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/codex-app-server.ts` | 足す |
-| `cli_session_imports` の保存、会話と発言の書き込み、削除との連動 | ランナー、サーバー、共有 | `src/shared/db/schema.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/server/modules/conversation/adapter/lifecycle-repository.ts` | 足す |
+| 引き継ぎの試行と作業場所の予約、会話と発言の書き込み、削除との連動 | ランナー、サーバー、共有 | `src/shared/db/schema.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/server/modules/conversation/adapter/lifecycle-repository.ts` | 足す |
+| 最初の指示に作業場所の変更を添える | ランナー | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/codex-app-server.ts` | 足す |
 | CLI 由来の Codex 会話から作るスレッドのツール登録を引き継ぐ | ランナー | `src/runner/modules/conversation/usecase/fork.ts` | 足す |
 | `worktrees.keep_after_conversation` による自動削除の除外と worktree の登録 | サーバー、ランナー | `src/server/modules/workspace/usecase/remove-worktree.ts`、`src/server/modules/workspace/adapter/worktree-repository.ts` | 足す |
 
@@ -257,7 +283,8 @@ URL の `:source` には `claude` または `codex` を渡す。`:sessionId` は
 | （US-048）選んだプロジェクトの Sukuna・Claude Code・Codex CLI の会話が出どころ付きで並ぶ。どの候補も絞り込めて、選ぶと右で履歴を読める | E2E |
 | （US-048）CLI の候補を Sukuna で開くと保存済みの発言が表示される。続きを送ると、元と同じプロバイダーの分岐先に届く | 結合 |
 | （US-048）同じ CLI の履歴をもう一度選ぶと、取り込み済みの Sukuna の会話が開く | 結合 |
-| （US-048）CLI 履歴の作業場所が消えているときは、プロジェクト内の作業場所を選ぶまで分岐を作らない | 結合 |
+| （US-048）CLI 履歴の作業場所が消えているときは同じパスへ復元し、復元できなければ新しい worktree で分岐する | 結合 |
+| （US-048）別の作業ディレクトリへ引き継ぐと、最初の指示がその場所で実行され、変更前後のディレクトリが AI に届く | 結合 |
 | （US-048）CLI の会話を引き継いだ worktree は、その会話や同じ場所を使う別の会話を閉じたり削除したりしても残る | 結合 |
 | （US-048）別のプロジェクトの履歴は候補に出ない。一方の CLI の履歴を取得できなくても、取得できた候補を探せる | 結合 |
 
@@ -266,6 +293,8 @@ E2E 対象動線: （US-048）選んだプロジェクトの Sukuna・Claude Cod
 E2E 対象動線: （US-048）プロジェクトが決まっている画面で `:resume` を実行すると、そのプロジェクトだけの会話が左に並ぶ。題名の離れた文字で絞り込むと、右で履歴を読めて、Enter で選んだ会話に移れる
 
 E2E 対象動線: （US-048）プロジェクトが決まっていない画面から `:resume` を実行すると、先にプロジェクトを選べる。閉じた会話を開くと閉じた状態のまま表示され、続きを送るとその会話が再開する
+
+E2E 対象動線: （US-048）元の worktree を復元できない CLI 履歴を開くと、新しく作った worktree が会話の作業場所に表示される。その会話に続きを送れる
 
 モーダルと CLI の会話の引き継ぎの状態遷移は、モデルベースのテストでそれぞれの表と突き合わせる。検索は、正規化と小文字化を済ませた題名から文字を順に抜き出し、その題名が候補に入ることを property テストで確かめる。字の組み合わせで正規化の結果が変わらない文字を使う。無関係な題名が残らないことと、同順位が元の順を保つことも確かめる。
 
@@ -280,3 +309,5 @@ E2E 対象動線: （US-048）プロジェクトが決まっていない画面�
 | --- | --- |
 | Claude Agent SDK の CLI 履歴の一覧・本文・分岐 | [Claude Agent SDK TypeScript リファレンス](https://code.claude.com/docs/en/agent-sdk/typescript) と固定版 0.3.332 の型定義 |
 | Codex の保存済み履歴の一覧・番の読み取り・分岐 | [Codex App Server](https://learn.chatgpt.com/docs/app-server) と固定版 0.172.0 が出力したプロトコルのスキーマ |
+| Codex CLI の対話の出どころ | 2026-12-11 に固定版 0.172.0 の CLI で作った検証用の対話と、同じ版の App Server の `thread/list` の応答を照合。応答の `source` は `vscode`、`originator` は `codex-tui` |
+| Codex の分岐先への書き込み権 | 2026-12-11 に固定版 0.172.0 の App Server で確認。分岐を作ったプロセスの稼働中は、別のプロセスからの `thread/resume` が `already has an active writer` で失敗する。分岐専用のプロセスが終了したあとなら再開できる |

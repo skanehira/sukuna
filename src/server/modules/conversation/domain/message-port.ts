@@ -19,7 +19,7 @@ export type MessageDependencies = {
       method: string,
       path: string,
       input?: unknown,
-      options?: { missingRouteMessage: string },
+      options?: { missingRouteMessage: string; timeoutMs?: number },
     ): Promise<Result<{ status: number; body: unknown }, { code: string; message: string }>>;
   };
   repository: MessageRetractionReads & {

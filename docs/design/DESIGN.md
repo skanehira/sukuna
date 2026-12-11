@@ -174,8 +174,9 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | テーブル | 主な列 | 役割 |
 | --- | --- | --- |
 | `projects` | `id`、`name`、`path`、`uses_github`、`default_branch`、`provider`、`permission_mode`、`model`、`design_merge_mode`、`auto_stages`、`impl_concurrency`、`confirm_before_merge_default`、`flow_paused`、`settings_revision`、`removed_at` | 登録したプロジェクトと、自動フローの設定。`provider` は AI のプロバイダー (`claude` / `codex`)。`model` はそのプロバイダーのモデル。`auto_stages` は自動で処理する段階 (`triage` / `design` / `impl`) の配列。`confirm_before_merge_default` は新しい issue の merge 前の確認の初めの値。`settings_revision` は設定の取得と保存の順を比べる値 (`features/project-settings.md`「GET `/api/projects/:id`」) |
-| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`provider`、`session_id`、`codex_import_tools`、`cwd`、`worktree_id`、`removed_worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`no_question_turn_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`stage`、`stage_changed_at`、`closed_at`、`timeline_seed` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread`。`provider` は現在のプロバイダー。設定から変更できる条件は `features/provider.md` に従う。`session_id` はそのプロバイダーの会話の識別子 (Codex ではスレッドの ID) である。`stage` と `stage_changed_at` は、開発者が始めた会話の工程と、それを AI が知らせた時刻である (`features/work-monitor.md`「開発者が始めた会話の工程」)。`no_question_turn_at` は判断待ちの質問なしで終わった最後の番の時刻で、issue を作った会話を自動で閉じる判定に使う (`features/conversation-lifecycle.md`)。`removed_worktree_id` は、作業ディレクトリにしていた開発者の worktree を消したときの、その worktree の id である。次に指示を届けるときに同じパスへ作り直すために使い、作り直すと空に戻る (`features/worktree-terminal.md`「消した worktree を作り直す」) |
-| `cli_session_imports` | `id`、`project_id`、`provider`、`source_session_id`、`fork_session_id`、`conversation_id`、`state` | CLI 履歴の引き継ぎの試行と結果。状態と再試行の扱いは `features/conversation-resume.md` に従う |
+| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`provider`、`session_id`、`codex_import_tools`、`previous_import_cwd`、`cwd`、`worktree_id`、`removed_worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`no_question_turn_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`stage`、`stage_changed_at`、`closed_at`、`timeline_seed` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread`。`provider` は現在のプロバイダー。設定から変更できる条件は `features/provider.md` に従う。`session_id` はそのプロバイダーの会話の識別子 (Codex ではスレッドの ID) である。`stage` と `stage_changed_at` は、開発者が始めた会話の工程と、それを AI が知らせた時刻である (`features/work-monitor.md`「開発者が始めた会話の工程」)。`no_question_turn_at` は判断待ちの質問なしで終わった最後の番の時刻で、issue を作った会話を自動で閉じる判定に使う (`features/conversation-lifecycle.md`)。`removed_worktree_id` は、作業ディレクトリにしていた開発者の worktree を消したときの、その worktree の id である。次に指示を届けるときに同じパスへ作り直すために使い、作り直すと空に戻る (`features/worktree-terminal.md`「消した worktree を作り直す」)。`previous_import_cwd` は CLI 履歴から移ったときの元の作業ディレクトリ。変更を添えた指示の番が成功すると空に戻る |
+| `cli_session_imports` | `id`、`project_id`、`provider`、`source_session_id`、`fork_session_id`、`conversation_id`、`state`、`fork_workspace` | CLI 履歴の引き継ぎの試行と結果。分岐を要求する前に、使う作業場所と元の履歴の所属を `fork_workspace` に保存する。再試行の扱いは `features/conversation-resume.md` に従う |
+| `cli_session_workspaces` | `project_id`、`provider`、`source_session_id`、`worktree_id`、`branch`、`existing_registration`、`creation` | CLI 履歴から作る worktree の予約。Git を操作する前に `creation` へディレクトリの実体、開始コミット、予約固有のロック理由を保存する。引き継ぎが確定すると予約を削除する |
 | `conversation_events` | `conversation_id`、`seq`、`type`、`payload`、`sdk_uuid`、`created_at` | 会話のイベントの記録。画面はこの記録を表示する |
 | `timeline_reports` | `conversation_id`、`through_seq`、`created_at`、`text` | 定期レポート。末尾の記録番号、保存時刻 (Unix 時刻のミリ秒)、Markdown の本文を持つ |
 | `timeline_imports` | `conversation_id`、`journal`、`reports`、`comments` | 旧版から移行した計画の操作・報告・相談。3 列には JSON の配列を保存する |
@@ -236,6 +237,8 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | merge を許可する | `merge_allowed`・`state_changed`・`stage_changed` の `issue_events` への追加、`issues` の更新、指示の `conversation_events` への追加。会話の作業場所の同期と同じ worktree の排他の予約を使う |
 | issue の状態を移す | `issues` の `state` の更新、`issue_events` への追加 |
 | issue を確定する | `issues` の追加または更新、`issue_dependencies` の入れ替え、`issue_events` への追加 |
+| CLI 履歴から作る worktree を予約する | 作る worktree の行を確保し、`cli_session_workspaces` に登録する |
+| CLI 履歴を引き継ぐ | 会話と発言の追加、既存 worktree の保護、引き継ぎ試行の確定、作成した worktree の予約の解除 |
 | worktree を消す | `worktrees.removed_at` の更新、その worktree を作業ディレクトリにしていた `conversations` の `cwd`・`worktree_id`・`removed_worktree_id` の更新 |
 | 消した worktree を作り直した会話を戻す | 作り直した `worktrees` の行の `removed_at` が空であることの確認、`removed_worktree_id` が同じ会話の `cwd`・`worktree_id`・`removed_worktree_id` の更新 |
 
@@ -295,7 +298,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | GET | `/api/projects/:id/conversations` | 会話とスレッドの一覧 (閉じたものを含む) | `features/conversation-lifecycle.md` |
 | GET | `/api/projects/:id/cli-sessions/:source` | プロジェクトの CLI の会話を一覧にする | `features/conversation-resume.md` |
 | GET | `/api/projects/:id/cli-sessions/:source/:sessionId` | CLI の会話を読む | `features/conversation-resume.md` |
-| POST | `/api/projects/:id/cli-sessions/:source/:sessionId/open` | CLI の会話を引き継ぐ | `features/conversation-resume.md` |
+| POST | `/api/projects/:id/cli-sessions/:source/:sessionId/open` | CLI の会話を引き継ぐ。消えた作業場所は復元するか、新しい worktree を用意する | `features/conversation-resume.md` |
 | GET | `/api/search` | issue と会話の検索 | `features/conversation-lifecycle.md` |
 | GET | `/api/projects/:id/issues` | issue の一覧 | `features/issue.md` |
 | POST | `/api/projects/:id/issues` | issue を作る (下書き、確定) | `features/issue.md` |
@@ -478,12 +481,15 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - GitHub でブランチを消しても、手元の追跡ブランチ (`refs/remotes/origin/<名前>`) は残る。既定ブランチだけを取得する `git fetch --prune origin <既定ブランチ>` でも消えない。GitHub にいまブランチがあるかは、`git ls-remote -- origin refs/heads/<名前>` で問い合わせて読む
 - Git の短い参照名は、同名のタグがあると曖昧になる。新規 worktree の開始点には `refs/heads/` か `refs/remotes/origin/` で始まる完全な参照名を使う
 - `git worktree list` の出力順は作成順ではない。worktree の一覧 API は、main を先頭にした git の出力順を保つ ([Git の実装](https://github.com/git/git/blob/master/builtin/worktree.c#L1040-L1083))
+- Claude Agent SDK 0.3.332 では、CLI 履歴から分岐した会話を `resume` すると `systemPrompt.append` で指定した文がモデルに届かない。作業場所の変更は `UserPromptSubmit` の追加コンテキストで渡す。テキストのブロックを増やすと、同 SDK はスラッシュコマンドを解釈できない
 - Node.js の `existsSync` は、ファイルまでのディレクトリの探索権限がない場合も false を返す。読取りでは `readFileSync` を直接呼び、`ENOENT` だけを不存在とし、アクセス拒否はエラーにする
 - `gh pr view --json files` のファイル一覧は 100 件までである。100 件返ったら、GraphQL の `files` を最後のページまで取得する ([GitHub CLI のクエリ](https://github.com/cli/cli/blob/trunk/api/query_builder.go))
 
 - gh は未開始の CheckRun の日時をゼロ時刻として出す。ゼロ時刻は日時なしとして扱う。StatusContext の作成日時は `startedAt` に入る ([gh の出力](https://github.com/cli/cli/blob/v2.103.3/api/export_pr.go#L127-L155))
 - Check runs API の `filter=latest` でも、同名の検査が複数返る。同じ表示名の検査が複数あり、CheckRun を含む場合は、開始・完了日時の有無によらず全ページを取り直す。CheckRun が 1 件でも、同名の StatusContext と比べるなら job の作成情報を取得する。開始・完了日時は所要時間の表示に使う。最新の判定には Actions の対応する job の `created_at` を使い、同じ workflow run の同時刻の候補は `run_attempt` で比べる。run・suite の ID の大小や配列順を新旧の根拠にしない。一般の App で日時が欠ける場合や、補足後も同時刻の候補が残る場合は、取得失敗として扱う ([Check runs API](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference)、[Workflow jobs API](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-job-for-a-workflow-run)、[job の定義](https://github.com/github/rest-api-description/blob/main/descriptions/api.github.com/api.github.com.json))
 - Git の引用されたパスには、C 形式のエスケープと UTF-8 の八進表記が入る。制御文字・引用符・バックスラッシュ・八進表記をすべて復号する ([Git の規定](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corequotePath))
+- Codex の履歴一覧は作成時刻と更新時刻を秒で返す。UUIDv7 の発行秒が作成秒以前なら、識別子のミリ秒で作業場所を照合する。作成秒の方が早い場合や UUIDv7 を読めない場合は、作成秒より前の Git 登録とディレクトリを照合する。[Codex の Thread 定義](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_data.rs)と[識別子の生成](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/protocol/src/thread_id.rs#L13-L31)
+- Git は `git worktree add --lock --reason` のロックを checkout が終わる前に置く。再送で作成結果を確かめるときは、理由に加えてインデックスまで作られたことを確認する。[Git の worktree 文書](https://git-scm.com/docs/git-worktree)、[作成処理](https://github.com/git/git/blob/v2.56.0/builtin/worktree.c)
 
 - rg は `RIPGREP_CONFIG_PATH` の設定でリンクの追跡や無視の対象を変えられる。一覧と中身の検索では、子プロセスの環境からこの変数だけを除く ([公式ガイド](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md#configuration-file))
 - ファイル名には改行も含まれる。rg の一覧は `--null`、Git の一覧は `-z` で NUL 区切りにし、改行で分けない

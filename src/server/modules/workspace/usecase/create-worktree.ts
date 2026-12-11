@@ -1,5 +1,6 @@
 import { join, basename } from "node:path";
 import { err, ok } from "neverthrow";
+import { defaultWorktreeStart } from "../../../../shared/workspace/worktree-creation";
 import {
   defaultWorktreeName,
   validWorktreeName,
@@ -52,14 +53,7 @@ export async function createWorktree(
     if (excluded.isErr()) return err(excluded.error);
     let start: string | null = null;
     if (!branch.value) {
-      if (!base) {
-        base = { start: `refs/heads/${project.defaultBranch}`, notice: null };
-        if (project.usesGithub) {
-          const fetched = await deps.git.fetch(project.path, project.defaultBranch);
-          if (fetched.isOk()) base.start = `refs/remotes/origin/${project.defaultBranch}`;
-          else base.notice = "GitHub から取得できなかったので、手元の既定ブランチから作りました";
-        }
-      }
+      base ??= await defaultWorktreeStart(project, (path, branch) => deps.git.fetch(path, branch));
       ({ start, notice } = base);
     }
     record = {

@@ -11,6 +11,7 @@ import { replayTimeline } from "../../../../shared/progress/timeline-replay";
 import { TimelineReminders } from "../usecase/timeline-reminders";
 import { describe, expect, it } from "vite-plus/test";
 import { ClaudeAgentSdk, type QueryLike, type SdkApi } from "./claude-agent-sdk";
+import { CliForkOutcomeUnknown, CliHistoryNotFound } from "../usecase/cli-history-port";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type {
   McpSdkServerConfigWithInstance,
@@ -200,6 +201,31 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
       origin: { kind: "human" },
     },
   });
+  session.send({ text: "/context-probe", images: [], additionalContext: "Use the new worktree" });
+  expect((await captured.prompt?.[Symbol.asyncIterator]().next())?.value).toMatchObject({
+    message: { content: [{ type: "text", text: "/context-probe" }] },
+  });
+  const submit = captured.options?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+  const onSubmit = (prompt: string) =>
+    submit?.(
+      {
+        hook_event_name: "UserPromptSubmit",
+        session_id: "session",
+        transcript_path: "/transcript",
+        cwd: "/repo",
+        prompt,
+      },
+      undefined,
+      { signal: new AbortController().signal },
+    );
+  expect(await onSubmit("hello")).toEqual({});
+  expect(await onSubmit("/context-probe")).toEqual({
+    hookSpecificOutput: {
+      hookEventName: "UserPromptSubmit",
+      additionalContext: "Use the new worktree",
+    },
+  });
+  expect(await onSubmit("/context-probe")).toEqual({});
   expect({
     resume: captured.options?.resume,
     cwd: captured.options?.cwd,
@@ -1259,4 +1285,147 @@ it("端末用プラグインのある Claude の自動開始の番にも催促�
     database.close();
     removeTempHome(home);
   }
+});
+
+it("Claude の候補を全ディレクトリから読み、アーカイブを除いて利用者と AI のテキストだけ表示する", async () => {
+  const calls: unknown[] = [];
+  const metadata = { summary: "題名", createdAt: 21, lastModified: 45, cwd: "/project/src" };
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("履歴の読み取りでは起動しない");
+    },
+    forkSession: async () => ({ sessionId: "fork" }),
+    listSessions: async (options) => {
+      calls.push(options);
+      return [
+        { ...metadata, sessionId: "source" },
+        { ...metadata, sessionId: "archived", archived: true },
+      ];
+    },
+    getSessionInfo: async () => ({ ...metadata, sessionId: "source" }),
+    getSessionMessages: async (_session, options) => {
+      calls.push(options);
+      const message = (
+        type: "user" | "assistant" | "system",
+        content: unknown,
+        parent_agent_id: string | null = null,
+      ) => ({
+        type,
+        uuid: "event",
+        session_id: "source",
+        parent_tool_use_id: null,
+        parent_agent_id,
+        message: { content },
+      });
+      return [
+        message("user", "指示"),
+        { ...message("user", "コンパクションの要約"), isCompactSummary: true, is_meta: true },
+        { ...message("user", "本文のタグがない内部の指示"), is_meta: true },
+        { ...message("assistant", "内部の応答"), is_meta: true },
+        message("user", [{ type: "tool_result", content: "内部" }]),
+        message("assistant", [{ type: "text", text: "子の応答" }], "subagent"),
+        message("assistant", [
+          { type: "thinking", thinking: "内部" },
+          { type: "text", text: "親の応答" },
+        ]),
+        message("user", "<local-command-stdout>内部</local-command-stdout>"),
+        message("system", "内部"),
+      ];
+    },
+  });
+  const listed = await sdk.cliHistory.list();
+  expect(listed).toEqual({
+    sessions: [
+      {
+        id: "source",
+        title: "題名",
+        cwd: "/project/src",
+        lastActivityAt: 45,
+        startedAt: { unixMilliseconds: 21 },
+      },
+    ],
+    nextCursor: null,
+  });
+  expect(await sdk.cliHistory.messages(listed.sessions[0]!)).toEqual([
+    { role: "user", text: "指示" },
+    { role: "assistant", text: "親の応答" },
+  ]);
+  expect(calls).toEqual([
+    { includeProgrammatic: false, limit: 100, offset: 0 },
+    { dir: "/project/src" },
+  ]);
+});
+
+it("Claude の読み取り時に消えた履歴は見つからない扱いにし、残っている空の履歴は空のまま返す", async () => {
+  const session = { id: "source", title: "題名", cwd: "/project", lastActivityAt: 45 };
+  let exists = true;
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("履歴の読み取りでは起動しない");
+    },
+    getSessionInfo: async () =>
+      exists
+        ? { sessionId: session.id, cwd: session.cwd, lastModified: 45, summary: "題名" }
+        : undefined,
+    getSessionMessages: async () => {
+      exists = false;
+      return [];
+    },
+    forkSession: async () => ({ sessionId: "fork" }),
+  });
+  await expect(sdk.cliHistory.messages(session)).rejects.toBeInstanceOf(CliHistoryNotFound);
+  const empty = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("履歴の読み取りでは起動しない");
+    },
+    getSessionInfo: async () => ({
+      sessionId: session.id,
+      cwd: session.cwd,
+      lastModified: 45,
+      summary: "題名",
+    }),
+    getSessionMessages: async () => [],
+    forkSession: async () => ({ sessionId: "fork" }),
+  });
+  await expect(empty.cliHistory.messages(session)).resolves.toEqual([]);
+});
+
+it.each([
+  {
+    name: "指定ディレクトリで履歴が見つからない",
+    global: false,
+    error: "Session source not found in project directory for /project",
+    expected: CliHistoryNotFound,
+  },
+  {
+    name: "全ディレクトリで履歴が見つからない",
+    global: true,
+    error: "Session source not found",
+    expected: CliHistoryNotFound,
+  },
+  {
+    name: "分岐の結果が分からない",
+    global: false,
+    error: "Session source not found in transport reply after write",
+    expected: CliForkOutcomeUnknown,
+  },
+])("Claude の分岐で $name 場合を区別する", async ({ global, error, expected }) => {
+  const session = { id: "source", title: "題名", cwd: "/project", lastActivityAt: 45 };
+  const forkIds: string[] = [];
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("履歴の分岐では起動しない");
+    },
+    getSessionInfo: async (_id, options) =>
+      global && options?.dir
+        ? undefined
+        : { sessionId: session.id, cwd: session.cwd, lastModified: 45, summary: "題名" },
+    forkSession: async () => {
+      throw new Error(error);
+    },
+  });
+  await expect(
+    sdk.cliHistory.fork(session, "/other", (id) => forkIds.push(id)),
+  ).rejects.toBeInstanceOf(expected);
+  expect(forkIds).toEqual([]);
 });

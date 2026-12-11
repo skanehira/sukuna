@@ -636,7 +636,7 @@ it("閉じた会話を開いても読み取りだけで、入力欄から送っ�
   try {
     await screen.findByRole("region", { name: mainTitle });
     expect(await screen.findByRole("status", { name: "メッセージ" })).toHaveTextContent(
-      "閉じた会話です。続きを書いて送ると再開します",
+      /^閉じた会話です。続きを書いて送ると再開します$/,
     );
     expect(app.requests.map(({ method }) => method).every((method) => method === "GET")).toBe(true);
     key(editor(mainTitle), " ", "z");
@@ -649,7 +649,7 @@ it("閉じた会話を開いても読み取りだけで、入力欄から送っ�
     key(input, "Escape", "Enter");
     await waitFor(() =>
       expect(screen.getByRole("status", { name: "メッセージ" })).toHaveTextContent(
-        "会話を再開し、一覧に戻しました",
+        /^会話を再開し、一覧に戻しました$/,
       ),
     );
     expect(app.requests.find(({ path }) => path.endsWith("/messages"))?.body).toMatchObject({

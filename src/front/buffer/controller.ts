@@ -663,6 +663,10 @@ export class BufferController {
   private window(side: string): WindowHandle | undefined {
     return this.windows.get(side)?.handle;
   }
+  private windowCanTakeFocus(): boolean {
+    const { active, command, modal, imageModal } = this.state;
+    return active !== "prompt" && command === null && !modal && !imageModal;
+  }
   registerWindow(side: string, handle: WindowHandle, initialize?: () => void): () => void {
     const registration = { handle, initialized: false };
     this.windows.set(side, registration);
@@ -675,7 +679,7 @@ export class BufferController {
     if (stored) handle.place(stored);
     registration.initialized = true;
     this.restoreWindow(side);
-    if (this.state.active === side) this.focus(side);
+    if (this.state.active === side && this.windowCanTakeFocus()) this.focus(side);
     this.update({});
     return () => {
       if (!handle.temporary) {
@@ -1462,13 +1466,13 @@ export class BufferController {
       this.notify(error instanceof Error ? error.message : "移れませんでした", "error");
     }
   }
-  openRight(view: RightView): void {
+  openRight(view: RightView, { focus = true }: { focus?: boolean } = {}): void {
     this.cancelWindowRestoration("right");
     this.rightClosed = false;
     this.right.open(view);
     this.positions.setRight(this.right.state());
-    this.update({ active: "right" });
-    this.focus("right");
+    this.update(focus ? { active: "right" } : {});
+    if (focus) this.focus("right");
   }
   registerTreeResize(resize: (change: () => void) => void): () => void {
     this.treeResize = resize;
@@ -1644,7 +1648,12 @@ export class BufferController {
           ? this.openRecordLine(side, jump.seq, jump.seqLine)
           : findSeqLine(handle.lines(), jump.seq, jump.seqLine);
     const line = byId >= 0 ? byId : (bySeq ?? jump.line);
-    if (pending.interaction === this.interaction && this.held.length === 0) this.focus(side);
+    if (
+      pending.interaction === this.interaction &&
+      this.held.length === 0 &&
+      this.windowCanTakeFocus()
+    )
+      this.focus(side);
     handle.place({ line, column: 0, topLine: line });
   }
   registerKeyDelivery(delivery: KeyDelivery): () => void {

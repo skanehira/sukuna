@@ -697,6 +697,7 @@ export class ConversationRuntime {
       session = this.options.agent.open({
         sessionId: c.sessionId ?? this.options.uuid(),
         resume: c.sessionId !== null,
+        ...(c.codexImportTools && { codexImportTools: true }),
         ...(resumeAt ? { resumeAt } : {}),
         ...settings,
         context: { conversationId: c.id, projectId: c.projectId, issueId: c.issueId },
@@ -1157,6 +1158,9 @@ export class ConversationRuntime {
             text: prompt.value,
             images: images.map(({ data, mediaType }) => ({ data, mediaType })),
             ...(retract && !deferred ? { uuid: retract.sdk_uuid } : {}),
+            ...(c.previousImportCwd && {
+              additionalContext: `作業ディレクトリが ${JSON.stringify(c.previousImportCwd)} から ${JSON.stringify(activeExecution.cwd)} に変わりました。今後は新しい作業ディレクトリで作業を続けてください。`,
+            }),
           });
           if (missingImages)
             this.options.notice(
@@ -1716,7 +1720,17 @@ export class ConversationRuntime {
         undefined,
         (recorded) => {
           const end = recorded.find((event) => event.type === "turn_end");
-          if (end) autoClosed.value = this.closeIfDone(id, end.createdAt);
+          if (end) {
+            if (
+              stop.state === "idle" &&
+              output.subtype === "success" &&
+              !output.localOnly &&
+              execution.turnActive &&
+              this.store.get(id)?.previousImportCwd
+            )
+              this.store.clearPreviousImportCwd(id);
+            autoClosed.value = this.closeIfDone(id, end.createdAt);
+          }
         },
       );
       if (execution.provider === "claude") execution.harnessLoaded = false;

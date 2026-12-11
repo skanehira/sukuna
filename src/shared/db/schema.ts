@@ -82,6 +82,8 @@ export const conversations = sqliteTable(
     title: text("title"),
     provider: text("provider").$type<Provider>().notNull().default("claude"),
     sessionId: text("session_id"),
+    codexImportTools: integer("codex_import_tools", { mode: "boolean" }).notNull().default(false),
+    previousImportCwd: text("previous_import_cwd"),
     cwd: text("cwd").notNull(),
     worktreeId: text("worktree_id"),
     removedWorktreeId: text("removed_worktree_id"),
@@ -105,6 +107,56 @@ export const conversations = sqliteTable(
     index("conversations_project_id_closed_at_index").on(table.projectId, table.closedAt),
     index("conversations_issue_id_index").on(table.issueId),
     index("conversations_parent_conversation_id_index").on(table.parentConversationId),
+  ],
+);
+
+export const cliSessionImports = sqliteTable(
+  "cli_session_imports",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id").notNull(),
+    provider: text("provider").$type<Provider>().notNull(),
+    sourceSessionId: text("source_session_id").notNull(),
+    forkSessionId: text("fork_session_id"),
+    conversationId: text("conversation_id"),
+    state: text("state")
+      .$type<"preparing" | "forked" | "unknown" | "imported" | "failed" | "detached">()
+      .notNull(),
+    forkWorkspace: text("fork_workspace", { mode: "json" }).$type<{
+      cwd: string;
+      worktreeId: string | null;
+      identity: string;
+      source?: { cwd: string; repository: string };
+    }>(),
+  },
+  (table) => [
+    uniqueIndex("cli_session_imports_active")
+      .on(table.projectId, table.provider, table.sourceSessionId)
+      .where(sql`${table.state} in ('preparing', 'forked', 'unknown', 'imported')`),
+    index("cli_session_imports_provider_fork").on(table.provider, table.forkSessionId),
+    index("cli_session_imports_conversation").on(table.conversationId),
+  ],
+);
+
+export const cliSessionWorkspaces = sqliteTable(
+  "cli_session_workspaces",
+  {
+    projectId: text("project_id").notNull(),
+    provider: text("provider").$type<Provider>().notNull(),
+    sourceSessionId: text("source_session_id").notNull(),
+    worktreeId: text("worktree_id").notNull(),
+    branch: text("branch").notNull(),
+    existingRegistration: integer("existing_registration", { mode: "boolean" }).notNull(),
+    creation: text("creation", { mode: "json" }).$type<{
+      directory: string;
+      startCommit: string;
+      lockReason?: string;
+      checkout?: string;
+    }>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.provider, table.sourceSessionId] }),
+    uniqueIndex("cli_session_workspaces_worktree").on(table.worktreeId),
   ],
 );
 
@@ -334,6 +386,9 @@ export const worktrees = sqliteTable(
     origin: text("origin").$type<WorktreeOrigin>().notNull(),
     issueId: text("issue_id"),
     portSlot: integer("port_slot"),
+    keepAfterConversation: integer("keep_after_conversation", { mode: "boolean" })
+      .notNull()
+      .default(false),
     removedAt: integer("removed_at"),
   },
   (table) => [

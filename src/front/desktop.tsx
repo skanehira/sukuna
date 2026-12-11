@@ -12,6 +12,7 @@ import { registerMessagesCommand, renderMessagesRight } from "./shell/MessagesWi
 import { NotificationCenter, createNotificationArea } from "./shell/NotificationCenter";
 import { ShellBoundary } from "./shell/ShellBoundary";
 import { createRecapApi } from "./lib/recap/api";
+import { createResumeApi } from "./lib/conversation/resume-api";
 import { createConversationApi } from "./lib/conversation/api";
 import { createLifecycleApi } from "./lib/lifecycle/api";
 import { createProgressApi } from "./lib/conversation/work-monitor";
@@ -190,6 +191,7 @@ export function mountDesktop(): void {
         worktrees.screenProject(route) ??
         settingsProject(inbox.projects, route),
       lifecycle: { api: createLifecycleApi(request) },
+      resumeApi: createResumeApi(request),
       notifications: center,
       settingsChanged: () => {
         void settings.refresh().catch(reportSettingsError);

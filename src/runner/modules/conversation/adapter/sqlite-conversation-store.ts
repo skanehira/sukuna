@@ -39,6 +39,13 @@ import {
   writeWorkspaceSwitchReceipt,
 } from "../../../../shared/conversation/sqlite-workspace-switch-receipts";
 import { err, ok, Result } from "neverthrow";
+import type { CliMessage } from "../../../../shared/conversation/cli-session";
+import type {
+  CliImportAttempt,
+  CliImportKey,
+  CliImportWorktree,
+  PreparedCliWorktree,
+} from "../usecase/import-cli-session";
 import type Database from "better-sqlite3";
 import {
   answersSchema,
@@ -80,7 +87,23 @@ import type {
 const acceptedInputPrefix = "runner-accepted-input:";
 const firstUserMessage =
   "NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id=? AND u.type='user_message' AND u.seq<? AND NOT EXISTS (SELECT 1 FROM conversation_events r WHERE r.conversation_id=u.conversation_id AND r.type='retracted' AND json_extract(r.payload, '$.seq')=u.seq))";
-const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, provider, session_id AS sessionId, cwd, worktree_id AS worktreeId, removed_worktree_id AS removedWorktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
+const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, provider, session_id AS sessionId, codex_import_tools AS codexImportTools, previous_import_cwd AS previousImportCwd, cwd, worktree_id AS worktreeId, removed_worktree_id AS removedWorktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
+type ConversationRow = Omit<Conversation, "codexImportTools" | "previousImportCwd"> & {
+  codexImportTools: number;
+  previousImportCwd: string | null;
+};
+function readConversation({
+  codexImportTools,
+  previousImportCwd,
+  ...conversation
+}: ConversationRow): Conversation {
+  return {
+    ...conversation,
+    ...(codexImportTools && { codexImportTools: true }),
+    ...(previousImportCwd && { previousImportCwd }),
+  };
+}
+
 export class SqliteConversationStore implements ConversationStore {
   private sqlite: Database.Database;
   private stateDirectory: string;
@@ -306,6 +329,9 @@ export class SqliteConversationStore implements ConversationStore {
   clearRemovedWorktree(id: string): void {
     this.sqlite.prepare("UPDATE conversations SET removed_worktree_id=NULL WHERE id=?").run(id);
   }
+  clearPreviousImportCwd(id: string): void {
+    this.sqlite.prepare("UPDATE conversations SET previous_import_cwd=NULL WHERE id=?").run(id);
+  }
   liveWorktreeAt(projectId: string, path: string): { id: string } | null {
     return (
       (this.sqlite
@@ -410,11 +436,10 @@ export class SqliteConversationStore implements ConversationStore {
       .run(`${RELEASE_RESERVATION_PREFIX}*`);
   }
   get(id: string): Conversation | null {
-    return (
-      (this.sqlite.prepare(`${selectConversation} WHERE id = ?`).get(id) as
-        | Conversation
-        | undefined) ?? null
-    );
+    const row = this.sqlite.prepare(`${selectConversation} WHERE id = ?`).get(id) as
+      | ConversationRow
+      | undefined;
+    return row ? readConversation(row) : null;
   }
   projectOptions(id: string): ReturnType<ConversationStore["projectOptions"]> {
     return (
@@ -427,8 +452,209 @@ export class SqliteConversationStore implements ConversationStore {
       }
     );
   }
+  cliProject(id: string) {
+    const project = this.sqlite
+      .prepare(
+        "SELECT path, default_branch AS defaultBranch, uses_github AS usesGithub FROM projects WHERE id=? AND removed_at IS NULL",
+      )
+      .get(id) as { path: string; defaultBranch: string; usesGithub: number } | undefined;
+    return project && { ...project, usesGithub: project.usesGithub === 1 };
+  }
+  cliWorktrees(projectId: string) {
+    return this.sqlite
+      .prepare(
+        "SELECT id, path, origin, removed_at AS removedAt FROM worktrees WHERE project_id=? ORDER BY removed_at",
+      )
+      .all(projectId) as CliImportWorktree[];
+  }
+  registerCliWorktree(projectId: string, path: string, branch: string, id: string) {
+    this.sqlite
+      .prepare(
+        "INSERT INTO worktrees (id, project_id, path, branch, origin) VALUES (?, ?, ?, ?, 'user') ON CONFLICT DO NOTHING",
+      )
+      .run(id, projectId, path, branch);
+    return this.sqlite
+      .prepare(
+        "SELECT id, path, origin, removed_at AS removedAt FROM worktrees WHERE project_id=? AND path=? AND removed_at IS NULL",
+      )
+      .get(projectId, path) as CliImportWorktree;
+  }
+  preparedCliWorktree({ projectId, provider, sourceSessionId }: CliImportKey) {
+    const row = this.sqlite
+      .prepare(`SELECT w.id, w.path, c.branch, w.removed_at AS removedAt,
+          c.existing_registration AS existingRegistration, c.creation
+        FROM cli_session_workspaces c JOIN worktrees w ON w.id=c.worktree_id
+        WHERE c.project_id=? AND c.provider=? AND c.source_session_id=?`)
+      .get(projectId, provider, sourceSessionId) as
+      | (Omit<PreparedCliWorktree, "existingRegistration" | "creation"> & {
+          existingRegistration: number;
+          creation: string | null;
+        })
+      | undefined;
+    return (
+      row && {
+        ...row,
+        existingRegistration: row.existingRegistration === 1,
+        creation: row.creation
+          ? (JSON.parse(row.creation) as PreparedCliWorktree["creation"])
+          : null,
+      }
+    );
+  }
+  reserveCliWorktree(
+    key: CliImportKey,
+    record: Omit<PreparedCliWorktree, "removedAt" | "creation">,
+  ): boolean {
+    return this.sqlite
+      .transaction(() => {
+        const { projectId, provider, sourceSessionId } = key;
+        if (!this.cliProject(projectId) || this.preparedCliWorktree(key)) return false;
+        if (record.existingRegistration) {
+          if (this.liveWorktreeAt(projectId, record.path)?.id !== record.id) return false;
+        } else if (!this.addRestoredWorktree({ ...record, projectId })) return false;
+        this.sqlite
+          .prepare(
+            "INSERT INTO cli_session_workspaces (project_id,provider,source_session_id,worktree_id,branch,existing_registration) VALUES (?,?,?,?,?,?)",
+          )
+          .run(
+            projectId,
+            provider,
+            sourceSessionId,
+            record.id,
+            record.branch,
+            Number(record.existingRegistration),
+          );
+        return true;
+      })
+      .immediate();
+  }
+  recordCliWorktreeCreation(id: string, creation: NonNullable<PreparedCliWorktree["creation"]>) {
+    const recorded = this.sqlite
+      .prepare("UPDATE cli_session_workspaces SET creation=? WHERE worktree_id=?")
+      .run(JSON.stringify(creation), id);
+    if (recorded.changes !== 1) throw new ConversationWorkspaceChanged();
+  }
+  abandonCliWorktree(id: string, now: number): void {
+    this.sqlite
+      .transaction(() => {
+        const row = this.sqlite
+          .prepare(
+            "DELETE FROM cli_session_workspaces WHERE worktree_id=? RETURNING existing_registration AS existing",
+          )
+          .get(id) as { existing: number } | undefined;
+        if (row?.existing === 0) this.markWorktreeRemoved(id, now);
+      })
+      .immediate();
+  }
+  managedSession(provider: Provider, sessionId: string) {
+    return !!this.sqlite
+      .prepare(
+        "SELECT 1 FROM conversations WHERE provider=? AND session_id=? UNION ALL SELECT 1 FROM cli_session_imports WHERE provider=? AND fork_session_id=? LIMIT 1",
+      )
+      .get(provider, sessionId, provider, sessionId);
+  }
+  cliImport({ projectId, provider, sourceSessionId }: CliImportKey) {
+    const row = this.sqlite
+      .prepare(
+        "SELECT id, state, fork_session_id AS forkSessionId, conversation_id AS conversationId, fork_workspace AS forkWorkspace FROM cli_session_imports WHERE project_id=? AND provider=? AND source_session_id=? AND state IN ('preparing', 'forked', 'unknown', 'imported')",
+      )
+      .get(projectId, provider, sourceSessionId) as
+      | (Omit<CliImportAttempt, "workspace"> & { forkWorkspace: string | null })
+      | undefined;
+    if (!row) return undefined;
+    const { forkWorkspace, ...attempt } = row;
+    return {
+      ...attempt,
+      workspace: forkWorkspace
+        ? (JSON.parse(forkWorkspace) as CliImportAttempt["workspace"])
+        : null,
+    };
+  }
+  beginCliImport(
+    { projectId, provider, sourceSessionId }: CliImportKey,
+    id: string,
+    workspace: NonNullable<CliImportAttempt["workspace"]>,
+    replaced?: string,
+  ) {
+    this.sqlite
+      .transaction(() => {
+        if (
+          replaced &&
+          this.sqlite
+            .prepare("UPDATE cli_session_imports SET state='failed' WHERE id=? AND state='unknown'")
+            .run(replaced).changes !== 1
+        )
+          throw new Error("分岐の試行が変わりました。");
+        this.sqlite
+          .prepare(
+            "INSERT INTO cli_session_imports (id, project_id, provider, source_session_id, state, fork_workspace) VALUES (?, ?, ?, ?, 'preparing', ?)",
+          )
+          .run(id, projectId, provider, sourceSessionId, JSON.stringify(workspace));
+      })
+      .immediate();
+  }
+  updateCliImport(id: string, state: CliImportAttempt["state"], forkSessionId?: string) {
+    this.sqlite
+      .prepare("UPDATE cli_session_imports SET state=?, fork_session_id=? WHERE id=?")
+      .run(state, forkSessionId ?? null, id);
+  }
+  finishCliImport(
+    { projectId, provider, sourceSessionId }: CliImportKey,
+    attempt: string,
+    conversation: Conversation,
+    messages: CliMessage[],
+    reservation: WorktreeActivityReservation,
+  ) {
+    this.reservation = reservation;
+    try {
+      this.transaction(() => {
+        if (!this.cliProject(conversation.projectId)) throw new ConversationWorkspaceChanged();
+        this.create(conversation);
+        for (const { role, text } of messages) {
+          this.appendUnreserved(
+            conversation.id,
+            role === "user"
+              ? { type: "user_message", payload: { text, images: [], origin: "developer" } }
+              : { type: "assistant_text", payload: { text, parent_tool_use_id: null } },
+            conversation.lastActivityAt!,
+          );
+        }
+        this.sqlite
+          .prepare(
+            "UPDATE conversations SET title=?, run_state='idle', last_activity_at=? WHERE id=?",
+          )
+          .run(conversation.title, conversation.lastActivityAt, conversation.id);
+        const prepared = this.preparedCliWorktree({ projectId, provider, sourceSessionId });
+        if (prepared?.existingRegistration && conversation.worktreeId === prepared.id)
+          this.sqlite
+            .prepare("UPDATE worktrees SET branch=?, branch_created=1 WHERE id=?")
+            .run(prepared.branch, prepared.id);
+        if (conversation.worktreeId && conversation.worktreeId !== prepared?.id)
+          this.sqlite
+            .prepare("UPDATE worktrees SET keep_after_conversation=1 WHERE id=?")
+            .run(conversation.worktreeId);
+        this.sqlite
+          .prepare(
+            "DELETE FROM cli_session_workspaces WHERE project_id=? AND provider=? AND source_session_id=?",
+          )
+          .run(projectId, provider, sourceSessionId);
+        if (
+          this.sqlite
+            .prepare(
+              "UPDATE cli_session_imports SET state='imported', conversation_id=? WHERE id=? AND state='forked'",
+            )
+            .run(conversation.id, attempt).changes !== 1
+        )
+          throw new Error("分岐の記録がありません。");
+      });
+    } finally {
+      this.reservation = null;
+    }
+  }
   list(): Conversation[] {
-    return this.sqlite.prepare(selectConversation).all() as Conversation[];
+    return (this.sqlite.prepare(selectConversation).all() as ConversationRow[]).map(
+      readConversation,
+    );
   }
   create(c: Conversation): void {
     this.withValidWorkspace(
@@ -436,7 +662,7 @@ export class SqliteConversationStore implements ConversationStore {
       () => {
         this.sqlite
           .prepare(
-            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, cwd, worktree_id, removed_worktree_id, run_state, timeline_seed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, codex_import_tools, previous_import_cwd, cwd, worktree_id, removed_worktree_id, run_state, timeline_seed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             c.id,
@@ -447,6 +673,8 @@ export class SqliteConversationStore implements ConversationStore {
             c.title,
             c.provider,
             c.sessionId,
+            Number(c.codexImportTools === true),
+            c.previousImportCwd ?? null,
             c.cwd,
             c.worktreeId,
             c.removedWorktreeId ?? null,
@@ -536,7 +764,7 @@ export class SqliteConversationStore implements ConversationStore {
   resetForProvider(id: string, provider: Provider): void {
     this.sqlite
       .prepare(
-        "UPDATE conversations SET provider=?, session_id=NULL, stop_reason=NULL, resets_at=NULL, status_line=NULL WHERE id=?",
+        "UPDATE conversations SET provider=?, session_id=NULL, codex_import_tools=0, stop_reason=NULL, resets_at=NULL, status_line=NULL WHERE id=?",
       )
       .run(provider, id);
     this.sqlite.prepare("DELETE FROM pending_answers WHERE conversation_id=?").run(id);
@@ -549,7 +777,7 @@ export class SqliteConversationStore implements ConversationStore {
   forgetSession(id: string, preserveTitle = false): void {
     this.sqlite
       .prepare(
-        "UPDATE conversations SET session_id = NULL, title = CASE WHEN ? THEN title ELSE NULL END WHERE id = ?",
+        "UPDATE conversations SET session_id = NULL, codex_import_tools = 0, title = CASE WHEN ? THEN title ELSE NULL END WHERE id = ?",
       )
       .run(Number(preserveTitle), id);
   }

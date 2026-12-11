@@ -136,7 +136,7 @@ export function createRestoreWorkspace({
     }
     finish(
       result.status === "done"
-        ? `${formatTime(request.createdAt)} のバックアップから戻しました。自動フローを一時停止しています。:resume で再開します。`
+        ? `${formatTime(request.createdAt)} のバックアップから戻しました。自動フローを一時停止しています。:flow-resume で再開します。`
         : (result.message ?? "復元に失敗しました。"),
       result.status === "done" ? "info" : "error",
     );

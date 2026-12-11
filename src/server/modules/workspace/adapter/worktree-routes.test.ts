@@ -247,6 +247,7 @@ describe("worktree API", () => {
       issue_id: null,
       port_slot: null,
       removed_at: null,
+      keep_after_conversation: 0,
     });
   });
 

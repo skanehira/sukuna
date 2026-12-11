@@ -1,5 +1,13 @@
-import { acquireRecordedGitLock } from "../../../../shared/workspace/recorded-lock";
-import { filesystemKey } from "../../../../shared/workspace/git-registration";
+import {
+  acquireRecordedGitLock,
+  releaseRecordedGitLock,
+} from "../../../../shared/workspace/recorded-lock";
+import {
+  checkoutIdentity,
+  filesystemKey,
+  physicalFile,
+  worktreeGitDirectory,
+} from "../../../../shared/workspace/git-registration";
 import { isolatedMergeTree } from "../../../../shared/workspace/isolated-merge-tree";
 import { parseDesignDiff } from "./design-diff";
 import type { ClosingGitSummary, LifecycleDependencies } from "../../conversation/domain/lifecycle";
@@ -10,6 +18,7 @@ import {
 } from "../../conversation/domain/closing-summary";
 
 import { runCommand, type CommandOptions, type CommandResult } from "../../../../shared/command";
+import { readFileSync } from "node:fs";
 import { lstat, readFile, appendFile, open, mkdir, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { err, ok, Result, ResultAsync } from "neverthrow";
@@ -62,8 +71,34 @@ function parseWorktrees(output: string): GitWorktree[] {
 }
 
 const prHeadSchema = z.object({ state: z.string(), headRefOid: z.string() });
+const worktreeRootArgs = ["rev-parse", "--show-toplevel"];
 
-export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort {
+function creationLock(path: string, identity: string, reason: string) {
+  const admin = worktreeGitDirectory(path);
+  if (!admin || checkoutIdentity(path, true) !== identity) return null;
+  const lockPath = resolve(admin, "locked");
+  const key = physicalFile(lockPath);
+  if (!key) return null;
+  try {
+    if (readFileSync(lockPath, "utf8") !== `${reason}\n`) return null;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  }
+  return physicalFile(lockPath) === key && checkoutIdentity(path, true) === identity
+    ? { path: lockPath, key, admin }
+    : null;
+}
+
+export function createWorktreeGit(
+  git: GitRunner,
+  gh: GhRunner,
+): WorktreeGitPort & {
+  worktreeRoot(cwd: string): Promise<Result<string, WorktreeError>>;
+  resolveStart(cwd: string, ref: string): Promise<Result<string, WorktreeError>>;
+  worktreeCreationComplete(path: string, identity: string, lockReason: string): boolean;
+  releaseCreationLock(path: string, identity: string, lockReason: string): void;
+} {
   const run = (cwd: string, args: string[]) =>
     ResultAsync.fromPromise(git.run(args, { cwd }), (error) => gitError(String(error))).andThen(
       (result): Result<string, WorktreeError> =>
@@ -131,6 +166,8 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
     return ok(remaining.length);
   };
   return {
+    resolveStart: async (cwd, ref) =>
+      (await run(cwd, ["rev-parse", "--verify", `${ref}^{commit}`])).map((sha) => sha.trim()),
     list: async (cwd) =>
       (await run(cwd, ["worktree", "list", "--porcelain", "-z"])).map(parseWorktrees),
     exists: async (path) => exists(path),
@@ -221,10 +258,11 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
       ]);
       return listed.map((output) => output.trim().length > 0);
     },
-    async add(cwd, path, branch, start) {
+    async add(cwd, path, branch, start, lockReason) {
       const result = await run(cwd, [
         "worktree",
         "add",
+        ...(lockReason ? ["--lock", "--reason", lockReason] : []),
         ...(start === null ? [path, branch] : ["-b", branch, path, start]),
       ]);
       if (
@@ -235,6 +273,14 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
       )
         return err(WORKTREE_CONFLICT);
       return result.map(() => undefined);
+    },
+    worktreeCreationComplete(path, identity, lockReason) {
+      const lock = creationLock(path, identity, lockReason);
+      return lock !== null && physicalFile(resolve(lock.admin, "index")) !== null;
+    },
+    releaseCreationLock(path, identity, lockReason) {
+      const lock = creationLock(path, identity, lockReason);
+      if (lock) releaseRecordedGitLock(lock);
     },
     remove: async (cwd, path) =>
       (await run(cwd, ["worktree", "remove", path])).map(() => undefined),
@@ -351,6 +397,8 @@ export function createWorktreeGit(git: GitRunner, gh: GhRunner): WorktreeGitPort
       (await run(cwd, ["rev-parse", "--git-common-dir"])).map((output) =>
         resolve(cwd, output.trim()),
       ),
+    worktreeRoot: async (cwd) =>
+      (await run(cwd, worktreeRootArgs)).map((output) => output.replace(/\n$/, "")),
     async mergedPrHeads(cwd, urls) {
       const heads: string[] = [];
       for (const url of urls) {
@@ -415,7 +463,7 @@ export function createProjectGit(git: GitRunner): import("../domain/project-sett
     (await read(cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`)) !== null;
   return {
     async locate(cwd) {
-      const path = await read(cwd, "rev-parse", "--show-toplevel");
+      const path = await read(cwd, ...worktreeRootArgs);
       if (!path)
         return err({
           code: "not_a_repository",

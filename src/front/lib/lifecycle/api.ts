@@ -43,8 +43,14 @@ export function createLifecycleApi(fetcher: typeof fetch) {
     close: (id: string, stopIfWorking: boolean) =>
       request<ClosedConversation>(conversation(id) + "/close", "POST", { stopIfWorking }),
     remove: (id: string) => request<{ deleted: string[] }>(conversation(id), "DELETE"),
-    projectConversations: (id: string) =>
-      request<ProjectConversations>("/projects/" + encodeURIComponent(id) + "/conversations"),
+    projectConversations: (id: string, signal?: AbortSignal) =>
+      request<ProjectConversations>(
+        "/projects/" + encodeURIComponent(id) + "/conversations",
+        "GET",
+        undefined,
+        undefined,
+        signal,
+      ),
     search: (query: string) =>
       request<{ results: SearchResult[]; truncated: boolean }>(
         "/search?" + new URLSearchParams({ q: query }),

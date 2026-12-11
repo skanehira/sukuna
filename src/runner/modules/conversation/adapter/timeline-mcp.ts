@@ -4,6 +4,8 @@ import type { OpenParams } from "../domain/agent-port";
 import { isTimelineTool } from "./timeline-tools";
 
 export const timelineMcpName = "sukuna_timeline";
+export const importMcpName = "sukuna_import";
+type RelayName = typeof timelineMcpName | typeof importMcpName;
 export const timelineMcpTokenKey = "SUKUNA_TIMELINE_TOKEN";
 
 type RelayConfig = {
@@ -15,7 +17,7 @@ type RelayConfig = {
 };
 
 export interface TimelineMcp {
-  open(params: OpenParams): RelayConfig;
+  open(params: OpenParams, server?: RelayName): RelayConfig;
   close(config: RelayConfig): void;
 }
 
@@ -27,11 +29,13 @@ export function createTimelineMcp(
 ) {
   const sessions = new Map<string, Pick<OpenParams, "context" | "appTools">>();
   const mcp = {
-    open({ context, appTools }) {
+    open({ context, appTools }, server = timelineMcpName) {
       const token = createToken();
       sessions.set(token, {
         context,
-        appTools: appTools.filter((tool) => isTimelineTool(tool.name)),
+        appTools: appTools.filter(
+          (tool) => isTimelineTool(tool.name) === (server === timelineMcpName),
+        ),
       });
       return {
         command: node,
@@ -70,9 +74,13 @@ export function createTimelineMcp(
       const tool = call.success
         ? run.appTools.find(({ name }) => name === call.data.name)
         : undefined;
-      const result =
+      const input =
         tool && call.success
-          ? await tool.handler(call.data.arguments ?? {}, run.context)
+          ? z.strictObject(tool.input).safeParse(call.data.arguments ?? {})
+          : null;
+      const result =
+        tool && input?.success
+          ? await tool.handler(input.data, run.context)
           : { text: "このツールは使えません。", isError: true };
       return c.json({
         isError: result.isError,

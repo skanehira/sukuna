@@ -2,6 +2,9 @@ import { claudeModelList } from "../../../../shared/provider";
 import {
   query,
   forkSession,
+  getSessionInfo,
+  getSessionMessages,
+  listSessions,
   createSdkMcpServer,
   resolveSettings,
   tool,
@@ -31,6 +34,12 @@ import type { Clock } from "../domain/clock";
 import { classifyStop, type RateLimit } from "../domain/stop-reason";
 import { systemClock } from "./system-clock";
 import { mapSdkMessage, sdkResultDetails } from "./sdk-message-mapping";
+import type { CliMessage } from "../../../../shared/conversation/cli-session";
+import {
+  CliForkOutcomeUnknown,
+  CliHistoryNotFound,
+  type CliHistoryPort,
+} from "../usecase/cli-history-port";
 import { isTimelineTool } from "./timeline-tools";
 
 export interface QueryLike extends AsyncIterable<unknown> {
@@ -48,6 +57,9 @@ export interface QueryLike extends AsyncIterable<unknown> {
 export type SdkApi = {
   query(params: { prompt: string | AsyncIterable<SDKUserMessage>; options?: Options }): QueryLike;
   forkSession(id: string, options?: { dir: string }): Promise<{ sessionId: string }>;
+  getSessionInfo?: typeof getSessionInfo;
+  getSessionMessages?: typeof getSessionMessages;
+  listSessions?: typeof listSessions;
   resolveSettings?(options: { cwd: string; settingSources?: Options["settingSources"] }): Promise<{
     effective: { alwaysThinkingEnabled?: boolean; enabledPlugins?: Record<string, unknown> };
   }>;
@@ -91,13 +103,26 @@ const questions = z.array(
     multiSelect: z.boolean().default(false),
   }),
 );
+const cliPageSize = 100;
+const historyMessage = z.object({ content: z.union([z.string(), z.array(z.unknown())]) });
+const historyText = z.object({ type: z.literal("text"), text: z.string() });
+const internalUserText =
+  /^<(?:local-command-(?:stdout|stderr|caveat)|command-name|command-message|command-args|system-reminder|task-notification|teammate-message)(?:>|\s)/;
+
 export class ClaudeAgentSdk implements AgentPort {
   private sdk: SdkApi;
   private spawnProcess: Options["spawnClaudeCodeProcess"];
   private clock: Clock;
   private warn: AgentWarning;
   constructor(
-    sdk: SdkApi = { query, forkSession, resolveSettings },
+    sdk: SdkApi = {
+      query,
+      forkSession,
+      resolveSettings,
+      getSessionInfo,
+      getSessionMessages,
+      listSessions,
+    },
     spawnProcess?: Options["spawnClaudeCodeProcess"],
     clock: Clock = systemClock,
     warn: AgentWarning = () => {},
@@ -166,6 +191,7 @@ export class ClaudeAgentSdk implements AgentPort {
   }
   open(params: OpenParams): AgentSession {
     const input = new AsyncQueue<SDKUserMessage>();
+    const additionalContexts = new Map<string, string>();
     const tasks = new Set<string>();
     let activeTasks: string[] = [];
     const efforts: AgentOutput[] = [];
@@ -246,6 +272,33 @@ export class ClaudeAgentSdk implements AgentPort {
           },
           mcpServers: { sukuna: server },
           hooks: {
+            UserPromptSubmit: [
+              {
+                hooks: [
+                  async (event) => {
+                    if (
+                      event.hook_event_name !== "UserPromptSubmit" ||
+                      event.agent_id !== undefined ||
+                      (event.source !== undefined &&
+                        event.source !== "sdk" &&
+                        event.source !== "user")
+                    )
+                      return {};
+                    const prompt = event.prompt.trim();
+                    const additionalContext = additionalContexts.get(prompt);
+                    additionalContexts.delete(prompt);
+                    return additionalContext
+                      ? {
+                          hookSpecificOutput: {
+                            hookEventName: "UserPromptSubmit",
+                            additionalContext,
+                          },
+                        }
+                      : {};
+                  },
+                ],
+              },
+            ],
             ...(timeline && params.timeline
               ? { PostToolUse: [{ hooks: [hook] }], PostToolUseFailure: [{ hooks: [hook] }] }
               : {}),
@@ -365,7 +418,10 @@ export class ClaudeAgentSdk implements AgentPort {
         },
       },
       send: (message) => {
-        const send = () =>
+        const send = () => {
+          const prompt = message.text.trim();
+          if (message.additionalContext) additionalContexts.set(prompt, message.additionalContext);
+          else additionalContexts.delete(prompt);
           input.push({
             type: "user",
             message: {
@@ -391,6 +447,7 @@ export class ClaudeAgentSdk implements AgentPort {
             origin: { kind: "human" },
             ...(message.uuid === undefined ? {} : { uuid: message.uuid }),
           } as SDKUserMessage);
+        };
         if (timeline) void ready.then(send, () => {});
         else send();
       },
@@ -490,6 +547,88 @@ export class ClaudeAgentSdk implements AgentPort {
       run?.close();
     }
   }
+  readonly cliHistory: CliHistoryPort = {
+    list: async (cursor) => {
+      const offset = cursor === undefined ? 0 : Number(cursor);
+      if (!Number.isSafeInteger(offset) || offset < 0 || !this.sdk.listSessions)
+        throw new Error("Claude Code の履歴一覧を取得できませんでした。");
+      const page = await this.sdk.listSessions({
+        includeProgrammatic: false,
+        limit: cliPageSize,
+        offset,
+      });
+      return {
+        sessions: page.flatMap(({ sessionId, summary, createdAt, lastModified, cwd, archived }) =>
+          !archived && cwd
+            ? [
+                {
+                  id: sessionId,
+                  title: summary,
+                  lastActivityAt: lastModified,
+                  cwd,
+                  ...(createdAt === undefined
+                    ? {}
+                    : { startedAt: { unixMilliseconds: createdAt } }),
+                },
+              ]
+            : [],
+        ),
+        nextCursor: page.length === cliPageSize ? String(offset + cliPageSize) : null,
+      };
+    },
+    messages: async (session) => {
+      const location = await this.cliLocation(session.id, session.cwd);
+      if (!this.sdk.getSessionMessages)
+        throw new Error("Claude Code の履歴を取得できませんでした。");
+      const entries = await this.sdk.getSessionMessages(session.id, location);
+      if (!entries.length) await this.cliLocation(session.id, session.cwd);
+      return entries.flatMap<CliMessage>((entry) => {
+        const { type, message, parent_tool_use_id, parent_agent_id } = entry;
+        if (
+          type === "system" ||
+          parent_tool_use_id ||
+          parent_agent_id ||
+          ("is_meta" in entry && entry.is_meta === true)
+        )
+          return [];
+        const parsed = historyMessage.safeParse(message);
+        if (!parsed.success) return [];
+        const { content } = parsed.data;
+        const text =
+          typeof content === "string"
+            ? content
+            : content
+                .flatMap((part) => {
+                  const parsed = historyText.safeParse(part);
+                  return parsed.success ? [parsed.data.text] : [];
+                })
+                .join("\n");
+        return text.trim() && !(type === "user" && internalUserText.test(text.trimStart()))
+          ? [{ role: type, text }]
+          : [];
+      });
+    },
+    fork: async (session, _cwd, recordFork) => {
+      const location = await this.cliLocation(session.id, session.cwd);
+      const { sessionId } = await this.sdk.forkSession(session.id, location).catch((error) => {
+        const missing = location
+          ? `Session ${session.id} not found in project directory for ${location.dir}`
+          : `Session ${session.id} not found`;
+        if (error instanceof Error && error.message === missing) throw new CliHistoryNotFound();
+        throw new CliForkOutcomeUnknown(undefined, { cause: error });
+      });
+      recordFork(sessionId);
+      return sessionId;
+    },
+  };
+
+  private async cliLocation(id: string, cwd: string) {
+    if (!this.sdk.getSessionInfo) throw new Error("Claude Code の履歴を取得できませんでした。");
+    if (await this.sdk.getSessionInfo(id, { dir: cwd })) return { dir: cwd };
+    if (await this.sdk.getSessionInfo(id)) return undefined;
+    throw new CliHistoryNotFound();
+  }
+
   async fork(sessionId: string, { dir }: { dir: string }) {
     try {
       return ok(await this.sdk.forkSession(sessionId, { dir }));

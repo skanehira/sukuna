@@ -20,7 +20,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 import { getCM, Vim, vim } from "@replit/codemirror-vim";
-import type { ColumnDef, LineInfo } from "./line";
+import { bufferDisclosure, type ColumnDef, type LineInfo } from "./line";
 import {
   BufferControllerContext,
   ScreenOpeningContext,
@@ -675,12 +675,26 @@ export function Buffer({
       if (!onButton(event)) controller?.open();
     };
     const click = (event: MouseEvent) => {
+      if (event.detail >= 2) return;
+      if (!controller) {
+        if (!(event.target instanceof Element)) return;
+        const button = event.target.closest<HTMLElement>(bufferDisclosure);
+        if (!button) return;
+        const id = button.dataset.bufferDisclosure;
+        const line = view.state.field(bufferField).lines.find((line) => line.id === id);
+        void line?.open?.();
+        flushNow();
+        Array.from(view.contentDOM.querySelectorAll<HTMLElement>(bufferDisclosure))
+          .find((element) => element.dataset.bufferDisclosure === id)
+          ?.focus();
+        return;
+      }
       const button = onButton(event);
-      if (!button || event.detail >= 2) return;
+      if (!button) return;
       const line = view.state.doc.lineAt(view.posAtDOM(button));
       view.dispatch({ selection: EditorSelection.single(line.from) });
-      controller?.focus(logicalSide);
-      controller?.open();
+      controller.focus(logicalSide);
+      controller.open();
     };
     const handle: BufferHandle = {
       append(appendLines_, clearTail) {

@@ -26,6 +26,8 @@ export type Conversation = {
   title: string;
   provider: Provider;
   sessionId: string | null;
+  codexImportTools?: boolean;
+  previousImportCwd?: string;
   cwd: string;
   worktreeId: string | null;
   removedWorktreeId?: string | null;
@@ -93,6 +95,7 @@ export type ConversationTimelineReader = Pick<ConversationStore, "get" | "events
   latestTimelineReport(id: string): { throughSeq?: number; savedAt?: number; text?: string };
 };
 export interface ConversationStore extends WorktreeRestoreStore {
+  clearPreviousImportCwd(id: string): void;
   transaction<T>(operation: () => T): T;
   withWorktreeReservation<T>(operation: (reservation: WorktreeActivityReservation) => T): T;
   withWorkspace<T>(id: string, operation: (worktreeId: string | null) => T): T;

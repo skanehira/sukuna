@@ -25,6 +25,7 @@ export type WorktreeRecord = {
   origin: "user" | "flow";
   issueId: string | null;
   removedAt?: number | null;
+  keepAfterConversation?: boolean;
 };
 export type WorktreeConversation = WorktreeItem["conversations"][number] & {
   cwd: string;
@@ -93,6 +94,7 @@ export interface WorktreeGitPort {
     path: string,
     branch: string,
     start: string | null,
+    lockReason?: string,
   ): Promise<Result<void, WorktreeError>>;
   remove(cwd: string, path: string): Promise<Result<void, WorktreeError>>;
   branchTip(cwd: string, branch: string): Promise<Result<string | null, WorktreeError>>;

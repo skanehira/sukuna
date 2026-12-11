@@ -9,6 +9,8 @@ import { createLifecycleWorkspace, type LifecycleOptions } from "../lifecycle/wo
 import { ItemWindow } from "../../items/ItemWindow";
 import type { BufferController } from "../../buffer/controller";
 import { registerConversationStart } from "../../components/conversation/ConversationStart";
+import { registerConversationResume } from "../../components/conversation/ConversationResume";
+import type { ResumeApi } from "./resume-api";
 import type { StartProject } from "./start-modal";
 import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { RecapPanel } from "../../components/recap/RecapPanel";
@@ -59,6 +61,7 @@ export function createConversationWorkspace(
     progress,
     stock: stockApi,
     screenProject,
+    resumeApi,
   }: {
     progress?: Pick<WorkMonitorOptions, "api" | "storage" | "motion">;
     recap?: { api: RecapApi; storage: TabStorage };
@@ -71,6 +74,7 @@ export function createConversationWorkspace(
     verifyConnection?: (signal: AbortSignal) => Promise<boolean>;
     stock?: StockApi;
     screenProject?: (route: Route) => StartProject | null;
+    resumeApi?: ResumeApi;
   } = {},
 ) {
   const completion = new ConversationCompletion(api, env);
@@ -691,12 +695,16 @@ export function createConversationWorkspace(
     subscribeChanges,
     closeConversation: (id: string, title: string) => lifecycle?.closeFromRow(id, title),
     start() {
-      const unregister = registerConversationStart(controller, api, () => {
+      const currentProject = () => {
         const route = parseRoute(controller.options.url ?? "/");
         if (route.kind !== "conversation") return screenProject?.(route) ?? null;
         const conversation = storedConversation(route.id ?? "");
         return conversation ? { id: conversation.projectId, name: conversation.projectName } : null;
-      });
+      };
+      const unregister = registerConversationStart(controller, api, currentProject);
+      const unregisterResume =
+        resumeApi &&
+        registerConversationResume(controller, resumeApi, () => env.now(), currentProject);
       const unregisterLifecycle = lifecycle?.start();
       const unsubscribeFileFocus = progress && controller.subscribe(releaseUnavailableFileFocus);
       const unregisterTimeline = progress
@@ -745,6 +753,7 @@ export function createConversationWorkspace(
       routing.start();
       return () => {
         unregister();
+        unregisterResume?.();
         unregisterTimeline?.();
         unregisterLifecycle?.();
         unsubscribeFileFocus?.();

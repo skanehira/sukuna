@@ -1,3 +1,9 @@
+import {
+  cliSessionDetailParamsSchema,
+  cliSessionListQuerySchema,
+  cliSessionParamsSchema,
+  openCliSessionSchema,
+} from "../../../../shared/conversation/cli-session";
 import { waitTaskViews } from "../../../../shared/activity/background-wait";
 import { Hono } from "hono";
 import type { Result } from "neverthrow";
@@ -80,6 +86,58 @@ export function createConversationRoutes(
   );
   const body = async <S extends z.ZodType>(c: Context, schema: S) =>
     schema.safeParse(await c.req.json().catch(() => undefined));
+  const cliPath = "/projects/:id/cli-sessions/:source";
+  app.use("/projects/:id/cli-sessions/*", async (c, next) => {
+    if (!deps.repository.project(c.req.param("id")!))
+      return c.json(
+        { error: { code: "not_found", message: "プロジェクトが見つかりません。" } },
+        404,
+      );
+    await next();
+  });
+  const cliForward = async (c: Context, method: string, path: string, input?: unknown) =>
+    wire(
+      c,
+      await deps.runner.call(method, path, input, {
+        missingRouteMessage: "ランナーを更新してから、CLI の会話を探してください。",
+        timeoutMs: 75_000,
+      }),
+    );
+  const sameCliPath = ({ id, source }: { id: string; source: string }) =>
+    `/projects/${encodeURIComponent(id)}/cli-sessions/${source}`;
+  app.get(cliPath, async (c) => {
+    const params = cliSessionParamsSchema.safeParse(c.req.param());
+    const query = cliSessionListQuerySchema.safeParse(c.req.query());
+    if (!params.success || !query.success) return c.json({ error: invalid }, 400);
+    const cursor = query.data.cursor;
+    return cliForward(
+      c,
+      "GET",
+      sameCliPath(params.data) + (cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""),
+    );
+  });
+  app.get(cliPath + "/:sessionId", async (c) => {
+    const params = cliSessionDetailParamsSchema.safeParse(c.req.param());
+    return params.success
+      ? cliForward(
+          c,
+          "GET",
+          `${sameCliPath(params.data)}/${encodeURIComponent(params.data.sessionId)}`,
+        )
+      : c.json({ error: invalid }, 400);
+  });
+  app.post(cliPath + "/:sessionId/open", async (c) => {
+    const params = cliSessionDetailParamsSchema.safeParse(c.req.param());
+    const input = await body(c, openCliSessionSchema);
+    return params.success && input.success
+      ? cliForward(
+          c,
+          "POST",
+          `${sameCliPath(params.data)}/${encodeURIComponent(params.data.sessionId)}/open`,
+          input.data,
+        )
+      : c.json({ error: invalid }, 400);
+  });
   app.post("/conversations", async (c) => {
     const input = await body(c, startPublicConversationSchema);
     return input.success

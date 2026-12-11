@@ -10,10 +10,12 @@ import { filesResponseSchema } from "../../../shared/files";
 export class ConversationApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  details: unknown;
+  constructor(status: number, code: string, message: string, details?: unknown) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 export function createConversationRequest(fetcher: typeof fetch) {
@@ -22,9 +24,11 @@ export function createConversationRequest(fetcher: typeof fetch) {
     method = "GET",
     body?: unknown,
     read?: (response: Response) => T | Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
     const response = await fetcher(`/api${path}`, {
       method,
+      ...(signal && { signal }),
       ...(body === undefined
         ? {}
         : body instanceof File
@@ -40,8 +44,13 @@ export function createConversationRequest(fetcher: typeof fetch) {
               ? "開いた対象が見つかりません。一覧から選び直してください。"
               : "取得できませんでした。再読み込みしてください。",
         },
-      }))) as { error: { code: string; message: string } };
-      throw new ConversationApiError(response.status, value.error.code, value.error.message);
+      }))) as { error: { code: string; message: string; details?: unknown } };
+      throw new ConversationApiError(
+        response.status,
+        value.error.code,
+        value.error.message,
+        value.error.details,
+      );
     }
     if (read) return read(response);
     return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);

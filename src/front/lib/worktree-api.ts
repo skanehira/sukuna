@@ -29,8 +29,9 @@ const trees = (project: string) => `/projects/${encodeURIComponent(project)}/wor
 export function createWorktreeApi(fetcher: typeof fetch) {
   const request = createConversationRequest(fetcher);
   return {
-    list: async (project: string) =>
-      worktreeListSchema.parse(await request(trees(project))).worktrees,
+    list: async (project: string, signal?: AbortSignal) =>
+      worktreeListSchema.parse(await request(trees(project), "GET", undefined, undefined, signal))
+        .worktrees,
     create: async (project: string, name: string) =>
       worktreeCreatedSchema.parse(await request(trees(project), "POST", { name })),
     remove: async (id: string) =>
