@@ -34,7 +34,7 @@ export function wasQuestionSuperseded(
       `SELECT 1
        FROM conversation_events AS instruction
        WHERE instruction.conversation_id = ? AND instruction.seq > ?
-         AND instruction.type = 'user_message'
+         AND (instruction.type = 'provider_changed' OR (instruction.type = 'user_message'
          AND json_extract(instruction.payload, '$.origin') <> 'answer_text'
          AND (
            SELECT next.type
@@ -43,7 +43,7 @@ export function wasQuestionSuperseded(
              AND next.type IN (${responseTypes}, 'user_message', 'turn_end', 'stopped')
            ORDER BY next.seq
            LIMIT 1
-         ) IN (${responseTypes})
+         ) IN (${responseTypes})))
        LIMIT 1`,
     )
     .get(id, questionSeq, ...assistantResponseEventTypes, ...assistantResponseEventTypes);

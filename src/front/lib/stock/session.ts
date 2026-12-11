@@ -1,4 +1,13 @@
-import type { Quote, StockItem, StockSendInput, Thread } from "../../../shared/stock";
+import { providerNames, type Provider } from "../../../shared/provider";
+import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
+import { ConversationApiError } from "../conversation/api";
+import {
+  expiredStockSendMessage,
+  type Quote,
+  type StockItem,
+  type StockSendInput,
+  type Thread,
+} from "../../../shared/stock";
 import type { ServerMessage } from "../../../shared/ws";
 import type { ConversationCompletion } from "../conversation/completion";
 import type { LineInfo } from "../../buffer/line";
@@ -52,22 +61,39 @@ export class StockSession {
   private readonly listeners = new Set<() => void>();
   private stockRevision = 0;
   private threadsRevision = 0;
+  private readonly sends = new Map<
+    StockSendInput["kinds"],
+    {
+      input: StockSendInput;
+      selection: Set<string>;
+    }
+  >();
 
   readonly id: string;
   readonly api: StockApi;
   private readonly controller: StockHost;
+  private readonly requestId: () => string;
   private readonly completion?: ConversationCompletion;
+
+  private readonly provider?: {
+    current(): { provider?: Provider; providerRevision?: number } | null | undefined;
+    sync(error: unknown): Promise<unknown> | undefined;
+  };
 
   constructor(
     id: string,
     api: StockApi,
     controller: StockHost,
+    requestId: () => string,
     completion?: ConversationCompletion,
+    provider?: StockSession["provider"],
   ) {
     this.id = id;
     this.api = api;
     this.controller = controller;
+    this.requestId = requestId;
     this.completion = completion;
+    this.provider = provider;
   }
 
   snapshot = () => this.state;
@@ -224,8 +250,60 @@ export class StockSession {
     this.adopt(await this.api.restore(id));
   }
 
+  providerName(): string | undefined {
+    const current = this.provider?.current();
+    return current?.provider ? providerNames[current.provider] : undefined;
+  }
+
   async send(kinds: StockSendInput["kinds"]) {
-    const result = await this.api.send(this.id, { kinds });
+    const selection = this.state.items
+      .filter(
+        (item) =>
+          item.state === "stocked" &&
+          (kinds === "all" ||
+            (kinds === "questions" ? item.kind === "question" : item.kind === "instruction")),
+      )
+      .map(({ id, text }) => JSON.stringify([id, text]));
+    let pending = this.sends.get(kinds);
+    if (!pending || !selection.every((item) => pending!.selection.has(item))) {
+      const expectedProviderRevision = this.provider?.current()?.providerRevision;
+      pending = {
+        input: {
+          kinds,
+          clientRequestId: this.requestId(),
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
+        },
+        selection: new Set(selection),
+      };
+      this.sends.set(kinds, pending);
+    }
+    const forget = () => {
+      if (this.sends.get(kinds) === pending) this.sends.delete(kinds);
+    };
+    const result = await this.api.send(this.id, pending.input).catch(async (error: unknown) => {
+      if (error instanceof ConversationApiError && error.message === expiredStockSendMessage) {
+        await this.load();
+        forget();
+      } else if (
+        error instanceof ConversationApiError &&
+        (error.status < 500 || error.code === "worktree_failed")
+      ) {
+        forget();
+        if (error.status === 409 && error.message === staleProviderMessage) {
+          await this.provider?.sync(error);
+          this.publish({});
+          const current = this.provider?.current();
+          const updated =
+            (current?.providerRevision ?? 0) > (pending.input.expectedProviderRevision ?? 0);
+          if (updated && current?.provider)
+            throw new Error(
+              `${error.message} 現在の送り先は ${providerNames[current.provider]} です。`,
+            );
+        }
+      }
+      throw error;
+    });
+    forget();
     await this.load();
     const opened = result.questions.filter((question) => question.ok).length;
     const failed = result.questions.filter((question) => !question.ok);

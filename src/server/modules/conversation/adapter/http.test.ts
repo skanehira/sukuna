@@ -1202,6 +1202,8 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
         parentConversationId: null,
         title: "新しい会話",
         provider: "claude",
+        providerRevision: 0,
+        providerSwitchBlocked: null,
         cwd: f.home,
         worktree: null,
         runState: "idle",
@@ -1217,6 +1219,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       pendingAnswers: null,
       pendingPermission: null,
       backgroundWait: null,
+      providerSwitchPreview: { handoff: false, discardsAnswers: false },
       statusLine: {
         model: null,
         effort: null,
@@ -4359,4 +4362,91 @@ it("画面サーバーの再起動で秘密の下書きを失った後の保存�
   restarted.transaction(() => restarted.saveAnswers(id, draft, f.clock.now(), [0]));
 
   expect(restarted.pendingAnswers(id)).toEqual({ ...draft, revision: original.revision + 1 });
+});
+
+it("会話の切り替えは同じプロバイダーなら再記録せず、旧表示からの切り替えと指示を断る", async () => {
+  const f = await fixture();
+  const id = await f.start();
+  const path = `/conversations/${id}/provider`;
+  expect(await f.request(path, "PUT", { provider: "codex", expectedRevision: -1 })).toEqual(
+    invalid,
+  );
+  const changed = await f.request(path, "PUT", { provider: "codex", expectedRevision: 0 });
+  expect(changed).toEqual({ status: 200, body: { provider: "codex", providerRevision: 1 } });
+  expect(await f.request(path, "PUT", { provider: "codex", expectedRevision: 0 })).toEqual(changed);
+  expect((await f.request(path, "PUT", { provider: "claude", expectedRevision: 0 })).status).toBe(
+    409,
+  );
+  expect(await f.send(id, "旧画面の指示")).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+      },
+    },
+  });
+  expect((await f.snapshot(id)).body.conversation).toMatchObject({
+    provider: "codex",
+    providerRevision: 1,
+    lastSeq: 1,
+    providerSwitchBlocked: null,
+  });
+  expect(f.agent.sent).toEqual([]);
+});
+
+it("切り替えが確定すると状態を読み直す前に秘密の下書きを破棄する", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  void f.agent.opened[0]
+    .onQuestion({
+      requestId: "private-before-switch",
+      questions: [question("秘密の項目")],
+      secret: [0],
+    })
+    .catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  const answers = { "0": { choices: [], text: "破棄する架空の回答" } };
+
+  const saved = vi.spyOn(Map.prototype, "set");
+  let memory: Map<string, unknown> | undefined;
+  try {
+    expect(
+      (await f.request(`/conversations/${id}/answers`, "PUT", { questionSeq: q.seq, answers }))
+        .status,
+    ).toBe(200);
+    const call = saved.mock.calls.findIndex(
+      ([, value]) =>
+        (value as { answers?: typeof answers } | undefined)?.answers?.["0"]?.text ===
+        answers["0"].text,
+    );
+    memory = saved.mock.contexts[call] as Map<string, unknown> | undefined;
+    expect(memory?.has(id)).toBe(true);
+  } finally {
+    saved.mockRestore();
+  }
+  expect(
+    (
+      await f.request(`/conversations/${id}/provider`, "PUT", {
+        provider: "codex",
+        expectedRevision: 0,
+      })
+    ).status,
+  ).toBe(409);
+  expect(memory?.has(id)).toBe(true);
+  expect((await f.runner().runtime.stop(id)).isOk()).toBe(true);
+  expect(
+    (
+      await f.request(`/conversations/${id}/provider`, "PUT", {
+        provider: "codex",
+        expectedRevision: 0,
+      })
+    ).status,
+  ).toBe(200);
+  expect(memory?.has(id)).toBe(false);
 });

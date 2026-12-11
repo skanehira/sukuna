@@ -194,7 +194,13 @@ function mount(
           remember={remember}
           initialMode="input"
           rememberMode={vi.fn()}
-          compose={createTerminalComposer(controller, findDestination, stock, completion)}
+          compose={createTerminalComposer(
+            controller,
+            findDestination,
+            stock,
+            completion,
+            () => "click",
+          )}
         />
       }
     />,
@@ -679,6 +685,7 @@ it.each([
       api: createWorktreeApi(fetcher),
       conversations: createConversationApi(fetcher),
       stock: createStockApi(fetcher),
+      id: () => "click",
       completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
     });
     const storageKey = "sukuna:terminal:term";
@@ -1048,6 +1055,7 @@ it("（US-068）プロジェクトを開いていない一覧で Space g を押�
     api: createWorktreeApi(fetcher),
     conversations: createConversationApi(fetcher),
     stock: createStockApi(fetcher),
+    id: () => "click",
     completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
   });
   const unregister = workspace.start();
@@ -1110,6 +1118,7 @@ it("プロジェクトが決まらない一覧で worktree の一覧を開こう
     api: createWorktreeApi(fetcher),
     conversations: createConversationApi(fetcher),
     stock: createStockApi(fetcher),
+    id: () => "click",
     completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
   });
   const unregister = workspace.start();
@@ -1143,6 +1152,7 @@ function treeWorkspace(terminalResponse: () => Promise<Response>) {
     api: createWorktreeApi(fetcher),
     conversations: createConversationApi(fetcher),
     stock: createStockApi(fetcher),
+    id: () => "click",
     completion: new ConversationCompletion(createConversationApi(fetcher), noClock),
   });
   const urlsAtJump: (string | undefined)[] = [];

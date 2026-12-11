@@ -170,6 +170,7 @@ let hub: WsHub | undefined;
 let runner: RunnerLink | undefined;
 let initializing: Promise<Result<void, StartupError>> | undefined;
 let worktreeGit: WorktreeGitPort | undefined;
+let conversationDependencies: ConversationDependencies | undefined;
 const now = () => Date.now();
 let log: Logger = createLogger({
   now: () => Date.now(),
@@ -223,10 +224,17 @@ export async function initializeRuntime(
         join(directories.runtime, "runner.sock"),
       log,
       now,
-      notice: (notice) => hub?.notice(notice),
+      notice: (notice) => {
+        if (notice.kind === "conversation")
+          conversationDependencies?.repository.reconcileSecretAnswers(notice.conversation_id);
+        hub?.notice(notice);
+      },
       terminalCleanup: (request) =>
         prepareWorktreeTerminalCleanup(getDatabase().db, terminalSessions, request),
-      connection: (connected) => hub?.connection(connected),
+      connection: (connected) => {
+        if (connected) conversationDependencies?.repository.reconcileSecretAnswers();
+        hub?.connection(connected);
+      },
     });
     runner.start();
     return ok(undefined);
@@ -269,7 +277,7 @@ export function getWsHub(): WsHub {
 }
 
 export function getConversationDependencies(): ConversationDependencies {
-  return createConversationDependencies({
+  return (conversationDependencies ??= createConversationDependencies({
     sqlite: getDatabase().sqlite,
     home: getDatabase().directories.data,
     runner: {
@@ -286,7 +294,7 @@ export function getConversationDependencies(): ConversationDependencies {
       ids.forEach((id) =>
         getWsHub().notice({ kind: "conversation_parts", conversation_id: id, parts: [] }),
       ),
-  });
+  }));
 }
 
 let prDependencies: PrDependencies | undefined;

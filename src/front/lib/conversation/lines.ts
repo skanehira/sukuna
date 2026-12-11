@@ -1,3 +1,4 @@
+import { providerNames } from "../../../shared/provider";
 import { isLaunchTool } from "../../../shared/conversation/subagents";
 import { toolQuestionTexts } from "../../../shared/recap/tool-questions";
 import { bandAfter, type Band } from "../../buffer/band";
@@ -314,6 +315,24 @@ function resultLines(
       : tool([...body, ...following], 0)),
   ];
 }
+export function retiredPermissionRequests(events: readonly Event[]): ReadonlySet<number> {
+  const requests = new Map<string, number>();
+  const retired = new Set<number>();
+  for (const event of events) {
+    if (event.type === "permission_request") requests.set(event.payload.request_id, event.seq);
+    else if (event.type === "permission_decision") requests.delete(event.payload.request_id);
+    else if (event.type === "provider_changed") {
+      for (const seq of requests.values()) retired.add(seq);
+      requests.clear();
+    }
+  }
+  return retired;
+}
+
+export function retiredPermissionText(event: Extract<Event, { type: "permission_request" }>) {
+  return `許可の確認: ${event.payload.title ?? event.payload.tool_name}（切り替え前の確認）`;
+}
+
 export function eventLines(
   event: Event,
   id: string,
@@ -411,6 +430,10 @@ export function eventLines(
           "separator",
           stoppedText(event.payload.reason, event.payload.detail, event.payload.resets_at),
         ),
+      ];
+    case "provider_changed":
+      return [
+        line("separator", `プロバイダーを ${providerNames[event.payload.to]} に切り替えました`),
       ];
     case "resumed":
       return [line("separator", "再開しました")];

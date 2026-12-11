@@ -1,6 +1,8 @@
 import type { ConversationEvent, RunState } from "../../../../shared/events";
 export function nextRunState(state: RunState, event: ConversationEvent): RunState {
   switch (event.type) {
+    case "provider_changed":
+      return "idle";
     case "answer":
       return event.payload.as_message ? state : "working";
     case "user_message":

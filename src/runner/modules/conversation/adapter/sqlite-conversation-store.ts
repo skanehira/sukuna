@@ -57,6 +57,12 @@ import {
   type ConversationStatusLine,
   type UsageWindows,
 } from "../../../../shared/status-line";
+import {
+  readProviderRevision,
+  readProviderHandoff,
+  readLegacyQueuedAnswers,
+  hasProviderTurn,
+} from "../../../../shared/conversation/sqlite-provider-switch";
 import type { Provider } from "../../../../shared/provider";
 import type { OpenParams } from "../domain/agent-port";
 import type {
@@ -486,11 +492,11 @@ export class SqliteConversationStore implements ConversationStore {
       .prepare(
         `SELECT json_extract(m.payload, '$.retract.resume_at') AS sessionAt, json_extract(m.payload, '$.retract.sdk_uuid') AS dropsTurn, json_extract(m.payload, '$.retract.turn_id') AS turnId
          FROM conversation_events r JOIN conversation_events m ON m.conversation_id = r.conversation_id AND m.seq = json_extract(r.payload, '$.seq')
-         WHERE r.conversation_id = ? AND r.type = 'retracted'
+         WHERE r.conversation_id = ? AND r.type = 'retracted' AND r.seq > ?
            AND NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id = r.conversation_id AND u.type = 'user_message' AND u.seq > r.seq)
          ORDER BY r.seq DESC LIMIT 1`,
       )
-      .get(id) as
+      .get(id, this.providerRevision(id)) as
       | { sessionAt: string | null; dropsTurn: string | null; turnId: string | null }
       | undefined;
     return row?.sessionAt && row.dropsTurn
@@ -504,18 +510,48 @@ export class SqliteConversationStore implements ConversationStore {
   resumePoint(id: string): string | null {
     const row = this.sqlite
       .prepare(
-        `SELECT sdk_uuid AS sdkUuid FROM conversation_events WHERE conversation_id = ? AND sdk_uuid IS NOT NULL
+        `SELECT sdk_uuid AS sdkUuid FROM conversation_events WHERE conversation_id = ? AND sdk_uuid IS NOT NULL AND seq > ?
            AND ((type IN ('assistant_text', 'tool_use') AND json_extract(payload, '$.parent_tool_use_id') IS NULL)
              OR (type = 'tool_result' AND json_type(payload, '$.parent_tool_use_id') IS NULL))
          ORDER BY seq DESC LIMIT 1`,
       )
-      .get(id) as { sdkUuid: string } | undefined;
+      .get(id, this.providerRevision(id)) as { sdkUuid: string } | undefined;
     return row ? row.sdkUuid.replace(/:(?:text|tool|result):\d+$/, "") : null;
   }
-  forgetSession(id: string): void {
+  providerRevision(id: string): number {
+    return readProviderRevision(this.sqlite, id);
+  }
+  providerSwitchBlocked(id: string, liveWork: boolean): string | null {
+    return readPublicConversation(this.sqlite, id, liveWork)?.providerSwitchBlocked ?? null;
+  }
+  hasProviderTurn(id: string, revision: number): boolean {
+    return hasProviderTurn(this.sqlite, id, revision);
+  }
+  hasLegacyQueuedAnswers(id: string, before: number) {
+    return readLegacyQueuedAnswers(this.sqlite, id, before).length > 0;
+  }
+  providerHandoff(id: string, revision: number) {
+    return readProviderHandoff(this.sqlite, id, revision);
+  }
+  resetForProvider(id: string, provider: Provider): void {
     this.sqlite
-      .prepare("UPDATE conversations SET session_id = NULL, title = NULL WHERE id = ?")
+      .prepare(
+        "UPDATE conversations SET provider=?, session_id=NULL, stop_reason=NULL, resets_at=NULL, status_line=NULL WHERE id=?",
+      )
+      .run(provider, id);
+    this.sqlite.prepare("DELETE FROM pending_answers WHERE conversation_id=?").run(id);
+    this.sqlite
+      .prepare(
+        "UPDATE questions SET answered=1 WHERE conversation_id=? AND kind='choice' AND answered=0",
+      )
       .run(id);
+  }
+  forgetSession(id: string, preserveTitle = false): void {
+    this.sqlite
+      .prepare(
+        "UPDATE conversations SET session_id = NULL, title = CASE WHEN ? THEN title ELSE NULL END WHERE id = ?",
+      )
+      .run(Number(preserveTitle), id);
   }
   backgroundWait(id: string): BackgroundWait | null {
     const row = this.sqlite

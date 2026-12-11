@@ -53,6 +53,14 @@ export class ConversationCompletion {
     return release;
   }
 
+  providerChanged(id: string): void {
+    const skills = this.skills(id);
+    skills.list = { commands: null, failure: null };
+    this.stopSkills(skills);
+    skills.listeners.forEach((listener) => listener());
+    if (skills.holders > 0) this.loadSkills(id);
+  }
+
   spec(id: string): CompletionSpec {
     const skills = this.skills(id);
     const changed = () => skills.listeners.forEach((listener) => listener());

@@ -12,6 +12,7 @@ import { createConversationDependencies } from "../../conversation/adapter/depen
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { err, ok } from "neverthrow";
+import { z } from "zod";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   createTempHome,
@@ -650,6 +651,185 @@ describe("ストックとスレッド API", () => {
     },
   );
 
+  it("同時に再送したストックの受付は一度で、期限後は追加したストックを送らない", async () => {
+    const body = { kinds: "all", clientRequestId: "same-click", expectedProviderRevision: 0 };
+    await add();
+    const initial = await Promise.all([sendStock(body), sendStock(body)]);
+    expect(initial.map((response) => response.status)).toEqual([200, 200]);
+    const results = await Promise.all(initial.map((response) => response.json()));
+    expect(results).toEqual(
+      Array.from({ length: 2 }, () => ({
+        instructions: { count: 1, delivery: "delivered" },
+        questions: [],
+      })),
+    );
+    const added = await add();
+    const retry = await sendStock(body);
+    expect({ status: retry.status, body: await retry.json() }).toEqual({
+      status: 200,
+      body: results[0],
+    });
+    database.sqlite.exec(
+      "UPDATE settings SET value=json_set(value, '$.expiresAt', 1) WHERE key GLOB 'runner-stock-send:*'",
+    );
+    expect((await sendStock({ kinds: "questions", stockIds: [] })).status).toBe(200);
+    const expired = await sendStock(body);
+    expect({ status: expired.status, body: await expired.json() }).toEqual({
+      status: 500,
+      body: {
+        error: {
+          code: "internal",
+          message: "ストックの送信結果の保存期限が切れました。一覧を読み直してください。",
+        },
+      },
+    });
+    expect(agent.sent).toHaveLength(1);
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.find(({ id }) => id === added.id)?.state).toBe("stocked");
+  });
+
+  it("受付前の通信切れを再送しても当初の対象だけを送る", async () => {
+    const initial = await add();
+    const body = {
+      kinds: "instructions",
+      clientRequestId: "before-acceptance",
+      expectedProviderRevision: 0,
+    };
+    vi.spyOn(link, "forward").mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "runner_unavailable", message: "受付前に切断" } },
+        { status: 503 },
+      ),
+    );
+    expect((await sendStock(body)).status).toBe(503);
+    const next = await add();
+    const replay = await sendStock({ ...body, kinds: "questions", stockIds: [next.id] });
+    expect({ status: replay.status, body: await replay.json() }).toEqual({
+      status: 200,
+      body: { instructions: { count: 1, delivery: "delivered" }, questions: [] },
+    });
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.map(({ id, state }) => [id, state])).toEqual([
+      [initial.id, "sent"],
+      [next.id, "stocked"],
+    ]);
+  });
+
+  it("未受付の送信は同じ要求IDの変更番号を更新しても切り替え先に届かない", async () => {
+    const item = await add();
+    const body = {
+      kinds: "instructions",
+      clientRequestId: "unsent-before-switch",
+      expectedProviderRevision: 0,
+    };
+    vi.spyOn(link, "forward").mockResolvedValueOnce(
+      Response.json(
+        { error: { code: "runner_unavailable", message: "受付前に切断" } },
+        { status: 503 },
+      ),
+    );
+    expect((await sendStock(body)).status).toBe(503);
+    const switched = (
+      await runner.runtime.switchProvider("c", "codex", 0, () => false)
+    )._unsafeUnwrap();
+
+    const refused = await sendStock({
+      ...body,
+      expectedProviderRevision: switched.provider_revision,
+    });
+    expect({ status: refused.status, body: await refused.json() }).toEqual({
+      status: 409,
+      body: {
+        error: {
+          code: "conflict",
+          message: "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+        },
+      },
+    });
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.map(({ id, state }) => [id, state])).toEqual([[item.id, "stocked"]]);
+  });
+
+  it("変更番号0のストックは旧ランナーでも送れ、切り替え済みの会話は旧ランナーに送らない", async () => {
+    const item = await add();
+    const oldSchema = z.strictObject({
+      kinds: z.enum(["all", "instructions", "questions"]),
+      stockIds: z.array(z.string().min(1)).optional(),
+      attempt_id: z.uuid().optional(),
+    });
+    const forwarded = link.forward.bind(link);
+    const valid = vi.fn(forwarded);
+    vi.spyOn(link, "forward").mockImplementation((method, path, input) => {
+      if (!path.endsWith("/stock/send") || oldSchema.safeParse(input).success)
+        return valid(method, path, input);
+      return Promise.resolve(
+        Response.json(
+          { error: { code: "invalid_input", message: "旧ランナーの入力形式" } },
+          { status: 400 },
+        ),
+      );
+    });
+    const body = { kinds: "instructions", stockIds: [item.id], clientRequestId: "same-client" };
+    const initial = await sendStock({ ...body, expectedProviderRevision: 0 });
+    expect({ status: initial.status, body: await initial.json() }).toEqual({
+      status: 200,
+      body: { instructions: { count: 1, delivery: "delivered" }, questions: [] },
+    });
+    expect((await runner.runtime.stop("c")).isOk()).toBe(true);
+    const switched = (
+      await runner.runtime.switchProvider("c", "codex", 0, () => false)
+    )._unsafeUnwrap();
+    const next = await add();
+    expect((await sendStock(body)).status).toBe(200);
+    expect(
+      (await sendStock({ ...body, clientRequestId: "stale", stockIds: [next.id] })).status,
+    ).toBe(409);
+    expect(
+      (
+        await sendStock({
+          ...body,
+          expectedProviderRevision: switched.provider_revision,
+          clientRequestId: "changed",
+          stockIds: [next.id],
+        })
+      ).status,
+    ).toBe(400);
+    expect(valid.mock.calls.filter(([, path]) => path.endsWith("/stock/send"))).toHaveLength(1);
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.find(({ id }) => id === next.id)?.state).toBe("stocked");
+  });
+
+  it("切り替え前に受け付けた指示と質問は別の HTTP 要求で再送すると同じ受付結果を返す", async () => {
+    expect((await send("c", "idle 元の会話")).isOk()).toBe(true);
+    await idle();
+    await add();
+    await addQuestion("確認して");
+    const body = { kinds: "all", clientRequestId: "stock-retry-1", expectedProviderRevision: 0 };
+    const initial = await sendStock(body);
+    expect(initial.status).toBe(200);
+    const receipt = await initial.json();
+    expect((await runner.runtime.stop("c")).isOk()).toBe(true);
+    expect((await runner.runtime.switchProvider("c", "codex", 0, () => false)).isOk()).toBe(true);
+    const next = await add();
+    const retry = await sendStock(body);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual(receipt);
+    expect((await sendStock({ ...body, clientRequestId: "stock-new-2" })).status).toBe(409);
+    expect(await listThreads()).toHaveLength(1);
+    const stock = stockResponseSchema.parse(
+      await (await request("/api/conversations/c/stock")).json(),
+    );
+    expect(stock.items.find(({ id }) => id === next.id)?.state).toBe("stocked");
+  });
+
   it.each([
     { kinds: "all", slowAt: 1, active: false },
     { kinds: "all", slowAt: 1, active: false, closedAgainAt: 2 },
@@ -698,7 +878,11 @@ describe("ストックとスレッド API", () => {
         }
         return fork(id, options);
       };
-      const result = sendStock({ kinds });
+      const sendInput = {
+        kinds,
+        ...(slowAt === 1 && !active ? { clientRequestId: "partial-retry" } : {}),
+      };
+      const result = sendStock(sendInput);
       if (slowAt) {
         await entered;
         if (closedAgainAt !== null)
@@ -769,6 +953,10 @@ describe("ストックとスレッド API", () => {
             ),
           },
         });
+      }
+      if (sendInput.clientRequestId && status === 200) {
+        const retried = await sendStock(sendInput);
+        expect({ status: retried.status, body: await retried.json() }).toEqual({ status, body });
       }
       expect(last.closedAt).toBe(closedAgainAt ?? (active || item ? null : 1));
       expect({

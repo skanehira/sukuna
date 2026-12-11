@@ -21,7 +21,10 @@ import { StockSession, type QuoteSources } from "./session";
 const designView = "issue-design";
 const quoteViews = ["conversation", "file", "markdown-file", designView, "issue-diff"];
 const undoViews = [stockView, ...quoteViews];
-type Scope = Pick<Conversation, "id" | "title" | "issueId"> & { cwd?: string };
+type Scope = Pick<Conversation, "id" | "title" | "issueId" | "providerRevision"> & {
+  cwd?: string;
+  provider?: Conversation["provider"];
+};
 export function designMarks(stock: StockSession, lines: readonly LineInfo[]) {
   const paths = new Set(lines.flatMap(({ designDiff }) => (designDiff ? [designDiff.path] : [])));
   return new Map(
@@ -60,6 +63,7 @@ export function createStockWorkspace({
   openFile,
   queuedId,
   lookup,
+  syncProvider,
   prepareThread: prepareThreadSession,
   launchSeq,
 }: {
@@ -71,6 +75,7 @@ export function createStockWorkspace({
   subscribe: LifecycleFeed;
   showConversation(this: void, id: string): () => void;
   lookup?(this: void, id: string): Scope | undefined;
+  syncProvider?(this: void, id: string, error: unknown): Promise<void>;
   queuedId(this: void, conversation: string, stockId: string): string | undefined;
   openFile(this: void, id: string, path: string, line: number, col: number): void | Promise<void>;
   prepareThread?(this: void, session: ConversationSession, parentId: string): void;
@@ -97,7 +102,10 @@ export function createStockWorkspace({
   const session = (id: string) => {
     let value = sessions.get(id);
     if (!value) {
-      value = new StockSession(id, api, controller, completion);
+      value = new StockSession(id, api, controller, () => env.id(), completion, {
+        current: () => lookup?.(id) ?? scopes.get(id),
+        sync: (error) => syncProvider?.(id, error),
+      });
       sessions.set(id, value);
     }
     return value;

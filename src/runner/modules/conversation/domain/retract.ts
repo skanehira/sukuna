@@ -40,6 +40,8 @@ export function judgeRetract(
       (event.payload.client_ids ?? []).includes(clientId),
   );
   if (!message) return { kind: "missing" };
+  if (events.some((event) => event.type === "provider_changed" && event.seq > message.seq))
+    return { kind: "refused", message: retractMessages.notRetractable };
   const retract = message.payload.retract;
   if (!retract) return { kind: "refused", message: retractMessages.notRetractable };
   const receipt = message.payload.client_receipts?.find((entry) => entry.client_id === clientId);

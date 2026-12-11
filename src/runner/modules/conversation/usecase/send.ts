@@ -12,6 +12,11 @@ import type {
 import type { ProjectRunReservation, SendResult } from "../domain/conversation-store";
 import type { SendInput } from "./runtime";
 import { activeStates, callerInputAcceptance, conflict, InputRefused } from "./runtime";
+import {
+  providerFirstPromptMessage,
+  staleProviderMessage,
+} from "../../../../shared/conversation/provider-switch";
+import { providerCommandBlocked } from "./switch-provider";
 import { retractMessages } from "../domain/retract";
 
 function retractedResend(runtime: ConversationRuntime, id: string, input: SendInput) {
@@ -79,6 +84,13 @@ export async function sendUnlocked(
       return ok(prior);
     }
   }
+  if (
+    (input.expectedProviderRevision ?? 0) !== this.store.providerRevision(id) &&
+    input.origin === "developer"
+  )
+    return err(conflict(staleProviderMessage));
+  if (providerCommandBlocked(this, id, input.text))
+    return err(conflict(providerFirstPromptMessage));
   const allowed = await this.runOptions.allowDelivery(c, input);
   const refused = acceptance?.check?.();
   if (refused) return err(refused);
@@ -147,7 +159,11 @@ export async function sendUnlocked(
     try {
       this.record(
         id,
-        acceptance?.events ?? [],
+        (acceptance?.events ?? []).map((event) =>
+          event.type === "answer"
+            ? { ...event, payload: { ...event.payload, queued_id: queuedId } }
+            : event,
+        ),
         () => {
           const refused = acceptance?.check?.();
           if (refused) throw new InputRefused(refused);

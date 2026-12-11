@@ -85,6 +85,10 @@ function fakeApi(overrides: Partial<ConversationApi> = {}): ConversationApi {
     events: async () => ({ events: [], lastSeq: 0, hasMore: false }),
     projects: async () => [],
     start: async () => ({ conversation: snapshot.conversation }),
+    switchProvider: async (_id, provider, revision) => ({
+      provider,
+      providerRevision: revision + 1,
+    }),
     send: vi.fn<ConversationApi["send"]>(async () => ({ result: "delivered", queueItem: null })),
     retract: vi.fn(async () => ({ draft: null })),
     saveDraft: vi.fn(async (_id, body) => ({
@@ -2445,6 +2449,7 @@ describe("会話の画面", () => {
         expect(api.sendStock).toHaveBeenCalledWith("c1", {
           kinds: "instructions",
           stockIds: ["stock-1"],
+          clientRequestId: "message-id",
         });
       else
         expect(api.send).toHaveBeenCalledWith("c1", {
@@ -2494,7 +2499,7 @@ describe("会話の画面", () => {
       {
         url: "/api/conversations/c1/stock/send",
         method: "POST",
-        body: { kinds: "instructions", stockIds: ["stock-1"] },
+        body: { kinds: "instructions", stockIds: ["stock-1"], clientRequestId: "message-id" },
       },
     ]);
   });

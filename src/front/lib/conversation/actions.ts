@@ -2,7 +2,12 @@ import type { Answers } from "../../../shared/events";
 import { commentsFromAnchors } from "../../../shared/progress/draft";
 import type { ConversationApi, DraftContent, MessageResult, Snapshot } from "./types";
 
-export type SendOptions = { interrupt: boolean; clientMessageId: string; stockIds?: string[] };
+export type SendOptions = {
+  interrupt: boolean;
+  clientMessageId: string;
+  stockIds?: string[];
+  expectedProviderRevision?: number;
+};
 
 export type ConversationActions = ReturnType<typeof createConversationActions>;
 
@@ -12,7 +17,7 @@ export function createConversationActions(api: ConversationApi) {
       this: void,
       id: string,
       content: DraftContent,
-      { interrupt, clientMessageId, stockIds = [] }: SendOptions,
+      { interrupt, clientMessageId, stockIds = [], expectedProviderRevision }: SendOptions,
     ): Promise<MessageResult> {
       const anchors = content.timeline_anchors;
       return api.send(id, {
@@ -20,6 +25,7 @@ export function createConversationActions(api: ConversationApi) {
         images: content.images,
         mode: interrupt ? "interrupt" : "send",
         clientMessageId,
+        ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
         ...(stockIds.length > 0 && { stockIds }),
         ...(anchors === undefined
           ? {}
@@ -30,8 +36,19 @@ export function createConversationActions(api: ConversationApi) {
       });
     },
     retract: (id: string, clientMessageId: string) => api.retract(id, clientMessageId),
-    sendQueue(this: void, id: string, clientMessageId: string): Promise<MessageResult> {
-      return api.send(id, { text: "", images: [], mode: "send", clientMessageId });
+    sendQueue(
+      this: void,
+      id: string,
+      clientMessageId: string,
+      expectedProviderRevision?: number,
+    ): Promise<MessageResult> {
+      return api.send(id, {
+        text: "",
+        images: [],
+        mode: "send",
+        clientMessageId,
+        ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
+      });
     },
     async saveAnswers(
       this: void,

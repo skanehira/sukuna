@@ -2,6 +2,10 @@ import { backgroundWaitSchema } from "../../../../shared/activity/background-wai
 import { publicAnswers, sameAnswers } from "../../../../shared/conversation/answers";
 import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
 import type Database from "better-sqlite3";
+import {
+  readProviderRevision,
+  readProviderSwitchPreview,
+} from "../../../../shared/conversation/sqlite-provider-switch";
 import { readPublicConversation } from "../../../../shared/conversation/sqlite-public-conversation";
 import {
   hasQuestionBefore,
@@ -27,6 +31,10 @@ import { commentsFromAnchors, timelineAnchorSchema } from "../../../../shared/pr
 import { timelineInputCommentSchema } from "../../../../shared/progress/schema";
 export function createConversationRepository(sqlite: Database.Database): ConversationRepository {
   const secretDrafts = new Map<string, PendingAnswerDraft>();
+  const discardSecretAnswersBefore = (id: string, providerRevision: number) => {
+    const draft = secretDrafts.get(id);
+    if (draft && draft.questionSeq < providerRevision) secretDrafts.delete(id);
+  };
   const queue = (id: string): QueueItem[] =>
     (
       sqlite
@@ -83,7 +91,9 @@ export function createConversationRepository(sqlite: Database.Database): Convers
       (sqlite.prepare("SELECT id,path FROM projects WHERE id=? AND removed_at IS NULL").get(id) as
         | { id: string; path: string }
         | undefined) ?? null,
+    readSnapshot: (operation) => sqlite.transaction(operation).deferred(),
     conversation: (id) => readPublicConversation(sqlite, id),
+    providerSwitchPreview: (id, lastSeq) => readProviderSwitchPreview(sqlite, id, lastSeq),
     workspaceSwitchReceipt: (attempt, now) => readWorkspaceSwitchReceipt(sqlite, attempt, now),
     cancelWorkspaceSwitch: (id, attempt, now) =>
       writeWorkspaceSwitchReceipt(sqlite, attempt, { conversationId: id, conversation: null }, now),
@@ -218,6 +228,12 @@ export function createConversationRepository(sqlite: Database.Database): Convers
           answers: privateAnswers,
         });
       else secretDrafts.delete(id);
+    },
+    discardSecretAnswersBefore,
+    reconcileSecretAnswers: (id) => {
+      const ids = id === undefined ? secretDrafts.keys() : [id];
+      for (const id of ids)
+        if (secretDrafts.has(id)) discardSecretAnswersBefore(id, readProviderRevision(sqlite, id));
     },
     discardSecretAnswers: (id, questionSeq) => {
       if (secretDrafts.get(id)?.questionSeq === questionSeq) secretDrafts.delete(id);

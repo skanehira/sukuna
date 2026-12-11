@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const providerSchema = z.enum(["claude", "codex"]);
+export const providerRevisionSchema = z.number().int().nonnegative();
 export type Provider = z.infer<typeof providerSchema>;
 
 export const providerNames: Record<Provider, string> = { claude: "Claude Code", codex: "Codex" };

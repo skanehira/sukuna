@@ -29,6 +29,9 @@ export function createMessageHandler(deps: MessageDependencies): Handler {
       "POST",
       `/conversations/${encodeURIComponent(id)}/messages`,
       {
+        ...(input.expectedProviderRevision === undefined
+          ? {}
+          : { expected_provider_revision: input.expectedProviderRevision }),
         ...(deps.receiptMetadata ? { receipt_metadata: true } : {}),
         ...(input.restoreDraft === undefined ? {} : { restore_draft: input.restoreDraft }),
         ...(input.stockIds === undefined ? {} : { stock_ids: input.stockIds }),

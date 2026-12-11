@@ -5,6 +5,8 @@ import type { ProgressResponse } from "../../../shared/progress/schema";
 import { sizeLabel } from "../../lib/files/display";
 import { buildFileTree, visibleFileTree } from "../../lib/files/tree";
 import { percent, taskRows, taskStates } from "../../lib/timeline-lines";
+import type { ServerMessage } from "../../../shared/ws";
+import { useLifecycleData, type LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { ProgressApi } from "../../lib/conversation/work-monitor";
 import { Loading, ScreenMessage, TopBar } from "../parts";
 import { quoteLineAttribute, type QuoteLines } from "../quote";
@@ -42,17 +44,28 @@ function timelineRows(data: ProgressResponse["timeline"]) {
   return data && tree ? taskRows(data, tree.id) : [];
 }
 
+const noTimelineFeed: LifecycleFeed = () => () => {};
+const timelineChanged = (message: ServerMessage) =>
+  (message.type === "event" && message.payload.type === "provider_changed") ||
+  (message.type === "changed" && message.payload.parts?.includes("timeline") === true);
+
 export function TimelineScreen({
   target,
   progress,
+  subscribe = noTimelineFeed,
   navigation,
 }: {
   target: { kind: "conversation" | "issue"; id: string };
   progress: ProgressApi | undefined;
+  subscribe?: LifecycleFeed;
   navigation: PhoneNavigation;
 }) {
-  const { data, error } = useSWR(progress ? ["phone-timeline", target.kind, target.id] : null, () =>
-    progress!(target),
+  const { data, error } = useLifecycleData(
+    progress ? ["phone-timeline", target.kind, target.id] : null,
+    () => progress!(target),
+    target.kind === "conversation" ? subscribe : noTimelineFeed,
+    `${target.kind}:${target.id}`,
+    timelineChanged,
   );
   if (error) return <ScreenMessage message={reason(error)} navigation={navigation} />;
   if (!data) return <Loading title="タイムライン" onBack={navigation.back} />;

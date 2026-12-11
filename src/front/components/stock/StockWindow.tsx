@@ -129,9 +129,10 @@ export function StockWindow({
         { kind: "note", text: "この会話のストックはありません。" },
         { kind: "note", text: "箇所を選び、Space q で質問、Space c で指示を書きます。" },
       );
+    const provider = stock.providerName();
     if (items.length)
       rows.push(
-        { kind: "section", text: `送る (送り先: ${title})` },
+        { kind: "section", text: `送る (送り先: ${title}${provider ? ` / ${provider}` : ""})` },
         {
           kind: "menu",
           text: `全部送る (${items.length} 件)`,

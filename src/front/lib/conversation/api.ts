@@ -60,6 +60,8 @@ export function createConversationApi(fetcher: typeof fetch): ConversationApi {
         projectId,
         workspace: { kind: worktree ? "new_worktree" : "project" },
       }),
+    switchProvider: (id, provider, expectedRevision) =>
+      request(`${path(id)}/provider`, "PUT", { provider, expectedRevision }),
     send: (id, body) => request(`${path(id)}/messages`, "POST", body),
     retract: (id, clientMessageId) =>
       request(`${path(id)}/messages/${encodeURIComponent(clientMessageId)}/retract`, "POST"),

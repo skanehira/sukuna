@@ -88,6 +88,8 @@ export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
   send(msg: { text: string; images: { data: Buffer; mediaType: string }[]; uuid?: string }): void;
   initialized?(): Promise<Result<void, AgentError>>;
+  backgroundTerminals?(): Promise<Result<boolean, AgentError>>;
+  hasActiveWork?(): boolean;
   interrupt(): Promise<void>;
   stopBackgroundTasks(): Promise<void>;
   commands(): Promise<Command[]>;
@@ -227,5 +229,6 @@ export interface CommandCache {
     commands: Command[],
   ): void;
   clear(): void;
+  forget(conversationId: string): void;
   read(conversationId: string, projectId: string, provider: Provider): Command[] | undefined;
 }

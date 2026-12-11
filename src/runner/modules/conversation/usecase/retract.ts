@@ -81,7 +81,7 @@ async function rebuildAndRecord(
     id,
     [{ type: "retracted", payload: { seq: message.seq, client_id: clientId } }],
     () => {
-      if (record.first) runtime.store.forgetSession(id);
+      if (record.first) runtime.store.forgetSession(id, runtime.store.providerRevision(id) > 0);
       restoreDraft(runtime, id, message, clientId);
     },
   );

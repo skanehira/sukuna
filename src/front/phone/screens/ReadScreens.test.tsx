@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
 import type { ProgressResponse } from "../../../shared/progress/schema";
 import { appServices, openPhone } from "../app.test-support";
 
@@ -65,7 +66,16 @@ it("（US-081）会話の「…」からタイムラインを開くと、既定�
     },
   };
   const { services } = appServices("/conversations/c1");
-  services.conversations.progress = vi.fn(async () => progress);
+  services.conversations.progress = vi
+    .fn()
+    .mockResolvedValueOnce(progress)
+    .mockResolvedValue({ ...progress, timeline: null });
+  let receive: Parameters<LifecycleFeed>[1] = () => {};
+  const unsubscribe = vi.fn();
+  services.watchTimeline = vi.fn((_topic, listener) => {
+    receive = listener;
+    return unsubscribe;
+  });
   await openPhone(services);
 
   fireEvent.click(await screen.findByRole("button", { name: "この会話" }));
@@ -78,6 +88,29 @@ it("（US-081）会話の「…」からタイムラインを開くと、既定�
     "● 計画を立てる完了100.00%",
     "◐ 期限を実装する進行中50.00%",
   ]);
+  expect(services.watchTimeline).toHaveBeenCalledWith(
+    "conversation:c1",
+    expect.any(Function),
+    undefined,
+  );
+  await act(async () =>
+    receive({
+      topic: "conversation:c1",
+      seq: 3,
+      type: "event",
+      payload: {
+        type: "provider_changed",
+        conversation_id: "c1",
+        seq: 3,
+        created_at: 3,
+        sdk_uuid: null,
+        payload: { from: "claude", to: "codex" },
+      },
+    }),
+  );
+  expect(screen.queryByRole("list", { name: "タスクの木" })).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "戻る" })));
+  expect(unsubscribe).toHaveBeenCalledOnce();
 });
 
 it("（US-081）会話のファイルの一覧で名前を絞り込み (欄から外れずに書き続けられる)、ファイルを押すと中身を行番号付きで読める", async () => {

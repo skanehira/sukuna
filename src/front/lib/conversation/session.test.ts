@@ -58,6 +58,10 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
     },
     projects: async () => [],
     start: async () => ({ conversation: data.conversation }),
+    switchProvider: async (_id, provider, revision) => ({
+      provider,
+      providerRevision: revision + 1,
+    }),
     send: async () => {
       data.draft = null;
       return { result: "delivered", queueItem: null };
@@ -4740,3 +4744,125 @@ describe("結果が画面に見える操作", () => {
     });
   });
 });
+
+it("古い表示の送信が競合すると送り先を読み直し、書きかけと添付を保つ", async () => {
+  const f = fixture();
+  f.data.conversation.providerRevision = 0;
+  f.data.draft = { text: "確認してから送る", images: ["添付"], updatedAt: 1, updatedBy: "tab" };
+  await f.session.load();
+  let submissions = 0;
+  f.api.send = async (_id, input) => {
+    submissions++;
+    expect(input).toMatchObject({
+      expectedProviderRevision: 0,
+      text: "確認してから送る",
+      images: ["添付"],
+    });
+    f.data.conversation.provider = "codex";
+    f.data.conversation.providerRevision = 2;
+    f.data.draft = null;
+    throw new ConversationApiError(
+      409,
+      "conflict",
+      "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+    );
+  };
+
+  const disconnect = f.session.connect();
+  const draft = f.controller.options.prompt!()!;
+  await expect(draft.submit!(draft.initialText!)).rejects.toThrow(/プロバイダーが変更されました/);
+  disconnect();
+
+  expect(submissions).toBe(1);
+  expect(f.session.snapshot().data?.conversation).toMatchObject({
+    provider: "codex",
+    providerRevision: 2,
+  });
+  expect(f.session.store.draft.content()).toMatchObject({
+    text: "確認してから送る",
+    images: ["添付"],
+  });
+});
+
+it("最新の区切りより古い取得を捨て、同じ変更番号の取得は開始順で反映する", async () => {
+  const f = fixture();
+  await f.session.load();
+  const pending = [deferred(), deferred(), deferred()];
+  const replies: Snapshot[] = [
+    f.data,
+    {
+      ...f.data,
+      conversation: {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 2,
+        providerSwitchBlocked: null,
+      },
+    },
+    {
+      ...f.data,
+      conversation: {
+        ...f.data.conversation,
+        provider: "codex",
+        providerRevision: 2,
+        providerSwitchBlocked: "作業中",
+      },
+    },
+  ];
+  let request = 0;
+  f.api.get = async () => {
+    const index = request++;
+    await pending[index]!.promise;
+    return replies[index]!;
+  };
+
+  const old = f.session.refresh();
+  f.session.receiveEvent({
+    type: "provider_changed",
+    payload: { from: "claude", to: "codex" },
+    seq: 2,
+    createdAt: 2,
+  });
+  const first = f.session.refresh();
+  const latest = f.session.refresh();
+  pending[2]!.resolve();
+  await latest;
+  pending[1]!.resolve();
+  pending[0]!.resolve();
+  await Promise.all([old, first]);
+  expect(f.session.snapshot().data?.conversation).toMatchObject({
+    provider: "codex",
+    providerRevision: 2,
+    providerSwitchBlocked: "作業中",
+  });
+});
+
+it.each(["回答欄", "回答確認", "別操作の確認"] as const)(
+  "プロバイダー変更を受けたときの%s",
+  async (mode) => {
+    const { f, controller, disconnect } = await answeringFixture([firstQuestion, anotherQuestion]);
+    f.data.pendingAnswers = {
+      questionSeq: 2,
+      answers: { "0": { choices: ["方式A"], text: null } },
+    };
+    await f.session.refresh();
+    try {
+      if (mode === "回答欄") await controller.run("conversation.answer.0", answerContext);
+      else await controller.run("conversation.answers.send", answerContext);
+      if (mode === "別操作の確認")
+        controller.confirm("別の操作を続けますか?", answerContext, () => {});
+      f.session.receiveEvent({
+        seq: 3,
+        createdAt: 3,
+        type: "provider_changed",
+        payload: { from: "claude", to: "codex" },
+      });
+      expect(controller.snapshot().prompt).toBeNull();
+      expect(controller.snapshot().confirmation?.text ?? null).toBe(
+        mode === "別操作の確認" ? "別の操作を続けますか?" : null,
+      );
+    } finally {
+      disconnect();
+    }
+  },
+);

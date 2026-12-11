@@ -160,6 +160,12 @@ export function createConversationWorkspace(
       subscribe: subscribeChanges,
       showConversation,
       lookup: (id) => storedConversation(id),
+      syncProvider: async (id, error) => {
+        const session = sessions.get(id);
+        if (session) await session.store.syncProviderOnConflict(error);
+        else if (error instanceof ConversationApiError && error.status === 409)
+          await getConversation(id).catch(() => {});
+      },
       openFile: (id, path, line, col) => openStockFile?.(id, path, line, col),
       queuedId: (id, item) =>
         sessions
@@ -205,8 +211,12 @@ export function createConversationWorkspace(
       reloadListings: inbox?.reload,
     });
   const fileScopes = new Map<string, Conversation>();
-  const storedConversation = (id: string) =>
-    sessions.get(id)?.snapshot().data?.conversation ?? fileScopes.get(id);
+  const storedConversation = (id: string) => {
+    const session = sessions.get(id)?.snapshot().data?.conversation;
+    const file = fileScopes.get(id);
+    if ((file?.providerRevision ?? 0) > (session?.providerRevision ?? 0)) return file;
+    return session ?? file;
+  };
   const getSnapshot = async (id: string) => {
     const snapshot = await api.get(id);
     fileScopes.set(id, snapshot.conversation);

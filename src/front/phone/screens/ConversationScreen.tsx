@@ -1,4 +1,7 @@
+import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { providerNames } from "../../../shared/provider";
+import { ConversationSettings } from "../../components/conversation/ConversationSettings";
 import useSWR from "swr";
 import { publicAnswers } from "../../../shared/conversation/answers";
 import { startsAssistantResponse, type Answers } from "../../../shared/events";
@@ -19,6 +22,8 @@ import {
   askedTexts,
   conversationImageUrl,
   eventLines,
+  retiredPermissionRequests,
+  retiredPermissionText,
   stoppedText,
   type ConversationLine,
 } from "../../lib/conversation/lines";
@@ -136,6 +141,11 @@ class PhoneSkills {
       if (this.listeners.size === 0) this.stop();
     };
   };
+  providerChanged(): void {
+    this.stop();
+    this.settle({ commands: null, failure: null });
+    if (this.listeners.size > 0) this.load();
+  }
   private stop(): void {
     this.request += 1;
     this.cancelRetry?.();
@@ -346,9 +356,13 @@ class PhoneConversation {
       this.services.unsent.keepText(this.store.id, { text: "", reason: null, images: false });
       return;
     }
-    this.store.draft.edit({ text: entry.text, images: [] }, this.services.env.now());
+    const saved =
+      entry.reason === staleProviderMessage &&
+      server?.updatedAt === entry.editedAt &&
+      server.text === entry.text;
+    if (!saved) this.store.draft.edit({ text: entry.text, images: [] }, this.services.env.now());
     this.unsent = entry.reason;
-    this.imagesLost = entry.images;
+    this.imagesLost = entry.images && (!saved || server.images.length === 0);
   }
   private restoreUnsentAnswers(): void {
     const unsent = this.services.unsent.get(this.store.id);
@@ -471,28 +485,35 @@ class PhoneConversation {
   }
   private async saveDraft(): Promise<boolean> {
     this.cancelSave = null;
-    const content = this.store.draft.content();
-    const { editedAt } = this.store.draft.request();
+    const draft = this.store.draft;
+    const { text, images, editedAt } = draft.request();
     try {
       await this.store.saveDraft();
+      const saved =
+        this.unsent === staleProviderMessage && this.store.draft.receipt()?.updatedAt === editedAt;
       this.services.unsent.keepText(
         this.store.id,
         this.unsent === null
           ? { text: "", reason: null, images: false }
           : {
-              text: content.text,
+              text,
               reason: this.unsent,
-              images: content.images.length > 0 || this.imagesLost,
+              images: (!saved && images.length > 0) || this.imagesLost,
             },
         editedAt,
       );
       return true;
     } catch {
-      this.services.unsent.keepText(this.store.id, {
-        text: content.text,
-        reason: this.unsent,
-        images: content.images.length > 0 || this.imagesLost,
-      });
+      const providerConflict = this.unsent === staleProviderMessage;
+      if (
+        !providerConflict ||
+        (draft === this.store.draft && draft.request().editedAt === editedAt)
+      )
+        this.services.unsent.keepText(
+          this.store.id,
+          { text, reason: this.unsent, images: images.length > 0 || this.imagesLost },
+          providerConflict ? editedAt : undefined,
+        );
       return false;
     }
   }
@@ -500,10 +521,23 @@ class PhoneConversation {
     for (const event of this.store.events) {
       if (event.seq <= this.seenSeq) continue;
       this.seenSeq = event.seq;
+      if (event.type === "provider_changed") {
+        this.skills.providerChanged();
+        if (this.localAnswers && this.localAnswers.seq < event.seq) {
+          this.localAnswers = null;
+          this.cancelAnswerSave?.();
+          this.cancelAnswerSave = null;
+        }
+        const saved = this.services.unsent.get(this.store.id)?.answers;
+        if (saved && saved.questionSeq < event.seq)
+          this.services.unsent.keepAnswers(this.store.id, null);
+      }
       if (this.loaded)
         this.undo.dispatch({
           type: "update",
-          firstRecord: startsAssistantResponse(event.type) && !isSubagentRecord(event, null),
+          firstRecord:
+            event.type === "provider_changed" ||
+            (startsAssistantResponse(event.type) && !isSubagentRecord(event, null)),
         });
     }
   }
@@ -543,10 +577,17 @@ class PhoneConversation {
       const { result } = await this.services.actions.send(
         this.store.id,
         { text: "", images: [] },
-        { interrupt: true, clientMessageId: this.services.env.id() },
+        {
+          interrupt: true,
+          clientMessageId: this.services.env.id(),
+          expectedProviderRevision: this.store.expectedProviderRevision,
+        },
       );
       void this.store.refresh().catch(() => {});
       return { queued: result === "queued" };
+    } catch (error) {
+      await this.store.syncProviderOnConflict(error);
+      throw error;
     } finally {
       this.sendingNow = false;
       this.changed();
@@ -571,6 +612,7 @@ class PhoneConversation {
       const { result } = await this.services.actions.send(this.store.id, content, {
         interrupt: false,
         clientMessageId: sentMessageId,
+        expectedProviderRevision: this.store.expectedProviderRevision,
       });
       if (this.messageId === sentMessageId) this.messageId = null;
       this.unsent = null;
@@ -592,13 +634,19 @@ class PhoneConversation {
       void this.store.refresh().catch(() => {});
       return { queued: result === "queued" };
     } catch (error) {
+      const providerConflict = await this.store.syncProviderOnConflict(error);
       this.unsent = reason(error);
-      const current = this.store.draft.content();
-      this.services.unsent.keepText(this.store.id, {
-        text: current.text,
-        reason: this.unsent,
-        images: current.images.length > 0 || this.imagesLost,
-      });
+      const current = this.store.draft.request();
+      this.services.unsent.keepText(
+        this.store.id,
+        {
+          text: current.text,
+          reason: this.unsent,
+          images: current.images.length > 0 || this.imagesLost,
+        },
+        providerConflict ? current.editedAt : undefined,
+      );
+      if (providerConflict) void this.saveDraft();
       throw error;
     } finally {
       this.sending = false;
@@ -1024,13 +1072,15 @@ function shownEvents(events: readonly Event[], id: string, data: Snapshot): Even
   const owners = recordOwners(events);
   const { cwd } = data.conversation;
   const { answered } = askedQuestions(events);
+  const retired = retiredPermissionRequests(events);
   return events.filter(
     (event) =>
       !isSubagentRecord(event, owners.get(event.seq) ?? null) &&
       !answered.has(event.seq) &&
       (event.type === "question" ||
         event.type === "diff" ||
-        (event.type === "permission_request" && event.seq === data.pendingPermission?.seq) ||
+        (event.type === "permission_request" &&
+          (event.seq === data.pendingPermission?.seq || retired.has(event.seq))) ||
         eventLines(event, id, cwd).length > 0),
   );
 }
@@ -1058,6 +1108,7 @@ function EventView({
   conversation,
   now,
   answered,
+  retiredPermissions,
   firstUnread,
   onOpenImages,
 }: {
@@ -1066,6 +1117,7 @@ function EventView({
   conversation: PhoneConversation;
   now: () => number;
   answered: Map<string, Answers>;
+  retiredPermissions: ReadonlySet<number>;
   firstUnread: boolean;
   onOpenImages: OpenImages;
 }) {
@@ -1115,6 +1167,8 @@ function EventView({
       />
     );
   }
+  if (event.type === "permission_request" && retiredPermissions.has(event.seq))
+    return <Separator text={retiredPermissionText(event)} />;
   if (event.type === "diff") return <DiffBlock prepared={prepared} quoting={quoting} />;
   const lines = eventLines(event, id, cwd);
   if (lines.length === 0) return null;
@@ -1461,6 +1515,8 @@ function Timeline({
   const scrollTo = opening.tail ? null : opening.recent ? "unread" : lastUser;
   const queue = [...data.queue].sort((a, b) => a.position - b.position);
   const items = eventItems(store.events);
+  const retiredPermissions = retiredPermissionRequests(store.events);
+  const permission = store.pendingPermission();
   const texts: string[] = [];
   const positions: { seq: number; line: number }[] = [];
   const prepared = items.map((item): Prepared => {
@@ -1534,6 +1590,7 @@ function Timeline({
                   conversation={conversation}
                   now={now}
                   answered={answered}
+                  retiredPermissions={retiredPermissions}
                   firstUnread={item.event.seq === hintSeq}
                   onOpenImages={onOpenImages}
                 />
@@ -1548,10 +1605,10 @@ function Timeline({
           <Markdown text={store.reply} imageConversation={store.id} onOpenImages={onOpenImages} />
         </div>
       ) : null}
-      {data.pendingPermission ? (
+      {permission ? (
         <div className="mx-4 my-2 flex flex-col gap-2 rounded-lg border border-line bg-surface p-3">
           <p className="text-[15px] font-bold">
-            許可の確認: {data.pendingPermission.toolName}({data.pendingPermission.summary})
+            許可の確認: {permission.toolName}({permission.summary})
           </p>
           {(
             [
@@ -1567,7 +1624,7 @@ function Timeline({
                 void conversation.run(() =>
                   conversation.services.actions.answerPermission(
                     store.id,
-                    data.pendingPermission!.requestId,
+                    permission.requestId,
                     decision,
                   ),
                 )
@@ -1639,7 +1696,7 @@ function ConversationView({
   const [closing, setClosing] = useState<RemainingRow[]>([]);
   const [busy, setBusy] = useState(false);
   const notify = (text: string) => conversation.notify(text);
-  const { session, host, tracker } = usePhoneStock(store.id, services, notify, navigation);
+  const { session, host, tracker } = usePhoneStock(store.id, services, notify, navigation, store);
   const stock = session!;
   const connected = useSyncExternalStore(
     services.connection.subscribe,
@@ -1762,6 +1819,9 @@ function ConversationView({
         onBack={navigation.back}
         actions={
           <>
+            <span className="shrink-0 text-xs text-muted">
+              {providerNames[data.conversation.provider]}
+            </span>
             {working ? (
               <button
                 type="button"
@@ -1815,9 +1875,18 @@ function ConversationView({
       <StockPromptSheet host={host} onStocked={tracker.clear} />
       {sheet === "more" ? (
         <Sheet title={parent ? "このスレッド" : "この会話"} onClose={navigation.closeSheet}>
+          <SheetButton
+            label="会話の設定"
+            onPress={() => navigation.openSheet("conversation-settings")}
+          />
           {more.map((item) => (
             <SheetButton key={item.label} label={item.label} onPress={item.press} />
           ))}
+        </Sheet>
+      ) : null}
+      {sheet === "conversation-settings" ? (
+        <Sheet title="会話の設定" onClose={navigation.closeSheet}>
+          <ConversationSettings store={store} />
         </Sheet>
       ) : null}
       {sheet === "status" ? (

@@ -1,8 +1,9 @@
+import { staleProviderMessage } from "../../../../shared/conversation/provider-switch";
 import { prepareAcceptance } from "../../conversation/usecase/run-options";
 import type { StockSendIpcInput } from "../../../../shared/ipc";
 import type { StockSendReceipt } from "../../../../shared/stock-send-receipts";
 import { err, ok, type Result } from "neverthrow";
-import type { StockSendResponse } from "../../../../shared/stock";
+import { expiredStockSendMessage, type StockSendResponse } from "../../../../shared/stock";
 import {
   activeStates,
   conflict,
@@ -33,6 +34,12 @@ export function createSendStock(deps: SendStockDependencies) {
       if (parent.kind === "thread") return err(conflict("スレッドからはストックを送れません。"));
       if (runtime.closing) return err(cancelledStockSend);
       const receipt = input.attempt_id ? deps.receipt(input.attempt_id, id) : undefined;
+      const prior = receipt?.settle(false);
+      if (prior) return ok(prior.response);
+      if ((input.expectedProviderRevision ?? 0) !== runtime.store.providerRevision(id))
+        return err(conflict(staleProviderMessage));
+      if (receipt?.selectionExpired())
+        return err({ code: "internal", message: expiredStockSendMessage });
       const ids = input.stockIds === undefined ? undefined : new Set(input.stockIds);
       const selected = repository.list(id).filter((item) => ids === undefined || ids.has(item.id));
       const questions =
@@ -75,10 +82,12 @@ export function createSendStock(deps: SendStockDependencies) {
         results.push(outcome);
       }
       if (expired()) return err(cancelledStockSend);
-      return ok({
+      const response = {
         instructions: { count: instructions.length, delivery: delivery.value },
         questions: results,
-      });
+      };
+      if (receipt) runtime.store.transaction(() => receipt.complete(response));
+      return ok(response);
     };
     return withConversationAdmission(runtime, id, "stock", cancelled, sendInConversation);
   };

@@ -2177,7 +2177,9 @@ it("（US-081）AI の回答の文字を選んで質問を書いてストック�
       },
     ],
   ]);
-  expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "all" }]]);
+  expect(fixture.stockApi.send.mock.calls).toEqual([
+    ["c1", { kinds: "all", clientRequestId: expect.any(String) }],
+  ]);
 });
 
 it("（US-081）AI の発言の表で、1 行目の 2 列目から 2 行目の 1 列目までを選んで質問をストックすると、見えていない 3 列目と縦棒も含めて、PC と同じ行と桁の引用にする", async () => {
@@ -2258,7 +2260,9 @@ it("ストックのシートで「質問だけ」を押すと、質問のスト�
     fireEvent.click(screen.getByRole("button", { name: "質問だけ" }));
   });
 
-  expect(fixture.stockApi.send.mock.calls).toEqual([["c1", { kinds: "questions" }]]);
+  expect(fixture.stockApi.send.mock.calls).toEqual([
+    ["c1", { kinds: "questions", clientRequestId: expect.any(String) }],
+  ]);
 });
 
 it("残りの無い会話を締めくくると、確かめずに閉じて一覧へ戻り、「会話を閉じました。検索から開き直せます」を出す", async () => {
@@ -3154,3 +3158,90 @@ it("「読み込み中」の枠があるときに「送る」を押すと、上�
     thumbnails: ["/api/conversations/c1/images/b"],
   });
 });
+
+it("古いプロバイダーへの送信を断られて開き直しても、保存した添付を送り直せる", async () => {
+  const data = withDraft("画像を見て", ["a", "b"]);
+  const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+  fixture.api.send.mockImplementationOnce(async () => {
+    data.conversation = { ...data.conversation, provider: "codex", providerRevision: 2 };
+    throw new ConversationApiError(
+      409,
+      "conflict",
+      "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+    );
+  });
+  await open(fixture);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+  cleanup();
+  fixture.forgetStores();
+  await open(fixture);
+  expect(screen.getByRole("alert").textContent).toContain("プロバイダーが変更されました");
+  expect(thumbnails()).toEqual([
+    "/api/conversations/c1/images/a",
+    "/api/conversations/c1/images/b",
+  ]);
+  await act(async () => fireEvent.change(replyBox(), { target: { value: "画像を確認して" } }));
+  await act(async () => fixture.clock.advance(1000));
+  expect(fixture.api.saveDraft.mock.lastCall?.[1].images).toEqual(["a", "b"]);
+});
+
+it.each(["確定", "未確定", "別端末が保存"] as const)(
+  "プロバイダー変更後に下書き保存の応答が途切れて開き直すと、保存が%sの添付を識別する",
+  async (outcome) => {
+    const data = withDraft("変更前", ["a", "b"]);
+    const fixture = conversationFixture(data, [userMessage(1, "始めて")]);
+    fixture.api.send.mockImplementationOnce(async () => {
+      data.conversation = { ...data.conversation, provider: "codex", providerRevision: 2 };
+      throw new ConversationApiError(
+        409,
+        "conflict",
+        "プロバイダーが変更されました。送り先を確認して、もう一度送ってください。",
+      );
+    });
+    let rejectSave!: (error: Error) => void;
+    fixture.api.saveDraft.mockImplementationOnce(async (_id, body) => {
+      if (outcome === "確定") {
+        data.draft = {
+          text: body.text,
+          images: body.images,
+          updatedAt: body.editedAt,
+          updatedBy: body.clientId,
+        };
+      }
+      return new Promise((_resolve, reject) => {
+        rejectSave = reject;
+      });
+    });
+    await open(fixture);
+    await act(async () => fireEvent.change(replyBox(), { target: { value: "添付を確認して" } }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "送る" })));
+    const save = fixture.api.saveDraft.mock.lastCall?.[1];
+    expect(save?.images).toEqual(["a", "b"]);
+    await act(async () => fixture.clock.advance(100));
+    if (outcome === "別端末が保存") {
+      data.draft = {
+        text: "別の端末の編集",
+        images: ["c"],
+        updatedAt: save!.editedAt + 1,
+        updatedBy: "another-device",
+      };
+    }
+    await act(async () => rejectSave(new TypeError("Failed to fetch")));
+    cleanup();
+    fixture.forgetStores();
+    await open(fixture);
+    expect({ text: replyBox().value, images: thumbnails() }).toEqual(
+      outcome === "別端末が保存"
+        ? { text: "別の端末の編集", images: ["/api/conversations/c1/images/c"] }
+        : {
+            text: "添付を確認して",
+            images:
+              outcome === "確定"
+                ? ["/api/conversations/c1/images/a", "/api/conversations/c1/images/b"]
+                : [],
+          },
+    );
+    if (outcome !== "別端末が保存")
+      expect(screen.getByRole("alert").textContent).toContain("プロバイダーが変更されました");
+  },
+);

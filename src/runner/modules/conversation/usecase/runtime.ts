@@ -54,6 +54,7 @@ import type {
   Conversation,
   ConversationStore,
   ProjectRunReservation,
+  QueuedInstruction,
   SendResult,
 } from "../domain/conversation-store";
 import { classifyStop, type RateLimit, type StopIntent } from "../domain/stop-reason";
@@ -131,6 +132,8 @@ type ConversationPart =
   | "stage"
   | "timeline"
   | "recap";
+import { providerPrompt, switchProvider } from "./switch-provider";
+
 export type RuntimeOptions = {
   store: ConversationStore;
   agent: AgentPort;
@@ -165,6 +168,7 @@ export type SendInput = {
   text: string;
   images: string[];
   clientId?: string;
+  expectedProviderRevision?: number;
   interrupt?: boolean;
   origin: Origin;
   timelineComments?: TimelineInputComment[];
@@ -608,6 +612,20 @@ export class ConversationRuntime {
     );
     this.scheduleBackgroundTimer(id);
   }
+  providerSwitchBusy(id: string): boolean {
+    const execution = this.executions.get(id);
+    const held = this.background.get(id)?.state;
+    return Boolean(
+      (execution &&
+        !execution.streamEnded &&
+        (execution.turnActive ||
+          execution.sdkTurnSeq !== undefined ||
+          execution.question ||
+          execution.permission ||
+          execution.session.hasActiveWork?.())) ||
+      (held && hasHeldTasks(held)),
+    );
+  }
   turnRunning(id: string): boolean {
     return this.background.get(id)?.state.turnActive ?? false;
   }
@@ -647,6 +665,7 @@ export class ConversationRuntime {
   deliverQueue = deliverQueue.bind(this);
   start = start.bind(this);
   send = send.bind(this);
+  switchProvider = switchProvider.bind(this);
   activeTurnSeq(id: string): number | undefined {
     const execution = this.executions.get(id);
     return execution?.turnActive ? execution.startSeq : execution?.sdkTurnSeq;
@@ -830,7 +849,22 @@ export class ConversationRuntime {
           "画像が見つからないため、指示を届けられませんでした。画像を添付し直して、もう一度送ってください。",
       });
     const message = [options.prefix, text, options.suffix].filter(Boolean).join("\n\n");
-    return ok({ includeQueued, queued, inputs, text: message, images, missingImages });
+    const legacyCandidate = (entry: QueuedInstruction) =>
+      !entry.clientId && !entry.stockItemId && !entry.deliveryContext;
+    const legacy =
+      queued.some(legacyCandidate) &&
+      this.store.hasLegacyQueuedAnswers(id, (this.store.get(id)?.lastSeq ?? 0) + 1);
+    const handoffQueue = queued.filter(
+      (entry) => !entry.deliveryContext?.answerDerived && !(legacy && legacyCandidate(entry)),
+    );
+    const handoffText =
+      handoffQueue.length === queued.length
+        ? undefined
+        : [...handoffQueue, input]
+            .map((entry) => entry.text)
+            .filter(Boolean)
+            .join("\n\n");
+    return ok({ includeQueued, queued, inputs, text: message, images, missingImages, handoffText });
   }
   private async deliverWithProjectRun(
     id: string,
@@ -939,7 +973,10 @@ export class ConversationRuntime {
           return opened;
         const prepared = prepare();
         if (prepared.isErr()) return err(prepared.error);
-        const { includeQueued, queued, inputs, text, images, missingImages } = prepared.value;
+        const { includeQueued, queued, inputs, text, images, missingImages, handoffText } =
+          prepared.value;
+        const prompt = providerPrompt(this, id, text);
+        if (prompt.isErr()) return err(prompt.error);
         const hasStructuredComments = inputs.some((entry) => entry.timelineComments !== undefined);
         const legacyTexts = legacyDeliveryTexts(inputs);
         const receipts = queueReceipts(queued);
@@ -962,6 +999,7 @@ export class ConversationRuntime {
             text,
             images: images.map(({ path, mediaType }) => ({ path, media_type: mediaType })),
             origin: input.origin,
+            ...(handoffText === undefined ? {} : { handoff_text: handoffText }),
             ...(hasStructuredComments
               ? {
                   timeline_comments: inputs.flatMap((entry) => entry.timelineComments ?? []),
@@ -1116,7 +1154,7 @@ export class ConversationRuntime {
           });
           this.wakeTurnWaiters(activeExecution);
           activeExecution.session.send({
-            text,
+            text: prompt.value,
             images: images.map(({ data, mediaType }) => ({ data, mediaType })),
             ...(retract && !deferred ? { uuid: retract.sdk_uuid } : {}),
           });
@@ -1669,7 +1707,7 @@ export class ConversationRuntime {
       const records = this.record(
         id,
         [
-          ...this.turnEndEvents(execution, output),
+          ...this.turnEndEvents(id, execution, output, stop.state === "idle"),
           ...(stop.stopped ? [{ type: "stopped" as const, payload: stop.stopped }] : []),
         ],
         () => {
@@ -1801,22 +1839,34 @@ export class ConversationRuntime {
     this.options.notice(id, `ハーネスのプラグインを読み込めませんでした: ${reason}`, "error");
   }
   private turnEndEvents(
+    id: string,
     execution: Execution,
     output: Extract<AgentOutput, { kind: "turn_end" }>,
+    normalCompletion: boolean,
   ): ConversationEvent[] {
     const harness = execution.harness;
+    const revision = this.store.providerRevision(id);
+    const inputSeq =
+      normalCompletion && revision > 0 && execution.turnActive && execution.startSeq > revision
+        ? execution.startSeq
+        : undefined;
     return outputEvents(output).map((event) =>
-      event.type === "turn_end" && harness
+      event.type === "turn_end"
         ? {
             ...event,
             payload: {
               ...event.payload,
-              harness: {
-                name: harness.name,
-                version: harness.version,
-                commit: harness.commit,
-                loaded: execution.harnessLoaded,
-              },
+              ...(inputSeq === undefined ? {} : { input_seq: inputSeq }),
+              ...(harness
+                ? {
+                    harness: {
+                      name: harness.name,
+                      version: harness.version,
+                      commit: harness.commit,
+                      loaded: execution.harnessLoaded,
+                    },
+                  }
+                : {}),
             },
           }
         : event,
@@ -2015,18 +2065,20 @@ export class ConversationRuntime {
       execution,
       request.fromSubagent === true,
       (accepted) => {
+        const revision = this.store.providerRevision(id);
+        const requestId = revision > 0 ? `${revision}:${request.requestId}` : request.requestId;
         this.recordAssistantOutput(id, accepted, [
           {
             type: "question",
             payload: {
-              request_id: request.requestId,
+              request_id: requestId,
               questions: request.questions,
               ...(request.secret ? { secret: request.secret } : {}),
             },
           },
         ]);
         return new Promise((resolve, reject) => {
-          accepted.question = { request, resolve, reject };
+          accepted.question = { request: { ...request, requestId }, resolve, reject };
         });
       },
       () => Promise.reject(new Error("この番は終了しました。")),
@@ -2042,11 +2094,13 @@ export class ConversationRuntime {
       execution,
       request.fromSubagent === true,
       (accepted) => {
+        const revision = this.store.providerRevision(id);
+        const requestId = revision > 0 ? `${revision}:${request.requestId}` : request.requestId;
         this.recordAssistantOutput(id, accepted, [
           {
             type: "permission_request",
             payload: {
-              request_id: request.requestId,
+              request_id: requestId,
               tool_name: request.toolName,
               input: request.input,
               ...(request.title === undefined ? {} : { title: request.title }),
@@ -2056,7 +2110,7 @@ export class ConversationRuntime {
           },
         ]);
         return new Promise((resolve) => {
-          accepted.permission = { request, resolve };
+          accepted.permission = { request: { ...request, requestId }, resolve };
         });
       },
       () => Promise.resolve({ behavior: "deny", message: "この番は終了しました。" }),

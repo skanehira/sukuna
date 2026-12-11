@@ -209,6 +209,7 @@ export function mountDesktop(): void {
     conversations: conversationApi,
     stock: stockApi,
     completion: conversations.completion,
+    id: ulid,
   });
   const treeTerminals = { open: worktrees.openFromTree, end: worktreeApi.endTerminal };
   const stopTreeActions = registerTreeActions(controller, inbox, rowActions, treeTerminals);

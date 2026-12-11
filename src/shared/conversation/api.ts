@@ -1,4 +1,4 @@
-import type { Provider } from "../provider";
+import { providerRevisionSchema, providerSchema, type Provider } from "../provider";
 import type { WaitTaskView } from "../activity/background-wait";
 import type { PublicStatusLine } from "../status-line";
 import { z } from "zod";
@@ -25,6 +25,15 @@ export const restoreConversationDraftSchema = z
   );
 export type RestoreConversationDraft = z.infer<typeof restoreConversationDraftSchema>;
 
+export const switchConversationProviderSchema = z.strictObject({
+  provider: providerSchema,
+  expectedRevision: providerRevisionSchema,
+});
+export type ConversationProviderChange = {
+  provider: Provider;
+  providerRevision: number;
+};
+
 export const sendConversationMessageSchema = z
   .object({
     text: z.string().max(100000),
@@ -36,6 +45,7 @@ export const sendConversationMessageSchema = z
     preserveDraft: z.literal(true).optional(),
     stockIds: z.array(z.string().min(1)).min(1).optional(),
     restoreDraft: restoreConversationDraftSchema.optional(),
+    expectedProviderRevision: providerRevisionSchema.optional(),
   })
   .refine(validTimelineAnchors)
   .refine(
@@ -129,6 +139,8 @@ export type PublicConversation = {
   parentConversationId: string | null;
   title: string;
   provider: Provider;
+  providerRevision: number;
+  providerSwitchBlocked: string | null;
   cwd: string;
   worktree: { id: string; name: string; branch: string } | null;
   runState: RunState;
@@ -142,6 +154,7 @@ export type PublicConversation = {
 
 export type ConversationSnapshot = {
   conversation: PublicConversation;
+  providerSwitchPreview?: { handoff: boolean; discardsAnswers: boolean };
   draft: ConversationDraft | null;
   queue: ConversationQueueItem[];
   pendingAnswers: PendingAnswers | null;
@@ -171,6 +184,7 @@ export type ConversationEventsPage = {
 };
 
 export const queueDeliveryContextSchema = z.object({
+  answerDerived: z.boolean().optional(),
   stockIds: z.array(z.string()).optional(),
   original: z
     .object({
@@ -211,11 +225,12 @@ export function queuedStockIds(item: {
 }
 
 export function queuedDraftContent(item: ConversationQueueItem): ConversationContent | null {
-  const draft = item.deliveryContext
-    ? item.deliveryContext.original
-    : item.stockItemId
-      ? undefined
-      : queueDraftContent(item);
+  const draft =
+    item.deliveryContext && !item.deliveryContext.answerDerived
+      ? item.deliveryContext.original
+      : item.stockItemId
+        ? undefined
+        : queueDraftContent(item);
   return draft && (draft.text || draft.images.length) ? draft : null;
 }
 

@@ -14,6 +14,7 @@ import {
   type ConversationMessage,
 } from "../../../shared/conversation/api";
 import { answersChanged } from "../../../shared/conversation/answers";
+import { expiredStockSendMessage } from "../../../shared/stock";
 import type { ChangeDesc } from "@codemirror/state";
 import {
   commentsFromAnchors,
@@ -40,6 +41,7 @@ import { canPlaceCursor } from "../../buffer/no-cursor";
 import type { WorkMonitor } from "./work-monitor";
 import type { RecapSession } from "../recap/session";
 import type { ShownRead } from "../recap/shown-read";
+import { openConversationSettings } from "../../components/conversation/ConversationSettings";
 import { DraftSync, sameDraftContent } from "./draft-sync";
 import {
   ConversationStore,
@@ -66,6 +68,8 @@ import {
   resultSummaryId,
   stoppedText,
   withAiSpeaker,
+  retiredPermissionRequests,
+  retiredPermissionText,
   type ConversationLine,
   type ResultSource,
   type ToolResultEvent,
@@ -101,7 +105,12 @@ type DeferredDraftSave = {
   pending?: DraftRequest;
   queued?: boolean;
 };
-type QueueUndo = { item: QueueItem; draft: CancelledDraft | null; pending?: UndoRequest };
+type QueueUndo = {
+  item: QueueItem;
+  draft: CancelledDraft | null;
+  pending?: UndoRequest;
+  stockRequest?: { clientRequestId: string; expectedProviderRevision?: number };
+};
 type QueueEdit = {
   item: QueueItem;
   base: DraftContent;
@@ -231,7 +240,8 @@ export class ConversationSession {
   readonly controller: BufferController;
   private env: ConversationEnvironment;
   private readonly questionRemovers: (() => void)[] = [];
-  private dismissAnswerConfirmation: (() => void) | undefined;
+  private answerPrompt: { questionSeq: number; promptId: number } | undefined;
+  private answerConfirmation: { questionSeq: number; dismiss: () => void } | undefined;
   private readonly view: "conversation" | "stock-thread";
   private readonly completion: ConversationCompletion;
   constructor(
@@ -318,7 +328,12 @@ export class ConversationSession {
     return this.id;
   }
   private adopt(data: Snapshot, preserveDraft: boolean, readVersion: number): void {
+    const previousRevision = this.store.expectedProviderRevision ?? 0;
     this.state = { ...this.state, data };
+    if ((data.conversation.providerRevision ?? 0) > previousRevision) {
+      this.completion.providerChanged(this.id);
+      this.dismissRetiredAnswers(data.conversation.providerRevision!);
+    }
     const result =
       preserveDraft || this.undo?.pending
         ? { replaced: false, notice: null }
@@ -362,9 +377,17 @@ export class ConversationSession {
       await this.actions.resume(this.id);
       await this.refresh();
     });
+    this.bindAction(conversationActions.settings, () => {
+      if (this.state.data) openConversationSettings(this.store, this.controller);
+    });
     this.bindAction(conversationActions.sendQueue, async () => {
       this.requireUndoResult();
-      await this.actions.sendQueue(this.id, this.env.id());
+      try {
+        await this.actions.sendQueue(this.id, this.env.id(), this.store.expectedProviderRevision);
+      } catch (error) {
+        await this.store.syncProviderOnConflict(error);
+        throw error;
+      }
       await this.refresh();
     });
     this.bindAction(conversationActions.deleteItem, () => this.deleteQueue());
@@ -403,8 +426,7 @@ export class ConversationSession {
       hideCompletion();
       connecting = false;
       this.viewConnection = null;
-      this.dismissAnswerConfirmation?.();
-      this.dismissAnswerConfirmation = undefined;
+      this.dismissRetiredAnswers(Infinity);
       this.questionRemovers.splice(0).forEach((remove) => remove());
       disconnectRecap?.();
       hideRead?.();
@@ -672,7 +694,19 @@ export class ConversationSession {
   private applyEvent(event: Event, owner: string | null, archived: readonly ArchivedQuestion[]) {
     if (owner !== null) this.recordOwners.set(event.seq, owner);
     if (event.type === "user_message") this.announceRetractable();
-    if (startsAssistantResponse(event.type)) this.controller.dismissNotice(retractableNotice);
+    if (startsAssistantResponse(event.type) || event.type === "provider_changed")
+      this.controller.dismissNotice(retractableNotice);
+    if (event.type === "provider_changed") {
+      this.sent = null;
+      this.dismissRetiredAnswers(event.seq);
+      const retired = retiredPermissionRequests(this.events);
+      for (const block of this.blocks) {
+        if (block.event.type !== "permission_request" || !retired.has(block.event.seq)) continue;
+        this.replaceBlock(block, [
+          { kind: "note", text: retiredPermissionText(block.event), seq: block.event.seq },
+        ]);
+      }
+    }
     if (event.type === "retracted") {
       const sent = this.blocks.find(
         (block) => block.event.seq === event.payload.seq && block.event.type === "user_message",
@@ -894,10 +928,28 @@ export class ConversationSession {
               [index]: { choices: current[index]?.choices ?? [], text },
             });
           },
-          close: () => {},
+          close: () => {
+            this.answerPrompt = undefined;
+          },
         });
+        this.answerPrompt = {
+          questionSeq: question.seq,
+          promptId: this.controller.snapshot().promptId,
+        };
       });
     });
+  }
+  private dismissRetiredAnswers(revision: number): void {
+    const prompt = this.answerPrompt;
+    if (prompt && prompt.questionSeq < revision) {
+      if (this.controller.snapshot().promptId === prompt.promptId) this.controller.closePrompt();
+      this.answerPrompt = undefined;
+    }
+    const confirmation = this.answerConfirmation;
+    if (confirmation && confirmation.questionSeq < revision) {
+      confirmation.dismiss();
+      this.answerConfirmation = undefined;
+    }
   }
   private answersForCurrentQuestion(): Answers {
     return this.store.pendingAnswers();
@@ -919,11 +971,14 @@ export class ConversationSession {
     missing: number,
     answers: Answers,
   ): void {
-    this.dismissAnswerConfirmation = this.controller.confirm(
-      `答えていない質問が ${missing} 件あります。このまま送りますか?`,
-      context,
-      () => this.sendAnswers(context, answers, questionSeq),
-    );
+    this.answerConfirmation = {
+      questionSeq,
+      dismiss: this.controller.confirm(
+        `答えていない質問が ${missing} 件あります。このまま送りますか?`,
+        context,
+        () => this.sendAnswers(context, answers, questionSeq),
+      ),
+    };
   }
   private async sendAnswers(
     context: ActionContext,
@@ -985,7 +1040,7 @@ export class ConversationSession {
     const questionLines = this.question
       ? this.questionLines(this.question, this.answersForCurrentQuestion(), "pending")
       : [];
-    const permission = data.pendingPermission;
+    const permission = this.store.pendingPermission();
     if (permission) {
       const title = splitLines({
         kind: "ask",
@@ -999,6 +1054,7 @@ export class ConversationSession {
       ] as const;
       for (const [index, [decision, label]] of choices.entries()) {
         this.action(`conversation.permission.${decision}`, label, async () => {
+          if (this.store.pendingPermission()?.seq !== permission.seq) return;
           await this.actions.answerPermission(this.id, permission.requestId, decision);
           await this.refresh();
         });
@@ -1376,6 +1432,7 @@ export class ConversationSession {
   }
   private sendEditedQueue(text: string): Promise<boolean> {
     this.requireUndoResult();
+    const expectedProviderRevision = this.store.expectedProviderRevision;
     const editing = this.queueEditing!;
     this.syncQueueText(editing, text);
     return this.holdQueueEdit(
@@ -1391,8 +1448,10 @@ export class ConversationSession {
             images: [],
             mode: "interrupt",
             clientMessageId: editing.messageId,
+            ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
           });
         } catch (error) {
+          await this.store.syncProviderOnConflict(error);
           if (this.queueEditing === editing)
             this.controller.patchPrompt({ unsent: this.reason(error) });
           throw error;
@@ -1508,15 +1567,22 @@ export class ConversationSession {
   }
   async continueTimeline(title: string): Promise<void> {
     this.requireUndoResult();
+    const expectedProviderRevision = this.store.expectedProviderRevision;
     await continueWork(title, (text) =>
-      this.api.send(this.id, {
-        text,
-        images: [],
-        mode: "send",
-        clientMessageId: this.env.id(),
-        preserveDraft: true,
-        timeline_comments: [],
-      }),
+      this.api
+        .send(this.id, {
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
+          text,
+          images: [],
+          mode: "send",
+          clientMessageId: this.env.id(),
+          preserveDraft: true,
+          timeline_comments: [],
+        })
+        .catch(async (error: unknown) => {
+          await this.store.syncProviderOnConflict(error);
+          throw error;
+        }),
     );
     await this.refresh();
   }
@@ -1795,7 +1861,12 @@ export class ConversationSession {
       const result = await this.actions.send(
         this.id,
         { text, images, ...structured },
-        { interrupt, clientMessageId: sentMessageId, stockIds },
+        {
+          interrupt,
+          clientMessageId: sentMessageId,
+          stockIds,
+          expectedProviderRevision: this.store.expectedProviderRevision,
+        },
       );
       if (reopening) this.controller.notify("会話を再開し、一覧に戻しました");
       if (result.result === "delivered") {
@@ -1816,6 +1887,7 @@ export class ConversationSession {
       );
       return unchanged;
     } catch (error) {
+      if (await this.store.syncProviderOnConflict(error)) void this.saveDraft();
       if (submissionIsOpen()) this.controller.patchPrompt({ unsent: this.reason(error) });
       throw error;
     }
@@ -1983,6 +2055,7 @@ export class ConversationSession {
     await this.settleQueueEditWork(undo.item.id);
     if (this.undo !== undo || this.queueOperation) return;
     this.queueOperation = true;
+    const expectedProviderRevision = this.store.expectedProviderRevision;
     try {
       const { item } = undo;
       const stocks = queuedStockIds(item);
@@ -1992,17 +2065,38 @@ export class ConversationSession {
       if (undo.pending) {
         await this.api.send(this.id, {
           ...undo.pending.message,
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
           ...(stocks.length ? { stockIds: [...stocks] } : {}),
         });
         this.reconcileRestoredDraft(undo);
       } else if (stocks.length) {
-        await this.api.sendStock(this.id, { kinds: "instructions", stockIds: [...stocks] });
+        undo.stockRequest ??= {
+          clientRequestId: this.env.id(),
+          ...(expectedProviderRevision === undefined ? {} : { expectedProviderRevision }),
+        };
+        await this.api.sendStock(this.id, {
+          kinds: "instructions",
+          stockIds: [...stocks],
+          ...undo.stockRequest,
+        });
       }
       this.undo = null;
       const failedSave = this.deferredDraftSave?.local === this.draft && !(await this.saveDraft());
       await this.refresh(failedSave);
     } catch (error) {
-      if (error instanceof ConversationApiError && error.status === 409 && undo.pending) {
+      const providerConflict = await this.store.syncProviderOnConflict(error);
+      const expiredStockSend =
+        undo.stockRequest &&
+        error instanceof ConversationApiError &&
+        error.message === expiredStockSendMessage;
+      if (providerConflict || expiredStockSend) undo.stockRequest = undefined;
+      if (expiredStockSend) await this.refresh().catch(() => {});
+      if (
+        !providerConflict &&
+        error instanceof ConversationApiError &&
+        error.status === 409 &&
+        undo.pending
+      ) {
         this.deferredDraftSave = { local: this.draft, conflicted: true };
         this.undo = null;
       }

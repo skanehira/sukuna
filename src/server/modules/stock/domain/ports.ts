@@ -8,6 +8,7 @@ import type {
   StockSendInput,
   StockSendResponse,
 } from "../../../../shared/stock";
+import type { StockSendIpcInput } from "../../../../shared/ipc";
 import type { FileContentResponse } from "../../../../shared/files";
 export type StockError = {
   code:
@@ -53,15 +54,19 @@ export type ThreadFinishStore = {
   ): StockRecord;
   deleteDraft(id: string): void;
 };
+export type StockSendPreparation =
+  | { status: "ready"; input: StockSendIpcInput }
+  | { status: "refused"; error: StockError };
 export type StockDependencies = {
   repository: StockRepositoryPort;
   readFile(id: string, path: string): Promise<Result<FileContentResponse, StockError>>;
-  stockSendAttempt(): string;
-  send(
+  stockSendAttempt(id: string, clientRequestId?: string): string;
+  prepareSend(
     id: string,
     input: StockSendInput,
     attemptId: string,
-  ): Promise<Result<StockSendResponse, StockError>>;
+  ): Promise<Result<StockSendPreparation, StockError>>;
+  send(id: string, input: StockSendIpcInput): Promise<Result<StockSendResponse, StockError>>;
   settleSend(
     id: string,
     attemptId: string,

@@ -160,6 +160,10 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
     })),
     projects: vi.fn(async () => []),
     start: vi.fn(async () => ({ conversation: data.conversation })),
+    switchProvider: async (_id, provider, revision) => ({
+      provider,
+      providerRevision: revision + 1,
+    }),
     send: vi.fn<ConversationApi["send"]>(async () => {
       data.draft = null;
       return { result: "delivered", queueItem: null };
@@ -312,7 +316,7 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
     windows: { snapshot: () => windows, subscribe: () => () => {} },
     motion: fullMotion,
     flash: vi.fn(),
-    stock: { api: stockApi, watch: () => () => {} },
+    stock: { api: stockApi, id: env.id, watch: () => () => {} },
     selection: documentSelection(document),
     lifecycle,
   };
