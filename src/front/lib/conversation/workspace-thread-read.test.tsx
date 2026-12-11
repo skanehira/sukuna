@@ -34,6 +34,7 @@ const conversation = (id: string, title: string, parent: string | null): Snapsho
     title,
     kind: parent ? "thread" : "chat",
     issueId: null,
+    provider: "claude",
     parentConversationId: parent,
     cwd: "/p",
     worktree: null,

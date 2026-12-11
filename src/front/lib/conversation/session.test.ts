@@ -26,6 +26,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation") {
       title: "会話",
       kind: "chat",
       issueId: null,
+      provider: "claude",
       parentConversationId: null,
       cwd: "/project",
       worktree: null,

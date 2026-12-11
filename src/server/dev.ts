@@ -76,7 +76,7 @@ function createDevApp({
     }),
 
     design: createDesignDependencies(() => getDatabase().db, getRunnerLink, writeRuntimeLog),
-    usage: createUsageDependencies(() => getDatabase().db),
+    usage: createUsageDependencies(getDatabase),
     flowMetrics: createFlowMetricsDependencies(() => getDatabase().db),
     githubImport: createGithubImportDependencies(
       () => getDatabase().db,

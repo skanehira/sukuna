@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runStateSchema, stopReasonSchema, eventSchema } from "./events";
-import { usageWindowsSchema } from "./status-line";
+import { usageWindowsResponseSchema } from "./status-line";
 import { notificationItemSchema } from "./inbox/notification";
 
 export const topicSchema = z.string().regex(/^(?:inbox|app|(?:conversation|issue):[^:]+)$/);
@@ -90,7 +90,7 @@ export const serverMessageSchema = z
       z.object({ type: z.literal("ping"), payload: z.object({}) }),
       z.object({ type: z.literal("runner"), payload: z.object({ connected: z.boolean() }) }),
       z.object({ type: z.literal("settings_changed"), payload: z.record(z.string(), z.unknown()) }),
-      z.object({ type: z.literal("usage_windows"), payload: usageWindowsSchema }),
+      z.object({ type: z.literal("usage_windows"), payload: usageWindowsResponseSchema }),
     ]),
   );
 export type ServerMessage = z.infer<typeof serverMessageSchema>;

@@ -7,10 +7,12 @@ import { diagramImageUrl } from "../lib/files/markdown-mermaid";
 import { issueView } from "../pages/issue/issue.test-support";
 import { appServices, openPhone } from "./app.test-support";
 import type { PhoneServices } from "./PhoneApp";
+import { createStatusLineSource } from "../lib/status-line/use-status-line";
 import {
   assistantText,
   conversationFixture,
   createMemoryNavigation,
+  scheduler,
   snapshot,
   userMessage,
 } from "./phone.test-support";
@@ -422,4 +424,52 @@ it("図のビューアでは、2 本の指で、図を元の大きさの 2 倍�
   fireEvent.touchMove(area, { touches: [touch(0), touch(2000)] });
 
   expect(picture.style.transform).toBe("translate(0px, 0px) scale(10)");
+});
+
+it("スマホでは利用枠の戻る時刻が過ぎると、一覧と会話の状況の行やシートで時刻だけが消える", async () => {
+  const clock = scheduler();
+  const time = clock.now();
+  const navigation = createMemoryNavigation("/");
+  const { services } = appServices("/", { navigation });
+  const source = createStatusLineSource({
+    conversation: { subscribe: () => () => {}, snapshot: () => null },
+    subscribeApp: () => () => {},
+    fetchWindows: async () => ({
+      providers: ["claude"],
+      windows: {
+        claude: {
+          fiveHour: { percent: 25, resetsAt: time + 1_000 },
+          sevenDay: { percent: 30, resetsAt: time + 2_000 },
+          observedAt: time,
+        },
+        codex: null,
+      },
+    }),
+    now: clock.now,
+    schedule: clock.schedule,
+  });
+  services.conversations.windows = source;
+  const stop = source.start();
+  try {
+    await openPhone(services);
+    const status = () => screen.getByRole("status", { name: "状況の行" });
+    expect(status()).toHaveTextContent(/5h:25% →.+, 7d:30% →/);
+    act(() => clock.advance(1_000));
+    expect(status()).toHaveTextContent(/5h:25%, 7d:30% →/);
+
+    await act(async () => {
+      navigation.open("/conversations/c1");
+    });
+    await screen.findByRole("textbox", { name: "返事" });
+    act(() => navigation.openSheet("status"));
+    const sheet = () => screen.getByRole("dialog", { name: "状況" });
+    expect(sheet()).toHaveTextContent(/5h:25%, 7d:30% →/);
+
+    act(() => clock.advance(1_000));
+
+    expect(status().textContent).toBe("5h:25%, 7d:30%");
+    expect(within(sheet()).getByText("5h:25%, 7d:30%")).toBeVisible();
+  } finally {
+    stop();
+  }
 });

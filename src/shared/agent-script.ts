@@ -1,3 +1,4 @@
+import { modelInfoSchema } from "./provider";
 import { z } from "zod";
 import { hunkSchema, questionsSchema } from "./events";
 const textStepSchema = z.object({
@@ -73,7 +74,7 @@ const stepSchema = z.union([
     values: z
       .object({
         apiDurationMs: z.number(),
-        costUsd: z.number(),
+        costUsd: z.number().nullable(),
         contextTokens: z.number(),
         contextWindow: z.number(),
         effort: z.string().nullable(),
@@ -87,6 +88,7 @@ const usageWindowSchema = z
   .object({ percent: z.number().nullable(), resetsAt: z.number().nullable() })
   .nullable();
 export const agentScriptSchema = z.object({
+  models: z.array(modelInfoSchema).default([]),
   session: z
     .object({
       model: z.string(),

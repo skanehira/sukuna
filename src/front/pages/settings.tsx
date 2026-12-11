@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { harnessVersionText } from "../../shared/settings/harness";
 import type { Settings } from "../../shared/settings/settings-schema";
 import { Frame } from "../buffer/Frame";
-import type { ColumnDef, FieldValue, LineInfo } from "../buffer/line";
+import type { ColumnDef, LineInfo, SaveField } from "../buffer/line";
 import { SettingsBuffer } from "../components/settings/SettingsBuffer";
 import type { SettingsStore } from "../lib/settings-store";
 import { restoreAction } from "../lib/settings-restore";
@@ -111,10 +111,10 @@ export function SettingsPage({
     [settings, formatTime, projectSection],
   );
   const displayColumns = projectSection ? projectColumns : columns;
-  const saveField = async (name: string, value: FieldValue) => {
+  const saveField: SaveField = async (name, value, editScope) => {
     if (name === harnessField) return store.saveHarness(String(value).trim() || null);
     if (!projectSection?.saveField) throw new Error("この欄は書き換えられません");
-    return projectSection.saveField(name, value);
+    return projectSection.saveField(name, value, editScope);
   };
   const startLine = projectSection?.startAtProject
     ? lines.findIndex((line) => line.id === "settings.project")

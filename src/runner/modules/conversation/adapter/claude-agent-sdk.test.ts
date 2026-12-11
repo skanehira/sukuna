@@ -45,7 +45,8 @@ it.each(["success", "startup", "stream", "result"] as const)(
     });
     const result = await sdk.complete({
       purpose: "summary",
-      model: "haiku",
+      provider: "claude",
+      model: "small",
       prompt: "要約して",
       system: "system",
       title: "題名",
@@ -96,7 +97,8 @@ it("complete を会話から独立した記録なしの 1 番の呼び出しで�
   });
   const result = sdk.complete({
     purpose: "title",
-    model: "haiku",
+    model: "small",
+    provider: "claude",
     prompt: "題名を付けて",
     system: "system",
     title: "会話の題名を要約",
@@ -149,6 +151,7 @@ it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許
     forkSession: () => Promise.resolve({ sessionId: "fork" }),
   });
   const params: OpenParams = {
+    provider: "claude",
     sessionId: "session",
     resume: true,
     cwd: "/repo",
@@ -274,6 +277,7 @@ it("ハーネスの版を渡す実行と一覧だけを取る呼び出しには�
   });
   const harness = { path: "/state/harness/versions/abc" };
   const session = sdk.open({
+    provider: "claude",
     sessionId: "session",
     resume: false,
     cwd: "/repo",
@@ -316,6 +320,7 @@ it("確認なしで使わせるアプリのツールだけを options.allowedToo
     forkSession: () => Promise.resolve({ sessionId: "fork" }),
   });
   const session = sdk.open({
+    provider: "claude",
     sessionId: "session",
     resume: false,
     cwd: "/repo",
@@ -365,6 +370,7 @@ it("アプリのツールは最上位に余分なキーを付けた呼び出し�
   });
   const received: unknown[] = [];
   const session = sdk.open({
+    provider: "claude",
     sessionId: "session",
     resume: false,
     cwd: "/repo",
@@ -435,6 +441,7 @@ it("canUseTool に agentID があると、質問と許可の確認の要求の f
     forkSession: () => Promise.resolve({ sessionId: "fork" }),
   });
   const session = sdk.open({
+    provider: "claude",
     sessionId: "session",
     resume: false,
     cwd: "/repo",
@@ -498,6 +505,7 @@ it("バックグラウンドのタスクだけを止める操作は、番を止�
     forkSession: () => Promise.resolve({ sessionId: "fork" }),
   });
   const session = sdk.open({
+    provider: "claude",
     sessionId: "session",
     resume: false,
     cwd: "/repo",
@@ -594,6 +602,7 @@ it.each(["listed", "failed", "timeout"] as const)(
 
 describe("ステータスラインの値", () => {
   const params: OpenParams = {
+    provider: "claude",
     sessionId: "session",
     resume: false,
     cwd: "/repo",

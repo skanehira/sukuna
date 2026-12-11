@@ -33,6 +33,7 @@ const conversation: Snapshot = {
     title: "予約 API",
     kind: "chat",
     issueId: null,
+    provider: "claude",
     parentConversationId: null,
     cwd: "/project",
     worktree: null,

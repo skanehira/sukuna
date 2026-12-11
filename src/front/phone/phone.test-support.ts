@@ -1,3 +1,4 @@
+import { emptyUsageWindowsResponse } from "../../shared/status-line";
 import { vi } from "vite-plus/test";
 import { fullMotion } from "../components/working-line";
 import { createConversationActions } from "../lib/conversation/actions";
@@ -65,6 +66,7 @@ export function snapshot(patch: Partial<Snapshot["conversation"]> = {}): Snapsho
       title: "期限を決める",
       kind: "chat",
       issueId: null,
+      provider: "claude",
       parentConversationId: null,
       cwd: "/project",
       worktree: null,
@@ -147,6 +149,7 @@ export function scheduler() {
 
 export function conversationFixture(data: Snapshot, events: Event[] = []) {
   const clock = scheduler();
+  const windows = { usage: emptyUsageWindowsResponse, now: clock.now() };
   let ids = 0;
   const api = {
     get: vi.fn(async () => structuredClone(data)),
@@ -306,7 +309,7 @@ export function conversationFixture(data: Snapshot, events: Event[] = []) {
         };
       },
     },
-    windows: { snapshot: () => null, subscribe: () => () => {} },
+    windows: { snapshot: () => windows, subscribe: () => () => {} },
     motion: fullMotion,
     flash: vi.fn(),
     stock: { api: stockApi, watch: () => () => {} },

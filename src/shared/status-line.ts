@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { providerSchema, type Provider } from "./provider";
 
 export const conversationStatusLineSchema = z.object({
   model: z.string().nullable(),
@@ -32,4 +33,19 @@ export const usageWindowsSchema = z.object({
   observedAt: z.number(),
 });
 export type UsageWindows = z.infer<typeof usageWindowsSchema>;
-export const usageWindowsResponseSchema = z.object({ windows: usageWindowsSchema.nullable() });
+export const usageWindowsResponseSchema = z.object({
+  windows: z.object({
+    claude: usageWindowsSchema.nullable(),
+    codex: usageWindowsSchema.nullable(),
+  }),
+  providers: z.array(providerSchema),
+});
+export type UsageWindowsResponse = z.infer<typeof usageWindowsResponseSchema>;
+export const emptyUsageWindowsResponse: UsageWindowsResponse = {
+  windows: { claude: null, codex: null },
+  providers: [],
+};
+export const usageWindowsKeys: Record<Provider, string> = {
+  claude: "usage.windows",
+  codex: "usage.windows.codex",
+};

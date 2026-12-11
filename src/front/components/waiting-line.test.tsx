@@ -39,6 +39,7 @@ function snapshotWith(backgroundWait: BackgroundWaitView | null): Snapshot {
       title: "会話",
       kind: "impl",
       issueId: "i",
+      provider: "claude",
       parentConversationId: null,
       cwd: "/work",
       worktree: null,

@@ -1,7 +1,11 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, describe, expect, it } from "vite-plus/test";
-import type { PublicStatusLine, UsageWindows } from "../../../shared/status-line";
+import type {
+  PublicStatusLine,
+  UsageWindows,
+  UsageWindowsResponse,
+} from "../../../shared/status-line";
 import { App } from "../../App";
 import { BufferController } from "../../buffer/controller";
 import { InboxPage } from "../../pages/inbox";
@@ -12,6 +16,7 @@ import { ShownWorking } from "../conversation/work-monitor";
 import { createConversationWorkspace } from "../conversation/workspace";
 import { inboxFixture, pageOptions } from "../inbox.test-support";
 import type { RealtimeSocket } from "../realtime";
+import type { ServerMessage } from "../../../shared/ws";
 import { createStatusLineSource } from "./use-status-line";
 
 const stops: (() => void)[] = [];
@@ -45,6 +50,7 @@ const snapshot: Snapshot = {
     title: "決済",
     kind: "chat",
     issueId: null,
+    provider: "claude",
     parentConversationId: null,
     cwd: "/p",
     worktree: null,
@@ -145,7 +151,10 @@ async function openApp(
   const source = createStatusLineSource({
     conversation: workspace.statusLine,
     subscribeApp: (receive) => workspace.subscribeChanges("app", receive),
-    fetchWindows: async () => fetched[Math.min(reads++, fetched.length - 1)] ?? null,
+    fetchWindows: async () => ({
+      windows: { claude: fetched[Math.min(reads++, fetched.length - 1)] ?? null, codex: null },
+      providers: ["claude"],
+    }),
     now: clock.now,
     schedule: clock.schedule,
     timeZone: "Asia/Tokyo",
@@ -318,7 +327,7 @@ describe("ステータス行", () => {
     stop();
     controller.options.url = "/issues/i1/design";
     expect({ shown, design: workspace.statusLine.snapshot() }).toEqual({
-      shown: statusLine,
+      shown: snapshot,
       design: null,
     });
   });
@@ -334,7 +343,7 @@ describe("ステータス行", () => {
     controller.options.url = "/conversations/c/file?path=a.ts";
     const file = workspace.statusLine.snapshot();
     stop();
-    expect({ conversation, file }).toEqual({ conversation: statusLine, file: null });
+    expect({ conversation, file }).toEqual({ conversation: snapshot, file: null });
   });
 
   it("利用枠の配信を受けると利用枠の要素を替え、つなぎ直すと利用枠を読み直す", async () => {
@@ -349,7 +358,13 @@ describe("ステータス行", () => {
       topic: "app",
       seq: 1,
       type: "usage_windows",
-      payload: { ...windows, fiveHour: { percent: 36, resetsAt: null } },
+      payload: {
+        providers: ["claude", "codex"],
+        windows: {
+          claude: { ...windows, fiveHour: { percent: 36, resetsAt: null } },
+          codex: { ...windows, fiveHour: { percent: 52, resetsAt: null }, sevenDay: null },
+        },
+      },
     });
     const received = status();
     act(() => realtime.onclose?.());
@@ -357,7 +372,7 @@ describe("ステータス行", () => {
     await act(async () => realtime.onopen?.());
     await waitFor(() => expect(status()).toBe("NORMAL7d:90%"));
     expect({ received, reads: reads() }).toEqual({
-      received: "NORMAL5h:36%, 7d:78% →12/6 16:00",
+      received: "NORMALclaude 5h:36%, 7d:78% →12/6 16:00 | codex 5h:52%",
       reads: 3,
     });
   });
@@ -419,3 +434,46 @@ describe("ステータス行", () => {
     expect(status()).toBe("NORMAL");
   });
 });
+
+it.each(["配信", "再接続後の読み込み"])(
+  "古い利用枠の読み込みが、%sによるプロバイダーの組を上書きしない",
+  async (update) => {
+    const old: UsageWindowsResponse = {
+      providers: ["claude"],
+      windows: { claude: windows, codex: null },
+    };
+    const latest: UsageWindowsResponse = {
+      providers: ["codex"],
+      windows: { claude: windows, codex: windows },
+    };
+    let receive!: (message?: ServerMessage) => void;
+    const reads: ((value: UsageWindowsResponse) => void)[] = [];
+    const source = createStatusLineSource({
+      conversation: { subscribe: () => () => {}, snapshot: () => null },
+      subscribeApp: (listener) => {
+        receive = listener;
+        return () => {};
+      },
+      fetchWindows: () =>
+        new Promise((resolve) => {
+          reads.push(resolve);
+        }),
+      now: () => now,
+      schedule: () => () => {},
+    });
+    stops.push(source.start());
+    if (update === "配信") {
+      receive({ topic: "app", seq: 1, type: "usage_windows", payload: latest });
+    } else {
+      receive();
+      reads[1](latest);
+      await Promise.resolve();
+    }
+
+    expect(source.snapshot().usage).toEqual(latest);
+    reads[0](old);
+    await Promise.resolve();
+
+    expect(source.snapshot().usage).toEqual(latest);
+  },
+);

@@ -216,3 +216,39 @@ describe("マイグレーション", () => {
     }
   });
 });
+
+it("プロバイダーの列を足すと既存のプロジェクトと会話が Claude Code になり、保存済みモデルを保つ", () => {
+  const home = createTempHome();
+  const opened = openDatabase(directoriesIn(home));
+  try {
+    const providerMigration = migrations.findIndex(({ statements }) =>
+      statements.some((statement) => statement.includes("ADD `provider`")),
+    );
+    expect(providerMigration).toBeGreaterThan(0);
+    applyMigrations(opened.sqlite, migrations.slice(0, providerMigration))._unsafeUnwrap();
+    opened.sqlite.exec(
+      "INSERT INTO projects (id, name, path, default_branch, model) VALUES ('p', 'old', '/work', 'main', 'sonnet')",
+    );
+    opened.sqlite.exec(
+      "INSERT INTO conversations (id, project_id, kind, cwd) VALUES ('c', 'p', 'chat', '/work')",
+    );
+
+    applyMigrations(opened.sqlite, migrations)._unsafeUnwrap();
+
+    expect(
+      opened.sqlite
+        .prepare("SELECT provider, model, settings_revision FROM projects WHERE id = 'p'")
+        .get(),
+    ).toEqual({
+      provider: "claude",
+      model: "sonnet",
+      settings_revision: 0,
+    });
+    expect(
+      opened.sqlite.prepare("SELECT provider FROM conversations WHERE id = 'c'").get(),
+    ).toEqual({ provider: "claude" });
+  } finally {
+    opened.close();
+    removeTempHome(home);
+  }
+});

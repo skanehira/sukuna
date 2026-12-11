@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { projects, settings } from "../../../../shared/db/schema";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import { projectStopTargets } from "../../../../shared/project/stop-targets";
@@ -23,9 +23,13 @@ export function createProjectRepository(database: () => OpenedDatabase): Project
     create: (project) => {
       database().db.insert(projects).values(project).run();
     },
-    update: (id, patch) => {
-      database().db.update(projects).set(patch).where(eq(projects.id, id)).run();
-    },
+    update: (id, patch) =>
+      database()
+        .db.update(projects)
+        .set({ ...patch, settingsRevision: sql`${projects.settingsRevision} + 1` })
+        .where(eq(projects.id, id))
+        .returning()
+        .get(),
     settings({ removedAt: _removedAt, ...project }) {
       const { db, sqlite } = database();
       return {

@@ -49,7 +49,14 @@ test.prop([conversation, windows, fc.integer({ min: 0, max: 4_102_444_800_000 })
           values.sessionId !== null,
         ].filter(Boolean).length
       : usageCount;
-    const line = formatStatusLine({ conversation: values, windows: usage, now, timeZone: "UTC" });
+    const line = formatStatusLine({
+      conversation: values,
+      conversationProvider: "claude",
+      windows: { claude: usage, codex: null },
+      providers: ["claude"],
+      now,
+      timeZone: "UTC",
+    });
     expect(line === "" ? 0 : line.split(" | ").length).toBe(valued);
   },
 );

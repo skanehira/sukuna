@@ -33,10 +33,16 @@ export function retract(
         await this.waitPromptStarted(running, record.sdk_uuid);
         await this.interrupt(id, "user");
       }
-      if (responseStarted(this.store.events(id), message.seq))
+      const events = this.store.events(id);
+      if (responseStarted(events, message.seq))
         return err(conflict(retractMessages.respondedWhileStopping));
       try {
-        return await rebuildAndRecord(this, id, clientId, message, record);
+        const latest = events.find(
+          (event) => event.type === "user_message" && event.seq === message.seq,
+        );
+        const rebuild =
+          latest?.type === "user_message" ? (latest.payload.retract ?? record) : record;
+        return await rebuildAndRecord(this, id, clientId, message, rebuild);
       } catch (error) {
         this.record(id, [{ type: "stopped", payload: { reason: "user" } }]);
         throw error;
@@ -60,6 +66,7 @@ async function rebuildAndRecord(
   if (!record.first && record.resume_at !== null) {
     const rebuilt = runtime.openExecution(c, {
       sessionAt: record.resume_at,
+      ...(record.turn_id === undefined ? {} : { turnId: record.turn_id }),
       dropsTurn: record.sdk_uuid,
     });
     const initialized = (await rebuilt.session.initialized?.()) ?? ok(undefined);

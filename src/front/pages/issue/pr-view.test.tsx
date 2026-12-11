@@ -36,6 +36,7 @@ const snapshot: Snapshot = {
     title: "#12 の実装",
     kind: "impl",
     issueId: "i",
+    provider: "claude",
     parentConversationId: null,
     cwd: "/repo",
     worktree: null,

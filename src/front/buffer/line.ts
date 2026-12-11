@@ -26,12 +26,18 @@ export type OpenTarget = { url: string };
 
 export type FieldValue = string | number | boolean | string[];
 
+export type SaveField = (name: string, value: FieldValue, editScope?: string) => Promise<void>;
+
 export type FieldDef = {
   name: string;
   label: string;
   type: "text" | "number" | "choice" | "multi" | "toggle";
   value: FieldValue;
   options?: { value: string; label: string }[];
+  onOpen?: () => void;
+  canEdit?: () => boolean;
+  editScope?: string;
+  valueFromServer?: boolean;
   min?: number;
   max?: number;
   unit?: string;

@@ -1,4 +1,5 @@
 {
+  "models": [{ "id": "gpt-6.2-sol", "displayName": "GPT-6.2 Sol", "isDefault": true }],
   "session": {
     "model": "claude-opus-5-5",
     "modelDisplayName": "Opus 5.5",

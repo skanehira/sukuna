@@ -87,7 +87,11 @@
 
 - 保存は、欄ごとに `PATCH /api/projects/:id` へ、その項目だけを API の値で送る。選択肢の欄は、選んだ選択肢の `value` を送る
 - プロバイダーの欄で選ぶと、その値と `model: null` を 1 回の要求で送る。保存できたら、モデルの欄はプロバイダーの既定に戻り、選択肢が新しいプロバイダーのものに替わる
-- モデルの欄で `Claude Code の既定` か `Codex の既定` を選ぶと `null` を送り、ほかの選択肢はその `id` を送る
+- モデルの欄で `Claude Code の既定` か `Codex の既定` を選ぶと `null` を送り、ほかの選択肢はその `id` を送る。クリック、番号での確定、Ctrl+a / Ctrl+x のいずれも、選んだときのプロバイダーを保存の前提にする
+- 変更の知らせを受けると、画面は現在のプロバイダーを読み直す。同じプロバイダーだと確認できたら保留したモデルを保存する。プロバイダーが変わったら、選択や保留中の保存を取り消す
+- 最新の取得でプロバイダーを確認できなければ、保留していたモデル選択を取り消す。モデルの行の下に「プロバイダーを確認できませんでした。モデルを選び直してください。」と出す。次にモデルを選ぶと設定を読み直し、選択時と同じプロバイダーだと確認してから保存する。プロジェクトが解除されていれば、プロジェクトが見つからないことを表示する
+- 保存が成功したら、画面は成功応答を反映して欄を編集できるようにする。モデルの保存が競合で断られたら、エラーを出して欄を編集できるようにする。どちらの場合も裏で設定を読み直す。変更の知らせや競合があれば、次のモデルも送る前に現在のプロバイダーを確かめる
+- 設定の画面は、保存と取得の応答にある `settingsRevision` を比べて、最も新しい設定を表示する
 - モデルの欄の選択肢は、欄を開くたびに `GET /api/providers/:provider/models` で読む。読めないときの選択肢と文は `features/provider.md`「モデルの一覧」に従う
 - 実装の同時実行の欄は、Enter か `i` で書き始めると数だけの欄になる (`件まで` は付けない)。全角の数字は半角に直してから読む (BR-108)
 - 自動で処理する段階の欄は、選択肢の Enter で 1 つを切り替えるたびに、選んでいる段階の全体を選択肢の順 (精査・設計・実装) の配列で送る。全部を外すと空の配列を送る
@@ -333,21 +337,29 @@ Git のリポジトリは、直下に `.git` のディレクトリがあるも�
 ```json
 {
   "id": "01J...", "name": "shop-api", "path": "/Users/me/src/shop-api",
-  "usesGithub": true, "defaultBranch": "main", "model": null, "permissionMode": "bypassPermissions",
+  "usesGithub": true, "defaultBranch": "main", "provider": "claude",
+  "model": null, "permissionMode": "bypassPermissions",
   "autoStages": ["triage", "design", "impl"], "designMergeMode": "direct", "implConcurrency": 5,
-  "confirmBeforeMergeDefault": false, "flowPaused": false, "globalFlowPaused": false, "stopTargetCount": 2
+  "confirmBeforeMergeDefault": false, "flowPaused": false, "globalFlowPaused": false, "stopTargetCount": 2,
+  "settingsRevision": 3
 }
 ```
 
 - `stopTargetCount` は、解除で止める会話の数である。対象は「解除」の 2 と同じで、`run_state` が `working` / `waiting_answer` / `waiting_permission` / `usage_limited` の会話と、`stopped` (`restarted`) の会話と、`idle` で `background_tasks` が 1 以上の会話である
-- 解除したプロジェクトは 404 `not_found`
+- `settingsRevision` はプロジェクトごとに 0 から始まる。サーバーは設定の変更、解除、再登録と同じトランザクションで 1 増やす
+- 解除したプロジェクトは 404 `not_found` を返す。解除した時点の `settingsRevision` は応答ヘッダー `x-sukuna-project-settings-revision` に入れる
 
 ### PATCH `/api/projects/:id`
 
-- リクエスト: 変える項目だけを送る。`{ "name"?, "usesGithub"?, "defaultBranch"?, "provider"?, "model"?, "permissionMode"?, "autoStages"?, "designMergeMode"?, "implConcurrency"?, "confirmBeforeMergeDefault"?, "flowPaused"? }`
+設定の変更に加え、モデルを選んだときのプロバイダーを保存の前提として指定できる。
+
+- リクエスト: 変える項目と、必要に応じて `expectedProvider` を送る。
+  `{ "name"?, "usesGithub"?, "defaultBranch"?, "provider"?, "model"?, "permissionMode"?, "autoStages"?, "designMergeMode"?, "implConcurrency"?, "confirmBeforeMergeDefault"?, "flowPaused"?, "expectedProvider"? }`
 - 応答: 200 で GET `/api/projects/:id` と同じ形
 - 400 `invalid_input` — 値が「設定の項目」の範囲外か、その規則で指定できる既定ブランチが無い場合。GitHub を使わずに PR で反映するときや、GitHub を使うための `gh repo view` が失敗したときも返す。`message` に理由を書く
-- 409 `conflict`: 名前が重なる
+- 409 `conflict`: 名前が重なるか、`expectedProvider` が保存済みの `provider` と一致しない。画面の扱いは「設定の行の変え方」を参照
+- 503 `runner_unavailable` は、Codex への切り替え時にランナーの対応を確認できない場合に返す。旧ランナーには更新を案内する。確認方法は `features/runtime.md`「画面のサーバーからランナーへの操作」に従う
+- `expectedProvider` は `claude` か `codex`。サーバーは設定を保存するトランザクションの中で照合し、一致しなければ要求全体を断る。省略した要求では照合を省く
 - `model` は、同じ要求の `provider` か、無ければ保存している `provider` の値として検査する。`provider` を変えて `model` を送らなければ、`model` を null にする
 - 1 回の要求の項目をまとめて検査し、すべて通れば保存する。GitHub を使わない設定に変えるとき、既定ブランチが `origin` にしか無ければ、同じ要求で手元のブランチを指定する
 

@@ -11,6 +11,7 @@ import {
 import type {
   Conversation,
   ConversationKind,
+  ConversationStore,
   ProjectRunReservation,
 } from "../domain/conversation-store";
 const missingParent = { code: "not_found" as const, message: "元の会話が見つかりません。" };
@@ -44,6 +45,17 @@ export function withConversationAdmission<T>(
   });
 }
 
+export function createConversation(store: ConversationStore, conversation: Conversation): void {
+  const parent = conversation.parentConversationId
+    ? store.get(conversation.parentConversationId)
+    : null;
+  const provider =
+    conversation.kind === "thread" && parent
+      ? parent.provider
+      : store.projectOptions(conversation.projectId).provider;
+  store.create({ ...conversation, provider });
+}
+
 export async function start(
   this: ConversationRuntime,
   input: {
@@ -69,6 +81,7 @@ export async function start(
     issueId: input.issueId ?? null,
     parentConversationId: input.parentConversationId ?? null,
     title: input.title,
+    provider: this.store.projectOptions(input.projectId).provider,
     sessionId: input.sessionId ?? null,
     cwd: input.cwd,
     worktreeId: input.worktreeId ?? null,
@@ -96,7 +109,7 @@ export async function start(
       if (input.callerCancelled?.()) throw new StartCancelled();
       const parent = input.parentConversationId;
       if (input.kind === "thread" && parent && !this.store.get(parent)) return false;
-      this.store.create(conversation);
+      createConversation(this.store, conversation);
       if (input.callerCancelled?.()) throw new StartCancelled();
       return true;
     });

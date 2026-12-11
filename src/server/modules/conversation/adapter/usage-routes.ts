@@ -9,25 +9,17 @@ import {
   settings,
 } from "../../../../shared/db/schema";
 import { getUsage, type UsageDependencies } from "../usecase/get-usage";
-import { usageWindowsSchema } from "../../../../shared/status-line";
+import { readUsageWindows } from "./usage-windows-repository";
 
 export function createUsageDependencies(
-  database: () => OpenedDatabase["db"],
+  database: () => OpenedDatabase,
   now = Date.now,
 ): UsageDependencies {
   return {
     now,
-    windows() {
-      const row = database()
-        .select({ value: settings.value })
-        .from(settings)
-        .where(eq(settings.key, "usage.windows"))
-        .get();
-      const parsed = usageWindowsSchema.safeParse(row?.value);
-      return parsed.success ? parsed.data : null;
-    },
+    windows: () => readUsageWindows(database().sqlite),
     read(from, until, consume) {
-      return database().transaction((db) => {
+      return database().db.transaction((db) => {
         const active = db
           .select({ id: projects.id, name: projects.name })
           .from(projects)
@@ -66,6 +58,7 @@ export function createUsageDependencies(
             SELECT json_extract(prior.payload, '$.cost_usd') FROM conversation_events AS prior
             WHERE prior.conversation_id = conversation_events.conversation_id
               AND prior.seq < conversation_events.seq AND prior.type = 'turn_end'
+              AND json_extract(prior.payload, '$.cost_usd') IS NOT NULL
             ORDER BY prior.seq DESC LIMIT 1
           )`,
           })
@@ -89,5 +82,5 @@ export function createUsageDependencies(
 export function createUsageRoutes(deps: UsageDependencies) {
   return new Hono()
     .get("/usage", (c) => c.json(getUsage(deps)))
-    .get("/usage/windows", (c) => c.json({ windows: deps.windows() }));
+    .get("/usage/windows", (c) => c.json(deps.windows()));
 }

@@ -1,5 +1,6 @@
 import { answersChanged } from "../../../../shared/conversation/answers";
 import { withConversationAdmission } from "../usecase/start";
+import { providerSchema } from "../../../../shared/provider";
 import { Hono } from "hono";
 import type { Result } from "neverthrow";
 import { z } from "zod";
@@ -235,6 +236,25 @@ export function createIpcRoutes(
     const result = await runtime.commands(c.req.param("id"));
     if (result.isOk()) return c.json(result.value);
     return c.json({ error: result.error }, result.error.code === "not_found" ? 404 : 500);
+  });
+  app.get("/providers/:provider/models", async (c) => {
+    const parsed = providerSchema.safeParse(c.req.param("provider"));
+    if (!parsed.success)
+      return c.json(
+        { error: { code: "not_found", message: "プロバイダーが見つかりません。" } },
+        404,
+      );
+    const result = await runtime.options.agent.models(parsed.data);
+    if (result.isOk()) return c.json({ models: result.value });
+    return c.json(
+      {
+        error: {
+          code: "models_failed",
+          message: `Codex のモデルの一覧を読めませんでした: ${result.error.message}`,
+        },
+      },
+      502,
+    );
   });
   const workspace = extensions.workspace;
   if (workspace)

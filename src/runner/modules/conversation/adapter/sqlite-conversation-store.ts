@@ -46,9 +46,12 @@ import { timelineInputCommentSchema } from "../../../../shared/progress/schema";
 import {
   conversationStatusLineSchema,
   usageWindowsSchema,
+  usageWindowsKeys,
   type ConversationStatusLine,
   type UsageWindows,
 } from "../../../../shared/status-line";
+import type { Provider } from "../../../../shared/provider";
+import type { OpenParams } from "../domain/agent-port";
 import type {
   AcceptedInstruction,
   Conversation,
@@ -63,7 +66,7 @@ import type {
 const acceptedInputPrefix = "runner-accepted-input:";
 const firstUserMessage =
   "NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id=? AND u.type='user_message' AND u.seq<? AND NOT EXISTS (SELECT 1 FROM conversation_events r WHERE r.conversation_id=u.conversation_id AND r.type='retracted' AND json_extract(r.payload, '$.seq')=u.seq))";
-const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, session_id AS sessionId, cwd, worktree_id AS worktreeId, removed_worktree_id AS removedWorktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
+const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, provider, session_id AS sessionId, cwd, worktree_id AS worktreeId, removed_worktree_id AS removedWorktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
 export class SqliteConversationStore implements ConversationStore {
   private sqlite: Database.Database;
   private stateDirectory: string;
@@ -402,8 +405,9 @@ export class SqliteConversationStore implements ConversationStore {
   projectOptions(id: string): ReturnType<ConversationStore["projectOptions"]> {
     return (
       (this.sqlite
-        .prepare("SELECT model,permission_mode AS permissionMode FROM projects WHERE id=?")
+        .prepare("SELECT provider,model,permission_mode AS permissionMode FROM projects WHERE id=?")
         .get(id) as ReturnType<ConversationStore["projectOptions"]> | undefined) ?? {
+        provider: "claude",
         model: null,
         permissionMode: "bypassPermissions",
       }
@@ -418,7 +422,7 @@ export class SqliteConversationStore implements ConversationStore {
       () => {
         this.sqlite
           .prepare(
-            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, session_id, cwd, worktree_id, removed_worktree_id, run_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, cwd, worktree_id, removed_worktree_id, run_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             c.id,
@@ -427,6 +431,7 @@ export class SqliteConversationStore implements ConversationStore {
             c.issueId,
             c.parentConversationId,
             c.title,
+            c.provider,
             c.sessionId,
             c.cwd,
             c.worktreeId,
@@ -458,18 +463,33 @@ export class SqliteConversationStore implements ConversationStore {
         .get(id, seq) !== undefined
     );
   }
-  pendingRebuild(id: string): { sessionAt: string; dropsTurn: string } | null {
+  recordTurnId(id: string, uuid: string, turnId: string): void {
+    this.withWorkspace(id, () => {
+      this.sqlite
+        .prepare(
+          "UPDATE conversation_events SET payload = json_set(payload, '$.retract.turn_id', ?) WHERE conversation_id = ? AND type = 'user_message' AND json_extract(payload, '$.retract.sdk_uuid') = ?",
+        )
+        .run(turnId, id, uuid);
+    });
+  }
+  pendingRebuild(id: string): NonNullable<OpenParams["resumeAt"]> | null {
     const row = this.sqlite
       .prepare(
-        `SELECT json_extract(m.payload, '$.retract.resume_at') AS sessionAt, json_extract(m.payload, '$.retract.sdk_uuid') AS dropsTurn
+        `SELECT json_extract(m.payload, '$.retract.resume_at') AS sessionAt, json_extract(m.payload, '$.retract.sdk_uuid') AS dropsTurn, json_extract(m.payload, '$.retract.turn_id') AS turnId
          FROM conversation_events r JOIN conversation_events m ON m.conversation_id = r.conversation_id AND m.seq = json_extract(r.payload, '$.seq')
          WHERE r.conversation_id = ? AND r.type = 'retracted'
            AND NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id = r.conversation_id AND u.type = 'user_message' AND u.seq > r.seq)
          ORDER BY r.seq DESC LIMIT 1`,
       )
-      .get(id) as { sessionAt: string | null; dropsTurn: string | null } | undefined;
+      .get(id) as
+      | { sessionAt: string | null; dropsTurn: string | null; turnId: string | null }
+      | undefined;
     return row?.sessionAt && row.dropsTurn
-      ? { sessionAt: row.sessionAt, dropsTurn: row.dropsTurn }
+      ? {
+          sessionAt: row.sessionAt,
+          dropsTurn: row.dropsTurn,
+          ...(row.turnId === null ? {} : { turnId: row.turnId }),
+        }
       : null;
   }
   resumePoint(id: string): string | null {
@@ -867,20 +887,20 @@ export class SqliteConversationStore implements ConversationStore {
       .prepare("UPDATE conversations SET status_line = ? WHERE id = ?")
       .run(JSON.stringify(value), id);
   }
-  usageWindows(): UsageWindows | null {
+  usageWindows(provider: Provider): UsageWindows | null {
     const row = this.sqlite
-      .prepare("SELECT value FROM settings WHERE key = 'usage.windows'")
-      .get() as { value: string } | undefined;
+      .prepare("SELECT value FROM settings WHERE key = ?")
+      .get(usageWindowsKeys[provider]) as { value: string } | undefined;
     if (!row) return null;
     const parsed = usageWindowsSchema.safeParse(JSON.parse(row.value));
     return parsed.success ? parsed.data : null;
   }
-  saveUsageWindows(value: UsageWindows): void {
+  saveUsageWindows(value: UsageWindows, provider: Provider): void {
     this.sqlite
       .prepare(
-        "INSERT INTO settings (key, value) VALUES ('usage.windows', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       )
-      .run(JSON.stringify(value));
+      .run(usageWindowsKeys[provider], JSON.stringify(value));
   }
   rateLimit(): unknown {
     const row = this.sqlite

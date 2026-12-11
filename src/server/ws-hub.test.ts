@@ -226,9 +226,18 @@ it("ランナーの利用枠の知らせを、購読によらず全部の接続�
     sevenDay: { percent: 78, resetsAt: 1_796_540_400_000 },
     observedAt: 1,
   };
+  database.sqlite
+    .prepare("INSERT INTO settings (key, value) VALUES (?, ?)")
+    .run("usage.windows", JSON.stringify(windows));
   hub.notice({ kind: "usage_windows", windows });
+  database.sqlite.prepare("DELETE FROM settings WHERE key = ?").run("usage.windows");
   hub.notice({ kind: "conversation_parts", conversation_id: "c1", parts: ["status_line"] });
-  const usage = { topic: "app", seq: 1, type: "usage_windows", payload: windows };
+  const usage = {
+    topic: "app",
+    seq: 1,
+    type: "usage_windows",
+    payload: { windows: { claude: windows, codex: null }, providers: [] },
+  };
   expect({ watching: watching.sent, other: other.sent }).toEqual({
     watching: [
       usage,

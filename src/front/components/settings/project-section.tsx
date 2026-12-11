@@ -1,19 +1,18 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- バッファの操作と配信の購読を画面の表示期間に登録する
 import { useEffect } from "react";
-import useSWR, { useSWRConfig } from "swr";
+import useSWR from "swr";
+import type { ModelInfo } from "../../../shared/provider";
 import type { ProjectSettings } from "../../../shared/api/project";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferController, BufferSnapshot } from "../../buffer/controller";
 import type { ActionContext } from "../../buffer/keymap/registry";
-import type { FieldValue, LineInfo } from "../../buffer/line";
+import type { LineInfo, SaveField } from "../../buffer/line";
 import type { InboxStore } from "../../lib/inbox-store";
-import {
-  ProjectSettingsRequestError,
-  type ProjectSettingsApi,
-} from "../../lib/project-settings-api";
+import type { ProjectSettingsApi } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
 import { createPathCompletion } from "./path-completion";
+import { useInitialProjectDetails, useProjectDetails } from "./project-details";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const flowAction = "settings.flow.toggle";
@@ -40,7 +39,7 @@ export type ProjectSection = {
   startAtProject: boolean;
   waitingForProject: boolean;
   missingProject?: { onHome: () => void; onReload: () => void };
-  saveField?: (name: string, value: FieldValue) => Promise<void>;
+  saveField?: SaveField;
 };
 
 export const projectSettingsUrl = (id: string) => `/settings?project=${encodeURIComponent(id)}`;
@@ -64,9 +63,24 @@ function pair(id: string, label: string, value: string): LineInfo {
   return { kind: "pair", id, colDef: "settings", text: `${label}  ${value}`, cols: [label, value] };
 }
 
-function fieldLines(project: ProjectSettings): LineInfo[] {
+type ModelChoices = {
+  entries?: ModelInfo[];
+  error?: string;
+  confirmationFailed: boolean;
+  editScope: string | undefined;
+  refresh(this: void): void;
+  canEdit(this: void): boolean;
+};
+
+function fieldLines(project: ProjectSettings, models: ModelChoices): LineInfo[] {
   return projectSettings.flatMap((setting) => {
-    const field = projectField(setting, project);
+    const field = projectField(setting, project, models.entries);
+    field.valueFromServer = true;
+    if (setting.key === "model") {
+      field.onOpen = models.refresh;
+      field.editScope = models.editScope;
+    }
+    if (setting.key === "model" || setting.key === "provider") field.canEdit = models.canEdit;
     const line: LineInfo = {
       kind: "field",
       id: `settings.project.${setting.key}`,
@@ -74,23 +88,31 @@ function fieldLines(project: ProjectSettings): LineInfo[] {
       text: field.label,
       field,
     };
-    return setting.key === "name"
-      ? [
-          pair(
-            "settings.project.flow",
-            "このプロジェクトの自動フロー",
-            project.flowPaused ? "停止中" : "動作中",
-          ),
-          line,
-        ]
-      : [line];
+    if (setting.key === "name")
+      return [
+        pair(
+          "settings.project.flow",
+          "このプロジェクトの自動フロー",
+          project.flowPaused ? "停止中" : "動作中",
+        ),
+        line,
+      ];
+    if (setting.key !== "model") return [line];
+    const lines = [line];
+    if (models.confirmationFailed)
+      lines.push({
+        kind: "note",
+        text: "プロバイダーを確認できませんでした。モデルを選び直してください。",
+      });
+    if (models.error) lines.push({ kind: "note", text: models.error });
+    return lines;
   });
 }
 
-function projectLines(project: ProjectSettings): LineInfo[] {
+function projectLines(project: ProjectSettings, models: ModelChoices): LineInfo[] {
   return [
     { kind: "heading", id: "settings.project", text: `プロジェクト ${project.name}` },
-    ...fieldLines(project),
+    ...fieldLines(project, models),
     menu(
       forProject(projectFlowAction, project.id),
       `このプロジェクトの${flowLabel(project.flowPaused)}`,
@@ -122,7 +144,7 @@ function selectedProjectId(
   if (!listed || index.error || listed.some((item) => item.id === requestedId)) return requestedId;
 }
 
-const projectKey = (id: string) => ["project-settings", id] as const;
+const savingModelSettings = new WeakMap<ProjectSettingsApi, Set<string>>();
 
 type Removal = {
   isCurrent: () => boolean;
@@ -215,32 +237,45 @@ function useProjectRemoval(
   );
 }
 
+export function useProjectSelection(
+  { api, projects }: ProjectSectionOptions,
+  selectedId: string | null,
+) {
+  const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
+  const id = selectedProjectId(index, selectedId);
+  const details = useProjectDetails(api, id);
+  return { id, index, details };
+}
+
 export function useProjectSection(
   options: ProjectSectionOptions,
   controller: BufferController,
   store: SettingsStore,
   selectedId: string | null,
+  { id, index, details }: ReturnType<typeof useProjectSelection>,
 ): ProjectSection {
   const { api, projects, subscribeInbox } = options;
   const settings = useSyncExternalStore(store.subscribe, store.snapshot);
-  const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
-  const id = selectedProjectId(index, selectedId);
-  const { mutate: updateCache } = useSWRConfig();
-  const { data, error, mutate } = useSWR(
-    id ? projectKey(id) : null,
-    ([, projectId]) => api.get(projectId),
-    {
-      dedupingInterval: 0,
-      revalidateOnMount: true,
-      revalidateOnFocus: false,
-      revalidateOnReconnect: false,
-      shouldRetryOnError: false,
-    },
-  );
-
-  const detailMissing = error instanceof ProjectSettingsRequestError && error.status === 404;
+  const { data, error, modelEditScope, refresh: refreshProject, update: updateProject } = details;
+  useInitialProjectDetails(id, refreshProject);
+  const detailMissing = data?.project === null;
   const missing = selectedId !== null && (!id || detailMissing);
-  const project = detailMissing || missing ? undefined : data;
+  const project = missing ? undefined : (data?.project ?? undefined);
+  const provider = project?.provider;
+  const {
+    data: models,
+    error: modelError,
+    mutate: refreshModels,
+  } = useSWR(provider ? (["provider-models", provider] as const) : null, ([, selectedProvider]) =>
+    api.models(selectedProvider),
+  );
+  const listErrorPrefix = "Codex のモデルの一覧を読めませんでした:";
+  const modelListError =
+    provider === "codex" && modelError instanceof Error
+      ? modelError.message.startsWith(listErrorPrefix)
+        ? modelError.message
+        : `${listErrorPrefix} ${modelError.message}`
+      : undefined;
   const confirmRemoval = useProjectRemoval(
     controller,
     options,
@@ -249,11 +284,12 @@ export function useProjectSection(
   );
   useEffect(() => {
     if (!id) return;
-    return subscribeInbox((message) => {
+    const stopInbox = subscribeInbox((message) => {
       if (!message || (message.type === "changed" && message.payload.project_ids?.includes(id)))
-        void mutate().catch(() => undefined);
+        void refreshProject(id);
     });
-  }, [id, mutate, subscribeInbox]);
+    return stopInbox;
+  }, [id, refreshProject, subscribeInbox]);
 
   useEffect(() => {
     if (!settings) return;
@@ -308,7 +344,7 @@ export function useProjectSection(
           `このプロジェクトの${flowLabel(project.flowPaused)}`,
           async () => {
             const paused = !project.flowPaused;
-            await updateCache(projectKey(id), () => api.update(id, { flowPaused: paused }));
+            await updateProject(id, { flowPaused: paused });
             await projects.refresh();
           },
         ),
@@ -331,23 +367,37 @@ export function useProjectSection(
     selectedId,
     settings,
     store,
-    updateCache,
+    updateProject,
   ]);
 
-  const saveField = useCallback(
-    async (name: string, value: FieldValue) => {
+  const saveField = useCallback<SaveField>(
+    async (name, value, editScope) => {
       const target = projectPatch(name, value);
       if (!target) return;
       const { id, patch } = target;
       if (selectedId !== null && selectedProjectId(projects.snapshot(), selectedId) !== id)
         throw new Error("プロジェクトが見つかりません");
-      await updateCache(projectKey(id), () => api.update(id, patch));
+      if (patch.model === undefined && patch.provider === undefined) {
+        await updateProject(id, patch);
+        return;
+      }
+      const saving = savingModelSettings.get(api) ?? new Set<string>();
+      if (saving.has(id)) throw new Error("プロバイダーかモデルを保存しています");
+      savingModelSettings.set(api, saving);
+      saving.add(id);
+      try {
+        await updateProject(id, patch, editScope);
+      } finally {
+        saving.delete(id);
+      }
     },
-    [api, projects, selectedId, updateCache],
+    [api, projects, selectedId, updateProject],
   );
 
   const listingError = index.error?.message;
-  const detailError = error instanceof Error ? error.message : undefined;
+  const detailError =
+    (data?.project === null ? data.missingMessage : undefined) ??
+    (error instanceof Error ? error.message : undefined);
   const problem = detailError ?? (!index.data ? listingError : undefined);
   const waiting = !problem && !project && (!index.data || id !== undefined);
   return {
@@ -363,7 +413,14 @@ export function useProjectSection(
         ]
       : undefined,
     projectLines: project
-      ? projectLines(project)
+      ? projectLines(project, {
+          entries: modelError ? undefined : models?.models,
+          confirmationFailed: data?.modelConfirmationFailed ?? false,
+          editScope: modelEditScope,
+          error: modelListError,
+          refresh: () => void refreshModels().catch(() => undefined),
+          canEdit: () => !savingModelSettings.get(api)?.has(project.id),
+        })
       : waiting
         ? [{ kind: "skeleton", text: "プロジェクトを読み込み中" }]
         : [
@@ -379,7 +436,7 @@ export function useProjectSection(
             onHome: () => void controller.navigate("/"),
             onReload: () => {
               void projects.refresh();
-              if (id) void mutate().catch(() => undefined);
+              if (id) void refreshProject(id).catch(() => undefined);
             },
           },
         }

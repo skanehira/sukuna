@@ -15,6 +15,7 @@ const state: Snapshot = {
     title: "会話",
     kind: "chat",
     issueId: null,
+    provider: "claude",
     parentConversationId: null,
     cwd: "/work",
     worktree: null,

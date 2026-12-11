@@ -1,8 +1,10 @@
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { ok } from "neverthrow";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { startRunnerApp } from "../../../../runner/app";
+import { ProviderRouter } from "../../../../runner/modules/conversation/adapter/provider-router";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import {
   createTempHome,
@@ -10,6 +12,12 @@ import {
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
 import { openDatabase } from "../../../../shared/db/open";
+import {
+  projectSettingsRevisionHeader,
+  projectSettingsSchema,
+} from "../../../../shared/api/project";
+import { providerModelsPath } from "../../../../shared/ipc";
+import type { ServerMessage } from "../../../../shared/ws";
 import { notifications } from "../../../../shared/db/schema";
 import { createInboxRepository } from "../../inbox/adapter/inbox-repository";
 import { ScriptedGh } from "../../../../shared/gh/scripted-gh";
@@ -33,6 +41,7 @@ const rootNote = "リポジトリの最上位のパスで登録しました";
 const defaultSettings = {
   usesGithub: false,
   defaultBranch: "main",
+  provider: "claude",
   model: null,
   permissionMode: "bypassPermissions",
   autoStages: ["triage", "design", "impl"],
@@ -40,11 +49,22 @@ const defaultSettings = {
   implConcurrency: 5,
   confirmBeforeMergeDefault: false,
   flowPaused: false,
+  settingsRevision: 0,
   globalFlowPaused: false,
   stopTargetCount: 0,
 };
 
-async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
+async function fixture(
+  options: {
+    ghExit?: number;
+    ghStderr?: string;
+    beforeHasBranch?: () => Promise<void>;
+    beforeOrigin?: () => Promise<void>;
+    providerSupportResponse?: () => Promise<Response | undefined>;
+    legacyRunner?: boolean;
+    noCodexAdapter?: boolean;
+  } = {},
+) {
   const home = realpathSync(createTempHome());
   cleanups.push(() => removeTempHome(home));
   const repository = join(home, "shop-api");
@@ -55,6 +75,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
   const clock = new WorkspaceClock();
   const environment = testEnvironment(home);
   const agent = new ScriptedAgent({
+    models: [{ id: "codex-test", displayName: "Codex Test", isDefault: true }],
     rules: [
       {
         match: "^limit$",
@@ -70,10 +91,23 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
     ],
     fallback: [{ text: "作業中" }, { hold: true }],
   });
-  const runner = await startRunnerApp({ database, environment, log: () => {}, clock, agent });
+  const runner = await startRunnerApp({
+    database,
+    environment,
+    log: () => {},
+    clock,
+    agent: options.noCodexAdapter ? new ProviderRouter(agent) : agent,
+  });
   cleanups.push(() => runner.shutdown());
+  let socket = environment.socket;
+  if (options.legacyRunner) {
+    socket = environment.socket.replace(/\.sock$/, "-old.sock");
+    const legacy = createServer((_req, res) => res.writeHead(404).end("404 Not Found"));
+    await new Promise<void>((resolve) => legacy.listen(socket, resolve));
+    cleanups.push(() => new Promise<void>((resolve) => legacy.close(() => resolve())));
+  }
   const link = new RunnerLink({
-    socket: environment.socket,
+    socket,
     now: clock.now,
     log: () => {},
     notice: () => {},
@@ -90,18 +124,25 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
   let unavailable = false;
   let beforeStop: (() => Promise<void>) | undefined;
   let afterStop: (() => Promise<void>) | undefined;
-  const forward = async (method: string, path: string, input?: unknown) => {
+  const { providerSupportResponse } = options;
+  const forward: RunnerLink["forward"] = async (method, path, input, options) => {
     calls.push({ method, path, ...(input === undefined ? {} : { input }) });
     if (path === "/flow/notify") return Response.json({});
+    if (path === providerModelsPath("claude") && providerSupportResponse) {
+      const response = await providerSupportResponse();
+      if (response) return response;
+    }
     await beforeStop?.();
     if (unavailable) {
       const result = await disconnected.call(method, path, input);
       if (result.isErr()) return Response.json({ error: result.error }, { status: 503 });
       throw new Error("存在しないソケットへ接続しました");
     }
-    const response = (await link.call(method, path, input))._unsafeUnwrap();
+    const response = await link.call(method, path, input, options);
     await afterStop?.();
-    return Response.json(response.body, { status: response.status });
+    return response.isErr()
+      ? Response.json({ error: response.error }, { status: 503 })
+      : Response.json(response.value.body, { status: response.value.status });
   };
   const gh = new ScriptedGh({
     fallback: { stdout: "", stderr: "unexpected gh command", exit_code: 1 },
@@ -119,7 +160,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
     now: clock.now,
     id: () => "new-notice",
   });
-  const messages: unknown[] = [];
+  const messages: ServerMessage[] = [];
   const client = {
     bufferedAmount: 0,
     send: (data: string) => messages.push(JSON.parse(data)),
@@ -128,6 +169,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
   hub.add(client);
   hub.receive(client, { op: "subscribe", topic: "inbox" });
   let projectNumber = 0;
+  const git = fake.projectPort();
   const app = createApp({
     build: "test",
     projects: createProjectDependencies(() => database, {
@@ -137,7 +179,20 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
         dismissProject: (id, at) => hub.projectRemoved(id, at),
         restoreProject: (id) => hub.projectRestored(id),
       },
-      git: fake.projectPort(),
+      git:
+        options.beforeHasBranch || options.beforeOrigin
+          ? {
+              ...git,
+              origin: async (...args) => {
+                await options.beforeOrigin?.();
+                return git.origin(...args);
+              },
+              hasBranch: async (...args) => {
+                await options.beforeHasBranch?.();
+                return git.hasBranch(...args);
+              },
+            }
+          : git,
       gh,
       home,
       now: clock.now,
@@ -149,8 +204,8 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
       inboxChanged: () => {},
     }),
   });
-  async function request(path: string, method = "GET", body?: unknown) {
-    const response = await app.request(
+  const fetchApi = (path: string, method = "GET", body?: unknown) =>
+    app.request(
       path,
       {
         method,
@@ -163,6 +218,8 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
       },
       incomingWith("127.0.0.1", 1234),
     );
+  async function request(path: string, method = "GET", body?: unknown) {
+    const response = await fetchApi(path, method, body);
     return { status: response.status, body: await response.json().catch(() => null) };
   }
   const register = (path = repository, name?: string) =>
@@ -191,6 +248,7 @@ async function fixture(options: { ghExit?: number; ghStderr?: string } = {}) {
     clock,
     database,
     fake,
+    fetchApi,
     gh,
     home,
     ipc: (path: string, input: unknown) =>
@@ -317,7 +375,7 @@ it("設定を全項目で検査し、一部が不正な間は書き込みも配�
     confirmBeforeMergeDefault: true,
     implConcurrency: 20,
   };
-  const updated = { ...original, ...patch };
+  const updated = { ...original, ...patch, settingsRevision: 1 };
   expect(await f.request("/api/projects/p1", "PATCH", patch)).toEqual({
     status: 200,
     body: updated,
@@ -325,14 +383,22 @@ it("設定を全項目で検査し、一部が不正な間は書き込みも配�
   expect(await f.request("/api/projects/p1")).toEqual({ status: 200, body: updated });
   const notify = { method: "POST", path: "/flow/notify", input: { project_id: "p1" } };
   expect(f.calls).toEqual([notify, notify]);
-  expect(f.messages).toEqual(
-    [1, 2].map((seq) => ({
-      topic: "inbox",
-      seq,
-      type: "changed",
-      payload: { conversation_ids: [], issue_ids: [], project_ids: ["p1"] },
-    })),
-  );
+  const changed = (seq: number) => ({
+    topic: "inbox",
+    seq,
+    type: "changed",
+    payload: { conversation_ids: [], issue_ids: [], project_ids: ["p1"] },
+  });
+  expect(f.messages).toEqual([
+    changed(1),
+    {
+      topic: "app",
+      seq: 2,
+      type: "usage_windows",
+      payload: { windows: { claude: null, codex: null }, providers: ["claude"] },
+    },
+    changed(3),
+  ]);
 });
 
 it("作業中と利用枠待ちを止めて解除し、同じ記録と設定で戻しても再開しない", async () => {
@@ -368,6 +434,7 @@ it("作業中と利用枠待ちを止めて解除し、同じ記録と設定で�
       name: "restored-name",
       path: f.repository,
       ...defaultSettings,
+      settingsRevision: 1,
       stopTargetCount: 3,
     },
   });
@@ -375,10 +442,12 @@ it("作業中と利用枠待ちを止めて解除し、同じ記録と設定で�
     status: 200,
     body: { stoppedConversationIds: stoppedIds },
   });
-  expect(await f.request("/api/projects/p1")).toEqual({
+  const removed = await f.fetchApi("/api/projects/p1");
+  expect({ status: removed.status, body: await removed.json() }).toEqual({
     status: 404,
     body: { error: { code: "not_found", message: "プロジェクトが見つかりません。" } },
   });
+  expect(removed.headers.get(projectSettingsRevisionHeader)).toBe("2");
   expect(await f.request("/api/projects/p1", "DELETE")).toEqual({
     status: 404,
     body: { error: { code: "not_found", message: "プロジェクトが見つかりません。" } },
@@ -399,6 +468,16 @@ it("作業中と利用枠待ちを止めて解除し、同じ記録と設定で�
       },
       restored: true,
       notes: [],
+    },
+  });
+  expect(await f.request("/api/projects/p1")).toEqual({
+    status: 200,
+    body: {
+      id: "p1",
+      name: "restored-name",
+      path: f.repository,
+      ...defaultSettings,
+      settingsRevision: 3,
     },
   });
   await f.clock.advance(65_000);
@@ -562,6 +641,7 @@ it("GitHub を使う指定と PR 反映を同じ要求で保存し、GitHub を�
     usesGithub: true,
     designMergeMode: "pr",
     permissionMode: "acceptEdits",
+    settingsRevision: 1,
   };
   expect(
     await f.request("/api/projects/p1", "PATCH", {
@@ -1190,4 +1270,334 @@ it("同じissueの再登録時の待機を記録しても、次に承認待ち�
   } finally {
     reopened.close();
   }
+});
+
+it("旧ランナーでは Codex への変更を断り、Claude Code のモデルだけは保存できる", async () => {
+  const f = await fixture({ legacyRunner: true });
+  await f.register();
+  const path = "/api/projects/p1";
+  const saved = await f.request(path, "PATCH", { model: "sonnet" });
+  expect(saved.status).toBe(200);
+
+  expect(await f.request(path, "PATCH", { provider: "codex" })).toEqual({
+    status: 503,
+    body: {
+      error: {
+        code: "runner_unavailable",
+        message: "ランナーを更新してから、プロバイダーを Codex に変更してください。",
+      },
+    },
+  });
+
+  expect(f.calls.filter(({ path }) => path === providerModelsPath("claude"))).toEqual([
+    { method: "GET", path: providerModelsPath("claude") },
+  ]);
+  expect(await f.request(path)).toEqual(saved);
+});
+
+it("Codex の実行を持たないランナーでも、プロバイダーに対応していれば Codex の設定を保存する", async () => {
+  const f = await fixture({ noCodexAdapter: true });
+  await f.register();
+  const path = "/api/projects/p1";
+  expect((await f.request("/api/providers/codex/models")).status).toBe(502);
+
+  const saved = await f.request(path, "PATCH", { provider: "codex" });
+
+  const { provider, model } = projectSettingsSchema.parse(saved.body);
+  expect({ status: saved.status, provider, model }).toEqual({
+    status: 200,
+    provider: "codex",
+    model: null,
+  });
+  expect(await f.request(path)).toEqual(saved);
+});
+
+it("プロバイダーだけを替えると、以前のモデルを保存した設定から外す", async () => {
+  const f = await fixture();
+  await f.register();
+  const before = await f.request("/api/projects/p1", "PATCH", { model: "sonnet" });
+
+  const changed = await f.request("/api/projects/p1", "PATCH", { provider: "codex" });
+
+  const expected = {
+    status: 200,
+    body: {
+      ...(before.body as Record<string, unknown>),
+      provider: "codex",
+      model: null,
+      settingsRevision: 2,
+    },
+  };
+  expect(changed).toEqual(expected);
+  expect(await f.request("/api/projects/p1")).toEqual(expected);
+});
+
+it("利用中のプロバイダーに Codex が加わるときと外れるときに利用枠を配信する", async () => {
+  const f = await fixture();
+  await f.register();
+  const second = join(f.home, "second");
+  f.fake.init(second, { files: { "README.md": "fixture\n" } });
+  await f.register(second);
+  const from = f.messages.length;
+  const path = "/api/projects/p2";
+
+  expect((await f.request(path, "PATCH", { provider: "codex" })).status).toBe(200);
+  expect((await f.request(path, "PATCH", { provider: "claude" })).status).toBe(200);
+
+  expect(
+    f.messages
+      .slice(from)
+      .filter(({ topic }) => topic === "app")
+      .map((message) => ({
+        type: message.type,
+        payload: message.payload,
+      })),
+  ).toEqual([
+    {
+      type: "usage_windows",
+      payload: { providers: ["claude", "codex"], windows: { claude: null, codex: null } },
+    },
+    {
+      type: "usage_windows",
+      payload: { providers: ["claude"], windows: { claude: null, codex: null } },
+    },
+  ]);
+});
+
+it("モデルの保存前の確認中にプロバイダーが変わると、保存を断って現在の値を保つ", async () => {
+  let startChecking!: () => void;
+  let finishChecking!: () => void;
+  const checking = new Promise<void>((resolve) => (startChecking = resolve));
+  const checked = new Promise<void>((resolve) => (finishChecking = resolve));
+  const f = await fixture({
+    beforeHasBranch: async () => {
+      startChecking();
+      await checked;
+    },
+  });
+  await f.register();
+  const path = "/api/projects/p1";
+  const pending = f.request(path, "PATCH", {
+    defaultBranch: "main",
+    model: "opus",
+    expectedProvider: "claude",
+  });
+  await checking;
+
+  const changed = await f.request(path, "PATCH", { provider: "codex", model: "codex-test" });
+  finishChecking();
+  const stale = await pending;
+
+  expect(stale).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("無効な名前を含むモデル保存でも、選んだプロバイダーが変わっていれば競合を返す", async () => {
+  const f = await fixture();
+  await f.register();
+  const path = "/api/projects/p1";
+  const request = { name: "invalid name", model: "opus", expectedProvider: "claude" };
+
+  expect(await f.request(path, "PATCH", request)).toEqual({
+    status: 400,
+    body: {
+      error: {
+        code: "invalid_input",
+        message: "名前は空白と / を含まない 1〜40 字で指定してください。",
+      },
+    },
+  });
+  const changed = await f.request(path, "PATCH", { provider: "codex" });
+
+  expect(await f.request(path, "PATCH", request)).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("GitHub の確認中にプロバイダーが変わると、GitHub を使えない場合も競合を返す", async () => {
+  let startChecking!: () => void;
+  let finishChecking!: () => void;
+  const checking = new Promise<void>((resolve) => (startChecking = resolve));
+  const checked = new Promise<void>((resolve) => (finishChecking = resolve));
+  let holdOrigin = false;
+  const f = await fixture({
+    beforeOrigin: async () => {
+      if (!holdOrigin) return;
+      startChecking();
+      await checked;
+    },
+  });
+  await f.register();
+  const path = "/api/projects/p1";
+  const request = { usesGithub: true, model: "opus", expectedProvider: "claude" };
+  expect((await f.request(path, "PATCH", request)).status).toBe(400);
+  holdOrigin = true;
+  const pending = f.request(path, "PATCH", request);
+  await checking;
+
+  let changed;
+  try {
+    expect(f.database.sqlite.inTransaction).toBe(false);
+    changed = await f.request(path, "PATCH", { provider: "codex" });
+  } finally {
+    finishChecking();
+  }
+
+  expect(await pending).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("ランナーの対応確認に失敗しても、その間にプロバイダーが変われば競合を返す", async () => {
+  let startChecking!: () => void;
+  let finishChecking!: () => void;
+  const checking = new Promise<void>((resolve) => (startChecking = resolve));
+  const checked = new Promise<void>((resolve) => (finishChecking = resolve));
+  let firstCheck = true;
+  const f = await fixture({
+    providerSupportResponse: async () => {
+      if (!firstCheck) return undefined;
+      firstCheck = false;
+      startChecking();
+      await checked;
+      return Response.json({ error: runnerUnavailable }, { status: 503 });
+    },
+  });
+  await f.register();
+  const path = "/api/projects/p1";
+  const pending = f.request(path, "PATCH", {
+    provider: "codex",
+    model: "sol",
+    expectedProvider: "claude",
+  });
+  let changed;
+  try {
+    expect(await Promise.race([checking, pending])).toBeUndefined();
+    expect(f.database.sqlite.inTransaction).toBe(false);
+    changed = await f.request(path, "PATCH", { provider: "codex", model: "codex-test" });
+    expect(changed.status).toBe(200);
+  } finally {
+    finishChecking();
+  }
+
+  expect(await pending).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("選択時のプロバイダーが現在と同じなら、モデルとほかの有効な変更をまとめて保存する", async () => {
+  const f = await fixture();
+  await f.register();
+  const path = "/api/projects/p1";
+  const before = await f.request(path);
+
+  f.fake.setOrigin(f.repository, "https://github.com/example/shop.git");
+
+  const saved = await f.request(path, "PATCH", {
+    model: "opus",
+    expectedProvider: "claude",
+    name: "renamed-project",
+    usesGithub: true,
+  });
+
+  expect(saved).toEqual({
+    status: 200,
+    body: {
+      ...(before.body as object),
+      model: "opus",
+      name: "renamed-project",
+      usesGithub: true,
+      settingsRevision: 1,
+    },
+  });
+  expect(await f.request(path)).toEqual(saved);
+});
+
+it("無効な Codex のモデル ID で PATCH すると、保存済みのプロバイダーとモデルを保つ", async () => {
+  const f = await fixture();
+  await f.register();
+  const path = "/api/projects/p1";
+  const before = await f.request(path, "PATCH", { model: "sonnet" });
+
+  const rejected = await f.request(path, "PATCH", { provider: "codex", model: "invalid model" });
+
+  expect(rejected).toEqual({
+    status: 400,
+    body: {
+      error: {
+        code: "invalid_input",
+        message:
+          "Codex のモデルの ID は英数字、ピリオド、アンダースコア、コロン、ハイフンで 1〜100 字にしてください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(before);
+});
+
+it("プロジェクトの切り替え後も、以前の会話は元のプロバイダーの既定で開く", async () => {
+  const f = await fixture();
+  await f.register();
+  const { conversationId } = (
+    await f.runner.runtime.start({
+      projectId: "p1",
+      kind: "chat",
+      cwd: f.repository,
+      title: "以前",
+    })
+  )._unsafeUnwrap();
+  await f.request("/api/projects/p1", "PATCH", { provider: "codex", model: "codex-test:1.2" });
+
+  const newId = await f.start("done", "idle");
+  (
+    await f.runner.runtime.send(conversationId, { text: "done", images: [], origin: "developer" })
+  )._unsafeUnwrap();
+
+  expect(f.agent.opened.map(({ provider, model }) => ({ provider, model }))).toEqual([
+    { provider: "codex", model: "codex-test:1.2" },
+    { provider: "claude", model: null },
+  ]);
+  expect(f.runner.runtime.store.get(newId)?.provider).toBe("codex");
+  expect(f.runner.runtime.store.get(conversationId)?.provider).toBe("claude");
+});
+
+it("プロバイダーのモデルの一覧をランナーから読み、未知のプロバイダーは 404 を返す", async () => {
+  const f = await fixture();
+
+  expect(await f.request("/api/providers/codex/models")).toEqual({
+    status: 200,
+    body: { models: [{ id: "codex-test", displayName: "Codex Test", isDefault: true }] },
+  });
+  expect(await f.request("/api/providers/unknown/models")).toEqual({
+    status: 404,
+    body: { error: { code: "not_found", message: "プロバイダーが見つかりません。" } },
+  });
 });

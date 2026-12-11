@@ -8,6 +8,7 @@ const nameArbitrary = fc
   .map((characters) => characters.join(""));
 
 const editable = fc.record({
+  provider: fc.constantFrom("claude", "codex"),
   model: fc.constantFrom(null, "opus", "sonnet", "haiku"),
   permissionMode: fc.constantFrom("bypassPermissions", "acceptEdits", "default"),
   autoStages: fc.uniqueArray(fc.constantFrom("triage", "design", "impl")),
@@ -25,6 +26,7 @@ test.prop([editable])("設定の欄の値を変えずに保存すると、元と
     id: "fixture",
     path: "/tmp/fixture",
     flowPaused: false,
+    settingsRevision: 0,
     globalFlowPaused: false,
     stopTargetCount: 0,
   };
@@ -33,7 +35,10 @@ test.prop([editable])("設定の欄の値を変えずに保存すると、元と
     const field = projectField(setting, project);
     expect(projectPatch(field.name, field.value)).toEqual({
       id: "fixture",
-      patch: { [setting.key]: input[setting.key] },
+      patch: {
+        [setting.key]: input[setting.key],
+        ...(setting.key === "provider" ? { model: null } : {}),
+      },
     });
   }
 });

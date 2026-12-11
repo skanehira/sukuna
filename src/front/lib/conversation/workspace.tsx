@@ -1,4 +1,3 @@
-import type { PublicStatusLine } from "../../../shared/status-line";
 import { queuedStockIds } from "../../../shared/conversation/api";
 import { conversationActionHelp, conversationCommands } from "./keymap";
 import type { ReadyScreen, ScreenLoader } from "../../App";
@@ -539,10 +538,8 @@ export function createConversationWorkspace(
         stop();
       };
     },
-    snapshot(this: void): PublicStatusLine | null {
-      return (
-        shownSession(parseRoute(controller.options.url ?? "/"))?.snapshot().data?.statusLine ?? null
-      );
+    snapshot(this: void): Snapshot | null {
+      return shownSession(parseRoute(controller.options.url ?? "/"))?.snapshot().data ?? null;
     },
   };
   let shownWork: ShownWork | null = null;

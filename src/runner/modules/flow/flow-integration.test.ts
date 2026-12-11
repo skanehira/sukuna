@@ -2064,6 +2064,7 @@ it.each([
       kind,
       issueId: "i",
       parentConversationId: null,
+      provider: "claude" as const,
       title: "",
       sessionId: null,
       cwd: "",

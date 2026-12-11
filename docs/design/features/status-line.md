@@ -105,10 +105,14 @@
 
 ### 利用枠の取り方
 
-5 時間と 7 日の窓の使用率は、プロバイダーのアカウント全体の値で、同じプロバイダーならどの会話の実行から取っても同じである。ランナーは、プロバイダーごとに、次の 2 つの出どころで窓ごとに最後に受け取った値を持つ。Codex の会話では、1 の問い合わせに `account/rateLimits/read` を、2 のイベントに `account/rateLimits/updated` を使い、窓の見分け方は `features/provider.md`「利用枠」に従う。60 秒に 1 回までの数え方は、プロバイダーごとに分ける。
+利用枠の使用率は、プロバイダーのアカウント全体の値である。ランナーは、プロバイダー別に、窓ごとに最後に受け取った値を保存する。
 
-1. **番の終わりの問い合わせ**: 番が終わったら、その実行に、利用量の問い合わせ (`usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })`) をする。`rate_limits.five_hour` と `rate_limits.seven_day` の `utilization` (0〜100) と `resets_at` (ISO 8601) を使う。問い合わせは、ランナー全体で 60 秒に 1 回までにする。60 秒以内に終わったほかの番では問い合わせない
-2. **利用枠のイベント**: 利用枠のイベントの `rateLimitType` が `five_hour` か `seven_day` で、`utilization` (0〜1) があれば、その窓の使用率を 100 倍した値に、戻る時刻を `resetsAt` (Unix 秒) に替える
+1. **番の終わりの問い合わせ**: ランナーは番を終えた実行に、プロバイダーごとに 60 秒に 1 回まで問い合わせる。
+   - Claude Code は `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })` を呼ぶ。`rate_limits.five_hour` と `rate_limits.seven_day` の `utilization` (0〜100) と `resets_at` (ISO 8601) を使う
+   - Codex は `account/rateLimits/read` を呼ぶ。窓の見分け方と値の写し方は [AI のプロバイダーの利用枠](provider.md#利用枠) に従う
+2. **利用枠のイベント**: イベントを受け取ったプロバイダーの窓を更新する。
+   - Claude Code は `rateLimitType` が `five_hour` か `seven_day` で `utilization` (0〜1) があれば、使用率を 100 倍した値に替え、`resetsAt` (Unix 秒) を使う
+   - Codex は `account/rateLimits/updated` を受け取り、問い合わせと同じ規則で値を写す
 
 - 問い合わせが失敗したとき、問い合わせの関数が無いとき、`rate_limits_available` が偽のときは、窓の値を変えない。失敗した問い合わせも 60 秒の数に入れる (失敗が続くときに、番ごとに問い合わせを繰り返さないため)
 - 応答で窓が null か、窓のキーが無いなら、その窓の値を消す (5 時間の窓が無いプランがある)。窓はあるが `utilization` が null なら、その窓の値を変えない
@@ -135,7 +139,7 @@ type ConversationStatusLine = {
   contextPercent: number | null; // 0〜100 の実数
 };
 
-// settings の usage.windows。まだ値が無ければキーが無い
+// settings の usage.windows (Claude Code) と usage.windows.codex (Codex) の値
 type UsageWindows = {
   fiveHour: { percent: number; resetsAt: number | null } | null; // percent は 0〜100 の実数、resetsAt は Unix ミリ秒
   sevenDay: { percent: number; resetsAt: number | null } | null;
@@ -153,7 +157,7 @@ type UsageWindows = {
 - 会話の値が変わったら、ランナーは `conversation_parts` (`status_line`) を知らせ、画面のサーバーは `conversation:<id>` の `changed` (`parts: ["status_line"]`) を配信する。画面は `GET /api/conversations/:id` を読み直す (`features/runtime.md`「配信」)
 - プロジェクトのプロバイダーの保存とプロジェクトの登録・解除で、使っているプロバイダーの組が変わったら、画面のサーバーも `app` の `usage_windows` を配信する
 - 利用枠が変わったら、ランナーは `usage_windows` を知らせ、画面のサーバーは `app` の `usage_windows` を、`GET /api/usage/windows` の応答と同じ形を `payload` にして全部の接続へ配信する。画面は受け取った値で表示を替える
-- 画面は、開いたときと、つなぎ直したときに `GET /api/usage/windows` で利用枠を読む
+- 画面は、開いたときと、つなぎ直したときに `GET /api/usage/windows` で利用枠を読む。配信を受け取るか次の取得を始めたら、進行中だった取得の応答は捨てる
 
 ### 画面の変化
 
@@ -211,9 +215,9 @@ UI_SKETCH.html の `pc-conv--cursor` (会話) と `pc-home` (一覧) のステ�
 | 偽物の台本の `session`・`end` の `values`・`rate_limit` の使用率・`usage_windows` (`features/runtime.md`「偽物 (`ScriptedAgent`)」) | インフラ (テスト用の偽物) | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | 出力から会話の値を組み立てて保存し、番の終わりに利用量の問い合わせを頼む | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts` | 足す |
 | 会話の値を `conversations.status_line` に書き、`conversation_parts` (`status_line`) を知らせる → conversations | ユースケース | `src/runner/modules/conversation/usecase/status-line.ts` | 作る |
-| `conversations.status_line` と `settings` の `usage.windows` の読み書き → conversations, settings | インフラ (Repository) | `src/runner/modules/conversation/domain/conversation-store.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
-| 利用枠の問い合わせ (60 秒に 1 回まで) と、`settings` の `usage.windows` への保存、`usage_windows` の知らせ → settings | ユースケース | `src/runner/modules/conversation/usecase/usage-windows.ts` | 作る |
-| 利用枠のイベントの使用率を `usage.windows` に取り込む → settings | ユースケース | `src/runner/modules/conversation/usecase/record-rate-limit.ts` | 足す |
+| `conversations.status_line` と `settings` のプロバイダー別の利用枠の読み書き → conversations, settings | インフラ (Repository) | `src/runner/modules/conversation/domain/conversation-store.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts` | 足す |
+| プロバイダー別の利用枠の問い合わせと保存、`usage_windows` の知らせ → settings | ユースケース | `src/runner/modules/conversation/usecase/usage-windows.ts` | 作る |
+| 利用枠のイベントの使用率をプロバイダー別に保存する → settings | ユースケース | `src/runner/modules/conversation/usecase/record-rate-limit.ts` | 足す |
 | ランナーの知らせの型 (`conversation_parts` の `status_line`、`usage_windows`) | インフラ | `src/shared/ipc.ts` | 足す |
 | 知らせを受けて `conversation:<id>` の `changed` と `app` の `usage_windows` を配信する | API ハンドラ | `src/server/runtime.ts`、`src/server/ws-hub.ts`、`src/shared/ws.ts` | 足す |
 | `GET /api/conversations/:id` の `statusLine` | API ハンドラ | `src/server/modules/conversation/adapter/http.ts`、`src/server/modules/conversation/adapter/repository.ts` | 足す |

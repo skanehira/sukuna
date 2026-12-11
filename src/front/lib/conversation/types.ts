@@ -1,3 +1,4 @@
+import type { Provider } from "../../../shared/provider";
 import type { PublicStatusLine } from "../../../shared/status-line";
 import type { Answers, ConversationEvent, RunState, StopReason } from "../../../shared/events";
 import type {
@@ -25,6 +26,7 @@ export type Conversation = {
   issueId: string | null;
   parentConversationId: string | null;
   title: string;
+  provider: Provider;
   cwd: string;
   worktree: { id: string; name: string; branch: string } | null;
   runState: RunState;

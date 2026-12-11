@@ -1,8 +1,13 @@
-import type { PublicStatusLine, UsageWindow, UsageWindows } from "../../../shared/status-line";
+import type {
+  PublicStatusLine,
+  UsageWindow,
+  UsageWindowsResponse,
+} from "../../../shared/status-line";
+import type { Provider } from "../../../shared/provider";
 
-export type StatusLineInput = {
+export type StatusLineInput = UsageWindowsResponse & {
   conversation: PublicStatusLine | null;
-  windows: UsageWindows | null;
+  conversationProvider?: Provider;
   now: number;
   timeZone?: string;
 };
@@ -58,16 +63,24 @@ export type StatusLineElement = { name: string; value: string };
 
 export function statusLineElements({
   conversation,
+  conversationProvider,
   windows,
+  providers,
   now,
   timeZone,
 }: StatusLineInput): StatusLineElement[] {
-  const usage = windows
-    ? [
-        ...usageWindow("5h", windows.fiveHour, now, timeZone),
-        ...usageWindow("7d", windows.sevenDay, now, timeZone),
-      ].join(", ")
-    : "";
+  const shown = conversationProvider ? [conversationProvider] : providers;
+  const usage = shown.flatMap((provider): StatusLineElement[] => {
+    const reading = windows[provider];
+    if (!reading) return [];
+    const formatted = [
+      ...usageWindow("5h", reading.fiveHour, now, timeZone),
+      ...usageWindow("7d", reading.sevenDay, now, timeZone),
+    ].join(", ");
+    if (!formatted) return [];
+    const showProviderName = providers.length > 1 || !providers.includes(provider);
+    return [{ name: "利用枠", value: showProviderName ? `${provider} ${formatted}` : formatted }];
+  });
   const elements = conversation
     ? [
         {
@@ -82,14 +95,14 @@ export function statusLineElements({
               ? ""
               : `ctx:${Math.floor(conversation.contextPercent)}%`,
         },
-        { name: "利用枠", value: usage },
+        ...usage,
         { name: "モデル", value: model(conversation) },
         {
           name: "セッション",
           value: conversation.sessionId === null ? "" : `sid:${conversation.sessionId.slice(0, 8)}`,
         },
       ]
-    : [{ name: "利用枠", value: usage }];
+    : usage;
   return elements.filter((element) => element.value !== "");
 }
 

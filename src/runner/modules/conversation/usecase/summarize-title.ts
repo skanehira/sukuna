@@ -1,10 +1,11 @@
+import type { Provider } from "../../../../shared/provider";
 import type { AgentPort } from "../domain/agent-port";
 import type { Clock } from "../domain/clock";
 import type { ConversationStore } from "../domain/conversation-store";
 import { provisionalTitle, summaryTitle } from "../domain/title";
 
 type Dependencies = {
-  store: Pick<ConversationStore, "firstInstruction" | "replaceTitle" | "retractedMessage">;
+  store: Pick<ConversationStore, "firstInstruction" | "get" | "replaceTitle" | "retractedMessage">;
   agent: Pick<AgentPort, "complete">;
   clock: Clock;
   changed: (id: string) => void;
@@ -28,7 +29,11 @@ export class TitleSummaries {
     if (this.shutdown.signal.aborted) return;
     const text = this.deps.store.firstInstruction(id, seq);
     if (text === null || text.trim() === "") return;
-    const job = this.summarize(id, seq, text).finally(() => this.running.delete(job));
+    const conversation = this.deps.store.get(id);
+    if (!conversation) return;
+    const job = this.summarize(id, seq, text, conversation.provider).finally(() =>
+      this.running.delete(job),
+    );
     this.running.add(job);
   }
 
@@ -37,7 +42,12 @@ export class TitleSummaries {
     await Promise.all(this.running);
   }
 
-  private async summarize(id: string, seq: number, text: string): Promise<void> {
+  private async summarize(
+    id: string,
+    seq: number,
+    text: string,
+    provider: Provider,
+  ): Promise<void> {
     const deadline = new AbortController();
     const signal = AbortSignal.any([this.shutdown.signal, deadline.signal]);
     const timeout = this.deps.clock.setTimeout(
@@ -52,7 +62,8 @@ export class TitleSummaries {
       });
       const result = await Promise.race([
         this.deps.agent.complete({
-          model: "haiku",
+          model: "small",
+          provider,
           purpose: "title",
           title: "会話の題名を作る",
           system,

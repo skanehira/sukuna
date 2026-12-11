@@ -9,7 +9,9 @@ import {
 export function getProject(
   id: string,
   deps: ProjectDependencies,
-): Result<ProjectSettings, ProjectError> {
+): Result<ProjectSettings, ProjectError & { settingsRevision?: number }> {
   const project = deps.repository.find(id);
-  return project?.removedAt === null ? ok(deps.repository.settings(project)) : err(projectNotFound);
+  return project?.removedAt === null
+    ? ok(deps.repository.settings(project))
+    : err({ ...projectNotFound, settingsRevision: project?.settingsRevision });
 }

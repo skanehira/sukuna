@@ -10,6 +10,7 @@ const project: ProjectSettings = {
   path: "/Users/me/src/shop-api",
   usesGithub: true,
   defaultBranch: "main",
+  provider: "claude",
   model: "opus",
   permissionMode: "bypassPermissions",
   autoStages: ["triage", "design", "impl"],
@@ -17,6 +18,7 @@ const project: ProjectSettings = {
   confirmBeforeMergeDefault: false,
   designMergeMode: "direct",
   flowPaused: false,
+  settingsRevision: 0,
   globalFlowPaused: false,
   stopTargetCount: 0,
 };

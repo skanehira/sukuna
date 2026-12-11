@@ -297,8 +297,9 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | app-server の子プロセスの PID の記録と、再起動のときの止め方 | アダプター | `src/runner/modules/conversation/adapter/child-processes.ts` | 足す |
 | 組み立てで、2 つの実物とプロバイダーの振り分けをつなぐ。`GET /providers/:provider/models` を受ける | インフラ | `src/runner/app.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts`、`src/shared/ipc.ts` | 足す |
 | `GET /api/providers/:provider/models` のハンドラ | API ハンドラ | `src/server/modules/workspace/adapter/project-routes.ts` | 足す |
-| プロジェクトの `provider` の検査と保存、プロバイダーを替えたときにモデルを null に戻す | 共有、ユースケース | `src/shared/api/project.ts`、`src/server/modules/workspace/adapter/project-routes.ts` | 足す |
+| プロバイダーの検査と保存、選択時のプロバイダーの照合、プロバイダーを替えたときのモデルのリセット | 共有、ユースケース、API ハンドラ | `src/shared/api/project.ts`、`src/server/modules/workspace/usecase/update-project.ts`、`src/server/modules/workspace/adapter/project-routes.ts` | 足す |
 | 設定の画面のプロバイダーの行と、プロバイダーごとのモデルの選択肢 | UI | `src/front/components/settings/project-setting-values.ts`、`src/front/components/settings/project-section.tsx` | 足す |
+| 設定の読み直しと保存応答の反映、読み直し中のモデルの送信保留 | UI | `src/front/components/settings/project-details.ts` | 作る |
 | `turn_end` の `cost_usd` の null と、`user_message` の `retract.turn_id` のスキーマ | 共有 | `src/shared/events.ts` | 足す |
 | 利用枠をプロバイダーごとに持つ形 (`GET /api/usage/windows` と配信の `usage_windows` の形) | 共有 | `src/shared/status-line.ts`、`src/shared/ws.ts` | 足す |
 | 利用枠の問い合わせと保存を、プロバイダーごとのキー (`usage.windows.codex`) に分ける。Codex の会話の `rate_limit` は `usage.rate_limit` に保存しない → settings | ユースケース | `src/runner/modules/conversation/usecase/usage-windows.ts`、`src/runner/modules/conversation/usecase/record-rate-limit.ts` | 足す |
@@ -315,7 +316,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 2. 上限・境界値: モデルの一覧は 10 分覚え、8 秒で読み終わらなければ失敗にする。一覧だけを取る呼び出しは 30 秒、利用量の問い合わせは 10 秒で失敗にする。閉じるときは SIGTERM から 5 秒で SIGKILL にする
 3. エラー時に利用者へ見えるもの: Codex CLI にログインしていないときと、app-server が起動できないときは、会話を `failed` (`error`) にする。止まった理由の説明は `features/conversation.md`「状態と止まった理由」に従い、ログインしていないときは「認証に失敗しました。この Mac の Codex にログインし直してください」を出す。会話を失敗に移すので、AI 側の知らせは出さない (`features/notices.md`)。保存したモデルが一覧に無くなったときは、`thread/start` の失敗として同じに扱う。モデルの一覧を読めないときは「モデルの一覧」の文を出す
 4. 並行操作・二重実行: 会話ごとに操作を 1 列に並べるランナーの決まり (`features/runtime.md`「Agent SDK を包む Port」) は、Codex の実行にも当たる。番が動いているあいだに届ける指示は `turn/steer` で同じ番に足す。`turn/steer` と番の終わりが重なったら、`turn/start` で送り直す。プロジェクトのプロバイダーを、会話が動いているあいだに替えても、その会話は止めない
-5. 再表示時の整合: 設定の画面は、プロバイダーを替えた保存の応答と `settings_changed` で読み直し、モデルの行の選択肢を新しいプロバイダーのもので作り直す
+5. 再表示時の整合: 画面は現在のプロバイダーに対応するモデルの選択肢を表示する。設定の再取得と保存が重なったときの扱いは、`features/project-settings.md`「設定の項目」に従う
 6. 表示の寿命: モデルの一覧を読めなかった文は、次に一覧を読めるか、設定の画面を閉じるまで出す
 7. 送る前のデータ: 該当なし (プロバイダーの行は選んだらすぐ保存し、送る前のデータを持たない)
 8. 状態の移り変わり: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」に従い、Codex の出力も同じ `AgentOutput` で移る。会話の `provider` は移らない

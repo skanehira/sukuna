@@ -27,7 +27,9 @@ const format = (
 ) =>
   formatStatusLine({
     conversation: overrides === null ? null : { ...conversation, ...overrides },
-    windows: usage,
+    windows: { claude: usage, codex: null },
+    providers: ["claude"],
+    conversationProvider: overrides === null ? undefined : "claude",
     now: at,
     timeZone: "Asia/Tokyo",
   });
@@ -150,7 +152,8 @@ describe("ステータスラインの文字列", () => {
     expect(
       formatStatusLine({
         conversation: null,
-        windows,
+        windows: { claude: windows, codex: null },
+        providers: ["claude"],
         now,
         timeZone: "UTC",
       }),
@@ -171,4 +174,42 @@ describe("ステータスラインの文字列", () => {
   ])("モデルの要素は、$name", ({ values, expected }) => {
     expect(format({ ...values, sessionId: null }, null).split(" | ")[3]).toBe(expected);
   });
+});
+
+it("一覧では利用枠を Claude Code、Codex の順に名前付きで出す", () => {
+  expect(
+    formatStatusLine({
+      conversation: null,
+      windows: {
+        claude: windows,
+        codex: { ...windows, sevenDay: { percent: 12, resetsAt: null } },
+      },
+      providers: ["claude", "codex"],
+      now,
+      timeZone: "Asia/Tokyo",
+    }),
+  ).toBe("claude 7d:78% →12/6 16:00 | codex 7d:12%");
+});
+
+it.each([
+  { view: "一覧", conversationProvider: undefined, expected: "7d:78% →12/6 16:00" },
+  {
+    view: "登録から外れた Codex の会話",
+    conversationProvider: "codex" as const,
+    expected: "codex 7d:12%",
+  },
+])("$view では対象のプロバイダーの利用枠だけを出す", ({ conversationProvider, expected }) => {
+  expect(
+    formatStatusLine({
+      conversation: null,
+      conversationProvider,
+      windows: {
+        claude: windows,
+        codex: { ...windows, sevenDay: { percent: 12, resetsAt: null } },
+      },
+      providers: ["claude"],
+      now,
+      timeZone: "Asia/Tokyo",
+    }),
+  ).toBe(expected);
 });

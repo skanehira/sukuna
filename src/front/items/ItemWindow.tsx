@@ -23,7 +23,7 @@ import {
 } from "../buffer/controller";
 import { FrameContext } from "../buffer/Frame";
 import { eventKey } from "../buffer/keymap/notation";
-import { columnWidth, type ColumnDef, type FieldValue, type LineInfo } from "../buffer/line";
+import { columnWidth, type ColumnDef, type LineInfo, type SaveField } from "../buffer/line";
 import type { BufferMarks } from "../buffer/marks";
 import type { SavedPosition } from "../buffer/position-store";
 import { findSeqLine } from "../buffer/seq-index";
@@ -55,7 +55,7 @@ export type ItemWindowProps = {
   missingCursorTarget?: string;
   initialPosition?: { line: number };
   onReady: (handle: BufferHandle) => void;
-  onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
+  onFieldSave?: SaveField;
   imageBase?: ImageBase;
 };
 
@@ -669,10 +669,8 @@ export function ItemWindow({
           temporary,
           followTail,
           posKey: () => windowKey.current,
-          onFieldSave: (field, value) =>
-            saveRef.current
-              ? saveRef.current(field, value)
-              : Promise.reject(new Error("この欄は書き換えられません")),
+          onFieldSave: (...args) =>
+            saveRef.current?.(...args) ?? Promise.reject(new Error("この欄は書き換えられません")),
           changed: () => rerender(),
           focus: () => scrollerRef.current?.focus(),
         },

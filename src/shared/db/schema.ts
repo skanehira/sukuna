@@ -1,3 +1,4 @@
+import type { Provider } from "../provider";
 import type { QueueDeliveryContext } from "../conversation/api";
 import type { TimelineAnchor } from "../progress/draft";
 import { sql } from "drizzle-orm";
@@ -36,7 +37,7 @@ type IssueKind = "bug" | "enhancement" | "refactoring" | "question";
 type IssuePriority = "high" | "medium" | "low";
 type WorktreeOrigin = "user" | "flow";
 type PermissionMode = "bypassPermissions" | "acceptEdits" | "default";
-type Model = "opus" | "sonnet" | "haiku";
+
 type DesignMergeMode = "direct" | "pr";
 
 export const projects = sqliteTable(
@@ -51,7 +52,8 @@ export const projects = sqliteTable(
       .$type<PermissionMode>()
       .notNull()
       .default("bypassPermissions"),
-    model: text("model").$type<Model>(),
+    provider: text("provider").$type<Provider>().notNull().default("claude"),
+    model: text("model"),
     designMergeMode: text("design_merge_mode").$type<DesignMergeMode>().notNull().default("direct"),
     autoStages: text("auto_stages", { mode: "json" })
       .$type<AutoStage[]>()
@@ -62,6 +64,7 @@ export const projects = sqliteTable(
       .notNull()
       .default(false),
     flowPaused: integer("flow_paused", { mode: "boolean" }).notNull().default(false),
+    settingsRevision: integer("settings_revision").notNull().default(0),
     removedAt: integer("removed_at"),
   },
   (table) => [uniqueIndex("projects_path_unique").on(table.path)],
@@ -76,6 +79,7 @@ export const conversations = sqliteTable(
     issueId: text("issue_id"),
     parentConversationId: text("parent_conversation_id"),
     title: text("title"),
+    provider: text("provider").$type<Provider>().notNull().default("claude"),
     sessionId: text("session_id"),
     cwd: text("cwd").notNull(),
     worktreeId: text("worktree_id"),

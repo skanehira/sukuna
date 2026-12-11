@@ -288,7 +288,7 @@ type TerminalQuote = {
 質問を 1 件ずつ分岐する。スレッドの行と送信済みの記録は、最初の指示を受け付けたときに保存する。
 
 1. 送信を始めた時点の元のセッションに、AI の本文、ツールの記録、質問か許可の依頼のいずれかがあれば分岐できる。セッションの初期化だけなら「元の会話に AI の応答がまだ無いため、スレッドを始められません」と返す
-2. `AgentPort.fork(元の session_id, { dir: 元の cwd })` で分岐し、新しい `session_id` を受け取る (`features/runtime.md`「Agent SDK を包む Port」の分岐)
+2. `AgentPort.fork(元の session_id, { dir: 元の cwd, provider: 元の provider })` で分岐し、新しい `session_id` を受け取る (`features/runtime.md`「Agent SDK を包む Port」の分岐)
 3. スレッドの行を作り、ストックの件を `sent` にして `sent_at` と `thread_conversation_id` を書く。最初の指示の記録 (`origin: "stock"`) も同じトランザクションで書く。受付前に実行を開けなければ、すべて取り消す
 4. 保存した指示をスレッドの AI に届ける
 
@@ -297,7 +297,7 @@ type TerminalQuote = {
 | 列 | 値 |
 | --- | --- |
 | `kind` | `thread` |
-| `project_id`、`cwd`、`worktree_id` | 元の会話と同じ |
+| `project_id`、`cwd`、`worktree_id`、`provider` | 元の会話と同じ |
 | `parent_conversation_id` | 元の会話 |
 | `issue_id` | 空。issue の状態を動かさないためである (BR-098) |
 | `title` | 質問の本文の 1 行目の先頭 40 文字 |

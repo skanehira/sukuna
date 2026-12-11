@@ -14,6 +14,8 @@ import type { BackgroundWait } from "../../../../shared/activity/background-wait
 import type { ConversationStage } from "../../../../shared/activity/stage";
 import type { TimelineInputComment } from "../../../../shared/progress/schema";
 import type { ConversationStatusLine, UsageWindows } from "../../../../shared/status-line";
+import type { Provider } from "../../../../shared/provider";
+import type { OpenParams } from "./agent-port";
 export type ConversationKind = "chat" | "triage" | "design" | "impl" | "thread";
 export type Conversation = {
   id: string;
@@ -22,6 +24,7 @@ export type Conversation = {
   issueId: string | null;
   parentConversationId: string | null;
   title: string;
+  provider: Provider;
   sessionId: string | null;
   cwd: string;
   worktreeId: string | null;
@@ -104,7 +107,8 @@ export interface ConversationStore extends WorktreeRestoreStore {
   recordWorkspaceSwitch(attempt: WorkspaceSwitchAttempt, id: string, now: number): void;
   get(id: string): Conversation | null;
   projectOptions(id: string): {
-    model: "opus" | "sonnet" | "haiku" | null;
+    provider: Provider;
+    model: string | null;
     permissionMode: "bypassPermissions" | "acceptEdits" | "default";
   };
   list(): Conversation[];
@@ -113,7 +117,8 @@ export interface ConversationStore extends WorktreeRestoreStore {
   forgetSession(id: string): void;
   retractedClient(id: string, clientId: string): boolean;
   retractedMessage(id: string, seq: number): boolean;
-  pendingRebuild(id: string): { sessionAt: string; dropsTurn: string } | null;
+  pendingRebuild(id: string): NonNullable<OpenParams["resumeAt"]> | null;
+  recordTurnId(id: string, uuid: string, turnId: string): void;
   resumePoint(id: string): string | null;
   setBackgroundTasks(id: string, count: number): void;
   backgroundWait(id: string): BackgroundWait | null;
@@ -148,8 +153,8 @@ export interface ConversationStore extends WorktreeRestoreStore {
   saveRateLimit(value: unknown): void;
   statusLine(id: string): ConversationStatusLine | null;
   saveStatusLine(id: string, value: ConversationStatusLine): void;
-  usageWindows(): UsageWindows | null;
-  saveUsageWindows(value: UsageWindows): void;
+  usageWindows(provider: Provider): UsageWindows | null;
+  saveUsageWindows(value: UsageWindows, provider: Provider): void;
   reserveRelease(id: string, token: string, milliseconds: number): void;
   clearReleaseInTransaction(id: string, token: string): Result<void, ReleaseCleanupFailure>;
   isUsageTimerRetired(id: string, lastSeq: number): boolean;

@@ -19,6 +19,7 @@ function workingConversation(): Snapshot {
       title: "担当の精査",
       kind: "triage",
       issueId: "i",
+      provider: "claude",
       parentConversationId: null,
       cwd: "/reservation-api",
       worktree: null,

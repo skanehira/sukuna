@@ -1,5 +1,5 @@
 import type { BufferController } from "../buffer/controller";
-import type { FieldDef, FieldValue, LineInfo } from "../buffer/line";
+import type { FieldDef, FieldValue, LineInfo, SaveField } from "../buffer/line";
 import { copyText } from "../buffer/clipboard";
 import { menuAt, menuRun, numberMenus } from "../buffer/menu";
 import { initialLine } from "../buffer/no-cursor";
@@ -22,7 +22,11 @@ import {
 export const FIELD_SAVE_DELAY = 500;
 export const RENDER_MARGIN = 100;
 
-type Override = { value: FieldValue; state: "pending" | "saving" | "saved" };
+type Override = {
+  value: FieldValue;
+  state: "pending" | "saving" | "saved";
+  scope?: string;
+};
 export type FieldEdit =
   | { kind: "text"; name: string; index: number; draft: string; saving: boolean }
   | {
@@ -50,7 +54,7 @@ export type ItemEnv = {
   temporary: boolean;
   followTail: boolean;
   posKey: () => string;
-  onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
+  onFieldSave?: SaveField;
   changed: () => void;
   focus: () => void;
 };
@@ -283,6 +287,39 @@ export class ItemModel {
     this.heights.clear();
   }
 
+  private updateEdit(previous: LineInfo[]): void {
+    const edit = this.edit;
+    if (!edit) return;
+    const index = this.lines.findIndex((line) => line.field?.name === edit.name);
+    if (index < 0) {
+      this.closeEdit();
+      return;
+    }
+    if (edit.kind === "text") {
+      this.edit = { ...edit, index };
+      return;
+    }
+    const previousField = previous[edit.index]?.field;
+    const nextField = this.lines[index]?.field;
+    const before = previousField?.options ?? [];
+    const after = nextField?.options ?? [];
+    const value = before[edit.cursor]?.value;
+    const cursor = after.findIndex((option) => option.value === value);
+    const prefix = edit.digits.replace(/^0+/, "");
+    const longerList = before.length >= after.length ? before : after;
+    const renumbered =
+      edit.digits &&
+      longerList.some(
+        (_, index) =>
+          String(index + 1).startsWith(prefix) && before[index]?.value !== after[index]?.value,
+      );
+    if (cursor < 0 || renumbered || previousField?.editScope !== nextField?.editScope) {
+      this.closeEdit();
+      return;
+    }
+    this.edit = { ...edit, index, cursor };
+  }
+
   replaceAll(
     next: LineInfo[],
     options: { missingCursorTarget?: string; ready?: boolean; position?: { line: number } } = {},
@@ -292,15 +329,18 @@ export class ItemModel {
     const anchorId = this.anchor === null ? undefined : previous[this.anchor]?.id;
     const range = this.selection();
     const selectedKeys = range ? previous.slice(range[0], range[1] + 1).map(lineKey) : [];
-    for (const [name, override] of this.overrides)
-      if (override.state === "saved" && this.edit?.name !== name) this.overrides.delete(name);
+    for (const [name, override] of this.overrides) {
+      if (
+        (override.state === "saved" && this.edit?.name !== name) ||
+        (override.scope !== undefined &&
+          next.find((line) => line.field?.name === name)?.field?.editScope !== override.scope)
+      ) {
+        this.overrides.delete(name);
+      }
+    }
     this.setLines(next);
     this.ready = options.ready ?? true;
-    if (this.edit) {
-      const index = this.lines.findIndex((line) => line.field?.name === this.edit?.name);
-      if (index < 0) this.closeEdit();
-      else this.edit = { ...this.edit, index };
-    }
+    this.updateEdit(previous);
     let cursor: number;
     if (options.position && this.lines.length) {
       cursor = initialLine(this.lines, Math.min(options.position.line, this.lines.length - 1));
@@ -600,9 +640,13 @@ export class ItemModel {
     return line?.field ? { line, field: line.field } : null;
   }
 
+  private canEditField(field: FieldDef): boolean {
+    return field.editable && !this.saving(field.name) && (field.canEdit?.() ?? true);
+  }
+
   openField(): boolean {
     const current = this.currentField();
-    if (!current?.field.editable || this.saving(current.field.name)) return Boolean(current);
+    if (!current || !this.canEditField(current.field)) return Boolean(current);
     const { field } = current;
     if (field.type === "toggle") {
       void this.save(field, !this.fieldValue(field));
@@ -617,7 +661,7 @@ export class ItemModel {
     const { field } = current;
     if (!field.editable || field.type === "toggle") return true;
     this.flushField();
-    if (this.saving(field.name)) return true;
+    if (!this.canEditField(field)) return true;
     const value = this.fieldValue(field);
     if (field.type === "text" || field.type === "number") {
       this.edit = {
@@ -629,6 +673,7 @@ export class ItemModel {
       };
       this.env.controller?.update({ mode: "INSERT", field: "text" });
     } else {
+      field.onOpen?.();
       const options = field.options ?? [];
       const at = options.findIndex((option) =>
         Array.isArray(value) ? value.includes(option.value) : option.value === String(value),
@@ -691,11 +736,11 @@ export class ItemModel {
     const current = this.currentField();
     if (!current) return false;
     const { field } = current;
-    if (!field.editable || this.saving(field.name)) return true;
+    if (!this.canEditField(field)) return true;
     if (field.type !== "number" && field.type !== "choice") return true;
     const value = stepField(field, this.fieldValue(field), delta);
     if (value === this.fieldValue(field)) return true;
-    this.overrides.set(field.name, { value, state: "pending" });
+    this.overrides.set(field.name, { value, state: "pending", scope: field.editScope });
     if (this.timer) clearTimeout(this.timer.handle);
     this.timer = {
       name: field.name,
@@ -712,7 +757,12 @@ export class ItemModel {
     this.timer = null;
     const line = this.lines.find((value) => value.field?.name === timer.name);
     const override = this.overrides.get(timer.name);
-    if (!line?.field || !override) return;
+    if (!override) return;
+    if (!line?.field || override.scope !== line.field.editScope || !this.canEditField(line.field)) {
+      this.overrides.delete(timer.name);
+      this.env.changed();
+      return;
+    }
     void this.save(line.field, override.value);
   }
 
@@ -727,8 +777,11 @@ export class ItemModel {
       this.env.changed();
       return;
     }
+    if (!this.canEditField(field)) {
+      if (field.type !== "multi") this.closeEdit();
+      return;
+    }
     if (field.type === "multi") {
-      if (this.saving(field.name)) return;
       const chosen = this.fieldValue(field);
       const current = Array.isArray(chosen) ? chosen : [];
       const next = (field.options ?? [])
@@ -777,17 +830,22 @@ export class ItemModel {
 
   private async save(field: FieldDef, value: FieldValue): Promise<boolean> {
     const save = this.env.onFieldSave;
-    if (!save) return false;
-    this.overrides.set(field.name, { value, state: "saving" });
+    if (!save || !this.canEditField(field)) return false;
+    const saving: Override = { value, state: "saving", scope: field.editScope };
+    this.overrides.set(field.name, saving);
     this.env.changed();
     const version = this.linesVersion;
     try {
-      await save(field.name, value);
-      if (this.linesVersion === version) this.overrides.set(field.name, { value, state: "saved" });
-      else this.overrides.delete(field.name);
+      if (field.editScope === undefined) await save(field.name, value);
+      else await save(field.name, value, field.editScope);
+      if (this.overrides.get(field.name) === saving) {
+        if (!field.valueFromServer && this.linesVersion === version)
+          this.overrides.set(field.name, { ...saving, state: "saved" });
+        else this.overrides.delete(field.name);
+      }
       return true;
     } catch (error) {
-      this.overrides.delete(field.name);
+      if (this.overrides.get(field.name) === saving) this.overrides.delete(field.name);
       this.env.controller?.notify(
         error instanceof Error ? error.message : `${field.label}を書き換えられませんでした`,
         "error",

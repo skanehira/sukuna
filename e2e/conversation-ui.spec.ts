@@ -21,6 +21,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
       projectName: "shop-api",
       kind: "chat",
       issueId: null,
+      provider: "claude",
       parentConversationId: null,
       title: "在庫の戻し方",
       cwd: "/fixture/shop-api",
