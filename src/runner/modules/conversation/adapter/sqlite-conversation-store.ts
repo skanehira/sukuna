@@ -464,11 +464,13 @@ export class SqliteConversationStore implements ConversationStore {
     );
   }
   recordTurnId(id: string, uuid: string, turnId: string): void {
-    this.sqlite
-      .prepare(
-        "UPDATE conversation_events SET payload = json_set(payload, '$.retract.turn_id', ?) WHERE conversation_id = ? AND type = 'user_message' AND json_extract(payload, '$.retract.sdk_uuid') = ?",
-      )
-      .run(turnId, id, uuid);
+    this.withWorkspace(id, () => {
+      this.sqlite
+        .prepare(
+          "UPDATE conversation_events SET payload = json_set(payload, '$.retract.turn_id', ?) WHERE conversation_id = ? AND type = 'user_message' AND json_extract(payload, '$.retract.sdk_uuid') = ?",
+        )
+        .run(turnId, id, uuid);
+    });
   }
   pendingRebuild(id: string): NonNullable<OpenParams["resumeAt"]> | null {
     const row = this.sqlite

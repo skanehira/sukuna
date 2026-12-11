@@ -28,9 +28,10 @@ it("Codex の実行を渡すと、その実行で会話を開く", () => {
   expect(claude.opened).toEqual([]);
 });
 
-it("Codex のモデルは 10 分で取り直す", async () => {
+it("Codex のモデル一覧を返して 10 分間使い回し、期限が来たら取り直す", async () => {
+  const models = [{ id: "sol", displayName: "Sol", isDefault: true }];
   const claude = new ScriptedAgent({ rules: [], fallback: [] });
-  const codex = new ScriptedAgent({ rules: [], fallback: [] });
+  const codex = new ScriptedAgent({ rules: [], fallback: [], models });
   let calls = 0;
   const read = codex.models.bind(codex);
   codex.models = (provider) => {
@@ -40,9 +41,9 @@ it("Codex のモデルは 10 分で取り直す", async () => {
   let time = 200;
   const router = new ProviderRouter(claude, codex, { now: () => time, setTimeout: () => () => {} });
 
-  await router.models("codex");
+  expect((await router.models("codex"))._unsafeUnwrap()).toEqual(models);
   time += 599_999;
-  await router.models("codex");
+  expect((await router.models("codex"))._unsafeUnwrap()).toEqual(models);
   expect(calls).toBe(1);
   time++;
   await router.models("codex");

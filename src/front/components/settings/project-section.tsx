@@ -2,7 +2,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- バッファの操作と配信の購読を画面の表示期間に登録する
 import { useEffect } from "react";
 import useSWR from "swr";
-import { providerSchema, type ModelInfo } from "../../../shared/provider";
+import type { ModelInfo } from "../../../shared/provider";
 import type { ProjectSettings } from "../../../shared/api/project";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferController, BufferSnapshot } from "../../buffer/controller";
@@ -12,7 +12,7 @@ import type { InboxStore } from "../../lib/inbox-store";
 import type { ProjectSettingsApi } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
 import { createPathCompletion } from "./path-completion";
-import { useProjectDetails } from "./project-details";
+import { useInitialProjectDetails, useProjectDetails } from "./project-details";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const flowAction = "settings.flow.toggle";
@@ -66,6 +66,8 @@ function pair(id: string, label: string, value: string): LineInfo {
 type ModelChoices = {
   entries?: ModelInfo[];
   error?: string;
+  confirmationFailed: boolean;
+  editScope: string | undefined;
   refresh(this: void): void;
   canEdit(this: void): boolean;
 };
@@ -76,7 +78,7 @@ function fieldLines(project: ProjectSettings, models: ModelChoices): LineInfo[] 
     field.valueFromServer = true;
     if (setting.key === "model") {
       field.onOpen = models.refresh;
-      field.editScope = project.provider;
+      field.editScope = models.editScope;
     }
     if (setting.key === "model" || setting.key === "provider") field.canEdit = models.canEdit;
     const line: LineInfo = {
@@ -86,18 +88,24 @@ function fieldLines(project: ProjectSettings, models: ModelChoices): LineInfo[] 
       text: field.label,
       field,
     };
-    return setting.key === "name"
-      ? [
-          pair(
-            "settings.project.flow",
-            "このプロジェクトの自動フロー",
-            project.flowPaused ? "停止中" : "動作中",
-          ),
-          line,
-        ]
-      : setting.key === "model" && models.error
-        ? [line, { kind: "note", text: models.error }]
-        : [line];
+    if (setting.key === "name")
+      return [
+        pair(
+          "settings.project.flow",
+          "このプロジェクトの自動フロー",
+          project.flowPaused ? "停止中" : "動作中",
+        ),
+        line,
+      ];
+    if (setting.key !== "model") return [line];
+    const lines = [line];
+    if (models.confirmationFailed)
+      lines.push({
+        kind: "note",
+        text: "プロバイダーを確認できませんでした。モデルを選び直してください。",
+      });
+    if (models.error) lines.push({ kind: "note", text: models.error });
+    return lines;
   });
 }
 
@@ -229,22 +237,27 @@ function useProjectRemoval(
   );
 }
 
+export function useProjectSelection(
+  { api, projects }: ProjectSectionOptions,
+  selectedId: string | null,
+) {
+  const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
+  const id = selectedProjectId(index, selectedId);
+  const details = useProjectDetails(api, id);
+  return { id, index, details };
+}
+
 export function useProjectSection(
   options: ProjectSectionOptions,
   controller: BufferController,
   store: SettingsStore,
   selectedId: string | null,
+  { id, index, details }: ReturnType<typeof useProjectSelection>,
 ): ProjectSection {
   const { api, projects, subscribeInbox } = options;
   const settings = useSyncExternalStore(store.subscribe, store.snapshot);
-  const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
-  const id = selectedProjectId(index, selectedId);
-  const {
-    data,
-    error,
-    refresh: refreshProject,
-    update: updateProject,
-  } = useProjectDetails(api, id);
+  const { data, error, modelEditScope, refresh: refreshProject, update: updateProject } = details;
+  useInitialProjectDetails(id, refreshProject);
   const detailMissing = data?.project === null;
   const missing = selectedId !== null && (!id || detailMissing);
   const project = missing ? undefined : (data?.project ?? undefined);
@@ -253,15 +266,16 @@ export function useProjectSection(
     data: models,
     error: modelError,
     mutate: refreshModels,
-  } = useSWR(
-    provider ? (["provider-models", provider] as const) : null,
-    ([, selectedProvider]) => api.models(selectedProvider),
-    {
-      revalidateOnFocus: false,
-      revalidateOnReconnect: false,
-      shouldRetryOnError: false,
-    },
+  } = useSWR(provider ? (["provider-models", provider] as const) : null, ([, selectedProvider]) =>
+    api.models(selectedProvider),
   );
+  const listErrorPrefix = "Codex のモデルの一覧を読めませんでした:";
+  const modelListError =
+    provider === "codex" && modelError instanceof Error
+      ? modelError.message.startsWith(listErrorPrefix)
+        ? modelError.message
+        : `${listErrorPrefix} ${modelError.message}`
+      : undefined;
   const confirmRemoval = useProjectRemoval(
     controller,
     options,
@@ -274,7 +288,6 @@ export function useProjectSection(
       if (!message || (message.type === "changed" && message.payload.project_ids?.includes(id)))
         void refreshProject(id);
     });
-    void refreshProject(id);
     return stopInbox;
   }, [id, refreshProject, subscribeInbox]);
 
@@ -373,12 +386,7 @@ export function useProjectSection(
       savingModelSettings.set(api, saving);
       saving.add(id);
       try {
-        await updateProject(id, {
-          ...patch,
-          ...(patch.provider === undefined
-            ? { expectedProvider: providerSchema.parse(editScope) }
-            : {}),
-        });
+        await updateProject(id, patch, editScope);
       } finally {
         saving.delete(id);
       }
@@ -407,13 +415,9 @@ export function useProjectSection(
     projectLines: project
       ? projectLines(project, {
           entries: modelError ? undefined : models?.models,
-          ...(project.provider === "codex" && modelError instanceof Error
-            ? {
-                error: modelError.message.startsWith("Codex のモデルの一覧を読めませんでした:")
-                  ? modelError.message
-                  : `Codex のモデルの一覧を読めませんでした: ${modelError.message}`,
-              }
-            : {}),
+          confirmationFailed: data?.modelConfirmationFailed ?? false,
+          editScope: modelEditScope,
+          error: modelListError,
           refresh: () => void refreshModels().catch(() => undefined),
           canEdit: () => !savingModelSettings.get(api)?.has(project.id),
         })

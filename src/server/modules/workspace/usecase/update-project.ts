@@ -17,20 +17,23 @@ export async function updateProject(
 ): Promise<Result<ProjectSettings, ProjectError>> {
   const first = deps.repository.find(id);
   if (first?.removedAt !== null) return err(projectNotFound);
-  if (input.name !== undefined && !validProjectName(input.name)) return err(invalidProjectName);
-  if (input.usesGithub === true) {
+  let inputError: ProjectError | undefined;
+  if (input.name !== undefined && !validProjectName(input.name)) {
+    inputError = invalidProjectName;
+  } else if (input.usesGithub === true) {
     const github = await deps.github.inspect(await deps.git.origin(first.path), first.path);
     if (!github.available)
-      return err({
+      inputError = {
         code: "invalid_input",
         message:
           github.reason ?? "GitHub を使うには、origin に GitHub のリポジトリを指定してください。",
-      });
+      };
   }
   const hasUpdate = Object.keys(input).length > 0;
   if (!hasUpdate && expectedProvider === undefined) return ok(deps.repository.settings(first));
-  const validateBranch = input.defaultBranch !== undefined || input.usesGithub !== undefined;
-  let providerSupportVerified = false;
+  const validateBranch =
+    !inputError && (input.defaultBranch !== undefined || input.usesGithub !== undefined);
+  let providerSupport: Result<void, ProjectError> | undefined;
   for (;;) {
     const project = deps.repository.find(id);
     if (project?.removedAt !== null) return err(projectNotFound);
@@ -47,6 +50,7 @@ export async function updateProject(
             code: "conflict",
             message: "プロバイダーが変更されました。モデルを選び直してください。",
           });
+        if (inputError) return err(inputError);
         const provider = input.provider ?? latest.provider;
         if (input.model !== undefined && input.model !== null) {
           const valid =
@@ -86,17 +90,17 @@ export async function updateProject(
               ? "指定された既定ブランチが手元にも origin にもありません。"
               : "指定された既定ブランチが手元にありません。",
           });
-        if (provider === "codex" && latest.provider !== provider && !providerSupportVerified)
-          return "verify_runner";
+        if (provider === "codex" && latest.provider !== provider) {
+          if (providerSupport === undefined) return "verify_runner";
+          if (providerSupport.isErr()) return err(providerSupport.error);
+        }
         const saved = hasUpdate ? deps.repository.update(id, patch) : latest;
         return ok(deps.repository.settings(saved));
       },
     );
     if (result === "retry_branch") continue;
     if (result === "verify_runner") {
-      const support = await deps.verifyProviderSupport();
-      if (support.isErr()) return err(support.error);
-      providerSupportVerified = true;
+      providerSupport = await deps.verifyProviderSupport();
       continue;
     }
     if (result.isErr()) return err(result.error);

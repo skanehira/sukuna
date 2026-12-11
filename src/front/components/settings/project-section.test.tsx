@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -95,6 +96,7 @@ async function setup(
   url = "/settings",
   responseError?: string,
   options: {
+    strictMode?: boolean;
     models?: (provider: ProjectSettings["provider"]) => Promise<Response>;
     saveProvider?: (updated: ProjectSettings) => Promise<Response>;
     saveModel?: (updated: ProjectSettings) => Promise<Response>;
@@ -230,11 +232,14 @@ async function setup(
   const rendered = await loadSettingsScreen(parseRoute(url), controller, store, () => "", projects);
   if (rendered?.kind !== "ready") throw new Error("設定の画面を開けない");
   const swrConfig = { provider: () => new Map(), dedupingInterval: 0 };
-  const view = (shown: boolean) => (
-    <SWRConfig value={swrConfig}>
-      {shown ? <Layout controller={controller} main={rendered.content} /> : null}
-    </SWRConfig>
-  );
+  const view = (shown: boolean) => {
+    const content = (
+      <SWRConfig value={swrConfig}>
+        {shown ? <Layout controller={controller} main={rendered.content} /> : null}
+      </SWRConfig>
+    );
+    return options.strictMode ? <StrictMode>{content}</StrictMode> : content;
+  };
   let rerender!: ReturnType<typeof render>["rerender"];
   await act(async () => {
     ({ rerender } = render(view(true)));
@@ -807,6 +812,51 @@ it.each([
   },
 );
 
+it("設定を開き直すと Codex のモデル一覧の過去の失敗を消し、新しい失敗は表示する", async () => {
+  const fresh = deferredResponse();
+  const retry = deferredResponse();
+  const error = "Codex のモデルの一覧を読めませんでした:";
+  const previousFailure = `${error} 以前の取得に失敗しました`;
+  const currentFailure = `${error} 今回の取得に失敗しました`;
+  const failed = (message: string) => Response.json({ error: { message } }, { status: 502 });
+  const models = vi
+    .fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(failed(previousFailure))
+    .mockReturnValueOnce(fresh.promise)
+    .mockReturnValue(retry.promise);
+  const app = await setup([{ ...first, provider: "codex", model: "sol" }], "/settings", undefined, {
+    models,
+  });
+  expect(await screen.findByText(previousFailure)).toBeVisible();
+
+  await app.reopen();
+  await waitFor(() => expect(models).toHaveBeenCalledTimes(2));
+
+  expect(screen.queryByText(previousFailure)).not.toBeInTheDocument();
+  await act(async () => fresh.resolve(failed(currentFailure)));
+  expect(screen.getByText(currentFailure)).toBeVisible();
+  await app.select("モデル  sol");
+  await app.press("Enter");
+  expect(screen.getAllByRole("menuitemradio").map((option) => option.textContent)).toEqual([
+    "1Codex の既定",
+    "2sol",
+  ]);
+  await act(async () => {
+    retry.resolve(Response.json({ models: [{ id: "sol", displayName: "Sol", isDefault: true }] }));
+  });
+  expect(screen.queryByText(currentFailure)).not.toBeInTheDocument();
+});
+
+it("StrictMode でも設定を開いたときにプロジェクト設定の GET を 1 回送る", async () => {
+  const app = await setup([first], "/settings?project=p1", undefined, { strictMode: true });
+
+  expect(await screen.findByText("プロバイダー", { exact: true })).toBeVisible();
+  const reads = app.fetcher.mock.calls.filter(
+    ([path, init]) => path === "/api/projects/p1" && (init?.method ?? "GET") === "GET",
+  );
+  expect(reads).toHaveLength(1);
+});
+
 it("プロバイダーの保存に成功したら、直後の設定の読み直しに失敗しても応答の値を表示する", async () => {
   const app = await setup([{ ...first, model: "sonnet" }], "/settings", undefined, {
     readProject: async (project) =>
@@ -1015,6 +1065,115 @@ it("前の読み直しが失敗しても、最新の読み直しでプロバイ�
   expect(app.writes()).toEqual([]);
 });
 
+it("通知後の最新の読み直しが失敗したら、待たせていたモデルの確定を取り消す", async () => {
+  const earlierRead = deferredResponse();
+  const latestRead = deferredResponse();
+  const app = await setup();
+
+  app.fetcher.mockReturnValueOnce(earlierRead.promise);
+  await act(async () => app.inboxChanged([first.id]));
+  await app.select("モデル");
+  await app.press("Enter");
+  await act(async () => fireEvent.mouseDown(screen.getByRole("menuitemradio", { name: "2opus" })));
+
+  app.fetcher.mockReturnValueOnce(latestRead.promise);
+  await act(async () => app.inboxChanged([first.id]));
+  await act(async () => latestRead.resolve(new Response(null, { status: 503 })));
+  expect(app.buffer()).toHaveTextContent(
+    "プロバイダーを確認できませんでした。モデルを選び直してください。",
+  );
+  expect(app.buffer()).toHaveTextContent("モデル Claude Code の既定");
+  expect(app.writes()).toEqual([]);
+
+  const switched = { ...first, provider: "codex", settingsRevision: 2 };
+  await act(async () => earlierRead.resolve(Response.json(switched)));
+  expect(app.buffer()).toHaveTextContent("モデル Codex の既定");
+  expect(app.writes()).toEqual([]);
+});
+
+it("確認に失敗したら、まだ送信待ちに入っていない Ctrl+x のモデル変更も取り消す", async () => {
+  const app = await setup([{ ...first, model: "sonnet" }]);
+  const failedRead = deferredResponse();
+  app.fetcher.mockReturnValueOnce(failedRead.promise);
+  await act(async () => app.inboxChanged([first.id]));
+
+  await app.select("モデル");
+  await app.press("<C-x>");
+  expect(app.buffer()).toHaveTextContent("モデル opus");
+  await act(async () => failedRead.resolve(new Response(null, { status: 503 })));
+
+  expect(app.buffer()).toHaveTextContent("モデル sonnet");
+  await app.press("j");
+  expect(app.writes()).toEqual([]);
+});
+
+it.each([
+  { provider: "claude", label: "opus", model: "opus" },
+  { provider: "codex", label: "Codex の既定", model: null },
+] as const)(
+  "読み直しの失敗後の再選択は、現在のプロバイダーが $provider のときにだけ対応するモデルで保存する",
+  async ({ provider, label, model }) => {
+    const app = await setup();
+    const earlierRead = deferredResponse();
+    const failedRead = deferredResponse();
+    const retryRead = deferredResponse();
+    app.fetcher.mockReturnValueOnce(earlierRead.promise);
+    await act(async () => app.inboxChanged([first.id]));
+    app.fetcher.mockReturnValueOnce(failedRead.promise);
+    await act(async () => app.inboxChanged([first.id]));
+    await act(async () => failedRead.resolve(new Response(null, { status: 503 })));
+    await act(async () => earlierRead.resolve(Response.json(first)));
+
+    await app.select("モデル");
+    await app.press("Enter");
+    await app.press("2");
+    app.fetcher.mockImplementationOnce((path, init) => {
+      expect([path, init?.method ?? "GET"]).toEqual(["/api/projects/p1", "GET"]);
+      return retryRead.promise;
+    });
+    await app.press("Enter");
+    expect(app.writes()).toEqual([]);
+
+    await act(async () => {
+      const current = { ...first, provider, settingsRevision: 1 };
+      app.details.set(first.id, current);
+      retryRead.resolve(Response.json(current));
+    });
+    expect(app.buffer()).toHaveTextContent(`モデル ${label}`);
+    expect(app.writes().map(({ body }) => body)).toEqual(
+      model === null ? [] : [{ model, expectedProvider: "claude" }],
+    );
+  },
+);
+
+it("読み直しの失敗後に再選択して 404 を受け取ると、プロジェクトが見つからないことを表示する", async () => {
+  const app = await setup();
+  app.fetcher.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await act(async () => app.inboxChanged([first.id]));
+  app.details.delete(first.id);
+
+  await app.choose("モデル", "opus");
+
+  expect(screen.getByText("プロジェクトが見つかりません", { exact: true })).toBeVisible();
+  expect(app.writes()).toEqual([]);
+});
+
+it("最新の読み直しが保存済みの設定より古い版を返したら、モデルの保存の前提に使わない", async () => {
+  const app = await setup([{ ...first, settingsRevision: 2 }]);
+  const staleRead = deferredResponse();
+  app.fetcher.mockReturnValueOnce(staleRead.promise);
+  await act(async () => app.inboxChanged([first.id]));
+  await app.choose("モデル", "opus");
+
+  await act(async () => staleRead.resolve(Response.json({ ...first, settingsRevision: 1 })));
+
+  expect(app.buffer()).toHaveTextContent(
+    "プロバイダーを確認できませんでした。モデルを選び直してください。",
+  );
+  expect(app.buffer()).toHaveTextContent("モデル Claude Code の既定");
+  expect(app.writes()).toEqual([]);
+});
+
 it("先に始まった読み直しの応答でも、サーバーの設定の版が新しければ表示する", async () => {
   const earlierRead = deferredResponse();
   const app = await setup();
@@ -1030,6 +1189,30 @@ it("先に始まった読み直しの応答でも、サーバーの設定の版�
   const newest = { ...first, settingsRevision: 2, model: "opus" };
   await act(async () => earlierRead.resolve(Response.json(newest)));
   expect(app.buffer()).toHaveTextContent("モデル opus");
+});
+
+it("待っている間に別のプロバイダーへ切り替わったモデル選択は、元のプロバイダーに戻っても送らない", async () => {
+  const changedRead = deferredResponse();
+  const restoredRead = deferredResponse();
+  const app = await setup();
+
+  app.fetcher.mockReturnValueOnce(changedRead.promise);
+  await act(async () => app.inboxChanged([first.id]));
+  await app.choose("モデル", "opus");
+  app.fetcher.mockReturnValueOnce(restoredRead.promise);
+  await act(async () => app.inboxChanged([first.id]));
+
+  await act(async () =>
+    changedRead.resolve(Response.json({ ...first, settingsRevision: 1, provider: "codex" })),
+  );
+  expect(screen.getByText("Codex の既定", { exact: true })).toBeVisible();
+  await app.select("プロバイダー");
+  await app.press("Enter");
+  expect(screen.getByRole("menu", { name: "プロバイダーの選択肢" })).toBeVisible();
+  await act(async () => restoredRead.resolve(Response.json({ ...first, settingsRevision: 2 })));
+
+  expect(screen.getByText("Claude Code の既定", { exact: true })).toBeVisible();
+  expect(app.writes()).toEqual([]);
 });
 
 it("別の欄の新しい保存を古い応答で上書きせず、読み直しに失敗しても両方を表示する", async () => {
@@ -1304,6 +1487,69 @@ it.each([true, false])(
       await app.choose("モデル", "haiku");
       expect(app.writes().at(-1)?.body).toEqual({ model: "haiku", expectedProvider: "claude" });
     }
+  },
+);
+
+it.each(["プロバイダー保存", "モデル保存", "モデル競合"] as const)(
+  "%s の PATCH が返ったら、再取得が終わる前でも設定欄を編集できる",
+  async (operation) => {
+    const response = deferredResponse();
+    const refresh = deferredResponse();
+    const message = "プロバイダーが変更されました。モデルを選び直してください。";
+    let holdRead = false;
+    let saved: ProjectSettings | undefined;
+    const deferSave = (updated: ProjectSettings) => {
+      if (saved) {
+        app.details.set(first.id, updated);
+        return Promise.resolve(Response.json(updated));
+      }
+      saved = updated;
+      return response.promise;
+    };
+    const app = await setup([first], "/settings", undefined, {
+      saveProvider: deferSave,
+      saveModel: deferSave,
+      models: async () =>
+        Response.json({ models: [{ id: "sol", displayName: "Sol", isDefault: false }] }),
+      readProject: (project) =>
+        holdRead ? refresh.promise : Promise.resolve(Response.json(project)),
+    });
+
+    if (operation === "プロバイダー保存") await app.choose("プロバイダー", "Codex");
+    else await app.choose("モデル", "opus");
+    await app.select("プロバイダー");
+    await app.press("Enter");
+    expect(screen.queryByRole("menu")).toBeNull();
+    holdRead = true;
+    app.fetcher.mockClear();
+    await act(async () => {
+      if (operation === "モデル競合")
+        response.resolve(Response.json({ error: { message } }, { status: 409 }));
+      else {
+        app.details.set(first.id, saved!);
+        response.resolve(Response.json(saved));
+      }
+    });
+    expect(app.fetcher).toHaveBeenCalledWith("/api/projects/p1", undefined);
+    if (operation === "モデル競合") expect(app.notify).toHaveBeenCalledWith(message, "error");
+    else if (operation === "モデル保存") expect(app.buffer()).toHaveTextContent("モデル opus");
+    else expect(app.buffer()).toHaveTextContent("モデル Codex の既定");
+
+    await app.press("Enter");
+    expect(screen.getByRole("menu", { name: "プロバイダーの選択肢" })).toBeVisible();
+    await app.press("Escape");
+    const next =
+      operation === "プロバイダー保存"
+        ? { label: "Sol", model: "sol", provider: "codex" }
+        : { label: "haiku", model: "haiku", provider: "claude" };
+    await app.choose("モデル", next.label);
+    if (operation === "モデル競合") {
+      expect(app.writes()).toEqual([]);
+      await act(async () => refresh.resolve(Response.json(app.details.get(first.id))));
+    }
+    expect(app.writes().map(({ body }) => body)).toEqual([
+      { model: next.model, expectedProvider: next.provider },
+    ]);
   },
 );
 

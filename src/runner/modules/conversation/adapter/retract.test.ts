@@ -4,6 +4,7 @@ import {
   openMigratedDatabase,
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
+import { createWorktreeActivity } from "../../../../shared/workspace/sqlite-worktree-activity";
 import type { AgentScript } from "../../../../shared/agent-script";
 import { SqliteConversationStore } from "./sqlite-conversation-store";
 import { ScriptedAgent, turnEnd } from "./scripted-agent";
@@ -37,17 +38,24 @@ class LateReplyAgent extends ScriptedAgent {
   rebuildFails = false;
   interrupted = () => {};
   rebuildThrows = false;
+  beforePrompt?: (output: Extract<AgentOutput, { kind: "prompt_started" }>) => Promise<void>;
   override open(params: OpenParams): AgentSession {
     if (params.resumeAt !== undefined && this.rebuildThrows) throw new Error("開けません");
     const session = super.open(params);
     let interrupting = false;
     let refuse = params.resumeAt !== undefined && this.rebuildFails;
     const late = () => this.replyDuringInterrupt && interrupting;
+    const beforePrompt = (output: Extract<AgentOutput, { kind: "prompt_started" }>) =>
+      this.beforePrompt?.(output);
     return {
       ...session,
       output: {
         async *[Symbol.asyncIterator]() {
           for await (const output of session.output) {
+            if (output.kind === "prompt_started") {
+              const ready = beforePrompt(output);
+              if (ready) await ready;
+            }
             if (output.kind === "turn_end" && refuse) {
               refuse = false;
               yield turnEnd("error_during_execution");
@@ -124,6 +132,8 @@ function fixture(agentScript: AgentScript = script) {
     await expect.poll(() => store.get(id)?.runState).toBe(state);
   };
   return {
+    database,
+    home,
     store,
     agent,
     clock,
@@ -133,9 +143,9 @@ function fixture(agentScript: AgentScript = script) {
       runtime = create();
     },
     settled,
-    start: async () =>
+    start: async (workspace: { cwd: string; worktreeId?: string } = { cwd: "/tmp" }) =>
       (
-        await runtime.start({ projectId: "p", kind: "chat", cwd: "/tmp", title: "新しい会話" })
+        await runtime.start({ projectId: "p", kind: "chat", title: "新しい会話", ...workspace })
       )._unsafeUnwrap().conversationId,
     send: (id: string, text: string, interrupt = false) =>
       runtime.send(id, { text, images: [], clientId: text, interrupt, origin: "developer" }),
@@ -316,6 +326,63 @@ it("取り消した発言と同じ client_id で送り直すと、409 で「こ�
     code: "conflict",
     message: "この発言は取り消しました",
   });
+});
+
+it("worktree の排他を解放してから Codex の番 ID を記録し、取り消しで使う", async () => {
+  const f = fixture();
+  f.database.sqlite
+    .prepare(
+      "INSERT INTO projects (id,name,path,default_branch,provider) VALUES ('p','project',?,'main','codex')",
+    )
+    .run(f.home);
+  f.database.sqlite
+    .prepare(
+      "INSERT INTO worktrees (id,project_id,path,branch,origin) VALUES ('w','p',?,'topic','user')",
+    )
+    .run(f.home);
+  const id = await f.start({ cwd: f.home, worktreeId: "w" });
+  (await f.send(id, "最初"))._unsafeUnwrap();
+  await f.settled(id, "idle");
+
+  let observePrompt!: (turnId: string | undefined) => void;
+  let releasePrompt!: () => void;
+  const observed = new Promise<string | undefined>((resolve) => (observePrompt = resolve));
+  const gate = new Promise<void>((resolve) => (releasePrompt = resolve));
+  f.agent.beforePrompt = async ({ turnId }) => {
+    observePrompt(turnId);
+    await gate;
+  };
+  (await f.send(id, "待って直して"))._unsafeUnwrap();
+  const turnId = await observed;
+  const activity = createWorktreeActivity(f.database.directories.state);
+  const lease = activity.acquire(["w"])._unsafeUnwrap();
+  const latestTurnId = () => {
+    const message = f.store.events(id).findLast((event) => event.type === "user_message");
+    return message?.type === "user_message" ? message.payload.retract?.turn_id : undefined;
+  };
+
+  let turnIdAtInterrupt: string | undefined;
+  f.agent.interrupted = () => {
+    turnIdAtInterrupt = latestTurnId();
+  };
+  const retraction = f.runtime().retract(id, "待って直して");
+  try {
+    expect(activity.acquire(["w"])._unsafeUnwrapErr().code).toBe("conflict");
+    expect(turnId).toEqual(expect.any(String));
+    releasePrompt();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(latestTurnId()).toBeUndefined();
+  } finally {
+    releasePrompt();
+    lease.release();
+    await f.clock.advance(100);
+    await retraction;
+  }
+
+  expect((await retraction)._unsafeUnwrap().draft?.text).toBe("待って直して");
+  expect(turnIdAtInterrupt).toBe(turnId);
+  expect(latestTurnId()).toBe(turnId);
+  expect(f.agent.opened.at(-1)?.resumeAt?.turnId).toBe(turnId);
 });
 
 it("作り直したあと次の発言を届けるまでは、ランナーを起動し直しても同じ位置から作り直して開き、届けたあとは渡さない", async () => {

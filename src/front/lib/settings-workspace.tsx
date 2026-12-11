@@ -1,9 +1,11 @@
+import { SWRConfig } from "swr";
 import type { ScreenContent } from "../App";
 import type { BufferController } from "../buffer/controller";
 import {
   projectSettingsUrl,
   setGlobalFlowPaused,
   useProjectSection,
+  useProjectSelection,
   type ProjectSectionOptions,
 } from "../components/settings/project-section";
 import { HelpPage } from "../pages/help";
@@ -104,20 +106,39 @@ export function registerSettingsCommands(
   return () => remove.forEach((unregister) => unregister());
 }
 
-function SettingsWithProjectSection({
-  controller,
-  store,
-  formatTime,
-  projects,
-  selectedProject,
-}: {
+type ProjectSettingsScreenProps = {
   controller: BufferController;
   store: SettingsStore;
   formatTime: (at: number) => string;
   projects: ProjectSectionOptions;
   selectedProject: string | null;
-}) {
-  const section = useProjectSection(projects, controller, store, selectedProject);
+};
+
+const settingsVisit = {
+  provider: () => new Map(),
+  revalidateOnFocus: false,
+  revalidateOnReconnect: false,
+  shouldRetryOnError: false,
+};
+
+function SettingsWithProjectSection(props: ProjectSettingsScreenProps) {
+  const selection = useProjectSelection(props.projects, props.selectedProject);
+  return (
+    <SWRConfig value={settingsVisit}>
+      <ProjectSettingsScreen {...props} selection={selection} />
+    </SWRConfig>
+  );
+}
+
+function ProjectSettingsScreen({
+  controller,
+  store,
+  formatTime,
+  projects,
+  selectedProject,
+  selection,
+}: ProjectSettingsScreenProps & { selection: ReturnType<typeof useProjectSelection> }) {
+  const section = useProjectSection(projects, controller, store, selectedProject, selection);
   return <SettingsPage store={store} formatTime={formatTime} projectSection={section} />;
 }
 

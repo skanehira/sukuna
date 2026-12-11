@@ -16,6 +16,7 @@ import {
   projectSettingsRevisionHeader,
   projectSettingsSchema,
 } from "../../../../shared/api/project";
+import { providerModelsPath } from "../../../../shared/ipc";
 import type { ServerMessage } from "../../../../shared/ws";
 import { notifications } from "../../../../shared/db/schema";
 import { createInboxRepository } from "../../inbox/adapter/inbox-repository";
@@ -58,6 +59,8 @@ async function fixture(
     ghExit?: number;
     ghStderr?: string;
     beforeHasBranch?: () => Promise<void>;
+    beforeOrigin?: () => Promise<void>;
+    providerSupportResponse?: () => Promise<Response | undefined>;
     legacyRunner?: boolean;
     noCodexAdapter?: boolean;
   } = {},
@@ -121,9 +124,14 @@ async function fixture(
   let unavailable = false;
   let beforeStop: (() => Promise<void>) | undefined;
   let afterStop: (() => Promise<void>) | undefined;
+  const { providerSupportResponse } = options;
   const forward: RunnerLink["forward"] = async (method, path, input, options) => {
     calls.push({ method, path, ...(input === undefined ? {} : { input }) });
     if (path === "/flow/notify") return Response.json({});
+    if (path === providerModelsPath("claude") && providerSupportResponse) {
+      const response = await providerSupportResponse();
+      if (response) return response;
+    }
     await beforeStop?.();
     if (unavailable) {
       const result = await disconnected.call(method, path, input);
@@ -171,15 +179,20 @@ async function fixture(
         dismissProject: (id, at) => hub.projectRemoved(id, at),
         restoreProject: (id) => hub.projectRestored(id),
       },
-      git: options.beforeHasBranch
-        ? {
-            ...git,
-            hasBranch: async (...args) => {
-              await options.beforeHasBranch?.();
-              return git.hasBranch(...args);
-            },
-          }
-        : git,
+      git:
+        options.beforeHasBranch || options.beforeOrigin
+          ? {
+              ...git,
+              origin: async (...args) => {
+                await options.beforeOrigin?.();
+                return git.origin(...args);
+              },
+              hasBranch: async (...args) => {
+                await options.beforeHasBranch?.();
+                return git.hasBranch(...args);
+              },
+            }
+          : git,
       gh,
       home,
       now: clock.now,
@@ -1276,6 +1289,9 @@ it("旧ランナーでは Codex への変更を断り、Claude Code のモデル
     },
   });
 
+  expect(f.calls.filter(({ path }) => path === providerModelsPath("claude"))).toEqual([
+    { method: "GET", path: providerModelsPath("claude") },
+  ]);
   expect(await f.request(path)).toEqual(saved);
 });
 
@@ -1384,17 +1400,144 @@ it("モデルの保存前の確認中にプロバイダーが変わると、保�
   expect(await f.request(path)).toEqual(changed);
 });
 
-it("選択時のプロバイダーが現在と同じならモデルを保存する", async () => {
+it("無効な名前を含むモデル保存でも、選んだプロバイダーが変わっていれば競合を返す", async () => {
+  const f = await fixture();
+  await f.register();
+  const path = "/api/projects/p1";
+  const request = { name: "invalid name", model: "opus", expectedProvider: "claude" };
+
+  expect(await f.request(path, "PATCH", request)).toEqual({
+    status: 400,
+    body: {
+      error: {
+        code: "invalid_input",
+        message: "名前は空白と / を含まない 1〜40 字で指定してください。",
+      },
+    },
+  });
+  const changed = await f.request(path, "PATCH", { provider: "codex" });
+
+  expect(await f.request(path, "PATCH", request)).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("GitHub の確認中にプロバイダーが変わると、GitHub を使えない場合も競合を返す", async () => {
+  let startChecking!: () => void;
+  let finishChecking!: () => void;
+  const checking = new Promise<void>((resolve) => (startChecking = resolve));
+  const checked = new Promise<void>((resolve) => (finishChecking = resolve));
+  let holdOrigin = false;
+  const f = await fixture({
+    beforeOrigin: async () => {
+      if (!holdOrigin) return;
+      startChecking();
+      await checked;
+    },
+  });
+  await f.register();
+  const path = "/api/projects/p1";
+  const request = { usesGithub: true, model: "opus", expectedProvider: "claude" };
+  expect((await f.request(path, "PATCH", request)).status).toBe(400);
+  holdOrigin = true;
+  const pending = f.request(path, "PATCH", request);
+  await checking;
+
+  let changed;
+  try {
+    expect(f.database.sqlite.inTransaction).toBe(false);
+    changed = await f.request(path, "PATCH", { provider: "codex" });
+  } finally {
+    finishChecking();
+  }
+
+  expect(await pending).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("ランナーの対応確認に失敗しても、その間にプロバイダーが変われば競合を返す", async () => {
+  let startChecking!: () => void;
+  let finishChecking!: () => void;
+  const checking = new Promise<void>((resolve) => (startChecking = resolve));
+  const checked = new Promise<void>((resolve) => (finishChecking = resolve));
+  let firstCheck = true;
+  const f = await fixture({
+    providerSupportResponse: async () => {
+      if (!firstCheck) return undefined;
+      firstCheck = false;
+      startChecking();
+      await checked;
+      return Response.json({ error: runnerUnavailable }, { status: 503 });
+    },
+  });
+  await f.register();
+  const path = "/api/projects/p1";
+  const pending = f.request(path, "PATCH", {
+    provider: "codex",
+    model: "sol",
+    expectedProvider: "claude",
+  });
+  let changed;
+  try {
+    expect(await Promise.race([checking, pending])).toBeUndefined();
+    expect(f.database.sqlite.inTransaction).toBe(false);
+    changed = await f.request(path, "PATCH", { provider: "codex", model: "codex-test" });
+    expect(changed.status).toBe(200);
+  } finally {
+    finishChecking();
+  }
+
+  expect(await pending).toEqual({
+    status: 409,
+    body: {
+      error: {
+        code: "conflict",
+        message: "プロバイダーが変更されました。モデルを選び直してください。",
+      },
+    },
+  });
+  expect(await f.request(path)).toEqual(changed);
+});
+
+it("選択時のプロバイダーが現在と同じなら、モデルとほかの有効な変更をまとめて保存する", async () => {
   const f = await fixture();
   await f.register();
   const path = "/api/projects/p1";
   const before = await f.request(path);
 
-  const saved = await f.request(path, "PATCH", { model: "opus", expectedProvider: "claude" });
+  f.fake.setOrigin(f.repository, "https://github.com/example/shop.git");
+
+  const saved = await f.request(path, "PATCH", {
+    model: "opus",
+    expectedProvider: "claude",
+    name: "renamed-project",
+    usesGithub: true,
+  });
 
   expect(saved).toEqual({
     status: 200,
-    body: { ...(before.body as object), model: "opus", settingsRevision: 1 },
+    body: {
+      ...(before.body as object),
+      model: "opus",
+      name: "renamed-project",
+      usesGithub: true,
+      settingsRevision: 1,
+    },
   });
   expect(await f.request(path)).toEqual(saved);
 });
