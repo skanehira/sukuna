@@ -19,6 +19,56 @@
   --font-mono: "Cica", "JetBrains Mono", ui-monospace, monospace;
 }
 
+@layer components {
+  .button-content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .button-icon {
+    flex: none;
+    forced-color-adjust: none;
+  }
+
+  .button-icon-add,
+  .button-icon-close {
+    width: 14px;
+    height: 14px;
+    background:
+      linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat,
+      linear-gradient(currentColor, currentColor) center / 2px 100% no-repeat;
+  }
+
+  .button-icon-close {
+    width: 8px;
+    height: 8px;
+    transform: rotate(45deg);
+  }
+
+  .button-icon-more {
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background-color: currentColor;
+    box-shadow:
+      -6px 0 currentColor,
+      6px 0 currentColor;
+  }
+
+  .button-icon-chevron {
+    width: 6px;
+    height: 10px;
+    background-color: currentColor;
+    clip-path: polygon(25% 0, 100% 50%, 25% 100%, 0 86%, 54% 50%, 0 14%);
+  }
+
+  .button-icon-chevron-back {
+    transform: scaleX(-1);
+  }
+}
+
 .terminal-dark {
   --color-ground: #16181d;
   --color-surface: #16181d;

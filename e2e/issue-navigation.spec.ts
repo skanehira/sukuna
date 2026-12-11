@@ -97,6 +97,21 @@ test("プロジェクトで issue を作り、精査を開いてから優先度�
   await page.keyboard.press("g");
   await page.keyboard.press("g");
   await expect(stage).toBeInViewport();
+  const alignment = await stage.evaluate((label) => {
+    const button = label.closest(".cm-menu-button")!;
+    const frame = button.getBoundingClientRect();
+    const number = button.querySelector(".cm-menu-number")!.getBoundingClientRect();
+    const name = label.getBoundingClientRect();
+    const centerY = frame.top + frame.height / 2;
+    return {
+      numberY: number.top + number.height / 2 - centerY,
+      labelY: name.top + name.height / 2 - centerY,
+      contentX: (number.left + name.right - frame.left - frame.right) / 2,
+    };
+  });
+  expect(alignment.numberY).toBeCloseTo(0, 0);
+  expect(alignment.labelY).toBeCloseTo(0, 0);
+  expect(alignment.contentX).toBeCloseTo(0, 0);
   await expect(details.getByText("予約の監査ログを精査します。", { exact: true })).toBeVisible();
   await expect(details.getByText(/AI が判断を求めています/)).toBeVisible();
   await capture(page, "自動で始まった精査の会話");

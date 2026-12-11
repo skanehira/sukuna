@@ -312,7 +312,7 @@ function ConversationStart({ starter }: { starter: Starter }) {
                   aria-describedby={cursor ? descriptionId : undefined}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => starter.press(index)}
-                  className={`inline-flex cursor-pointer items-center rounded-md border py-1 pr-3 pl-2 text-[13px] ${main ? "border-accent bg-accent font-bold text-surface" : `${cursor ? "border-accent bg-sel" : "border-line bg-surface"} font-medium text-ink`} ${cursor ? "outline-2 outline-offset-2 outline-accent" : ""}`}
+                  className={`button-content cursor-pointer rounded-md border px-2.5 py-1 text-[13px] ${main ? "border-accent bg-accent font-bold text-surface" : `${cursor ? "border-accent bg-sel" : "border-line bg-surface"} font-medium text-ink`} ${cursor ? "outline-2 outline-offset-2 outline-accent" : ""}`}
                 >
                   {button.name}
                 </button>

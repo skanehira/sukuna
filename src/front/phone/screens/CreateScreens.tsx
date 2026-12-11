@@ -18,10 +18,10 @@ export function CreateButton({ navigation }: { navigation: PhoneNavigation }) {
       <button
         type="button"
         aria-label="作る"
-        className="h-11 min-w-11 text-xl text-accent"
+        className="button-content h-11 min-w-11 text-accent"
         onClick={() => navigation.openSheet("create")}
       >
-        +
+        <span aria-hidden="true" className="button-icon button-icon-add" />
       </button>
       {open ? (
         <Sheet title="作る" onClose={navigation.closeSheet}>
@@ -50,10 +50,10 @@ export function StartButton({
     <button
       type="button"
       aria-label="会話を始める"
-      className="h-11 min-w-11 text-xl text-accent"
+      className="button-content h-11 min-w-11 text-accent"
       onClick={() => navigation.openOverlay({ kind: "start", project })}
     >
-      +
+      <span aria-hidden="true" className="button-icon button-icon-add" />
     </button>
   );
 }

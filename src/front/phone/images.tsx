@@ -235,7 +235,7 @@ export function ImageViewer({
   const fit =
     diagram && size ? { width: `min(100cqw, ${(size.width / size.height) * 100}cqh)` } : {};
   const stepButton =
-    "h-11 w-11 rounded-full border border-surface/40 text-[20px] disabled:opacity-30";
+    "button-content h-11 w-11 rounded-full border border-surface/40 disabled:opacity-30";
   return (
     <div
       role="dialog"
@@ -248,7 +248,7 @@ export function ImageViewer({
         </h2>
         <button
           type="button"
-          className="h-11 min-w-11 px-2 text-[15px] font-bold"
+          className="button-content h-11 min-w-11 px-2 text-[15px] font-bold"
           onClick={onClose}
         >
           閉じる
@@ -302,7 +302,10 @@ export function ImageViewer({
             className={stepButton}
             onClick={() => apply({ kind: "step", delta: -1 })}
           >
-            ‹
+            <span
+              aria-hidden="true"
+              className="button-icon button-icon-chevron button-icon-chevron-back"
+            />
           </button>
           <button
             type="button"
@@ -311,7 +314,7 @@ export function ImageViewer({
             className={stepButton}
             onClick={() => apply({ kind: "step", delta: 1 })}
           >
-            ›
+            <span aria-hidden="true" className="button-icon button-icon-chevron" />
           </button>
         </div>
       ) : null}
@@ -370,8 +373,8 @@ function Thumbnail({
         className="absolute top-0 right-0 grid h-11 w-11 place-items-start justify-items-end p-1 disabled:opacity-50"
         onClick={onRemove}
       >
-        <span className="grid h-5 w-5 place-items-center rounded-full bg-ink text-[12px] leading-none text-surface">
-          ×
+        <span className="button-content h-5 w-5 rounded-full bg-ink text-surface">
+          <span aria-hidden="true" className="button-icon button-icon-close" />
         </span>
       </button>
     </li>
