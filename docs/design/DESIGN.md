@@ -449,7 +449,6 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 
 ## 既知の制約
 
-- マイグレーションを足した直後に `vp test` が新しい SQL ファイルを見つけないときは、`node_modules/.vitest-cache` の変換キャッシュを消して実行する。
 - `git remote get-url` は `url.<base>.insteadOf` の書き換えを当てた URL を返す。取得元が設定と同じかを比べるときは、書き換えを当てない `git config --get remote.origin.url` で読む ([Git の規定](https://git-scm.com/docs/git-remote#Documentation/git-remote.txt-get-url))
 - `git update-ref -d <参照> <旧い値>` は、参照が旧い値から変わっていたときも、ロックやほかの理由で失敗したときも、終了コード 1 で終わる。先端が変わったことは、エラーの文の `is at <コミット> but expected <コミット>` で見分ける
 - `git config --remove-section <節>` は、節が無いと `no such section` を出して終了コード 128 で終わる。ブランチの設定の節を消すときは、失敗を無視する
