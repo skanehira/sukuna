@@ -1,3 +1,4 @@
+import type { MessageRetractionReads } from "./message-port";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { PublicStatusLine } from "../../../../shared/status-line";
 import type { Result } from "neverthrow";
@@ -32,7 +33,7 @@ export interface ConversationWorktrees {
   ): Promise<Result<ConversationWorktree & { notice: string | null }, ConversationError>>;
 }
 export type PendingAnswerDraft = PendingAnswers & { revision: number };
-export interface ConversationRepository {
+export interface ConversationRepository extends MessageRetractionReads {
   transaction<T>(operation: () => T): T;
   project(id: string): { id: string; path: string } | null;
   readSnapshot<T>(operation: () => T): T;

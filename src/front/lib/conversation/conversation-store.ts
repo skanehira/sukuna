@@ -1,3 +1,4 @@
+import { messageRetractionWindowMs } from "../../../shared/conversation/api";
 import {
   endsPartialReply,
   eventSchema,
@@ -14,10 +15,13 @@ import { DraftSync } from "./draft-sync";
 import { addOutputSample, outputRate, type OutputSample } from "./output-rate";
 import type { ConversationApi, Event, Snapshot } from "./types";
 
+export type MessageAttempt = { clientId: string; after: number };
+
 export type ConversationEnvironment = {
   clientId: string;
   id(): string;
   now(): number;
+  monotonicNow?(): number;
   schedule(callback: () => void, ms: number): () => void;
 };
 export type WorkingSignals = {
@@ -58,6 +62,7 @@ export class ConversationStore {
   private responseInputSeq: number | null = null;
   private contiguousSeq = 0;
   private readonly pendingEvents = new Map<number, Event>();
+  private readonly observedMessages = new WeakMap<Event, number>();
   private replay: { through: number } | null = null;
   private nextFetch = 0;
   private appliedFetch = 0;
@@ -179,18 +184,83 @@ export class ConversationStore {
   get expectedProviderRevision(): number | undefined {
     return this.state.data?.conversation.providerRevision;
   }
-  retractionState(clientId: string, acceptedSeq?: number): "pending" | "open" | "closed" {
+  retractionTime(): number {
+    return this.env.monotonicNow?.() ?? this.env.now();
+  }
+  startMessageAttempt(): MessageAttempt {
+    return {
+      clientId: this.env.id(),
+      after: Math.max(this.contiguousSeq, this.state.data?.conversation.lastSeq ?? 0),
+    };
+  }
+  retractionState({
+    clientId,
+    after,
+    providerRevision,
+    acceptedSeq,
+    beforeRecord,
+    retried,
+    responseReceivedAt,
+    responseDate,
+  }: MessageAttempt & {
+    providerRevision: number;
+    acceptedSeq?: number;
+    beforeRecord?: boolean;
+    retried?: boolean;
+    responseReceivedAt?: number;
+    responseDate?: number;
+  }): { kind: "pending" | "open" | "closed"; seq?: number; retractForMs?: number } {
+    if (beforeRecord === false) return { kind: "closed" };
+    const waitingForReceipt = retried && acceptedSeq === undefined;
+    const now = this.retractionTime();
+    const waitForMs =
+      waitingForReceipt && responseReceivedAt !== undefined
+        ? messageRetractionWindowMs - Math.max(0, now - responseReceivedAt)
+        : undefined;
+    if (waitForMs !== undefined && waitForMs <= 0) return { kind: "closed" };
+    const pending = { kind: "pending", retractForMs: waitForMs } as const;
+    const ineligible = waitingForReceipt ? pending : ({ kind: "closed" } as const);
+    if (waitingForReceipt && this.contiguousSeq < (this.state.data?.conversation.lastSeq ?? 0))
+      return pending;
     const message = this.events.findLast(
       (event) =>
         event.type === "user_message" &&
-        (acceptedSeq === undefined || event.seq === acceptedSeq) &&
+        (acceptedSeq === undefined ? event.seq > after : event.seq === acceptedSeq) &&
         event.payload.client_ids?.includes(clientId),
     );
     const seq = acceptedSeq ?? message?.seq;
-    if (seq === undefined) return "pending";
-    if (seq <= this.providerRevision || seq < this.lastAssistantResponse) return "closed";
-    if (message?.type === "user_message") return message.payload.retract ? "open" : "closed";
-    return seq <= this.contiguousSeq ? "closed" : "pending";
+    if (seq === undefined) {
+      if (!beforeRecord) return pending;
+      return this.providerRevision > providerRevision || this.lastAssistantResponse > after
+        ? { kind: "closed" }
+        : { kind: "open" };
+    }
+    let retractForMs = waitForMs;
+    if (waitingForReceipt && message?.type === "user_message") {
+      const receipt = message.payload.client_receipts?.find(
+        (entry) => entry.client_id === clientId,
+      );
+      const acceptedAt = receipt?.received_at ?? message.createdAt;
+      const observedAt = this.observedMessages.get(message) ?? now;
+      const elapsedUntilNow = Math.max(0, now - observedAt);
+      const estimatedAge =
+        responseDate === undefined || responseReceivedAt === undefined
+          ? elapsedUntilNow
+          : Math.max(
+              elapsedUntilNow,
+              responseDate - acceptedAt + Math.max(0, now - responseReceivedAt),
+            );
+      retractForMs = Math.min(
+        messageRetractionWindowMs - estimatedAge,
+        waitForMs ?? messageRetractionWindowMs,
+      );
+      if (retractForMs <= 0) return pending;
+    }
+    if (seq <= this.providerRevision || seq < this.lastAssistantResponse) return ineligible;
+    if (message?.type === "user_message")
+      return message.payload.retract ? { kind: "open", seq, retractForMs } : ineligible;
+    if (seq <= this.contiguousSeq) return ineligible;
+    return beforeRecord ? { kind: "open", seq, retractForMs } : pending;
   }
   async switchProvider(provider: Provider, expectedRevision: number): Promise<void> {
     try {
@@ -249,6 +319,7 @@ export class ConversationStore {
   receiveEvent(event: Event): void {
     if (event.seq <= this.contiguousSeq || this.pendingEvents.has(event.seq)) return;
     this.pendingEvents.set(event.seq, event);
+    if (event.type === "user_message") this.observedMessages.set(event, this.retractionTime());
     const assistantResponse = startsAssistantResponse(event.type);
     if (event.type === "provider_changed")
       this.providerRevision = Math.max(this.providerRevision, event.seq);

@@ -93,3 +93,48 @@ it.each([
     await api.send("c1", { text: "確かめて", images: [], mode: "send", clientMessageId: "c" }),
   ).toEqual({ ...body, ...receipt });
 });
+
+it("取り消し可否と受付番号をHTTPの応答と取り消し要求で使う", async () => {
+  const paths: string[] = [];
+  const api = createConversationApi(async (path) => {
+    if (typeof path !== "string") throw new Error("取り消しのURLが文字列ではありません。");
+    paths.push(path);
+    if (path.includes("/retract")) return Response.json({ draft: null });
+    return Response.json(
+      { result: "delivered", queueItem: null },
+      {
+        status: 202,
+        headers: { "X-Sukuna-Message-Seq": "17", "X-Sukuna-Message-Retractable": "false" },
+      },
+    );
+  });
+  expect(
+    await api.send("c1", { text: "確認して", images: [], mode: "send", clientMessageId: "tab" }),
+  ).toEqual({ result: "delivered", queueItem: null, deliveredSeq: 17, retractable: false });
+  await api.retract("c1", "tab", 17);
+  await api.retract("c1", "tab");
+  expect(paths.slice(1)).toEqual([
+    "/api/conversations/c1/messages/tab/retract?seq=17",
+    "/api/conversations/c1/messages/tab/retract",
+  ]);
+});
+
+it.each([
+  { date: "Mon, 01 Jan 2024 00:00:00 GMT", timing: { responseDate: 1704067200000 } },
+  { date: null, timing: {} },
+  { date: "unknown", timing: {} },
+])(
+  "番号のない受付でもHTTP Dateが読めるときだけサーバー側の時刻を渡す（$date）",
+  async ({ date, timing }) => {
+    const body = { result: "delivered", queueItem: null };
+    const api = createConversationApi(async () =>
+      Response.json(body, {
+        status: 202,
+        headers: date === null ? undefined : { Date: date },
+      }),
+    );
+    expect(
+      await api.send("c1", { text: "確かめて", images: [], mode: "send", clientMessageId: "c" }),
+    ).toEqual({ ...body, ...timing });
+  },
+);

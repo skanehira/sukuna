@@ -5,12 +5,18 @@ export type UndoBarState =
   | { kind: "accepting"; operation: UndoOperation; acknowledged: boolean };
 export type UndoBarEvent =
   | { type: "request"; operation: "stop" }
-  | { type: "request"; operation: "reply"; undoable: boolean }
+  | { type: "request"; operation: "reply"; undoable: boolean; awaitReceipt?: boolean }
   | { type: "close" }
   | { type: "timeout" }
   | { type: "response"; operation: Exclude<UndoRequestKind, "reply"> }
-  | { type: "response"; operation: "reply"; queued: boolean }
-  | { type: "failure"; operation: UndoRequestKind; message: string }
+  | {
+      type: "response";
+      operation: "reply";
+      queued: boolean;
+      remainingMs?: number;
+      pendingRecord?: boolean;
+    }
+  | { type: "failure"; operation: UndoRequestKind; message: string; superseded?: boolean }
   | { type: "open" }
   | { type: "reopen" }
   | { type: "navigate" }
@@ -22,7 +28,7 @@ export type UndoBarEvent =
 export type UndoBarEffect =
   | { type: "send"; operation: UndoOperation }
   | { type: "undo"; operation: "resume" | "retract" }
-  | { type: "start_timer" }
+  | { type: "start_timer"; remainingMs?: number }
   | { type: "stop_timer" }
   | { type: "message"; text: string };
 export type UndoBarTransition = { state: UndoBarState; effects: UndoBarEffect[] };
@@ -51,7 +57,13 @@ function request(
     return { state: emptyUndoBar, effects: [{ type: "send", operation: "reply" }, ...restart] };
   return {
     state: { kind: "accepting", operation: event.operation, acknowledged: false },
-    effects: [{ type: "send", operation: event.operation }, ...restart, { type: "start_timer" }],
+    effects: [
+      { type: "send", operation: event.operation },
+      ...restart,
+      ...(event.operation === "reply" && event.awaitReceipt
+        ? []
+        : [{ type: "start_timer" } as const]),
+    ],
   };
 }
 
@@ -62,7 +74,7 @@ export function transitionUndoBar(state: UndoBarState, event: UndoBarEvent): Und
       type: "message",
       text: `${failureText[event.operation]}: ${event.message}`,
     };
-    return state.kind === "empty"
+    return state.kind === "empty" || event.superseded
       ? { state, effects: [message] }
       : { state: emptyUndoBar, effects: [{ type: "stop_timer" }, message] };
   }
@@ -83,9 +95,14 @@ export function transitionUndoBar(state: UndoBarState, event: UndoBarEvent): Und
     case "response":
       if (event.operation === "reply" && event.queued && state.operation === "reply")
         return cleared;
-      return event.operation === state.operation
-        ? { state: { ...state, acknowledged: true }, effects: [] }
-        : unchanged(state);
+      if (event.operation !== state.operation) return unchanged(state);
+      return {
+        state: { ...state, acknowledged: event.operation !== "reply" || !event.pendingRecord },
+        effects:
+          event.operation === "reply" && event.remainingMs !== undefined
+            ? [{ type: "stop_timer" }, { type: "start_timer", remainingMs: event.remainingMs }]
+            : [],
+      };
     case "update":
       return state.operation === "reply" && event.firstRecord ? cleared : unchanged(state);
     case "hidden":

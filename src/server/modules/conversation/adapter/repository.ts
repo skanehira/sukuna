@@ -27,6 +27,7 @@ import {
   emptyConversationStatusLine,
 } from "../../../../shared/status-line";
 import type { QueueItem } from "../domain/message-port";
+import { createMessageRetractionReads } from "./message-repository";
 import { commentsFromAnchors, timelineAnchorSchema } from "../../../../shared/progress/draft";
 import { timelineInputCommentSchema } from "../../../../shared/progress/schema";
 export function createConversationRepository(sqlite: Database.Database): ConversationRepository {
@@ -86,6 +87,7 @@ export function createConversationRepository(sqlite: Database.Database): Convers
       createdAt: row.createdAt,
     }));
   return {
+    ...createMessageRetractionReads(sqlite),
     transaction: (operation) => sqlite.transaction(operation).immediate(),
     project: (id) =>
       (sqlite.prepare("SELECT id,path FROM projects WHERE id=? AND removed_at IS NULL").get(id) as

@@ -200,18 +200,18 @@ export function createConversationRoutes(
     "/conversations/:id/messages",
     createMessageHandler({
       receiptMetadata: true,
+      now: () => deps.now(),
       runner: deps.runner,
       repository: {
+        messageRetractable: (...args) => deps.repository.messageRetractable(...args),
+        legacyMessageSeq: (...args) => deps.repository.legacyMessageSeq(...args),
         queueItem: (id, itemId) =>
           deps.repository.queue(id).find((item) => item.id === itemId) ?? null,
       },
       prepareAcceptance: (id, input) => prepareMessageAcceptance(id, input, deps),
     }),
   );
-  app.post(
-    "/conversations/:id/messages/:clientMessageId/retract",
-    createRetractHandler({ runner: deps.runner }),
-  );
+  app.post("/conversations/:id/messages/:clientMessageId/retract", createRetractHandler(deps));
   app.put("/conversations/:id/draft", async (c) => {
     const input = await body(c, saveConversationDraftSchema);
     return input.success

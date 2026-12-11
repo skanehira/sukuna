@@ -4087,6 +4087,61 @@ it("送っていない発言を取り消そうとすると、ランナーが断�
   });
 });
 
+it("受付番号を指定して取り消すと、番号と送信IDが合う発言だけを書きかけに戻す", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  expect(await f.send(id, "戻す内容", "accepted")).toEqual(delivered);
+  const message = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "user_message")!;
+  expect(
+    (
+      await f.request(
+        `/conversations/${id}/messages/accepted/retract?seq=${message.seq + 1}`,
+        "POST",
+      )
+    ).status,
+  ).toBe(404);
+  expect(
+    (await f.request(`/conversations/${id}/messages/other/retract?seq=${message.seq}`, "POST"))
+      .status,
+  ).toBe(404);
+  const result = await f.request(
+    `/conversations/${id}/messages/accepted/retract?seq=${message.seq}`,
+    "POST",
+  );
+  expect(result).toMatchObject({ status: 200, body: { draft: { text: "戻す内容" } } });
+  expect(
+    f
+      .runner()
+      .runtime.store.events(id)
+      .find((event) => event.type === "retracted")?.payload,
+  ).toEqual({ seq: message.seq, client_id: "accepted" });
+});
+
+it("期限を過ぎた発言を番号で取り消しても、ランナーは履歴と書きかけを保つ", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  expect(await f.send(id, "確認する発言", "expired")).toEqual(delivered);
+  const store = f.runner().runtime.store;
+  const receipt = store.events(id).find((event) => event.type === "user_message")!;
+  await f.clock.advance(5001);
+  const draft = { text: "残す書きかけ", images: [], updatedAt: f.clock.now(), updatedBy: "tab" };
+  store.writeDraft(id, draft);
+  const before = store.events(id);
+  const result = await f.request(
+    `/conversations/${id}/messages/expired/retract?seq=${receipt.seq}`,
+    "POST",
+  );
+  expect(result).toEqual({
+    status: 409,
+    body: { error: { code: "conflict", message: "取り消せる時間を過ぎました" } },
+  });
+  expect(store.events(id)).toEqual(before);
+  expect(store.draft(id)).toEqual(draft);
+});
+
 it("（US-015）入力欄から送った発言を、AI が応答を始める前に取り消すと、AI の会話を発言の手前から作り直し、文と画像が書きかけに戻って会話は送る前の状態に戻る", async () => {
   const f = await fixture({
     rules: [{ match: "^直して", steps: [{ hold: true }] }],

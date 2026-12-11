@@ -35,6 +35,9 @@ export type ConversationProviderChange = {
 };
 
 export const deliveredMessageSequenceHeader = "X-Sukuna-Message-Seq";
+export const deliveredMessageRetractableHeader = "X-Sukuna-Message-Retractable";
+export const messageRetractionWindowMs = 5_000;
+export const deliveredMessageSeqSchema = z.coerce.number().int().positive();
 
 export const sendConversationMessageSchema = z
   .object({

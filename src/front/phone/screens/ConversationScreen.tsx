@@ -1,3 +1,4 @@
+import { messageRetractionWindowMs } from "../../../shared/conversation/api";
 import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { providerNames } from "../../../shared/provider";
@@ -15,6 +16,7 @@ import type {
   ConversationEnvironment,
   ConversationStore,
   QuestionEvent,
+  MessageAttempt,
 } from "../../lib/conversation/conversation-store";
 import { DraftSync } from "../../lib/conversation/draft-sync";
 import {
@@ -100,9 +102,17 @@ type Quoting = {
   toggle: (key: string) => void;
 };
 type Reply = {
-  clientMessageId: string | null;
+  attempt?: MessageAttempt;
   delivery: Promise<{ queued: boolean } | undefined>;
-  accepted?: { seq?: number };
+  providerRevision: number;
+  retried: boolean;
+  accepted?: {
+    seq?: number;
+    retractable?: boolean;
+    responseDate?: number;
+    responseReceivedAt: number;
+  };
+  targetSeq?: number;
 };
 
 const toolTypes = new Set(["tool_use", "tool_result", "permission_decision"]);
@@ -196,8 +206,9 @@ class PhoneConversation {
   sendingNow = false;
   retracting = false;
   resuming = false;
-  private messageId: string | null = null;
+  private messageAttempt: MessageAttempt | null = null;
   private reply: Reply | null = null;
+  private queueDelivery: Promise<{ queued: boolean }> | null = null;
   private readonly uploads = new Set<Promise<void>>();
   private seenSeq = 0;
   private localAnswers: { seq: number; answers: Answers } | null = null;
@@ -229,7 +240,7 @@ class PhoneConversation {
             await actions.stop(store.id);
             void store.refresh().catch(() => {});
           },
-          reply: () => this.reply?.delivery ?? Promise.resolve(undefined),
+          reply: () => this.reply?.delivery ?? this.queueDelivery ?? Promise.resolve(undefined),
         },
         undo: {
           resume: async () => {
@@ -245,14 +256,15 @@ class PhoneConversation {
           },
           retract: async () => {
             const reply = this.reply;
-            if (!reply?.clientMessageId) return;
+            if (!reply?.attempt) return;
+            const { targetSeq } = reply;
             this.retracting = true;
             this.changed();
             try {
               while (this.uploads.size) await Promise.allSettled(this.uploads);
               this.cancelSave?.();
               if (!(await this.saveDraft())) throw new Error("書きかけを保存できませんでした");
-              const { draft } = await actions.retract(store.id, reply.clientMessageId);
+              const { draft } = await actions.retract(store.id, reply.attempt.clientId, targetSeq);
               this.store.draft = new DraftSync(env.clientId, draft);
             } finally {
               this.retracting = false;
@@ -421,7 +433,7 @@ class PhoneConversation {
     if (this.retracting) return this.notify(retractPending);
     const draft = this.store.draft;
     draft.edit({ ...draft.content(), text }, this.services.env.now());
-    this.messageId = null;
+    this.messageAttempt = null;
     if (text === "" && draft.content().images.length === 0) {
       this.unsent = null;
       this.imagesLost = false;
@@ -436,7 +448,7 @@ class PhoneConversation {
       { ...draft.content(), images: [...draft.content().images, id] },
       this.services.env.now(),
     );
-    this.messageId = null;
+    this.messageAttempt = null;
     this.store.emit();
     void this.saveDraft();
   }
@@ -448,7 +460,7 @@ class PhoneConversation {
       images: draft.content().images.filter((image) => image !== id),
     };
     draft.edit(content, this.services.env.now());
-    this.messageId = null;
+    this.messageAttempt = null;
     if (content.text === "" && content.images.length === 0) {
       this.unsent = null;
       this.imagesLost = false;
@@ -536,43 +548,84 @@ class PhoneConversation {
     }
     this.updateReplyUndo();
   }
-  private updateReplyUndo(): void {
+  private updateReplyUndo(received = false): void {
     const state = this.undo.snapshot().state;
     const reply = this.reply;
-    if (state.kind !== "accepting" || state.operation !== "reply" || !reply?.clientMessageId)
-      return;
-    const status = this.store.retractionState(reply.clientMessageId, reply.accepted?.seq);
-    if (status === "closed") this.undo.dispatch({ type: "update", firstRecord: true });
-    else if (status === "open" && reply.accepted && !state.acknowledged)
-      this.undo.dispatch({ type: "response", operation: "reply", queued: false });
+    if (state.kind !== "accepting" || state.operation !== "reply" || !reply?.attempt) return;
+    const accepted = reply.accepted;
+    if (!accepted && reply.retried) return;
+    const status = this.store.retractionState({
+      ...reply.attempt,
+      providerRevision: reply.providerRevision,
+      retried: reply.retried,
+      acceptedSeq: accepted?.seq,
+      responseDate: accepted?.responseDate,
+      responseReceivedAt: accepted?.responseReceivedAt,
+      beforeRecord:
+        accepted?.retractable ??
+        (accepted && (!reply.retried || accepted.seq !== undefined) ? true : undefined),
+    });
+    if (
+      status.kind === "closed" ||
+      (status.kind === "pending" && status.retractForMs === undefined && state.acknowledged)
+    ) {
+      this.undo.dispatch({ type: "update", firstRecord: true });
+    } else if (status.kind === "open" && accepted) {
+      const previous = reply.targetSeq;
+      if (accepted.seq !== undefined || reply.retried) reply.targetSeq = status.seq;
+      if (state.acknowledged && previous === reply.targetSeq) return;
+      this.undo.dispatch({
+        type: "response",
+        operation: "reply",
+        queued: false,
+        remainingMs: status.retractForMs ?? (reply.retried ? messageRetractionWindowMs : undefined),
+      });
+    } else if (received || state.acknowledged) {
+      reply.targetSeq = undefined;
+      if (!reply.retried) return;
+      this.undo.dispatch({
+        type: "response",
+        operation: "reply",
+        queued: false,
+        pendingRecord: true,
+        remainingMs: status.retractForMs ?? messageRetractionWindowMs,
+      });
+    }
   }
-  private undoableReply(): boolean {
+  private undoableReply(retried: boolean): boolean {
     const data = this.store.state.data;
     return (
       data !== null &&
       (data.conversation.kind === "chat" || data.conversation.kind === "thread") &&
-      !this.store.working() &&
-      data.queue.length === 0 &&
-      data.backgroundWait === null
+      (retried ||
+        (!this.store.working() && data.queue.length === 0 && data.backgroundWait === null))
     );
   }
   async send(): Promise<void> {
     if (this.retracting) return this.notify(retractPending);
     const content = this.store.draft.content();
     if (!content.text.trim() && !content.images.length) return;
+    this.queueDelivery = null;
     const reply: Reply = {
-      clientMessageId: null,
       delivery: Promise.resolve(undefined),
+      providerRevision: this.store.expectedProviderRevision ?? 0,
+      retried: this.messageAttempt !== null,
     };
     reply.delivery = this.deliver(content, reply);
     this.reply = reply;
-    this.undo.dispatch({ type: "request", operation: "reply", undoable: this.undoableReply() });
+    this.undo.dispatch({
+      type: "request",
+      operation: "reply",
+      undoable: this.undoableReply(reply.retried),
+      awaitReceipt: reply.retried,
+    });
     this.updateReplyUndo();
     await reply.delivery.catch(() => {});
   }
   async sendQueueNow(): Promise<void> {
     const delivery = this.deliverQueue();
-    this.reply = { clientMessageId: null, delivery };
+    this.reply = null;
+    this.queueDelivery = delivery;
     this.undo.dispatch({ type: "request", operation: "reply", undoable: false });
     await delivery.catch(() => {});
   }
@@ -612,15 +665,24 @@ class PhoneConversation {
     const version = draft.version();
     try {
       if (!this.services.connection.snapshot()) throw new Error("サーバーにつながりません");
-      this.messageId ??= this.services.env.id();
-      const sentMessageId = this.messageId;
-      reply.clientMessageId = sentMessageId;
+      this.messageAttempt ??= this.store.startMessageAttempt();
+      const attempt = this.messageAttempt;
+      reply.attempt = attempt;
       const result = await this.services.actions.send(this.store.id, content, {
         interrupt: false,
-        clientMessageId: sentMessageId,
+        clientMessageId: attempt.clientId,
         expectedProviderRevision: this.store.expectedProviderRevision,
       });
-      if (this.messageId === sentMessageId) this.messageId = null;
+      if (this.reply === reply && result.result === "delivered") {
+        reply.accepted = {
+          seq: result.deliveredSeq,
+          retractable: result.retractable,
+          responseDate: result.responseDate,
+          responseReceivedAt: this.store.retractionTime(),
+        };
+        this.updateReplyUndo(true);
+      }
+      if (this.messageAttempt === attempt) this.messageAttempt = null;
       this.unsent = null;
       this.imagesLost = false;
       if (this.store.draft === draft && draft.version() === version) {
@@ -640,8 +702,6 @@ class PhoneConversation {
       void this.store.refresh().catch(() => {});
       if (this.reply !== reply) return;
       if (result.result === "queued") return { queued: true };
-      reply.accepted = { seq: result.deliveredSeq };
-      this.updateReplyUndo();
     } catch (error) {
       const providerConflict = await this.store.syncProviderOnConflict(error);
       this.unsent = reason(error);

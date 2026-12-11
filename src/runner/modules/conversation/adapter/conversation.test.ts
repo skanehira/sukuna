@@ -3363,3 +3363,56 @@ it.each(["端末あり", "確認エラー"] as const)(
     expect(f.store.get(id)?.provider).toBe("codex");
   },
 );
+
+it.each(["番号指定", "IDのみ"] as const)(
+  "旧受付を10分以内は返し、期限後は同じIDの新しい発言を取り消す（%s）",
+  async (form) => {
+    const f = fixture({
+      rules: [{ provider: "codex", match: "確認して$", steps: [{ hold: true }] }],
+      fallback: [{ text: "先の返答" }, { end: "success" }],
+    });
+    const id = await f.start();
+    const first = (await f.runtime.send(id, send("確認して", "same")))._unsafeUnwrap();
+    await f.until(id, () => f.store.get(id)?.runState === "idle");
+    const { provider_revision } = await (await switchProvider(f, id)).json();
+    await f.clock.advance(600000);
+    const recent = await f.runtime.send(id, {
+      ...send("確認して", "same"),
+      expectedProviderRevision: provider_revision,
+    });
+    expect(recent._unsafeUnwrap()).toEqual(first);
+    await f.clock.advance(1);
+    const second = (
+      await f.runtime.send(id, {
+        ...send("確認して", "same"),
+        expectedProviderRevision: provider_revision,
+      })
+    )._unsafeUnwrap();
+    expect(first.result).toBe("delivered");
+    expect(second.result).toBe("delivered");
+    if (first.result !== "delivered" || second.result !== "delivered")
+      throw new Error("not delivered");
+    expect(first.seq).toBeLessThan(provider_revision);
+    expect(second.seq).toBeGreaterThan(provider_revision);
+    if (form === "番号指定")
+      expect(
+        (await f.runtime.retract(id, "same", undefined, first.seq))._unsafeUnwrapErr(),
+      ).toMatchObject({ code: "conflict" });
+    const result = await f.runtime.retract(
+      id,
+      "same",
+      undefined,
+      form === "番号指定" ? second.seq : undefined,
+    );
+    expect(result.isOk() ? result.value.draft?.text : result.error).toEqual("確認して");
+    expect(f.store.events(id).findLast((event) => event.type === "retracted")?.payload).toEqual({
+      seq: second.seq,
+      client_id: "same",
+    });
+    expect(
+      (
+        await f.runtime.retract(id, "same", undefined, form === "番号指定" ? second.seq : undefined)
+      )._unsafeUnwrapErr(),
+    ).toMatchObject({ code: "not_found" });
+  },
+);

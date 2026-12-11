@@ -392,7 +392,7 @@ export function mountPhone(): void {
     storage: window.sessionStorage,
   });
   const api = createConversationApi(request);
-  const env = { clientId: ulid(), id: ulid, now, schedule };
+  const env = { clientId: ulid(), id: ulid, now, monotonicNow: () => performance.now(), schedule };
   const stores = new Map<string, ConversationStore>();
   const shown = new Set<ConversationStore>();
   const routing = createRealtimeRouting({

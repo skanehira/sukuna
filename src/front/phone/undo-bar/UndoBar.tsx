@@ -24,6 +24,7 @@ export class UndoController {
   private view: UndoBarView = { state: emptyUndoBar, message: null };
   private readonly listeners = new Set<() => void>();
   private cancelTimer: (() => void) | null = null;
+  private requestRevision = 0;
   private cancelMessage: (() => void) | null = null;
   private visible = true;
   private heldMessage: string | null = null;
@@ -68,12 +69,20 @@ export class UndoController {
     run: (() => Promise<T>) | undefined,
     response: (value: T) => UndoBarEvent | undefined,
   ): void {
+    const revision = ++this.requestRevision;
     void run?.().then(
       (value) => {
+        if (revision !== this.requestRevision) return;
         const event = response(value);
         if (event) this.dispatch(event);
       },
-      (error: unknown) => this.dispatch({ type: "failure", operation, message: reason(error) }),
+      (error: unknown) =>
+        this.dispatch({
+          type: "failure",
+          operation,
+          message: reason(error),
+          superseded: revision !== this.requestRevision,
+        }),
     );
   }
   private apply(effect: UndoBarEffect): void {
@@ -98,7 +107,7 @@ export class UndoController {
       this.cancelTimer = this.schedule(() => {
         this.cancelTimer = null;
         this.dispatch({ type: "timeout" });
-      }, undoMs);
+      }, effect.remainingMs ?? undoMs);
     else if (effect.type === "stop_timer") {
       this.cancelTimer?.();
       this.cancelTimer = null;

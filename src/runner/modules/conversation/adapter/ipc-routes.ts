@@ -1,3 +1,4 @@
+import { deliveredMessageSeqSchema } from "../../../../shared/conversation/api";
 import { answersChanged } from "../../../../shared/conversation/answers";
 import { withConversationAdmission } from "../usecase/start";
 import { providerSchema } from "../../../../shared/provider";
@@ -192,6 +193,12 @@ export function createIpcRoutes(
   });
   route("/conversations/:id/messages/:clientId/retract", empty, (id, _p, params, cancelled) =>
     runtime.retract(id, params.clientId ?? "", cancelled),
+  );
+  route(
+    "/conversations/:id/messages/:clientId/retract-record",
+    z.object({ seq: deliveredMessageSeqSchema }),
+    (id, input, params, cancelled) =>
+      runtime.retract(id, params.clientId ?? "", cancelled, input.seq),
   );
   route("/conversations/:id/queue/deliver", empty, (id, _p, _params, cancelled) =>
     runtime.deliverQueue(id, cancelled),

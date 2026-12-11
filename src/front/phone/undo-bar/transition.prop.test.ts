@@ -25,7 +25,10 @@ const table: Record<Kind, Record<UndoBarEvent["type"], (s: UndoBarState, e: neve
       e.operation === "stop" || e.undoable
         ? {
             state: { kind: "accepting", operation: e.operation, acknowledged: false },
-            effects: [{ type: "send", operation: e.operation }, { type: "start_timer" }],
+            effects:
+              e.operation === "reply" && e.awaitReceipt
+                ? [{ type: "send", operation: e.operation }]
+                : [{ type: "send", operation: e.operation }, { type: "start_timer" }],
           }
         : { state: emptyUndoBar, effects: [{ type: "send", operation: "reply" }] },
     close: same,
@@ -66,7 +69,9 @@ const table: Record<Kind, Record<UndoBarEvent["type"], (s: UndoBarState, e: neve
             effects: [
               { type: "send", operation: e.operation },
               { type: "stop_timer" },
-              { type: "start_timer" },
+              ...(e.operation === "reply" && e.awaitReceipt
+                ? []
+                : [{ type: "start_timer" } as const]),
             ],
           }
         : {
@@ -77,15 +82,30 @@ const table: Record<Kind, Record<UndoBarEvent["type"], (s: UndoBarState, e: neve
       s.kind === "accepting" && s.operation === "reply" && e.operation === "reply" && e.queued
         ? cleared
         : s.kind === "accepting" && s.operation === e.operation
-          ? { state: { ...s, acknowledged: true }, effects: [] }
+          ? {
+              state:
+                e.operation === "reply" && e.pendingRecord
+                  ? { ...s, acknowledged: false }
+                  : { ...s, acknowledged: true },
+              effects:
+                e.operation === "reply" && e.remainingMs !== undefined
+                  ? [{ type: "stop_timer" }, { type: "start_timer", remainingMs: e.remainingMs }]
+                  : [],
+            }
           : same(s),
-    failure: (_s, e: Extract<UndoBarEvent, { type: "failure" }>) => ({
-      state: emptyUndoBar,
-      effects: [
-        { type: "stop_timer" },
-        { type: "message", text: `${failureText[e.operation]}: ${e.message}` },
-      ],
-    }),
+    failure: (s, e: Extract<UndoBarEvent, { type: "failure" }>) =>
+      e.superseded
+        ? {
+            state: s,
+            effects: [{ type: "message", text: `${failureText[e.operation]}: ${e.message}` }],
+          }
+        : {
+            state: emptyUndoBar,
+            effects: [
+              { type: "stop_timer" },
+              { type: "message", text: `${failureText[e.operation]}: ${e.message}` },
+            ],
+          },
     deleted: () => cleared,
     navigate: () => cleared,
     back: () => cleared,
@@ -124,11 +144,22 @@ const response: fc.Arbitrary<UndoBarEvent> = fc.oneof(
   fc
     .constantFrom("stop", "resume", "retract" as const)
     .map((op) => ({ type: "response", operation: op }) as const),
-  fc.boolean().map((queued) => ({ type: "response", operation: "reply", queued }) as const),
+  fc
+    .record({
+      queued: fc.boolean(),
+      pendingRecord: fc.boolean(),
+      remainingMs: fc.option(fc.integer({ min: 1, max: 5000 }), { nil: undefined }),
+    })
+    .map((receipt) => ({ type: "response", operation: "reply", ...receipt }) as const),
 );
 const events: fc.Arbitrary<UndoBarEvent> = fc.oneof(
   fc.constant({ type: "request", operation: "stop" } as const),
-  fc.boolean().map((undoable) => ({ type: "request", operation: "reply", undoable }) as const),
+  fc
+    .tuple(fc.boolean(), fc.boolean())
+    .map(
+      ([undoable, awaitReceipt]) =>
+        ({ type: "request", operation: "reply", undoable, awaitReceipt }) as const,
+    ),
   fc.constantFrom(
     { type: "close" } as const,
     { type: "timeout" } as const,
@@ -141,7 +172,12 @@ const events: fc.Arbitrary<UndoBarEvent> = fc.oneof(
     { type: "deleted" } as const,
   ),
   response,
-  operation.map((op) => ({ type: "failure", operation: op, message: "理由" }) as const),
+  fc
+    .tuple(operation, fc.boolean())
+    .map(
+      ([op, superseded]) =>
+        ({ type: "failure", operation: op, message: "理由", superseded }) as const,
+    ),
   fc.boolean().map((firstRecord) => ({ type: "update", firstRecord }) as const),
 );
 const startStates: fc.Arbitrary<UndoBarState> = fc.oneof(
@@ -174,11 +210,14 @@ const everyState: UndoBarState[] = [
 ];
 const everyEvent: UndoBarEvent[] = [
   { type: "request", operation: "stop" },
-  ...[false, true].map((undoable) => ({
-    type: "request" as const,
-    operation: "reply" as const,
-    undoable,
-  })),
+  ...[false, true].flatMap((undoable) =>
+    [false, true].map((awaitReceipt) => ({
+      type: "request" as const,
+      operation: "reply" as const,
+      undoable,
+      awaitReceipt,
+    })),
+  ),
   ...(
     [
       "close",
@@ -201,11 +240,16 @@ const everyEvent: UndoBarEvent[] = [
     operation: "reply" as const,
     queued,
   })),
-  ...(["stop", "reply", "resume", "retract"] as const).map((op) => ({
-    type: "failure" as const,
-    operation: op,
-    message: "理由",
-  })),
+  { type: "response", operation: "reply", queued: false, remainingMs: 700 },
+  { type: "response", operation: "reply", queued: false, remainingMs: 5000, pendingRecord: true },
+  ...(["stop", "reply", "resume", "retract"] as const).flatMap((op) =>
+    [false, true].map((superseded) => ({
+      type: "failure" as const,
+      operation: op,
+      message: "理由",
+      superseded,
+    })),
+  ),
   ...[false, true].map((firstRecord) => ({ type: "update" as const, firstRecord })),
 ];
 

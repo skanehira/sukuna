@@ -61,7 +61,13 @@ export type Project = {
 };
 export type EventsPage = { events: Event[]; lastSeq: number; hasMore: boolean };
 export type MessageResult =
-  | { result: "delivered"; queueItem: null; deliveredSeq?: number }
+  | {
+      result: "delivered";
+      queueItem: null;
+      deliveredSeq?: number;
+      retractable?: boolean;
+      responseDate?: number;
+    }
   | { result: "queued"; queueItem: QueueItem | null };
 export type ConversationApi = {
   get(this: void, id: string): Promise<Snapshot>;
@@ -79,7 +85,12 @@ export type ConversationApi = {
     expectedRevision: number,
   ): Promise<ConversationProviderChange>;
   send(this: void, id: string, body: ConversationMessage): Promise<MessageResult>;
-  retract(this: void, id: string, clientMessageId: string): Promise<{ draft: Draft | null }>;
+  retract(
+    this: void,
+    id: string,
+    clientMessageId: string,
+    seq?: number,
+  ): Promise<{ draft: Draft | null }>;
   saveDraft(
     this: void,
     id: string,

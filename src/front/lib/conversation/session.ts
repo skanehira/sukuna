@@ -48,6 +48,7 @@ import {
   type ArchivedQuestion,
   type ConversationEnvironment,
   type QuestionEvent,
+  type MessageAttempt,
 } from "./conversation-store";
 import { createConversationActions, type ConversationActions } from "./actions";
 import {
@@ -221,11 +222,17 @@ export class ConversationSession {
   private finishingDraft = false;
   private readonly draftWrites = new Set<Promise<boolean>>();
   private cancelSave: (() => void) | null = null;
-  private message: string | null = null;
+  private message: MessageAttempt | null = null;
   private undo: QueueUndo | null = null;
   private sent: {
     clientId: string;
     acceptedSeq?: number;
+    after: number;
+    responseReceivedAt: number;
+    targetSeq?: number;
+    responseDate?: number;
+    providerRevision: number;
+    retried: boolean;
     available: boolean;
     order: number;
   } | null = null;
@@ -1857,7 +1864,8 @@ export class ConversationSession {
       if (!this.online) throw new Error("サーバーにつながりません");
       if (hasUnlocatedEdits({ text, ...structured })) throw new Error(unlocatedConsultationNotice);
       const expectedProviderRevision = this.store.expectedProviderRevision;
-      this.message ??= this.env.id();
+      const retried = this.message !== null;
+      this.message ??= this.store.startMessageAttempt();
       const submitted = this.message;
       const order = this.controller.reserveUndo();
       const conversation = this.state.data?.conversation;
@@ -1867,21 +1875,25 @@ export class ConversationSession {
         { text, images, ...structured },
         {
           interrupt,
-          clientMessageId: submitted,
+          clientMessageId: submitted.clientId,
           stockIds,
           expectedProviderRevision,
         },
       );
+      const responseReceivedAt = this.store.retractionTime();
       if (reopening) this.controller.notify("会話を再開し、一覧に戻しました");
       if (result.result === "delivered" && !interrupt && (!this.sent || order > this.sent.order)) {
-        const status = this.store.retractionState(submitted, result.deliveredSeq);
-        if (status !== "closed") {
-          this.sent = {
-            clientId: submitted,
-            acceptedSeq: result.deliveredSeq,
-            available: false,
-            order,
-          };
+        const target = {
+          ...submitted,
+          acceptedSeq: result.deliveredSeq,
+          responseDate: result.responseDate,
+          responseReceivedAt,
+          retried,
+          providerRevision: expectedProviderRevision ?? 0,
+        };
+        if (result.retractable !== false && this.store.retractionState(target).kind !== "closed") {
+          this.clearRetractable();
+          this.sent = { ...target, available: false, order };
           this.updateRetractable();
         }
       }
@@ -2028,36 +2040,64 @@ export class ConversationSession {
   private updateRetractable(): void {
     const sent = this.sent;
     if (!sent) return;
-    const status = this.store.retractionState(sent.clientId, sent.acceptedSeq);
-    if (status === "closed") {
-      this.sent = null;
-      if (sent.available) this.controller.dismissNotice(retractableNotice);
+    const status = this.store.retractionState(sent);
+    if (
+      status.kind === "closed" ||
+      (status.kind === "pending" && status.retractForMs === undefined && sent.available)
+    ) {
+      this.clearRetractable();
       return;
     }
-    if (status === "pending" || sent.available) return;
+    if (status.kind === "pending") {
+      if (sent.available) {
+        this.controller.dismissNotice(retractableNotice);
+        sent.available = false;
+        sent.targetSeq = undefined;
+        this.cancelRetractNotice?.();
+        this.cancelRetractNotice = null;
+      }
+      if (this.cancelRetractNotice === null && status.retractForMs !== undefined)
+        this.cancelRetractNotice = this.env.schedule(() => {
+          if (this.sent === sent) this.clearRetractable();
+        }, Math.ceil(status.retractForMs));
+      return;
+    }
+    if (sent.available && sent.targetSeq === status.seq && this.cancelRetractNotice) return;
+    sent.targetSeq = status.seq;
     this.controller.claimUndo(sent.order);
     if (!this.controller.latestUndo(sent.order)) {
-      this.sent = null;
+      this.clearRetractable();
       return;
     }
     sent.available = true;
     this.controller.notify(retractableNotice);
     this.cancelRetractNotice?.();
-    this.cancelRetractNotice = this.env.schedule(() => {
-      if (this.sent !== sent) return;
-      this.sent = null;
-      this.controller.dismissNotice(retractableNotice);
-    }, retractNoticeMs);
+    this.cancelRetractNotice = this.env.schedule(
+      () => {
+        if (this.sent !== sent) return;
+        this.cancelRetractNotice = null;
+        if (sent.retried && sent.acceptedSeq === undefined) this.updateRetractable();
+        else this.clearRetractable();
+      },
+      Math.ceil(Math.min(retractNoticeMs, status.retractForMs ?? retractNoticeMs)),
+    );
   }
-  private async retractSent(sent: { clientId: string }): Promise<void> {
+  private clearRetractable(): void {
+    if (this.sent?.available) this.controller.dismissNotice(retractableNotice);
+    this.sent = null;
+    this.cancelRetractNotice?.();
+    this.cancelRetractNotice = null;
+  }
+  private async retractSent(sent: { clientId: string; targetSeq?: number }): Promise<void> {
     if (this.retracting) return;
+    const { clientId, targetSeq } = sent;
     this.retracting = true;
     try {
       await this.settleUploads();
       await Promise.all(this.draftWrites);
       if (!(await this.saveDraft())) throw new Error("書きかけを保存できませんでした");
-      const { draft } = await this.actions.retract(this.id, sent.clientId);
-      if (this.sent === sent) this.sent = null;
+      const { draft } = await this.actions.retract(this.id, clientId, targetSeq);
+      if (this.sent === sent && this.sent.targetSeq === targetSeq) this.clearRetractable();
       this.draft = new DraftSync(this.env.clientId, draft);
     } finally {
       this.retracting = false;

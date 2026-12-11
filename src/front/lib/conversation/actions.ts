@@ -35,7 +35,8 @@ export function createConversationActions(api: ConversationApi) {
             }),
       });
     },
-    retract: (id: string, clientMessageId: string) => api.retract(id, clientMessageId),
+    retract: (id: string, clientMessageId: string, seq?: number) =>
+      seq === undefined ? api.retract(id, clientMessageId) : api.retract(id, clientMessageId, seq),
     sendQueue(
       this: void,
       id: string,

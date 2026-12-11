@@ -21,10 +21,13 @@ const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
-async function fixture() {
+async function fixture(holdWithoutResponse = false) {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
-  const agent = new ScriptedAgent({ rules: [], fallback: [{ text: "受信" }, { hold: true }] });
+  const agent = new ScriptedAgent({
+    rules: [],
+    fallback: holdWithoutResponse ? [{ hold: true }] : [{ text: "受信" }, { hold: true }],
+  });
   const clock = { time: 1000, now: () => clock.time, setTimeout: () => () => {} };
   const runner = await startRunnerApp({
     database,
@@ -50,7 +53,8 @@ async function fixture() {
           return link.call(method, path, input);
         },
       },
-      repository: createMessageRepository(database.db),
+      repository: createMessageRepository(database),
+      now: clock.now,
     },
     progress: {
       repository: createProgressRepository(database.db, database.sqlite),
@@ -437,7 +441,8 @@ it("IPCが成功状態で壊れた受付結果を返したら500にする", asyn
     build: "test",
     messages: {
       runner: { call: async () => ok({ status: 200, body: { result: "queued" } }) },
-      repository: createMessageRepository(f.database.db),
+      repository: createMessageRepository(f.database),
+      now: f.clock.now,
     },
   });
   const response = await server.request(
@@ -500,4 +505,23 @@ it("公開送信は実受付のseqを返し、再送で元の発言を指し、�
   ]);
   expect(await initial.json()).toEqual({ result: "delivered", queueItem: null });
   expect(await retry.json()).toEqual({ result: "delivered", queueItem: null });
+});
+
+it("公開送信の取り消し可否は発言の受付時刻から数え、預けた指示には付けない", async () => {
+  const f = await fixture(true);
+  const headers = async (body = input) => {
+    const response = await f.post(body);
+    return [
+      response.headers.get("X-Sukuna-Message-Seq"),
+      response.headers.get("X-Sukuna-Message-Retractable"),
+    ];
+  };
+  const [seq, available] = await headers();
+  expect(Number(seq)).toBeGreaterThan(0);
+  expect(available).toBe("true");
+  f.clock.time += 5000;
+  expect(await headers()).toEqual([seq, "true"]);
+  f.clock.time++;
+  expect(await headers()).toEqual([seq, "false"]);
+  expect(await headers({ ...input, clientMessageId: "pending" })).toEqual([null, null]);
 });

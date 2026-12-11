@@ -269,7 +269,7 @@ export function getRunnerLink(): RunnerLink {
   return runner;
 }
 export function getMessageDependencies(): MessageDependencies {
-  return { runner: getRunnerLink(), repository: createMessageRepository(getDatabase().db) };
+  return { runner: getRunnerLink(), repository: createMessageRepository(getDatabase()), now };
 }
 export function getWsHub(): WsHub {
   if (!hub) throw new Error("配信が初期化されていません");

@@ -114,7 +114,7 @@ async function fixture(clock?: Clock) {
   await expect.poll(() => connected).toBe(true);
   const app = createApp({
     build: "test",
-    messages: { runner: link, repository: createMessageRepository(database.db) },
+    messages: { runner: link, repository: createMessageRepository(database), now: Date.now },
   });
   const id = (
     await runner.runtime.start({ projectId: "p", kind: "chat", title: "会話", cwd: home })

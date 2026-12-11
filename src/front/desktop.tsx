@@ -162,6 +162,7 @@ export function mountDesktop(): void {
       clientId: ulid(),
       id: ulid,
       now: () => Date.now(),
+      monotonicNow: () => performance.now(),
       schedule: (fn, ms) => {
         const id = window.setTimeout(fn, ms);
         return () => window.clearTimeout(id);

@@ -3305,7 +3305,7 @@ describe("（US-015）送った発言の取り消し", () => {
       prompt: prompt().state.doc.toString(),
     }).toEqual({
       notice: { message: "送りました。u で取り消せます", kind: "info" },
-      retracted: [["c1", "message-id"]],
+      retracted: [["c1", "message-id", sent.seq]],
       prompt: "直して",
     });
   });
@@ -3614,7 +3614,7 @@ describe("（US-015）送った発言の取り消し", () => {
       notice: { message: retractPending, kind: "error" },
       sent: ["直して"],
       uploads: ["image-1.png"],
-      retracted: [["c1", "message-id"]],
+      retracted: [["c1", "message-id", sent.seq]],
     });
   });
 
@@ -3666,7 +3666,7 @@ describe("（US-015）送った発言の取り消し", () => {
 
     expect({ refused, retracted: retract.mock.calls }).toEqual({
       refused: 0,
-      retracted: [["c1", "message-id"]],
+      retracted: [["c1", "message-id", sent.seq]],
     });
   });
 
@@ -3690,7 +3690,7 @@ describe("（US-015）送った発言の取り消し", () => {
     expect({
       retracted: pending.retract.mock.calls,
       prompt: prompt().state.doc.toString(),
-    }).toEqual({ retracted: [["c1", "message-id"]], prompt: "直して" });
+    }).toEqual({ retracted: [["c1", "message-id", sent.seq]], prompt: "直して" });
   });
 
   it("AI の最初の記録が届くと「送りました。u で取り消せます」を消す", async () => {
