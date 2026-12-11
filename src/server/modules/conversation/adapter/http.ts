@@ -126,13 +126,10 @@ export function createConversationRoutes(
       const id = c.req.param("id");
       const conversation = deps.repository.conversation(id);
       if (!conversation) return c.json({ error: missingConversation }, 404);
-      const permission =
+      const request =
         conversation.runState === "waiting_permission"
-          ? deps.repository
-              .events(id, 0, Number.MAX_SAFE_INTEGER)
-              .findLast((e) => e.type === "permission_request")
+          ? deps.repository.latestPermissionRequest(id)
           : undefined;
-      const request = permission?.type === "permission_request" ? permission : undefined;
       const input = request?.payload.input as Record<string, unknown> | undefined;
       const wait = deps.repository.backgroundWait(id);
       const pending = deps.repository.pendingAnswers(id);

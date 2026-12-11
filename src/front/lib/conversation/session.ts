@@ -65,7 +65,6 @@ import {
   eventLines,
   groupedLines,
   questionLines,
-  resultSource,
   resultSummaryId,
   stoppedText,
   withAiSpeaker,
@@ -211,6 +210,8 @@ export class ConversationSession {
   private head: LineInfo[] = [];
   private footer: LineInfo[] = [];
   private blocks: Block[] = [];
+  private readonly firstToolUses = new Map<string, Block>();
+  private loadingUnboundHistory = false;
   private openResults = new Set<number>();
   private openGroups = new Set<number>();
   private subagentSeqs = new Set<number>();
@@ -333,7 +334,15 @@ export class ConversationSession {
     this.store.emit();
   }
   async load(current?: () => boolean): Promise<string> {
-    if (!(await this.store.read(current))) return this.id;
+    if (this.handle === null && this.blocks.length === 0) this.loadingUnboundHistory = true;
+    try {
+      if (!(await this.store.read(current))) return this.id;
+    } finally {
+      if (this.loadingUnboundHistory) {
+        this.loadingUnboundHistory = false;
+        this.restyle();
+      }
+    }
     this.refreshTail();
     this.recap?.loaded(this.state.data!, this.events);
     (this.activeMonitor ?? this.monitor)?.loaded();
@@ -583,6 +592,7 @@ export class ConversationSession {
     this.footer = footer;
   }
   bind = (handle: BufferHandle, openAtTail = false): void => {
+    this.loadingUnboundHistory = false;
     this.handle = handle;
     this.removeRecordOpener ??= this.controller.registerRecordOpener(this.view, (seq, seqLine) =>
       this.openRecord(seq, seqLine),
@@ -660,6 +670,9 @@ export class ConversationSession {
       ...(source ? { source } : {}),
     };
     this.blocks.push(block);
+    if (event.type === "tool_use" && !this.firstToolUses.has(event.payload.tool_use_id))
+      this.firstToolUses.set(event.payload.tool_use_id, block);
+    if (this.loadingUnboundHistory) return;
     this.draw(
       this.layout(this.blocks.length - 1, new Set([block])).filter(
         (change) => change.block !== block,
@@ -682,11 +695,11 @@ export class ConversationSession {
     }
     const block: Block = { event, lines, shown: [], band: this.bandBefore(index) };
     this.blocks.splice(index, 0, block);
-    this.relayout(index, new Set([block]));
+    if (!this.loadingUnboundHistory) this.relayout(index, new Set([block]));
   }
   private replaceBlock(block: Block, lines: LineInfo[]): void {
     block.lines = lines;
-    this.relayout(this.blocks.indexOf(block), new Set([block]));
+    if (!this.loadingUnboundHistory) this.relayout(this.blocks.indexOf(block), new Set([block]));
   }
   private toggleGroup(seq: number): void {
     if (!this.openGroups.delete(seq)) this.openGroups.add(seq);
@@ -739,7 +752,9 @@ export class ConversationSession {
     if (!data) return;
     let source: ResultSource | undefined;
     if (event.type === "tool_result") {
-      const { use, follows } = resultSource(this.blocks, event);
+      const use = this.firstToolUses.get(event.payload.tool_use_id);
+      const follows =
+        use !== undefined && this.blocks.findLast((block) => block.lines.length > 0) === use;
       if (use?.event.type === "tool_use") {
         this.replaceBlock(use, this.toolUseLines(use.event, data.conversation.cwd, event));
         source = { use: use.event, follows };

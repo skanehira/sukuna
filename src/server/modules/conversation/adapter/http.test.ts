@@ -2436,6 +2436,40 @@ it("停止した質問への保存済み回答は通常の指示として届け�
   ]);
   expect((await f.snapshot(id)).body.conversation.closedAt).toBe(null);
 });
+it("古い履歴にこの版が知らない記録があっても、詳細に最新の許可要求を返す", async () => {
+  const f = await fixture();
+  const id = await f.start();
+  const store = f.database.sqlite;
+  const insert = store.prepare(
+    "INSERT INTO conversation_events(conversation_id,seq,type,payload,created_at) VALUES (?,?,?,?,?)",
+  );
+  insert.run(
+    id,
+    1,
+    "permission_request",
+    JSON.stringify({ request_id: "old", tool_name: "Read", input: {} }),
+    1,
+  );
+  insert.run(id, 2, "legacy_event", "{}", 2);
+  insert.run(
+    id,
+    3,
+    "permission_request",
+    JSON.stringify({ request_id: "current", tool_name: "Bash", input: { command: "pwd" } }),
+    3,
+  );
+  store
+    .prepare("UPDATE conversations SET run_state='waiting_permission', last_seq=3 WHERE id=?")
+    .run(id);
+
+  expect((await f.snapshot(id)).body.pendingPermission).toEqual({
+    requestId: "current",
+    seq: 3,
+    toolName: "Bash",
+    summary: "pwd",
+  });
+});
+
 it.each(["allow", "deny"])("許可の確認に%sを一度返す", async (decision) => {
   const f = await fixture({
     rules: [],

@@ -28,3 +28,21 @@ test.prop([fc.array(fc.boolean(), { minLength: 1, maxLength: 50 }), fc.nat(50)])
     });
   },
 );
+
+test.prop([
+  fc.array(
+    fc.record({
+      type: fc.constantFrom("user_message", "assistant_text", "retracted", "question"),
+      visible: fc.boolean(),
+    }),
+    { maxLength: 50 },
+  ),
+  fc.nat(50),
+  fc.boolean(),
+])("表示する記録だけで未読とカーソル位置を決める", (records, read, working) => {
+  const events = records.map((record, index) => ({ ...record, seq: index + 1 }));
+  const visible = (event: (typeof events)[number]) => event.visible;
+  expect(openPosition(events, read, working, visible)).toEqual(
+    openPosition(events.filter(visible), read, working),
+  );
+});

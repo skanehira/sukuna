@@ -974,6 +974,20 @@ describe("AI の発言の Markdown の表示", () => {
   describe("Mermaid", () => {
     const diagram = ["```mermaid", "graph TD", "A-->B", "```"];
 
+    it("同じテキストをAIの発言に切り替えると図を表示する", async () => {
+      const { handle, view } = mount({
+        lines: diagram.map((line) => text(line)),
+        display: mermaidRenderer.of(async () => "<svg></svg>"),
+      });
+      expect(view.dom.querySelector(".cm-mermaid")).toBeNull();
+
+      handle.replaceAll(diagram.map((line) => ai(line, 1)));
+      await nextFrame();
+
+      expect(view.state.doc.toString()).toBe(diagram.join("\n"));
+      expect(view.dom.querySelector(".cm-mermaid svg")).not.toBeNull();
+    });
+
     it("発言の中の閉じた mermaid のブロックの次に図を描き、ほかの発言のフェンスとはつなげない", async () => {
       const codes: string[] = [];
       const { view } = mount({

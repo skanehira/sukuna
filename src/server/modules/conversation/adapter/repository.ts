@@ -144,6 +144,19 @@ export function createConversationRepository(sqlite: Database.Database): Convers
         .run(id);
     },
     events,
+    latestPermissionRequest: (id) => {
+      const row = sqlite
+        .prepare(
+          "SELECT seq,payload FROM conversation_events WHERE conversation_id=? AND type='permission_request' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(id) as { seq: number; payload: string } | undefined;
+      if (!row) return null;
+      const event = eventSchema.parse({
+        type: "permission_request",
+        payload: JSON.parse(row.payload),
+      });
+      return event.type === "permission_request" ? { seq: row.seq, payload: event.payload } : null;
+    },
     unansweredQuestion: (id) => {
       const row = sqlite
         .prepare(
