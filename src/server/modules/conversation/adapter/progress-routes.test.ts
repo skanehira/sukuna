@@ -26,6 +26,10 @@ import { createProgressRepository } from "./progress-repository";
 import { progressResponseSchema } from "../../../../shared/progress/schema";
 import { startRunnerApp } from "../../../../runner/app";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
+import {
+  ClaudeAgentSdk,
+  type SdkApi,
+} from "../../../../runner/modules/conversation/adapter/claude-agent-sdk";
 import { RunnerLink } from "../../../runner-link";
 import { createMessageRepository } from "./message-repository";
 import type { MessageDependencies } from "../domain/message-port";
@@ -1600,8 +1604,125 @@ it.each(["call-first", "result-first"] as const)(
 );
 
 it.each([
+  {
+    label: "停止理由なし",
+    terminalReason: undefined,
+    limited: false,
+    reason: "プロバイダーでの実行",
+  },
+  {
+    label: "blocking_limit",
+    terminalReason: "blocking_limit",
+    limited: false,
+    reason: "プロバイダーでの実行",
+  },
+  { label: "利用枠の拒否", terminalReason: "blocking_limit", limited: true, reason: "利用枠切れ" },
+])(
+  "Claude の $label で失敗した報告は公開せず、次の期限に同じ記録を使う",
+  async ({ terminalReason, limited, reason }) => {
+    const clock = new ManualClock(10_000);
+    const log = vi.fn();
+    const reportsFromSdk = ["最初の報告", "非公開の SDK エラー本文", "再試行で作った報告"];
+    const query = vi.fn((_request: Parameters<SdkApi["query"]>[0]) => {
+      const text = reportsFromSdk.shift()!;
+      const failed = text === "非公開の SDK エラー本文";
+      return {
+        async *[Symbol.asyncIterator]() {
+          if (failed && limited)
+            yield { type: "rate_limit_event", rate_limit_info: { status: "rejected" } };
+          yield {
+            type: "assistant",
+            uuid: "report-assistant",
+            message: { content: [{ type: "text", text }] },
+          };
+          yield {
+            type: "result",
+            subtype: "success",
+            is_error: failed,
+            result: text,
+            ...(failed && terminalReason ? { terminal_reason: terminalReason } : {}),
+            usage: { input_tokens: 12, output_tokens: 34 },
+          };
+        },
+        interrupt: async () => {},
+        stopTask: async () => {},
+        supportedCommands: async () => [],
+        close: () => {},
+      };
+    });
+    const claude = new ClaudeAgentSdk({ query, forkSession: async () => ({ sessionId: "fork" }) });
+    const agent: AgentPort = new ScriptedAgent({
+      rules: [
+        { match: "^最初$", steps: [{ text: "仕様を確認した" }, { end: "success" }] },
+        { match: "^次$", steps: [{ text: "出力を直した" }, { end: "success" }] },
+      ],
+    });
+    vi.spyOn(agent, "complete").mockImplementation(async (request) =>
+      request.purpose === "timeline_report"
+        ? claude.complete(request)
+        : err({ message: "題名なし" }),
+    );
+    const runner = await startRunnerApp({
+      database,
+      agent,
+      clock,
+      environment: testEnvironment(home),
+      log,
+    });
+    try {
+      const { conversationId: id } = (
+        await runner.runtime.start({
+          projectId: "p",
+          kind: "chat",
+          title: "定期レポート",
+          cwd: home,
+        })
+      )._unsafeUnwrap();
+      const reports = async () => {
+        const response = await app().request(
+          `/api/conversations/${id}/progress`,
+          {},
+          incomingWith("127.0.0.1", 1234),
+        );
+        return progressResponseSchema.parse(await response.json()).timeline?.reports;
+      };
+      const send = async (text: string) => {
+        (await runner.runtime.send(id, { text, origin: "developer", images: [] }))._unsafeUnwrap();
+        await expect.poll(() => runner.runtime.store.get(id)?.runState).toBe("idle");
+      };
+
+      await send("最初");
+      await clock.advance(180_000);
+      const previous = { at: 190_000, text: "最初の報告" };
+      await expect.poll(reports).toEqual([previous]);
+
+      await send("次");
+      await clock.advance(180_000);
+      await expect
+        .poll(() => log.mock.calls.map(([entry]) => entry.message))
+        .toContain(`タイムラインの定期レポートを生成できませんでした (${reason})。`);
+      expect(JSON.stringify(log.mock.calls)).not.toContain("非公開の SDK エラー本文");
+      expect(await reports()).toEqual([previous]);
+      expect(runner.runtime.store.get(id)?.runState).toBe("idle");
+
+      await clock.advance(179_999);
+      expect(query).toHaveBeenCalledTimes(2);
+      await clock.advance(1);
+      await expect.poll(reports).toEqual([{ at: 550_000, text: "再試行で作った報告" }, previous]);
+      const prompts = query.mock.calls.map(([request]) => request.prompt);
+      const retryPrompt =
+        "前回の報告:\n最初の報告\n\n現在の計画:\n計画はまだありません。\n\n今回の作業記録:\n開発者: 次\nAI: 出力を直した";
+      expect(prompts.slice(1)).toEqual([retryPrompt, retryPrompt]);
+    } finally {
+      await runner.shutdown();
+    }
+  },
+);
+
+it.each([
   { kind: "usage_limit", reason: "利用枠切れ" },
   { kind: "connection", reason: "プロバイダーとの接続" },
+  { kind: "request_rejected", reason: "プロバイダーによる要求の拒否" },
   { kind: "execution", reason: "プロバイダーでの実行" },
   { kind: undefined, reason: "プロバイダーによる生成" },
 ] as const)("プロバイダーの失敗はランナーのログに $reason と記録する", async ({ kind, reason }) => {

@@ -30,7 +30,7 @@ import type {
 import type { Clock } from "../domain/clock";
 import { classifyStop, type RateLimit } from "../domain/stop-reason";
 import { systemClock } from "./system-clock";
-import { mapSdkMessage } from "./sdk-message-mapping";
+import { mapSdkMessage, sdkResultDetails } from "./sdk-message-mapping";
 import { isTimelineTool } from "./timeline-tools";
 
 export interface QueryLike extends AsyncIterable<unknown> {
@@ -545,13 +545,12 @@ export class ClaudeAgentSdk implements AgentPort {
               stopped?.reason === "usage_limit" ||
               stopped?.reason === "credits_required" ||
               (rate === null && assistantError === "rate_limit");
-            if (output.subtype !== "success" || stopped || limited) {
-              const failure = z.object({ errors: z.array(z.string()).optional() }).safeParse(raw);
+            const { data: result } = sdkResultDetails.safeParse(raw);
+            if (output.subtype !== "success" || result?.is_error || stopped || limited) {
               return err({
-                message:
-                  failure.success && failure.data.errors?.length
-                    ? failure.data.errors.join("\n")
-                    : "AI の要約に失敗しました。",
+                message: result?.errors?.length
+                  ? result.errors.join("\n")
+                  : "AI の要約に失敗しました。",
                 ...(params.signal?.aborted ? {} : { kind: limited ? "usage_limit" : "execution" }),
               });
             }

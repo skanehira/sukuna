@@ -22,7 +22,7 @@ import type { OpenParams } from "../domain/agent-port";
 
 type Transport = Parameters<McpSdkServerConfigWithInstance["instance"]["connect"]>[0];
 
-it.each(["success", "startup", "stream", "result", "usage-limit"] as const)(
+it.each(["success", "startup", "stream", "result", "result-flag", "usage-limit"] as const)(
   "complete の %s をResultで返し作成済み実行を閉じる",
   async (mode) => {
     let closed = 0;
@@ -43,6 +43,7 @@ it.each(["success", "startup", "stream", "result", "usage-limit"] as const)(
               type: "result",
               subtype:
                 mode === "result" || mode === "usage-limit" ? "error_during_execution" : "success",
+              is_error: mode === "result" || mode === "result-flag" || mode === "usage-limit",
               usage: { input_tokens: 12, output_tokens: 34 },
               errors: ["API失敗"],
             };

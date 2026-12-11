@@ -6,7 +6,9 @@ import type { questionsSchema } from "../../../../shared/events";
 import type { ModelInfo, Provider } from "../../../../shared/provider";
 
 export type AgentError = { message: string };
-export type CompleteError = AgentError & { kind?: "usage_limit" | "connection" | "execution" };
+export type CompleteError = AgentError & {
+  kind?: "usage_limit" | "connection" | "execution" | "request_rejected";
+};
 export type QuestionRequest = {
   requestId: string;
   questions: z.infer<typeof questionsSchema>;

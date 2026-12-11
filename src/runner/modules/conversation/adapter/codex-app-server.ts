@@ -27,6 +27,7 @@ import {
 } from "./codex-mapping";
 import { codexProtocol, type CodexFileChange, type CodexNotification } from "./codex-protocol";
 import {
+  CodexRpcResponseError,
   codexDeadline,
   codexErrorMessage,
   deadlineError,
@@ -428,7 +429,10 @@ export class CodexAppServer implements AgentPort {
       );
     } catch (error) {
       if (params.signal?.aborted) return errorResult(params.signal.reason);
-      return err({ message: codexErrorMessage(error), kind: "connection" });
+      return err({
+        message: codexErrorMessage(error),
+        kind: error instanceof CodexRpcResponseError ? "request_rejected" : "connection",
+      });
     }
   }
 }
