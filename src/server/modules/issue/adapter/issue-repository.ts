@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, max } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, max, type SQL } from "drizzle-orm";
 import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "../../../../shared/db/schema";
 import type { IssueDataRepository, IssueDataUnitOfWork } from "../../../../shared/issue/ports";
@@ -13,12 +13,13 @@ import { stateChangedSchema } from "../../../../shared/issue/state";
 type Database = BetterSQLite3Database<typeof schema>;
 export type IssueQueryDatabase = Pick<Database, "select" | "insert" | "update" | "delete">;
 const { issues, issueDependencies, issueEvents, projects, conversations, worktrees } = schema;
-const reference = ({ id, number, title, state }: IssueReference): IssueReference => ({
-  id,
-  number,
-  title,
-  state,
-});
+const referenceColumns = {
+  id: issues.id,
+  number: issues.number,
+  title: issues.title,
+  state: issues.state,
+};
+const byIssueNumber = (a: IssueReference, b: IssueReference) => a.number - b.number;
 
 export function createIssueDataUnitOfWork(db: Database): IssueDataUnitOfWork {
   const run = <T>(action: (repository: IssueDataRepository) => T) =>
@@ -76,8 +77,17 @@ export function createIssueDataRepository(db: IssueQueryDatabase): IssueDataRepo
   const view = (id: string, includePageDetails = false): IssueView | undefined => {
     const issue = get(id);
     if (!issue || !project(issue.projectId)) return undefined;
-    const siblings = all(issue.projectId);
-    const edges = db.select().from(issueDependencies).all();
+    const inProject = eq(issues.projectId, issue.projectId);
+    const references = (condition: SQL) =>
+      db.select(referenceColumns).from(issues).where(and(inProject, condition));
+    const dependencyReferences = (joinOn: SQL, condition: SQL) =>
+      db
+        .select(referenceColumns)
+        .from(issueDependencies)
+        .innerJoin(issues, joinOn)
+        .where(and(inProject, condition))
+        .all()
+        .sort(byIssueNumber);
     const history = events(id);
     const created =
       issue.createdConversationId === null
@@ -138,16 +148,16 @@ export function createIssueDataRepository(db: IssueQueryDatabase): IssueDataRepo
               title: created?.title ?? null,
               deleted: created === undefined,
             },
-      parent: siblings.find((row) => row.id === parentId)
-        ? reference(siblings.find((row) => row.id === parentId)!)
-        : null,
-      children: siblings.filter((row) => row.parentId === id).map(reference),
-      dependsOn: siblings
-        .filter((row) => edges.some((edge) => edge.issueId === id && edge.dependsOnId === row.id))
-        .map(reference),
-      dependents: siblings
-        .filter((row) => edges.some((edge) => edge.issueId === row.id && edge.dependsOnId === id))
-        .map(reference),
+      parent: parentId === null ? null : (references(eq(issues.id, parentId)).get() ?? null),
+      children: references(eq(issues.parentId, id)).all().sort(byIssueNumber),
+      dependsOn: dependencyReferences(
+        eq(issues.id, issueDependencies.dependsOnId),
+        eq(issueDependencies.issueId, id),
+      ),
+      dependents: dependencyReferences(
+        eq(issues.id, issueDependencies.issueId),
+        eq(issueDependencies.dependsOnId, id),
+      ),
       conversations: db
         .select({
           id: conversations.id,
@@ -193,16 +203,31 @@ export function createIssueDataRepository(db: IssueQueryDatabase): IssueDataRepo
         .where(eq(issues.projectId, projectId))
         .get()?.number ?? 0) + 1,
     graph: (projectId) => {
-      const rows = all(projectId);
-      const edges = db.select().from(issueDependencies).all();
-      return rows.map((issue) => ({
-        number: issue.number,
-        parentNumber: rows.find((row) => row.id === issue.parentId)?.number ?? null,
-        dependsOn: rows
-          .filter((row) =>
-            edges.some((edge) => edge.issueId === issue.id && edge.dependsOnId === row.id),
-          )
-          .map((row) => row.number),
+      const rows = db
+        .select({ id: issues.id, number: issues.number, parentId: issues.parentId })
+        .from(issues)
+        .where(eq(issues.projectId, projectId))
+        .orderBy(asc(issues.number))
+        .all();
+      const edges = db
+        .select({ issueId: issueDependencies.issueId, dependsOnId: issueDependencies.dependsOnId })
+        .from(issues)
+        .innerJoin(issueDependencies, eq(issueDependencies.issueId, issues.id))
+        .where(eq(issues.projectId, projectId))
+        .all();
+      const numbers = new Map(rows.map(({ id, number }) => [id, number]));
+      const dependencies = new Map<string, number[]>();
+      for (const { issueId, dependsOnId } of edges) {
+        const number = numbers.get(dependsOnId);
+        if (number === undefined) continue;
+        const existing = dependencies.get(issueId);
+        if (existing) existing.push(number);
+        else dependencies.set(issueId, [number]);
+      }
+      return rows.map(({ id, number, parentId }) => ({
+        number,
+        parentNumber: parentId === null ? null : (numbers.get(parentId) ?? null),
+        dependsOn: dependencies.get(id)?.sort((a, b) => a - b) ?? [],
       }));
     },
     list: (projectId, input) => {

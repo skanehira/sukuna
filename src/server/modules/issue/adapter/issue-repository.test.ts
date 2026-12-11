@@ -84,6 +84,26 @@ describe("issue の採番とトランザクション", () => {
       { seq: 1, payload: '{"text":"attempt-2","conversationId":"c"}' },
     ]);
   });
+  it("同じプロジェクトの親と依存先だけをグラフに番号順で返す", () => {
+    const { unit } = fixture();
+    unit.run((repo) => {
+      repo.insert(newIssue("outside", "q", 3, 1000, false), ["existing"]);
+      repo.insert({ ...newIssue("z-parent", "p", 3, 1000, false), parentId: "outside" }, []);
+      repo.insert({ ...newIssue("a-child", "p", 5, 1000, false), parentId: "z-parent" }, [
+        "z-parent",
+        "outside",
+        "existing",
+      ]);
+    });
+
+    const graph = unit.read.graph("p");
+
+    expect(graph).toEqual([
+      { number: 1, parentNumber: null, dependsOn: [] },
+      { number: 3, parentNumber: null, dependsOn: [] },
+      { number: 5, parentNumber: 3, dependsOn: [1, 3] },
+    ]);
+  });
   it("2回とも一意の制約に当たればそれ以上試さず、元のissueだけを残す", () => {
     const { unit, database } = fixture();
     let attempts = 0;
