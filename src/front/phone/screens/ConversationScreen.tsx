@@ -1106,27 +1106,29 @@ function DiffBlock({
     <div className="px-4 py-1">
       <p className="truncate font-mono text-xs font-bold select-none">{item.event.payload.path}</p>
       <div className="overflow-x-auto font-mono text-xs whitespace-pre">
-        {lines.map((line, index) =>
-          line.kind === "menu" ? (
-            <button
-              key={index}
-              type="button"
-              className="min-h-11 font-sans text-[13px] text-accent select-none"
-              onClick={() => quoting.toggle(itemKey(item))}
-            >
-              {line.text}
-            </button>
-          ) : (
-            <div key={index} className={tone[line.kind] ?? ""}>
-              <QuotedLine
-                line={line}
-                index={indexes[index]}
-                mark={quoteMark(quoting, indexes[index])}
-                number
-              />
-            </div>
-          ),
-        )}
+        <div className="w-max min-w-full">
+          {lines.map((line, index) =>
+            line.kind === "menu" ? (
+              <button
+                key={index}
+                type="button"
+                className="min-h-11 font-sans text-[13px] text-accent select-none"
+                onClick={() => quoting.toggle(itemKey(item))}
+              >
+                {line.text}
+              </button>
+            ) : (
+              <div key={index} className={tone[line.kind] ?? ""}>
+                <QuotedLine
+                  line={line}
+                  index={indexes[index]}
+                  mark={quoteMark(quoting, indexes[index])}
+                  number
+                />
+              </div>
+            ),
+          )}
+        </div>
       </div>
     </div>
   );
