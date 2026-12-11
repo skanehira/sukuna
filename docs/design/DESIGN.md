@@ -489,6 +489,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Codex の app-server は、`mcp__` で始まる動的なツールの名前を予約していて、登録を断る。アプリのツールは `sukuna__<name>` の名前で渡す (`features/provider.md`「アプリのツール」)
 - Codex の動的なツールには、Zod の入力側の JSON Schema を渡す。変換を含むスキーマは、出力側の JSON Schema を生成できない
 - Codex のアプリのツールはスレッドを作るときに渡し、分岐と再開で引き継がれる。アプリを更新してツールを足しても、前からある Codex の会話には届かず、次に作る会話から使える
+- Codex app-server 0.172.0 は、保存したスレッドを読み直すときに、`thread/resume` の応答より先にスレッドの知らせを配信できる。ランナーは子の起動を知らせた親の ID と、子の ID を保持する。応答で会話のスレッドと一致した親の子を、端末の停止対象に加える ([Codex の実装](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server/src/request_processors/thread_processor.rs#L4593-L4612))。
 - Codex のサブエージェントのスレッドの知らせが、会話の app-server の接続に届くかは分からない。サブエージェントの表示と停止は、会話のスレッドの item だけから作り、届いたときだけ番の ID を使う (`features/provider.md`「Codex の出力の写し方」)
 - Codex の `project_doc_max_bytes` はプロジェクトの指示文の量を制限する。題名の要約では、最後のユーザーメッセージの本文を資料として指定する
 - Codex の会話から作業中に分岐すると、実行途中のツールの呼び出しがどう写るかは分からない (FEASIBILITY.md「PoC 結果 > codex-app-server」)
