@@ -1,3 +1,4 @@
+import { timelineInstructions } from "../../conversation/domain/timeline-instructions";
 import { expect, it } from "vite-plus/test";
 import { harnessInstructions } from "../../settings/domain/harness-instructions";
 import { fixture, flowText, pauseOld, scenarios } from "../merge-integration-test-support";
@@ -45,7 +46,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "impl" })}\n\n${harnessInstructions(null)}`,
+        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "impl" })}\n\n${timelineInstructions("claude")}\n\n${harnessInstructions(null)}`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",
@@ -59,6 +60,8 @@ it.each(scenarios)(
           "report_ci_failed",
           "report_implementation_done",
           "report_needs_human",
+          "timeline_tasks",
+          "timeline_read",
         ].sort(),
       });
       expect({

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -51,6 +52,7 @@ if (database.isErr()) {
 const openedDatabase = database.value;
 export const runnerApp = await startRunnerApp({
   database: database.value,
+  timelineRelay: fileURLToPath(new URL("./timeline-mcp-relay.mjs", import.meta.url)),
   environment: environment.value,
   log,
 }).catch((error: unknown) => {

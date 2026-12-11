@@ -1,3 +1,6 @@
+import { createTimelineMcp } from "./modules/conversation/adapter/timeline-mcp";
+import { registerTimelineTools } from "./modules/conversation/adapter/timeline-tools";
+import { timelineInstructions } from "./modules/conversation/domain/timeline-instructions";
 import { endsPartialReply } from "../shared/events";
 import { createStockSender } from "./modules/stock/adapter/dependencies";
 import { createRunnerGitPorts, type RunnerGitPorts } from "./modules/flow/adapter/runner-git";
@@ -14,7 +17,7 @@ import { issueInstructions } from "./modules/issue/domain/issue-instructions";
 import { stageInstructions } from "./modules/conversation/domain/stage-instructions";
 import { registerStageTool } from "./modules/conversation/adapter/stage-tool";
 import { createRunnerAllowMerge } from "./modules/flow/adapter/allow-merge-dependencies";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { createHarness, readHarnessPlugin } from "./modules/settings/usecase/harness";
@@ -73,6 +76,7 @@ export async function startRunnerApp(options: {
   ipc?: IpcExtensions;
   issueReports?: IssueReportsPort;
   titleAgent?: Pick<AgentPort, "complete">;
+  timelineRelay?: string;
   git?: (gh: GhRunner) => RunnerGitPorts;
   harnessGit?: HarnessGit;
 }) {
@@ -91,6 +95,11 @@ export async function startRunnerApp(options: {
         message: `子プロセスを停止しました: ${stoppedChildren.join(", ")}`,
       });
     const store = new SqliteConversationStore(database.sqlite, database.directories.state);
+    const timelineMcp = options.timelineRelay
+      ? createTimelineMcp(env.socket, options.timelineRelay, process.execPath, () =>
+          randomBytes(32).toString("hex"),
+        )
+      : undefined;
     const harnessFiles = createHarnessFiles(env.directories.state);
     const agent: AgentPort =
       options.agent ??
@@ -111,6 +120,7 @@ export async function startRunnerApp(options: {
             ),
             new CodexAppServer({
               stateDir: env.directories.state,
+              timelineMcp,
               spawn: spawnCodex(children.spawn, clock),
               clock,
               tools: () => runtime.tools.all(),
@@ -243,6 +253,7 @@ export async function startRunnerApp(options: {
     runtime.runOptions.registerInstructions((_conversation, current) => issueInstructions(current));
     runtime.runOptions.registerInstructions(questionGuidance);
     runtime.runOptions.registerInstructions(stageInstructions);
+    runtime.runOptions.registerInstructions(({ provider }) => timelineInstructions(provider));
     runtime.runOptions.registerInstructions((_conversation, current) =>
       harnessInstructions(current),
     );
@@ -418,6 +429,7 @@ export async function startRunnerApp(options: {
       changed: (id) => runtime.partsChanged(id, ["stage"]),
     });
     registerAskTool(runtime.tools);
+    registerTimelineTools(runtime.tools, store);
     harness.start();
     await flow.recoverBeforeConversations();
     recover(runtime);
@@ -456,6 +468,7 @@ export async function startRunnerApp(options: {
         }),
       },
     );
+    timelineMcp?.register(routes);
     socket.activate(routes, changes, () => {
       terminalCleanup.reconnected();
       flow.notify({});

@@ -55,8 +55,11 @@ const expectedColumns: Record<string, string[]> = {
     "stage_changed_at",
     "removed_worktree_id",
     "provider",
+    "timeline_seed",
   ],
   conversation_events: ["conversation_id", "seq", "type", "payload", "sdk_uuid", "created_at"],
+  timeline_imports: ["conversation_id", "journal", "reports", "comments"],
+  timeline_reports: ["conversation_id", "through_seq", "created_at", "text"],
   drafts: ["conversation_id", "text", "images", "updated_at", "updated_by", "timeline_anchors"],
   queued_instructions: [
     "id",
@@ -160,7 +163,7 @@ describe("データベースのスキーマ", () => {
     removeTempHome(home);
   });
 
-  it("空のデータベースに当てると、DESIGN.md の 16 テーブルと主な列ができる", () => {
+  it("空のデータベースに当てると、DESIGN.md の 18 テーブルと主な列ができる", () => {
     expect(tableNames(opened.sqlite)).toEqual(Object.keys(expectedColumns).sort());
     for (const [table, columns] of Object.entries(expectedColumns)) {
       expect(columnNames(opened.sqlite, table)).toEqual(columns);

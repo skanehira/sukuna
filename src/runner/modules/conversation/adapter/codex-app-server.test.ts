@@ -1,3 +1,16 @@
+import { projects } from "../../../../shared/db/schema";
+import { ProviderRouter } from "./provider-router";
+import { ScriptedAgent } from "./scripted-agent";
+import { Hono } from "hono";
+import { startRunnerApp } from "../../../app";
+import {
+  createTempHome,
+  openMigratedDatabase,
+  removeTempHome,
+} from "../../../../shared/db/test-helpers";
+import { testEnvironment } from "../../../../test/directories";
+import { replayTimeline } from "../../../../shared/progress/timeline-replay";
+import { createTimelineMcp, timelineMcpTokenKey } from "./timeline-mcp";
 import { expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { AgentOutput, AppTool, OpenParams } from "../domain/agent-port";
@@ -35,15 +48,20 @@ const model = {
   supportedReasoningEfforts: [{ reasoningEffort: "low" }],
 };
 
-function setup(replies: Record<string, (params: unknown) => unknown> = {}) {
+function setup(
+  replies: Record<string, (params: unknown) => unknown> = {},
+  timelineMcp?: import("./timeline-mcp").TimelineMcp,
+) {
   const connections: {
     events: CodexRpcEvents;
     calls: { method: string; params: unknown }[];
     flags: string[];
     close: ReturnType<typeof vi.fn>;
   }[] = [];
+  const warn = vi.fn();
   const agent = new CodexAppServer({
     stateDir: "/state",
+    timelineMcp,
     spawn: (_cwd, flags, events): CodexConnection => {
       const calls: { method: string; params: unknown }[] = [];
       const close = vi.fn();
@@ -78,9 +96,9 @@ function setup(replies: Record<string, (params: unknown) => unknown> = {}) {
     },
     tools: () => [tool, stageTool],
     harnessIdentity: () => ({ name: "harness", version: "1.2.3" }),
-    warn: () => {},
+    warn,
   });
-  return { agent, connections };
+  return { agent, connections, warn };
 }
 
 function deferred<T>() {
@@ -533,6 +551,58 @@ it("MCP のツール承認では tool_name と tool_params を表示し、許可
     expect.objectContaining({ toolName: "mcp__fixture__read", input }),
   );
   session.close();
+});
+
+it.each([
+  { codexErrorInfo: "usageLimitExceeded", kind: "usage_limit" },
+  { codexErrorInfo: "projectSpendLimitExceeded", kind: "usage_limit" },
+  { codexErrorInfo: "internalServerError", kind: "execution" },
+])("短い実行の $codexErrorInfo を $kind に分類する", async ({ codexErrorInfo, kind }) => {
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      notify(connections[0].events, "turn/completed", {
+        turn: {
+          id: "turn",
+          status: "failed",
+          error: { message: "生成に失敗しました。", codexErrorInfo },
+        },
+      });
+      return { turn: { id: "turn" } };
+    },
+  });
+  const result = await agent.complete({
+    provider: "codex",
+    model: "small",
+    purpose: "timeline_report",
+    system: "Summarize",
+    prompt: "Prompt",
+    title: "Report",
+  });
+  expect(result._unsafeUnwrapErr()).toEqual({ message: "生成に失敗しました。", kind });
+});
+
+it("定期レポートの接続切断で失敗を返し、app-server の生の警告はログへ渡さない", async () => {
+  const { agent, connections, warn } = setup({
+    "turn/start": () => {
+      const { events } = connections[0];
+      const error = new Error("接続が切れました。");
+      events.warn("app-server の接続切断", "非公開の応答本文");
+      events.closed(error);
+      throw error;
+    },
+  });
+  const result = await agent.complete({
+    provider: "codex",
+    model: "small",
+    purpose: "timeline_report",
+    system: "Summarize",
+    prompt: "Prompt",
+    title: "Report",
+  });
+  expect({ error: result._unsafeUnwrapErr(), warnings: warn.mock.calls }).toEqual({
+    error: { message: "接続が切れました。", kind: "connection" },
+    warnings: [],
+  });
 });
 
 it("題名の中断は番が終わる前でも子プロセスを閉じてすぐ失敗を返す", async () => {
@@ -1273,3 +1343,151 @@ it("再開の応答前に届いた子のうち、応答で特定した親に属�
     session.close();
   }
 });
+
+it("保存済みの Codex スレッドを同じ ID で再開し、MCP の成功を同じ計画に保存する", async () => {
+  const home = createTempHome();
+  const database = openMigratedDatabase(home);
+  const app = new Hono();
+  const bridge = createTimelineMcp(
+    "/runner.sock",
+    "/opt/relay.mjs",
+    "/opt/node",
+    () => "test-token",
+  );
+  bridge.register(app);
+  database.db
+    .insert(projects)
+    .values({
+      id: "p",
+      name: "project",
+      path: home,
+      defaultBranch: "main",
+      provider: "codex",
+    })
+    .run();
+  const { agent, connections } = setup({}, bridge);
+  const runner = await startRunnerApp({
+    database,
+    agent: new ProviderRouter(new ScriptedAgent({ rules: [] }), agent),
+    environment: testEnvironment(home),
+    log: () => {},
+  });
+  try {
+    const { conversationId: id } = (
+      await runner.runtime.start({
+        projectId: "p",
+        kind: "chat",
+        title: "既存の会話",
+        cwd: home,
+        sessionId: "source",
+      })
+    )._unsafeUnwrap();
+    (
+      await runner.runtime.send(id, { text: "計画を書いて", origin: "developer", images: [] })
+    )._unsafeUnwrap();
+    const { events, calls } = connections[0]!;
+    type ResumeRequest = {
+      threadId: string;
+      config: { mcp_servers: { sukuna_timeline: ReturnType<typeof bridge.open> } };
+    };
+    const request = calls.find(({ method }) => method === "thread/resume")?.params as ResumeRequest;
+    expect(request.threadId).toBe("source");
+    const config = request.config.mcp_servers.sukuna_timeline;
+    expect(config).toEqual({
+      command: "/opt/node",
+      args: ["/opt/relay.mjs"],
+      env: { SUKUNA_TIMELINE_SOCKET: "/runner.sock", [timelineMcpTokenKey]: "test-token" },
+      required: true,
+      default_tools_approval_mode: "approve",
+    });
+    await expect.poll(() => calls.some(({ method }) => method === "turn/start")).toBe(true);
+    const arguments_ = { ops: [{ op: "add", id: "verify", title: "再開した計画" }] };
+    const item = {
+      type: "mcpToolCall",
+      id: "write",
+      server: "sukuna_timeline",
+      tool: "timeline_tasks",
+      arguments: arguments_,
+      status: "inProgress",
+    };
+    notify(events, "turn/started", { threadId: "source", turn: { id: "turn" } });
+    notify(events, "item/started", { threadId: "source", item });
+    const reply = await app.request("/timeline-mcp/tools", {
+      method: "POST",
+      headers: { "x-sukuna-timeline-token": config.env[timelineMcpTokenKey]! },
+      body: JSON.stringify({ name: item.tool, arguments: arguments_ }),
+    });
+    expect(reply.status).toBe(200);
+    notify(events, "item/completed", {
+      threadId: "source",
+      item: { ...item, status: "completed", result: await reply.json() },
+    });
+    notify(events, "turn/completed", {
+      threadId: "source",
+      turn: { id: "turn", status: "completed" },
+    });
+    await expect.poll(() => runner.runtime.store.get(id)?.runState).toBe("idle");
+    expect(runner.runtime.store.get(id)?.sessionId).toBe("source");
+    expect(runner.runtime.store.events(id)).toContainEqual(
+      expect.objectContaining({
+        type: "tool_result",
+        payload: expect.objectContaining({ tool_use_id: "write", is_error: false }),
+      }),
+    );
+    expect(
+      replayTimeline({
+        journal: runner.runtime.store.readTimelineSnapshot((reader) => reader.timelinePlan(id)),
+      }).tasks.map(({ title }) => title),
+    ).toEqual(["再開した計画"]);
+  } finally {
+    await runner.shutdown();
+    database.close();
+    removeTempHome(home);
+  }
+});
+
+it.each(["initialize", "skills/extraRoots/set"] as const)(
+  "%s の待機中に閉じた実行は計画用 MCP を登録しない",
+  async (method) => {
+    const requested = deferred<void>();
+    const pending = deferred<object>();
+    const open = vi.fn(() => ({
+      command: "/opt/node",
+      args: ["/opt/relay.mjs"],
+      env: {},
+      required: true as const,
+      default_tools_approval_mode: "approve" as const,
+    }));
+    let requests = 0;
+    const { agent, connections } = setup(
+      {
+        "skills/list": () => ({ data: [] }),
+        [method]: () => {
+          if (++requests === 1 && method === "skills/extraRoots/set") return {};
+          requested.resolve();
+          return pending.promise;
+        },
+      },
+      { open, close: vi.fn() },
+    );
+    const session = agent.open({
+      ...settings,
+      ...(method === "skills/extraRoots/set" && {
+        harness: { path: "/state/harness/versions/abc" },
+      }),
+    });
+    try {
+      await requested.promise;
+      session.close();
+      pending.resolve({});
+      expect((await session.initialized?.())?.isErr()).toBe(true);
+      expect(open).not.toHaveBeenCalled();
+      expect(
+        connections.flatMap(({ calls }) => calls).some(({ method }) => method === "thread/start"),
+      ).toBe(false);
+    } finally {
+      pending.resolve({});
+      session.close();
+    }
+  },
+);

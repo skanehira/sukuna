@@ -136,13 +136,13 @@ it("計画がなくても報告を表示し、既読のファイルを返すエ�
     "前の報告",
   ]);
   expect(timelineLines(null, null, false, now).at(-1)?.text).toBe("報告はまだありません");
-  const error = "タイムラインのファイルを読めませんでした。前に読めた内容を出しています。";
+  const error = "タイムラインを読み込めませんでした。";
   expect(timelineLines(null, null, true, now).map((line) => line.text)).toEqual([error]);
   expect(
     timelineLines(data, "new", true, now)
       .slice(0, 2)
       .map((row) => row.text),
-  ).toEqual([error, "木  2 / 2  新しい木"]);
+  ).toEqual([`${error}前に読めた内容を出しています。`, "木  2 / 2  新しい木"]);
 });
 it("右のウィンドウが 23rem のとき、タスクの行の桁は指定の幅に届いていて、広げても変わらない", () => {
   const contentRem = (23 * 16 - 16 - 1) / 16;

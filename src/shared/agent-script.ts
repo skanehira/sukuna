@@ -54,7 +54,7 @@ const stepSchema = z.union([
     }),
   }),
   toolStepSchema,
-  z.object({ shell: z.string() }),
+  z.object({ shell: z.string(), required: z.boolean().optional() }),
   z.object({ ask: questionsSchema }),
   z.object({ permission: z.object({ tool_name: z.string(), input: z.unknown() }) }),
   z.object({ hold: z.literal(true) }),

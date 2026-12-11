@@ -12,7 +12,7 @@ import type {
 } from "../../../../shared/events";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { ConversationStage } from "../../../../shared/activity/stage";
-import type { TimelineInputComment } from "../../../../shared/progress/schema";
+import type { TimelineEntry, TimelineInputComment } from "../../../../shared/progress/schema";
 import type { ConversationStatusLine, UsageWindows } from "../../../../shared/status-line";
 import type { Provider } from "../../../../shared/provider";
 import type { OpenParams } from "./agent-port";
@@ -36,6 +36,7 @@ export type Conversation = {
   lastActivityAt: number | null;
   backgroundTasks: number;
   closedAt: number | null;
+  timelineSeed?: TimelineEntry[];
 };
 export type ConversationWorkspace = Pick<Conversation, "cwd" | "worktreeId">;
 export type WorktreeRestoreTarget = {
@@ -87,6 +88,10 @@ export const releaseCleanupFailure: ReleaseCleanupFailure = {
   message: "実行の予約を解除できませんでした。",
   unusable: false,
 };
+export type ConversationTimelineReader = Pick<ConversationStore, "get" | "events"> & {
+  timelinePlan(id: string): TimelineEntry[];
+  latestTimelineReport(id: string): { throughSeq?: number; savedAt?: number; text?: string };
+};
 export interface ConversationStore extends WorktreeRestoreStore {
   transaction<T>(operation: () => T): T;
   withWorktreeReservation<T>(operation: (reservation: WorktreeActivityReservation) => T): T;
@@ -124,6 +129,12 @@ export interface ConversationStore extends WorktreeRestoreStore {
   backgroundWait(id: string): BackgroundWait | null;
   setBackgroundWait(id: string, wait: BackgroundWait | null): void;
   events(id: string): StoredEvent[];
+  readTimelineSnapshot<T>(read: (reader: ConversationTimelineReader) => T): T;
+  saveTimelineReport(id: string, throughSeq: number, at: number, text: string): boolean;
+  timelineChanges(
+    id: string,
+    events: readonly StoredEvent[],
+  ): { changed: boolean; childWrites: ReadonlySet<number> };
   recorded(id: string, sdkUuid: string): boolean;
   hasLaunchTool(id: string, toolUseId: string): boolean;
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[];

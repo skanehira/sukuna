@@ -425,6 +425,10 @@ export class ScriptedAgent implements AgentPort {
             diff: "diff" in step ? (step.diff ?? null) : null,
             parentToolUseId: null,
           });
+          if ("shell" in step && step.required && isError) {
+            endTurnWithError();
+            return;
+          }
         }
         if ("ask" in step) {
           const requestId = this.uuid();

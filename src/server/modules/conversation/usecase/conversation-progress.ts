@@ -8,7 +8,7 @@ import type {
   ProgressError,
   ProgressEvent,
 } from "../domain/progress-port";
-import { replayTimeline } from "../domain/timeline/replay";
+import { replayTimeline } from "../../../../shared/progress/timeline-replay";
 import { buildTimelineComments } from "./timeline-comments";
 
 export async function conversationProgress(
@@ -37,11 +37,8 @@ export async function assembleProgress(
     turnStartedAt,
     conversation: { stage: conversation.stage, changedAt: conversation.stageChangedAt },
   });
-  const read =
-    conversation.sessionId === null
-      ? { file: null, readError: null }
-      : await deps.timeline.read(conversation.sessionId);
-  const timeline = read.file === null ? null : replayTimeline(read.file);
+  const read = deps.repository.readTimelineSnapshot((reader) => reader.timeline(conversation.id));
+  const timeline = read.isOk() ? replayTimeline(read.value) : null;
   if (timeline !== null) {
     Object.assign(
       timeline,
@@ -59,28 +56,30 @@ export async function assembleProgress(
     conversationId: conversation.id,
     activity: conversation.runState === "working" ? { ...stage, ...action } : null,
     timeline,
-    readError: read.readError,
+    readError: read.isErr() ? read.error.message : null,
   };
 }
 
 export type TreeProgress = { progress: number; task: string | null; startedAt: number | null };
 
-export async function treeProgress(
-  id: string,
+export function treeProgress(
+  ids: readonly string[],
   deps: ProgressDependencies,
-): Promise<TreeProgress | null> {
-  const conversation = deps.repository.findConversation(id);
-  if (conversation.isErr() || conversation.value?.sessionId == null) return null;
-  const read = await deps.timeline.read(conversation.value.sessionId);
-  if (read.readError !== null || read.file === null) return null;
-  const timeline = replayTimeline(read.file);
-  const tree = timeline.trees.find((t) => t.id === timeline.defaultTreeId);
-  if (tree === undefined) return null;
-  return {
-    progress: tree.completed * 100,
-    task: activeLeafTask(timeline.tasks, tree.id),
-    startedAt: tree.startedAt,
-  };
+): Map<string, TreeProgress> {
+  const plans = deps.repository.readTimelineSnapshot((reader) => reader.timelinePlans(ids));
+  const progress = new Map<string, TreeProgress>();
+  if (plans.isErr()) return progress;
+  for (const [id, journal] of plans.value) {
+    const timeline = replayTimeline({ journal });
+    const tree = timeline.trees.find((t) => t.id === timeline.defaultTreeId);
+    if (tree === undefined) continue;
+    progress.set(id, {
+      progress: tree.completed * 100,
+      task: activeLeafTask(timeline.tasks, tree.id),
+      startedAt: tree.startedAt,
+    });
+  }
+  return progress;
 }
 
 function activeLeafTask(tasks: Timeline["tasks"], treeId: string): string | null {

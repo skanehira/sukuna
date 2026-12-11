@@ -1,3 +1,4 @@
+import { timelineInstructions } from "../../conversation/domain/timeline-instructions";
 import { readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ok, type Result } from "neverthrow";
@@ -174,6 +175,7 @@ it("ハーネスを設定すると、次に開く会話の実行に最新の版�
       issueInstructions({ path: join(t.versions, commit) }),
       questionGuidance({ kind: "chat" }),
       stageInstructions({ kind: "chat" }),
+      timelineInstructions("claude"),
       harnessInstructions({ name: "harness" }),
     ].join("\n\n");
   expect(t.agent.opened.map((opened) => opened.appendSystemPrompt)).toEqual([

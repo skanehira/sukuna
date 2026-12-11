@@ -102,7 +102,8 @@ flowchart LR
 
 - 会話で使うプロバイダーとモデルは `features/provider.md`「プロバイダーとモデルの選び方」に従う。実行は共通の Port (`AgentPort`) の後ろで選ぶ
 - 1 つの会話は、ランナーの中の 1 本の実行として動かす。開発者の指示は、開いたままの入力の流れに足して送る。Codex では、番が動いていなければ新しい番として、動いていればその番に足して送る
-- ユーザーの設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks。Codex では `~/.codex` の設定、スキル、プラグイン、`AGENTS.md`、hooks) は、端末の Claude Code と Codex と同じに読み込ませる。例外は、ハーネスを渡す実行で止める端末用のハーネスだけである
+- ユーザーのスキル、プラグイン、指示ファイル、フックは、端末の Claude Code と Codex と同じ設定から読む
+- ハーネスを渡す実行では、端末用のハーネスを止める。Claude Code の会話では、端末用のタイムラインプラグインも止める (`features/runtime.md`「Claude Code の実行でタイムラインを渡す」)
 - 設定したハーネスのリポジトリ (開発の流れのスキル・サブエージェント・規約の一式) は、ランナーが取得してコミットごとに展開し、どの会話の実行にもプラグインとして渡す。端末用に入れた同じプラグインは、その実行の中でだけ止める。どの版を使ったかは番ごとに記録する (`features/harness.md`)
 - 選択式の質問と許可の確認は、ランナーが受け取って保存し、開発者の回答が届くまで待たせる
 - スレッドは、元の会話の分岐として作る。分岐は会話の履歴だけを分け、ファイルは元の会話と共有する
@@ -482,6 +483,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - `rg --files` は、既定ではシンボリックリンクの名前も返さない。`git ls-files --cached --others --exclude-standard -z` の一覧から、実体をたどらず `lstat` でリンクを選ぶ。`git check-ignore --no-index -z --stdin` で無視の対象を除き、ファイルツリーと名前の検索の一覧に補う
 - rg の JSON 出力では `--max-columns` が効かない。中身の検索の本文は、サーバーで先頭の 500 文字に切る。列番号は元の行の最初の一致を指す
 - CodeMirror の文字の位置は UTF-16 コード単位で数え、サロゲートペアは 2 単位になる。中身の検索の列も同じ単位で返す ([公式ガイド](https://codemirror.net/docs/guide/#data-structures))
+- Vite+ は中継の出力に既定の拡張子を付ける。開発と本番で同じ相対パスを使うため、`vite.config.ts` で中継の出力名を `.mjs` に固定する
 - Vite+ のテストのファイルキャッシュに、`import.meta.glob` が集めたマイグレーションの一覧が残ることがある。SQL ファイルを追加したあとに一覧が更新されなければ、`vp test --clearCache` を実行してからテストを流す
 - Vite+ のテストは、`it.each` の題名の `$<列名>` に日本語が続くと、その日本語までを列名として読み、`undefined` と出す。`$label` の直後には空白か括弧を置く。`-t` に合うテストが 1 件も無くても終了コードは 0 なので、`-t` で選んだテストが走ったことを件数で確かめる
 - `http://macstudio:<port>` は安全なオリジンではない。Service Worker、通知の許可、Web Push の購読、クリップボードの読み取り (Clipboard API の `read`) は使えない。使えるかは実行時に判定し、使えないときは通知の購読を試みない (PoC `web-push-tailscale`)。クリップボードの扱いは `features/conversation.md`「貼り付けた画像」に従う
@@ -568,6 +570,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - 画面のサーバーは `@xterm/headless` と `@xterm/addon-serialize` を Node.js の CommonJS ローダーで読む。端末の出力は非同期に反映される。端末の状態を書き出す前に、それまでの出力が反映されるのを待つ
 - Tailscale のローカル API のポートとトークンは、Tailscale の再起動で変わる。起動時に固定せず、認証か接続に失敗したら読み直す (PoC `tailscale-identity`)
 - 1 回きりの呼び出し (`features/runtime.md`「Agent SDK を包む Port」) には、題名を必ず渡す。渡さないと、題名を作る別の呼び出しが毎回走る (PoC `summary-ai-cost`)
+- Agent SDK の `result` は、`subtype` が `success` の場合もエラーを伝える。1 回きりの生成では `is_error` も読み、真なら生成を失敗として扱う。[Agent SDK の型定義](https://code.claude.com/docs/en/agent-sdk/typescript#sdkresultmessage)
 - Agent SDK の実行は、端末の Claude Code と同じ設定では、1 回の呼び出しごとに約 4 万 7 千トークンの固定の入力が乗る
 - Agent SDK の `stream_event` のうち、`message_delta` の `delta` は `type` を持たず、出力トークンの数は `delta` ではなく `event.usage.output_tokens` にある。`delta.type` を必須にした検査では、この見本ごと捨ててしまう。写し方は `features/runtime.md`「Agent SDK のメッセージからの写し方」に従い、`event` と `delta` は知らない項目を許す形で読む (型は Agent SDK 0.3.332 が使う `@anthropic-ai/sdk` 1.14.0 の `BetaRawMessageDeltaEvent`)
 - Agent SDK の `system` の `task_notification` は、`usage` を `total_tokens`・`tool_uses`・`duration_ms` の形で持つ。`result` の `usage` (`input_tokens`・`output_tokens`) と同じ名前で形が違う。`result` の形だけを許す検査では、`usage` を持つ `task_notification` を見本ごと捨て、サブエージェントの終わりを写せない。`usage` は両方の形を許して読み、メッセージの種類ごとに使う形を選ぶ (型は Agent SDK 0.3.332 の `SDKTaskNotificationMessage`)

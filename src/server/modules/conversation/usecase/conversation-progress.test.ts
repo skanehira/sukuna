@@ -1,6 +1,6 @@
 import { err, ok } from "neverthrow";
 import { expect, it } from "vite-plus/test";
-import type { TimelineFile } from "../../../../shared/progress/schema";
+import type { TimelineEntry } from "../../../../shared/progress/schema";
 import type { ProgressDependencies } from "../domain/progress-port";
 import { treeProgress } from "./conversation-progress";
 
@@ -17,7 +17,7 @@ const fileOf = (journal: { at: number; ops: object[] }[]) =>
     version: 1,
     journal: journal.map((entry, index) => ({ ...entry, toolUseId: `t${index}` })),
     reports: [],
-  }) as unknown as TimelineFile;
+  }) as { journal: TimelineEntry[] };
 const file = fileOf([
   {
     at: 1,
@@ -28,8 +28,8 @@ const file = fileOf([
     ],
   },
 ]);
-const progressOf = (timeline: TimelineFile) =>
-  treeProgress("impl", {
+const progressOf = (timeline: { journal: TimelineEntry[] }) =>
+  treeProgress(["impl"], {
     repository: {
       findConversation: () =>
         ok({
@@ -45,15 +45,23 @@ const progressOf = (timeline: TimelineFile) =>
       listIssueConversations: () => ok([]),
       conversationEvents: () => err({ code: "internal", message: "読まない" }),
       issueEvents: () => ok([]),
+      readTimelineSnapshot: (read) =>
+        ok(
+          read({
+            timeline: () => {
+              throw new Error("読まない");
+            },
+            timelinePlans: () => new Map([["impl", timeline.journal]]),
+          }),
+        ),
     },
-    timeline: { read: async () => ({ file: timeline, readError: null }) },
-  } satisfies ProgressDependencies);
+  } satisfies ProgressDependencies).get("impl");
 
-it("木の割合は、会話のイベントを読まずに、タイムラインのファイルだけから求める", async () => {
-  expect(await progressOf(file)).toEqual({ progress: 37.5, task: "b", startedAt: 1 });
+it("木の割合は、会話の全イベントを取得せず、計画の記録から求める", () => {
+  expect(progressOf(file)).toEqual({ progress: 37.5, task: "b", startedAt: 1 });
 });
 
-it("（US-078）進行中の末端のタスクが 2 件あれば、木の中を深さ優先にたどって最初のものの題名を返す", async () => {
+it("（US-078）進行中の末端のタスクが 2 件あれば、木の中を深さ優先にたどって最初のものの題名を返す", () => {
   const timeline = fileOf([
     {
       at: 5,
@@ -66,10 +74,10 @@ it("（US-078）進行中の末端のタスクが 2 件あれば、木の中を�
     { at: 9, ops: [add("check", "review", "in_progress")] },
   ]);
 
-  expect(await progressOf(timeline)).toEqual({ progress: 0, task: "check", startedAt: 5 });
+  expect(progressOf(timeline)).toEqual({ progress: 0, task: "check", startedAt: 5 });
 });
 
-it("（US-078）選んだ木に進行中の末端が無ければ、ほかの木に進行中の末端があっても題名を返さない", async () => {
+it("（US-078）選んだ木に進行中の末端が無ければ、ほかの木に進行中の末端があっても題名を返さない", () => {
   const timeline = fileOf([
     {
       at: 5,
@@ -83,5 +91,5 @@ it("（US-078）選んだ木に進行中の末端が無ければ、ほかの木�
     },
   ]);
 
-  expect(await progressOf(timeline)).toEqual({ progress: 50, task: null, startedAt: 5 });
+  expect(progressOf(timeline)).toEqual({ progress: 50, task: null, startedAt: 5 });
 });

@@ -6,7 +6,6 @@ import type Database from "better-sqlite3";
 import type { RunnerNotice } from "../shared/ipc";
 import { clientMessageSchema, type ServerMessage } from "../shared/ws";
 import type { RunState, StopReason } from "../shared/events";
-import type { TimelineWatch } from "./modules/conversation/adapter/timeline-watch";
 import { createNotificationRepository } from "./modules/inbox/adapter/notification-repository";
 import type { InboxDependencies } from "./modules/inbox/domain/ports";
 import { createNotifications } from "./modules/inbox/usecase/notify";
@@ -42,7 +41,6 @@ type NotificationOptions = {
   notificationPush?: NotificationPush;
 };
 type HubOptions = {
-  timeline?: TimelineWatch;
   autoClosed?: (conversationId: string, closedAt: number) => void;
 } & (NotificationOptions | { inbox?: never });
 
@@ -55,12 +53,10 @@ export class WsHub {
   private notifications?: ReturnType<typeof createNotifications>;
   private snapshotPending = true;
   private notificationError?: (error: unknown) => void;
-  private timeline?: TimelineWatch;
   private autoClosed?: HubOptions["autoClosed"];
   constructor(database: Database.Database, options?: HubOptions) {
     this.database = database;
     this.providersKey = readUsageProviders(database).join();
-    this.timeline = options?.timeline;
     this.autoClosed = options?.autoClosed;
     if (!options?.inbox) return;
     const { inbox } = options;
@@ -120,9 +116,7 @@ export class WsHub {
     this.clients.set(client, { topics: new Map(), shown: new Set(), visible: true });
   }
   remove(client: HubClient): void {
-    const connection = this.clients.get(client);
     this.clients.delete(client);
-    for (const topic of connection?.topics.keys() ?? []) this.releaseTimeline(topic);
   }
   receive(client: HubClient, input: unknown): void {
     const parsed = clientMessageSchema.safeParse(input);
@@ -131,8 +125,6 @@ export class WsHub {
     const message = parsed.data;
     if (message.op === "subscribe") {
       const subscription = { after: message.after ?? 0 };
-      if (message.topic.startsWith(conversationPrefix) && !connection.topics.has(message.topic))
-        this.timeline?.retain(message.topic.slice(conversationPrefix.length));
       connection.topics.set(message.topic, subscription);
       this.replay(client, message.topic, subscription);
       if (message.topic === "app")
@@ -143,7 +135,7 @@ export class WsHub {
           payload: { connected: this.runnerConnected },
         });
     } else if (message.op === "unsubscribe") {
-      if (connection.topics.delete(message.topic)) this.releaseTimeline(message.topic);
+      connection.topics.delete(message.topic);
     } else if (message.op === "shown") {
       connection.shown = new Set(
         message.topics.filter(
@@ -164,10 +156,6 @@ export class WsHub {
           this.notifications?.seen();
         });
     }
-  }
-  private releaseTimeline(topic: string): void {
-    if (topic.startsWith(conversationPrefix))
-      this.timeline?.release(topic.slice(conversationPrefix.length));
   }
   shownTopics(): Set<string> {
     return new Set([...this.clients.values()].flatMap((c) => (c.visible ? [...c.shown] : [])));
@@ -269,7 +257,21 @@ export class WsHub {
     this.runnerConnected = connected;
     if (connected) {
       for (const [client, c] of this.clients)
-        for (const [topic, subscription] of c.topics) this.replay(client, topic, subscription);
+        for (const [topic, subscription] of c.topics) {
+          this.replay(client, topic, subscription);
+          if (!topic.startsWith(conversationPrefix)) continue;
+          const id = topic.slice(conversationPrefix.length);
+          const row = this.database
+            .prepare("SELECT last_seq FROM conversations WHERE id=?")
+            .get(id) as { last_seq: number } | undefined;
+          if (row)
+            this.send(client, {
+              topic: `conversation:${id}`,
+              seq: row.last_seq,
+              type: "changed",
+              payload: { parts: ["timeline"] },
+            });
+        }
       this.inbox();
     }
     this.publish({ topic: "app", seq: ++this.seq, type: "runner", payload: { connected } });

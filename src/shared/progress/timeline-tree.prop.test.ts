@@ -1,6 +1,6 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vite-plus/test";
-import { applyOps, formatProgress, measureTask, TaskTree, type Task } from "./tree";
+import { applyOps, formatProgress, measureTask, TaskTree, type Task } from "./timeline-tree";
 
 const units = fc
   .integer({ min: 1, max: 100 })

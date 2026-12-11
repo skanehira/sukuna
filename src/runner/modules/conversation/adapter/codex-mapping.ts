@@ -1,3 +1,6 @@
+import { objectOf } from "../../../../shared/activity/stage";
+import { timelineMcpName } from "./timeline-mcp";
+import { isTimelineTool } from "./timeline-tools";
 import type { UsageWindow, UsageWindows } from "../../../../shared/status-line";
 import type {
   AgentOutput,
@@ -181,13 +184,20 @@ function mapItem(item: CodexItem, started: boolean): AgentOutput[] {
       ];
     }
     case "mcpToolCall": {
-      if (started) return [used(item.id, `mcp__${item.server}__${item.tool}`, item.arguments)];
+      const timeline = item.server === timelineMcpName && isTimelineTool(item.tool);
+      const name = timeline ? `${appToolPrefix}${item.tool}` : `mcp__${item.server}__${item.tool}`;
+      if (started) return [used(item.id, name, item.arguments)];
+      const accepted = item.result?.structuredContent;
+      const failed =
+        item.status === "failed" ||
+        item.error != null ||
+        (timeline && (item.status !== "completed" || objectOf(accepted).sukunaAccepted !== true));
       const { text, images } = toolContent(item.result?.content ?? []);
       return [
         result(
           item.id,
           item.error?.message ?? (text || JSON.stringify(item.result?.structuredContent) || ""),
-          item.status === "failed" || item.error != null,
+          failed,
           null,
           images,
         ),
@@ -338,6 +348,11 @@ export const codexTokenUsage = (tokens: CodexTokens): TokenUsage => ({
 });
 
 type Turn = Extract<CodexNotification, { method: "turn/completed" }>["params"]["turn"];
+
+export function codexLimitFailure(reason: unknown) {
+  if (reason === "usageLimitExceeded") return "usage";
+  if (typeof reason === "string" && creditsErrors.has(reason)) return "credits";
+}
 type SubagentStatus = Extract<AgentOutput, { kind: "subagent_ended" }>["status"];
 const lastStatus = (status: string | undefined): SubagentStatus | undefined => {
   switch (status) {
@@ -451,12 +466,7 @@ export class CodexOutput {
 
   finish(turn: Turn): AgentOutput[] {
     const reason = turn.error?.codexErrorInfo;
-    const failure =
-      reason === "usageLimitExceeded"
-        ? "usage"
-        : creditsErrors.has(String(reason))
-          ? "credits"
-          : undefined;
+    const failure = codexLimitFailure(reason);
     const durationMs = turn.durationMs ?? 0;
     this.duration += durationMs;
     const usage = this.turnTokens

@@ -1,4 +1,4 @@
-import type { TaskOp, TaskStatus } from "../../../../../shared/progress/schema";
+import type { TaskOp, TaskStatus } from "./schema";
 export type { TaskOp };
 export type Task = {
   id: string;

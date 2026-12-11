@@ -15,7 +15,7 @@ import { progressResponseSchema, type ProgressResponse } from "../../../shared/p
 import type { ServerMessage } from "../../../shared/ws";
 import type { ActionContext } from "../../buffer/keymap/registry";
 import { isTimelineView } from "../../buffer/right-window";
-import { timelineNote } from "../timeline-lines";
+import { timelineFailure, timelineNote } from "../timeline-lines";
 import type { TabStorage } from "../recap/read-tracking";
 import { timelineActions } from "../work-actions";
 import type { ConversationSession } from "./session";
@@ -270,7 +270,14 @@ export class WorkMonitor {
       if (request !== this.request) return;
       this.state = {
         ...this.state,
-        error: error instanceof Error ? error.message : "作業の状況を取得できませんでした",
+        error: this.visible()
+          ? timelineFailure(
+              this.state.data?.conversationId === this.conversation.id &&
+                this.state.data?.timeline != null,
+            )
+          : error instanceof Error
+            ? error.message
+            : "作業の状況を取得できませんでした",
       };
     }
     this.paint();

@@ -34,19 +34,16 @@ export const unresolvedTimelineCommentSchema = z.strictObject({
   text: z.string(),
   reason: z.enum(["ambiguous_task", "ambiguous_boundary"]),
 });
-export const timelineFileSchema = z.object({
-  version: z.literal(1),
-  journal: z.array(
-    z.object({
-      at: z.number(),
-      toolUseId: z.string(),
-      agentId: z.string().optional(),
-      ops: z.array(taskOpSchema),
-    }),
-  ),
-  reports: z.array(z.strictObject({ at: z.number(), text: z.string() })),
-  comments: z.array(timelineCommentSchema).default([]),
+export const timelineReportSchema = z.strictObject({ at: z.number(), text: z.string() });
+export const timelineEntrySchema = z.object({
+  at: z.number(),
+  toolUseId: z.string(),
+  agentId: z.string().optional(),
+  ops: z.array(z.unknown()),
 });
+export type TimelineEntry = Omit<z.infer<typeof timelineEntrySchema>, "ops"> & { ops: TaskOp[] };
+export type TimelineReport = z.infer<typeof timelineReportSchema>;
+
 const taskSchema = z.strictObject({
   id: z.string(),
   parent: z.string().nullable(),
@@ -108,7 +105,6 @@ export const progressResponseSchema = z.strictObject({
 });
 export type TaskStatus = z.infer<typeof taskStatusSchema>;
 export type TaskOp = z.infer<typeof taskOpSchema>;
-export type TimelineFile = z.infer<typeof timelineFileSchema>;
 export type Timeline = z.infer<typeof timelineSchema>;
 export type TimelineComment = z.infer<typeof timelineCommentSchema>;
 export type TimelineInputComment = z.infer<typeof timelineInputCommentSchema>;

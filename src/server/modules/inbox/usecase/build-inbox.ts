@@ -133,18 +133,17 @@ export async function buildInbox(
     .filter((p) => !board || p.id === options.projectId)
     .flatMap((p) => projectCards(p, deps, snapshot.flowPaused))
     .filter(({ column, card }) => board || (column !== "draft" && card.sign !== "withdrawn"));
-  const progress = deps.progress;
-  if (progress)
-    await Promise.all(
-      placed
-        .filter(({ column, conversationId }) => column === "implementing" && conversationId)
-        .map(async (entry) => {
-          const read = await progress(entry.conversationId!);
-          if (read === null) return;
-          entry.card.progress = read.progress;
-          entry.card.tree = { task: read.task, startedAt: read.startedAt };
-        }),
-    );
+  const implementing = placed.filter(
+    (entry): entry is typeof entry & { conversationId: string } =>
+      entry.column === "implementing" && entry.conversationId !== null,
+  );
+  const progress = deps.progress?.(implementing.map(({ conversationId }) => conversationId));
+  for (const { card, conversationId } of implementing) {
+    const read = progress?.get(conversationId);
+    if (!read) continue;
+    card.progress = read.progress;
+    card.tree = { task: read.task, startedAt: read.startedAt };
+  }
   return {
     columns: columnNames
       .filter((name) => board || name !== "draft")

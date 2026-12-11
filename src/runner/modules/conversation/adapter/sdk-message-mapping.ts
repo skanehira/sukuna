@@ -74,6 +74,10 @@ const initPluginsSchema = z.looseObject({
     .array(z.looseObject({ message: z.string(), path: z.string().optional() }))
     .catch([]),
 });
+export const sdkResultDetails = z.object({
+  is_error: z.boolean().optional().catch(undefined),
+  errors: z.array(z.string()).optional().catch(undefined),
+});
 const messageSchema = z.looseObject({
   type: z.string(),
   subtype: z.string().optional(),

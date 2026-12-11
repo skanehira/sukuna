@@ -1,3 +1,4 @@
+import { timelineInstructions } from "../../../../runner/modules/conversation/domain/timeline-instructions";
 import { getRequestListener } from "@hono/node-server";
 import { harnessInstructions } from "../../../../runner/modules/settings/domain/harness-instructions";
 import { Hono } from "hono";
@@ -418,7 +419,7 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${harnessInstructions(null)}`,
+        instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${timelineInstructions("claude")}\n\n${harnessInstructions(null)}`,
         tools: [
           "issue_get",
           "issue_list",
@@ -427,6 +428,8 @@ it.each([
           "issue_comment",
           "report_conversation_stage",
           "ask_developer",
+          "timeline_tasks",
+          "timeline_read",
         ],
       },
     });
@@ -1242,7 +1245,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${harnessInstructions(null)}\n\n追加の指示`,
+    instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${timelineInstructions("claude")}\n\n${harnessInstructions(null)}\n\n追加の指示`,
     tools: [
       "issue_get",
       "issue_list",
@@ -1251,6 +1254,8 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       "issue_comment",
       "report_conversation_stage",
       "ask_developer",
+      "timeline_tasks",
+      "timeline_read",
     ],
     resume: false,
     sent: ["/dev-spec 要件を整理\n次の行"],

@@ -1,5 +1,16 @@
+import { ScriptedAgent } from "./scripted-agent";
+import { startRunnerApp } from "../../../app";
+import {
+  createTempHome,
+  openMigratedDatabase,
+  removeTempHome,
+} from "../../../../shared/db/test-helpers";
+import { testEnvironment } from "../../../../test/directories";
+import { ManualClock } from "../../../../test/manual-clock";
+import { replayTimeline } from "../../../../shared/progress/timeline-replay";
+import { TimelineReminders } from "../usecase/timeline-reminders";
 import { describe, expect, it } from "vite-plus/test";
-import { ClaudeAgentSdk, type QueryLike } from "./claude-agent-sdk";
+import { ClaudeAgentSdk, type QueryLike, type SdkApi } from "./claude-agent-sdk";
 import { AsyncQueue } from "../../../../shared/async-queue";
 import type {
   McpSdkServerConfigWithInstance,
@@ -11,7 +22,7 @@ import type { OpenParams } from "../domain/agent-port";
 
 type Transport = Parameters<McpSdkServerConfigWithInstance["instance"]["connect"]>[0];
 
-it.each(["success", "startup", "stream", "result"] as const)(
+it.each(["success", "startup", "stream", "result", "result-flag", "usage-limit"] as const)(
   "complete の %s をResultで返し作成済み実行を閉じる",
   async (mode) => {
     let closed = 0;
@@ -21,6 +32,8 @@ it.each(["success", "startup", "stream", "result"] as const)(
         return {
           async *[Symbol.asyncIterator]() {
             if (mode === "stream") throw new Error("受信失敗");
+            if (mode === "usage-limit")
+              yield { type: "rate_limit_event", rate_limit_info: { status: "rejected" } };
             yield {
               type: "assistant",
               uuid: "a",
@@ -28,7 +41,9 @@ it.each(["success", "startup", "stream", "result"] as const)(
             };
             yield {
               type: "result",
-              subtype: mode === "result" ? "error_during_execution" : "success",
+              subtype:
+                mode === "result" || mode === "usage-limit" ? "error_during_execution" : "success",
+              is_error: mode === "result" || mode === "result-flag" || mode === "usage-limit",
               usage: { input_tokens: 12, output_tokens: 34 },
               errors: ["API失敗"],
             };
@@ -57,6 +72,12 @@ it.each(["success", "startup", "stream", "result"] as const)(
           ? { text: "要約", inputTokens: 12, outputTokens: 34 }
           : {
               message: mode === "startup" ? "起動失敗" : mode === "stream" ? "受信失敗" : "API失敗",
+              kind:
+                mode === "startup" || mode === "stream"
+                  ? "connection"
+                  : mode === "usage-limit"
+                    ? "usage_limit"
+                    : "execution",
             },
       closed: mode === "startup" ? 0 : 1,
     });
@@ -903,4 +924,339 @@ it("フォルダを指定せずに探し直しても分岐できなければ、�
   expect((await sdk.fork("session", { dir: "/repo" }))._unsafeUnwrapErr()).toEqual({
     message: "どこにも無い",
   });
+});
+
+it.each([
+  { source: "plugin", name: "timeline", status: "connected" as const, rejected: true },
+  {
+    source: undefined,
+    name: "plugin:timeline:timeline",
+    status: "pending" as const,
+    rejected: true,
+  },
+  { source: "plugin", name: "timeline", status: "disabled" as const, rejected: false },
+  { source: "project", name: "timeline", status: "connected" as const, rejected: false },
+])(
+  "端末の MCP サーバー $name ($source / $status) を初回入力より前に確認する",
+  async ({ source, name, status, rejected }) => {
+    const seen: { cwd?: string; settings?: Options["settings"]; disallowed?: string[] }[] = [];
+    const sdk: SdkApi = {
+      resolveSettings: async () => ({
+        effective: { enabledPlugins: { "timeline@alternate": true, "other@market": true } },
+      }),
+      forkSession: async () => ({ sessionId: "fork" }),
+      query: ({ options }) => {
+        seen.push({
+          cwd: options?.cwd,
+          settings: options?.settings,
+          disallowed: options?.disallowedTools,
+        });
+        return {
+          async *[Symbol.asyncIterator]() {},
+          interrupt: async () => {},
+          stopTask: async () => {},
+          supportedCommands: async () => [
+            { name: "timeline", description: "自作コマンド", argumentHint: "" },
+          ],
+          mcpServerStatus: async () => [{ source, name, status }],
+          initializationResult: async () => ({}),
+          close: () => {},
+        };
+      },
+    };
+    const adapter = new ClaudeAgentSdk(sdk);
+    const result = await adapter.commands({ cwd: "/repo", harness: { path: "/harness" } });
+    const session = adapter.open({
+      provider: "claude",
+      sessionId: "session",
+      resume: true,
+      cwd: "/repo",
+      model: null,
+      permissionMode: "default",
+      appendSystemPrompt: "",
+      harness: { path: "/harness" },
+      appTools: [
+        {
+          name: "timeline_tasks",
+          description: "計画を書く",
+          input: {},
+          alwaysLoad: true,
+          handler: async () => ({ text: "成功", isError: false }),
+        },
+      ],
+      context: { conversationId: "chat", projectId: "p", issueId: null },
+      onQuestion: async () => ({}),
+      onPermission: async () => ({ behavior: "allow" }),
+    });
+    try {
+      const disabled = {
+        "timeline@claude-timeline": false,
+        "timeline@alternate": false,
+        "harness@harness": false,
+      };
+      expect({
+        commands: result.isOk() ? result.value : result.error.message,
+        ready: (await session.initialized?.())?.isOk(),
+        seen,
+      }).toEqual({
+        commands: rejected
+          ? "端末用のタイムラインプラグインが Claude Code の実行に残っています。"
+          : [{ name: "timeline", description: "自作コマンド" }],
+        ready: !rejected,
+        seen: [
+          { cwd: "/repo", settings: { enabledPlugins: disabled }, disallowed: undefined },
+          {
+            cwd: "/repo",
+            settings: { enabledPlugins: disabled, cleanupPeriodDays: 36500 },
+            disallowed: ["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"],
+          },
+        ],
+      });
+    } finally {
+      session.close();
+    }
+  },
+);
+
+it("計画の催促は空の番に一度、計画がある番は主の要求 8 回の後にだけ返す", () => {
+  const reminders = new TimelineReminders();
+  const tool = { name: "Read", callId: "a", succeeded: true };
+  const write = { name: "mcp__sukuna__timeline_tasks", callId: "plan", succeeded: true };
+  reminders.startTurn();
+  reminders.requestStarted();
+  expect([
+    reminders.toolFinished(tool, true, () => false),
+    reminders.toolFinished(tool, true, () => false),
+  ]).toEqual([
+    "この会話には sukuna の計画がまだありません。複数の手順がある作業では計画を書いてください。",
+    undefined,
+  ]);
+  reminders.toolFinished(write, true, () => false);
+  expect(reminders.toolFinished(tool, true, () => false)).toBeUndefined();
+  reminders.startTurn();
+  for (let i = 0; i < 7; i++) reminders.requestStarted();
+  expect(reminders.toolFinished(tool, true, () => true)).toBeUndefined();
+  reminders.requestStarted();
+  expect([
+    reminders.toolFinished(tool, false, () => true),
+    reminders.toolFinished(tool, true, () => true),
+    reminders.toolFinished({ ...tool, callId: "parallel" }, true, () => true),
+  ]).toEqual([
+    undefined,
+    "sukuna の計画がしばらく更新されていません。作業の進み具合を計画に反映してください。",
+    undefined,
+  ]);
+});
+
+it("端末用プラグインのある Claude の自動開始の番にも催促が届き、応答なしでアプリの計画を書ける", async () => {
+  const home = createTempHome();
+  const database = openMigratedDatabase(home);
+  const messages = new AsyncQueue<unknown>();
+  let options: Options | undefined;
+  const agent = new ClaudeAgentSdk({
+    resolveSettings: async () => ({ effective: { enabledPlugins: { "timeline@local": true } } }),
+    query: (args) => {
+      options = args.options;
+      return {
+        [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+        mcpServerStatus: async () => [
+          { name: "timeline", source: "plugin", status: "disabled" },
+          { name: "sukuna", status: "connected" },
+        ],
+        interrupt: async () => {},
+        stopTask: async () => {},
+        supportedCommands: async () => [],
+        initializationResult: async () => ({}),
+        close: () => messages.close(),
+      };
+    },
+    forkSession: async () => ({ sessionId: "fork" }),
+  });
+  const runner = await startRunnerApp({
+    database,
+    agent,
+    titleAgent: new ScriptedAgent({ rules: [] }),
+    environment: testEnvironment(home),
+    clock: new ManualClock(1000),
+    log: () => {},
+  });
+  let server: McpSdkServerConfigWithInstance | undefined;
+  try {
+    const { conversationId: id } = (
+      await runner.runtime.start({
+        projectId: "p",
+        kind: "chat",
+        title: "計画の催促",
+        cwd: home,
+      })
+    )._unsafeUnwrap();
+    (
+      await runner.runtime.send(id, { text: "作業を始める", images: [], origin: "developer" })
+    )._unsafeUnwrap();
+    const sdk = options?.mcpServers?.sukuna;
+    if (sdk?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
+    server = sdk;
+    expect(options?.settings).toMatchObject({ enabledPlugins: { "timeline@local": false } });
+    const hook = options?.hooks?.PostToolUse?.[0]?.hooks[0];
+    if (!hook) throw new Error("PostToolUse が登録されていません。");
+    const finishedRead = (agentId?: string) =>
+      hook(
+        {
+          hook_event_name: "PostToolUse",
+          session_id: "session",
+          transcript_path: "/transcript",
+          cwd: home,
+          tool_name: "Read",
+          tool_input: {},
+          tool_response: "確認",
+          tool_use_id: "read",
+          ...(agentId === undefined ? {} : { agent_id: agentId }),
+        },
+        "read",
+        { signal: new AbortController().signal },
+      );
+    const turnResult = (uuid: string) => ({
+      type: "result",
+      subtype: "success",
+      uuid,
+      duration_ms: 0,
+      duration_api_ms: 0,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      permission_denials: [],
+    });
+    messages.push({
+      type: "assistant",
+      uuid: "initial-reply",
+      parent_tool_use_id: null,
+      message: { content: [{ type: "text", text: "裏の作業を待ちます。" }] },
+    });
+    messages.push(turnResult("first"));
+    await expect.poll(() => runner.runtime.store.get(id)?.runState).toBe("idle");
+    expect(await finishedRead()).toEqual({});
+    const reminder = {
+      hookSpecificOutput: {
+        hookEventName: "PostToolUse",
+        additionalContext:
+          "この会話には sukuna の計画がまだありません。複数の手順がある作業では計画を書いてください。",
+      },
+    };
+    const canUseTool = options?.canUseTool;
+    if (!canUseTool) throw new Error("許可の受け口なし");
+    for (const request of [
+      {
+        id: "permission",
+        tool: "Bash",
+        input: { command: "ls" },
+        state: "waiting_permission",
+        resolve: () => runner.runtime.permission(id, "permission", { behavior: "allow" }),
+      },
+      {
+        id: "question",
+        tool: "AskUserQuestion",
+        input: {
+          questions: [{ header: "方針", question: "方針", options: [], multiSelect: false }],
+        },
+        state: "waiting_answer",
+        resolve: () =>
+          runner.runtime.answer(id, "question", { "0": { choices: [], text: "続行" } }),
+      },
+    ]) {
+      messages.push({
+        type: "assistant",
+        uuid: request.id,
+        parent_tool_use_id: null,
+        message: {
+          content: [{ type: "tool_use", id: request.id, name: request.tool, input: request.input }],
+        },
+      });
+      const pending = canUseTool(request.tool, request.input, {
+        signal: new AbortController().signal,
+        toolUseID: request.id,
+        requestId: request.id,
+      });
+      await expect.poll(() => runner.runtime.store.get(id)?.runState).toBe(request.state);
+      expect(await finishedRead()).toEqual({});
+      (await request.resolve())._unsafeUnwrap();
+      expect((await pending)?.behavior).toBe("allow");
+      expect(runner.runtime.store.get(id)?.runState).toBe("working");
+      expect(await finishedRead("child")).toEqual({});
+      expect(await finishedRead(), request.state).toEqual(reminder);
+      messages.push(turnResult(`end-${request.id}`));
+      await expect.poll(() => runner.runtime.activeTurnSeq(id)).toBeUndefined();
+      expect(await finishedRead()).toEqual({});
+    }
+    messages.push({
+      type: "assistant",
+      uuid: "automatic",
+      parent_tool_use_id: null,
+      message: { content: [{ type: "tool_use", id: "read", name: "Read", input: {} }] },
+    });
+    await expect.poll(() => runner.runtime.activeTurnSeq(id)).toBeDefined();
+    expect(runner.runtime.store.get(id)?.runState).toBe("idle");
+    expect(await finishedRead()).toEqual(reminder);
+    expect(await finishedRead()).toEqual({});
+
+    const responses = new AsyncQueue<{
+      id?: unknown;
+      result?: { isError?: boolean; content?: unknown };
+    }>();
+    const transport: Transport = {
+      start: async () => {},
+      send: async (message) => {
+        responses.push(message as { id?: unknown });
+      },
+      close: async () => {
+        responses.close();
+      },
+    };
+    await server.instance.connect(transport);
+    const input = { ops: [{ op: "add", id: "plan", title: "Claude の計画" }] };
+    transport.onmessage?.({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "timeline_tasks", arguments: input },
+    });
+    const toolResult = (await responses[Symbol.asyncIterator]().next()).value?.result;
+    expect(toolResult).toMatchObject({ isError: false });
+    messages.push({
+      type: "assistant",
+      uuid: "plan-request",
+      parent_tool_use_id: null,
+      message: {
+        content: [{ type: "tool_use", id: "write", name: "mcp__sukuna__timeline_tasks", input }],
+      },
+    });
+    messages.push({
+      type: "user",
+      uuid: "plan-response",
+      parent_tool_use_id: null,
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "write",
+            is_error: toolResult?.isError,
+            content: toolResult?.content,
+          },
+        ],
+      },
+    });
+    await expect
+      .poll(() =>
+        replayTimeline({
+          journal: runner.runtime.store.readTimelineSnapshot((reader) => reader.timelinePlan(id)),
+        }).tasks.map(({ title }) => title),
+      )
+      .toEqual(["Claude の計画"]);
+    messages.push(turnResult("automatic-end"));
+    await expect.poll(() => runner.runtime.activeTurnSeq(id)).toBeUndefined();
+    expect(await finishedRead()).toEqual({});
+  } finally {
+    messages.close();
+    await server?.instance.close();
+    await runner.shutdown();
+    database.close();
+    removeTempHome(home);
+  }
 });

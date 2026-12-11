@@ -127,9 +127,12 @@ export class RecapSession {
     const { controller } = this.conversation;
     const right = controller.right.current;
     const route = parseRoute(controller.options.url ?? "/");
-    const issueTimeline =
-      right && isTimelineView(right.view) && route.kind === "issue" && right.target === route.id;
-    if (this.position.recent && !issueTimeline && right?.view !== "thread") void this.open(false);
+    const timeline =
+      right &&
+      isTimelineView(right.view) &&
+      (right.target === this.conversation.id ||
+        (route.kind === "issue" && right.target === route.id));
+    if (this.position.recent && !timeline && right?.view !== "thread") void this.open(false);
   }
   private findLine(position: number | null, lines = this.conversation.bodyLines()): number | null {
     const seq = position === null ? null : this.conversation.bodySeqFrom(position);

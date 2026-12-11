@@ -138,6 +138,7 @@ export const runnerNoticeSchema = z.discriminatedUnion("kind", [
         "status_line",
         "title",
         "stage",
+        "timeline",
       ]),
     ),
   }),

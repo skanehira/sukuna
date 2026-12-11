@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { replayTimeline } from "./replay";
-import { formatProgress } from "./tree";
+import { replayTimeline, timelineJournal } from "./timeline-replay";
+import { formatProgress } from "./timeline-tree";
 
 describe("タイムラインの復元", () => {
   it("末端の単位変更を祖先すべての割合と操作順の履歴に伝える", () => {
     const timeline = replayTimeline({
-      version: 1,
       reports: [],
       journal: [
         {
@@ -44,7 +43,6 @@ describe("タイムラインの復元", () => {
   });
   it("丸め境界の計算をメモ変更では保ち、子の重み変更後は新しい境界へ更新する", () => {
     const timeline = replayTimeline({
-      version: 1,
       reports: [],
       journal: [
         {
@@ -94,7 +92,6 @@ describe("タイムラインの復元", () => {
     "重み$completedの丸め境界で割合と履歴と表示をプラグインに合わせる",
     ({ completed, split, value, text }) => {
       const timeline = replayTimeline({
-        version: 1,
         reports: [],
         journal: [
           {
@@ -119,7 +116,6 @@ describe("タイムラインの復元", () => {
   );
   it("単位と重みの変更と子の削除を操作順に親の割合と履歴へ反映する", () => {
     const timeline = replayTimeline({
-      version: 1,
       reports: [],
       journal: [
         {
@@ -216,7 +212,6 @@ describe("タイムラインの復元", () => {
     "$shape の正常な計画を復元し全タスクと末端を返す",
     ({ shape, count }) => {
       const timeline = replayTimeline({
-        version: 1,
         reports: [],
         journal: [
           {
@@ -258,24 +253,26 @@ describe("タイムラインの復元", () => {
   it("時刻順に復元し深さ優先のタスクと親の変更履歴、報告を返す", () => {
     expect(
       replayTimeline({
-        version: 1,
-        journal: [
-          {
-            at: 20,
-            toolUseId: "update",
-            agentId: "agent",
-            ops: [{ op: "update", id: "child", status: "completed", note: "完了" }],
-          },
-          {
-            at: 10,
-            toolUseId: "add",
-            ops: [
-              { op: "add", id: "root", title: "計画" },
-              { op: "add", id: "other" },
-              { op: "add", id: "child", parent: "root", done: [1, 2], description: "説明" },
-            ],
-          },
-        ],
+        journal: timelineJournal(
+          [],
+          [
+            {
+              at: 20,
+              toolUseId: "update",
+              agentId: "agent",
+              ops: [{ op: "update", id: "child", status: "completed", note: "完了" }],
+            },
+            {
+              at: 10,
+              toolUseId: "add",
+              ops: [
+                { op: "add", id: "root", title: "計画" },
+                { op: "add", id: "other" },
+                { op: "add", id: "child", parent: "root", done: [1, 2], description: "説明" },
+              ],
+            },
+          ],
+        ),
         reports: [
           { at: 1, text: "古い報告" },
           { at: 180001, text: "新しい報告" },
@@ -433,7 +430,6 @@ describe("タイムラインの復元", () => {
 
   it("進行中の木を優先し無ければ最後に追加した木を選ぶ", () => {
     const timeline = replayTimeline({
-      version: 1,
       journal: [
         {
           at: 0,
@@ -454,7 +450,6 @@ describe("タイムラインの復元", () => {
 
   it("完了と未着手の子が混在する進行中の木も最新の未着手の木より優先する", () => {
     const timeline = replayTimeline({
-      version: 1,
       journal: [
         {
           at: 10,
@@ -475,7 +470,6 @@ describe("タイムラインの復元", () => {
 
 it("完了の単位がない葉の単位を状態から補い、詰まりの変更も親の履歴に残す", () => {
   const result = replayTimeline({
-    version: 1,
     reports: [],
     journal: [
       {
@@ -506,7 +500,6 @@ it("完了の単位がない葉の単位を状態から補い、詰まりの変�
 
 it("無効な操作を履歴へ入れず後続の有効な更新を適用する", () => {
   const result = replayTimeline({
-    version: 1,
     reports: [],
     journal: [
       {
@@ -538,7 +531,6 @@ it("無効な操作を履歴へ入れず後続の有効な更新を適用する"
 
 it("項目の省略ではメモを残し、親の題名だけの更新も履歴へ反映する", () => {
   const result = replayTimeline({
-    version: 1,
     reports: [],
     journal: [
       {
@@ -565,4 +557,75 @@ it("項目の省略ではメモを残し、親の題名だけの更新も履歴�
       { at: 2, title: "新題名" },
     ],
   );
+});
+
+it("移行した操作がなければ旧ツールの成功分を呼び出し順で復元する", () => {
+  const call = (seq: number, id: string, name: string, ops: unknown[]) => ({
+    seq,
+    createdAt: seq,
+    type: "tool_use",
+    payload: { tool_use_id: id, name, input: { ops } },
+  });
+  const result = (seq: number, id: string, isError = false) => ({
+    seq,
+    createdAt: seq,
+    type: "tool_result",
+    payload: { tool_use_id: id, is_error: isError },
+  });
+  const timeline = replayTimeline({
+    journal: timelineJournal(
+      [
+        call(1, "add", "timeline_tasks", [{ op: "add", id: "plan" }]),
+        call(2, "update", "mcp__timeline__timeline_tasks", [
+          { op: "update", id: "plan", title: "旧版" },
+        ]),
+        result(3, "update"),
+        result(4, "add"),
+        call(5, "failed", "timeline_tasks", [{ op: "remove", id: "plan" }]),
+        result(6, "failed", true),
+      ],
+      [
+        { at: 1, toolUseId: "empty-import", ops: [] },
+        { at: 2, toolUseId: "invalid-import", ops: [{ op: "unknown", id: "plan" }] },
+      ],
+    ),
+  });
+  expect(timeline.tasks.map(({ id, title }) => [id, title])).toEqual([["plan", "旧版"]]);
+});
+
+it("計画の成功順・壊れた操作・後から記録したサブエージェントを反映する", () => {
+  const name = "mcp__sukuna__timeline_tasks";
+  const call = (seq: number, id: string, parent: string | null, ops: unknown[]) => ({
+    seq,
+    createdAt: seq,
+    type: "tool_use",
+    payload: { tool_use_id: id, name, parent_tool_use_id: parent, input: { ops } },
+  });
+  const result = (seq: number, id: string) => ({
+    seq,
+    createdAt: seq,
+    type: "tool_result",
+    payload: { tool_use_id: id, is_error: false },
+  });
+  const records = [
+    call(1, "update", "agent-tool", [
+      { op: "unknown", id: "plan" },
+      { op: "update", id: "plan", title: "書き出し" },
+    ]),
+    call(2, "add", null, [{ op: "add", id: "plan", title: "CSV" }]),
+    result(3, "add"),
+    result(4, "update"),
+    result(5, "update"),
+    {
+      seq: 6,
+      createdAt: 6,
+      type: "subagent_started",
+      payload: { task_id: "agent-1", agent_tool_use_id: "agent-tool" },
+    },
+  ];
+  const plan = replayTimeline({ journal: timelineJournal(records) });
+  expect(plan.history.map(({ at, title, agentId }) => [at, title, agentId])).toEqual([
+    [1, "書き出し", "agent-1"],
+    [2, "CSV", null],
+  ]);
 });

@@ -11,9 +11,14 @@ export function fork(
   return withConversationAdmission(this, id, "thread", callerCancelled, async (admitted) => {
     if (admitted.sessionId === null) return err(conflict());
     await this.restoreWorktree(id);
-    const parent = this.store.get(id) ?? admitted;
-    if (parent.sessionId === null) return err(conflict());
-    const forked = await this.options.agent.fork(parent.sessionId, {
+    const snapshot = this.store.readTimelineSnapshot((reader) => {
+      const parent = reader.get(id) ?? admitted;
+      if (parent.sessionId === null) return null;
+      return { parent, sessionId: parent.sessionId, timelineSeed: reader.timelinePlan(id) };
+    });
+    if (snapshot === null) return err(conflict());
+    const { parent, sessionId, timelineSeed } = snapshot;
+    const forked = await this.options.agent.fork(sessionId, {
       dir: parent.cwd,
       provider: parent.provider,
     });
@@ -27,6 +32,7 @@ export function fork(
       issueId: parent.issueId,
       parentConversationId: id,
       sessionId: forked.value.sessionId,
+      timelineSeed,
       callerCancelled,
     });
   });

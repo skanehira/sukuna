@@ -8,6 +8,8 @@ import { codexProtocol } from "./codex-protocol";
 
 type RpcId = string | number;
 
+export class CodexRpcResponseError extends Error {}
+
 export type CodexRpcEvents = {
   notification(method: string, params: unknown): void;
   request(id: RpcId, method: string, params: unknown): Promise<unknown>;
@@ -149,7 +151,10 @@ export class CodexRpc implements CodexConnection {
       if (frame.id === undefined) return;
       const pending = this.pending.get(frame.id);
       if (!pending) return;
-      pending.receive(frame.result, frame.error ? new Error(frame.error.message) : undefined);
+      pending.receive(
+        frame.result,
+        frame.error ? new CodexRpcResponseError(frame.error.message) : undefined,
+      );
     } catch (error) {
       this.events.warn("Codex の app-server の行を読めませんでした。", error);
     }

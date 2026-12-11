@@ -161,8 +161,19 @@ export default defineConfig({
     },
     runner: {
       consumer: "server",
-      input: "src/runner/main.ts",
-      build: { outDir: "dist/runner" },
+      input: {
+        main: "src/runner/main.ts",
+        "timeline-mcp-relay": "src/runner/timeline-mcp-relay.mjs",
+      },
+      build: {
+        outDir: "dist/runner",
+        rolldownOptions: {
+          output: {
+            entryFileNames: ({ name }) =>
+              name === "timeline-mcp-relay" ? "[name].mjs" : "[name].js",
+          },
+        },
+      },
     },
   },
 
