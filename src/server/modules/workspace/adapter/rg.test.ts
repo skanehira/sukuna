@@ -1,7 +1,44 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
+import { tmpdir } from "node:os";
 import { expect, it } from "vite-plus/test";
 import { createRg } from "./rg";
+
+it("rg の一覧にないパスだけを調べて Git が無視しないリンクを補う", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "sukuna-rg-"));
+  try {
+    execFileSync("git", ["init", "--quiet"], { cwd });
+    writeFileSync(join(cwd, ".gitignore"), "ignored-link\n");
+    writeFileSync(join(cwd, "listed.txt"), "file\n");
+    writeFileSync(join(cwd, "replaced.txt"), "old file\n");
+    symlinkSync("listed.txt", join(cwd, "ignored-link"));
+    execFileSync("git", ["add", "-f", "--", "listed.txt", "replaced.txt", "ignored-link"], { cwd });
+    unlinkSync(join(cwd, "replaced.txt"));
+    symlinkSync("missing.txt", join(cwd, "replaced.txt"));
+    symlinkSync("listed.txt", join(cwd, "untracked-link"));
+    const inspected: string[] = [];
+    const search = createRg(undefined, undefined, undefined, (path) => {
+      inspected.push(relative(cwd, path));
+      return lstat(path);
+    });
+
+    const result = await search.files(cwd);
+
+    expect(result._unsafeUnwrap()).toEqual([
+      ".gitignore",
+      "listed.txt",
+      "replaced.txt",
+      "untracked-link",
+    ]);
+    expect(inspected.sort()).toEqual(["ignored-link", "replaced.txt", "untracked-link"]);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
 
 const early = { path: "src/z.ts", line: 2, col: 0, text: "hit before deadline" };
 const earlier = { path: "src/a.ts", line: 3, col: 0, text: "hit collected first" };

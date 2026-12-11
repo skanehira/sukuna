@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { Readable } from "node:stream";
+import type { Stats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -29,7 +30,13 @@ const searchClock: SearchClockPort = {
   },
 };
 
-async function symlinkNames(cwd: string): Promise<string[]> {
+type InspectPath = (path: string) => Promise<Stats>;
+
+async function symlinkNames(
+  cwd: string,
+  listed: ReadonlySet<string>,
+  inspect: InspectPath,
+): Promise<string[]> {
   const paths = await runCommand(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -37,11 +44,11 @@ async function symlinkNames(cwd: string): Promise<string[]> {
   );
   const candidates = paths.stdout
     .split("\0")
-    .filter((path) => path && !path.split("/").includes(".git"));
+    .filter((path) => path && !listed.has(path) && !path.split("/").includes(".git"));
   const links = (
     await Promise.all(
       candidates.map(async (path) => {
-        const info = await lstat(join(cwd, path)).catch(() => undefined);
+        const info = await inspect(join(cwd, path)).catch(() => undefined);
         return info?.isSymbolicLink() ? path : undefined;
       }),
     )
@@ -74,6 +81,7 @@ export function createRg(
   clock: SearchClockPort = searchClock,
   environment: NodeJS.ProcessEnv = process.env,
   start: StartContentSearch = startContentSearch,
+  inspect: InspectPath = lstat,
 ): SearchPort {
   const env = Object.fromEntries(
     Object.entries(environment).filter(([name]) => name !== "RIPGREP_CONFIG_PATH"),
@@ -95,14 +103,15 @@ export function createRg(
         child.on("close", (code) =>
           resolve(
             code === 0 || code === 1
-              ? ok(stdout.split("\0").filter(Boolean).sort())
+              ? ok(stdout.split("\0").filter(Boolean))
               : err({ code: "internal", message: "ファイルの一覧を取得できませんでした" }),
           ),
         );
       });
       if (listed.isErr()) return listed;
-      const links = await symlinkNames(cwd);
-      return ok([...new Set([...listed.value, ...links])].sort());
+      const names = new Set(listed.value);
+      for (const link of await symlinkNames(cwd, names, inspect)) names.add(link);
+      return ok([...names].sort());
     },
     content: (cwd, query) =>
       new Promise((resolve) => {

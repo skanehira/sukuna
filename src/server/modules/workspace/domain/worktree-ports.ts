@@ -48,7 +48,10 @@ export type WorktreeSnapshot = {
   issues: WorktreeIssue[];
 };
 export interface WorktreeRepositoryPort {
-  snapshot(projectId: string): Result<WorktreeSnapshot, WorktreeError>;
+  snapshot(
+    projectId: string,
+    issueScope?: "active-worktrees",
+  ): Result<WorktreeSnapshot, WorktreeError>;
   find(id: string, includeRemoved?: boolean): Result<WorktreeRecord, WorktreeError>;
   conversationWorkspace(id: string): Result<ConversationWorkspace | null, WorktreeError>;
   discover(record: WorktreeRecord): Result<WorktreeRecord, WorktreeError>;
