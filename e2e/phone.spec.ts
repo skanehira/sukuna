@@ -136,6 +136,48 @@ test("（US-081）スマホで Markdown の表を開くと、列を揃えた表�
   await capture(page, "表を左に送ると右の列が見え、会話の画面は横に動かない");
 });
 
+test("スマホで会話の差分を横に送っても、追加行と削除行の背景色が右端まで続く", async ({
+  page,
+  request,
+}) => {
+  const started = await request.post("/api/conversations", {
+    data: { projectId: "e2e-shop-api", workspace: { kind: "project" } },
+  });
+  await expect(started).toBeOK();
+  const { conversation } = (await started.json()) as { conversation: { id: string } };
+  await expect(
+    await request.post(`/api/conversations/${conversation.id}/messages`, {
+      data: {
+        text: "スマホで予約の差分を見せて",
+        images: [],
+        mode: "send",
+        clientMessageId: randomUUID(),
+      },
+    }),
+  ).toBeOK();
+
+  await page.goto(`/conversations/${conversation.id}`);
+  const file = page.getByText("reservation.ts", { exact: true });
+  await expect(file).toBeVisible();
+  const scroller = file.locator("xpath=following-sibling::*");
+  await scroller.hover();
+  await page.mouse.wheel(1000, 0);
+  await expect.poll(() => scroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  await capture(page, "会話の差分を右端まで横スクロールした状態");
+
+  const right = await scroller.evaluate((element) => element.getBoundingClientRect().right);
+  for (const code of [/getPreviousReservationWindowForCustomer/, /getReservationWindow\(item\)/]) {
+    const row = scroller.getByText(code).locator("xpath=../..");
+    const background = await row.evaluate((element) => ({
+      right: element.getBoundingClientRect().right,
+      color: getComputedStyle(element).backgroundColor,
+    }));
+    expect(background.color).not.toBe("rgba(0, 0, 0, 0)");
+    expect(background.right).toBeGreaterThanOrEqual(right - 1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollLeft)).toBe(0);
+});
+
 test("（US-081）スマホで AI の発言に Mermaid の図があると、図が描かれ、押すと画面いっぱいに出る", async ({
   page,
   request,

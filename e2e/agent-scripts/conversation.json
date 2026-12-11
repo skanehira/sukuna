@@ -280,6 +280,33 @@
       ]
     },
     {
+      "match": "^スマホで予約の差分を見せて$",
+      "steps": [
+        {
+          "tool": "Edit",
+          "input": { "file_path": "reservation.ts" },
+          "diff": {
+            "path": "reservation.ts",
+            "change": "edit",
+            "hunks": [
+              {
+                "old_start": 12,
+                "old_lines": 2,
+                "new_start": 12,
+                "new_lines": 2,
+                "lines": [
+                  " export function reserve(item: Item) {",
+                  "-  const reservation = createReservationForAvailableInventory(item, getPreviousReservationWindowForCustomer(item.customer));",
+                  "+  const reservation = createReservationForAvailableInventory(item, getReservationWindow(item));"
+                ]
+              }
+            ]
+          }
+        },
+        { "end": "success" }
+      ]
+    },
+    {
       "match": "^スマホで予約の流れを図にして$",
       "steps": [
         {
