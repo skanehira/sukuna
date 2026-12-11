@@ -122,6 +122,16 @@ describe("一覧のボード", () => {
     ).toBe("要対応はありません");
   });
 
+  it("カードの題名にインラインコードと強調を表示する", async () => {
+    const title = "#43 `:resume` で**会話**を探す";
+    mount(inboxFixture(board({ implementing: [{ ...implementing, title }] })));
+    const option = await screen.findByRole("option", { name: /^#43 / });
+
+    expect(within(option).getByRole("code").textContent).toBe(":resume");
+    expect(within(option).getByRole("strong").textContent).toBe("会話");
+    expect(option.textContent).toContain("#43 :resume で会話を探す");
+  });
+
   it("（US-078）実装中のカードに、文・進捗の行・進捗の棒の順で欄を出し、その下に最後にしたことを出す", async () => {
     mount(inboxFixture(board({ implementing: [implementing] })));
     await screen.findByText("#43 注文 CSV", { exact: true });
