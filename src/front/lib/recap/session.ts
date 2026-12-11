@@ -69,7 +69,10 @@ export class RecapSession {
     const uses = new Map<string, ToolUseEvent>();
     for (const event of events)
       if (event.type === "tool_use") uses.set(event.payload.tool_use_id, event);
-    const visibleEvents = events.filter(
+    this.position = openPosition(
+      events,
+      this.opening.lastReadSeq,
+      data.conversation.runState === "working",
       (event) =>
         this.conversation.shownInBody(event.seq) &&
         (event.type === "question" ||
@@ -78,11 +81,6 @@ export class RecapSession {
             use: event.type === "tool_result" ? uses.get(event.payload.tool_use_id) : undefined,
             follows: true,
           }).some(canPlaceCursor)),
-    );
-    this.position = openPosition(
-      visibleEvents,
-      this.opening.lastReadSeq,
-      data.conversation.runState === "working",
     );
     this.conversation.unreadSeq = this.position.unreadSeq;
     if (this.main) this.conversation.bind(this.main);

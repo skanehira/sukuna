@@ -13,6 +13,7 @@ function matchedPairs(
 ): [number, number][] | null {
   const n = beforeEnd - start;
   const m = afterEnd - start;
+  if (Math.abs(n - m) > CHANGED_LINES_LIMIT) return null;
   const limit = Math.min(n + m, CHANGED_LINES_LIMIT);
   const offset = limit + 1;
   const furthest = new Int32Array(2 * limit + 3);

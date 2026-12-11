@@ -25,6 +25,7 @@ import type {
   InboxProject,
   InboxSnapshot,
 } from "../domain/ports";
+import { projectRelations, type ProjectRelations } from "../domain/project-relations";
 import { threadAnswersPrefix } from "../domain/status-text";
 import { refreshRow } from "./refresh-row";
 
@@ -37,24 +38,26 @@ export function projectCards(
   deps: InboxDependencies,
   flowPaused: boolean,
 ): PlacedCard[] {
+  const relations = projectRelations(project);
   return [...project.conversations.filter((c) => c.kind === "chat"), ...project.issues].flatMap(
     (target) => {
-      const placed = placeCard(project, target, deps, flowPaused);
+      const placed = placeCard(relations, target, deps, flowPaused);
       return placed === null ? [] : [placed];
     },
   );
 }
 
 function placeCard(
-  project: InboxProject,
+  relations: ProjectRelations,
   target: InboxConversation | InboxIssue,
   deps: InboxDependencies,
   flowPaused: boolean,
 ): PlacedCard | null {
+  const { project } = relations;
   const issue = "state" in target ? target : null;
   const chat = issue === null ? (target as InboxConversation) : null;
   const category = stageCategory(chat?.stage ?? null);
-  const row = refreshRow(project, target, deps, flowPaused);
+  const row = refreshRow(relations, target, deps, flowPaused);
   const placement = boardPlacement(
     issue === null ? "conversation" : "issue",
     issue?.state ?? null,
@@ -62,10 +65,10 @@ function placeCard(
     { category, closed: chat?.closedAt != null },
   );
   if (placement === null) return null;
-  const conversation = chat ?? assignedConversation(issue!, project);
+  const conversation = chat ?? assignedConversation(issue!, relations);
   const closed = placement.sign === "done" || placement.sign === "withdrawn";
-  const threadAnswers = row?.threadAnswers ?? threadAnswerCount(conversation, project);
-  const children = issue === null ? [] : project.issues.filter((i) => i.parentId === issue.id);
+  const threadAnswers = row?.threadAnswers ?? threadAnswerCount(conversation, relations);
+  const children = issue === null ? [] : (relations.childrenByIssue.get(issue.id) ?? []);
   return {
     column: placement.column,
     conversationId: conversation?.id ?? null,
@@ -86,7 +89,7 @@ function placeCard(
         row !== null
           ? row.status.slice(threadAnswersPrefix(row.threadAnswers, row.reason).length)
           : placement.column === "waiting"
-            ? readyStatus(issue!, project, flowPaused)
+            ? readyStatus(issue!, relations, flowPaused)
             : "",
       notice: row?.notice ?? "",
       stage:
@@ -100,7 +103,7 @@ function placeCard(
       priority: issue?.priority ?? null,
       lastActivityAt:
         row?.lastActivityAt ??
-        (chat === null ? issueLastActivity(issue!, project) : lastActivity(chat, project)),
+        (chat === null ? issueLastActivity(issue!, relations) : lastActivity(chat, relations)),
       closedAt: closed ? (issue ?? chat!).closedAt : null,
       threadAnswers,
       activity: row?.activity ?? null,
@@ -185,14 +188,15 @@ function findKeptWorktree(
   return kept === undefined ? null : { id: kept.id, path: kept.path };
 }
 
-function readyStatus(issue: InboxIssue, project: InboxProject, flowPaused: boolean): string {
-  if (project.issues.some((i) => i.parentId === issue.id)) return "子の完了を待つ";
-  const dependencies = project.dependencies
-    .filter((d) => d.issueId === issue.id)
-    .flatMap((d) => project.issues.filter((i) => i.id === d.dependsOnId && i.state !== "done"))
+function readyStatus(issue: InboxIssue, relations: ProjectRelations, flowPaused: boolean): string {
+  const { project } = relations;
+  if (relations.childrenByIssue.has(issue.id)) return "子の完了を待つ";
+  const dependencies = (relations.dependenciesByIssue.get(issue.id) ?? [])
+    .map((d) => relations.issuesById.get(d.dependsOnId))
+    .filter((i): i is InboxIssue => i !== undefined && i.state !== "done")
     .sort((a, b) => a.number - b.number);
   if (dependencies[0]) return `#${dependencies[0].number} の完了を待つ`;
-  const parent = project.issues.find((i) => i.id === issue.parentId);
+  const parent = issue.parentId === null ? undefined : relations.issuesById.get(issue.parentId);
   if (
     parent &&
     (["design", "design_review"].includes(parent.state) ||

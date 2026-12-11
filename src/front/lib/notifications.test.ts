@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { createBrowserNotifications, createNotificationCenter } from "./notifications";
-import { InboxApiError, InboxStore, createInboxApi } from "./inbox-store";
-import type { InboxCard, InboxResponse } from "../../shared/inbox/schema";
+import { InboxApiError, InboxStore, createInboxApi, type InboxApi } from "./inbox-store";
+import type { InboxCard, ProjectsResponse } from "../../shared/inbox/schema";
 import { board, card } from "./inbox.test-support";
 
 function row(section: InboxCard["section"], unread: boolean): InboxCard {
@@ -13,11 +13,23 @@ function row(section: InboxCard["section"], unread: boolean): InboxCard {
     lastActivityAt: 0,
   });
 }
-function data(rows: InboxCard[]): InboxResponse {
-  return board({
-    urgent: rows.filter((r) => r.section === "decision" || r.section === "instruction"),
-    reply: rows.filter((r) => r.section === "working"),
-  });
+function data(rows: InboxCard[]): ProjectsResponse {
+  return {
+    urgent: rows
+      .filter((r) => r.section === "decision" || r.section === "instruction")
+      .map(({ key, kind, id, project, title, sign, unread, issue }) => ({
+        key,
+        kind,
+        id,
+        project,
+        title,
+        sign,
+        unread,
+        issue: issue === null ? null : { number: issue.number, state: issue.state },
+      })),
+    projects: [],
+    homeTerminals: [],
+  };
 }
 function timers() {
   return {
@@ -29,10 +41,12 @@ function timers() {
 }
 
 function fixture({
-  inbox,
+  projects,
+  inbox = async () => board({}),
   title = () => {},
 }: {
-  inbox: (query: { project?: string; closed: boolean }) => Promise<InboxResponse>;
+  projects: () => Promise<ProjectsResponse>;
+  inbox?: InboxApi["inbox"];
   title?: (value: string) => void;
 }) {
   const app = createBrowserNotifications({ title });
@@ -40,7 +54,7 @@ function fixture({
   const store = new InboxStore(
     {
       inbox,
-      projects: async () => ({ urgent: [], projects: [], homeTerminals: [] }),
+      projects,
     },
     {
       ...timers(),
@@ -60,27 +74,62 @@ function fixture({
   };
 }
 
+it("ボードを開いていなくてもツリーの取得だけでタブの未読件数を表示する", async () => {
+  const titles: string[] = [];
+  const notifications = createBrowserNotifications({ title: (title) => titles.push(title) });
+  const inbox = vi.fn(async () => board({}));
+  const store = new InboxStore(
+    {
+      inbox,
+      projects: async () => data([row("decision", true)]),
+    },
+    { ...timers(), now: () => 0, storage: { getItem: () => null, setItem: () => {} } },
+    notifications.updateTitle,
+  );
+  try {
+    await store.reload();
+
+    expect(titles).toEqual(["(1) sukuna"]);
+    expect(inbox).not.toHaveBeenCalled();
+  } finally {
+    store.dispose();
+  }
+});
+
 it("未読の判断待ちと指示待ちだけをタイトルに数え、更新を1秒にまとめる", async () => {
   vi.useFakeTimers();
-  let inbox = data([
+  const entries = [
     row("decision", true),
     row("instruction", true),
     row("instruction", false),
     row("working", true),
-  ]);
+  ].map((entry, index) => ({ ...entry, id: `c${index}`, key: `conversation:c${index}` }));
+  let snapshot: ProjectsResponse = {
+    ...data(entries),
+    projects: [
+      {
+        ...entries[0].project,
+        flowPaused: false,
+        counts: { decision: 1, instruction: 2, working: 1 },
+        conversations: entries.map(({ id, title, sign, unread }) => ({ id, title, sign, unread })),
+        issues: [],
+        terminals: [],
+      },
+    ],
+  };
   const titles: string[] = [];
   let reads = 0;
   const app = fixture({
-    inbox: async () => {
+    projects: async () => {
       reads++;
-      return inbox;
+      return snapshot;
     },
     title: (title) => titles.push(title),
   });
   try {
     await app.reload();
     expect({ reads, titles }).toEqual({ reads: 1, titles: ["(2) sukuna"] });
-    inbox = data([row("decision", false)]);
+    snapshot = data([row("decision", false)]);
     app.receive({ topic: "inbox", seq: 1, type: "changed", payload: {} });
     app.receive({ topic: "inbox", seq: 2, type: "changed", payload: {} });
     await vi.advanceTimersByTimeAsync(999);
@@ -100,10 +149,10 @@ it.each(["reload", "changed"] as const)(
     const titles: string[] = [];
     let reads = 0;
     const app = fixture({
-      inbox: createInboxApi(async () => {
+      projects: createInboxApi(async () => {
         if (++reads === 1) return new Response("一時停止", { status: 503 });
         return Response.json(data([row("decision", true)]));
-      }).inbox,
+      }).projects,
       title: (title) => titles.push(title),
     });
     try {
@@ -133,7 +182,7 @@ it.each([
     let intermittent = true;
     const titles: string[] = [];
     const app = fixture({
-      inbox: async () => {
+      projects: async () => {
         reads++;
         if (intermittent) throw new InboxApiError("failure", "取得失敗", status);
         return data([row("decision", true)]);
@@ -158,7 +207,7 @@ it("破棄すると予約した再試行を止める", async () => {
   vi.useFakeTimers();
   let reads = 0;
   const app = fixture({
-    inbox: async () => {
+    projects: async () => {
       reads++;
       throw new InboxApiError("runner_unavailable", "一時停止", 503);
     },
@@ -175,38 +224,38 @@ it("破棄すると予約した再試行を止める", async () => {
   }
 });
 
-it("背景の未読件数と表示中の一覧が同じGETを使い、画面を離れても件数を更新する", async () => {
+it("背景の未読件数と表示中のツリーが同じGETを使い、画面を離れても件数を更新する", async () => {
   vi.useFakeTimers();
   const titles: string[] = [];
   let rows = data([row("decision", true)]);
-  const inbox = vi.fn(async () => rows);
-  const app = fixture({ inbox, title: (title) => titles.push(title) });
+  const projects = vi.fn(async () => rows);
+  const app = fixture({ projects, title: (title) => titles.push(title) });
   try {
-    const unsubscribe = app.store.inbox.subscribe(() => {});
-    await app.store.inbox.load();
-    expect(inbox).toHaveBeenCalledTimes(1);
-    expect(app.store.inbox.snapshot().data).toEqual(rows);
+    const unsubscribe = app.store.projects.subscribe(() => {});
+    await app.store.projects.load();
+    expect(projects).toHaveBeenCalledTimes(1);
+    expect(app.store.projects.snapshot().data).toEqual(rows);
     expect(titles).toEqual(["(1) sukuna"]);
 
     rows = data([row("decision", true), row("instruction", true)]);
     app.receive({ topic: "inbox", seq: 1, type: "changed", payload: {} });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(inbox).toHaveBeenCalledTimes(2);
-    expect(app.store.inbox.snapshot().data).toEqual(rows);
+    expect(projects).toHaveBeenCalledTimes(2);
+    expect(app.store.projects.snapshot().data).toEqual(rows);
     expect(titles).toEqual(["(1) sukuna", "(2) sukuna"]);
     unsubscribe();
 
     rows = data([]);
     app.receive({ topic: "inbox", seq: 2, type: "changed", payload: {} });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(inbox).toHaveBeenCalledTimes(3);
+    expect(projects).toHaveBeenCalledTimes(3);
     expect(titles.at(-1)).toBe("sukuna");
 
     rows = data([row("instruction", true)]);
-    const unsubscribeAgain = app.store.inbox.subscribe(() => {});
-    await app.store.inbox.load();
-    expect(inbox).toHaveBeenCalledTimes(4);
-    expect(app.store.inbox.snapshot().data).toEqual(rows);
+    const unsubscribeAgain = app.store.projects.subscribe(() => {});
+    await app.store.projects.load();
+    expect(projects).toHaveBeenCalledTimes(4);
+    expect(app.store.projects.snapshot().data).toEqual(rows);
     expect(titles.at(-1)).toBe("(1) sukuna");
     unsubscribeAgain();
   } finally {
@@ -218,24 +267,24 @@ it("背景の未読件数と表示中の一覧が同じGETを使い、画面を�
 it("接続前の取得を待ったあとの読み直しも、一時503から回復する", async () => {
   vi.useFakeTimers();
   const titles: string[] = [];
-  let finishFirst: (value: InboxResponse) => void = () => {};
-  const first = new Promise<InboxResponse>((resolve) => {
+  let finishFirst: (value: ProjectsResponse) => void = () => {};
+  const first = new Promise<ProjectsResponse>((resolve) => {
     finishFirst = resolve;
   });
-  const inbox = vi
+  const projects = vi
     .fn(async () => data([row("decision", true)]))
     .mockReturnValueOnce(first)
     .mockRejectedValueOnce(new InboxApiError("runner_unavailable", "一時停止", 503));
-  const app = fixture({ inbox, title: (value) => titles.push(value) });
+  const app = fixture({ projects, title: (value) => titles.push(value) });
   try {
-    const unsubscribe = app.store.inbox.subscribe(() => {});
+    const unsubscribe = app.store.projects.subscribe(() => {});
     const reloading = app.reload();
     finishFirst(data([]));
     await reloading;
-    expect(inbox).toHaveBeenCalledTimes(2);
+    expect(projects).toHaveBeenCalledTimes(2);
     expect(titles).toEqual(["sukuna"]);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(inbox).toHaveBeenCalledTimes(3);
+    expect(projects).toHaveBeenCalledTimes(3);
     expect(titles).toEqual(["sukuna", "(1) sukuna"]);
     unsubscribe();
   } finally {
@@ -248,7 +297,8 @@ it("（US-034）通知を消しても、一覧の要対応のカードとタブ�
   let reads = 0;
   const titles: string[] = [];
   const app = fixture({
-    inbox: async () => {
+    inbox: async () => board({ urgent: [row("decision", true)] }),
+    projects: async () => {
       reads++;
       return data([row("decision", true)]);
     },
@@ -262,8 +312,12 @@ it("（US-034）通知を消しても、一覧の要対応のカードとタブ�
     id: () => "local",
   });
   try {
-    await app.reload();
+    const unsubscribe = app.store.inbox.subscribe(() => {});
+    await app.store.inbox.load();
+    await app.store.projects.load();
     const before = app.store.inbox.snapshot();
+    expect(before.data).toEqual(board({ urgent: [row("decision", true)] }));
+    unsubscribe();
     center.receive({
       topic: "app",
       seq: 1,

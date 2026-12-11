@@ -616,7 +616,8 @@ export class SqliteConversationStore implements ConversationStore {
       const call = this.sqlite
         .prepare(
           `SELECT seq, payload FROM conversation_events
-           WHERE conversation_id=? AND type='tool_use' AND json_extract(payload, '$.tool_use_id')=?
+           WHERE conversation_id=? AND type='tool_use' AND json_valid(payload)
+             AND json_extract(payload, '$.tool_use_id')=?
            ORDER BY seq LIMIT 1`,
         )
         .get(id, callId) as { seq: number; payload: string } | undefined;
@@ -630,7 +631,7 @@ export class SqliteConversationStore implements ConversationStore {
       const result = this.sqlite
         .prepare(
           `SELECT seq FROM conversation_events
-           WHERE conversation_id=? AND type='tool_result'
+           WHERE conversation_id=? AND type='tool_result' AND json_valid(payload)
              AND json_extract(payload, '$.tool_use_id')=? AND json_extract(payload, '$.is_error')=0
            ORDER BY seq LIMIT 1`,
         )
@@ -706,7 +707,9 @@ export class SqliteConversationStore implements ConversationStore {
     return Boolean(
       this.sqlite
         .prepare(
-          "SELECT 1 FROM conversation_events WHERE conversation_id = ? AND type = 'tool_use' AND json_extract(payload, '$.tool_use_id') = ? AND json_extract(payload, '$.name') IN ('Agent', 'Task')",
+          `SELECT 1 FROM conversation_events
+           WHERE conversation_id = ? AND type = 'tool_use' AND json_valid(payload)
+             AND json_extract(payload, '$.tool_use_id') = ? AND json_extract(payload, '$.name') IN ('Agent', 'Task')`,
         )
         .get(id, toolUseId),
     );
@@ -715,7 +718,9 @@ export class SqliteConversationStore implements ConversationStore {
     if (result.type !== "tool_result") return false;
     const use = this.sqlite
       .prepare(
-        "SELECT seq, payload FROM conversation_events WHERE conversation_id = ? AND type = 'tool_use' AND json_extract(payload, '$.tool_use_id') = ? ORDER BY seq DESC LIMIT 1",
+        `SELECT seq, payload FROM conversation_events
+         WHERE conversation_id = ? AND type = 'tool_use' AND json_valid(payload)
+           AND json_extract(payload, '$.tool_use_id') = ? ORDER BY seq DESC LIMIT 1`,
       )
       .get(id, result.payload.tool_use_id) as { seq: number; payload: string } | undefined;
     if (!use) return false;
@@ -938,15 +943,24 @@ export class SqliteConversationStore implements ConversationStore {
       );
       if (previous) return { result: "queued", queuedId: previous.queuedId };
     }
-    for (const e of this.events(id)) {
-      if (e.createdAt < since || e.type !== "user_message") continue;
-      const receipt = e.payload.client_receipts?.find(
+    const messages = this.sqlite
+      .prepare(
+        "SELECT seq,payload FROM conversation_events WHERE conversation_id=? AND type='user_message' AND created_at>=? ORDER BY seq",
+      )
+      .all(id, since) as { seq: number; payload: string }[];
+    for (const message of messages) {
+      const event = eventSchema.parse({
+        type: "user_message",
+        payload: JSON.parse(message.payload),
+      });
+      if (event.type !== "user_message") continue;
+      const receipt = event.payload.client_receipts?.find(
         (r) => r.client_id === clientId && r.received_at >= since,
       );
       if (receipt)
         return receipt.result === "queued"
           ? { result: "queued", queuedId: receipt.queued_id }
-          : { result: "delivered", seq: e.seq };
+          : { result: "delivered", seq: message.seq };
     }
     return null;
   }

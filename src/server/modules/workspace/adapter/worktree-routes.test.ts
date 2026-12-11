@@ -518,6 +518,39 @@ describe("worktree API", () => {
     ]);
   });
 
+  it("worktree 一覧は別の issue や削除済み worktree の履歴を読まず、対象の issue を表示する", async () => {
+    const path = add("issue-42");
+    issue();
+    record("w", path, "issue-42", "flow", "i");
+    record("removed", join(cwd, "removed"), "removed", "flow", "removed-issue");
+    database.sqlite.prepare("UPDATE worktrees SET removed_at = 1 WHERE id = 'removed'").run();
+    database.sqlite
+      .prepare(
+        `INSERT INTO issues (id, project_id, number, title, state, created_at, updated_at)
+         VALUES ('unused-issue', 'p', 43, '追加作業', 'ready', 0, 0),
+                ('removed-issue', 'p', 44, '終了した作業', 'done', 0, 0)`,
+      )
+      .run();
+    database.sqlite
+      .prepare(
+        `INSERT INTO issue_events (issue_id, seq, type, payload, created_at)
+         VALUES ('unused-issue', 1, 'design_pr_created', '{', 0),
+                ('removed-issue', 1, 'design_pr_created', '{', 0)`,
+      )
+      .run();
+
+    const response = await request("/api/projects/p/worktrees");
+
+    expect(response.status).toBe(200);
+    expect(worktreeListSchema.parse(await response.json()).worktrees.at(1)).toEqual(
+      row("issue-42", {
+        id: "w",
+        origin: "flow",
+        issue: { id: "i", number: 42, title: "予約 API", state: "ready" },
+      }),
+    );
+  });
+
   it("フォルダの無い worktree は一覧に missing を出し、削除時だけ prune する", async () => {
     const path = add("missing");
     record("w", path, "missing");

@@ -61,7 +61,7 @@ export async function describeWorktree(
 }
 
 export async function listWorktrees(projectId: string, deps: WorktreeDependencies) {
-  const snapshot = deps.repository.snapshot(projectId);
+  const snapshot = deps.repository.snapshot(projectId, "active-worktrees");
   if (snapshot.isErr()) return err(snapshot.error);
   const listed = await deps.git.list(snapshot.value.project.path);
   if (listed.isErr()) return err(listed.error);

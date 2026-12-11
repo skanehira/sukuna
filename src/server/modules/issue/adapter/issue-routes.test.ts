@@ -449,6 +449,66 @@ describe("issue API とランナー", () => {
     }
     expect(f.db.select().from(issues).all()).toEqual(before);
   });
+  it("詳細と一覧は同じプロジェクトの親と依存先を返し、詳細は子と依存元も番号順に返す", async () => {
+    f.db
+      .insert(projects)
+      .values({
+        id: "other-project",
+        name: "別のプロジェクト",
+        path: `${f.home}/other`,
+        defaultBranch: "main",
+      })
+      .run();
+    f.addIssue("target", 5, { title: "選択中", body: "本文", parentId: "z-parent" });
+    f.addIssue("a-child", 8, { parentId: "target" });
+    f.addIssue("z-child", 3, { parentId: "target" });
+    f.addIssue("a-dependency", 9);
+    f.addIssue("z-parent", 2, { state: "done", body: "親の本文" });
+    f.addIssue("other", 1, { parentId: "external" });
+    f.addIssue("external", 4, { projectId: "other-project", parentId: "target" });
+    f.depend("target", "a-dependency");
+    f.depend("a-child", "target");
+    f.depend("target", "z-parent");
+    f.depend("z-child", "target");
+    f.depend("target", "external");
+    f.depend("external", "target");
+
+    const detail = await f.request("/api/issues/target");
+    const list = await f.request("/api/projects/p/issues?q=選択中");
+    const other = await f.request("/api/issues/other");
+
+    const relation = {
+      parent: { id: "z-parent", number: 2, title: "z-parent", state: "done" as const },
+      dependsOn: [
+        { id: "z-parent", number: 2, title: "z-parent", state: "done" as const },
+        { id: "a-dependency", number: 9, title: "a-dependency", state: "triage" as const },
+      ],
+    };
+    const children = [
+      { id: "z-child", number: 3, title: "z-child", state: "triage" as const },
+      { id: "a-child", number: 8, title: "a-child", state: "triage" as const },
+    ];
+    const issue = expectedIssue({
+      id: "target",
+      number: 5,
+      title: "選択中",
+      body: "本文",
+      ...relation,
+      children,
+      dependents: children,
+    });
+    const {
+      body: _body,
+      children: _children,
+      dependents: _dependents,
+      conversations: _conversations,
+      comments: _comments,
+      ...summary
+    } = issue;
+    expect(await detail.json()).toEqual({ issue });
+    expect(await list.json()).toEqual({ items: [summary], nextCursor: null });
+    expect(await other.json()).toEqual({ issue: expectedIssue({ id: "other", title: "other" }) });
+  });
   it("一覧は状態と語で絞り、番号の降順でcursorを返す", async () => {
     f.addIssue("a", 1, { title: "対象", state: "draft" });
     f.addIssue("b", 2, { title: "対象", priority: "high" });

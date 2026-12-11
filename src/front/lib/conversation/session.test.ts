@@ -18,7 +18,11 @@ const event = (seq: number): Event => ({
   type: "assistant_text",
   payload: { text: `発言${seq}`, parent_tool_use_id: null },
 });
-function fixture(view: "conversation" | "stock-thread" = "conversation", now = () => 0) {
+function fixture(
+  view: "conversation" | "stock-thread" = "conversation",
+  now = () => 0,
+  { bind = true }: { bind?: boolean } = {},
+) {
   const data: Snapshot = {
     conversation: {
       id: "c1",
@@ -125,7 +129,7 @@ function fixture(view: "conversation" | "stock-thread" = "conversation", now = (
     { clientId: "tab", id: () => `message-${++nextId}`, now, schedule: () => () => {} },
     { view },
   );
-  session.bind(handle);
+  if (bind) session.bind(handle);
   return {
     data,
     events,
@@ -281,6 +285,37 @@ function deferred() {
   });
   return { promise, resolve };
 }
+
+it("会話の詳細が届く前に履歴を取り始め、そろったら発言を表示する", async () => {
+  const f = fixture();
+  const detail = deferred();
+  f.api.get = async () => {
+    await detail.promise;
+    return f.data;
+  };
+
+  const loading = f.session.load();
+  const requested = [...f.afters];
+  detail.resolve();
+  await loading;
+
+  expect(requested).toEqual([0]);
+  expect(f.shown()).toEqual(["AI", "発言1"]);
+});
+
+it("最初の履歴を取った直後に発言が保存されたら、詳細にある番号まで取得してから開く", async () => {
+  const f = fixture();
+  f.data.conversation.lastSeq = 2;
+  f.api.events = async (_id, after) => ({
+    events: after === 0 ? [event(1)] : [event(2)].filter((record) => record.seq > after),
+    lastSeq: 2,
+    hasMore: false,
+  });
+
+  await f.session.load();
+
+  expect(f.shown()).toEqual(["AI", "発言1", "AI", "発言2"]);
+});
 
 it("ファイルを読んでいる間に別タブで保存した指示を、相談の入力欄に残す", async () => {
   const f = fixture();
@@ -1781,6 +1816,51 @@ const instruction = (seq: number, text: string): Event => ({
   type: "user_message",
   payload: { text, images: [], origin: "developer" },
 });
+it("画面を出す前の履歴でも、同じ呼び出しIDの結果を最初のツールに結び付けて表示する", async () => {
+  const f = fixture("conversation", undefined, { bind: false });
+  f.events.splice(
+    0,
+    f.events.length,
+    instruction(1, "調べて"),
+    toolUse(2, "tool", "mcp__sukuna__issue_create", {}),
+    toolUse(3, "tool", "Read", { file_path: "/project/a.ts" }),
+    toolResult(4, "tool", '{"number":42}'),
+  );
+  f.data.conversation.lastSeq = 4;
+
+  await f.session.load();
+
+  const summary = f.session.bodyLines().find((line) => line.id === "tools:2");
+  expect(summary?.seqs).toEqual([2, 3, 4]);
+  await summary?.open?.();
+  expect(f.session.bodyLines().find((line) => line.text === "● issue_create()")?.target).toEqual({
+    url: "/issues/42",
+  });
+});
+
+it("画面のない会話を並行して読み直しても、先に終わった取得から本文を読める", async () => {
+  const f = fixture("conversation", undefined, { bind: false });
+  const firstPage = deferred();
+  let reads = 0;
+  const events = [
+    toolUse(1, "read", "Read", { file_path: "/project/a.ts" }),
+    toolResult(2, "read", "結果"),
+  ];
+  f.data.conversation.lastSeq = 2;
+  f.api.events = async () => {
+    if (++reads === 1) await firstPage.promise;
+    return { events, lastSeq: 2, hasMore: false };
+  };
+
+  const first = f.session.load();
+  await f.session.load();
+  const lines = f.session.bodyLines().map((line) => line.text);
+  firstPage.resolve();
+  await first;
+
+  expect(lines).toEqual(["AI", "▸ ツールの実行を表示 (1 件)"]);
+});
+
 async function resultFixture(events: Event[]) {
   const f = fixture();
   f.events.splice(0, f.events.length, ...events);

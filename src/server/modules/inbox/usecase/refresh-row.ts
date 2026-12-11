@@ -1,12 +1,8 @@
 import { lastActionInTurn, toolTarget } from "../../../../shared/activity/last-action";
 import { resolveStage, objectOf } from "../../../../shared/activity/stage";
 import type { InboxRow } from "../../../../shared/inbox/schema";
-import type {
-  InboxConversation,
-  InboxDependencies,
-  InboxIssue,
-  InboxProject,
-} from "../domain/ports";
+import type { InboxConversation, InboxDependencies, InboxIssue } from "../domain/ports";
+import type { ProjectRelations } from "../domain/project-relations";
 import {
   assignedConversation,
   childThreads,
@@ -21,15 +17,16 @@ import { conversationSection, issueSection, threadNeedsDecision } from "../domai
 import { statusText, type StatusContext } from "../domain/status-text";
 
 export function refreshRow(
-  project: InboxProject,
+  relations: ProjectRelations,
   target: InboxConversation | InboxIssue,
   deps: InboxDependencies,
   flowPaused: boolean,
 ): InboxRow | null {
+  const { project } = relations;
   const issue = "state" in target ? target : null;
   const conversation =
-    issue === null ? (target as InboxConversation) : assignedConversation(issue, project);
-  const threads = childThreads(conversation, project);
+    issue === null ? (target as InboxConversation) : assignedConversation(issue, relations);
+  const threads = childThreads(conversation, relations);
   const attention = threads.find((t) => threadNeedsDecision(conversationFacts(t)));
   const placement =
     issue === null
@@ -41,7 +38,7 @@ export function refreshRow(
           attention !== undefined,
         );
   if (placement === null) return null;
-  const threadAnswers = threadAnswerCount(conversation, project);
+  const threadAnswers = threadAnswerCount(conversation, relations);
   const context = conversation === null ? {} : conversationStatus(conversation, deps);
   const stopped = issue?.events.findLast(
     (e) => e.type === "state_changed" && objectOf(e.payload).to === "stopped",
@@ -103,8 +100,8 @@ export function refreshRow(
     priority: issue?.priority ?? null,
     lastActivityAt:
       issue === null
-        ? lastActivity(target as InboxConversation, project)
-        : issueLastActivity(issue, project),
+        ? lastActivity(target as InboxConversation, relations)
+        : issueLastActivity(issue, relations),
     threadAnswers,
     activity,
     waitingAlive: waiting

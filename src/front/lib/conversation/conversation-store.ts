@@ -126,22 +126,28 @@ export class ConversationStore {
   }
   async read(current?: () => boolean): Promise<boolean> {
     const replay = this.replay;
-    await this.refresh(false, current);
-    if (current && !current()) return false;
     let after = this.contiguousSeq;
-    let more = true;
-    while (more) {
-      const page = await this.api.events(this.id, after);
+    let [, page] = await Promise.all([
+      this.refresh(false, current),
+      this.api.events(this.id, after),
+    ]);
+    const snapshotSeq = this.state.data?.conversation.lastSeq ?? 0;
+    let firstPage = true;
+    for (;;) {
       if (current && !current()) return false;
       for (const event of [...page.events].sort((a, b) => a.seq - b.seq)) this.receiveEvent(event);
-      more = page.hasMore;
       const next = page.events.at(-1)?.seq ?? after;
-      if (more && next <= after) throw new Error("会話の続きが読み込めませんでした");
-      after = next;
+      const needsCatchUp = firstPage && this.contiguousSeq < snapshotSeq;
+      if (!page.hasMore && !needsCatchUp) {
+        if (replay?.through === Infinity) replay.through = next;
+        await this.refreshProviderBoundary(current);
+        return !current || current();
+      }
+      if (page.hasMore && next <= after) throw new Error("会話の続きが読み込めませんでした");
+      after = page.hasMore ? next : this.contiguousSeq;
+      firstPage = false;
+      page = await this.api.events(this.id, after);
     }
-    if (replay?.through === Infinity) replay.through = after;
-    await this.refreshProviderBoundary(current);
-    return !current || current();
   }
   private async refreshProviderBoundary(current?: () => boolean): Promise<void> {
     while (

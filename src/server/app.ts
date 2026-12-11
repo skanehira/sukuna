@@ -27,6 +27,7 @@ import type { MessageDependencies } from "./modules/conversation/domain/message-
 import { createMessageHandler } from "./modules/conversation/adapter/message-routes";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { allowsRequestAuthority } from "./network-access";
 import { isReadOnlyHttpMethod, type HealthResponse } from "../shared/api";
 import {
@@ -118,6 +119,11 @@ export function createApp(options: AppOptions): Hono {
       409,
     );
   });
+  const compressJson = compress({ contentTypeFilter: /^application\/json\b/i });
+  app.use("/api/conversations/:id/events", compressJson);
+  app.use("/api/inbox", compressJson);
+  app.use("/api/projects", compressJson);
+  app.use("/api/projects/:id/issues", compressJson);
   if (options.conversations)
     app.route(
       "/api",
@@ -178,6 +184,22 @@ export function createApp(options: AppOptions): Hono {
   if (options.clientDir !== undefined) {
     const serveClient = serveStatic({ root: options.clientDir });
     const serveIndex = serveStatic({ root: options.clientDir, path: "index.html" });
+    app.use("*", async (c, next) => {
+      await next();
+      if (!c.res.ok) return;
+      if (c.res.headers.get("Content-Type")?.startsWith("text/html")) {
+        c.header("Cache-Control", "no-cache");
+      } else if (/^\/assets\/[^/]+-[\w-]{8}\.[\w.]+$/.test(c.req.path)) {
+        c.header("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    });
+    app.use("/assets/*", compress());
+    app.use("/assets/*", async (c, next) => {
+      await next();
+      // Hono の圧縮は本文がある応答で配信形式を選ぶ。HEAD ではファイルを開かず、空の本文で判定する。
+      if (c.req.method === "HEAD" && c.res.status === 200 && c.res.body === null)
+        c.res = new Response("", c.res);
+    });
     app.use("*", serveClient);
     app.get("*", async (c, next) => {
       const path = c.req.path;

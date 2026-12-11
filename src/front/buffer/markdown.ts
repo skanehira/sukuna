@@ -95,8 +95,10 @@ function messageImageSpans(state: EditorState): ImageSpan[] {
   return spans;
 }
 
-const bufferChanged = (tr: Transaction) =>
-  tr.docChanged || tr.startState.field(bufferField) !== tr.state.field(bufferField);
+const linesChanged = (before: EditorState, after: EditorState) =>
+  before.field(bufferField).lines !== after.field(bufferField).lines;
+
+const bufferChanged = (tr: Transaction) => tr.docChanged || linesChanged(tr.startState, tr.state);
 
 export const messageMarkdown = [
   mermaidField(messageMermaid, bufferChanged),
@@ -116,7 +118,7 @@ export const messageMarkdown = [
           update.docChanged ||
           update.selectionSet ||
           update.viewportChanged ||
-          update.startState.field(bufferField) !== update.state.field(bufferField)
+          linesChanged(update.startState, update.state)
         )
           this.decorations = build(update.view, this.layout);
       }

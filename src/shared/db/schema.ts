@@ -127,6 +127,11 @@ export const conversationEvents = sqliteTable(
       table.type,
       table.seq,
     ),
+    index("conversation_events_conversation_id_type_tool_use_id_seq_index")
+      .on(table.conversationId, table.type, sql`json_extract(payload, '$.tool_use_id')`, table.seq)
+      .where(
+        sql`(${table.type} = 'tool_use' OR ${table.type} = 'tool_result') AND json_valid(${table.payload})`,
+      ),
     uniqueIndex("conversation_events_conversation_id_sdk_uuid_unique")
       .on(table.conversationId, table.sdkUuid)
       .where(sql`${table.sdkUuid} is not null`),
@@ -169,26 +174,35 @@ export const drafts = sqliteTable("drafts", {
   updatedBy: text("updated_by").notNull(),
 });
 
-export const queuedInstructions = sqliteTable("queued_instructions", {
-  id: text("id").primaryKey(),
-  conversationId: text("conversation_id")
-    .notNull()
-    .references(() => conversations.id, { onDelete: "cascade" }),
-  text: text("text").notNull(),
-  images: text("images", { mode: "json" })
-    .$type<string[]>()
-    .notNull()
-    .default(sql`'[]'`),
-  position: integer("position").notNull(),
-  stockItemId: text("stock_item_id"),
-  deliveryContext: text("delivery_context", { mode: "json" }).$type<QueueDeliveryContext>(),
-  clientId: text("client_id"),
-  createdAt: integer("created_at").notNull(),
-  timelineAnchors: text("timeline_anchors", { mode: "json" }).$type<TimelineAnchor[]>(),
-  timelineComments: text("timeline_comments", { mode: "json" }).$type<
-    { task_id: string; text: string }[]
-  >(),
-});
+export const queuedInstructions = sqliteTable(
+  "queued_instructions",
+  {
+    id: text("id").primaryKey(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    text: text("text").notNull(),
+    images: text("images", { mode: "json" })
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'`),
+    position: integer("position").notNull(),
+    stockItemId: text("stock_item_id"),
+    deliveryContext: text("delivery_context", { mode: "json" }).$type<QueueDeliveryContext>(),
+    clientId: text("client_id"),
+    createdAt: integer("created_at").notNull(),
+    timelineAnchors: text("timeline_anchors", { mode: "json" }).$type<TimelineAnchor[]>(),
+    timelineComments: text("timeline_comments", { mode: "json" }).$type<
+      { task_id: string; text: string }[]
+    >(),
+  },
+  (table) => [
+    index("queued_instructions_conversation_id_position_index").on(
+      table.conversationId,
+      table.position,
+    ),
+  ],
+);
 
 export const pendingAnswers = sqliteTable(
   "pending_answers",
@@ -225,16 +239,20 @@ export const stockItems = sqliteTable(
   ],
 );
 
-export const questions = sqliteTable("questions", {
-  id: text("id").primaryKey(),
-  conversationId: text("conversation_id")
-    .notNull()
-    .references(() => conversations.id, { onDelete: "cascade" }),
-  seq: integer("seq").notNull(),
-  kind: text("kind").$type<QuestionKind>().notNull(),
-  text: text("text").notNull(),
-  answered: integer("answered", { mode: "boolean" }).notNull().default(false),
-});
+export const questions = sqliteTable(
+  "questions",
+  {
+    id: text("id").primaryKey(),
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    kind: text("kind").$type<QuestionKind>().notNull(),
+    text: text("text").notNull(),
+    answered: integer("answered", { mode: "boolean" }).notNull().default(false),
+  },
+  (table) => [index("questions_conversation_id_seq_index").on(table.conversationId, table.seq)],
+);
 
 export const issues = sqliteTable(
   "issues",
@@ -262,6 +280,12 @@ export const issues = sqliteTable(
   },
   (table) => [
     index("issues_project_id_state_index").on(table.projectId, table.state),
+    index("issues_parent_id_index")
+      .on(table.parentId)
+      .where(sql`${table.parentId} is not null`),
+    index("issues_created_conversation_id_index")
+      .on(table.createdConversationId)
+      .where(sql`${table.createdConversationId} is not null`),
     uniqueIndex("issues_project_id_number_unique").on(table.projectId, table.number),
     uniqueIndex("issues_project_id_github_number_unique")
       .on(table.projectId, table.githubNumber)
@@ -279,7 +303,10 @@ export const issueDependencies = sqliteTable(
       .notNull()
       .references(() => issues.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.issueId, table.dependsOnId] })],
+  (table) => [
+    primaryKey({ columns: [table.issueId, table.dependsOnId] }),
+    index("issue_dependencies_depends_on_id_issue_id_index").on(table.dependsOnId, table.issueId),
+  ],
 );
 
 export const issueEvents = sqliteTable(
@@ -310,6 +337,7 @@ export const worktrees = sqliteTable(
     removedAt: integer("removed_at"),
   },
   (table) => [
+    index("worktrees_project_id_path_index").on(table.projectId, table.path),
     uniqueIndex("worktrees_project_id_path_unique")
       .on(table.projectId, table.path)
       .where(sql`${table.removedAt} is null`),
@@ -323,16 +351,29 @@ export const prSnapshots = sqliteTable("pr_snapshots", {
   fetchedAt: integer("fetched_at").notNull(),
 });
 
-export const notifications = sqliteTable("notifications", {
-  id: text("id").primaryKey(),
-  targetKind: text("target_kind").notNull(),
-  targetId: text("target_id").notNull(),
-  reason: text("reason").notNull(),
-  title: text("title").notNull(),
-  body: text("body").notNull(),
-  createdAt: integer("created_at").notNull(),
-  dismissedAt: integer("dismissed_at"),
-});
+export const notifications = sqliteTable(
+  "notifications",
+  {
+    id: text("id").primaryKey(),
+    targetKind: text("target_kind").notNull(),
+    targetId: text("target_id").notNull(),
+    reason: text("reason").notNull(),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    createdAt: integer("created_at").notNull(),
+    dismissedAt: integer("dismissed_at"),
+  },
+  (table) => [
+    index("notifications_target_kind_target_id_created_at_index").on(
+      table.targetKind,
+      table.targetId,
+      table.createdAt,
+    ),
+    index("notifications_undismissed_created_at_id_index")
+      .on(table.createdAt, table.id)
+      .where(sql`${table.dismissedAt} is null`),
+  ],
+);
 
 export const pushSubscriptions = sqliteTable("push_subscriptions", {
   id: text("id").primaryKey(),
