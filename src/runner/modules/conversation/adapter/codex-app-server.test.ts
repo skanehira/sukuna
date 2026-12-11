@@ -666,6 +666,100 @@ it("開始が期限まで分からない停止の要求は、後から始まっ�
   }
 });
 
+it.each([
+  { target: "最初の番", fallback: false, backgroundOnly: false },
+  { target: "送り直し先の番", fallback: true, backgroundOnly: false },
+  { target: "子の番", fallback: false, backgroundOnly: true },
+])(
+  "停止期限と同時に $target が始まると、割り込みを送らず失敗を返す",
+  async ({ fallback, backgroundOnly }) => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const steering = deferred<void>();
+    const steered = deferred<void>();
+    const interrupted = deferred<void>();
+    const starting = deferred<void>();
+    const started = deferred<{ turn: { id: string } }>();
+    const { agent, connections } = setup({
+      "turn/steer": async () => {
+        steering.resolve();
+        await steered.promise;
+        throw new Error("no active turn");
+      },
+      "turn/start": () => {
+        starting.resolve();
+        return started.promise;
+      },
+      "turn/interrupt": (params) => {
+        if ((params as { turnId: string }).turnId === "old") interrupted.resolve();
+        return {};
+      },
+      "thread/backgroundTerminals/list": (params) => ({
+        data: [{ processId: `term-${(params as { threadId: string }).threadId}` }],
+        nextCursor: null,
+      }),
+    });
+    const session = agent.open(settings);
+    try {
+      await session.initialized?.();
+      const { events, calls } = connections[0];
+      notify(events, "turn/completed", {
+        threadId: "child",
+        turn: { id: "previous-child", status: "completed" },
+      });
+      if (fallback) notify(events, "turn/started", { turn: { id: "old" } });
+      session.send({ text: "指示", images: [] });
+      await (fallback ? steering.promise : starting.promise);
+
+      const beganAt = Date.now();
+      const stopping = (backgroundOnly ? session.stopBackgroundTasks() : session.interrupt()).then(
+        () => "ok",
+        (error: Error) => error.message,
+      );
+      if (fallback) {
+        await interrupted.promise;
+        notify(events, "turn/completed", { turn: { id: "old", status: "interrupted" } });
+      } else {
+        await Promise.resolve();
+      }
+      vi.setSystemTime(beganAt + 5_000);
+      if (fallback) {
+        steered.resolve();
+        await starting.promise;
+      }
+      notify(events, "turn/started", {
+        threadId: backgroundOnly ? "child" : "thread",
+        turn: { id: "next" },
+      });
+
+      expect({
+        result: await stopping,
+        interrupts: calls.filter(({ method }) => method === "turn/interrupt"),
+        terminals: calls.filter(({ method }) => method === "thread/backgroundTerminals/terminate"),
+      }).toEqual({
+        result: "5 秒たっても届きませんでした",
+        interrupts: fallback
+          ? [{ method: "turn/interrupt", params: { threadId: "thread", turnId: "old" } }]
+          : [],
+        terminals: [
+          {
+            method: "thread/backgroundTerminals/terminate",
+            params: { threadId: "thread", processId: "term-thread" },
+          },
+          {
+            method: "thread/backgroundTerminals/terminate",
+            params: { threadId: "child", processId: "term-child" },
+          },
+        ],
+      });
+    } finally {
+      steered.resolve();
+      started.resolve({ turn: { id: "next" } });
+      session.close();
+      vi.useRealTimers();
+    }
+  },
+);
+
 it("停止済みの番の開始応答が遅れても、次の指示を届けて今の番を止める", async () => {
   const requested = deferred<void>();
   const previous = deferred<{ turn: { id: string } }>();
@@ -829,4 +923,353 @@ it("利用枠の警告状態と戻る時刻が同じでも、変わった使用�
     { kind: "rate_limit", status: "allowed" },
     { kind: "usage_windows", fiveHour: { percent: 47, resetsAt: 600_000 } },
   ]);
+});
+
+it.each([
+  { window: "同じ窓", duration: 300, resetsAt: 1000, sevenDay: null },
+  {
+    window: "別の窓",
+    duration: 10080,
+    resetsAt: 600,
+    sevenDay: { percent: 100, resetsAt: 600_000 },
+  },
+])(
+  "初期化中に受けた利用枠と動作中に受けた利用枠から、$window の受信順で戻る時刻を決める",
+  async ({ duration, resetsAt, sevenDay }) => {
+    const heldModel = deferred<{ data: (typeof model)[]; nextCursor: null }>();
+    const requested = deferred<void>();
+    let modelReads = 0;
+    const { agent, connections } = setup({
+      "model/list": () => {
+        if (++modelReads === 2) {
+          requested.resolve();
+          return heldModel.promise;
+        }
+        return { data: [model], nextCursor: null };
+      },
+    });
+    const active = agent.open(settings);
+    const opening = agent.open({ ...settings, context: { ...context, conversationId: "other" } });
+    const output = active.output[Symbol.asyncIterator]();
+    try {
+      await active.initialized?.();
+      await output.next();
+      await output.next();
+      await requested.promise;
+      notify(connections[1].events, "account/rateLimits/updated", {
+        rateLimits: { primary: { usedPercent: 100, windowDurationMins: duration, resetsAt: 600 } },
+      });
+      notify(connections[0].events, "account/rateLimits/updated", {
+        rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1000 } },
+      });
+      expect((await output.next()).value).toMatchObject({
+        kind: "usage_windows",
+        fiveHour: { percent: 100, resetsAt: 1_000_000 },
+        sevenDay,
+      });
+      expect((await output.next()).value).toMatchObject({ kind: "rate_limit", resetsAt: 1000 });
+      heldModel.resolve({ data: [model], nextCursor: null });
+      await opening.initialized?.();
+      active.send({ text: "synthetic", images: [], uuid: "probe" });
+      expect((await output.next()).value).toMatchObject({ kind: "prompt_started", uuid: "probe" });
+      notify(connections[0].events, "turn/completed", {
+        turn: {
+          id: "turn",
+          status: "failed",
+          error: { message: "synthetic", codexErrorInfo: "usageLimitExceeded" },
+        },
+      });
+      expect((await output.next()).value).toMatchObject({ kind: "rate_limit", resetsAt });
+    } finally {
+      heldModel.resolve({ data: [model], nextCursor: null });
+      active.close();
+      opening.close();
+    }
+  },
+);
+
+it("送り直した発言の記録に、遅れて終了した前の番の ID を使わない", async () => {
+  const requested = deferred<void>();
+  const next = deferred<{ turn: { id: string } }>();
+  const { agent, connections } = setup({
+    "turn/steer": () => {
+      throw new Error("no active turn");
+    },
+    "turn/start": () => {
+      requested.resolve();
+      return next.promise;
+    },
+  });
+  const session = agent.open(settings);
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    await session.initialized?.();
+    await output.next();
+    await output.next();
+    const { events, calls } = connections[0];
+    notify(events, "turn/started", { turn: { id: "previous" } });
+    expect((await output.next()).value).toMatchObject({ kind: "message_start" });
+    session.send({ text: "synthetic", images: [], uuid: "now" });
+    await requested.promise;
+    expect(calls.find(({ method }) => method === "turn/steer")?.params).toMatchObject({
+      expectedTurnId: "previous",
+    });
+    notify(events, "turn/completed", { turn: { id: "previous", status: "completed" } });
+    notify(events, "turn/started", { turn: { id: "next" } });
+    next.resolve({ turn: { id: "next" } });
+    const eventsSeen = [
+      (await output.next()).value,
+      (await output.next()).value,
+      (await output.next()).value,
+    ];
+    expect(eventsSeen.find(({ kind }) => kind === "prompt_started")).toMatchObject({
+      kind: "prompt_started",
+      uuid: "now",
+      turnId: "next",
+    });
+  } finally {
+    next.resolve({ turn: { id: "next" } });
+    session.close();
+  }
+});
+
+it.each(["通常停止", "タスクだけの停止", "実行を閉じる"])(
+  "%sで親の起動通知だけが届いた子の端末も止める",
+  async (mode) => {
+    const { agent, connections } = setup({
+      "thread/backgroundTerminals/list": (params) => ({
+        data:
+          (params as { threadId: string }).threadId === "child"
+            ? [{ processId: "child-terminal" }]
+            : [],
+        nextCursor: null,
+      }),
+    });
+    const session = agent.open(settings);
+    try {
+      await session.initialized?.();
+      const { events, calls } = connections[0];
+      notify(events, "item/completed", {
+        item: {
+          type: "collabAgentToolCall",
+          id: "spawn",
+          tool: "spawnAgent",
+          status: "completed",
+          receiverThreadIds: ["child"],
+          prompt: "synthetic",
+        },
+      });
+      const output = session.output[Symbol.asyncIterator]();
+      await output.next();
+      await output.next();
+      expect((await output.next()).value).toMatchObject({ kind: "tool_result" });
+      expect((await output.next()).value).toMatchObject({
+        kind: "subagent_started",
+        taskId: "child",
+      });
+      if (mode === "通常停止") await session.interrupt();
+      else if (mode === "タスクだけの停止") await session.stopBackgroundTasks();
+      else {
+        session.close();
+        for (;;) if ((await output.next()).done) break;
+      }
+      expect(
+        calls.filter(({ method }) => method === "thread/backgroundTerminals/terminate"),
+      ).toEqual([
+        {
+          method: "thread/backgroundTerminals/terminate",
+          params: { threadId: "child", processId: "child-terminal" },
+        },
+      ]);
+    } finally {
+      session.close();
+    }
+  },
+);
+
+it("前の番が終了しても、開始を待つ次の番の停止要求を維持する", async () => {
+  const requested = deferred<void>();
+  const next = deferred<{ turn: { id: string } }>();
+  const { agent, connections } = setup({
+    "turn/steer": () => {
+      throw new Error("no active turn");
+    },
+    "turn/start": () => {
+      requested.resolve();
+      return next.promise;
+    },
+    "turn/interrupt": () => ({}),
+  });
+  const session = agent.open(settings);
+  try {
+    await session.initialized?.();
+    const { events, calls } = connections[0];
+    notify(events, "turn/started", { turn: { id: "previous" } });
+    session.send({ text: "synthetic", images: [] });
+    await requested.promise;
+    notify(events, "turn/completed", { turn: { id: "previous", status: "completed" } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const stop = session.interrupt();
+    await Promise.resolve();
+    notify(events, "turn/started", { turn: { id: "previous" } });
+    notify(events, "turn/started", { turn: { id: "next" } });
+    next.resolve({ turn: { id: "next" } });
+    await stop;
+    expect(calls.filter(({ method }) => method === "turn/interrupt")).toEqual([
+      { method: "turn/interrupt", params: { threadId: "thread", turnId: "next" } },
+    ]);
+  } finally {
+    next.resolve({ turn: { id: "next" } });
+    session.close();
+  }
+});
+
+it.each([
+  { outcome: "拒否された発言の送り直し先にも停止を適用する", delivery: "retry" },
+  { outcome: "同じ番に届いたときは一度だけ停止する", delivery: "steer" },
+  { outcome: "先に受けた次の発言も、始まった番を止める", delivery: "queued" },
+  { outcome: "停止の後で受けた別の発言は止めない", delivery: "after" },
+])("途中への送信の応答を待つ間に停止すると、$outcome", async ({ delivery }) => {
+  const steerCalled = deferred<void>();
+  const steerReply = deferred<void>();
+  const oldInterruptCalled = deferred<void>();
+  const oldInterruptReply = deferred<void>();
+  const startCalled = deferred<void>();
+  const startReply = deferred<{ turn: { id: string } }>();
+  const { agent, connections } = setup({
+    "turn/steer": async () => {
+      steerCalled.resolve();
+      await steerReply.promise;
+      if (delivery === "retry") throw new Error("no active turn");
+      return { turnId: "previous" };
+    },
+    "turn/start": () => {
+      startCalled.resolve();
+      return startReply.promise;
+    },
+    "turn/interrupt": async (params) => {
+      if ((params as { turnId: string }).turnId === "previous") {
+        oldInterruptCalled.resolve();
+        await oldInterruptReply.promise;
+      }
+      return {};
+    },
+  });
+  const session = agent.open(settings);
+  try {
+    await session.initialized?.();
+    const { events, calls } = connections[0];
+    notify(events, "turn/started", { turn: { id: "previous" } });
+    session.send({ text: "指示", images: [] });
+    await steerCalled.promise;
+    if (delivery === "queued") session.send({ text: "次の指示", images: [] });
+    const stopping = session.interrupt();
+    if (delivery === "after") session.send({ text: "次の指示", images: [] });
+    await oldInterruptCalled.promise;
+    if (delivery !== "steer")
+      notify(events, "turn/completed", { turn: { id: "previous", status: "interrupted" } });
+    steerReply.resolve();
+    if (delivery !== "steer") {
+      await startCalled.promise;
+      notify(events, "turn/started", { turn: { id: "next" } });
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(calls.filter(({ method }) => method === "turn/interrupt")).toEqual([
+      { method: "turn/interrupt", params: { threadId: "thread", turnId: "previous" } },
+      ...(delivery === "retry" || delivery === "queued"
+        ? [{ method: "turn/interrupt", params: { threadId: "thread", turnId: "next" } }]
+        : []),
+    ]);
+    oldInterruptReply.resolve();
+    await stopping;
+  } finally {
+    steerReply.resolve();
+    startReply.resolve({ turn: { id: "next" } });
+    oldInterruptReply.resolve();
+    session.close();
+  }
+});
+
+it("開始の応答を待つ間に終了した番は、応答で特定して取り消し用の ID と終了を出す", async () => {
+  const requested = deferred<void>();
+  const started = deferred<{ turn: { id: string } }>();
+  const { agent, connections } = setup({
+    "turn/start": () => {
+      requested.resolve();
+      return started.promise;
+    },
+  });
+  const session = agent.open(settings);
+  try {
+    await session.initialized?.();
+    const { events, calls } = connections[0];
+    session.send({ text: "指示", images: [], uuid: "instruction" });
+    await requested.promise;
+    notify(events, "turn/completed", { turn: { id: "prior", status: "completed" } });
+    notify(events, "turn/completed", { turn: { id: "now", status: "interrupted" } });
+    notify(events, "turn/completed", { turn: { id: "older", status: "completed" } });
+    const stop = session.interrupt();
+    started.resolve({ turn: { id: "now" } });
+    await stop;
+    session.close();
+    const output: AgentOutput[] = [];
+    for await (const entry of session.output) output.push(entry);
+    expect(output.slice(2)).toMatchObject([
+      { kind: "prompt_started", uuid: "instruction", turnId: "now" },
+      { kind: "turn_end", subtype: "error_during_execution" },
+    ]);
+    expect(calls.filter(({ method }) => method === "turn/interrupt")).toEqual([]);
+  } finally {
+    started.resolve({ turn: { id: "now" } });
+    session.close();
+  }
+});
+
+it("再開の応答前に届いた子のうち、応答で特定した親に属する端末を閉じる", async () => {
+  const { agent, connections } = setup({
+    "thread/resume": () => {
+      const { events } = connections[0];
+      for (const [threadId, child] of [
+        ["unrelated", "other-child"],
+        ["source", "resumed-child"],
+      ]) {
+        notify(events, "item/completed", {
+          threadId,
+          item: {
+            type: "collabAgentToolCall",
+            id: `spawn-${child}`,
+            tool: "spawnAgent",
+            status: "completed",
+            receiverThreadIds: [child],
+          },
+        });
+      }
+      return { thread: { id: "source" }, model: model.id };
+    },
+    "thread/backgroundTerminals/list": (params) => {
+      const { threadId } = params as { threadId: string };
+      return { data: [{ processId: `process-${threadId}` }], nextCursor: null };
+    },
+  });
+  const session = agent.open({ ...settings, resume: true });
+  try {
+    expect((await session.initialized?.())?.isOk()).toBe(true);
+    await session.stopBackgroundTasks();
+    expect(
+      connections[0].calls.filter(
+        ({ method }) => method === "thread/backgroundTerminals/terminate",
+      ),
+    ).toEqual([
+      {
+        method: "thread/backgroundTerminals/terminate",
+        params: { threadId: "source", processId: "process-source" },
+      },
+      {
+        method: "thread/backgroundTerminals/terminate",
+        params: { threadId: "resumed-child", processId: "process-resumed-child" },
+      },
+    ]);
+  } finally {
+    session.close();
+  }
 });

@@ -2,7 +2,12 @@ import { ChildProcess } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { z } from "zod";
 import { expect, it, vi } from "vite-plus/test";
+import type { OpenParams } from "../domain/agent-port";
+import type { Clock } from "../domain/clock";
+import { CodexAppServer } from "./codex-app-server";
+import { codexProtocol } from "./codex-protocol";
 import { CodexRpc } from "./codex-rpc";
+import { systemClock } from "./system-clock";
 
 function transport() {
   const child = Object.assign(new ChildProcess(), {
@@ -60,4 +65,175 @@ it("壊れた行を警告して読み飛ばし、接続が切れたら待って�
     ["Codex の app-server との接続が閉じました。", "final stderr"],
   ]);
   expect(closed).toHaveBeenCalledTimes(1);
+});
+
+const model = {
+  id: "fake",
+  model: "fake",
+  displayName: "Fake",
+  isDefault: true,
+  supportedReasoningEfforts: [],
+};
+const clock = { now: () => 0, setTimeout: () => () => {} };
+const earlierUsage = {
+  primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 400 },
+  secondary: { usedPercent: 80, windowDurationMins: 10_080, resetsAt: 900 },
+};
+const latestUsage = { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 800 } };
+
+function usageTransport(
+  readLimits: (id: string | number, deliver: (...frames: unknown[]) => void) => void,
+  requestClock: Clock = clock,
+) {
+  const child = Object.assign(new ChildProcess(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+  });
+  const deliver = (...frames: unknown[]) =>
+    child.stdout.write(frames.map((f) => JSON.stringify(f)).join("\n") + "\n");
+  const agent = new CodexAppServer({
+    stateDir: "/synthetic",
+    clock: requestClock,
+    spawn: (_cwd, _flags, events) => new CodexRpc(child, events, requestClock),
+    tools: () => [],
+    harnessIdentity: () => ({ name: "synthetic", version: "1" }),
+    warn: () => {},
+  });
+  child.stdin.on("data", (chunk) => {
+    const { id, method } = codexProtocol.frame.parse(JSON.parse(chunk.toString()));
+    if (id === undefined || method === undefined) return;
+    if (method === "account/rateLimits/read") {
+      readLimits(id, deliver);
+      return;
+    }
+    if (method === "turn/start") {
+      deliver({ id, result: { turn: { id: "turn" } } });
+      setImmediate(() =>
+        deliver({
+          method: "turn/completed",
+          params: {
+            threadId: "thread",
+            turn: {
+              id: "turn",
+              status: "failed",
+              error: { message: "synthetic usage limit", codexErrorInfo: "usageLimitExceeded" },
+            },
+          },
+        }),
+      );
+      return;
+    }
+    const replies: Record<string, unknown> = {
+      initialize: {},
+      "account/read": { account: { type: "chatgpt" }, requiresOpenaiAuth: true },
+      "thread/start": { thread: { id: "thread" }, model: "fake" },
+      "model/list": { data: [model], nextCursor: null },
+      "thread/backgroundTerminals/list": { data: [], nextCursor: null },
+    };
+    if (method in replies) deliver({ id, result: replies[method] });
+  });
+  const params: OpenParams = {
+    provider: "codex",
+    sessionId: "synthetic",
+    resume: false,
+    cwd: "/synthetic",
+    model: null,
+    permissionMode: "default",
+    appendSystemPrompt: "",
+    appTools: [],
+    context: { conversationId: "synthetic", projectId: "synthetic", issueId: null },
+    onQuestion: async () => ({}),
+    onPermission: async () => ({ behavior: "deny", message: "synthetic" }),
+  };
+  return { session: agent.open(params), child, deliver };
+}
+
+const usageNotification = {
+  method: "account/rateLimits/updated",
+  params: { rateLimits: latestUsage },
+};
+
+it("同じ標準出力の塊に入った照会の応答と通知を受信順に利用枠へ反映する", async () => {
+  const { session, child } = usageTransport((id, deliver) =>
+    deliver({ id, result: { rateLimits: earlierUsage } }, usageNotification),
+  );
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    await session.initialized?.();
+    await output.next();
+    await output.next();
+    expect((await session.usageWindows())._unsafeUnwrap()).toMatchObject({
+      fiveHour: { percent: 10, resetsAt: 400_000 },
+      sevenDay: { percent: 80, resetsAt: 900_000 },
+      observation: 1,
+    });
+    expect((await output.next()).value).toMatchObject({
+      kind: "usage_windows",
+      fiveHour: { percent: 100, resetsAt: 800_000 },
+      sevenDay: { percent: 80, resetsAt: 900_000 },
+      observation: 2,
+    });
+    expect((await output.next()).value).toMatchObject({ kind: "rate_limit", resetsAt: 800 });
+    session.send({ text: "synthetic", images: [] });
+    expect((await output.next()).value).toMatchObject({
+      kind: "rate_limit",
+      status: "rejected",
+      resetsAt: 800,
+    });
+  } finally {
+    session.close();
+    child.emit("close", 0, null);
+  }
+});
+
+it.each([
+  { name: "照会が失敗した後の空の応答は通知済みの復帰時刻を保つ", timing: "expired" },
+  { name: "期限に届いた空の応答はタイマーの処理前でも復帰時刻を保つ", timing: "deadline" },
+  { name: "期限内に受け取った空の応答は通知済みの復帰時刻を消す", timing: "timely" },
+])("$name", async ({ timing }) => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  let readRequested!: (id: string | number) => void;
+  const requested = new Promise<string | number>((resolve) => {
+    readRequested = resolve;
+  });
+  const { session, child, deliver } = usageTransport(readRequested, systemClock);
+  const output = session.output[Symbol.asyncIterator]();
+  try {
+    await session.initialized?.();
+    await output.next();
+    await output.next();
+    deliver(usageNotification);
+    expect((await output.next()).value).toMatchObject({ kind: "usage_windows" });
+    expect((await output.next()).value).toMatchObject({ kind: "rate_limit", resetsAt: 800 });
+
+    const read = session.usageWindows();
+    const id = await requested;
+    if (timing === "expired") {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await read).isErr()).toBe(true);
+    } else if (timing === "deadline") vi.setSystemTime(Date.now() + 10_000);
+    else await vi.advanceTimersByTimeAsync(9_999);
+    deliver({ id, result: { rateLimits: {} } });
+    if (timing === "timely")
+      expect((await read)._unsafeUnwrap()).toEqual({
+        available: true,
+        fiveHour: null,
+        sevenDay: null,
+        observation: 2,
+      });
+    else
+      expect((await read)._unsafeUnwrapErr()).toEqual({ message: "10 秒たっても届きませんでした" });
+
+    session.send({ text: "synthetic", images: [] });
+    expect((await output.next()).value).toMatchObject({
+      kind: "rate_limit",
+      status: "rejected",
+      resetsAt: timing === "timely" ? null : 800,
+    });
+  } finally {
+    session.close();
+    child.emit("close", 0, null);
+    vi.useRealTimers();
+  }
 });

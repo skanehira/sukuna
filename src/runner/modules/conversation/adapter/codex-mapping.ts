@@ -298,7 +298,19 @@ export class CodexAccountLimits {
     };
     this.raw = limits;
     const { fiveHour, sevenDay } = codexUsageWindows(this.limits);
-    return { kind: "usage_windows" as const, fiveHour, sevenDay, observation: ++this.observation };
+    return {
+      windows: {
+        kind: "usage_windows" as const,
+        fiveHour,
+        sevenDay,
+        observation: ++this.observation,
+      },
+      rate: this.rate(),
+    };
+  }
+
+  isCurrent(observation: number) {
+    return observation === this.observation;
   }
 
   rate(failure?: "usage" | "credits") {
@@ -349,7 +361,6 @@ export class CodexOutput {
   private turnTokens?: CodexTokens;
   private contextWindow: number | null = null;
 
-  private rate?: Rate;
   private tasks = new Map<string, BackgroundTaskEntry>();
   private finishedTasks = new Set<string>();
   private denials = 0;
@@ -470,7 +481,10 @@ export class CodexOutput {
     return failure ? [this.limits.rate(failure), end] : [end];
   }
 
-  map(event: CodexNotification, activeTurn: string | undefined): AgentOutput[] {
+  map(
+    event: Exclude<CodexNotification, { method: "account/rateLimits/updated" }>,
+    activeTurn: string | undefined,
+  ): AgentOutput[] {
     switch (event.method) {
       case "turn/started":
         this.baseline = this.total;
@@ -504,18 +518,6 @@ export class CodexOutput {
           : [{ kind: "assistant_error", error: event.params.error.message }];
       case "turn/completed":
         return this.finish(event.params.turn);
-      case "account/rateLimits/updated": {
-        if (event.params.rateLimits === null) return [];
-        const windows = this.limits.update(event.params.rateLimits);
-        const next = this.limits.rate();
-        const changed =
-          !this.rate ||
-          this.rate.status !== next.status ||
-          this.rate.resetsAt !== next.resetsAt ||
-          this.rate.errorCode !== next.errorCode;
-        this.rate = next;
-        return changed ? [windows, next] : [windows];
-      }
     }
   }
 }

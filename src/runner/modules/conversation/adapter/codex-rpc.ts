@@ -15,7 +15,7 @@ export type CodexRpcEvents = {
   warn(message: string, error: unknown): void;
 };
 export interface CodexConnection {
-  request<T>(method: string, params: unknown, schema: z.ZodType<T>): Promise<T>;
+  request<T>(method: string, params: unknown, schema: z.ZodType<T>, timeoutMs?: number): Promise<T>;
   notify(method: string, params?: unknown): void;
   close(): Promise<void> | void;
 }
@@ -61,16 +61,15 @@ export function codexErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+export const deadlineError = (ms: number) => new Error(`${ms / 1000} 秒たっても届きませんでした`);
+
 export async function codexDeadline<T>(clock: Clock, ms: number, work: Promise<T>): Promise<T> {
   let cancel = () => {};
   try {
     return await Promise.race([
       work,
       new Promise<never>((_resolve, reject) => {
-        cancel = clock.setTimeout(
-          () => reject(new Error(`${ms / 1000} 秒たっても届きませんでした`)),
-          ms,
-        );
+        cancel = clock.setTimeout(() => reject(deadlineError(ms)), ms);
       }),
     ]);
   } finally {
@@ -82,7 +81,7 @@ export class CodexRpc implements CodexConnection {
   private nextId = 0;
   private pending = new Map<
     RpcId,
-    { resolve(result: unknown): void; reject(error: Error): void }
+    { receive(result: unknown, error?: Error): void; reject(error: Error): void }
   >();
   private failure?: Error;
   private closing?: Promise<void>;
@@ -118,7 +117,6 @@ export class CodexRpc implements CodexConnection {
     if (this.failure) return;
     this.failure = error;
     for (const pending of this.pending.values()) pending.reject(error);
-    this.pending.clear();
     if (!this.closing) {
       this.events.warn("Codex の app-server との接続が閉じました。", this.stderr || error);
       this.events.closed(error);
@@ -151,26 +149,55 @@ export class CodexRpc implements CodexConnection {
       if (frame.id === undefined) return;
       const pending = this.pending.get(frame.id);
       if (!pending) return;
-      this.pending.delete(frame.id);
-      if (frame.error) pending.reject(new Error(frame.error.message));
-      else pending.resolve(frame.result);
+      pending.receive(frame.result, frame.error ? new Error(frame.error.message) : undefined);
     } catch (error) {
       this.events.warn("Codex の app-server の行を読めませんでした。", error);
     }
   }
 
-  async request<T>(method: string, params: unknown, schema: z.ZodType<T>): Promise<T> {
+  async request<T>(
+    method: string,
+    params: unknown,
+    schema: z.ZodType<T>,
+    timeoutMs?: number,
+  ): Promise<T> {
     const id = this.nextId++;
-    const result = await new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
+    return new Promise<T>((resolve, reject) => {
+      const deadline =
+        timeoutMs === undefined
+          ? undefined
+          : { at: this.clock.now() + timeoutMs, error: deadlineError(timeoutMs) };
+      const clear = () => {
+        this.pending.delete(id);
+        cancel?.();
+      };
+      const fail = (error: unknown) => {
+        clear();
+        reject(error);
+      };
+      const cancel =
+        timeoutMs === undefined
+          ? undefined
+          : this.clock.setTimeout(() => fail(deadlineError(timeoutMs)), timeoutMs);
+      this.pending.set(id, {
+        receive: (result, error) => {
+          clear();
+          try {
+            if (deadline && this.clock.now() >= deadline.at) throw deadline.error;
+            if (error) throw error;
+            resolve(schema.parse(result));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        reject: fail,
+      });
       try {
         this.write({ id, method, params });
       } catch (error) {
-        this.pending.delete(id);
-        reject(error);
+        fail(error);
       }
     });
-    return schema.parse(result);
   }
 
   notify(method: string, params?: unknown): void {

@@ -25,6 +25,7 @@ import { codexProtocol, type CodexFileChange, type CodexNotification } from "./c
 import {
   codexDeadline,
   codexErrorMessage,
+  deadlineError,
   type CodexConnection,
   type CodexRpcEvents,
   type SpawnCodex,
@@ -96,25 +97,27 @@ type CodexOptions = {
   previousUsageWindows?(): UsageWindows | null;
 };
 type Send = Parameters<AgentSession["send"]>[0];
+type SessionNotification = Exclude<CodexNotification, { method: "account/rateLimits/updated" }>;
+type UsageUpdate = ReturnType<CodexAccountLimits["update"]>;
 type PendingTurn = {
-  events: CodexNotification[];
+  events: SessionNotification[];
   uuid: Send["uuid"];
   known: Promise<void>;
-  main: Promise<string | undefined>;
+  started: Promise<string | undefined>;
   resolveKnown(): void;
-  resolveMain(id?: string): void;
+  resolveStarted(id?: string): void;
 };
 
 function pendingTurn(uuid: Send["uuid"]): PendingTurn {
   let resolveKnown!: () => void;
-  let resolveMain!: (id?: string) => void;
+  let resolveStarted!: (id?: string) => void;
   const known = new Promise<void>((resolve) => {
     resolveKnown = resolve;
   });
-  const main = new Promise<string | undefined>((resolve) => {
-    resolveMain = resolve;
+  const started = new Promise<string | undefined>((resolve) => {
+    resolveStarted = resolve;
   });
-  return { events: [], uuid, known, main, resolveKnown, resolveMain };
+  return { events: [], uuid, known, started, resolveKnown, resolveStarted };
 }
 
 async function initialize(rpc: CodexConnection): Promise<void> {
@@ -419,13 +422,16 @@ class CodexSession implements AgentSession {
   private rpc?: CodexConnection;
   private threadId?: string;
   private mapper?: CodexOutput;
-  private openingEvents: CodexNotification[] = [];
+  private openingEvents: (SessionNotification | UsageUpdate)[] = [];
+  private lastRate?: UsageUpdate["rate"];
   private subagentTurns = new Map<string, string>();
   private subagentThreads = new Set<string>();
+  private openingSpawns: { threadId: string; children: string[] }[] = [];
   private fileChanges = new Map<string, CodexFileChange[]>();
   private liveSkills?: Promise<ReturnType<typeof commandsFrom>>;
   private turnId?: string;
   private outputTurnId?: string;
+  private seenMainTurns = new Set<string>();
   private pendingStart?: PendingTurn;
   private pendingDeliveries = new Set<PendingTurn>();
   private deliveries = Promise.resolve();
@@ -533,6 +539,8 @@ class CodexSession implements AgentSession {
           codexProtocol.open,
         );
     this.threadId = opened.thread.id;
+    for (const { threadId, children } of this.openingSpawns.splice(0))
+      this.trackSpawnedThreads(threadId, children);
     if (params.resumeAt?.turnId) {
       for await (const turn of pages(
         rpc,
@@ -608,7 +616,10 @@ class CodexSession implements AgentSession {
       pluginErrors,
     });
     this.queue.push({ kind: "effort", level: opened.reasoningEffort ?? null });
-    for (const event of this.openingEvents.splice(0)) this.emit(event);
+    for (const event of this.openingEvents.splice(0)) {
+      if ("windows" in event) this.emitUsage(event);
+      else this.emit(event);
+    }
   }
 
   async initialized() {
@@ -626,31 +637,66 @@ class CodexSession implements AgentSession {
     const result = codexProtocol.notification.safeParse({ method, params });
     if (!result.success) return;
     const event = result.data;
+    if (event.method === "account/rateLimits/updated") {
+      if (event.params.rateLimits === null) return;
+      const update = this.limits.update(event.params.rateLimits);
+      if (this.mapper) this.emitUsage(update);
+      else this.openingEvents.push(update);
+      return;
+    }
     if (event.method === "item/started" && event.params.item.type === "fileChange")
       this.fileChanges.set(
         `${event.params.threadId}:${event.params.item.id}`,
         event.params.item.changes,
       );
-    if (event.method === "item/completed" && event.params.item.type === "fileChange")
-      this.fileChanges.delete(`${event.params.threadId}:${event.params.item.id}`);
+    if (event.method === "item/completed") {
+      const { threadId, item } = event.params;
+      if (item.type === "fileChange") this.fileChanges.delete(`${threadId}:${item.id}`);
+      if (
+        item.type === "collabAgentToolCall" &&
+        item.tool === "spawnAgent" &&
+        item.status !== "failed"
+      )
+        this.trackSpawnedThreads(threadId, item.receiverThreadIds);
+    }
     this.trackActiveTurns(event);
     const pending = this.pendingStart;
-    if (pending && event.method !== "account/rateLimits/updated") {
-      pending.events.push(event);
+    if (pending) {
       if (
         (event.method === "turn/started" || event.method === "turn/completed") &&
-        event.params.threadId === this.threadId
-      )
+        event.params.threadId === this.threadId &&
+        this.seenMainTurns.has(event.params.turn.id)
+      ) {
+        if (event.method === "turn/completed") this.emit(event);
+        return;
+      }
+      pending.events.push(event);
+      if (event.method === "turn/started" && event.params.threadId === this.threadId)
         this.confirmStart(pending, event.params.turn.id);
     } else if (this.mapper) this.emit(event);
-    else if (
-      event.method === "thread/tokenUsage/updated" ||
-      event.method === "account/rateLimits/updated"
-    )
-      this.openingEvents.push(event);
+    else if (event.method === "thread/tokenUsage/updated") this.openingEvents.push(event);
   }
 
-  private trackActiveTurns(event: CodexNotification) {
+  private emitUsage({ windows, rate }: UsageUpdate) {
+    this.queue.push(windows);
+    if (!this.limits.isCurrent(windows.observation)) return;
+    const previous = this.lastRate;
+    this.lastRate = rate;
+    if (
+      !previous ||
+      previous.status !== rate.status ||
+      previous.resetsAt !== rate.resetsAt ||
+      previous.errorCode !== rate.errorCode
+    )
+      this.queue.push(rate);
+  }
+
+  private trackSpawnedThreads(threadId: string, children: string[]) {
+    if (!this.threadId) this.openingSpawns.push({ threadId, children });
+    else if (threadId === this.threadId) for (const id of children) this.subagentThreads.add(id);
+  }
+
+  private trackActiveTurns(event: SessionNotification) {
     if (event.method !== "turn/started" && event.method !== "turn/completed") return;
     const { threadId, turn } = event.params;
     if (!this.threadId) return;
@@ -662,9 +708,9 @@ class CodexSession implements AgentSession {
       } else if (this.subagentTurns.get(threadId) === turn.id) {
         this.subagentTurns.delete(threadId);
       }
-    } else if (event.method === "turn/started") {
+    } else if (event.method === "turn/started" && !this.seenMainTurns.has(turn.id)) {
       this.turnId = turn.id;
-    } else if (this.turnId === turn.id) {
+    } else if (event.method === "turn/completed" && this.turnId === turn.id) {
       this.turnId = undefined;
     }
   }
@@ -673,26 +719,37 @@ class CodexSession implements AgentSession {
     this.pendingStart = undefined;
     if (pending.uuid !== undefined)
       this.queue.push({ kind: "prompt_started", uuid: pending.uuid, turnId });
+    this.turnId = turnId;
     this.outputTurnId = turnId;
-    pending.resolveMain(turnId);
+    this.seenMainTurns.add(turnId);
+    pending.resolveStarted(turnId);
     pending.resolveKnown();
-    for (const event of pending.events) this.emit(event);
+    for (const event of pending.events) {
+      if (event.method === "turn/completed" && event.params.turn.id !== turnId) continue;
+      this.emit(event);
+    }
   }
 
-  private emit(event: CodexNotification) {
+  private emit(event: SessionNotification) {
     const mapper = this.mapper;
     if (!mapper || ("threadId" in event.params && event.params.threadId !== this.threadId)) return;
-    if (event.method === "turn/started") this.outputTurnId = event.params.turn.id;
-    if (
-      event.method === "turn/completed" &&
-      event.params.turn.error?.codexErrorInfo === "unauthorized"
-    ) {
-      this.fail(new Error(codexLoginError));
-      return;
+    if (event.method === "turn/started" || event.method === "turn/completed") {
+      const { turn } = event.params;
+      if (this.outputTurnId !== turn.id && this.seenMainTurns.has(turn.id)) return;
+      if (event.method === "turn/completed" && this.outputTurnId && this.outputTurnId !== turn.id)
+        return;
+      this.seenMainTurns.add(turn.id);
+      if (event.method === "turn/started") this.outputTurnId = turn.id;
+      else if (event.params.turn.error?.codexErrorInfo === "unauthorized") {
+        this.fail(new Error(codexLoginError));
+        return;
+      }
     }
     for (const output of mapper.map(event, this.outputTurnId)) this.queue.push(output);
-    if (event.method === "turn/completed" && this.outputTurnId === event.params.turn.id)
+    if (event.method === "turn/completed" && this.outputTurnId === event.params.turn.id) {
       this.outputTurnId = undefined;
+      this.turnId = undefined;
+    }
   }
 
   private async answer(id: string, method: string, params: unknown): Promise<unknown> {
@@ -838,6 +895,7 @@ class CodexSession implements AgentSession {
         if (this.closed) return;
         const expectedTurnId = this.turnId;
         if (expectedTurnId) {
+          this.seenMainTurns.add(expectedTurnId);
           try {
             await rpc.request("turn/steer", { threadId, input, expectedTurnId }, unrestricted);
             return;
@@ -848,6 +906,7 @@ class CodexSession implements AgentSession {
               )
             )
               throw error;
+            if (this.turnId === expectedTurnId) this.turnId = undefined;
           }
         }
         this.pendingStart = pending;
@@ -855,11 +914,10 @@ class CodexSession implements AgentSession {
           .request("turn/start", { threadId, input }, codexProtocol.turnId)
           .then(({ turn }) => {
             if (this.closed || this.pendingStart !== pending) return;
-            this.turnId = turn.id;
             this.confirmStart(pending, turn.id);
           });
         try {
-          await Promise.race([pending.main, reply]);
+          await Promise.race([pending.started, reply]);
         } finally {
           if (this.pendingStart === pending) {
             this.pendingStart = undefined;
@@ -869,7 +927,7 @@ class CodexSession implements AgentSession {
       })
       .finally(() => {
         this.pendingDeliveries.delete(pending);
-        pending.resolveMain(undefined);
+        pending.resolveStarted();
         pending.resolveKnown();
       })
       .catch((error: unknown) => this.fail(error));
@@ -879,12 +937,10 @@ class CodexSession implements AgentSession {
     try {
       await this.ready;
       if (!this.rpc || this.closed) throw new Error("Codex の実行は終了しました。");
-      const { rateLimits } = await codexDeadline(
-        this.clock,
-        10_000,
-        this.rpc.request("account/rateLimits/read", undefined, codexProtocol.rateLimits),
+      const observed = codexProtocol.rateLimits.transform(({ rateLimits }) =>
+        this.limits.read(rateLimits),
       );
-      return ok(this.limits.read(rateLimits));
+      return ok(await this.rpc.request("account/rateLimits/read", undefined, observed, 10_000));
     } catch (error) {
       return errorResult(error);
     }
@@ -913,30 +969,41 @@ class CodexSession implements AgentSession {
   }
 
   private async stop(includeMain: boolean) {
+    const deliveries = [...this.pendingDeliveries];
     await this.ready;
     const { rpc, threadId } = this;
     if (!rpc || !threadId || this.closed) return;
-    const pending = this.pendingDeliveries.values().next().value;
+    const [pending] = deliveries;
     const mainTurn = this.turnId;
+    const deadline = this.clock.now() + stopTimeout;
     let accepting = true;
-    const interrupt = (id: string, turnId: string) =>
-      rpc.request("turn/interrupt", { threadId: id, turnId }, unrestricted);
+    let missedDeadline = false;
+    const interrupt = (id: string, turnId: string) => {
+      if (!accepting || this.closed) return;
+      if (this.clock.now() >= deadline) {
+        missedDeadline = true;
+        return;
+      }
+      return rpc.request("turn/interrupt", { threadId: id, turnId }, unrestricted);
+    };
     const background = async () => {
       if (!this.subagentTurns.size && !mainTurn && pending) await pending.known;
-      if (!accepting || this.closed) return;
-      await Promise.all([...this.subagentTurns].map(([id, turnId]) => interrupt(id, turnId)));
+      await Promise.all([...this.subagentTurns].map(async ([id, turnId]) => interrupt(id, turnId)));
     };
-    const main = async () => {
-      const id = mainTurn ?? (await pending?.main);
-      if (accepting && !this.closed && id && id === this.turnId) await interrupt(threadId, id);
+    const interrupted = new Set<string>();
+    const main = async (id?: string) => {
+      if (!id || id !== this.turnId || interrupted.has(id)) return;
+      const request = interrupt(threadId, id);
+      if (!request) return;
+      interrupted.add(id);
+      await request;
     };
+    const turns = [background()];
+    if (includeMain)
+      turns.push(main(mainTurn), ...deliveries.map(({ started }) => started.then(main)));
     let results: PromiseSettledResult<void>[];
     try {
-      results = await codexDeadline(
-        this.clock,
-        stopTimeout,
-        Promise.allSettled(includeMain ? [background(), main()] : [background()]),
-      );
+      results = await codexDeadline(this.clock, stopTimeout, Promise.allSettled(turns));
     } finally {
       accepting = false;
       await codexDeadline(
@@ -945,6 +1012,7 @@ class CodexSession implements AgentSession {
         this.terminateTerminals(rpc, [threadId, ...this.subagentThreads]),
       );
     }
+    if (missedDeadline) throw deadlineError(stopTimeout);
     const error = results.find((result) => result.status === "rejected");
     if (error) throw error.reason;
   }
@@ -971,7 +1039,7 @@ class CodexSession implements AgentSession {
   close() {
     if (this.closed) return;
     this.closed = true;
-    this.pendingStart?.resolveMain();
+    this.pendingStart?.resolveStarted();
     this.pendingStart?.resolveKnown();
     if (this.threadId) this.registerLive(this.threadId);
     const { rpc, threadId } = this;
