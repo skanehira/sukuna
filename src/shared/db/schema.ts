@@ -1,3 +1,4 @@
+import type { TimelineEntry } from "../progress/schema";
 import type { Provider } from "../provider";
 import type { QueueDeliveryContext } from "../conversation/api";
 import type { TimelineAnchor } from "../progress/draft";
@@ -98,6 +99,7 @@ export const conversations = sqliteTable(
     stage: text("stage").$type<ConversationStage>(),
     stageChangedAt: integer("stage_changed_at"),
     closedAt: integer("closed_at"),
+    timelineSeed: text("timeline_seed", { mode: "json" }).$type<readonly TimelineEntry[]>(),
   },
   (table) => [
     index("conversations_project_id_closed_at_index").on(table.projectId, table.closedAt),
@@ -130,6 +132,28 @@ export const conversationEvents = sqliteTable(
       .where(sql`${table.sdkUuid} is not null`),
   ],
 );
+
+export const timelineReports = sqliteTable(
+  "timeline_reports",
+  {
+    conversationId: text("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    throughSeq: integer("through_seq").notNull(),
+    createdAt: integer("created_at").notNull(),
+    text: text("text").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.conversationId, table.throughSeq] })],
+);
+
+export const timelineImports = sqliteTable("timeline_imports", {
+  conversationId: text("conversation_id")
+    .primaryKey()
+    .references(() => conversations.id, { onDelete: "cascade" }),
+  journal: text("journal", { mode: "json" }).notNull(),
+  reports: text("reports", { mode: "json" }).notNull(),
+  comments: text("comments", { mode: "json" }).notNull(),
+});
 
 export const drafts = sqliteTable("drafts", {
   conversationId: text("conversation_id")

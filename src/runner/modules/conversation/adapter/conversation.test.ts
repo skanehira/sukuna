@@ -171,6 +171,11 @@ describe("タイムライン相談の配達", () => {
           { client_id: "last", result: "delivered", received_at: 100000 },
         ],
       });
+      expect(f.signals).toContainEqual({
+        type: "parts",
+        conversationId: id,
+        parts: ["timeline"],
+      });
       expect({
         repeat: (await f.runtime.send(id, send("再送", "legacy")))._unsafeUnwrap(),
         queue: f.store.queue(id),

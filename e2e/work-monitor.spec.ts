@@ -1,20 +1,22 @@
 import { expect, test } from "@playwright/test";
-import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-function recordReport(home: string, text: string) {
-  const file = join(home, "claude-config/timeline/sessions/e2e-work-monitor-session.json");
-  const timeline = JSON.parse(readFileSync(file, "utf8"));
-  timeline.reports.push({ at: Date.now(), text });
-  writeFileSync(file, JSON.stringify(timeline));
-}
-
 test("キーだけで作業中の会話を見て、タイムラインを開き、AI を止める", async ({ page }) => {
   const home = process.env.SUKUNA_E2E_HOME!;
   writeFileSync(join(home, "shop-api", "monitor-notes.md"), "CSV の検証手順");
+  const started = await page.request.post("/api/conversations/e2e-work-monitor/messages", {
+    data: {
+      text: "タイムラインの作業を始める",
+      images: [],
+      mode: "send",
+      clientMessageId: "e2e-timeline-start",
+    },
+  });
+  expect(started.ok()).toBe(true);
   await page.goto("/conversations/e2e-work-monitor");
   const conversation = page.getByRole("region", { name: /^会話: / });
   const working = page.getByRole("status").getByLabel("作業中の状況");
@@ -63,22 +65,28 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
   await expect(files.getByRole("listbox")).toBeFocused();
   await page.keyboard.press("Control+h");
   await expect(timeline.getByRole("listbox")).toBeFocused();
-  recordReport(home, "ファイルを読みながら確認した報告");
-  await expect(timeline.getByText("ファイルを読みながら確認した報告")).toBeVisible();
+  const update1 = timeline.getByText(/書き出しの形式を検証/);
+  await expect(update1).toHaveCount(0);
+  writeFileSync(join(home, "shop-api", ".monitor-plan-1"), "");
+  await expect(update1).toBeVisible();
   await page.reload();
   await expect(timeline.getByRole("listbox")).toBeFocused();
-  await expect(timeline.getByText("ファイルを読みながら確認した報告")).toBeVisible();
-  recordReport(home, "再読み込み後も受け取った報告");
-  await expect(timeline.getByText("再読み込み後も受け取った報告")).toBeVisible();
-  await capture(page, "ファイルを開いたまま受け取った作業報告");
+  await expect(timeline.getByText(/書き出しの形式を検証/)).toBeVisible();
+  const update2 = timeline.getByText(/書き出し結果を再確認/);
+  await expect(update2).toHaveCount(0);
+  writeFileSync(join(home, "shop-api", ".monitor-plan-2"), "");
+  await expect(update2).toBeVisible();
+  await capture(page, "ファイルを開いたまま更新した計画");
 
   await page.keyboard.press("Control+w");
   await page.keyboard.press("h");
   await expect(file.getByRole("textbox")).toBeFocused();
   await page.keyboard.press("-");
   await expect(conversation.getByRole("textbox")).toBeFocused();
-  recordReport(home, "会話に戻って確認した報告");
-  await expect(timeline.getByText("会話に戻って確認した報告")).toBeVisible();
+  const update3 = timeline.getByText(/会話に戻って検証/);
+  await expect(update3).toHaveCount(0);
+  writeFileSync(join(home, "shop-api", ".monitor-plan-3"), "");
+  await expect(update3).toBeVisible();
   await page.keyboard.press("Control+w");
   await page.keyboard.press("l");
   await expect(timeline.getByRole("listbox")).toBeFocused();

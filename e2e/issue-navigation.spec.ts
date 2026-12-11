@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { capture } from "./evidence";
 import { databasePath } from "./database-path";
@@ -130,8 +130,6 @@ test("担当会話を切り替えると同じ issue のタスク詳細が新し�
     { kind: "impl", title: "実装の作業記録", task: "予約の実装を確かめる" },
     { kind: "triage", title: "精査の作業記録", task: "予約の条件を洗い出す" },
   ];
-  const timelineDir = join(home, "claude-config", "timeline", "sessions");
-  mkdirSync(timelineDir, { recursive: true });
   const database = new Database(databasePath(home), { fileMustExist: true });
   try {
     const now = Date.now();
@@ -152,11 +150,13 @@ test("担当会話を切り替えると同じ issue のタスク詳細が新し�
           "INSERT INTO conversation_events (conversation_id, seq, type, payload, created_at) VALUES (?, 1, 'assistant_text', ?, ?)",
         )
         .run(conversation, JSON.stringify({ text: title, parent_tool_use_id: null }), now);
-      writeFileSync(
-        join(timelineDir, `${conversation}.json`),
-        JSON.stringify({
-          version: 1,
-          journal: [
+      database
+        .prepare(
+          "INSERT INTO timeline_imports (conversation_id, journal, reports, comments) VALUES (?, ?, '[]', '[]')",
+        )
+        .run(
+          conversation,
+          JSON.stringify([
             {
               at: now,
               toolUseId: kind,
@@ -165,10 +165,8 @@ test("担当会話を切り替えると同じ issue のタスク詳細が新し�
                 { op: "add", id: kind, parent: `root-${kind}`, title: task },
               ],
             },
-          ],
-          reports: [],
-        }),
-      );
+          ]),
+        );
     }
   } finally {
     database.close();

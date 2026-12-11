@@ -877,3 +877,29 @@ describe("ステータスラインの値の台本", () => {
     session.close();
   });
 });
+
+it("必須のシェル段が失敗すると、後続の段を実行せず番を失敗させる", async () => {
+  const agent = new ScriptedAgent(
+    {
+      rules: [],
+      fallback: [
+        { shell: "wait-for-test", required: true },
+        { text: "待機後の更新" },
+        { end: "success" },
+      ],
+    },
+    undefined,
+    registeredCommands({
+      "wait-for-test": () => ({ stdout: "", stderr: "合図がない", exitCode: 1 }),
+    }),
+  );
+  const session = agent.open(params);
+  try {
+    session.send({ text: "run", images: [] });
+    const outputs = await turn(session.output[Symbol.asyncIterator]());
+    expect(outputs.some((output) => output.kind === "assistant_text")).toBe(false);
+    expect(outputs.at(-1)).toMatchObject({ kind: "turn_end", subtype: "error_during_execution" });
+  } finally {
+    session.close();
+  }
+});

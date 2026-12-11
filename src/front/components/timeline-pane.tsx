@@ -53,7 +53,7 @@ export function timelineLines(
   readError: boolean,
   now: Date,
 ): LineInfo[] {
-  const rows: LineInfo[] = readError ? [timelineNote(timelineFailure)] : [];
+  const rows: LineInfo[] = readError ? [timelineNote(timelineFailure(data !== null))] : [];
   if (!data && readError) return rows;
   const tree = selectedTree(data, selected);
   if (data && tree) {

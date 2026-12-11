@@ -297,6 +297,33 @@
       "match": "^タイムラインの作業を始める$",
       "steps": [
         {
+          "tool": "mcp__sukuna__timeline_tasks",
+          "input": {
+            "ops": [
+              { "op": "add", "id": "csv", "title": "注文 CSV の準備" },
+              {
+                "op": "add",
+                "id": "encoding",
+                "parent": "csv",
+                "title": "文字コードの判定",
+                "status": "completed"
+              },
+              {
+                "op": "add",
+                "id": "export",
+                "parent": "csv",
+                "title": "CSV の書き出し",
+                "weight": 2,
+                "status": "in_progress",
+                "done": [1, 2],
+                "description": "判定した文字コードで注文データを書き出す。",
+                "note": "正常系の出力を確認済み。"
+              },
+              { "op": "add", "id": "excel", "parent": "csv", "title": "Excel で表示を確認" }
+            ]
+          }
+        },
+        {
           "tool": "Read",
           "input": {
             "file_path": "src/orders/export.ts"
@@ -307,8 +334,40 @@
           "text": "文字コードの判定を終え、注文 CSV の出力を確認しています。"
         },
         {
-          "hold": true
-        }
+          "shell": "i=0; while [ ! -f .monitor-plan-1 ] && [ \"$i\" -lt 300 ]; do i=$((i + 1)); sleep 0.05; done; test -f .monitor-plan-1",
+          "required": true
+        },
+        {
+          "tool": "mcp__sukuna__timeline_tasks",
+          "input": {
+            "ops": [
+              { "op": "add", "id": "follow-1", "parent": "csv", "title": "書き出しの形式を検証" }
+            ]
+          }
+        },
+        {
+          "shell": "i=0; while [ ! -f .monitor-plan-2 ] && [ \"$i\" -lt 300 ]; do i=$((i + 1)); sleep 0.05; done; test -f .monitor-plan-2",
+          "required": true
+        },
+        {
+          "tool": "mcp__sukuna__timeline_tasks",
+          "input": {
+            "ops": [
+              { "op": "add", "id": "follow-2", "parent": "csv", "title": "書き出し結果を再確認" }
+            ]
+          }
+        },
+        {
+          "shell": "i=0; while [ ! -f .monitor-plan-3 ] && [ \"$i\" -lt 300 ]; do i=$((i + 1)); sleep 0.05; done; test -f .monitor-plan-3",
+          "required": true
+        },
+        {
+          "tool": "mcp__sukuna__timeline_tasks",
+          "input": {
+            "ops": [{ "op": "add", "id": "follow-3", "parent": "csv", "title": "会話に戻って検証" }]
+          }
+        },
+        { "hold": true }
       ]
     },
     {

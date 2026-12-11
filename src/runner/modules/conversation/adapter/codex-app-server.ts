@@ -1,3 +1,5 @@
+import { timelineMcpName, timelineMcpTokenKey, type TimelineMcp } from "./timeline-mcp";
+import { isTimelineTool } from "./timeline-tools";
 import { isAbsolute, relative, resolve } from "node:path";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
@@ -8,6 +10,7 @@ import type {
   AgentPort,
   AgentSession,
   AppTool,
+  CompleteError,
   CompleteParams,
   OpenParams,
   PermissionRequest,
@@ -16,6 +19,7 @@ import type { Clock } from "../domain/clock";
 import {
   appToolPrefix,
   CodexAccountLimits,
+  codexLimitFailure,
   codexLoginError,
   CodexOutput,
   codexTokenUsage,
@@ -88,6 +92,7 @@ type HarnessIdentity = { name: string; version: string | null };
 type CodexOptions = {
   spawn: SpawnCodex;
   stateDir: string;
+  timelineMcp?: TimelineMcp;
   tools(): AppTool[];
   harnessIdentity(path: string): HarnessIdentity;
   canonicalPath?(path: string): string;
@@ -194,6 +199,7 @@ export class CodexAppServer implements AgentPort {
       flags?: string[];
       signal?: AbortSignal;
       events?: Pick<CodexRpcEvents, "notification" | "closed">;
+      warn?: CodexRpcEvents["warn"];
     },
   ): Promise<T> {
     const signal = opts?.signal;
@@ -202,7 +208,7 @@ export class CodexAppServer implements AgentPort {
       notification: opts?.events?.notification ?? (() => {}),
       closed: opts?.events?.closed ?? (() => {}),
       request: ignoredRequest,
-      warn: (message, error) => this.options.warn(undefined, message, error),
+      warn: opts?.warn ?? ((message, error) => this.options.warn(undefined, message, error)),
     });
     let rejectAbort: (reason: unknown) => void = () => {};
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -335,7 +341,7 @@ export class CodexAppServer implements AgentPort {
 
   async complete(params: CompleteParams): ReturnType<AgentPort["complete"]> {
     const { stateDir: cwd } = this.options;
-    let finish: ((error?: Error) => void) | undefined;
+    let finish: ((error?: CompleteError) => void) | undefined;
     let threadId: string | undefined;
     let text = "";
     let inputTokens = 0;
@@ -363,7 +369,10 @@ export class CodexAppServer implements AgentPort {
           finish?.(
             turn.status === "completed"
               ? undefined
-              : new Error(turn.error?.message ?? "Codex の番が終わりませんでした。"),
+              : {
+                  message: turn.error?.message ?? "Codex の番が終わりませんでした。",
+                  kind: codexLimitFailure(turn.error?.codexErrorInfo) ? "usage_limit" : "execution",
+                },
           );
           break;
         }
@@ -391,10 +400,10 @@ export class CodexAppServer implements AgentPort {
             codexProtocol.threadId,
           );
           threadId = thread.id;
-          const completed = new Promise<void>((resolve, reject) => {
-            finish = (error) => (error ? reject(error) : resolve());
+          const completed = new Promise<CompleteError | undefined>((resolve) => {
+            finish = resolve;
           });
-          await Promise.all([
+          const [failure] = await Promise.all([
             completed,
             rpc.request(
               "turn/start",
@@ -406,12 +415,20 @@ export class CodexAppServer implements AgentPort {
               codexProtocol.turnId,
             ),
           ]);
-          return ok({ text, inputTokens, outputTokens });
+          return failure ? err(failure) : ok({ text, inputTokens, outputTokens });
         },
-        { signal: params.signal, events: { notification, closed: (error) => finish?.(error) } },
+        {
+          signal: params.signal,
+          events: {
+            notification,
+            closed: (error) => finish?.({ message: codexErrorMessage(error), kind: "connection" }),
+          },
+          ...(params.purpose === "timeline_report" ? { warn: () => {} } : {}),
+        },
       );
     } catch (error) {
-      return errorResult(params.signal?.aborted ? params.signal.reason : error);
+      if (params.signal?.aborted) return errorResult(params.signal.reason);
+      return err({ message: codexErrorMessage(error), kind: "connection" });
     }
   }
 }
@@ -436,6 +453,7 @@ class CodexSession implements AgentSession {
   private pendingDeliveries = new Set<PendingTurn>();
   private deliveries = Promise.resolve();
   private closed = false;
+  private timelineConfig?: ReturnType<TimelineMcp["open"]>;
   private failure?: Error;
   readonly output = this.outputs();
 
@@ -460,7 +478,11 @@ class CodexSession implements AgentSession {
     this.limits = limits;
     this.disabledSkills = disabledSkills;
     this.registerLive = registerLive;
-    this.ready = codexDeadline(this.clock, defaultTimeout, this.openThread());
+    this.ready = codexDeadline(this.clock, defaultTimeout, this.openThread()).catch(
+      (error: unknown) => {
+        throw new Error(this.errorMessage(error));
+      },
+    );
     void this.ready.catch((error: unknown) => this.fail(error));
   }
 
@@ -469,8 +491,14 @@ class CodexSession implements AgentSession {
     if (this.failure) throw this.failure;
   }
 
+  private errorMessage(error: unknown) {
+    const token = this.timelineConfig?.env[timelineMcpTokenKey];
+    const message = codexErrorMessage(error);
+    return token ? message.replaceAll(token, "<masked>") : message;
+  }
+
   private warn(message: string, error: unknown) {
-    this.options.warn(this.params.context, message, error);
+    this.options.warn(this.params.context, message, this.errorMessage(error));
   }
 
   private async openThread(): Promise<void> {
@@ -497,6 +525,7 @@ class CodexSession implements AgentSession {
     });
     this.rpc = rpc;
     await initialize(rpc);
+    if (this.closed) return;
     if (harness && identity) {
       try {
         await addSkills(rpc, harness.path);
@@ -505,12 +534,19 @@ class CodexSession implements AgentSession {
         harnessError = codexErrorMessage(error);
       }
     }
+    if (this.closed) return;
+    const timeline = this.options.timelineMcp?.open(params);
+    this.timelineConfig = timeline;
     const settings = {
       cwd,
       ...(params.model === null ? {} : { model: params.model }),
       ...permissionSettings[params.permissionMode],
       developerInstructions: modelText(params.appendSystemPrompt),
-      config: { ...trust(cwd), features: { default_mode_request_user_input: true } },
+      config: {
+        ...trust(cwd),
+        features: { default_mode_request_user_input: true },
+        ...(timeline && { mcp_servers: { [timelineMcpName]: timeline } }),
+      },
       ...(params.additionalDirectories?.length
         ? { runtimeWorkspaceRoots: [cwd, ...params.additionalDirectories] }
         : {}),
@@ -525,19 +561,23 @@ class CodexSession implements AgentSession {
           "thread/start",
           {
             ...settings,
-            dynamicTools: this.options.tools().map((tool) => ({
-              type: "function",
-              name: `${codexToolPrefix}${tool.name}`,
-              description: tool.description,
-              inputSchema: z.toJSONSchema(z.strictObject(tool.input), {
-                target: "draft-7",
-                io: "input",
-                unrepresentable: "any",
-              }),
-            })),
+            dynamicTools: this.options
+              .tools()
+              .filter(({ name }) => !isTimelineTool(name))
+              .map((tool) => ({
+                type: "function",
+                name: `${codexToolPrefix}${tool.name}`,
+                description: tool.description,
+                inputSchema: z.toJSONSchema(z.strictObject(tool.input), {
+                  target: "draft-7",
+                  io: "input",
+                  unrepresentable: "any",
+                }),
+              })),
           },
           codexProtocol.open,
         );
+    if (this.closed) return;
     this.threadId = opened.thread.id;
     for (const { threadId, children } of this.openingSpawns.splice(0))
       this.trackSpawnedThreads(threadId, children);
@@ -820,17 +860,18 @@ class CodexSession implements AgentSession {
         const allowed =
           _meta?.codex_approval_kind === "mcp_tool_call" &&
           typeof tool === "string" &&
-          (await permit({
-            toolName: `mcp__${serverName}__${tool}`,
-            input: _meta.tool_params,
-          }));
+          ((serverName === timelineMcpName && isTimelineTool(tool)) ||
+            (await permit({
+              toolName: `mcp__${serverName}__${tool}`,
+              input: _meta.tool_params,
+            })));
         return { action: allowed ? "accept" : "decline", content: null, _meta: null };
       }
       case "item/tool/call": {
         const { tool, arguments: input } = request.params;
         const name = tool.startsWith(codexToolPrefix) ? tool.slice(codexToolPrefix.length) : tool;
         const registered = this.params.appTools.find((entry) => entry.name === name);
-        if (!registered || !tool.startsWith(codexToolPrefix))
+        if (!registered || isTimelineTool(name) || !tool.startsWith(codexToolPrefix))
           return toolResult(`このツールはこの会話では使えません: ${name}`, false);
         const validated = z.strictObject(registered.input).safeParse(input);
         if (!validated.success) return toolResult(validated.error.message, false);
@@ -1031,7 +1072,7 @@ class CodexSession implements AgentSession {
       for (const output of this.mapper.finish({ id: this.turnId, status: "failed" }))
         this.queue.push(output);
     } else {
-      this.failure = new Error(codexErrorMessage(error));
+      this.failure = new Error(this.errorMessage(error));
     }
     this.close();
   }
@@ -1039,6 +1080,7 @@ class CodexSession implements AgentSession {
   close() {
     if (this.closed) return;
     this.closed = true;
+    if (this.timelineConfig) this.options.timelineMcp?.close(this.timelineConfig);
     this.pendingStart?.resolveStarted();
     this.pendingStart?.resolveKnown();
     if (this.threadId) this.registerLive(this.threadId);

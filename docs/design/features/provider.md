@@ -332,7 +332,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 - 中継はツールの成否を MCP の応答に入れ、`structuredContent.sukunaAccepted` にも真偽を入れる。アダプターは、この 2 ツールの成功を `completed` と真の値が揃ったときだけ `tool_result` に写す。接続や検査に失敗した呼び出しを木に反映させない
 - 2 つの名前は `dynamicTools` から外す。他のアプリのツールの登録と許可は「アプリのツール」に従う
 - 候補の取得、分岐だけを行う呼び出し、定期レポートなどの 1 回きりの呼び出しには、このサーバーを渡さない。分岐後の実行を開くときに渡す
-- 中継の起動にはランナーと同じ Node.js の絶対パスを使う。開発ではソースの中継ファイルを指定し、本番はランナーと一緒にビルドした中継ファイルを指定する
+- 中継の起動にはランナーと同じ Node.js の絶対パスを使う。開発と本番では、ランナーの入口と同じディレクトリにある `timeline-mcp-relay.mjs` を使う
 - 中継は Unix ソケットだけを使う。Codex のユーザー設定を書き換えず、実行の設定だけに中継を入れる
 - 外部の契約は、[Codex App Server](https://developers.openai.com/codex/app-server) のスレッド再開と、[Codex の MCP 設定](https://developers.openai.com/codex/mcp) の stdio の項に従う
 
@@ -419,8 +419,8 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | `@openai/codex` を版を固定して依存に足す | 共有 | `./package.json` | 足す |
 
 | 起動設定と許可、MCP ツールの出力を会話の記録に写す | アダプター | `src/runner/modules/conversation/adapter/codex-app-server.ts`, `src/runner/modules/conversation/adapter/codex-mapping.ts` | 足す |
-| stdio の中継の入口と、ランナーでの会話ごとの接続の管理 | アダプター | `src/runner/timeline-mcp.mjs`, `src/runner/modules/conversation/adapter/codex-timeline-mcp.ts` | 作る |
-| 中継のビルドと Unix ソケット IPC の配線 | 配線・アダプター | `./vite.config.ts`, `src/runner/app.ts`, `src/runner/modules/conversation/adapter/ipc-routes.ts`, `src/shared/ipc.ts` | 足す |
+| stdio の中継の入口と、ランナーでの会話ごとの接続の管理 | アダプター | `src/runner/timeline-mcp-relay.mjs`, `src/runner/modules/conversation/adapter/timeline-mcp.ts` | 作る |
+| 中継のビルドと Unix ソケット IPC の配線 | 配線・アダプター | `./vite.config.ts`, `src/runner/main.ts`, `src/runner/app.ts`, `src/runner/modules/conversation/adapter/timeline-mcp.ts` | 足す |
 
 ## エッジケースの決定
 

@@ -726,7 +726,7 @@ describe("issue のアプリツール", () => {
       ),
     ).toEqual(
       [1, 2].map(() =>
-        [...names, "example_read"]
+        [...names, "example_read", "timeline_tasks", "timeline_read"]
           .sort((a, b) => a.localeCompare(b))
           .map((name) => ({ name, alwaysLoad: true })),
       ),

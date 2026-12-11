@@ -12,6 +12,13 @@ export type OpenedDatabase = {
   close: () => void;
 };
 
+export function withReadSnapshot<T>(
+  sqlite: OpenedDatabase["sqlite"],
+  read: (connection: OpenedDatabase["sqlite"]) => T,
+): T {
+  return sqlite.inTransaction ? read(sqlite) : sqlite.transaction(() => read(sqlite)).deferred();
+}
+
 export function openDatabase(directories: Directories): OpenedDatabase {
   mkdirSync(directories.data, { recursive: true });
   const sqlite = new Database(join(directories.data, "sukuna.db"));

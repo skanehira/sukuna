@@ -149,7 +149,7 @@ export function createApp(options: AppOptions): Hono {
       "/api",
       createInboxRoutes({
         ...options.inbox,
-        ...(progress && { progress: (id: string) => treeProgress(id, progress) }),
+        ...(progress && { progress: (ids: readonly string[]) => treeProgress(ids, progress) }),
         ...(sessions && { terminals: () => sessions.running() }),
       }),
     );

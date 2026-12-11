@@ -1277,9 +1277,9 @@ describe("worktree API", () => {
         ]);
         expect({
           queue: runner.runtime.store.queue("new-c-1"),
-          timers: clock.timers.size,
+          deadlines: [...clock.timers.values()].map(({ at }) => at),
           sessionId: runner.runtime.store.get("new-c-1")?.sessionId,
-        }).toEqual({ queue: [], timers: 0, sessionId });
+        }).toEqual({ queue: [], deadlines: [clock.time + 180_000], sessionId });
         if (!["usage", "failed", "timer"].includes(mode))
           expect(observed.delivered.at(-1)).toEqual({
             text: mode === "queue" ? "queued" : "again",

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyOps, measureTask, formatProgress, TaskTree, type Task, type TaskOp } from "./tree";
+import {
+  applyOps,
+  measureTask,
+  formatProgress,
+  TaskTree,
+  type Task,
+  type TaskOp,
+} from "./timeline-tree";
 
 const root: Task = { id: "root", parent: null, title: "計画", status: "pending", weight: 1 };
 const leaf: Task = { id: "leaf", parent: "root", title: "作業", status: "pending", weight: 1 };

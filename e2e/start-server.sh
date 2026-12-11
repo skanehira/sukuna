@@ -54,5 +54,5 @@ runner_node="$(vp exec node -p 'process.execPath')"
 "$runner_node" src/runner/dev.mjs &
 runner_pid=$!
 node e2e/seed-project.mjs "$E2E_HOME" "$SUKUNA_RUNNER_SOCKET"
-node e2e/seed-work-monitor.mjs "$E2E_HOME" "$SUKUNA_RUNNER_SOCKET" "$CLAUDE_CONFIG_DIR"
+node e2e/seed-work-monitor.mjs "$E2E_HOME"
 vp dev --port "$PORT" --strictPort

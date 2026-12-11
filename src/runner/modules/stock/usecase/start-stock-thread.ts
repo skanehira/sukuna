@@ -49,15 +49,22 @@ export async function startStockThread(
     };
   if (cancelled() || runtime.closing) return fail(cancelledStockSend.message);
   try {
-    const parent = runtime.store.get(source.id);
-    if (
-      !parent ||
-      parent.cwd !== source.cwd ||
-      parent.worktreeId !== source.worktreeId ||
-      parent.sessionId !== source.sessionId
-    )
-      return fail(stockChanged.message);
-    const parentActive = activeStates.includes(parent.runState);
+    const snapshot = runtime.store.readTimelineSnapshot((reader) => {
+      const parent = reader.get(source.id);
+      if (
+        !parent ||
+        parent.cwd !== source.cwd ||
+        parent.worktreeId !== source.worktreeId ||
+        parent.sessionId !== source.sessionId
+      )
+        return null;
+      return {
+        parentActive: activeStates.includes(parent.runState),
+        timelineSeed: reader.timelinePlan(source.id),
+      };
+    });
+    if (snapshot === null) return fail(stockChanged.message);
+    const { parentActive, timelineSeed } = snapshot;
     const fork = await runtime.options.agent.fork(source.sessionId, {
       dir: source.cwd,
       provider: source.provider,
@@ -77,6 +84,7 @@ export async function startStockThread(
           .slice(0, 40)
           .join(""),
         sessionId: fork.value.sessionId,
+        timelineSeed,
       },
       {
         message: { text, images: [], origin: "stock" },

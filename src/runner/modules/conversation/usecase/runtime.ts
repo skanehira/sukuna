@@ -1,3 +1,6 @@
+import { replayTimeline } from "../../../../shared/progress/timeline-replay";
+import { TimelineReports } from "./timeline-reports";
+import { TimelineReminders } from "./timeline-reminders";
 import type { UsageWindows } from "../../../../shared/status-line";
 import {
   queuedStockIds,
@@ -126,6 +129,7 @@ type ConversationPart =
   | "background_wait"
   | "status_line"
   | "stage"
+  | "timeline"
   | "recap";
 export type RuntimeOptions = {
   store: ConversationStore;
@@ -231,6 +235,8 @@ type BackgroundPlan = {
 const flowKinds: readonly string[] = ["triage", "design", "impl"];
 const reopenWaitMs = RUNNER_IPC_TIMEOUT_MS + 5_000;
 type Execution = Pick<OpenParams, "model" | "permissionMode" | "provider"> & {
+  reports: TimelineReports;
+  reminders: TimelineReminders;
   cwd: string;
   worktreeId: string | null;
   session: AgentSession;
@@ -444,6 +450,22 @@ export class ConversationRuntime {
       this.signal({ type: "runStateChanged", conversationId: id, previous, current });
     if (recorded.some((event) => event.type === "answer")) this.partsChanged(id, ["answers"]);
     if (asked) this.partsChanged(id, ["recap"]);
+    let childWrites: ReadonlySet<number> = new Set();
+    try {
+      const changes = this.store.timelineChanges(id, recorded);
+      if (changes.changed) this.partsChanged(id, ["timeline"]);
+      childWrites = changes.childWrites;
+    } catch (error) {
+      this.log(id, "タイムラインの変更を配信できませんでした。", error);
+    }
+    const execution = this.executions.get(id);
+    execution?.reports.record(recorded, childWrites);
+    if (
+      recorded.some((event) =>
+        ["user_message", "resumed", "turn_end", "stopped"].includes(event.type),
+      )
+    )
+      execution?.reminders.startTurn();
     for (const effects of background.effects) this.publishBackground(id, effects);
     return recorded;
   }
@@ -642,6 +664,15 @@ export class ConversationRuntime {
     const harness = lease?.current ?? null;
     let settings: ReturnType<RunOptions["build"]>;
     let session: AgentSession;
+    const reminders = new TimelineReminders();
+    const reports = new TimelineReports(c.id, c.provider, c.lastSeq, {
+      store: this.store,
+      agent: this.options.agent,
+      clock: this.options.clock,
+      changed: (id) => this.partsChanged(id, ["timeline"]),
+      failed: (id, reason) =>
+        this.log(id, `タイムラインの定期レポートを生成できませんでした (${reason})。`),
+    });
     try {
       settings = this.runOptions.build(c, harness);
       session = this.options.agent.open({
@@ -650,6 +681,37 @@ export class ConversationRuntime {
         ...(resumeAt ? { resumeAt } : {}),
         ...settings,
         context: { conversationId: c.id, projectId: c.projectId, issueId: c.issueId },
+        ...(this.options.agent.supportsTimelineReminders?.(c.provider) && {
+          timeline: {
+            requestStarted: () => reminders.requestStarted(),
+            toolFinished: (tool) => {
+              if (
+                !execution ||
+                this.executions.get(c.id) !== execution ||
+                this.closing ||
+                execution.intent !== null ||
+                execution.streamEnded
+              )
+                return;
+              const state = this.store.get(c.id)?.runState;
+              const automaticTurn = execution.sdkTurnSeq !== undefined;
+              const active =
+                state === "working"
+                  ? execution.turnActive || automaticTurn
+                  : state === "idle" && automaticTurn;
+              return reminders.toolFinished(tool, active, () => {
+                try {
+                  const journal = this.store.readTimelineSnapshot((reader) =>
+                    reader.timelinePlan(c.id),
+                  );
+                  return replayTimeline({ journal }).trees.length > 0;
+                } catch {
+                  return false;
+                }
+              });
+            },
+          },
+        }),
         onQuestion: (request) => this.question(c.id, execution, request),
         onPermission: (request) => this.askPermission(c.id, execution, request),
       });
@@ -657,20 +719,21 @@ export class ConversationRuntime {
       lease?.release();
       throw error;
     }
-    if (lease) {
-      const close = session.close.bind(session);
-      let returned = false;
-      session.close = () => {
-        if (returned) return;
-        returned = true;
-        try {
-          close();
-        } finally {
-          lease.release();
-        }
-      };
-    }
+    const close = session.close.bind(session);
+    let returned = false;
+    session.close = () => {
+      if (lease && returned) return;
+      returned = true;
+      reports.close();
+      try {
+        close();
+      } finally {
+        lease?.release();
+      }
+    };
     execution = {
+      reports,
+      reminders,
       cwd: c.cwd,
       provider: c.provider,
       model: settings.model,
@@ -1407,6 +1470,7 @@ export class ConversationRuntime {
       failure = { error };
     } finally {
       execution.streamEnded = true;
+      execution.reports.close();
       execution.end();
       this.wakeTurnWaiters(execution);
       this.wakePromptWaiters(execution);
@@ -1651,8 +1715,10 @@ export class ConversationRuntime {
       execution.turnActive = false;
       delete execution.sdkTurnSeq;
       execution.end();
-      if (autoClosed.value)
+      if (autoClosed.value) {
+        execution.reports.close();
         this.signal({ type: "autoClosed", conversationId: id, closed: autoClosed.value });
+      }
       if (stop.state === "usage_limited") {
         const stopped = records.find((record) => record.type === "stopped");
         this.scheduleUsageResume(

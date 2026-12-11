@@ -1,3 +1,10 @@
+import { hasTimelineConsultation } from "../../../../shared/progress/consultation-input";
+import { withReadSnapshot } from "../../../../shared/db/open";
+import { isTimelineWrite, parseTimelineOps } from "../../../../shared/progress/timeline-replay";
+import {
+  readLatestTimelineReport,
+  readTimelinePlans,
+} from "../../../../shared/progress/sqlite-timeline";
 import {
   backgroundWaitSchema,
   type BackgroundWait,
@@ -56,6 +63,7 @@ import type {
   AcceptedInstruction,
   Conversation,
   ConversationStore,
+  ConversationTimelineReader,
   ConversationWorkspace,
   QueuedInstruction,
   ProjectRunReservation,
@@ -422,7 +430,7 @@ export class SqliteConversationStore implements ConversationStore {
       () => {
         this.sqlite
           .prepare(
-            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, cwd, worktree_id, removed_worktree_id, run_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, cwd, worktree_id, removed_worktree_id, run_state, timeline_seed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             c.id,
@@ -437,6 +445,7 @@ export class SqliteConversationStore implements ConversationStore {
             c.worktreeId,
             c.removedWorktreeId ?? null,
             c.runState,
+            c.timelineSeed?.length ? JSON.stringify(c.timelineSeed) : null,
           );
       },
     );
@@ -523,6 +532,78 @@ export class SqliteConversationStore implements ConversationStore {
     this.sqlite
       .prepare("UPDATE conversations SET background_tasks = ? WHERE id = ?")
       .run(count, id);
+  }
+  readTimelineSnapshot<T>(read: (reader: ConversationTimelineReader) => T): T {
+    return withReadSnapshot(this.sqlite, (connection) =>
+      read({
+        get: (id) => this.get(id),
+        events: (id) => this.events(id),
+        timelinePlan: (id) => readTimelinePlans(connection, [id]).get(id) ?? [],
+        latestTimelineReport: (id) => readLatestTimelineReport(connection, id),
+      }),
+    );
+  }
+  saveTimelineReport(id: string, throughSeq: number, at: number, text: string): boolean {
+    return (
+      this.sqlite
+        .prepare(
+          `INSERT INTO timeline_reports (conversation_id, through_seq, created_at, text)
+       SELECT id, ?, ?, ? FROM conversations WHERE id=? AND closed_at IS NULL
+         AND run_state NOT IN ('stopped', 'failed', 'usage_limited')
+       ON CONFLICT DO NOTHING`,
+        )
+        .run(throughSeq, at, text, id).changes > 0
+    );
+  }
+  timelineChanges(id: string, events: readonly StoredEvent[]) {
+    let changed = false;
+    const childWrites = new Set<number>();
+    for (const event of events) {
+      if (event.type === "user_message" && hasTimelineConsultation(event.payload)) changed = true;
+      if (event.type === "subagent_started") {
+        const calls = this.sqlite
+          .prepare(
+            `SELECT json_extract(payload, '$.name') AS name FROM conversation_events
+             WHERE conversation_id=? AND type='tool_use' AND json_extract(payload, '$.parent_tool_use_id') IN (?, ?)`,
+          )
+          .all(id, event.payload.agent_tool_use_id, event.payload.tool_use_id) as {
+          name: string;
+        }[];
+        if (calls.some(({ name }) => isTimelineWrite(name))) changed = true;
+      }
+      if (
+        !(event.type === "tool_use" && isTimelineWrite(event.payload.name)) &&
+        !(event.type === "tool_result" && !event.payload.is_error)
+      )
+        continue;
+      const callId = event.payload.tool_use_id;
+      const call = this.sqlite
+        .prepare(
+          `SELECT seq, payload FROM conversation_events
+           WHERE conversation_id=? AND type='tool_use' AND json_extract(payload, '$.tool_use_id')=?
+           ORDER BY seq LIMIT 1`,
+        )
+        .get(id, callId) as { seq: number; payload: string } | undefined;
+      if (!call) continue;
+      const payload = JSON.parse(call.payload) as {
+        name?: unknown;
+        input?: { ops?: unknown };
+        parent_tool_use_id?: string | null;
+      };
+      if (!isTimelineWrite(payload.name) || !parseTimelineOps(payload.input?.ops).length) continue;
+      const result = this.sqlite
+        .prepare(
+          `SELECT seq FROM conversation_events
+           WHERE conversation_id=? AND type='tool_result'
+             AND json_extract(payload, '$.tool_use_id')=? AND json_extract(payload, '$.is_error')=0
+           ORDER BY seq LIMIT 1`,
+        )
+        .get(id, callId) as { seq: number } | undefined;
+      if (!result || Math.max(call.seq, result.seq) !== event.seq) continue;
+      changed = true;
+      if (typeof payload.parent_tool_use_id === "string") childWrites.add(event.seq);
+    }
+    return { changed, childWrites };
   }
   events(id: string): StoredEvent[] {
     const rows = this.sqlite

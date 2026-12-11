@@ -338,17 +338,15 @@ describe("ボードの組み立て", () => {
         }),
       ],
     };
-    const progressOf = async (
-      value: Awaited<ReturnType<NonNullable<InboxDependencies["progress"]>>>,
-    ) =>
+    const progressOf = async (value: import("../domain/ports").CardProgress | null) =>
       columnOf(
         await buildInbox(
           snapshot,
           {
             ...deps,
-            progress: async (id) => {
-              read.push(id);
-              return value;
+            progress: (ids) => {
+              read.push(...ids);
+              return value ? new Map(ids.map((id) => [id, value])) : new Map();
             },
           },
           { allClosed: false },

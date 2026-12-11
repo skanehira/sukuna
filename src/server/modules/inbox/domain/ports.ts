@@ -65,7 +65,7 @@ export type InboxDependencies = {
   repository: InboxRepositoryPort;
   terminals?: () => InboxTerminal[];
   resetTime(at: number): string;
-  progress?: (conversationId: string) => Promise<CardProgress | null>;
+  progress?: (conversationIds: readonly string[]) => ReadonlyMap<string, CardProgress>;
   closedShown?: number;
   notifications?: {
     list(limit: number): NotificationItem[];

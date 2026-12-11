@@ -10,8 +10,10 @@ export const taskStates: Record<
   completed: { label: "完了", mark: "●", tone: "done" },
   blocked: { label: "停止", mark: "✕", tone: "wait" },
 };
-export const timelineFailure =
-  "タイムラインのファイルを読めませんでした。前に読めた内容を出しています。";
+export const timelineFailure = (hasContent: boolean) =>
+  hasContent
+    ? "タイムラインを読み込めませんでした。前に読めた内容を出しています。"
+    : "タイムラインを読み込めませんでした。";
 
 export const percent = (value: number) => `${(value * 100).toFixed(2)}%`;
 export const timelineNote = (text: string): LineInfo => ({ kind: "note", text });

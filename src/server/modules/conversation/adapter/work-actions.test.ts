@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { seedTimelineImport } from "../../../../shared/progress/test-helpers";
 import { EditorState } from "@codemirror/state";
 import { afterEach, expect, it } from "vite-plus/test";
 import { ulid } from "ulid";
@@ -23,9 +23,6 @@ import { progressResponseSchema } from "../../../../shared/progress/schema";
 import type { ServerMessage } from "../../../../shared/ws";
 import { WsHub } from "../../../ws-hub";
 import { createProgressRepository } from "./progress-repository";
-import { createTimelineFilePort } from "./timeline-file";
-import { ManualClock } from "../../../../test/manual-clock";
-import { createTimelineWatch } from "./timeline-watch";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
 import { testEnvironment } from "../../../../test/directories";
 import { registeredCommands } from "../../../../test/registered-commands";
@@ -95,8 +92,7 @@ async function fixture() {
   const server = createApp({
     build: "test",
     progress: {
-      repository: createProgressRepository(database.db),
-      timeline: createTimelineFilePort({ configDir: home, sleep: async () => {} }),
+      repository: createProgressRepository(database.db, database.sqlite),
     },
     conversations: createConversationDependencies({
       sqlite: database.sqlite,
@@ -528,16 +524,9 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
   ) => api.send(id, { text, images: [], mode, clientMessageId, timeline_comments });
   await send("開始", "seed");
   await expect.poll(() => agent.sent.length).toBe(1);
-  const directory = join(home, "timeline", "sessions");
-  mkdirSync(directory, { recursive: true });
-  writeFileSync(
-    join(directory, agent.sent[0].sessionId + ".json"),
-    JSON.stringify({
-      version: 1,
-      journal: [{ at: 1, toolUseId: "plan", ops: [{ op: "add", id: "task", title: "集計" }] }],
-      reports: [],
-    }),
-  );
+  seedTimelineImport(database.db, id, {
+    journal: [{ at: 1, toolUseId: "plan", ops: [{ op: "add", id: "task", title: "集計" }] }],
+  });
   const getComments = async () => {
     const response = await fetcher(`/api/conversations/${id}/progress`);
     expect(response.status).toBe(200);
@@ -548,16 +537,7 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
   expect(await getComments()).toEqual([]);
 
   const topic = `conversation:${id}` as const;
-  const clock = new ManualClock();
-  const watcher = createTimelineWatch({
-    clock,
-    database: database.sqlite,
-    configDir: home,
-    changed: (_id, seq) =>
-      hub.publish({ topic, seq, type: "changed", payload: { parts: ["timeline"] } }),
-  });
-  cleanups.push(async () => watcher.close());
-  const hub = new WsHub(database.sqlite, { timeline: watcher });
+  const hub = new WsHub(database.sqlite);
   const notices: ServerMessage[] = [];
   const peer = {
     bufferedAmount: 0,
@@ -591,18 +571,12 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
     );
   expect((await send(queued.text, "queued", "send", [queued])).result).toBe("queued");
   expect(await getComments()).toEqual([]);
-  await clock.advance(400);
   expect(timelineChanges()).toEqual([]);
 
   expect((await send(interrupt.text, "interrupt", "interrupt", [interrupt])).result).toBe(
     "delivered",
   );
-  await expect
-    .poll(async () => {
-      await clock.advance(400);
-      return timelineChanges().length;
-    })
-    .toBe(1);
+  await expect.poll(() => timelineChanges().length).toBe(1);
   expect(await getComments()).toEqual([queued.text, interrupt.text]);
 
   await send("完了を待つ", "working", "interrupt", []);
@@ -610,12 +584,7 @@ it("別端末の相談は預かった段階では表示せず、割り込みや�
   expect((await send(automatically.text, "auto", "send", [automatically])).result).toBe("queued");
   expect(await getComments()).toEqual([queued.text, interrupt.text]);
   release();
-  await expect
-    .poll(async () => {
-      await clock.advance(400);
-      return timelineChanges().length;
-    })
-    .toBe(2);
+  await expect.poll(() => timelineChanges().length).toBe(2);
   expect(await getComments()).toEqual([queued.text, interrupt.text, automatically.text]);
 }, 15_000);
 

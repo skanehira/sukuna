@@ -13,12 +13,9 @@ import type { PrDependencies } from "./modules/flow/domain/pr-ports";
 import { createGhRunner } from "../shared/gh/gh-runner";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { createProgressRepository } from "./modules/conversation/adapter/progress-repository";
 import { createMessageRepository } from "./modules/conversation/adapter/message-repository";
 import type { MessageDependencies } from "./modules/conversation/domain/message-port";
-import { createTimelineWatch } from "./modules/conversation/adapter/timeline-watch";
-import { createTimelineFilePort } from "./modules/conversation/adapter/timeline-file";
 import type { ProgressDependencies } from "./modules/conversation/domain/progress-port";
 import { WebSocketServer, type WebSocket } from "ws";
 import { RunnerLink } from "./runner-link";
@@ -218,23 +215,6 @@ export async function initializeRuntime(
           message: "一覧のお知らせの記録を更新できませんでした。",
         }),
       autoClosed: (id, at) => void closeAutoClosed(id, at),
-      timeline: createTimelineWatch({
-        clock: {
-          setTimeout: (callback, ms) => {
-            const timer = setTimeout(callback, ms).unref();
-            return () => clearTimeout(timer);
-          },
-        },
-        database: database.sqlite,
-        configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
-        changed: (id, seq) =>
-          hub?.publish({
-            topic: `conversation:${id}`,
-            seq,
-            type: "changed",
-            payload: { parts: ["timeline"] },
-          }),
-      }),
     });
     runner = new RunnerLink({
       socket:
@@ -271,13 +251,8 @@ export function getImeDependencies(anthyDictionary: string | null): ImeDependenc
 let progressDependencies: ProgressDependencies | undefined;
 
 export function getProgressDependencies(): ProgressDependencies {
-  progressDependencies ??= {
-    repository: createProgressRepository(getDatabase().db),
-    timeline: createTimelineFilePort({
-      configDir: process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"),
-      sleep,
-    }),
-  };
+  const { db, sqlite } = getDatabase();
+  progressDependencies ??= { repository: createProgressRepository(db, sqlite) };
   return progressDependencies;
 }
 

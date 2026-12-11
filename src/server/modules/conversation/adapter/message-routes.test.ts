@@ -1,3 +1,4 @@
+import { seedTimelineImport } from "../../../../shared/progress/test-helpers";
 import { afterEach, expect, it } from "vite-plus/test";
 import { ok } from "neverthrow";
 import { join } from "node:path";
@@ -14,7 +15,6 @@ import { RunnerLink, runnerUnavailable } from "../../../runner-link";
 import { incomingWith } from "../../identity/test-support";
 import { createMessageRepository } from "./message-repository";
 import { createProgressRepository } from "./progress-repository";
-import { createTimelineFilePort } from "./timeline-file";
 import { testEnvironment } from "../../../../test/directories";
 
 const cleanups: (() => Promise<void>)[] = [];
@@ -53,8 +53,7 @@ async function fixture() {
       repository: createMessageRepository(database.db),
     },
     progress: {
-      repository: createProgressRepository(database.db),
-      timeline: createTimelineFilePort({ configDir: home, sleep: async () => {} }),
+      repository: createProgressRepository(database.db, database.sqlite),
     },
   });
   const id = (
@@ -176,16 +175,9 @@ it("公開送信は空配列だけのキューと割り込みを配達し、再�
     status: 202,
     body: { result: "queued", queueItem: null },
   });
-  const sessionId = f.runner.runtime.store.get(f.id)!.sessionId;
-  mkdirSync(join(f.home, "timeline/sessions"), { recursive: true });
-  writeFileSync(
-    join(f.home, `timeline/sessions/${sessionId}.json`),
-    JSON.stringify({
-      version: 1,
-      reports: [],
-      journal: [{ at: 1, toolUseId: "plan", ops: [{ op: "add", id: "a", title: "題名" }] }],
-    }),
-  );
+  seedTimelineImport(f.database.db, f.id, {
+    journal: [{ at: 1, toolUseId: "plan", ops: [{ op: "add", id: "a", title: "題名" }] }],
+  });
   const response = await f.server.request(
     `/api/conversations/${f.id}/progress`,
     {},

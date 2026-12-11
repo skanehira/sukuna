@@ -25,7 +25,7 @@ export function taskDetailLines(
   readError: boolean,
   now: Date,
 ): LineInfo[] {
-  const rows: LineInfo[] = readError ? [timelineNote(timelineFailure)] : [];
+  const rows: LineInfo[] = readError ? [timelineNote(timelineFailure(data !== null))] : [];
   if (!data && readError) return rows;
   const task = data?.tasks.find(({ id }) => id === taskId);
   if (!data || !task)

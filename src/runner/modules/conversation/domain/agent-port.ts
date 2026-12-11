@@ -1,3 +1,4 @@
+import type { FinishedTool } from "./timeline-reminders";
 import type { Result } from "neverthrow";
 import type { z } from "zod";
 import type { questionsSchema } from "../../../../shared/events";
@@ -5,6 +6,7 @@ import type { questionsSchema } from "../../../../shared/events";
 import type { ModelInfo, Provider } from "../../../../shared/provider";
 
 export type AgentError = { message: string };
+export type CompleteError = AgentError & { kind?: "usage_limit" | "connection" | "execution" };
 export type QuestionRequest = {
   requestId: string;
   questions: z.infer<typeof questionsSchema>;
@@ -45,6 +47,10 @@ export type OpenParams = {
   additionalDirectories?: string[];
   harness?: { path: string };
   appTools: AppTool[];
+  timeline?: {
+    requestStarted(): void;
+    toolFinished(tool: FinishedTool): string | undefined;
+  };
   context: { conversationId: string; projectId: string; issueId: string | null };
   onQuestion(req: QuestionRequest): Promise<Record<string, string>>;
   onPermission(req: PermissionRequest): Promise<PermissionDecision>;
@@ -60,6 +66,7 @@ export type CompleteParams = {
 };
 export type Command = { name: string; description: string };
 export interface AgentPort {
+  supportsTimelineReminders?(provider: Provider): boolean;
   open(params: OpenParams): AgentSession;
   fork(
     sessionId: string,
@@ -67,7 +74,7 @@ export interface AgentPort {
   ): Promise<Result<{ sessionId: string }, AgentError>>;
   complete(
     params: CompleteParams,
-  ): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, AgentError>>;
+  ): Promise<Result<{ text: string; inputTokens: number; outputTokens: number }, CompleteError>>;
   commands(params: {
     cwd: string;
     provider: Provider;

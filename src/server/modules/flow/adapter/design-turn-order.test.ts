@@ -18,7 +18,6 @@ import { reserveProjectActivity } from "../../../../shared/project/sqlite-projec
 import { createApp } from "../../../app";
 import { incomingWith } from "../../identity/test-support";
 import { createProgressRepository } from "../../conversation/adapter/progress-repository";
-import { createTimelineFilePort } from "../../conversation/adapter/timeline-file";
 import { designFixture } from "../design-test-support";
 import { directoriesIn } from "../../../../test/directories";
 
@@ -49,8 +48,7 @@ describe("差し戻しの番と受理した指摘", () => {
     createApp({
       build: "review",
       progress: {
-        repository: createProgressRepository(f.db),
-        timeline: createTimelineFilePort({ configDir: f.home, sleep: async () => {} }),
+        repository: createProgressRepository(f.db, f.connections[0]!),
       },
     }).request("/api/conversations/design/progress", {}, incomingWith("127.0.0.1", 5000));
 

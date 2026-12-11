@@ -25,6 +25,10 @@ export class ProviderRouter implements AgentPort {
     return provider === "claude" ? this.claude : this.codex;
   }
 
+  supportsTimelineReminders(provider: Provider) {
+    return this.agent(provider).supportsTimelineReminders?.(provider) ?? false;
+  }
+
   open(params: OpenParams) {
     return this.agent(params.provider).open(params);
   }

@@ -1,3 +1,4 @@
+import type { TimelineEntry } from "../../../../shared/progress/schema";
 import { ConversationWorkspaceChanged, ProjectRunBlocked } from "../domain/conversation-store";
 import { WorktreeActivityBusy } from "../../../../shared/workspace/worktree-activity";
 import { err, ok, type Result } from "neverthrow";
@@ -69,6 +70,7 @@ export async function start(
     removedWorktreeId?: string | null;
     parentConversationId?: string | null;
     sessionId?: string;
+    timelineSeed?: TimelineEntry[];
     callerCancelled?: () => boolean;
   },
   firstInput?: { message: SendInput; acceptance(id: string): InputAcceptance },
@@ -93,6 +95,7 @@ export async function start(
     lastActivityAt: null,
     backgroundTasks: 0,
     closedAt: null,
+    ...(input.timelineSeed?.length && { timelineSeed: input.timelineSeed }),
   };
   let projectRun: ProjectRunReservation | undefined;
   try {

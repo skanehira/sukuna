@@ -38,6 +38,7 @@ export class WorkspaceClock implements Clock {
 
 export function createWorkspaceAgent(backend: "scripted" | "sdk") {
   const sdk: SdkApi = {
+    resolveSettings: async () => ({ effective: {} }),
     query({ prompt, options }) {
       if (typeof prompt === "string" || !options?.cwd) throw new Error("会話の入力が必要です");
       const cwd = options.cwd;
@@ -107,6 +108,7 @@ export function createWorkspaceAgent(backend: "scripted" | "sdk") {
         },
         stopTask: async () => {},
         supportedCommands: async () => [],
+        mcpServerStatus: async () => [],
         close: () => {
           closed = true;
           output.close();

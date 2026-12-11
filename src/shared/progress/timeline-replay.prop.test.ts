@@ -1,20 +1,22 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vite-plus/test";
-import { replayTimeline } from "./replay";
+import { replayTimeline, timelineJournal } from "./timeline-replay";
 
 test.prop([
   fc.array(fc.string(), { minLength: 1, maxLength: 20 }),
   fc.integer({ min: 1, max: 100000 }),
 ])("逆順の記録から木と題名と新しい順の報告を復元する", (titles, start) => {
   const timeline = replayTimeline({
-    version: 1,
-    journal: titles
-      .map((title, index) => ({
-        at: start + index,
-        toolUseId: String(index),
-        ops: [{ op: "add" as const, id: `task${index}`, title }],
-      }))
-      .toReversed(),
+    journal: timelineJournal(
+      [],
+      titles
+        .map((title, index) => ({
+          at: start + index,
+          toolUseId: String(index),
+          ops: [{ op: "add" as const, id: `task${index}`, title }],
+        }))
+        .toReversed(),
+    ),
     reports: titles.map((text, index) => ({ at: start + index, text })),
   });
   expect({
@@ -51,7 +53,6 @@ test.prop([fc.integer({ min: 1, max: 25 }), fc.integer({ min: 1, max: 100 })])(
   "末端の完了を深い木の全祖先と履歴へ伝える",
   (depth, total) => {
     const timeline = replayTimeline({
-      version: 1,
       reports: [],
       journal: [
         {
