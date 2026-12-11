@@ -35,6 +35,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | --- | --- | --- |
 | 会話の工程の列の書き手 (ランナーと画面のサーバー) | 不変条件 | 状態機械: 列の値の移り方は `features/work-monitor.md`「開発者が始めた会話の工程」が持つ。本書が守るのは、2 つのプロセスが書いても後の知らせを上書きしない約束だけである |
 | 知らせ `conversation_parts` と配信の `stage` | 契約 | シーケンス: 送る順は既存の `conversation_parts` と同じで、足すのは `parts` の値だけである |
+| 計画ツールを渡す実行と、催促・タイムラインの知らせ | 契約, シーケンス | 状態機械: 番の状態は実行が持ち、タイムラインの更新は保存を起点に知らせる |
 
 ## 入出力と振る舞い
 
@@ -112,6 +113,8 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | `conversations` の `closed_at` (開発者が閉じる・開き直す) | 画面のサーバー | 開発者の操作で決まる (`features/conversation-lifecycle.md`) |
 | `conversations` の `closed_at` (issue を作った会話を自動で閉じる) | ランナー | 番の終わりの記録と同じトランザクションで書く (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | `conversation_events` | ランナー | 記録の `seq` を 1 か所で振る |
+| `conversations.timeline_seed`、`timeline_reports` | ランナー | 分岐先の会話の作成と報告の保存で書く (`features/work-monitor.md`「タイムラインの読み方」「定期レポートの生成」) |
+| `timeline_imports` | アプリ外の移行作業を行う AI | 旧版のタイムラインの操作・報告・相談を一度だけ書く (`features/work-monitor.md`「旧版からの更新と会話の分岐」) |
 | `queued_instructions` の追加 (`stock_item_id` と `delivery_context` を含む) と、届けたときの削除 | ランナー | 預けるか届けるかは、ランナーだけが知る AI の状態で決まる |
 | `queued_instructions` の編集と取り消し | 画面のサーバー | 開発者の操作。届けた行は残っていないので、409 になる |
 | `pending_answers` の保存 | 画面のサーバー | 開発者の操作 |
@@ -260,7 +263,7 @@ type RunnerNotice =
   | { kind: "conversation"; conversation_id: string; seq: number; run_state: RunState; project_id: string; issue_id: string | null }
   | { kind: "delta"; conversation_id: string; text: string }
   | { kind: "output_tokens"; conversation_id: string; tokens: number }
-  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_tasks" | "background_wait" | "title" | "stage")[] }
+  | { kind: "conversation_parts"; conversation_id: string; parts: ("queue" | "answers" | "draft" | "recap" | "stock" | "threads" | "status_line" | "background_tasks" | "background_wait" | "title" | "stage" | "timeline")[] }
   | { kind: "conversation_auto_closed"; conversation_id: string; closed_at: number }
   | { kind: "usage_windows"; windows: UsageWindows } // features/status-line.md「値の持ち方」
   | { kind: "issue"; issue_id: string; project_id: string; seq: number }
@@ -279,6 +282,7 @@ type RunnerNotice =
 - ランナーは、`settings` の `usage.windows` か `usage.windows.codex` を書き替えたときに `usage_windows` を知らせる
 - `harness` は、`settings` の `harness_state` を書き替えたときに出す。画面のサーバーは、配信の `app` の `settings_changed` を送る
 - AI がツールで渡した質問を質問の一覧に足したときも、`conversation_parts` (`recap`) を出す (`features/recap.md`「質問の受け取り」)
+- タイムラインの更新を保存したときも、`conversation_parts` (`timeline`) を出す (`features/work-monitor.md`「タイムラインの更新」)。この知らせのために会話のイベント番号を進めない
 - `issue` は、`issue_events` に記録を足したときに出す (状態の移り変わり、`worktree_kept` など)。`seq` は `issue_events.seq` である
 - `notice` は、開発者に知らせる AI 側の出来事である。例: 設計書を反映できなかった、預けた指示の画像が見つからず外して届けた。画面のサーバーは、これを AI 側の知らせの通知にする (`features/notices.md`「AI 側の知らせ」)。同じ処理で会話を失敗 (`failed`) か `stopped` (`error`) に移すときは送らない。失敗は判断待ちの通知で知らせるためである
 - 知らせには番号を振らない。画面のサーバーは、つなぎ直したときに、購読中の対象を SQLite から読み直す (「配信」)。知らせが欠けても記録は欠けない
@@ -847,7 +851,7 @@ type ClientMessage =
 | `draft` | 書きかけの入力 (`features/conversation.md`) | 画面のサーバー、復帰の書き換えを確定したランナー |
 | `recap` | 直近と質問の一覧 (`features/recap.md`) | ランナー (質問を足したとき)、画面のサーバー (質問を判断済みにしたとき) |
 | `stock` / `threads` | ストック、スレッド (`features/stock-thread.md`) | ランナー、画面のサーバー |
-| `timeline` | タイムラインのファイル (`features/work-monitor.md`) | 画面のサーバー |
+| `timeline` | 計画・タスクの履歴・相談・定期レポート (`features/work-monitor.md`「タイムラインの更新」) | ランナー、画面のサーバー (ランナーとの再接続) |
 | `status_line` | ステータスラインの値 (`features/status-line.md`) | ランナー |
 | `background_tasks` | バックグラウンドのタスクの数 (本書「数の変わり方」) | ランナー |
 | `background_wait` | 待っている内訳 (本書「待っている内訳」) | ランナー |
@@ -872,6 +876,7 @@ type ClientMessage =
 - 切れてから 3 秒つながらないとき、画面はつながらないことを表示する (表示は DESIGN.md「アプリシェル」)
 
 ランナーとのつながりが切れていたあいだの分は、つなぎ直したときに、画面のサーバーが購読中の `conversation:<id>` と `issue:<id>` を SQLite から読み、最後に配信した `seq` の続きを配信する。`inbox` には `changed` を、`app` には `runner` を送る。
+画面との接続を保ったままランナーとつなぎ直した場合も、サーバーは購読中の会話へ `changed` (`timeline`) を送る。定期レポートは会話の記録の再送では届かないためである。
 
 画面は購読を送る前に、つなぎ先のデータベースを `GET /api/me` で確かめる。復元で置き換わったときの扱いは `features/operations.md`「復元」に従う。
 
@@ -960,7 +965,7 @@ Claude Code の実物 (`ClaudeAgentSdk`) の決まりは次のとおりである
 | --- | --- |
 | 会話の開始 | `query({ prompt: <非同期の入力の流れ>, options })` で開く。`options.sessionId` に UUID を渡す。`conversations.session_id` は `init` を受けるまで空にし、受け取った識別子を保存する。`init` より前に失敗した実行は、新しい会話として開き直す |
 | 再開 | `options.resume` に保存した `session_id`、`cwd` に `conversations.cwd` を渡す。許可の設定・アプリのツールは毎回同じものを渡す |
-| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。いまは `report_conversation_stage` だけである。`features/issue.md`「AI に渡すツール」)、`settings` (`cleanupPeriodDays: 36500`。ハーネスを渡すときは `enabledPlugins` も入れる)。`OpenParams.harness` があれば `plugins` も渡す (`features/harness.md`「実行に渡すもの」)。`settingSources` は渡さない (端末と同じ設定を読む) |
+| 共通の `options` | `cwd`、`model` (`null` なら渡さない)、`permissionMode` (既定は `bypassPermissions` と `allowDangerouslySkipPermissions: true`)、`includePartialMessages: true`、`forwardSubagentText: true` (サブエージェントの発言を流させる。`features/subagent.md`)、`canUseTool`、`mcpServers`、`allowedTools` (`AppTool.autoAllow` が真のアプリのツール。`features/issue.md`「AI に渡すツール」)、`settings` (`cleanupPeriodDays: 36500` と「Claude Code の実行でタイムラインを渡す」の `enabledPlugins`)。`OpenParams.harness` があれば `plugins` も渡す (`features/harness.md`「実行に渡すもの」)。`settingSources` は渡さない (端末と同じ設定を読む) |
 | 追加のディレクトリ | `OpenParams.additionalDirectories` があれば `options.additionalDirectories` に渡す。いまは渡す機能が無い。Port と登録の口は、ほかの機能が使えるように残す |
 | 追加の指示 | `systemPrompt: { type: "preset", preset: "claude_code", append: <appendSystemPrompt> }` で、Claude Code のシステムプロンプトの末尾に足す。再開のたびに同じ文を渡す |
 | 指示の送信 | `{ type: "user", message: { role: "user", content }, parent_tool_use_id: null, origin: { kind: "human" } }` を入力の流れへ足す。画像は base64 の `image` ブロックにする |
@@ -977,8 +982,8 @@ Claude Code の実物 (`ClaudeAgentSdk`) の決まりは次のとおりである
 | 利用量の問い合わせ | `usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })` を呼ぶ。関数が無いとき、例外のとき、10 秒で返らないときは失敗にする。`rate_limits_available` を `available` に、`rate_limits.five_hour` / `seven_day` の `utilization` と `resets_at` (ISO 8601 を Unix ミリ秒に直す) を写す |
 | 候補の一覧 | 「候補の一覧の取り方」の表に従う |
 | 一覧だけを取る呼び出し | `query` を、値を出さない入力の流れと、`cwd`、`permissionMode: "bypassPermissions"`、`allowDangerouslySkipPermissions: true` で開く。`params.harness` があれば、会話の実行と同じ `plugins` と `settings.enabledPlugins` も渡す (`features/harness.md`「実行に渡すもの」)。`supportedCommands()` を待ち、結果が返っても失敗しても `close()` する。指示を送らないので、AI の利用枠を使わず、会話の記録も作らない。30 秒で返らなければ `close()` して失敗にする。子プロセスは会話の実行と同じく `spawnClaudeCodeProcess` で起動し、PID を記録する (「ランナーの再起動」の後始末に入れるため)。PoC `agent-sdk-commands` |
-| 1 回きりの呼び出し | `query` を `model: "haiku"` (`CompleteParams.model` の `small`)、`tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。会話の題名の要約 (`features/conversation.md`「会話の題名」) だけが使う |
-| 1 回きりの呼び出しの中断 | `CompleteParams.signal` があれば SDK の `options.abortController` と結び付ける。要約の期限は `features/conversation.md`「会話の題名」に従う |
+| 1 回きりの呼び出し | `query` を `model: "haiku"` (`CompleteParams.model` の `small`)、`tools: []`、`settingSources: []`、`persistSession: false`、`maxTurns: 1`、`effort: "low"` と `title` を付けて呼び、最後の発言の文字を返す (FEASIBILITY.md「PoC 結果 > summary-ai-cost」)。題名の要約と定期レポートが使う |
+| 1 回きりの呼び出しの中断 | `CompleteParams.signal` があれば SDK の `options.abortController` と結び付ける。期限は呼び出し元の設計に従う (`features/conversation.md`「会話の題名」、`features/work-monitor.md`「定期レポートの生成」) |
 
 1 つの会話の実行 (`AgentSession`) は、最初の指示を送るときに開き、番が終わっても閉じない。会話を手放すときか、作業場所が変わったときに閉じる。作業場所が変わったときは、古い出力の消費を終えてから、保存した会話の識別子で現在の作業場所に開き直す。ランナーは会話ごとに操作を 1 列に並べて処理し、同じ会話の実行を 2 つ開かない。
 
@@ -987,6 +992,23 @@ Claude Code の実物 (`ClaudeAgentSdk`) の決まりは次のとおりである
 - 配達: 作業場所を確かめる前に、worktree が消えた会話なら worktree を作り直す (`features/worktree-terminal.md`「消した worktree を作り直す」)。配達直前に、共有排他の中で作業場所を確かめ、検証で得た worktree の識別子を実行に使う。古い実行を閉じて出力の消費を待つ間は、共有排他を外す。待機後は作業場所と届く前の指示・画像を読み直し、終了中なら配達しない
 - 出力の記録: worktree の片付けが共有排他を持っていて取れなければ、100 ms ごとに記録し直す。待つあいだは、その会話の出力を先へ読まない。完了を報告した AI は、片付けの最中も同じ番で出力を続けるためである (`features/implementation-flow.md`「完了」)
 - 出力の読み取りの失敗: `stopped` (`error`) を記録して実行を閉じる。この記録にも失敗したときは、ログに残して実行を閉じ、ランナーは動かし続ける。1 つの会話の記録の失敗で、ほかの会話の AI まで止めないためである。その会話は `working` のまま残り、ランナーの次の起動で `stopped` (`restarted`) になる (「ランナーの再起動」)
+
+#### Claude Code の実行でタイムラインを渡す
+
+- 会話の新規起動・再開と候補の一覧取得で、実行と同じ `cwd` と設定元を `resolveSettings` に渡す。有効設定の `enabledPlugins` から `timeline@` に続くマーケットプレイス名を持つキーを集める
+- 起動時の `settings.enabledPlugins` に、見つけた各キーと標準の `timeline@claude-timeline` を `false` で渡す。ハーネスを渡すときもその設定と合成する。端末の設定とプラグインのファイルは変更しない
+- 設定を解決できないときは実行を開かず、既存の起動失敗の経路で理由を返す
+- SDK の入力を空のまま開き、`mcpServerStatus()` を取る。タイムラインのプラグインの MCP サーバーが残っていれば、指示を送る前に閉じて起動失敗を返す
+- 出どころが `plugin` で名前が `timeline` のサーバー、または名前が `plugin:timeline:timeline` のサーバーを確認する。無効の項目は除く。コマンドの名前は、プラグインを使わずに付けられるため、起動失敗の判定に使わない
+- 判定が済むまで実行へ指示を流さない。設定の解決と状態の取得を合わせて 10 秒の期限を設ける。取得に失敗したか期限を過ぎたら実行を閉じ、従来の起動失敗の経路で知らせる
+- 会話の実行には `features/provider.md`「プロバイダーごとのタイムラインの扱い」の `disallowedTools` を渡す。1 回きりの呼び出しはツールなしの設定で開く
+- `AgentSession` は、主の AI のツール終了時に補足を返すための任意の窓口を受け持つ。ランナーが会話ごとの判定を渡し、Claude Code の `PostToolUse` はその判定で `additionalContext` を返す。フックの時点で分かるツール名・呼び出し ID と成否を判定にも渡す。フック内で会話への保存を待たない
+
+| 外部の契約 | 確認元 |
+| --- | --- |
+| 起動前に設定元を合成し、実行に設定を渡す | [Claude Agent SDK TypeScript リファレンス](https://code.claude.com/docs/en/agent-sdk/typescript) の `resolveSettings` と `Options` |
+| 端末用のプラグインを無効にした会話で、コマンドと MCP サーバーが初回入力前に消える | #98「タイムラインを Claude Code のプラグインに頼らず、アプリの機能として作れるかを調べる」の調査。Agent SDK 0.3.332 で確認 |
+| ツール終了時の補足を次のモデル要求に届ける | [Claude Code Hooks リファレンス](https://code.claude.com/docs/en/hooks) の Add context for Claude |
 
 #### 候補の一覧の取り方
 
@@ -1018,7 +1040,7 @@ Claude Code の実物 (`ClaudeAgentSdk`) の決まりは次のとおりである
 
 ```ts
 type AppTool = {
-  name: string; // AI からは mcp__sukuna__<name> に見える (Codex では sukuna__<name>。features/provider.md「アプリのツール」)
+  name: string; // Claude Code では mcp__sukuna__<name>。Codex の名前は features/provider.md「アプリのツール」に従う
   description: string;
   input: ZodRawShape;
   alwaysLoad: boolean;
@@ -1027,7 +1049,10 @@ type AppTool = {
 };
 ```
 
-実物は、会話ごとに `createSdkMcpServer({ name: "sukuna", tools })` で MCP サーバーを作り、`options.mcpServers` に渡す。会話ごとに作るのは、ツールの処理が呼び出し元の会話と issue を知るためである。各ツールの入力の形は、最上位に余分なキーを付けた呼び出しも断る形 (`z.strictObject`) にして登録する (DESIGN.md「既知の制約」)。
+Claude Code の実物は、会話ごとに `createSdkMcpServer({ name: "sukuna", tools })` で MCP サーバーを作り、`options.mcpServers` に渡す。
+ツールの処理は、渡された会話と issue を使う。入力の最上位に余分なキーを付けた呼び出しは `z.strictObject` で断る (DESIGN.md「既知の制約」)。
+
+計画ツールは、会話の種類を問わず登録する。各プロバイダーの実装はツールを渡し、実行と結果を同じ呼び出し ID で記録する。順序が逆でも、タイムラインは保存した両方から計画を求める。
 
 #### 偽物 (`ScriptedAgent`)
 
@@ -1166,7 +1191,7 @@ interface GhRunner {
 | 偽物の AI の台本の `shell` の段 (`/bin/sh -c`) | `ScriptedAgent` がコマンドの実行の口を受け取る。既定は `/bin/sh -c` で、E2E はこれを使う。ユニットテストは、コマンドの文字列ごとに処理を登録した口を渡し、登録の無いコマンドは失敗にする。`pwd` は作業ディレクトリを返す処理に、合図のファイルを待つループはテストが解く Promise を待つ処理に、git の操作は git の偽物を変える処理に替える。台本の形は変えない | `src/runner/modules/conversation/adapter/scripted-agent.test.ts` の 1 件 (shell の段がコマンドを実際に実行し、出力と終了コードを写す) |
 | rg (ファイルの検索) | ファイルの API を通すテスト (`src/server/modules/workspace/adapter/http.test.ts`) は、検索の Port (`SearchPort` の `files` と `content`) の偽物を渡す。偽物は、テストが決めたパスの一覧と一致の行を返す | アプリが頼りにする rg の振る舞い 4 つを、`src/server/modules/workspace/adapter/http.test.ts` から `src/server/modules/workspace/adapter/rg.test.ts` へ移し、本物の rg で 1 件ずつ確かめる (決定の 3)。4 つは、.gitignore に書いたファイルを除くこと、`-e` で渡した `--pre` のような語を語として扱うこと、壊れた正規表現で rg のエラーの 1 行目を返すこと、`RIPGREP_CONFIG_PATH` の設定を読まないことである |
 | 擬似端末 (`node-pty`) と、シェルの中のジョブを止める `ps` とシグナル | シェルの中のプロセスを止めることを確かめないターミナルのテスト (上限、オリジン、404、入力の大きさ、同じ場所の共有、`snapshot`、開き直し) は、`createPtySessions` の `spawn` に偽物の擬似端末を渡し、ジョブを止める処理 (`stopTerminalJobs`) にも偽物を渡す。偽物の擬似端末は入力を記録し、テストが出力と終了を流す。`terminal-jobs.ts` は変えない。このファイルは監視役のプロセスに文字列で読み込まれ、Node の組み込みだけを import できるためである | シェルの中のプロセスを止めることを確かめるテスト (worktree の削除や片付けでシェルとジョブが終わる、止められないときの結果) は、本物の擬似端末と `ps` を使う (決定の 2)。worktree のパスと環境でシェルが開き、`pwd` の出力が届くことも、本物の擬似端末で 1 件だけ確かめる。E2E は出力が出ることまでを見て、作業ディレクトリの値は見ないためである。これらのテストは `src/server/modules/workspace/adapter/terminal-process.test.ts` (新しく作る) に集め、`terminal.test.ts` には偽物の擬似端末のテストだけを残す。`src/server/modules/workspace/adapter/terminal-cleanup.test.ts` と `src/server/terminal-hmr.test.ts` も本物を使う |
-| タイムラインのファイルを見張るタイマー (`src/server/modules/conversation/adapter/timeline-watch.ts` の 100 ms の間隔と、知らせを遅らせる 300 ms) | 見張りが時計を受け取る。画面のサーバーの組み立て (`src/server/runtime.ts`) は本物の時計を渡す。テストはファイルを書いてから、偽物の時計を間隔と遅らせる時間の合計 (400 ms) だけ進める。届かないことも、時計を進めた後に確かめる | なし (ファイルは一時ディレクトリのものを読む) |
+| タイムラインの定期レポートと催促 | ランナーに偽物の時計とプロバイダーを渡す。報告の期限を進め、番の開始・ツール終了・停止の順を制御する | なし |
 | テストのコードが起動するコマンド (`/bin/pwd`、`mkdir`) | Node の関数 (`realpathSync`、`mkdirSync`) に替える | なし |
 | Mac に入った Anthy の辞書 (`anthy.dic`) | ユニットテストでは読まない。辞書を探す処理は環境変数と候補のパスの一覧を受け取り、テストは一時ディレクトリに置いたファイルを渡す。画面のテストは、Anthy を Port の偽物に差し替える (`features/prompt-ime.md`「テスト方針」) | なし (E2E が本物の辞書とビルドした WASM で、変換と学習を通す) |
 | SQLite の書き込みのロック (別の接続が書き込み中で、書き込みが待たされるか `SQLITE_BUSY` で失敗する) | 書き込みの失敗の扱いを確かめるテストは、本物のロックで実時間を待たない。別のスレッドでロックを持たせることもしない。`src/test/sqlite-busy.ts` で、渡した接続の書き込みの文を `SQLITE_BUSY` の `SqliteError` で失敗させ、外したら元に戻す。失敗を投げた後に呼ばれる口で、呼び出しの期限などの次の出来事を偽物の時計で起こす。失敗するのは渡した接続だけで、その接続の `exec` は SQL を問わず失敗し、書き込む PRAGMA も失敗する (本物のロックでは `wal_checkpoint` は失敗せずに `busy=1` を返す)。データベースそのもの (一時ディレクトリの本物の SQLite) は、そのまま使う | 本物のロックを使ってよいのは、次の 2 つの形と、下の「別のプロセスを使ってよいテスト」の表に挙げたものに限る。1 つは、実時間を待たない形で、同じスレッドの別の接続で `BEGIN IMMEDIATE` を取り、待たされる接続の `busy_timeout` を 0 にしてすぐ失敗させる形で、`src/server/modules/workspace/adapter/project-routes.test.ts`、`src/server/modules/recap/adapter/http.test.ts`、`src/server/modules/stock/adapter/settle-send.test.ts` (本番のコードが `busy_timeout` を切り替えることを確かめる) がこれに当たる。もう 1 つは、短い実時間を待って、書き込みがロックを待っている最中であることそのものを確かめる `src/server/modules/stock/adapter/http.test.ts` の 1 か所 (待たされる接続の `busy_timeout` を 25 ms にし、待っている最中を 150 ms の実時間で確かめる) である |
@@ -1452,7 +1477,8 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | git の Port を外から受け取る口。ランナーは 3 つの Port (worktree、設計、実装) を 1 組にして受け取る (`RunnerGitPorts`) | 画面のサーバーとランナーの組み立て | `src/server/app.ts`、`src/runner/app.ts`、`src/runner/modules/flow/adapter/runner-git.ts`、`src/server/modules/workspace/adapter/worktree-dependencies.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts`、`src/server/modules/flow/adapter/design-dependencies.ts`、`src/server/modules/flow/adapter/pr-dependencies.ts`、`src/server/modules/conversation/adapter/lifecycle-dependencies.ts`、`src/server/modules/issue/adapter/github-import-routes.ts`、`src/server/modules/workspace/adapter/dependencies.ts`、`src/runner/modules/flow/adapter/design-dependencies.ts`、`src/runner/modules/flow/adapter/impl-flow.ts`、`src/runner/modules/flow/adapter/stage-flow.ts` | 足す |
 | ファイルの検索の `ls-files` と `check-ignore` を `GitRunner` で起動する | インフラ | `src/server/modules/workspace/adapter/rg.ts` | 足す |
 | ターミナルのジョブを止める処理 (`stopTerminalJobs`) を外から受け取る口 | インフラ | `src/server/modules/workspace/adapter/pty-session.ts` | 足す |
-| タイムラインのファイルの見張りが時計を受け取る口と、本物の時計を渡す組み立て | インフラ | `src/server/modules/conversation/adapter/timeline-watch.ts`、`src/server/runtime.ts` | 足す |
+| タイムラインの知らせの型と配信、ファイル監視の配線の削除 | アダプター・共有 | `src/server/runtime.ts`, `src/server/ws-hub.ts`, `src/shared/ipc.ts` | 足す |
+| Claude Code の設定の解決・計画ツールの除外・番の途中の催促を届ける口 | アダプター・ドメイン | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`, `src/runner/modules/conversation/domain/agent-port.ts` | 足す |
 | 一覧だけを取る呼び出し (Port の `commands`、実物と偽物)。`init` の出力からスキルとコマンドの一覧を外す | ドメインとインフラ | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/sdk-message-mapping.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts`、`src/shared/agent-script.ts` | 足す |
 | 候補の一覧の取り方 (実行の一覧、覚えた一覧、裏で取る呼び出しを同じプロジェクトで 1 本にまとめる、失敗を 1 回だけ返す) と、その操作の応答の形 | ユースケースとインフラ (ランナー) | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/command-cache.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
 | アプリのツールの登録 | ユースケース | `src/runner/modules/conversation/usecase/app-tool-registry.ts` | 足す |
@@ -1551,7 +1577,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | 偽物の台本の shell の段は、会話の作業ディレクトリでコマンドを実際に実行し、出力と終了コードをツールの結果に写す | 結合 |
 | 偽物の台本の shell の段は、テストが登録したコマンドでは登録した処理を呼んでその戻り値をツールの結果にし、登録の無いコマンドではツールの結果を失敗にする | 単体 |
 | 本番のコードが外界を呼ぶ形のうち E2E が通らないもの (「外界を使うテスト」の「実物で残すテスト」) は、外界の実物でアダプタが組み立てた呼び出しが受け付けられ、返った結果を読んだ値が期待どおりになる | 結合 |
-| タイムラインのファイルの見張りは、ファイルが変わってから偽物の時計を見張りの間隔と知らせを遅らせる時間の合計だけ進めると変化を知らせ、変わらないまま進めても知らせない | 単体 |
+| 計画・相談・報告を保存してからタイムラインの更新を知らせ、購読の開始と再接続で保存済みの計画と報告を読める | 結合 |
 | git の Port の偽物は、画面のサーバーの Port で作った worktree とコミットをランナーの Port から読め、worktree を作ると消すまでそのディレクトリがあり、台本に無い呼び出しを受けると失敗する | 単体 |
 | git の実行器の偽物は、合う応答を上から順に 1 回ずつ返し、応答の前後の処理を呼び、合う応答が無ければ失敗する | 単体 |
 | gh の偽物は、引数が台本に合う最初の応答を返し、合わなければ fallback を返し、受けた引数を覚える | 単体 |

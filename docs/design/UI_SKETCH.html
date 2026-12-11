@@ -1680,6 +1680,10 @@ function PC() {
   const [threads, setThreads] = useKept("pc.threads", []);
   const [queue, setQueue] = useKept("pc.queue", []);
   const [thinking] = useState(() => once("pc.thinking") ?? false);
+  const [timelineReadError] = useState(() => once("pc.timelineReadError") ?? null);
+  const timelineErrorRow = timelineReadError && { k: "note", t: timelineReadError === "cached"
+    ? "タイムラインを読み込めませんでした。前に読めた内容を出しています。"
+    : "タイムラインを読み込めませんでした。" };
   const [showToolResults] = useState(() => once("pc.toolResults") ?? false);
   const [showMdImages] = useState(() => once("pc.mdImages") ?? false);
   const [showMermaid] = useState(() => once("pc.mermaid") ?? false);
@@ -1889,8 +1893,9 @@ function PC() {
     : right === "subagents"
     ? SUBAGENTS.map((x) => ({ k: "item", t: `${"  ".repeat(x.depth)}${x.d}  ${x.st}  ツール ${x.n} 回  ${x.at}`, sub: x.id }))
     : right === "subagent" ? SUBAGENT_VIEW
-    : right === "timeline" ? TASK_TREE
-    : right === "task" ? TASK_DETAIL
+    : right === "timeline" || right === "task"
+    ? [...(timelineErrorRow ? [timelineErrorRow] : []),
+       ...(timelineReadError === "empty" ? [] : right === "timeline" ? TASK_TREE : TASK_DETAIL)]
     : right === "files" ? (longTitle ? [...FILES.slice(0, 6), LONG_FILE, ...FILES.slice(6)] : FILES)
     : right === "messages" ? (msgLog.length ? msgLog.map((m) => ({ k: m.kind === "error" ? "wait" : "text", t: `${m.at}  ${m.kind === "error" ? "! " : ""}${m.t}` })) : [{ k: "note", t: "メッセージはありません" }])
     : right === "worktree" ? [...proj.worktrees.map(([w, br, use]) => ({ k: "wt", cols: [w, br, use], act: "worktree:" + w, wt: w })), { k: "text", t: "" }, { k: "action", t: "worktree を作る", act: "newworktree" }, { k: "note", t: "● は、いま開いている会話か issue が動いている場所です。" }, { k: "note", t: "main はプロジェクトのディレクトリで、worktree を作らない会話はここで動きます。" }]
@@ -3093,6 +3098,8 @@ const SKETCH_VIEWS = {
   "pc-issue-working--input": pc(issueV("shop-api", 43, 0), null, { keep: { "pc.queue": QUEUE_DEMO }, once: { "pc.input": { uid: 1, kind: "プロンプト", text: "" } } }),
   "pc-issue-working--queue-edit": pc(issueV("shop-api", 43, 0), null, { keep: { "pc.queue": QUEUE_DEMO }, once: { "pc.input": { uid: 1, kind: "預けた指示の編集", id: 2, text: QUEUE_DEMO[1].text } } }),
   "pc-issue-working--timeline": pc(issueV("shop-api", 43, 0), "timeline"),
+  "pc-issue-working--timeline-read-error": pc(issueV("shop-api", 43, 0), "timeline", { once: { "pc.timelineReadError": "cached" } }),
+  "pc-issue-working--timeline-read-error-empty": pc(issueV("shop-api", 43, 0), "timeline", { once: { "pc.timelineReadError": "empty" } }),
   "pc-issue-working--task": pc(issueV("shop-api", 43, 0), "task"),
   "pc-issue-design": pc(issueV("shop-api", 42, 1)),
   "pc-issue-design--confirm": pc(issueV("shop-api", 42, 1), null, { once: { "pc.confirm": { a: "approve", t: CONFIRM.approve } } }),

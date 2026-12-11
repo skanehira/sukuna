@@ -20,6 +20,8 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 - 会話を切り替えても、画面で読める履歴と作業場所を保つ。新しい AI には直近の発言を渡す (BR-129)
 - issue の自動フローは作成時のプロジェクト設定で動く。ストックから分岐するスレッドは、分岐時の元の会話のプロバイダーを継ぐ (BR-129)
 - 質問や許可の確認など、普段の会話の操作はどちらのプロバイダーでも使える (BR-130)
+- タイムラインには、Claude Code と Codex のどちらでも、会話に記録した計画と定期レポートが出る。プロバイダーを切り替えたときも、同じ会話の計画と報告を読み直す
+- Codex は料金やサブエージェントの発言を会話に記録しない。料金の目安とサブエージェントの中の発言は表示できない
 
 ## 部品と設計手法
 
@@ -30,6 +32,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | Codex の実行 (app-server とのやりとり) | シーケンス, 契約 | 状態機械: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」が持つ。Codex の実行は、app-server の知らせを同じ出力に写すだけで、自分では状態を決めない |
 | Codex の出力の写し方 | デシジョンテーブル | 状態機械: 1 つの知らせの写し先は、知らせと item の種類だけで決まる |
 | モデルの一覧 | 契約 | 状態機械: 一覧は問い合わせの結果を返すだけで、状態を持たない |
+| プロバイダーごとの計画ツールと催促 | 契約 | 状態機械: 会話の実行状態と催促の条件はランナーが管理する。ここでは各プロバイダーの実行へ渡せるものを決める |
 
 ## 入出力と振る舞い
 
@@ -62,7 +65,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | 会話の実行を開く (新しい会話、再開、開き直し、分岐した直後) で、会話の `provider` がプロジェクトと同じ | 会話の `provider` | プロジェクトの `model`。null ならプロバイダーの既定 |
 | 会話の実行を開く で、会話の `provider` がプロジェクトと違う | 会話の `provider` | null (プロバイダーの既定) |
 | 分岐 (`fork`) | 元の会話の `provider` | (開かない) |
-| 1 回きりの呼び出し (題名の要約) | 対象の会話の `provider` | 下の「小さいモデル」 |
+| 1 回きりの呼び出し (題名の要約と定期レポート) | 対象の会話の `provider` | 下の「小さいモデル」 |
 | 一覧だけを取る呼び出し (スキルの候補) | 対象の会話の `provider` | (使わない) |
 | モデルの一覧 (設定の画面) | 問い合わせたプロバイダー | (使わない) |
 
@@ -167,8 +170,8 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | `cwd` | 会話の `cwd` |
 | `model` | 「プロバイダーとモデルの選び方」の表のモデル。null なら渡さない |
 | `approvalPolicy`、`sandbox` | 下の「許可の扱い」の表 |
-| `developerInstructions` | `OpenParams.appendSystemPrompt` (追加の指示) の `mcp__sukuna__` を `sukuna__` に置き換えたもの (下の「アプリのツール」)。組み込みの指示は置き換えない |
-| `dynamicTools` | アプリのツール (下の「アプリのツール」)。新しいスレッドを作るときだけ渡す。分岐したスレッドと再開したスレッドは、作ったときのツールを引き継ぐ |
+| `developerInstructions` | 追加の指示 (`OpenParams.appendSystemPrompt`) のツール名を Codex 用に置き換えたもの (下の「アプリのツール」)。組み込みの指示は置き換えない |
+| `dynamicTools` | 計画ツールを除くアプリのツール (下の「アプリのツール」)。新しいスレッドを作るときだけ渡す。分岐したスレッドと再開したスレッドは、作ったときのツールを引き継ぐ |
 | `config.projects.<cwd>.trust_level` | `trusted` |
 | `config.features.default_mode_request_user_input` | 真 (下の「質問と許可の確認」) |
 
@@ -196,7 +199,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | --- | --- |
 | 会話の開始 | `thread/start` (上の「スレッドの設定」)。応答の `thread.id` を会話の識別子にし、`init` を出す。`OpenParams.sessionId` は使わない (Codex は識別子を自分で決める)。ランナーは `init` を受けてから `session_id` を保存する (`features/runtime.md`「Agent SDK を包む Port」の会話の開始と同じ) |
 | 再開 | `thread/resume` に保存した `session_id` と「スレッドの設定」を渡す |
-| 指示の送信 | 番が動いていなければ `turn/start` で、動いていれば `turn/steer` (`expectedTurnId` に動いている番の ID) で、入力を送る。番が動いているあいだに届けるのは、AI が自分で始めた番の途中に届ける指示だけである (`features/runtime.md`「番の始まりの番号」)。開発者が作業中に送った指示は、これまでどおり番の終わりまで預かる (`features/conversation.md`「指示を届ける規則」)。`turn/steer` が「番が動いていない」で断られたら `turn/start` で送り直す。画像は `{ type: "image", url: "data:<mediaType>;base64,<データ>" }` にする。文の中の `mcp__sukuna__` は `sukuna__` に置き換えて送る (会話の記録の文は置き換えない) |
+| 指示の送信 | 番が動いていなければ `turn/start` で、動いていれば `turn/steer` (`expectedTurnId` に動いている番の ID) で、入力を送る。番が動いているあいだに届けるのは、AI が自分で始めた番の途中に届ける指示だけである (`features/runtime.md`「番の始まりの番号」)。開発者が作業中に送った指示は、これまでどおり番の終わりまで預かる (`features/conversation.md`「指示を届ける規則」)。`turn/steer` が「番が動いていない」で断られたら `turn/start` で送り直す。画像は `{ type: "image", url: "data:<mediaType>;base64,<データ>" }` にする。文にあるアプリのツール名は「アプリのツール」に従って置き換える。記録に保存する文は保つ |
 | スキルの呼び出し | 送る文の先頭が `/<スキルの名前>` で、その名前がスキルの一覧にあれば、`/` を `$` に替えて送る。Codex は `$<スキルの名前>` でスキルの本文を読み込む |
 | 発言の始まりの知らせ | `uuid` を付けて送った発言のうち、`turn/start` で送ったものは、応答で番の ID を受けたら `prompt_started` (`uuid` と番の ID) を出す。`turn/steer` で送った発言は取り消せない発言にするので、出さない |
 | 停止 | 動いている番に `turn/interrupt`。動いているサブエージェントのスレッドの番にも `turn/interrupt` を呼ぶ (下の「サブエージェント」)。続けて、残ったバックグラウンドの端末 (`thread/backgroundTerminals/list`) ごとに `thread/backgroundTerminals/terminate` を呼ぶ |
@@ -225,7 +228,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | `item/commandExecution/requestApproval` | `onPermission` (`toolName` は `Bash`、`input` は `{ command, cwd }`、`reason` は要求の `reason`) | 許可なら `accept`、拒否なら `decline` |
 | `item/fileChange/requestApproval` | 許可の扱いが `acceptEdits` なら呼ばずに `accept` を返す。ほかは `onPermission` (`toolName` は `Edit`、`input` は要求の項目の変更の一覧、`reason` は要求の `reason`、`blockedPath` は `grantRoot`) | 同上 |
 | `item/permissions/requestApproval` | `onPermission` (`toolName` は `Permissions`、`input` は要求のまま) | 許可なら、要求の `permissions` をそのまま `scope` を `turn` にして返す。拒否なら、空の `permissions` を `scope` を `turn` にして返す |
-| `mcpServer/elicitation/request` で、承認を求めるもの (`_meta.codex_approval_kind` が `mcp_tool_call`) | `onPermission` (`toolName` は `mcp__<サーバー>__<ツール>`、`input` はツールの引数) | 許可なら受け入れ、拒否なら断る |
+| `mcpServer/elicitation/request` で、承認を求めるもの (`_meta.codex_approval_kind` が `mcp_tool_call`) | sukuna の計画ツールは「Codex で計画のツールを渡す」に従う。他は `onPermission` (`toolName` と `input` を渡す) | 許可なら受け入れ、拒否なら断る |
 | ほかの `mcpServer/elicitation/request` | 呼ばない | 断る |
 
 - 要求の `threadId` が会話のスレッドと違えば (サブエージェントのスレッド)、`fromSubagent` を真にする
@@ -235,16 +238,16 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 
 **アプリのツール**:
 
-- アプリのツール (`AppTool`) は、スレッドを作るときに `dynamicTools` (`type` は `function`) で渡す。名前は `sukuna__<name>`、入力の形は Zod のスキーマを JSON Schema に直したものにする。渡すのは、ランナーに登録したアプリのツールのすべてである
+- アプリのツール (`AppTool`) は、スレッドを作るときに `dynamicTools` (`type` は `function`) で渡す。名前は `sukuna__<name>`、入力の形は Zod のスキーマを JSON Schema に直したものにする。渡すのは、ランナーに登録した計画以外のアプリのツールである。計画ツールは「Codex で計画のツールを渡す」に従う
 - app-server の要求 `item/tool/call` を受けたら、名前の `sukuna__` を外して `AppTool` を引き、`handler` を `OpenParams.context` で呼ぶ。結果は `{ contentItems: [{ type: "inputText", text }], success: !isError }` で返す
 - その会話の種類に渡すツール (`features/issue.md`「AI に渡すツール」) に無い名前には、`handler` を呼ばずに `success` を偽にして「このツールはこの会話では使えません: <name>」を返す。分岐したスレッドは元の会話のツールを引き継ぎ、スレッドに渡さない報告のツールも AI から見えるためである
 - アプリのツールには許可の確認を出さない。動的なツールは、Codex の承認の方針に関係なく呼ばれる
 - 会話の記録では、アプリのツールの呼び出しを `mcp__sukuna__<name>` の名前で写す (「Codex の出力の写し方」)。会話の画面の issue のツールの行の決まり (`features/conversation.md`) をそのまま使うためである
-- AI に送る文 (追加の指示と、送る指示) の中の `mcp__sukuna__` は、`sukuna__` に置き換える。追加の指示 (`features/issue.md`「issue の扱いの追加の指示」など) と自動フローの最初の指示は、ツールを `mcp__sukuna__` の名前で指すためである
+- AI に送る文では、追加の指示と開発者の指示にあるアプリのツール名を Codex 用に置き換える。計画の 2 ツールは `mcp__sukuna_timeline__<名前>` にし、それ以外の `mcp__sukuna__<名前>` は `sukuna__<名前>` にする
 
-決定: Codex には、アプリのツールを `sukuna__<name>` の名前で渡し、AI に送る文の中の名前を置き換える
+決定: Codex には、計画以外のアプリのツールを `sukuna__<name>` の名前で渡す。AI に送る文の中の名前も置き換える
 理由: Codex は `mcp__` で始まるツールの名前を予約している。`mcp__sukuna__<name>` の名前では、動的なツールを登録できない (FEASIBILITY.md「PoC 結果 > codex-app-server」)。置き換えは機械的に決まるので、指示の文をプロバイダーごとに 2 通り持たずに済む
-採らなかった案: 設定で足す MCP サーバーとして渡す (ランナーが MCP の口を別に持ち、会話ごとに待ち受ける必要がある)。名前空間 (`namespace` を `sukuna`) で渡す (AI から見える名前が確かめられておらず、指示の文の置き換え先が決まらない)
+採らなかった案: アプリのツールをすべて MCP サーバーとして渡す (呼び出し先と許可の扱いを、計画ツール以外にも変える必要がある)。名前空間 (`namespace` を `sukuna`) で渡す (AI から見える名前が確かめられておらず、指示の文の置き換え先が決まらない)
 
 **ハーネスの渡し方**: 渡すものの表は `features/harness.md`「実行に渡すもの」が正本である。Codex の実物は次のとおりに渡す。
 
@@ -274,7 +277,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | `item/completed` | `commandExecution` | `tool_result` (`content` は `aggregatedOutput`、`isError` は終了コードが 0 でないか、`status` が `failed`・`declined`) |
 | `item/started` | `fileChange` | 変更 1 つごとに `tool_use`。種類が `add` なら `Write` (`{ file_path, content }`。`content` は `diff` の本文)、`update` なら `Edit` (`{ file_path }`。移動 (`move_path`) があれば `new_path` も)、`delete` なら `Delete` (`{ file_path }`)。`toolUseId` は `<item の id>:<変更の順>` |
 | `item/completed` | `fileChange` | 変更 1 つごとに `tool_result`。`diff` は、`update` なら変更の unified diff を hunk に分けたもの (`change` は `update`)、`add` なら `change` を `create` にして `content` に `diff` の本文を入れたもの、`delete` なら null にする |
-| `item/started`・`item/completed` | `mcpToolCall` | `tool_use` と `tool_result` (`name` は `mcp__<サーバー>__<ツール>`) |
+| `item/started`・`item/completed` | `mcpToolCall` | `tool_use` と `tool_result`。計画ツールは `mcp__sukuna__<名前>`、他は `mcp__<サーバー>__<ツール>` |
 | `item/started`・`item/completed` | `dynamicToolCall` | `tool_use` と `tool_result` (`name` は `mcp__sukuna__<name>`。`sukuna__` を外した名前に付ける) |
 | `item/started`・`item/completed` | `webSearch` | `tool_use` と `tool_result` (`name` は `WebSearch`、`input` は `{ query }`) |
 | `item/started` | `collabAgentToolCall` で、サブエージェントを起動するもの | `tool_use` (`name` は `Agent`、`input` は `{ prompt }`、`toolUseId` は item の `id`) |
@@ -301,9 +304,41 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 - `rateLimitExceeded` は、Codex が自分で再試行する一時の失敗なので、利用枠切れにしない
 - 利用枠の値の持ち方と画面への出し方は `features/status-line.md`「利用枠の取り方」に従う。Codex の会話の `rate_limit` は、利用量の画面の利用枠の状態 (`settings` の `usage.rate_limit`) には保存しない。利用量の画面は Codex に対応しない (`features/project-settings.md`「利用量」)
 
+### プロバイダーごとのタイムラインの扱い
+
+どのプロバイダーでも、アプリのツールを実行に渡し、呼び出しと結果を共通の会話の記録に写す。ツールなしの 1 回きりの呼び出しで定期レポートを作れる。木の組み立て、催促の判定、報告の時計と保存は共通で持つ (`features/work-monitor.md`「タイムラインの読み方」「計画の催促」「定期レポートの生成」)。
+
+| プロバイダー | 組み込みの計画ツール | 番の途中の催促 | サブエージェントの計画 |
+| --- | --- | --- | --- |
+| Claude Code | `disallowedTools` に `TodoWrite`、`TaskCreate`、`TaskUpdate`、`TaskList`、`TaskGet` を渡す | 主の AI の要求の開始とツール終了を検出し、次の要求に補足を渡す | 会話に保存した呼び出しと結果を使う |
+| Codex | `update_plan` は残る。追加の指示は sukuna のツールを計画と進捗の記録先に指定する | 実行を開くときの指示を使う。現行の出力が知らせるのは番の開始なので、モデルへの要求の回数には使わない | 別スレッドのツールは会話の記録に入らない。会話の AI が sukuna のツールを呼んで更新する |
+| 今後足すプロバイダー | 外せる場合は実行の設定で外す。外せない場合は sukuna のツールを使う指示を渡す | 主の AI の要求を数え、動いている同じ番へ補足を安全に渡せる場合に対応する。それ以外は実行を開くときの指示を使う | 会話に記録した呼び出しと結果を使う。記録に無ければ会話の AI が更新する |
+
+- 実行中の催促は任意の機能である。対応しない実装は催促の口を公開しない。Codex の `turn/steer` は「Codex の実行」の指示の送信に使い、催促には使わない
+- Codex の計画ツールは、既存のスレッドを再開するときも渡せるように「Codex で計画のツールを渡す」の方法で渡す
+
+#### Codex で計画のツールを渡す
+
+決定: Codex は計画ツールだけを、各実行で登録する MCP サーバー `sukuna_timeline` から使う。
+理由: `thread/resume` には動的ツールを追加する欄が無い。この方法なら、既存のスレッドを同じ ID で再開できる。
+採らなかった案: 計画ツールも `thread/start` の `dynamicTools` で渡す。更新前に作ったスレッドではツールを使えない。
+
+1. Codex アダプターは、実行ごとにランナーのメモリに接続用の一時トークンを発行し、呼び出し元の会話に結び付ける
+2. 新規・再開の両方で、`config.mcp_servers.sukuna_timeline` に stdio の中継を指定する。Node.js で中継専用の入口を実行し、稼働中のランナーの Unix ソケットへ接続する
+3. 中継は `initialize`、`tools/list`、`tools/call` を扱う。ツールの定義と実行は Unix ソケット経由でランナーに求める。設定の `required` を真にする。接続に失敗したら、既存の起動失敗の経路で知らせる。再開では `threadId` に会話の既存の ID を使う
+4. Unix ソケットの MCP 中継専用の IPC は、トークンに結び付けた会話だけを扱う。台帳には期限を設けず、実行を閉じるときに取り消す。トークンは中継の環境に渡し、会話の記録やログには書かない
+5. Codex は `mcp__sukuna_timeline__timeline_tasks` と `mcp__sukuna_timeline__timeline_read` を使う。許可の確認が来たら、このサーバーの 2 ツールだけを許可なしで使わせる。アダプターは主のスレッドの呼び出しを、共通名 `mcp__sukuna__<名前>` で記録する
+
+- 中継はツールの成否を MCP の応答に入れ、`structuredContent.sukunaAccepted` にも真偽を入れる。アダプターは、この 2 ツールの成功を `completed` と真の値が揃ったときだけ `tool_result` に写す。接続や検査に失敗した呼び出しを木に反映させない
+- 2 つの名前は `dynamicTools` から外す。他のアプリのツールの登録と許可は「アプリのツール」に従う
+- 候補の取得、分岐だけを行う呼び出し、定期レポートなどの 1 回きりの呼び出しには、このサーバーを渡さない。分岐後の実行を開くときに渡す
+- 中継の起動にはランナーと同じ Node.js の絶対パスを使う。開発ではソースの中継ファイルを指定し、本番はランナーと一緒にビルドした中継ファイルを指定する
+- 中継は Unix ソケットだけを使う。Codex のユーザー設定を書き換えず、実行の設定だけに中継を入れる
+- 外部の契約は、[Codex App Server](https://developers.openai.com/codex/app-server) のスレッド再開と、[Codex の MCP 設定](https://developers.openai.com/codex/mcp) の stdio の項に従う
+
 ### 作業の見張りで使えないもの
 
-- タイムライン (計画の木): タイムラインは Claude Code のプラグインが書くファイルを読む (`features/work-monitor.md`「タイムラインの読み方」)。Codex の会話にはそのファイルが無いので、タイムラインは計画がまだ無いときの表示 (「タスクの木はまだありません。AI が計画を立てると、ここに出ます。」) になる
+- サブエージェントのツールの記録: タイムラインへの反映は「プロバイダーごとのタイムラインの扱い」に従う
 - 料金の目安: Codex は料金を知らせないので、Codex の会話の `turn_end` の料金は null になる。ステータス行の料金の要素は出ず、利用量の料金の目安は null の番を数えない
 - 経過時間: Codex は API の応答を待った時間を知らせないので、Codex の会話の経過時間は、番の始まりから終わりまでの時間 (質問や許可の確認を待った時間を含む) の累計になる
 - バックグラウンドの端末: Codex の会話の裏の作業として数えるのは、動いているサブエージェントだけである。番が終わっても残るコマンドの端末は数えず、停止と実行を閉じるときに止める
@@ -382,6 +417,10 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | ステータス行の利用枠の要素を、プロバイダーの名前を付けて並べる。料金が null なら料金の要素を出さない | UI | `src/front/lib/status-line/format.ts`、`src/front/lib/status-line/use-status-line.ts`、`src/front/lib/status-line/api.ts` | 足す |
 | 偽物が `OpenParams` の `provider` を覚え、`models()` に台本の一覧を返す。切り替えのテストでプロバイダーごとに違う返答を返せるようにする | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | `@openai/codex` を版を固定して依存に足す | 共有 | `./package.json` | 足す |
+
+| 起動設定と許可、MCP ツールの出力を会話の記録に写す | アダプター | `src/runner/modules/conversation/adapter/codex-app-server.ts`, `src/runner/modules/conversation/adapter/codex-mapping.ts` | 足す |
+| stdio の中継の入口と、ランナーでの会話ごとの接続の管理 | アダプター | `src/runner/timeline-mcp.mjs`, `src/runner/modules/conversation/adapter/codex-timeline-mcp.ts` | 作る |
+| 中継のビルドと Unix ソケット IPC の配線 | 配線・アダプター | `./vite.config.ts`, `src/runner/app.ts`, `src/runner/modules/conversation/adapter/ipc-routes.ts`, `src/shared/ipc.ts` | 足す |
 
 ## エッジケースの決定
 

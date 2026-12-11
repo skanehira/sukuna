@@ -49,7 +49,7 @@ flowchart TD
 - **issue を作る**: 下書きを書いて確定すると、既定では AI が動き始める ([issue](features/issue.md))
 - **AI が精査して設計する**: 既定では、開発者が起動しなくても、精査、設計の順に進む。設計済みの issue は、精査のあと実装へ進む ([精査と設計の自動フロー](features/issue-flow.md))。ハーネスのリポジトリを設定すると、精査・設計・実装の AI はそのスキルを使う ([ハーネスの読み込み](features/harness.md))
 - **設計をレビューする**: 修正方針と設計書の差分を読み、承認するか差し戻す ([設計レビュー](features/design-review.md))
-- **AI が実装して merge する**: issue ごとの worktree で実装し、GitHub を使うプロジェクトでは PR と CI を通して merge する ([実装の自動フロー](features/implementation-flow.md))。動いているあいだは、工程と進み具合を見られる ([作業の見守り](features/work-monitor.md))
+- **AI が実装して merge する**: issue ごとの worktree で実装し、GitHub を使うプロジェクトでは PR と CI を通して merge する ([実装の自動フロー](features/implementation-flow.md))。動いているあいだは、工程と進み具合を見られる。Claude Code と Codex の会話で、AI が記録した計画と定期レポートを読める ([作業の見守り](features/work-monitor.md))
 - **成果を確かめる**: PR の差分を読み、指示を送って直させるか、merge を許可する ([PR のレビュー](features/pr-review.md))
 
 ## issue の状態
@@ -95,7 +95,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | 状況をつかむ | [一覧と通知](features/inbox.md) | 会話と issue を、要対応と工程のカラムのボードに並べ、変化を知らせる |
 | 状況をつかむ | [通知とメッセージ](features/notices.md) | 裏で起きた対応の要る出来事を右上の通知に残し、押したキーへの応答をステータス行の上のメッセージに出す |
-| 状況をつかむ | [作業の見守り](features/work-monitor.md) | 動いている AI の工程と進み具合と、AI が待っている裏の作業を見せ、止める・続きを頼む |
+| 状況をつかむ | [作業の見守り](features/work-monitor.md) | AI の工程と裏の作業を見せる。タイムラインで計画と定期レポートを読める |
 | 状況をつかむ | [サブエージェントの表示](features/subagent.md) | 会話の AI が任せたサブエージェントを 1 体ずつ分け、依頼・作業・報告と状況を見せる |
 | 状況をつかむ | [ステータス行](features/status-line.md) | 画面の下に、AI の作業中の様子と、会話の AI の経過時間・料金・コンテキスト・利用枠・モデルを出す |
 | 会話する | [会話](features/conversation.md) | AI に指示を送り、出力を読み、質問に答える |
