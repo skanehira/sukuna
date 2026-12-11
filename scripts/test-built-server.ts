@@ -87,6 +87,8 @@ await test("ビルド済みサーバーの入口", { timeout: 20_000 }, async (t
   const port = await startBuiltServer(t);
   const base = `http://${host}:${port}`;
   const request = { redirect: "manual", signal: t.signal } as const;
+  const modulePath = indexHtml.match(/<script\b[^>]*\bsrc="(\/[^/"][^"]*)"/)?.[1];
+  assert.ok(modulePath, "HTML にクライアントの JavaScript がありません。");
 
   await t.test("会話を直接開くと SPA の HTML とクライアントの JavaScript が届く", async () => {
     const response = await fetch(`${base}/conversations/abc`, request);
@@ -95,8 +97,6 @@ await test("ビルド済みサーバーの入口", { timeout: 20_000 }, async (t
     const html = await response.text();
     assert.equal(html, indexHtml);
 
-    const modulePath = html.match(/<script\b[^>]*\bsrc="(\/[^/"][^"]*)"/)?.[1];
-    assert.ok(modulePath, "HTML にクライアントの JavaScript がありません。");
     const javascript = await fetch(`${base}${modulePath}`, request);
     assert.equal(javascript.status, 200);
     assert.match(javascript.headers.get("content-type") ?? "", /\bjavascript\b/);
@@ -111,6 +111,56 @@ await test("ビルド済みサーバーの入口", { timeout: 20_000 }, async (t
     assert.match(response.headers.get("content-type") ?? "", /^application\/json\b/);
     assert.deepEqual(await response.json(), { status: "ok" });
   });
+
+  await t.test(
+    "フィンガープリント付きの JavaScript を圧縮・キャッシュし、範囲指定でも読める",
+    async () => {
+      const asset = base + modulePath;
+      const path = new URL(`.${modulePath}`, client);
+      const original = await readFile(path);
+      const gzip = await fetch(asset, {
+        ...request,
+        headers: { "Accept-Encoding": "gzip" },
+      });
+      assert.equal(gzip.status, 200);
+      assert.equal(gzip.headers.get("Content-Encoding"), "gzip");
+      assert.match(gzip.headers.get("Vary") ?? "", /\bAccept-Encoding\b/i);
+      assert.match(gzip.headers.get("Cache-Control") ?? "", /\bimmutable\b/);
+      assert.deepEqual(Buffer.from(await gzip.arrayBuffer()), original);
+
+      const head = await fetch(asset, {
+        ...request,
+        method: "HEAD",
+        headers: { "Accept-Encoding": "gzip" },
+      });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get("Content-Encoding"), "gzip");
+      assert.equal(head.headers.get("Content-Length"), null);
+      assert.match(head.headers.get("Vary") ?? "", /\bAccept-Encoding\b/i);
+      assert.equal((await head.arrayBuffer()).byteLength, 0);
+
+      const identityHead = await fetch(asset, {
+        ...request,
+        method: "HEAD",
+        headers: { "Accept-Encoding": "gzip;q=0, identity" },
+      });
+      assert.equal(identityHead.headers.get("Content-Encoding"), null);
+      assert.equal(identityHead.headers.get("Content-Length"), String(original.byteLength));
+      assert.equal((await identityHead.arrayBuffer()).byteLength, 0);
+
+      const range = await fetch(asset, {
+        ...request,
+        headers: { "Accept-Encoding": "gzip;q=0, identity", Range: "bytes=0-15" },
+      });
+      assert.equal(range.status, 206);
+      assert.equal(range.headers.get("Content-Encoding"), null);
+      assert.deepEqual(Buffer.from(await range.arrayBuffer()), original.subarray(0, 16));
+
+      const indexResponse = await fetch(base + "/conversations/abc", request);
+      assert.equal(indexResponse.headers.get("Cache-Control"), "no-cache");
+      await indexResponse.body?.cancel();
+    },
+  );
 
   await t.test("ログイン設定なしでビルド情報を返す", async () => {
     const response = await fetch(base + "/api/me", request);
