@@ -802,7 +802,7 @@ function QuestionBlock({
           <button
             type="button"
             disabled={conversation.sending}
-            className="min-h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
+            className="button-content min-h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
             onClick={() => void conversation.sendAnswers(question)}
           >
             回答をまとめて送る ({count} / {total} 件)
@@ -1246,10 +1246,10 @@ function Composer({
           type="button"
           aria-label="足す"
           disabled={conversation.retracting}
-          className="h-11 min-w-11 text-xl text-accent disabled:opacity-50"
+          className="button-content h-11 min-w-11 text-accent disabled:opacity-50"
           onClick={() => navigation.openSheet("add")}
         >
-          +
+          <span aria-hidden="true" className="button-icon button-icon-add" />
         </button>
         <textarea
           ref={(element) => {
@@ -1266,7 +1266,7 @@ function Composer({
         <button
           type="button"
           disabled={conversation.sending || conversation.sendingNow || conversation.retracting}
-          className="h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
+          className="button-content h-11 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50"
           onClick={() => void conversation.send()}
         >
           送る
@@ -1765,7 +1765,7 @@ function ConversationView({
             {working ? (
               <button
                 type="button"
-                className="h-11 min-w-11 px-2 text-[15px] font-bold text-wait"
+                className="button-content h-11 min-w-11 px-2 text-[15px] font-bold text-wait"
                 onClick={() => conversation.undo.dispatch({ type: "request", operation: "stop" })}
               >
                 止める
@@ -1774,10 +1774,10 @@ function ConversationView({
             <button
               type="button"
               aria-label="この会話"
-              className="h-11 min-w-11 text-xl"
+              className="button-content h-11 min-w-11"
               onClick={() => navigation.openSheet("more")}
             >
-              …
+              <span aria-hidden="true" className="button-icon button-icon-more" />
             </button>
           </>
         }
@@ -1874,7 +1874,7 @@ function ConversationView({
             <button
               type="button"
               disabled={busy}
-              className="h-12 rounded bg-accent font-bold text-surface disabled:opacity-50"
+              className="button-content h-12 rounded bg-accent font-bold text-surface disabled:opacity-50"
               onClick={() => void close(working)}
             >
               {working ? "AI を止めて、この会話を閉じる" : "この会話を閉じる"}

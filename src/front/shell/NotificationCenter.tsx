@@ -172,14 +172,14 @@ function Card({
         <button
           type="button"
           aria-label="通知を消す"
-          className="absolute -top-2 -left-2 flex h-5 w-5 items-center justify-center rounded-full border border-line bg-surface text-[12px] text-muted"
+          className="button-content absolute -top-2 -left-2 h-5 w-5 rounded-full border border-line bg-surface text-muted"
           onMouseDown={(event) => event.preventDefault()}
           onClick={(event) => {
             event.stopPropagation();
             onDismiss();
           }}
         >
-          ×
+          <span aria-hidden="true" className="button-icon button-icon-close" />
         </button>
       ) : null}
     </div>
@@ -358,7 +358,7 @@ function OpenList({
               type="button"
               tabIndex={-1}
               aria-current={active && cursor === button.id ? "true" : undefined}
-              className={`rounded-md border px-2 py-0.5 text-[12px] ${active && cursor === button.id ? "border-accent bg-accent text-surface" : "border-line bg-surface"}`}
+              className={`button-content rounded-md border px-2 py-0.5 text-[12px] ${active && cursor === button.id ? "border-accent bg-accent text-surface" : "border-line bg-surface"}`}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => void button.open?.()}
             >

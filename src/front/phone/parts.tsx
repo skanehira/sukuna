@@ -16,7 +16,11 @@ export function TopBar({
   return (
     <header className="flex min-h-11 shrink-0 items-center gap-1 border-b border-line bg-surface px-1">
       {onBack ? (
-        <button type="button" className="h-11 min-w-11 px-2 text-accent" onClick={onBack}>
+        <button
+          type="button"
+          className="button-content h-11 min-w-11 px-2 text-accent"
+          onClick={onBack}
+        >
           戻る
         </button>
       ) : (
@@ -123,7 +127,11 @@ export function Sheet({
       >
         <div className="flex items-center border-b border-line px-4">
           <h2 className="flex-1 py-3 text-[15px] font-bold">{title}</h2>
-          <button type="button" className="h-11 min-w-11 text-accent" onClick={onClose}>
+          <button
+            type="button"
+            className="button-content h-11 min-w-11 text-accent"
+            onClick={onClose}
+          >
             {closeLabel}
           </button>
         </div>
@@ -175,14 +183,14 @@ export function TabBar({
           key={tab}
           type="button"
           aria-current={tab === current ? "page" : undefined}
-          className={`relative h-12 flex-1 text-[13px] ${tab === current ? "font-bold text-accent" : "text-muted"}`}
+          className={`button-content h-12 flex-1 gap-1 text-[13px] ${tab === current ? "font-bold text-accent" : "text-muted"}`}
           onClick={() => navigation.replace(tabUrls[tab])}
         >
           {label}
           {tab === "inbox" && decisions > 0 ? (
             <span
               aria-label={`判断待ち ${decisions} 件`}
-              className="ml-1 inline-block min-w-5 rounded-full bg-wait px-1.5 text-[11px] font-bold text-surface"
+              className="min-w-5 rounded-full bg-wait px-1.5 text-[11px] leading-4 font-bold text-surface"
             >
               {decisions}
             </span>
@@ -210,7 +218,7 @@ export function ScreenMessage({
       <div className="flex gap-2">
         <button
           type="button"
-          className="h-11 rounded border border-line bg-surface px-4 text-accent"
+          className="button-content h-11 rounded border border-line bg-surface px-4 text-accent"
           onClick={() => navigation.replace("/")}
         >
           一覧へ戻る
@@ -218,7 +226,7 @@ export function ScreenMessage({
         {onReload ? (
           <button
             type="button"
-            className="h-11 rounded border border-line bg-surface px-4 text-accent"
+            className="button-content h-11 rounded border border-line bg-surface px-4 text-accent"
             onClick={onReload}
           >
             再読み込み
@@ -278,9 +286,9 @@ export function Footer({ children }: { children: ReactNode }) {
 }
 
 export const primaryButton =
-  "h-12 flex-1 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50";
+  "button-content h-12 flex-1 rounded bg-accent px-3 text-[15px] font-bold text-surface disabled:opacity-50";
 export const secondaryButton =
-  "h-12 flex-1 rounded border border-line bg-surface px-3 text-[15px] font-bold disabled:opacity-50";
+  "button-content h-12 flex-1 rounded border border-line bg-surface px-3 text-[15px] font-bold disabled:opacity-50";
 
 export function Loading({ title, onBack }: { title: string; onBack: () => void }) {
   return (

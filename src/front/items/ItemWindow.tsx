@@ -421,7 +421,7 @@ type ButtonRunProps = {
 function buttonClass(line: LineInfo, cursor: boolean, selected: boolean): string {
   const filled = line.main && !selected;
   const classes = [
-    "inline-flex max-w-full cursor-pointer items-center gap-2 rounded-md border py-1 pr-3 pl-2 text-[13px]",
+    "inline-flex max-w-full cursor-pointer items-center justify-center rounded-md border px-2.5 py-1 text-[13px]",
     filled
       ? `${line.danger ? "border-wait bg-wait" : "border-accent bg-accent"} font-bold text-surface`
       : `${(line.done && !line.danger) || line.main || cursor ? "border-accent" : "border-line"} ${selected || cursor ? "bg-sel" : "bg-surface"} ${line.main ? "font-bold" : "font-medium"}`,
@@ -431,7 +431,7 @@ function buttonClass(line: LineInfo, cursor: boolean, selected: boolean): string
 }
 
 function nameClass(line: LineInfo, filled: boolean): string {
-  const classes = ["min-w-0 [overflow-wrap:anywhere]"];
+  const classes = ["min-w-0 text-center [overflow-wrap:anywhere]"];
   if (!filled && line.danger) classes.push("text-wait");
   else if (!filled && line.done) classes.push("text-accent");
   if (line.done) classes.push("before:content-['✓_']");
@@ -506,7 +506,7 @@ function ButtonRun({
               >
                 <span className="item-text inline-flex min-w-0 items-center gap-2">
                   <span
-                    className={`box-border inline-block w-[1.4rem] shrink-0 rounded border text-center font-mono text-[11px] ${line.main && !selected ? "border-surface text-surface" : "border-line text-muted"} ${hideNumber ? "invisible" : ""}`}
+                    className={`box-border w-[1.4rem] shrink-0 rounded border text-center font-mono text-[11px] leading-4 ${line.main && !selected ? "border-surface text-surface" : "border-line text-muted"} ${hideNumber ? "invisible" : ""}`}
                   >
                     {line.cols?.[0] ?? ""}
                   </span>
