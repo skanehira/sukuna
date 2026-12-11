@@ -5,31 +5,28 @@
 
 ## 何を作るか
 
-会話と自動フローの AI をどのエージェントで動かすか (プロバイダー) を、プロジェクトごとに Claude Code と Codex から選べるようにする機能である。
+Claude Code と Codex から、プロジェクトの既定と、開発者が始めた個々の会話で使うプロバイダーを選べる。
 
 **使う人**: 開発者
 
 **流れ**:
 
-1. 設定の画面のプロジェクトの節で、プロバイダーの行から Claude Code か Codex を選ぶ
-2. モデルの行の選択肢が、選んだプロバイダーのモデルに替わる
-3. 以後にそのプロジェクトで始まる会話と、精査・設計・実装の AI は、選んだプロバイダーで動く
-4. 会話の画面、一覧、ステータス行は、どちらのプロバイダーの会話も同じ形で出る
+1. プロジェクトの設定で、新しい会話と自動フローで使うプロバイダーを選ぶ
+2. 開発者が始めた会話で「会話の設定」を開き、その会話で使うプロバイダーを選ぶ
+3. 次の指示から、選んだプロバイダーで AI が動く
 
 **主な決まり**:
 
-- 会話は、始めたときのプロバイダーで最後まで動く。スレッドは元の会話のプロバイダーを継ぐ (BR-129)
-- プロバイダーを替えると、そのプロジェクトのモデルはプロバイダーの既定に戻る (BR-129)
-- 質問、許可の確認、停止、割り込み、スレッド、発言の取り消し、アプリのツール、ハーネスの読み込みは、どちらのプロバイダーでも同じ操作で使える (BR-130)
-- 題名の要約も、その会話のプロバイダーで行う。Claude Code を入れていない Mac でも、Codex だけで動く (BR-130)
-- Codex の会話では、料金の目安、タイムライン、サブエージェントの中の発言を出さない。Codex は料金を知らせず、タイムラインは Claude Code のプラグインのファイルを読む機能だからである
-- 既定のプロバイダーは Claude Code である
+- 会話を切り替えても、画面で読める履歴と作業場所を保つ。新しい AI には直近の発言を渡す (BR-129)
+- issue の自動フローは作成時のプロジェクト設定で動く。ストックから分岐するスレッドは、分岐時の元の会話のプロバイダーを継ぐ (BR-129)
+- 質問や許可の確認など、普段の会話の操作はどちらのプロバイダーでも使える (BR-130)
 
 ## 部品と設計手法
 
 | 部品 | 選んだ手法 | 選ばなかった手法と理由 |
 | --- | --- | --- |
 | プロバイダーとモデルの選び方 | デシジョンテーブル | 状態機械: どのプロバイダーとモデルで開くかは、呼び出しの種類と会話・プロジェクトの値だけで決まり、移り変わる状態を持たない |
+| 会話のプロバイダーの変更 | デシジョンテーブル, シーケンス, 契約 | 状態機械はランナーの会話の状態を使う。メニューでは状態と種類に応じて操作の可否を決める |
 | Codex の実行 (app-server とのやりとり) | シーケンス, 契約 | 状態機械: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」が持つ。Codex の実行は、app-server の知らせを同じ出力に写すだけで、自分では状態を決めない |
 | Codex の出力の写し方 | デシジョンテーブル | 状態機械: 1 つの知らせの写し先は、知らせと item の種類だけで決まる |
 | モデルの一覧 | 契約 | 状態機械: 一覧は問い合わせの結果を返すだけで、状態を持たない |
@@ -52,7 +49,7 @@
 | `codex` | `Codex` | `codex app-server` を包む実物 (本書「Codex の実行」) |
 
 - プロジェクトの値は `projects.provider` に持ち、既定は `claude` である。今ある行も `claude` になる
-- 会話の値は `conversations.provider` に持つ。会話の行を作るときに決め、あとで変えない (下の表)
+- 会話で現在使う値は `conversations.provider` に持つ。会話を作るときの決め方は下の表、作ったあとに変更できる条件は「会話の設定」に従う
 
 ### プロバイダーとモデルの選び方
 
@@ -72,10 +69,6 @@
 - プロジェクトの `model` は、そのプロジェクトの `provider` のモデルを指す。会話の `provider` とプロジェクトの `provider` が違えば、プロジェクトの `model` はその会話のプロバイダーの値ではないので使わない
 - 許可の扱い (`projects.permission_mode`) は、どちらのプロバイダーにも同じ値を渡す。Codex での意味は「Codex の実行」の「許可の扱い」の表に従う
 
-決定: 会話のプロバイダーは、会話の行を作るときに決め、あとで変えない
-理由: 会話の識別子と記録はプロバイダーごとに別の場所にあり、Claude Code の会話を Codex で再開することはできない。プロジェクトのプロバイダーを替えても、動いている会話と止まった会話はそのまま続けられる
-採らなかった案: プロジェクトのプロバイダーを替えたら、そのプロジェクトの会話もすべて替える (前の会話の文脈が消え、止まった AI を再開できなくなる)
-
 **小さいモデル**:
 
 | プロバイダー | モデル | effort |
@@ -86,6 +79,55 @@
 決定: Codex の小さいモデルは、モデルの一覧の既定のモデルを、最も低い effort で使う
 理由: Codex のモデルの名前は版とアカウントで変わり、決まった名前で指すと動かなくなる。既定のモデルは必ず一覧にある
 採らなかった案: モデルの名前をアプリに書く (モデルが一覧から消えると、題名の要約が止まる)。設定の画面に小さいモデルの行を足す (行が増え、開発者が選ぶ手間が増える)
+
+### 会話の設定
+
+開発者が始めた会話では、会話の設定からプロバイダーを変更できる。自動フローの会話とスレッドでは、現在のプロバイダーを確認できる。
+
+| 操作 | 画面に起きること |
+| --- | --- |
+| PC で会話の見出しの「会話の設定」を押す。Normal では Space , でも開ける | 「会話の設定」のダイアログを開く。閉じたら開く前の位置へ戻る |
+| スマホで「…」から「会話の設定」を押す | 「会話の設定」のシートを開く。戻ると会話に戻る |
+| 設定を開く | 保存済みのプロバイダーを表示する。変更できるときは「プロバイダー」の行に「Claude Code」「Codex」と「切り替える」を出す。現在の値を選んでいる間はボタンを押せない |
+| 別のプロバイダーを選ぶ | 「次の指示から、選んだプロバイダーを使います。会話の履歴と作業場所は残ります。新しい AI に渡すのは直近のテキストの発言です。」を出す。引き継ぐ発言がある場合の案内は「切り替え先へ渡す発言」に従う |
+| 「切り替える」を押す | 保存が終わるまで項目を操作できない。成功すると新しいプロバイダーを表示し、会話に「プロバイダーを Codex に切り替えました」のような区切りを出す |
+| 保存に失敗する | メニューに理由を出し、現在の値と変更できるかどうかを読み直す。もう一度操作できる状態に戻す |
+| ほかの端末から切り替わる | 最新のプロバイダーと選べる状態を表示し、変更前の画面で選んでいた値は取り消す。書きかけは保つ |
+
+変更できる条件は上から順に当てる。メニューは、変更できない理由をプロバイダーの下に表示する。
+
+| 会話 | 状態 | 結果 |
+| --- | --- | --- |
+| issue の自動フローまたはスレッド | どれでも | 「この会話ではプロバイダーを切り替えられません。」 |
+| 開発者が始めた会話 | 閉じている、締めくくり中、プロジェクトの登録が解除されている | 「開いている会話で切り替えられます。」。登録が解除された場合は「プロジェクトの登録が解除されています。」 |
+| 開発者が始めた会話 | 作業中、質問や許可の回答待ち、裏の作業が残っている | 「AI の作業や回答待ちが終わると切り替えられます。」 |
+| 開発者が始めた会話 | 上に当てはまらず、届く前の指示が残っている | 「届く前の指示を送るか取り消すと切り替えられます。」 |
+| 開発者が始めた会話 | 上に当てはまらず、入力待ち、停止中、失敗、または利用枠切れ | 変更できる |
+
+#### 保存と次の実行
+
+1. ランナーは、同じ会話の送信・再開・分岐・終了と同じ直列処理の中で会話を読み直す。変更条件と、画面が見ていた変更の番号を照合する。
+2. 前の実行が残っていれば、切り替えられるか実行に確かめる。問い合わせの終了後は、その実行の番やタスクが動いていないことと、変更条件を同期で検査してから閉じる。出力処理の終了を待ったあとに、変更条件と要求の有効性を再検査する。
+3. プロバイダーの変更、区切りの記録、現在の AI の識別子と実行の状態の初期化を同じトランザクションで行う。会話は入力待ちになる。前の利用枠の自動再開を取り消す。すでに実行を待っていた再開も、直列処理の内側で状態を照合して取りやめる。
+4. 会話の画面に更新を配信する。状況の表示、スキル候補、タイムラインは新しいプロバイダーとセッションの値で読み直す。利用量の集計は、切り替えの前後を別のセッションとして数える。
+5. 次の指示から新しいプロバイダーでセッションを開く。同じプロバイダーへ戻す場合も、切り替え前のセッションは使わず、新しいセッションで始める。
+
+- 開いている Codex の実行は、同じプロセスで `thread/backgroundTerminals/list` を最後のページまで読む。裏の端末が残っていれば「Codex の裏で動いているコマンドが終わってから切り替えてください。」と返す。期限内に確認できなければ「Codex の裏の作業を確認できませんでした。」と返す。どちらも 409 とし、実行を閉じない。
+- 区切りは `provider_changed` として記録する。値は変更前と変更後のプロバイダー。最新の区切りの `seq` を変更の番号として使い、変更が無い会話では 0 とする。
+- 会話 ID、題名、作業場所、発言、書きかけ、ストック、すでに作ったスレッドは保つ。会話の現在の `session_id`、停止の理由、利用枠が戻る時刻、現在の実行の状況 (`status_line`) は null にする。コード上の実行と UI の再取得は「API」と「実装の配置」に従う。
+- 変更前に出た未回答の選択式の質問と許可の確認は履歴に残し、回答の操作を閉じる。未送信の回答は引き継がず、変更と同時に破棄する。対象があるときは「未回答の質問は履歴に残ります。書きかけの回答は破棄します。」と確定前に案内する。
+- 古い画面から変更前の質問や許可の確認に対する保存・送信が届いたら、区切りと対象の記録の番号を照合して 409 を返す。別の AI への指示には変換しない。
+- 変更に先立つ最後の発言の取り消しは、切り替えの時点で締め切る。切り替えたあとに送った最初の発言を取り消すと、切り替えた状態で次の入力を待つ。会話の題名や過去の履歴を消さない。
+- 新しいスレッドは、切り替え先で最初の番が正常に終わってから作れる。それまでは、ストックの質問を残し「切り替え先で一度やり取りしてから、質問を送ってください。」を返す。動いている既存のスレッドは、それぞれのセッションで続く。
+
+#### 切り替え先へ渡す発言
+
+引き継ぎは、切り替え先で最初の番が正常に終わるまで、届ける指示に添える。最初の指示で始まる番が成功したかは、最後の区切りより後の通常の番の終了記録で判定する。セッションの初期化だけで引き継ぎ済みにしない。前のプロバイダーに要約を依頼せず、アプリの記録から組み立てる。
+
+- 最新の区切りより前の、届けた開発者の発言と会話本文に出る AI の発言を対象にする。開発者の発言は `origin` が `developer`、`queued`、`interrupt` の発言とする。ストックから送った指示は `stock_items.sent_seq` で識別する。ストックと入力欄をまとめて送った発言も、引用を含むため発言全体を対象から外す。取り消した発言とその番の出力は除く。画像、ツールの入出力、質問や許可の答え、サブエージェントの発言は渡さない。
+- 本文は新しいものから合計 24,000 Unicode コードポイントまで選ぶ。上限で欠ける発言は末尾を使い、省略を示す。渡すときは発言順に戻し、各発言に話者を添える。対象が無ければ通常の最初の指示として届ける。
+- AI に渡す入力では、履歴を引用として囲み、今回届ける指示と区別する。アプリの記録や画面には開発者の今回の指示だけを残す。初回の実行や番の開始が失敗した場合も、次の指示や再開に渡す。最初の発言を取り消した場合は、書きかけを送るときに同じ規則で組み立てる。
+- 引き継ぐ発言がある状態では、空白を除いた先頭が `/` の指示を 409 `conflict` で断り、書きかけを保つ。切り替え先で最初の番が正常に終わったら、切り替え先のコマンドを通常どおり使える。変更を確定する前と対象となる入力を断るときに「切り替え後の最初のやり取りは、スラッシュコマンド以外の文で送ってください。」と案内する。
 
 ### モデルの一覧
 
@@ -269,6 +311,26 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 
 ## API
 
+### `PUT /api/conversations/:id/provider`
+
+- 要求は `{ provider: "claude" | "codex", expectedRevision: number }`。変更の番号は、会話の状態の `providerRevision` から送る。
+- 成功は 200 と `{ provider, providerRevision }`。現在値と同じ要求は、同じ値と番号で返し、記録を増やさない。現在と別の値に変更する要求で番号が一致しなければ 409 とする。
+- 400 `invalid_input` は値の範囲外。404 `not_found` は会話が無い。409 `conflict` は変更条件を満たさないか表示が古い。503 `runner_unavailable` はランナーに接続できない場合。切り替え前の条件を満たさない場合は「会話の設定」の理由を返す。
+- `GET /api/conversations/:id` の `conversation` に `providerRevision` と `providerSwitchBlocked` を含める。後者は保存済みの状態から分かる変更不可の理由で、無ければ null とする。締めくくりの予約など実行時にだけ分かる条件も、保存の直前に照合する。
+- 成功後、会話のイベントと `changed` を既存の購読へ流す。取得した番号が現在の表示より古い場合は応答を反映しない。同じ番号の取得が重なった場合は、先に始めた取得の応答で後の応答を上書きしない。
+- ランナーが変更の要求を受け付けない旧版なら、画面の API は 503 を返し、ランナーの更新を案内する。旧版の画面は新しい区切りを処理できないため、接続し直したときのアプリの更新通知から再読み込みする (`features/operations.md`「更新」)。
+
+#### 指示を送る画面が確認したプロバイダー
+
+| 対象の操作 | 送る値 |
+| --- | --- |
+| 指示を送る・割り込む・届く前の指示を届ける・取り消した指示を戻す | `POST /api/conversations/:id/messages` の `expectedProviderRevision` |
+| ストックの指示や質問を送る | `POST /api/conversations/:id/stock/send` の `expectedProviderRevision` |
+
+- 画面は、操作した時点で表示していた `providerRevision` を送る。ランナーは、会話の直列処理で受付を確定する前に照合する。番号が省略された要求は 0 として扱う。
+- 先に受け付けた送信を通信の失敗で送り直した場合は、照合する前に既存の受付結果を返す。未受付の要求で番号が異なる場合は、`409 conflict` と「プロバイダーが変更されました。送り先を確認して、もう一度送ってください。」を返す。
+- この 409 では、番を始めず、書きかけ・添付・ストックを保つ。画面は会話を読み直し、送り先を表示する。自動では送り直さない。
+
 ### `GET /api/providers/:provider/models`
 
 プロバイダーのモデルの一覧を返す。設定の画面のモデルの行の選択肢に使う。
@@ -289,6 +351,16 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | 呼び出しの `provider` で実物を選ぶ `AgentPort` | アダプター | `src/runner/modules/conversation/adapter/provider-router.ts` | 作る |
 | 会話の行を作るときの `provider` の決め方と、実行を開くときのモデルの決め方 (「プロバイダーとモデルの選び方」) | ユースケース | `src/runner/modules/conversation/usecase/start.ts`、`src/runner/modules/conversation/usecase/run-options.ts`、`src/runner/modules/conversation/usecase/fork.ts` | 足す |
 | 会話の `provider` の読み書き → conversations | アダプター | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/runner/modules/conversation/domain/conversation-store.ts` | 足す |
+| 会話の設定の API、入力の検査、画面とランナー間の中継 | 共有・API ハンドラ | `src/shared/conversation/api.ts`、`src/shared/ipc.ts`、`src/server/modules/conversation/adapter/http.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
+| プロバイダー変更の直列処理と履歴から作る引き継ぎ | ユースケース | `src/runner/modules/conversation/usecase/switch-provider.ts` | 作る |
+| 変更の番号の読み出し、会話と区切りの保存、公開する変更条件 | インフラ | `src/runner/modules/conversation/domain/conversation-store.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/shared/conversation/sqlite-public-conversation.ts`、`src/shared/events.ts` | 足す |
+| 変更前の未回答の質問と許可の確認を閉じる。古い要求は断る | 共有・API ハンドラ・ユースケース | `src/shared/conversation/sqlite-question.ts`、`src/server/modules/conversation/adapter/message-routes.ts`、`src/runner/modules/conversation/usecase/answers.ts` | 足す |
+| 変更番号つきの指示とストックの送信、競合時の再取得 | 共有・API ハンドラ・ユースケース | `src/shared/conversation/api.ts`、`src/shared/ipc.ts`、`src/server/modules/conversation/adapter/message-routes.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts`、`src/runner/modules/stock/usecase/send-stock.ts` | 足す |
+| 開いている Codex の実行に裏の端末が残っていないか調べる | Port とアダプター | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/codex-app-server.ts` | 足す |
+| プロバイダー変更後の利用量と状況の表示 | ユースケース・API ハンドラ | `src/runner/modules/conversation/usecase/status-line.ts`、`src/server/modules/conversation/adapter/usage-routes.ts` | 足す |
+| 最初の入力の組み立てと、区切りを越える再開点・取り消し・分岐の制限 | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/usecase/retract.ts`、`src/runner/modules/conversation/usecase/fork.ts`、`src/runner/modules/stock/usecase/start-stock-thread.ts` | 足す |
+| PC とスマホが共用する設定フォーム | UI | `src/front/components/conversation/ConversationSettings.tsx` | 作る |
+| 見出しと「…」からフォームを開く操作、キーの案内、更新の取得と区切りの表示 | UI | `src/front/pages/conversation/ConversationPage.tsx`、`src/front/lib/conversation/keymap.ts`、`src/front/buffer/keymap/defaults.ts`、`src/front/lib/conversation/workspace.tsx`、`src/front/lib/conversation/api.ts`、`src/front/lib/conversation/conversation-store.ts`、`src/front/lib/conversation/lines.ts`、`src/front/phone/screens/ConversationScreen.tsx` | 足す |
 | 小さいモデルの呼び出しに会話の `provider` を渡す | ユースケース | `src/runner/modules/conversation/usecase/summarize-title.ts` | 足す |
 | スキルの一覧の覚え方を、プロジェクトとプロバイダーの組で分ける | アダプター | `src/runner/modules/conversation/adapter/command-cache.ts` | 足す |
 | app-server のプロセスの起動、JSON-RPC の読み書き、要求への応答 | アダプター | `src/runner/modules/conversation/adapter/codex-rpc.ts` | 作る |
@@ -308,7 +380,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | ストックのスレッドを作るときに、元の会話のプロバイダーを写して分岐する | ユースケース | `src/runner/modules/stock/usecase/start-stock-thread.ts` | 足す |
 | `GET /api/usage/windows` のプロバイダーごとの形と、`GET /api/usage` の料金が null の番を除く集計 | API ハンドラ | `src/server/modules/conversation/adapter/usage-routes.ts` | 足す |
 | ステータス行の利用枠の要素を、プロバイダーの名前を付けて並べる。料金が null なら料金の要素を出さない | UI | `src/front/lib/status-line/format.ts`、`src/front/lib/status-line/use-status-line.ts`、`src/front/lib/status-line/api.ts` | 足す |
-| 偽物が `OpenParams` の `provider` を覚え、`models()` に台本の一覧を返す | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
+| 偽物が `OpenParams` の `provider` を覚え、`models()` に台本の一覧を返す。切り替えのテストでプロバイダーごとに違う返答を返せるようにする | 共有のスキーマとインフラ | `src/shared/agent-script.ts`、`src/runner/modules/conversation/adapter/scripted-agent.ts` | 足す |
 | `@openai/codex` を版を固定して依存に足す | 共有 | `./package.json` | 足す |
 
 ## エッジケースの決定
@@ -320,7 +392,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 5. 再表示時の整合: 画面は現在のプロバイダーに対応するモデルの選択肢を表示する。設定の再取得と保存が重なったときの扱いは、`features/project-settings.md`「設定の項目」に従う
 6. 表示の寿命: モデルの一覧を読めなかった文は、次に一覧を読めるか、設定の画面を閉じるまで出す
 7. 送る前のデータ: 該当なし (プロバイダーの行は選んだらすぐ保存し、送る前のデータを持たない)
-8. 状態の移り変わり: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」に従い、Codex の出力も同じ `AgentOutput` で移る。会話の `provider` は移らない
+8. 状態の移り変わり: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」に従い、Codex の出力も同じ `AgentOutput` で移る。プロバイダーを変更したときの状態は「保存と次の実行」に従う
 9. 自動で進むこと: 利用枠切れからの自動の再開 (`features/runtime.md`「再開と利用枠の戻り」) は、Codex の会話でも、写した `rate_limit` の戻る時刻で行う。Codex の一時の失敗 (`willRetry` が真) は Codex が自分で再試行し、ランナーは何もしない
 10. 端末と画面をまたぐこと: 端末の Codex の設定とログインを、アプリの Codex の実行も使う。アプリは `~/.codex` の設定ファイルを書き換えない (スレッドの設定の `config.projects`)
 11. 並びと数え方: Codex のモデルの選択肢は `model/list` の順に並べる。Codex の会話の経過時間は、番の `durationMs` の累計にする
@@ -330,7 +402,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | 受け入れ基準 (docs/design/USECASES.md) | レベル |
 | --- | --- |
 | （US-088）設定の画面でプロジェクトのプロバイダーを Codex に替えると、モデルの行が `Codex の既定` に戻り、選択肢が Codex のモデルの一覧に替わる | E2E |
-| （US-088）プロバイダーを Codex にしたプロジェクトで会話を始めると、その会話の AI は Codex で動き、Claude Code で始めた会話は Claude Code のまま続く | 結合 |
+| （US-088）プロバイダーを Codex にしたプロジェクトで会話を始めると、その会話の AI は Codex で動き、プロジェクトの設定を替える前に Claude Code で始めた会話は Claude Code のまま続く | 結合 |
 | （US-088）Claude Code と Codex のプロジェクトがどちらもあるとき、一覧の画面のステータス行に、2 つのプロバイダーの利用枠が `claude` と `codex` の名前を付けて並ぶ | 単体 |
 | （US-088）Codex の会話で AI がコマンドを実行してファイルを書き換えると、会話にツールの行と差分が Claude Code の会話と同じ形で並ぶ | 単体 |
 | （US-088）許可の扱いを毎回確認するにした Codex のプロジェクトで AI がファイルを書き換えようとすると、許可の確認が出て、拒否するとファイルは書き換わらない | 単体 |
@@ -341,8 +413,20 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | （US-088）ハーネスを設定すると、Codex の会話にもその版のスキルが渡り、端末用に入れたハーネスのスキルは止められる | 単体 |
 | （US-088）Codex の会話の題名は、Claude Code を呼ばずに Codex の小さいモデルで作られる | 単体 |
 | （US-088）Codex の会話が利用枠切れで止まると、会話は利用枠切れになり、戻る時刻のあとに自動で再開する | 単体 |
+| （US-088）会話の設定で Claude Code から Codex に切り替えると、同じ会話で過去の発言と作業場所を確認でき、次に送った指示から Codex で動く | E2E |
+| （US-088）スマホの「この会話」から「会話の設定」を開いてプロバイダーを変更でき、PC にも変更が届く | E2E |
+| （US-088）利用枠切れの会話を切り替えると、前の利用枠が戻っても自動再開せず、次の指示を新しいプロバイダーへ届ける | 結合 |
+| （US-088）AI が作業中、回答待ち、または届く前の指示があるときは、会話の設定からプロバイダーを変更できない | 結合 |
+| （US-088）切り替え先に直近の発言を引き継ぎ、取り消した発言、画像、ツールの入出力、質問や許可への回答は渡さない | 結合 |
+| （US-088）切り替え前の表示から指示を送ると、新しい AI には届かず、書きかけを残してプロバイダーの変更が表示される | 結合 |
 
 E2E 対象動線: （US-088）設定の画面でプロジェクトのプロバイダーを Codex に替えると、モデルの行が `Codex の既定` に戻り、選択肢が Codex のモデルの一覧に替わる
 
+E2E 対象動線: （US-088）会話の設定で Claude Code から Codex に切り替えると、同じ会話で過去の発言と作業場所を確認でき、次に送った指示から Codex で動く
+
+E2E 対象動線: （US-088）スマホの「この会話」から「会話の設定」を開いてプロバイダーを変更でき、PC にも変更が届く
+
 - 結合と E2E は、本物の SQLite と AI の偽物 (`ScriptedAgent`) で確かめる。偽物は `OpenParams` の `provider` を覚え、`models()` に台本のモデルの一覧を返す
+- PC の切り替えの E2E は、切り替えの前後で同じ会話 ID と worktree を確認する。偽物は、開いたときのプロバイダーに応じて違う返答を返す。切り替え先の返答が、元の会話の履歴の続きに出ることを確かめる。
+- 結合テストは、古い画面からの同時送信、質問への回答、切り替え直後の失敗と取り消しを確かめる。切り替え後の分岐、セッションをまたぐ料金、Codex の裏の端末が残るときの拒否も確かめる。
 - Codex の実物の単体は、app-server のプロセスを偽物の JSON-RPC の相手に差し替えて確かめる。偽物は、台本どおりに知らせを流し、要求を送り、受けた要求と応答を覚える。本物の Codex CLI は、テストから呼ばない (DESIGN.md「開発・検証コマンド」)

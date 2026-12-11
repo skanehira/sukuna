@@ -177,7 +177,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | メソッド | パス | 用途 | 主な入力 | 主な出力 |
 | --- | --- | --- | --- | --- |
 | POST | `/conversations` | 会話を始める | `project_id`、`kind`、`cwd`、`worktree_id?`、`issue_id?`、`parent_conversation_id?`、`title`、`message?` | `conversation_id` |
-| POST | `/conversations/:id/messages` | 指示を送る | `text`、`images`、`interrupt`、`client_id`、`origin`、`restore_draft?`、`stock_ids?` | `result` (`delivered` / `queued`)、`queued_id?`、`seq?` |
+| POST | `/conversations/:id/messages` | 指示を送る | `text`、`images`、`interrupt`、`client_id`、`origin`、`restore_draft?`、`stock_ids?`、`expected_provider_revision?` | `result` (`delivered` / `queued`)、`queued_id?`、`seq?` |
 | POST | `/conversations/:id/queue/deliver` | 残った届く前の指示をいま届ける (BR-088) | なし | `seq` |
 | POST | `/conversations/:id/stop` | AI を止める | なし | `run_state` |
 | POST | `/conversations/:id/resume` | 止まった作業を再開する | なし | `seq` |
@@ -187,11 +187,12 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/conversations/:id/answers/checked` | 未回答の確認を受けた回答を照合して送る | `request_id`、`question_seq`、`draft_revision?`、`answers` | `/conversations/:id/answers` と同じ |
 | POST | `/conversations/:id/permissions/:requestId` | 許可の確認に答える | `behavior` (`allow` / `deny`)、`message?` | `seq` |
 | GET | `/conversations/:id/commands` | スキルとスラッシュコマンドの候補。一覧が無いときは待たずに返し、裏で取る (「Agent SDK を包む Port」の「候補の一覧」) | なし | `commands` (`name` は先頭の `/` を含まない名前、`description`)、`loading` |
+| POST | `/conversations/:id/provider` | 開発者が始めた会話のプロバイダーを変更する (`features/provider.md`「会話の設定」) | `provider`、`expected_revision` | `provider`、`provider_revision` |
 | POST | `/conversations/:id/workspace` | 開発者が始めた会話の作業ディレクトリを切り替える。開いている実行を閉じる (`features/worktree-terminal.md`「作業場所の切り替え」) | `cwd`、`worktree_id?`、`attempt?` (要求 ID と有効期限) | `cwd` |
 | POST | `/conversations/:id/release` | 実行を手放し、利用枠の戻りを待つタイマーを外す | なし | `run_state` |
 | POST | `/conversations/:id/release/reserve` | 実行を手放し、会話を閉じる・削除する・スレッドを終える操作の保存まで予約する (`features/stock-thread.md`「終了の予約に使う内部の口」) | `only_idle?`、`idle_only?` (スレッドを確定事項つきで終了する場合) | `token` |
 | POST | `/conversations/:id/release/complete` | 終了の予約を解除する (同上) | `token` | なし |
-| POST | `/conversations/:id/stock/send` | ストックを送る (`features/stock-thread.md`) | `kinds`、`stockIds?`、`attempt_id?` | stock-thread.md の `POST /api/conversations/:id/stock/send` の 200 と同じ |
+| POST | `/conversations/:id/stock/send` | ストックを送る (`features/stock-thread.md`) | `kinds`、`stockIds?`、`attempt_id?`、`expected_provider_revision?` | stock-thread.md の `POST /api/conversations/:id/stock/send` の 200 と同じ |
 | POST | `/conversations/:id/finish/propose` | スレッドの確定事項の案を求める (`features/stock-thread.md`「スレッドを終える」) | なし | `run_state` (`working`) |
 | POST | `/flow/issues/:id/confirm` | 下書きを確定する (`features/issue.md`) | なし | `issue` |
 | POST | `/flow/issues/:id/withdraw` | 取り下げる (`features/issue.md`) | なし | `issue`、`stopped_dependents` |
@@ -217,7 +218,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - `/flow/notify` は、画面のサーバーが issue の項目、プロジェクトの設定、一時停止を書いたあとに送る。全体の一時停止のように対象のプロジェクトが無いときは、どちらの id も付けない
 - PR の取得で GitHub で merge されたのを見たときも、画面のサーバーは `/flow/notify` を `issue_id` 付きで送る (`features/pr-review.md`「取得と最後に取得した内容」)
 - ランナーにつながらない、10 秒以内に応答がない、または知らせの流れが切れた場合、画面のサーバーは API に 503 (`runner_unavailable`) を返す。`message` は「AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。」とする。作業場所の切り替えは共有 SQLite で確定を確認し、`features/worktree-terminal.md` の PUT の規則に従って応答する
-- 手動の再開、作業場所の切り替え、ストック送信の受付を確定する前に、IPC の切断と期限を確認する。画面のサーバーは、10 秒後の時刻を Unix ミリ秒で `x-sukuna-ipc-deadline` に渡す
+- 手動の再開、作業場所とプロバイダーの切り替え、ストック送信の受付を確定する前に、IPC の切断と期限を確認する。画面のサーバーは、10 秒後の時刻を Unix ミリ秒で `x-sukuna-ipc-deadline` に渡す
 - ストック送信の応答が途切れたときは、保存済みの受付結果を取り出す (`features/stock-thread.md`「POST /api/conversations/:id/stock/send」)
 - 質問と許可の確認の `request_id` は、ランナーが `question` / `permission_request` の記録の `payload` に入れる
 - 画面のサーバーは、保存済みの回答と質問の `question_seq`、`request_id` を渡す。秘密の質問を含む場合は `pending_answers.revision` を `draft_revision` に入れる。未回答の確認を受けた送信は、質問番号が必須の `/answers/checked` に送る
@@ -312,6 +313,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 | `resumed` | 止まった作業を再開したとき | `by` (`developer` / `usage_limit` / `flow`) |
 | `background_tasks` | 持っているバックグラウンドのタスクか、その生きているかが変わったとき (本書「タスクの集合の記録」) | `tasks` |
 | `retracted` | 開発者が送った発言を取り消したとき (`features/conversation.md`「送った発言の取り消し」) | `seq` (取り消した `user_message` の `seq`)、`client_id` |
+| `provider_changed` | 会話で使うプロバイダーを変更したとき | `from` と `to`。どちらも `claude` / `codex` |
 | `auto_closed` | issue を作った会話をランナーが自動で閉じたとき (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) | `issues` (数えた issue の番号。小さい順) |
 
 ```ts
@@ -507,8 +509,9 @@ SDK のメッセージは、まず Port の出力 (「Agent SDK を包む Port�
 | `turn_end` (`success`) | `idle` |
 | `stopped` | 上の表の `run_state` |
 | `retracted` | 取り消した `user_message` の `retract.before` の `run_state` |
+| `provider_changed` | `idle`。受け付ける条件は `features/provider.md`「会話の設定」に従う |
 
-- `stop_reason` と `resets_at` は `stopped` を書くときに入れ、次の `user_message` か `resumed` で空にする。`retracted` では `retract.before` の値に戻す
+- `stop_reason` と `resets_at` は `stopped` を書くときに入れ、次の `user_message`、`resumed`、`provider_changed` で空にする。`retracted` では `retract.before` の値に戻す
 - `last_activity_at` は、タスクの集合の記録 (`background_tasks`) を除くすべての記録の保存で、その記録の `created_at` にする
 
 ### 番の途中の出力トークンの数
@@ -1310,9 +1313,9 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 - 発言を届けるとき、取り消せる発言 (同書の表の条件に当たるもの) には、ランナーが UUID を作って `AgentSession.send` の `uuid` に渡す。SDK はこの UUID を会話の記録の発言の uuid にそのまま使う。`user_message` の `retract` に次を書く
   - `sdk_uuid`: 渡した UUID
-  - `resume_at`: 作り直しの位置。その会話の記録のうち、発言より前で最後の主の会話の記録 (`parent_tool_use_id` を持たない `assistant_text`・`tool_use`・`tool_result`) の元の uuid (`sdk_uuid` の `:text:0` などを付ける前の値) とする。`turn_end`、サブエージェントの記録、`subagent_started`・`subagent_ended` の uuid は、SDK の会話の鎖に無いので使わない。記録から求めるので、ランナーを再起動しても変わらない
+  - `resume_at`: 作り直しの位置。最新の `provider_changed` より後で対象の発言より前の記録から、最後の主の会話の記録を探す。対象は `parent_tool_use_id` を持たない `assistant_text`・`tool_use`・`tool_result` である。その元の uuid (`sdk_uuid` の `:text:0` などを付ける前の値) を使う。`turn_end`、サブエージェントの記録、`subagent_started`・`subagent_ended` の uuid は、SDK の会話の鎖に無いので使わない。記録から求めるので、ランナーを再起動しても変わらない
   - `turn_id`: Codex の会話で、発言の始まりの知らせ (`prompt_started`) が持つ番の ID。届いたときに書き足す。Claude Code の会話では書かない
-  - `first`: 届ける前の `session_id` が空だったか (会話の最初の発言か)
+  - `first`: 届ける前の `session_id` が空だったか (現在のセッションの最初の発言か)
   - `before`: 届ける前の `run_state`・`stop_reason`・`resets_at`
 - 次の発言は取り消せない種類に入れ、`retract` を書かない
   - SDK が始めた番の途中に届けた発言 (本書「番の始まりの番号」)
@@ -1322,12 +1325,12 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 取り消しの操作を受けたら、ランナーは会話の操作の列の中で、次の順に行う。
 
-1. 判定: `client_id` の発言が `retract` を持ち、受け付けてから 5 秒以内で、その番の AI の最初の記録 (`assistant_text`・`tool_use`・`question`・`permission_request`) が無ければ進む。当たらなければ 409 にする
+1. 判定: `client_id` の発言が `retract` を持ち、区切りがあれば最新の `provider_changed` より後にあり、受け付けてから 5 秒以内で、その番の AI の最初の記録 (`assistant_text`・`tool_use`・`question`・`permission_request`) が無ければ進む。当たらなければ 409 にする
 2. 中断: その発言の始まりの知らせ (`AgentOutput` の `prompt_started`) が届くのを待ってから、`interrupt()` を呼び、番の出力が終わるのを待つ。知らせの前に中断を呼んでも、SDK は番を止めないためである。中断のあいだの出力は、ふだんどおり記録する。ただし、AI の最初の記録が無いまま届いた `turn_end` は記録しない。取り消した番の料金と経過は数えない
 3. 判定し直し: 中断を待つあいだに 1 の記録を保存していたら、取り消さない。そのあとの `turn_end` と `stopped` は、止める操作と同じに記録し、会話を `stopped` (`user`) にする。409 (「AI が応答を始めたので、取り消せません。AI を止めました」) にする
 4. 作り直し: 実行を閉じる。`first` が偽なら、`resumeAt` に `{ sessionAt: resume_at, dropsTurn: sdk_uuid }` (Codex の会話では `turnId: turn_id` も) を渡して開き直し、`initializationResult()` を待って作り直しが通ったかを確かめる。`first` が真なら、`session_id` を空にし、次の発言で新しい会話として開く
 5. 作り直しが断られたら (`Resume rejected by --resume-drops-turn:` か `No message found with message.uuid of:` で始まる失敗。Codex の会話では作り直しの失敗のすべて)、`resume` だけで開き直し、会話を `stopped` (`user`) にして `stopped` を書き、409 にする
-6. 記録: `retracted` を書き、`run_state`・`stop_reason`・`resets_at` を `before` に戻す。`before` が利用枠切れで、戻る時刻が先なら、利用枠の戻りのタイマーを付け直す。`first` が真なら、最初の指示から付けた題名を空に戻す (次に届いた発言から付け直す)
+6. 記録: `retracted` を書き、`run_state`・`stop_reason`・`resets_at` を `before` に戻す。`before` が利用枠切れで、戻る時刻が先なら、利用枠の戻りのタイマーを付け直す。`first` が真でプロバイダーの変更を記録していない場合は、最初の指示から付けた題名を空に戻す (次に届いた発言から付け直す)
 7. 書きかけへの戻し: 取り消した発言の文と画像を書きかけに戻す。戻し方は、預けた指示を取り消したときと同じにする (`features/conversation.md`「指示を届ける規則」)
 
 2 で番を中断したら、7 まで途中で抜けない。中断した番の `turn_end` は記録しないので、途中で抜けると会話が `working` のまま、動く番の無い状態で残るためである。
@@ -1335,7 +1338,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 - 中断のあとに取り消しの要求の呼び出し側が切れても (IPC の期限切れや要求の中断)、取り消しは最後まで行う。戻した書きかけは配信で画面に届く
 - 4 から 7 のあいだで失敗したら (実行を開けないなど)、5 と同じに会話を `stopped` (`user`) にして `stopped` を書き、操作の失敗を返す
 
-- 作り直しは、次の発言を届けるまで SDK の記録に残らない。そのため、会話の最後の `retracted` より後に届けた `user_message` が無いあいだは、実行を開くたびに (ランナーの再起動や手放したあとも) 同じ `resumeAt` を渡す
+- 作り直しは、次の発言を届けるまで SDK の記録に残らない。そのため、最後の `retracted` が存在し、`provider_changed` があればそれより後にあり、さらにそれ以降に届けた `user_message` が無いあいだは、実行を開くたびに (ランナーの再起動や手放したあとも) 同じ `resumeAt` を渡す
 - 作り直した直後に SDK が出す、空の `result` (`success`) は番の終わりとして扱わず、記録しない。扱うと、6 で戻した `run_state` が崩れる
 - `retracted` を書いた `client_id` に、同じ `client_id` の送信が届いたら、初回の結果を返さずに 409 にする (`features/conversation.md`「POST /api/conversations/:id/messages」)
 - 取り消したあいだに預けられた指示 (ほかのタブからの送信) は届けずに残す。番が `stopped` で終わったときと同じに、開発者が届ける (本書「届く前の指示と番の終わり」)

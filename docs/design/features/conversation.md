@@ -232,6 +232,7 @@ Space n は、どの画面でも「会話を始める」のモーダルを開く
 | --- | --- |
 | 開発者の発言 | 「あなた」の札の行のあとに本文の行。画像があれば、本文の行の後に送った画像を並べる (「送った画像」)。アプリが前置きを付けた文 (メニューからの差し戻しなど) も、前置きを含めて出す |
 | 自動フローが送った文 (`origin` が `flow`) | 「自動フローが指示を送りました」の区切りの行。開発者の発言としては出さない |
+| プロバイダーを変更した (記録の `provider_changed`) | 「プロバイダーを Codex に切り替えました」のような区切りを 1 行出す (`features/provider.md`「会話の設定」) |
 | 再開 (記録の `resumed` と、`origin` が `resume` の発言) | 「再開しました」の区切りの行を 1 つ出す。再開の文は開発者の発言としては出さない |
 | 自動で閉じたこと (記録の `auto_closed`) | 「issue #<番号> を作ったので、この会話を閉じました。続きを送ると再開します」の区切りの行。番号が複数なら「issue #12、#13」と並べる (`features/conversation-lifecycle.md`「issue を作った会話を自動で閉じる」) |
 | 確定事項の案を求めた文 (`origin` が `finish_proposal`) | 「確定事項の案を求めました」の区切りの行。開発者の発言としては出さない (`features/stock-thread.md`「スレッドを終える」) |
@@ -486,6 +487,7 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
 - 複数選べる質問は、選んだ選択肢の名前を「、」でつなぐ
 - 送ったら、同じトランザクションで `pending_answers` を消し、選択式の `questions` を回答済みにする
 - 会話の停止やランナーの再起動で、AI は質問の答えを待たなくなる。通常の回答の下書きは残る。秘密の回答の下書きは、画面のサーバーが再起動すると失われる
+- プロバイダーを変更した会話では、変更前に出た質問と許可の確認を履歴に表示する。回答の操作の扱いは `features/provider.md`「保存と次の実行」に従う。
 - 待ちが消えた質問への回答は、指示 (`origin` が `answer_text`) としてまとめて送る。文の形は `features/runtime.md`「ランナーの再起動」の「Q: … / A: …」に従う。秘密の回答は `features/provider.md`「質問と許可の確認」に従って伏せる
 - 回答以外の指示を届けた番では、AI の発言、ツールの実行、選択式の質問、許可の確認のうち、最初の記録を保存した時点を応答の開始とする
 - ランナーは、その記録を保存するトランザクションで、前の番の選択式の質問を回答済みにし、送る前の回答を消す
@@ -859,7 +861,7 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
 ### AI の実行の設定
 
 - 会話の実行を開くとき、ランナーは次を渡す。再開するたびに同じものを渡す (DESIGN.md「既知の制約」)
-  - 会話のプロバイダー。会話を作るときにプロジェクトのプロバイダーを写し、あとで変えない。スレッドは元の会話のものを写す (`features/provider.md`「プロバイダーとモデルの選び方」)
+  - 会話のプロバイダー。選び方と変更できる条件は `features/provider.md`「プロバイダーとモデルの選び方」「会話の設定」に従う
   - 会話の `cwd`。追加の読み取りディレクトリは渡さない
   - プロジェクトのモデルと許可の扱い。値の読み方は `features/project-settings.md` が決める。会話のプロバイダーがプロジェクトと違えば、モデルはプロバイダーの既定にする
   - アプリのツール (`features/issue.md`「AI に渡すツール」)
@@ -909,7 +911,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 }
 ```
 
-- `provider` は会話のプロバイダー (`claude` / `codex`。`features/provider.md`)
+- `provider` は会話の現在のプロバイダー (`claude` / `codex`)。`providerRevision` と `providerSwitchBlocked` は `features/provider.md`「API」に従う
 - `worktree` は `{ "id", "name", "branch" }` か null
 - `pendingPermission` は `{ "requestId", "seq", "toolName", "summary" }` か null
 - `backgroundWait` は、`conversations.background_wait` (`features/runtime.md`「待っている内訳」) の項目名を camelCase にしたものである。持っているタスクが無ければ null にする
@@ -973,6 +975,7 @@ DESIGN.md「API 一覧」のうち本機能の分を書く。エラーの形と�
 ```
 
 - `mode` は `send` (作業中なら預ける) / `interrupt` (割り込む) とする
+- `expectedProviderRevision` は、画面が送信時に見ていたプロバイダーの変更番号 (`features/provider.md`「指示を送る画面が確認したプロバイダー」)。
 - `stockIds` を指定すると、同じ会話のストックの指示を選んで本文の前に添える。選んだ指示と本文は同じ受付で確定する
 - `preserveDraft: true` を指定すると、指示を受け付けても書きかけを消さない。続きを依頼するときと、取り消した指示を戻すときに指定する (`features/work-monitor.md`)
 - 取り消した指示の復帰では、通常の送信による下書き消去を抑える `preserveDraft: true` と、`restoreDraft` を付ける。`expected` は確認した書きかけ、`replacement` は戻した分を除いた書きかけである

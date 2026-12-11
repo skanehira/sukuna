@@ -10,7 +10,7 @@ Claude Code と Codex のエージェントを、プロジェクト・issue・�
 
 - Mac Studio に常駐させ、Tailscale につないだ PC とスマホのブラウザから使う。使うのは開発者 1 人である
 - PC の画面は Vim と同じキーで操作する。マウスを使わずに、読む・選ぶ・指示するができる。スマホの画面はタッチで操作する
-- AI を Claude Code と Codex のどちらで動かすかは、プロジェクトごとに選ぶ。どちらの会話も、同じ画面と操作で使う ([AI のプロバイダー](features/provider.md))
+- Claude Code と Codex からプロジェクトの既定を選び、開発者が始めた会話では同じ会話の中で切り替えられる ([AI のプロバイダー](features/provider.md))
 - AI は、画面を開いているかどうかに関係なく動き続ける。開発者は、対応が要るものを一覧と、PC の画面の右上の通知で受け取る
 
 ## だれが何をするか
@@ -111,7 +111,7 @@ stateDiagram-v2
 | issue を進める | [PR のレビュー](features/pr-review.md) | PR を読み、直させるか merge を許可する |
 | worktree とターミナル | [worktree とターミナル](features/worktree-terminal.md) | worktree を作って消し、ターミナルでコマンドを実行する。動いているターミナルには左のツリーから戻れる |
 | 設定と運用 | [プロジェクトの設定](features/project-settings.md) | プロジェクトを登録し、AI の動かし方と自動フローを設定する |
-| 設定と運用 | [AI のプロバイダー](features/provider.md) | プロジェクトごとに、AI を Claude Code と Codex のどちらで動かすかを選び、どちらでも同じ操作で使えるようにする |
+| 設定と運用 | [AI のプロバイダー](features/provider.md) | Claude Code と Codex から、プロジェクトの既定と開発者が始めた会話で使うプロバイダーを選ぶ |
 | 設定と運用 | [ハーネスの読み込み](features/harness.md) | 設定したハーネスのリポジトリを取得し、AI にプラグインとして渡して、番ごとに使った版を記録する |
 | 設定と運用 | [自動フローの指標](features/flow-metrics.md) | 指定した期間に始まった精査・設計・実装の取り組みを、ハーネスの版ごとに数え、組にした指標を API で返す |
 | 設定と運用 | [導入と運用](features/operations.md) | 常駐、接続範囲、更新、バックアップ、キーの割り当て |
