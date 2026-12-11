@@ -312,7 +312,9 @@ it.each(["developer", "answer_text"] as const)(
         },
       ]);
       database.sqlite
-        .prepare("INSERT INTO pending_answers VALUES (?, ?, ?, 1)")
+        .prepare(
+          "INSERT INTO pending_answers (conversation_id, question_seq, answers, updated_at) VALUES (?, ?, ?, 1)",
+        )
         .run(id, question?.seq, '{"0":{"choices":["A"],"text":""}}');
       await app.runtime.stop(id);
       const read = () => ({
@@ -439,7 +441,9 @@ it.each(["waiting", "queued", "delivered"] as const)(
         .catch(() => null);
       const seq = app.runtime.store.events(id).at(-1)?.seq;
       database.sqlite
-        .prepare("INSERT INTO pending_answers VALUES (?, ?, ?, 1)")
+        .prepare(
+          "INSERT INTO pending_answers (conversation_id, question_seq, answers, updated_at) VALUES (?, ?, ?, 1)",
+        )
         .run(id, seq, '{"0":{"choices":["A"],"text":""}}');
       if (mode !== "waiting") await app.runtime.stop(id);
       if (mode === "queued")

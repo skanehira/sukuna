@@ -271,3 +271,18 @@ describe("版が替わったときの候補の一覧", () => {
     }).toEqual({ live: listOf(commitA), otherBefore: loading, otherAfter: listOf(commitB) });
   });
 });
+
+it("Codex は実行を開いたときに読み込んだハーネスの版を次の番にも記録する", async () => {
+  const t = await startWithHarness(undefined, new TurnInitAgent([true, false]));
+  database.sqlite
+    .prepare(
+      "INSERT INTO projects (id, name, path, default_branch, provider) VALUES ('p', 'Project', ?, 'main', 'codex')",
+    )
+    .run(home);
+  const id = await t.chat("1 番目");
+
+  await t.app.runtime.send(id, { text: "2 番目", images: [], origin: "developer" });
+  await expect.poll(() => t.turnEnds(id).length).toBe(2);
+
+  expect(t.turnEnds(id)).toEqual([ended(true), ended(true)]);
+});

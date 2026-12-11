@@ -8,7 +8,7 @@ import {
 import type { UsageWindows } from "../../../../shared/status-line";
 import { SqliteConversationStore } from "./sqlite-conversation-store";
 import type { AgentError, UsageWindowsAnswer } from "../domain/agent-port";
-import { recordRateLimitWindow } from "../usecase/record-rate-limit";
+import { recordRateLimitWindow, recordUsageWindowsEvent } from "../usecase/record-rate-limit";
 import { UsageWindowsQuery } from "../usecase/usage-windows";
 
 const cleanups: (() => void)[] = [];
@@ -247,4 +247,19 @@ it("Claude Code の利用枠を取得した直後でも、Codex の利用枠を�
 
   expect(f.store.usageWindows("claude")?.sevenDay?.percent).toBe(78);
   expect(f.store.usageWindows("codex")?.sevenDay?.percent).toBe(12);
+});
+
+it("新しい利用枠通知を保存してから古い照会の応答を受け取っても、利用枠を戻さない", async () => {
+  const f = fixture();
+  const deps = { store: f.store, clock: f.clock, changed: () => {}, lastObservations: new Map() };
+  const query = new UsageWindowsQuery(deps);
+  const old = query.afterTurn(
+    "codex",
+    { usageWindows: async () => answer({ sevenDay: null, observation: 1 }) },
+    () => {},
+  );
+  recordUsageWindowsEvent(deps, "codex", { fiveHour: null, sevenDay, observation: 2 });
+  await old;
+
+  expect(f.store.usageWindows("codex")?.sevenDay).toEqual(sevenDay);
 });

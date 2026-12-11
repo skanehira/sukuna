@@ -64,6 +64,7 @@ export const forkConversationSchema = z.object({ title: z.string(), kind: z.lite
 export const answerSchema = z.object({
   request_id: z.string(),
   question_seq: z.number().int().positive().optional(),
+  draft_revision: z.number().int().nonnegative().optional(),
   answers: answersSchema,
 });
 export const checkedAnswerSchema = answerSchema.required({ question_seq: true });

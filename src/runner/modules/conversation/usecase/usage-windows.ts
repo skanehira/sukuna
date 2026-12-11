@@ -10,6 +10,7 @@ export type UsageWindowsDeps = {
   store: Pick<ConversationStore, "usageWindows" | "saveUsageWindows">;
   clock: Pick<Clock, "now">;
   changed(windows: UsageWindows): void;
+  lastObservations?: Map<Provider, number>;
 };
 export type UsageWindowsChange = { fiveHour?: UsageWindow | null; sevenDay?: UsageWindow | null };
 
@@ -17,7 +18,13 @@ export function updateUsageWindows(
   deps: UsageWindowsDeps,
   provider: Provider,
   change: UsageWindowsChange,
+  observation?: number,
 ): void {
+  if (observation !== undefined && deps.lastObservations) {
+    const previous = deps.lastObservations.get(provider);
+    if (previous !== undefined && observation <= previous) return;
+    deps.lastObservations.set(provider, observation);
+  }
   const current = deps.store.usageWindows(provider);
   const fiveHour = change.fiveHour === undefined ? (current?.fiveHour ?? null) : change.fiveHour;
   const sevenDay = change.sevenDay === undefined ? (current?.sevenDay ?? null) : change.sevenDay;
@@ -31,7 +38,7 @@ export function updateUsageWindows(
   deps.changed(next);
 }
 
-const answeredWindow = (window: UsageWindowAnswer): UsageWindow | null | undefined => {
+export const answeredWindow = (window: UsageWindowAnswer): UsageWindow | null | undefined => {
   if (window === null) return null;
   if (window.percent === null) return undefined;
   return { percent: window.percent, resetsAt: window.resetsAt };
@@ -62,9 +69,14 @@ export class UsageWindowsQuery {
       return;
     }
     if (!result.value.available) return;
-    updateUsageWindows(this.deps, provider, {
-      fiveHour: answeredWindow(result.value.fiveHour),
-      sevenDay: answeredWindow(result.value.sevenDay),
-    });
+    updateUsageWindows(
+      this.deps,
+      provider,
+      {
+        fiveHour: answeredWindow(result.value.fiveHour),
+        sevenDay: answeredWindow(result.value.sevenDay),
+      },
+      result.value.observation,
+    );
   }
 }

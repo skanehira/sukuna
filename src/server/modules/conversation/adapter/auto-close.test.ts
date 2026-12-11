@@ -371,13 +371,14 @@ it("（US-084）issue を作って自動で閉じた会話の worktree も、閉
     })
   )._unsafeUnwrap().conversationId;
 
-  await expect.poll(() => git.worktreePaths(projectPath)).toEqual([projectPath]);
+  const workspace = sqlite.prepare(
+    "SELECT cwd, worktree_id, closed_at IS NOT NULL AS closed FROM conversations WHERE id=?",
+  );
+  await expect
+    .poll(() => ({ paths: git.worktreePaths(projectPath), conversation: workspace.get(id) }))
+    .toEqual({
+      paths: [projectPath],
+      conversation: { cwd: projectPath, worktree_id: null, closed: 1 },
+    });
   expect(git.branches(projectPath)).toEqual(["chat-20261206-2229", "main"]);
-  expect(
-    sqlite
-      .prepare(
-        "SELECT cwd, worktree_id, closed_at IS NOT NULL AS closed FROM conversations WHERE id=?",
-      )
-      .get(id),
-  ).toEqual({ cwd: projectPath, worktree_id: null, closed: 1 });
 });

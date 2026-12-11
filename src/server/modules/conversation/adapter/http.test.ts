@@ -40,6 +40,7 @@ import { RunnerLink, runnerUnavailable } from "../../../runner-link";
 import { WsHub } from "../../../ws-hub";
 import { incomingWith } from "../../identity/test-support";
 import { createConversationDependencies } from "./dependencies";
+import { createConversationRepository } from "./repository";
 import { testEnvironment } from "../../../../test/directories";
 
 function deferred() {
@@ -4149,4 +4150,208 @@ it("Codex の発言を取り消すと、保存した番の ID を渡して開き
   await settled(f, id, "idle");
 
   expect(f.agent.opened.at(-1)?.resumeAt).toEqual(rebuild);
+});
+
+it("秘密の選択式質問の回答は AI に渡し、下書きと会話の記録から本文を落とす", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  const response = f.agent.opened[0].onQuestion({
+    requestId: "secret-request",
+    questions: [question("秘密の回答")],
+    secret: [0],
+  });
+  void response.catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  const path = `/conversations/${id}/answers`;
+  const original = "確認用の秘密の回答";
+  const answers = { "0": { choices: [], text: original } };
+
+  expect((await f.request(path, "PUT", { questionSeq: q.seq, answers })).status).toBe(200);
+  const draft = f.database.sqlite
+    .prepare("SELECT answers FROM pending_answers WHERE conversation_id=?")
+    .pluck()
+    .get(id);
+  expect(draft).not.toContain(original);
+  expect(
+    await f.request(`${path}/send`, "POST", { questionSeq: q.seq, confirmUnanswered: false }),
+  ).toMatchObject({ status: 202 });
+  await expect(response).resolves.toEqual({ 秘密の回答: original });
+  expect(
+    f
+      .runner()
+      .runtime.store.events(id)
+      .find((event) => event.type === "answer"),
+  ).toMatchObject({
+    payload: { answers: { "0": { choices: [], text: "(秘密の回答)" } } },
+  });
+});
+
+it("停止後に同じ文面の質問に答えても秘密の回答を会話の記録に残さない", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  void f.agent.opened[0]
+    .onQuestion({
+      requestId: "review-question",
+      questions: [question("確認"), question("確認")],
+      secret: [1],
+    })
+    .catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  expect((await f.request(`/conversations/${id}/stop`, "POST")).status).toBe(202);
+  await settled(f, id, "stopped");
+
+  const path = `/conversations/${id}/answers`;
+  const answers = {
+    "0": { choices: [], text: "通常の回答" },
+    "1": { choices: [], text: "架空の非公開値" },
+  };
+  expect((await f.request(path, "PUT", { questionSeq: q.seq, answers })).status).toBe(200);
+  expect(
+    await f.request(`${path}/send`, "POST", { questionSeq: q.seq, confirmUnanswered: false }),
+  ).toEqual({ status: 202, body: { result: "delivered" } });
+  const page = await f.request<ConversationEventsPage>(`/conversations/${id}/events`);
+  const record = page.body.events.findLast((event) => event.type === "user_message");
+  expect(record?.payload).toMatchObject({
+    origin: "answer_text",
+    text: "Q: 確認\nA: 通常の回答\n\nQ: 確認\nA: (秘密の回答)",
+  });
+});
+
+it.each([
+  { operation: "未回答付きで回答待ちの AI に送る", checked: true, stopped: false },
+  { operation: "全問回答して回答待ちの AI に送る", checked: false, stopped: false },
+  { operation: "停止後の質問の回答を指示にする", checked: true, stopped: true },
+])("秘密の回答だけ変わったら再確認する ($operation)", async ({ checked, stopped }) => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  const response = f.agent.opened[0].onQuestion({
+    requestId: "review-question",
+    questions: [question("Q1"), question("Q2")],
+    secret: [0],
+  });
+  void response.catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  if (stopped) {
+    expect((await f.request(`/conversations/${id}/stop`, "POST")).status).toBe(202);
+    await settled(f, id, "stopped");
+  }
+  const path = `/conversations/${id}/answers`;
+  const first = { "0": { choices: [], text: "架空の旧回答" } };
+  if (!checked) Object.assign(first, { "1": { choices: ["B"], text: null } });
+  const latest = {
+    questionSeq: q.seq,
+    answers: { ...first, "0": { choices: [], text: "架空の新回答" } },
+  };
+  expect((await f.request(path, "PUT", { questionSeq: q.seq, answers: first })).status).toBe(200);
+
+  const dispatched = deferred();
+  const forward = deferred();
+  const call = f.link.call.bind(f.link);
+  f.link.call = async (method, ipcPath, input, options) => {
+    if (method === "POST" && ipcPath === (checked ? `${path}/checked` : path)) {
+      dispatched.resolve();
+      await forward.promise;
+    }
+    return call(method, ipcPath, input, options);
+  };
+  const send = { questionSeq: q.seq, confirmUnanswered: checked };
+  const pending = f.request(`${path}/send`, "POST", { ...send, confirmedAnswers: first });
+  try {
+    await dispatched.promise;
+    expect((await f.request(path, "PUT", latest)).status).toBe(200);
+    forward.resolve();
+    expect(await pending).toEqual(changedAnswersResponse);
+    expect((await f.snapshot(id)).body.pendingAnswers).toEqual(latest);
+  } finally {
+    forward.resolve();
+    await pending;
+  }
+});
+
+it("受付を待つあいだに秘密の回答を同じ内容で保存し直しても回答を送れる", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  const response = f.agent.opened[0].onQuestion({
+    requestId: "same-answer",
+    questions: [question("秘密の項目"), question("通常の項目")],
+    secret: [0],
+  });
+  void response.catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  const path = `/conversations/${id}/answers`;
+  const answers = { "0": { choices: [], text: "架空の回答" } };
+  const draft = { questionSeq: q.seq, answers };
+  expect((await f.request(path, "PUT", draft)).status).toBe(200);
+
+  const dispatched = deferred();
+  const forward = deferred();
+  const call = f.link.call.bind(f.link);
+  f.link.call = async (method, ipcPath, input, options) => {
+    if (method === "POST" && ipcPath === `${path}/checked`) {
+      dispatched.resolve();
+      await forward.promise;
+    }
+    return call(method, ipcPath, input, options);
+  };
+  const pending = f.request(`${path}/send`, "POST", {
+    questionSeq: q.seq,
+    confirmUnanswered: true,
+    confirmedAnswers: answers,
+  });
+  try {
+    await dispatched.promise;
+    expect((await f.request(path, "PUT", draft)).status).toBe(200);
+    forward.resolve();
+    expect(await pending).toEqual({ status: 202, body: { result: "answered" } });
+    await expect(response).resolves.toMatchObject({ 秘密の項目: "架空の回答" });
+  } finally {
+    forward.resolve();
+    await pending;
+  }
+});
+
+it("画面サーバーの再起動で秘密の下書きを失った後の保存は別の版にする", async () => {
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] });
+  const id = await f.start();
+  await f.send(id, "質問");
+  void f.agent.opened[0]
+    .onQuestion({
+      requestId: "restarted-answer",
+      questions: [question("秘密の項目")],
+      secret: [0],
+    })
+    .catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const q = f
+    .runner()
+    .runtime.store.events(id)
+    .find((event) => event.type === "question")!;
+  const draft = { questionSeq: q.seq, answers: { "0": { choices: [], text: "架空の回答" } } };
+  expect((await f.request(`/conversations/${id}/answers`, "PUT", draft)).status).toBe(200);
+  const original = f.deps.repository.pendingAnswers(id)!;
+  const restarted = createConversationRepository(f.database.sqlite);
+  expect(restarted.pendingAnswers(id)?.answers).toEqual({});
+  restarted.transaction(() => restarted.saveAnswers(id, draft, f.clock.now(), [0]));
+
+  expect(restarted.pendingAnswers(id)).toEqual({ ...draft, revision: original.revision + 1 });
 });

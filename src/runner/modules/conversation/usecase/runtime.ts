@@ -13,7 +13,7 @@ import {
   queueReceipts,
 } from "./accepted-delivery";
 import { RunOptions } from "./run-options";
-import { CodexExecutionUnavailable, type Command, type CommandCache } from "../domain/agent-port";
+import type { Command, CommandCache } from "../domain/agent-port";
 import {
   ConversationWorkspaceChanged,
   ConversationWriteBusy,
@@ -80,7 +80,11 @@ import {
 } from "../../../../shared/events";
 import { AppToolRegistry } from "./app-tool-registry";
 import { UsageLimitTimer } from "./usage-limit-timer";
-import { recordRateLimit, recordRateLimitWindow } from "./record-rate-limit";
+import {
+  recordRateLimit,
+  recordRateLimitWindow,
+  recordUsageWindowsEvent,
+} from "./record-rate-limit";
 import { recordInitStatusLine, recordTurnStatusLine, type ContextUsage } from "./status-line";
 import { UsageWindowsQuery, type UsageWindowsDeps } from "./usage-windows";
 import type { HarnessCurrent } from "../../../../shared/settings/harness";
@@ -303,6 +307,7 @@ export class ConversationRuntime {
       store: options.store,
       clock: options.clock,
       changed: (windows) => options.usageWindowsChanged?.(windows),
+      lastObservations: new Map(),
     };
     this.usageQuery = new UsageWindowsQuery(this.usageWindows);
     this.tools = options.tools ?? new AppToolRegistry();
@@ -654,7 +659,10 @@ export class ConversationRuntime {
     }
     if (lease) {
       const close = session.close.bind(session);
+      let returned = false;
       session.close = () => {
+        if (returned) return;
+        returned = true;
         try {
           close();
         } finally {
@@ -859,7 +867,9 @@ export class ConversationRuntime {
           (opened.streamEnded ||
             (settings !== null &&
               (opened.model !== settings.model ||
-                opened.permissionMode !== settings.permissionMode)) ||
+                opened.permissionMode !== settings.permissionMode ||
+                (opened.provider === "codex" &&
+                  opened.harnessGeneration !== this.harnessGeneration))) ||
             opened.cwd !== (acceptance?.workspace?.path ?? c.cwd) ||
             opened.worktreeId !== (acceptance?.workspace?.id ?? worktreeId))
         )
@@ -1010,8 +1020,6 @@ export class ConversationRuntime {
                 },
               },
             ]);
-          if (error instanceof CodexExecutionUnavailable)
-            return err({ code: "internal", message: error.message });
           throw error;
         }
         if (refusal) return err(refusal);
@@ -1379,6 +1387,17 @@ export class ConversationRuntime {
         intent,
       );
   }
+  private retireEndedExecution(id: string, execution: Execution): void {
+    if (this.executions.get(id) !== execution) return;
+    this.executions.delete(id);
+    try {
+      execution.session.close();
+    } catch (error) {
+      this.log(id, "終了した実行を閉じられませんでした。", error);
+    }
+    this.forgetBackgroundTasks(id);
+  }
+
   private async consume(id: string, execution: Execution): Promise<void> {
     let failure: { error: unknown } | undefined;
     try {
@@ -1404,6 +1423,7 @@ export class ConversationRuntime {
           refusedInterrupt.message,
           { stoppedTasks: null },
         );
+        if (execution.provider === "codex") this.retireEndedExecution(id, execution);
         return ok(undefined);
       });
       return;
@@ -1426,7 +1446,16 @@ export class ConversationRuntime {
       });
       return;
     }
-    if (!failure) return;
+    if (execution.provider === "codex") {
+      execution.question?.reject(new Error("Codex の実行は終了しました。"));
+      delete execution.question;
+      execution.permission?.resolve({ behavior: "deny", message: "Codex の実行は終了しました。" });
+      delete execution.permission;
+    }
+    if (!failure) {
+      if (execution.provider === "codex") this.retireEndedExecution(id, execution);
+      return;
+    }
     const { error } = failure;
     if (!this.closing)
       try {
@@ -1443,9 +1472,7 @@ export class ConversationRuntime {
         this.log(id, "AI の停止を記録できませんでした。", recordError);
       }
     this.log(id, "AI の実行に失敗しました。", error);
-    execution.session.close();
-    this.executions.delete(id);
-    this.forgetBackgroundTasks(id);
+    this.retireEndedExecution(id, execution);
   }
   private async output(id: string, execution: Execution, output: AgentOutput): Promise<void> {
     if (this.executions.get(id) !== execution) return;
@@ -1540,6 +1567,10 @@ export class ConversationRuntime {
       execution.effort = output.level;
       return;
     }
+    if (output.kind === "usage_windows") {
+      recordUsageWindowsEvent(this.usageWindows, execution.provider, output);
+      return;
+    }
     if (output.kind === "rate_limit") {
       execution.rate = output;
       if (execution.provider === "claude")
@@ -1586,7 +1617,7 @@ export class ConversationRuntime {
           if (end) autoClosed.value = this.closeIfDone(id, end.createdAt);
         },
       );
-      execution.harnessLoaded = false;
+      if (execution.provider === "claude") execution.harnessLoaded = false;
       recordTurnStatusLine(this.statusLineDeps, id, {
         end: output,
         context: execution.contextUsage ?? null,
@@ -1798,6 +1829,7 @@ export class ConversationRuntime {
     if (!conversation) return undefined;
     const { projectId, provider } = conversation;
     const commands = await execution.session.commands();
+    if (execution.streamEnded || this.executions.get(id) !== execution) return undefined;
     if (execution.harnessGeneration === this.harnessGeneration)
       this.options.commands?.remember(id, projectId, provider, commands);
     return commands;
@@ -1812,7 +1844,7 @@ export class ConversationRuntime {
     const { projectId, provider } = conversation;
     const projectKey = `${provider}:${projectId}`;
     const execution = this.executions.get(id);
-    if (execution?.initialized) {
+    if (execution?.initialized && !execution.streamEnded) {
       const live = await this.rememberLiveCommands(id, execution).catch((error: unknown) => {
         this.log(id, "スキルの一覧を取れませんでした。", error);
         return undefined;
@@ -1920,7 +1952,11 @@ export class ConversationRuntime {
         this.recordAssistantOutput(id, accepted, [
           {
             type: "question",
-            payload: { request_id: request.requestId, questions: request.questions },
+            payload: {
+              request_id: request.requestId,
+              questions: request.questions,
+              ...(request.secret ? { secret: request.secret } : {}),
+            },
           },
         ]);
         return new Promise((resolve, reject) => {

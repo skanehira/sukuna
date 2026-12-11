@@ -1,4 +1,5 @@
 import { backgroundWaitSchema } from "../../../../shared/activity/background-wait";
+import { publicAnswers, sameAnswers } from "../../../../shared/conversation/answers";
 import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
 import type Database from "better-sqlite3";
 import { readPublicConversation } from "../../../../shared/conversation/sqlite-public-conversation";
@@ -16,7 +17,7 @@ import {
   queueDeliveryContextSchema,
   type PendingAnswers,
 } from "../../../../shared/conversation/api";
-import type { ConversationRepository } from "../domain/ports";
+import type { ConversationRepository, PendingAnswerDraft } from "../domain/ports";
 import {
   conversationStatusLineSchema,
   emptyConversationStatusLine,
@@ -25,6 +26,7 @@ import type { QueueItem } from "../domain/message-port";
 import { commentsFromAnchors, timelineAnchorSchema } from "../../../../shared/progress/draft";
 import { timelineInputCommentSchema } from "../../../../shared/progress/schema";
 export function createConversationRepository(sqlite: Database.Database): ConversationRepository {
+  const secretDrafts = new Map<string, PendingAnswerDraft>();
   const queue = (id: string): QueueItem[] =>
     (
       sqlite
@@ -150,13 +152,23 @@ export function createConversationRepository(sqlite: Database.Database): Convers
     pendingAnswers: (id) => {
       const row = sqlite
         .prepare(
-          "SELECT question_seq AS questionSeq,answers FROM pending_answers WHERE conversation_id=? ORDER BY question_seq DESC LIMIT 1",
+          "SELECT question_seq AS questionSeq,answers,revision FROM pending_answers WHERE conversation_id=? ORDER BY question_seq DESC LIMIT 1",
         )
-        .get(id) as { questionSeq: number; answers: string } | undefined;
-      if (!row || wasQuestionSuperseded(sqlite, id, row.questionSeq)) return null;
+        .get(id) as { questionSeq: number; answers: string; revision: number } | undefined;
+      if (!row || wasQuestionSuperseded(sqlite, id, row.questionSeq)) {
+        secretDrafts.delete(id);
+        return null;
+      }
+      const secrets = secretDrafts.get(id);
       return {
         questionSeq: row.questionSeq,
-        answers: answersSchema.parse(JSON.parse(row.answers)),
+        revision: row.revision,
+        answers: {
+          ...answersSchema.parse(JSON.parse(row.answers)),
+          ...(secrets?.questionSeq === row.questionSeq && secrets.revision === row.revision
+            ? secrets.answers
+            : {}),
+        },
       };
     },
     statusLine: (id) => {
@@ -173,12 +185,42 @@ export function createConversationRepository(sqlite: Database.Database): Convers
         sessionId: row?.sessionId ?? null,
       };
     },
-    saveAnswers: (id, pending: PendingAnswers, now) => {
-      sqlite
+    saveAnswers: (id, pending: PendingAnswers, now, secret) => {
+      const stored = publicAnswers(pending.answers, secret);
+      const current = sqlite
         .prepare(
-          "INSERT INTO pending_answers (conversation_id,question_seq,answers,updated_at) VALUES (?,?,?,?) ON CONFLICT(conversation_id,question_seq) DO UPDATE SET answers=excluded.answers,updated_at=excluded.updated_at",
+          "SELECT answers,revision FROM pending_answers WHERE conversation_id=? AND question_seq=?",
         )
-        .run(id, pending.questionSeq, JSON.stringify(pending.answers), now);
+        .get(id, pending.questionSeq) as { answers: string; revision: number } | undefined;
+      const secrets = secretDrafts.get(id);
+      const previous =
+        secrets?.questionSeq === pending.questionSeq && secrets.revision === current?.revision
+          ? secrets.answers
+          : undefined;
+      const privateAnswers = Object.fromEntries(
+        Object.entries(pending.answers).filter(([index]) => !Object.hasOwn(stored, index)),
+      );
+      if (
+        current &&
+        sameAnswers(answersSchema.parse(JSON.parse(current.answers)), stored) &&
+        (!secret?.length || (previous && sameAnswers(previous, privateAnswers)))
+      )
+        return;
+      const { revision } = sqlite
+        .prepare(
+          "INSERT INTO pending_answers (conversation_id,question_seq,answers,updated_at) VALUES (?,?,?,?) ON CONFLICT(conversation_id,question_seq) DO UPDATE SET answers=excluded.answers,updated_at=excluded.updated_at,revision=pending_answers.revision+1 RETURNING revision",
+        )
+        .get(id, pending.questionSeq, JSON.stringify(stored), now) as { revision: number };
+      if (secret?.length)
+        secretDrafts.set(id, {
+          questionSeq: pending.questionSeq,
+          revision,
+          answers: privateAnswers,
+        });
+      else secretDrafts.delete(id);
+    },
+    discardSecretAnswers: (id, questionSeq) => {
+      if (secretDrafts.get(id)?.questionSeq === questionSeq) secretDrafts.delete(id);
     },
     reopen: (id) => {
       const row = sqlite

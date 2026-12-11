@@ -752,7 +752,9 @@ it.each(["open", "closing", "queue", "message"] as const)(
     ]);
     const answers = { "0": { choices: ["A"], text: "saved" } };
     f.database.sqlite
-      .prepare("INSERT INTO pending_answers VALUES (?, 1, ?, 1)")
+      .prepare(
+        "INSERT INTO pending_answers (conversation_id, question_seq, answers, updated_at) VALUES (?, 1, ?, 1)",
+      )
       .run(id, JSON.stringify(answers));
     f.database.sqlite
       .prepare("UPDATE conversations SET run_state = ? WHERE id = ?")
@@ -780,7 +782,13 @@ it.each(["open", "closing", "queue", "message"] as const)(
       sent: f.agent.sent,
     }).toEqual({
       pending: [
-        { conversation_id: id, question_seq: 1, answers: JSON.stringify(answers), updated_at: 1 },
+        {
+          conversation_id: id,
+          question_seq: 1,
+          answers: JSON.stringify(answers),
+          updated_at: 1,
+          revision: 0,
+        },
       ],
       questions: [{ text: "方針", answered: 0 }],
       accepted: [],

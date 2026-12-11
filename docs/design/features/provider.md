@@ -179,7 +179,7 @@
 
 | app-server の要求 | ランナーが呼ぶもの | 返すもの |
 | --- | --- | --- |
-| `item/tool/requestUserInput` | `onQuestion`。質問ごとに `question`・`header`・`options` (`label`・`description`) を写し、`multi_select` は偽にする。`options` が null の質問は、選択肢を空の配列にし、文章の回答だけを受ける。`isSecret` が真の質問の回答は、記録に `(秘密の回答)` と書き、本文を残さない | 回答 (質問の文 → 回答) を、質問の `id` ごとの `{ answers: [<回答>] }` に直して返す。`onQuestion` が断ったら JSON-RPC のエラーで返す |
+| `item/tool/requestUserInput` | `onQuestion`。質問ごとに `question`・`header`・`options` (`label`・`description`) を写し、`multi_select` は偽にする。`options` が null の質問は、選択肢を空の配列にし、文章の回答だけを受ける。`isSecret` が真の質問の回答は、記録に `(秘密の回答)` と書き、本文を残さない | 質問の位置ごとの回答を、対応する質問の `id` ごとの `{ answers: [<回答>] }` に直して返す。`onQuestion` が断ったら JSON-RPC のエラーで返す |
 | `item/commandExecution/requestApproval` | `onPermission` (`toolName` は `Bash`、`input` は `{ command, cwd }`、`reason` は要求の `reason`) | 許可なら `accept`、拒否なら `decline` |
 | `item/fileChange/requestApproval` | 許可の扱いが `acceptEdits` なら呼ばずに `accept` を返す。ほかは `onPermission` (`toolName` は `Edit`、`input` は要求の項目の変更の一覧、`reason` は要求の `reason`、`blockedPath` は `grantRoot`) | 同上 |
 | `item/permissions/requestApproval` | `onPermission` (`toolName` は `Permissions`、`input` は要求のまま) | 許可なら、要求の `permissions` をそのまま `scope` を `turn` にして返す。拒否なら、空の `permissions` を `scope` を `turn` にして返す |
@@ -187,7 +187,8 @@
 | ほかの `mcpServer/elicitation/request` | 呼ばない | 断る |
 
 - 要求の `threadId` が会話のスレッドと違えば (サブエージェントのスレッド)、`fromSubagent` を真にする
-- 開発者が答えるまで、要求への応答を返さない。Codex は応答が届くまで待つ
+- 開発者が答えるまで要求への応答を保留する。Codex は応答が届くまで待つ
+- 秘密の回答の下書きは、画面のサーバーのメモリだけに置く。会話の記録と、待ちが消えた質問への指示には、秘密の回答を `(秘密の回答)` と書く。ランナーは下書きの版を使って、受付前の保存を検出する (`features/runtime.md`「画面のサーバーからランナーへの操作」)
 - Codex には複数を選ぶ質問が無いので、`multi_select` はいつも偽である
 
 **アプリのツール**:
@@ -252,7 +253,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 **利用枠**:
 
 - 使う値は、`account/rateLimits/read` の応答と `account/rateLimits/updated` の `rateLimits` (Codex の利用枠) だけにする。区分ごとの値 (`rateLimitsByLimitId`) は使わない
-- 窓は `windowDurationMins` で見分ける。300 分の窓を 5 時間の窓、10080 分の窓を 7 日の窓とし、ほかの長さの窓は使わない。使用率は `usedPercent`、戻る時刻は `resetsAt` (Unix 秒を 1000 倍) にする
+- 窓は `windowDurationMins` で見分ける。300 分を 5 時間、10080 分を 7 日の窓として使う。使用率は `usedPercent`、戻る時刻は `resetsAt` (Unix 秒を 1000 倍) から得る。通知に窓、戻る時刻、利用枠切れの区分の欄が無ければ、最後に得た値を使う。完全な照会応答に窓が無ければ、その窓を消す
 - `account/rateLimits/updated` を受けて、`status` か戻る時刻が前と変わったら、`rate_limit` を出す (`raw` は受けた `rateLimits`)。`status` は、`rateLimitReachedType` が null でなければ `rejected`、どれかの窓の使用率が 75 以上なら `allowed_warning`、ほかは `allowed` にする。`resetsAt` は使用率がいちばん高い窓の戻る時刻 (Unix 秒)、`rateLimitType`・`utilization`・`overageStatus`・`errorCode` は null にする。`rateLimitType` を null にするのは、Claude Code の窓の値を上書きしないためである。`rateLimitReachedType` がクレジット切れ (`workspace_owner_credits_depleted`・`workspace_member_credits_depleted`) なら、`errorCode` を `credits_required` にする。時刻を待っても戻らないので、自動では再開しない
 - 番が `usageLimitExceeded` で失敗したら、`turn_end` の前に `rate_limit` (`status` は `rejected`、`resetsAt` は使用率が 100 の窓の戻る時刻のうち最も早いもの (Unix 秒)、ほかは上と同じ) を出す。`apiKeySpendLimitExceeded`・`projectSpendLimitExceeded`・`organizationSpendLimitExceeded` なら、`errorCode` を `credits_required` にした `rate_limit` を出す。利用枠切れの判定は DESIGN.md「既知の制約」の規則に従い、Claude Code の利用枠のイベントと同じに扱う
 - `rateLimitExceeded` は、Codex が自分で再試行する一時の失敗なので、利用枠切れにしない

@@ -5,15 +5,11 @@ import type { questionsSchema } from "../../../../shared/events";
 import type { ModelInfo, Provider } from "../../../../shared/provider";
 
 export type AgentError = { message: string };
-export const codexExecutionUnavailable = "Codex の実行はまだ使えません";
-export class CodexExecutionUnavailable extends Error {
-  constructor() {
-    super(codexExecutionUnavailable);
-  }
-}
 export type QuestionRequest = {
   requestId: string;
   questions: z.infer<typeof questionsSchema>;
+  secret?: number[];
+  answerKey?: "index";
   fromSubagent?: boolean;
 };
 export type PermissionRequest = {
@@ -90,11 +86,12 @@ export interface AgentSession {
   close(): void;
 }
 export type UsageWindowAnswer = { percent: number | null; resetsAt: number | null } | null;
-export type UsageWindowsAnswer = {
-  available: boolean;
+type ObservedUsageWindows = {
   fiveHour: UsageWindowAnswer;
   sevenDay: UsageWindowAnswer;
+  observation?: number;
 };
+export type UsageWindowsAnswer = ObservedUsageWindows & { available: boolean };
 export type TokenUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -139,6 +136,7 @@ export type AgentOutput =
   | { kind: "assistant_text"; uuid: string; text: string; parentToolUseId: string | null }
   | { kind: "context_usage"; model: string; tokens: number }
   | { kind: "effort"; level: string | null }
+  | ({ kind: "usage_windows" } & ObservedUsageWindows)
   | {
       kind: "tool_use";
       uuid: string;
