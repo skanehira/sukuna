@@ -208,7 +208,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | 停止 | 動いている番に `turn/interrupt`。動いているサブエージェントのスレッドの番にも `turn/interrupt` を呼ぶ (下の「サブエージェント」)。続けて、残ったバックグラウンドの端末 (`thread/backgroundTerminals/list`) ごとに `thread/backgroundTerminals/terminate` を呼ぶ |
 | バックグラウンドのタスクだけを止める | 動いているサブエージェントのスレッドの番に `turn/interrupt` を呼び、バックグラウンドの端末ごとに `thread/backgroundTerminals/terminate` を呼ぶ。会話のスレッドの番には `turn/interrupt` を呼ばない |
 | 発言の手前からの作り直し | `thread/resume` のあと、`thread/turns/list` に `resumeAt.turnId` の番が残っていれば、`thread/revert` (`beforeTurnId` に `resumeAt.turnId`) を呼ぶ。残っていなければ何もしない (作り直し済みである)。`thread/revert` が失敗したら、`initialized()` がその文で失敗を返す。ランナーは、Codex の作り直しの失敗をすべて断られたものとして扱う (`features/runtime.md`「送った発言の取り消し」の 5) |
-| 分岐 | `thread/fork` (`threadId` に元の `session_id`、`config.projects.<cwd>.trust_level` に `trusted`) を呼び、返ったスレッドの ID を返す。元の会話の実行が開いていれば、そのプロセスで呼ぶ。開いていなければ、短いプロセスで呼ぶ。元のスレッドが無ければ、その文で失敗を返す |
+| 分岐 | `thread/fork` (`threadId` に元の `session_id`、`config.projects.<cwd>.trust_level` に `trusted`) を呼び、分岐先の ID を返す。元のスレッドが無ければ、その文で失敗を返す。使うプロセスは表の下の決まりに従う |
 | 質問と許可の確認 | 下の「質問と許可の確認」 |
 | アプリのツール | 下の「アプリのツール」 |
 | 利用量の問い合わせ | 開いているプロセスに `account/rateLimits/read`。10 秒で返らなければ失敗にする。`available` は応答の `rateLimits` が null でなければ真にする。写し方は「利用枠」 |
@@ -220,6 +220,8 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | 1 回きりの呼び出しの中断 | `CompleteParams.signal` が中断されたら、そのプロセスを止めて失敗を返す |
 | 閉じる | バックグラウンドの端末ごとに `thread/backgroundTerminals/terminate` を呼ぶ (5 秒で打ち切る)。続けて標準入力を閉じ、プロセスに SIGTERM を送る。5 秒たっても残れば SIGKILL を送る |
 
+- CLI 履歴を引き継いだ会話から質問のスレッドを作るときは、分岐専用の App Server を起動し、プロセスが終わってから分岐先の ID を返す。分岐を作ったプロセスが書き込み権を持っている間は、別のプロセスで分岐先を再開できないためである。
+- ほかの会話を分岐するときは、元の会話の実行が開いていればそのプロセスを使う。開いていなければ分岐専用のプロセスを使う。
 - 1 回きりの呼び出しの `cwd` を Git の外にするのは、Codex がそのディレクトリを信頼済みとして設定ファイルに書き足さないようにするためである。読み取りだけのサンドボックスでも、この書き足しは起きない
 - 1 回きりの呼び出しで読ませない項目の名前は、FEASIBILITY.md「PoC 結果 > codex-app-server」の 1 回きりの呼び出しの設定に従う
 
@@ -286,7 +288,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | `item/completed` | `commandExecution` | `tool_result` (`content` は `aggregatedOutput`、`isError` は終了コードが 0 でないか、`status` が `failed`・`declined`) |
 | `item/started` | `fileChange` | 変更 1 つごとに `tool_use`。種類が `add` なら `Write` (`{ file_path, content }`。`content` は `diff` の本文)、`update` なら `Edit` (`{ file_path }`。移動 (`move_path`) があれば `new_path` も)、`delete` なら `Delete` (`{ file_path }`)。`toolUseId` は `<item の id>:<変更の順>` |
 | `item/completed` | `fileChange` | 変更 1 つごとに `tool_result`。`diff` は、`update` なら変更の unified diff を hunk に分けたもの (`change` は `update`)、`add` なら `change` を `create` にして `content` に `diff` の本文を入れたもの、`delete` なら null にする |
-| `item/started`・`item/completed` | `mcpToolCall` | `tool_use` と `tool_result`。計画ツールは `mcp__sukuna__<名前>`、他は `mcp__<サーバー>__<ツール>` |
+| `item/started`・`item/completed` | `mcpToolCall` | `tool_use` と `tool_result`。計画ツールと、引き継いだ会話に登録したアプリのツールは `mcp__sukuna__<名前>` とする (「アプリのツール」)。その他は `mcp__<サーバー>__<ツール>` とする |
 | `item/started`・`item/completed` | `dynamicToolCall` | `tool_use` と `tool_result` (`name` は `mcp__sukuna__<name>`。`sukuna__` を外した名前に付ける) |
 | `item/started`・`item/completed` | `webSearch` | `tool_use` と `tool_result` (`name` は `WebSearch`、`input` は `{ query }`) |
 | `item/started` | `collabAgentToolCall` で、サブエージェントを起動するもの | `tool_use` (`name` は `Agent`、`input` は `{ prompt }`、`toolUseId` は item の `id`) |

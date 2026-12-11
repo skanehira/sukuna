@@ -75,6 +75,7 @@ export async function startStockThread(
     const fork = await runtime.options.agent.fork(source.sessionId, {
       dir: source.cwd,
       provider: source.provider,
+      ...(source.codexImportTools && { codexImportTools: true }),
     });
     if (fork.isErr()) return fail(fork.error.message);
     const text = formatThreadQuestion({ ...item, stale }, parentActive);
@@ -91,6 +92,7 @@ export async function startStockThread(
           .slice(0, 40)
           .join(""),
         sessionId: fork.value.sessionId,
+        codexImportTools: source.codexImportTools,
         timelineSeed,
       },
       {

@@ -452,6 +452,11 @@
     {
       "match": "^BOM 付きのときも確かめて\\n\\n件数と所要時間を教えて$",
       "steps": [{ "text": "預けた指示を 2 件受け取りました。" }, { "end": "success" }]
+    },
+    {
+      "match": "^新しい作業場所で続きを確認します。$",
+      "provider": "codex",
+      "steps": [{ "text": "新しい worktree で続きの指示を受け取りました。" }, { "end": "success" }]
     }
   ],
   "commands": [

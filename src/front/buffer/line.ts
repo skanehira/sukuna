@@ -22,6 +22,8 @@ export type LineKind =
   | "skeleton"
   | "field";
 
+export const bufferDisclosure = "[data-buffer-disclosure]";
+
 export type OpenTarget = { url: string };
 
 export type FieldValue = string | number | boolean | string[];
@@ -57,6 +59,7 @@ export type LineInfo = {
   id?: string;
   target?: OpenTarget;
   open?: () => void | Promise<void>;
+  disclosure?: boolean;
   cursor?: true;
   action?: string;
   editLabel?: string;

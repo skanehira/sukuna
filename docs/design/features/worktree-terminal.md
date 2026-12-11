@@ -43,7 +43,7 @@
 
 ### この機能の前提
 
-- worktree の作成と削除、ターミナルは、画面のサーバーが行う。自動フローが issue のために作る worktree の作成と片付けは、ランナーの `flow` が行う (`features/implementation-flow.md`、`features/design-review.md`)。どちらも、下の「作る場所と名前」と「消す」の規則に従う。例外として、消した開発者の worktree を作り直すのはランナーである (「消した worktree を作り直す」)
+- worktree の作成と削除、ターミナルは、画面のサーバーが行う。自動フローの worktree はランナーの `flow` が作成し、片付ける。消した開発者の worktree の作り直しと CLI 履歴の引き継ぎに必要な worktree の作成も、ランナーが行う。いずれも「作る場所と名前」と「消す」の規則に従う (`features/implementation-flow.md`、`features/design-review.md`、`features/conversation-resume.md`)
 - 擬似端末は `node-pty`、画面の端末は xterm.js で作る。`node-pty` はビルドの成果物に入れず、`node_modules` から読み込む。導入のあとの実行権限の付与は DESIGN.md「既知の制約」参照
 - 右のウィンドウ、メニューの行、y / n の確認と、キーの割り当ての変え方は `features/buffer-ui.md` に従う
 - worktree の一覧は、行を選んで操作するだけなので、部品のウィンドウで作る。ターミナルの Normal モードは、入力のモードと同じ端末の表示の上で、Vim と同じキーで操作する (`features/buffer-ui.md`「ウィンドウの作り分け」)。キー・カーソル・選択の決まりは `features/buffer-ui.md`「ターミナルの Normal モード」が正本である
@@ -183,7 +183,7 @@ worktree が消えた会話に開発者が何かを送ると、ランナーは�
 
 ### 書くプロセス
 
-`worktrees` の行を作るプロセスは、`origin` で決まる。開発者の worktree と、一覧でアプリの外で作ったと分かった worktree (`origin = user`) は画面のサーバーが、自動フローの worktree (`origin = flow`) はランナーの `flow` が作る。ランナーも、消した worktree を作り直すときと、CLI の会話から既存の worktree を引き継ぐときに `origin = user` の行を作る。引き継ぐときの登録と保護は `features/conversation-resume.md`「CLI の会話を開く」に従う。
+`worktrees` の行は、開発者の worktree なら画面のサーバーが作る。サーバーは一覧で見つけたアプリの外で作った worktree も `origin = user` で登録する。自動フローの worktree は、ランナーの `flow` が `origin = flow` で登録する。ランナーは、消した worktree の復元と CLI 履歴の引き継ぎで `origin = user` の行を作る。引き継ぐときの登録と保護は `features/conversation-resume.md`「CLI の会話を開く」に従う。
 
 - `flow` と、消した worktree を作り直すランナーは、`git worktree add` の前に `worktrees` の行を足す。add に失敗したら、その行の `removed_at` に時刻を入れる。一覧が、作っている途中の worktree を、アプリが作っていない worktree として記録しないためである
 - 一覧は、記録に無い worktree のうち、名前が `issue-` か `design-` で始まるものを記録に足さず、一覧にも出さない。自動フローの名前の worktree を `user` として記録すると、自動フローの記録と重なるためである

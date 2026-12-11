@@ -70,12 +70,17 @@ export async function start(
     removedWorktreeId?: string | null;
     parentConversationId?: string | null;
     sessionId?: string;
+    codexImportTools?: boolean;
     timelineSeed?: TimelineEntry[];
     callerCancelled?: () => boolean;
   },
   firstInput?: { message: SendInput; acceptance(id: string): InputAcceptance },
 ): Promise<Result<{ conversationId: string }, DeliveryError>> {
   const id = this.options.id();
+  const parent =
+    input.kind === "thread" && input.parentConversationId
+      ? this.store.get(input.parentConversationId)
+      : null;
   const conversation: Conversation = {
     id,
     projectId: input.projectId,
@@ -83,8 +88,9 @@ export async function start(
     issueId: input.issueId ?? null,
     parentConversationId: input.parentConversationId ?? null,
     title: input.title,
-    provider: this.store.projectOptions(input.projectId).provider,
+    provider: parent?.provider ?? this.store.projectOptions(input.projectId).provider,
     sessionId: input.sessionId ?? null,
+    ...(input.codexImportTools && { codexImportTools: true }),
     cwd: input.cwd,
     worktreeId: input.worktreeId ?? null,
     removedWorktreeId: input.removedWorktreeId ?? null,

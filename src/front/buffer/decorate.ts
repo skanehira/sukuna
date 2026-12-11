@@ -136,6 +136,9 @@ function lineDecoration(
     if (!isBody(lines[index - 1])) classes.push(BAND_FIRST);
     if (!isBody(lines[end])) classes.push(BAND_LAST);
   }
+  const disclosure = line.disclosure !== undefined && line.id !== undefined;
+  if (disclosure)
+    classes.push("cursor-pointer", "focus-visible:outline", "focus-visible:-outline-offset-1");
   if (line.strong === true) classes.push(STRONG);
   if (line.tone !== undefined) classes.push(toneClass(line.tone));
   if (line.kind === "pair" && (def?.widths[0] ?? 0) > 0) classes.push(COLUMN_HANG);
@@ -152,7 +155,17 @@ function lineDecoration(
 
   return Decoration.line({
     class: classes.join(" "),
-    ...(style === "" ? {} : { attributes: { style } }),
+    attributes: {
+      ...(style === "" ? {} : { style }),
+      ...(disclosure
+        ? {
+            role: "button",
+            tabindex: "0",
+            "aria-expanded": String(line.disclosure),
+            "data-buffer-disclosure": line.id!,
+          }
+        : {}),
+    },
   });
 }
 

@@ -1,4 +1,12 @@
 import { deliveredMessageSeqSchema } from "../../../../shared/conversation/api";
+import type { Context } from "hono";
+import {
+  cliSessionDetailParamsSchema,
+  cliSessionListQuerySchema,
+  cliSessionParamsSchema,
+  openCliSessionSchema,
+} from "../../../../shared/conversation/cli-session";
+import type { CliSessionImports } from "../usecase/import-cli-session";
 import { answersChanged } from "../../../../shared/conversation/answers";
 import { withConversationAdmission } from "../usecase/start";
 import { providerSchema } from "../../../../shared/provider";
@@ -40,6 +48,7 @@ function wireResult(value: unknown): unknown {
   );
 }
 export type IpcExtensions = {
+  cliImports?: Pick<CliSessionImports, "list" | "messages" | "open">;
   flow?: Hono;
   refreshHarness?: () => void;
   sendStock?: (
@@ -134,6 +143,38 @@ export function createIpcRoutes(
         : c.json(wireResult(result.value));
     });
   };
+  const cli = extensions.cliImports;
+  if (cli) {
+    const path = "/projects/:id/cli-sessions/:source";
+    const invalidInput = (c: Context) =>
+      c.json({ error: { code: "invalid_input", message: "入力を確認してください。" } }, 400);
+    const result = (c: Context, value: Result<unknown, { code: string; message: string }>) =>
+      value.isOk()
+        ? c.json(value.value)
+        : c.json(
+            { error: value.error },
+            value.error.code === "not_found" ? 404 : value.error.code === "conflict" ? 409 : 500,
+          );
+    app.get(path, async (c) => {
+      const params = cliSessionParamsSchema.safeParse(c.req.param());
+      const query = cliSessionListQuerySchema.safeParse(c.req.query());
+      if (!params.success || !query.success) return invalidInput(c);
+      return result(c, await cli.list(params.data.id, params.data.source, query.data.cursor));
+    });
+    app.get(path + "/:sessionId", async (c) => {
+      const params = cliSessionDetailParamsSchema.safeParse(c.req.param());
+      if (!params.success) return invalidInput(c);
+      const { id, source, sessionId } = params.data;
+      return result(c, await cli.messages(id, source, sessionId));
+    });
+    app.post(path + "/:sessionId/open", async (c) => {
+      const params = cliSessionDetailParamsSchema.safeParse(c.req.param());
+      const input = openCliSessionSchema.safeParse(await c.req.json().catch(() => undefined));
+      if (!params.success || !input.success) return invalidInput(c);
+      const { id, source, sessionId } = params.data;
+      return result(c, await cli.open(id, source, sessionId, input.data));
+    });
+  }
   const empty = z.preprocess((input) => (input === undefined ? {} : input), z.object({}));
   route("/conversations", startConversationSchema, (_id, p, _params, callerCancelled) => {
     const input = {

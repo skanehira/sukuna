@@ -41,6 +41,7 @@ export type OpenParams = {
   provider: Provider;
   sessionId: string;
   resume: boolean;
+  codexImportTools?: boolean;
   resumeAt?: { sessionAt: string; dropsTurn: string; turnId?: string };
   cwd: string;
   model: string | null;
@@ -72,7 +73,7 @@ export interface AgentPort {
   open(params: OpenParams): AgentSession;
   fork(
     sessionId: string,
-    opts: { dir: string; provider: Provider },
+    opts: { dir: string; provider: Provider; codexImportTools?: boolean },
   ): Promise<Result<{ sessionId: string }, AgentError>>;
   complete(
     params: CompleteParams,
@@ -86,7 +87,12 @@ export interface AgentPort {
 }
 export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
-  send(msg: { text: string; images: { data: Buffer; mediaType: string }[]; uuid?: string }): void;
+  send(msg: {
+    text: string;
+    images: { data: Buffer; mediaType: string }[];
+    uuid?: string;
+    additionalContext?: string;
+  }): void;
   initialized?(): Promise<Result<void, AgentError>>;
   backgroundTerminals?(): Promise<Result<boolean, AgentError>>;
   hasActiveWork?(): boolean;
@@ -211,6 +217,7 @@ export type AgentOutput =
   | {
       kind: "turn_end";
       subtype: string;
+      localOnly?: true;
       usage: TokenUsage;
       costUsd: number | null;
       durationMs: number;

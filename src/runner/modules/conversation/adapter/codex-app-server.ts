@@ -1,4 +1,9 @@
-import { timelineMcpName, timelineMcpTokenKey, type TimelineMcp } from "./timeline-mcp";
+import {
+  importMcpName,
+  timelineMcpName,
+  timelineMcpTokenKey,
+  type TimelineMcp,
+} from "./timeline-mcp";
 import { isTimelineTool } from "./timeline-tools";
 import { isAbsolute, relative, resolve } from "node:path";
 import { err, ok } from "neverthrow";
@@ -17,7 +22,6 @@ import type {
 } from "../domain/agent-port";
 import type { Clock } from "../domain/clock";
 import {
-  appToolPrefix,
   CodexAccountLimits,
   codexLimitFailure,
   codexLoginError,
@@ -35,9 +39,20 @@ import {
   type CodexRpcEvents,
   type SpawnCodex,
 } from "./codex-rpc";
+import type { CliMessage } from "../../../../shared/conversation/cli-session";
+import {
+  CliForkOutcomeUnknown,
+  CliHistoryNotFound,
+  type CliHistoryPort,
+  type CliHistoryStart,
+} from "../usecase/cli-history-port";
 import { systemClock } from "./system-clock";
 
 const unrestricted = z.unknown();
+const codexUserText = z.array(z.object({ type: z.string(), text: z.string().optional() }));
+const missingCodexThread = (error: unknown) =>
+  error instanceof CodexRpcResponseError &&
+  /(?:no (?:rollout|thread)|thread.*not found|unknown thread)/i.test(error.message);
 const defaultTimeout = 30_000;
 const modelTimeout = 8_000;
 const stopTimeout = 5_000;
@@ -73,7 +88,12 @@ const titleConfig = {
   mcp_servers: {},
 };
 
-const modelText = (text: string) => text.replaceAll(appToolPrefix, codexToolPrefix);
+const appToolPattern = /mcp__sukuna__([a-zA-Z0-9_]+)/g;
+const modelText = (text: string, useImportMcp = false) =>
+  text.replace(appToolPattern, (_match, name: string) => {
+    if (isTimelineTool(name)) return `mcp__${timelineMcpName}__${name}`;
+    return useImportMcp ? `mcp__${importMcpName}__${name}` : `${codexToolPrefix}${name}`;
+  });
 const trust = (cwd: string) => ({ projects: { [cwd]: { trust_level: "trusted" } } });
 const errorResult = (error: unknown) => err({ message: codexErrorMessage(error) });
 const ignoredRequest: CodexRpcEvents["request"] = async () => {
@@ -179,6 +199,16 @@ const toolResult = (text: string, success: boolean) => ({
 });
 const textInput = (text: string) => ({ type: "text", text, text_elements: [] });
 
+function codexHistoryStart(id: string, createdAt: number | undefined): CliHistoryStart | undefined {
+  if (createdAt === undefined) return undefined;
+  const uuid = /^([\da-f]{8})-([\da-f]{4})-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.exec(id);
+  if (!uuid) return { unixSeconds: createdAt };
+  const milliseconds = Number.parseInt(`${uuid[1]}${uuid[2]}`, 16);
+  return Math.floor(milliseconds / 1000) <= createdAt
+    ? { unixMilliseconds: milliseconds }
+    : { unixSeconds: createdAt };
+}
+
 export class CodexAppServer implements AgentPort {
   private readonly clock: Clock;
   private limits?: CodexAccountLimits;
@@ -201,6 +231,7 @@ export class CodexAppServer implements AgentPort {
       signal?: AbortSignal;
       events?: Pick<CodexRpcEvents, "notification" | "closed">;
       warn?: CodexRpcEvents["warn"];
+      waitForClose?: boolean;
     },
   ): Promise<T> {
     const signal = opts?.signal;
@@ -229,7 +260,8 @@ export class CodexAppServer implements AgentPort {
       return await codexDeadline(this.clock, ms, Promise.race([aborted, run()]));
     } finally {
       signal?.removeEventListener("abort", abort);
-      void rpc.close();
+      if (opts?.waitForClose) await rpc.close();
+      else void rpc.close();
     }
   }
 
@@ -319,9 +351,114 @@ export class CodexAppServer implements AgentPort {
     }
   }
 
+  readonly cliHistory: CliHistoryPort = {
+    list: (cursor) =>
+      this.short(this.options.stateDir, defaultTimeout, async (rpc) => {
+        await requireAccount(rpc);
+        const { data, nextCursor } = await rpc.request(
+          "thread/list",
+          {
+            cursor: cursor ?? null,
+            sourceKinds: ["cli", "vscode"],
+            currentAccountOnly: true,
+            archived: false,
+          },
+          codexProtocol.cliThreads,
+        );
+        return {
+          sessions: data.flatMap(
+            ({ source, originator, id, cwd, name, preview, createdAt, updatedAt }) => {
+              if (source !== "cli" && (source !== "vscode" || originator !== "codex-tui"))
+                return [];
+              const startedAt = codexHistoryStart(id, createdAt);
+              return [
+                {
+                  id,
+                  cwd,
+                  title: name ?? preview,
+                  lastActivityAt: updatedAt * 1000,
+                  ...(startedAt === undefined ? {} : { startedAt }),
+                },
+              ];
+            },
+          ),
+          nextCursor,
+        };
+      }),
+    messages: async (session) => {
+      try {
+        return await this.short(this.options.stateDir, defaultTimeout, async (rpc) => {
+          const messages: CliMessage[] = [];
+          for await (const turn of pages(
+            rpc,
+            "thread/turns/list",
+            {
+              threadId: session.id,
+              sortDirection: "asc",
+              itemsView: "full",
+            },
+            codexProtocol.cliTurns,
+          )) {
+            for (const item of turn.items) {
+              if (item.type === "agentMessage" && typeof item.text === "string" && item.text.trim())
+                messages.push({ role: "assistant", text: item.text });
+              if (item.type === "userMessage") {
+                const content = codexUserText.safeParse(item.content);
+                const text = content.success
+                  ? content.data
+                      .filter((part) => part.type === "text" && typeof part.text === "string")
+                      .map((part) => part.text)
+                      .join("\n")
+                  : "";
+                if (text.trim()) messages.push({ role: "user", text });
+              }
+            }
+          }
+          return messages;
+        });
+      } catch (error) {
+        if (missingCodexThread(error)) throw new CliHistoryNotFound(undefined, { cause: error });
+        throw error;
+      }
+    },
+    fork: async (session, cwd, recordFork) => {
+      let requested = false;
+      let received = false;
+      try {
+        return await this.short(
+          cwd,
+          defaultTimeout,
+          async (rpc) => {
+            requested = true;
+            const { thread } = await rpc.request(
+              "thread/fork",
+              {
+                threadId: session.id,
+                cwd,
+                config: trust(cwd),
+                excludeTurns: true,
+              },
+              codexProtocol.threadId,
+            );
+            received = true;
+            recordFork(thread.id);
+            return thread.id;
+          },
+          { waitForClose: true },
+        );
+      } catch (error) {
+        if (received) throw error;
+        if (missingCodexThread(error)) throw new CliHistoryNotFound(undefined, { cause: error });
+        if (requested && !(error instanceof CodexRpcResponseError))
+          throw new CliForkOutcomeUnknown(undefined, { cause: error });
+        throw error;
+      }
+    },
+  };
+
   async fork(
     sessionId: string,
-    { dir }: Parameters<AgentPort["fork"]>[1],
+    { dir, codexImportTools }: Parameters<AgentPort["fork"]>[1],
   ): ReturnType<AgentPort["fork"]> {
     const fork = (rpc: CodexConnection) =>
       rpc.request(
@@ -330,10 +467,10 @@ export class CodexAppServer implements AgentPort {
         codexProtocol.threadId,
       );
     try {
-      const live = this.live.get(sessionId);
+      const live = codexImportTools ? undefined : this.live.get(sessionId);
       const { thread } = live
         ? await codexDeadline(this.clock, defaultTimeout, fork(live))
-        : await this.short(dir, defaultTimeout, fork);
+        : await this.short(dir, defaultTimeout, fork, { waitForClose: codexImportTools });
       return ok({ sessionId: thread.id });
     } catch (error) {
       return errorResult(error);
@@ -458,6 +595,7 @@ class CodexSession implements AgentSession {
   private deliveries = Promise.resolve();
   private closed = false;
   private timelineConfig?: ReturnType<TimelineMcp["open"]>;
+  private importConfig?: ReturnType<TimelineMcp["open"]>;
   private failure?: Error;
   readonly output = this.outputs();
 
@@ -496,9 +634,12 @@ class CodexSession implements AgentSession {
   }
 
   private errorMessage(error: unknown) {
-    const token = this.timelineConfig?.env[timelineMcpTokenKey];
-    const message = codexErrorMessage(error);
-    return token ? message.replaceAll(token, "<masked>") : message;
+    let message = codexErrorMessage(error);
+    for (const config of [this.timelineConfig, this.importConfig]) {
+      const token = config?.env[timelineMcpTokenKey];
+      if (token) message = message.replaceAll(token, "<masked>");
+    }
+    return message;
   }
 
   private warn(message: string, error: unknown) {
@@ -541,15 +682,24 @@ class CodexSession implements AgentSession {
     if (this.closed) return;
     const timeline = this.options.timelineMcp?.open(params);
     this.timelineConfig = timeline;
+    const imported =
+      params.resume && params.codexImportTools
+        ? this.options.timelineMcp?.open(params, importMcpName)
+        : undefined;
+    this.importConfig = imported;
+    const mcp = {
+      ...(timeline && { [timelineMcpName]: timeline }),
+      ...(imported && { [importMcpName]: imported }),
+    };
     const settings = {
       cwd,
       ...(params.model === null ? {} : { model: params.model }),
       ...permissionSettings[params.permissionMode],
-      developerInstructions: modelText(params.appendSystemPrompt),
+      developerInstructions: modelText(params.appendSystemPrompt, !!imported),
       config: {
         ...trust(cwd),
         features: { default_mode_request_user_input: true },
-        ...(timeline && { mcp_servers: { [timelineMcpName]: timeline } }),
+        ...((timeline || imported) && { mcp_servers: mcp }),
       },
       ...(params.additionalDirectories?.length
         ? { runtimeWorkspaceRoots: [cwd, ...params.additionalDirectories] }
@@ -645,6 +795,7 @@ class CodexSession implements AgentSession {
       opened.model,
       this.options.previousDuration?.(params.context.conversationId) ?? 0,
       this.limits,
+      (name) => this.importTool(name),
     );
     this.registerLive(this.threadId, rpc);
     this.queue.push({
@@ -796,6 +947,14 @@ class CodexSession implements AgentSession {
     }
   }
 
+  private importTool(name: string) {
+    return (
+      !!this.importConfig &&
+      !isTimelineTool(name) &&
+      this.params.appTools.some((tool) => tool.name === name)
+    );
+  }
+
   private async answer(id: string, method: string, params: unknown): Promise<unknown> {
     if (this.closed) throw new Error("Codex の実行は終了しました。");
     const request = codexProtocol.request.parse({ method, params });
@@ -865,6 +1024,7 @@ class CodexSession implements AgentSession {
           _meta?.codex_approval_kind === "mcp_tool_call" &&
           typeof tool === "string" &&
           ((serverName === timelineMcpName && isTimelineTool(tool)) ||
+            (serverName === importMcpName && this.importTool(tool)) ||
             (await permit({
               toolName: `mcp__${serverName}__${tool}`,
               input: _meta.tool_params,
@@ -910,7 +1070,7 @@ class CodexSession implements AgentSession {
   }
 
   private async input(msg: Send) {
-    let text = modelText(msg.text);
+    let text = modelText(msg.text, !!this.importConfig);
     const slash = /^\/([^\s]+)/.exec(text);
     if (slash) {
       const skills = await this.listedCommands().catch((error: unknown) => {
@@ -921,6 +1081,7 @@ class CodexSession implements AgentSession {
     }
     return [
       ...(text ? [textInput(text)] : []),
+      ...(msg.additionalContext ? [textInput(msg.additionalContext)] : []),
       ...msg.images.map(({ data, mediaType }) => ({
         type: "image",
         url: `data:${mediaType};base64,${data.toString("base64")}`,
@@ -1125,6 +1286,7 @@ class CodexSession implements AgentSession {
     if (this.closed) return;
     this.closed = true;
     if (this.timelineConfig) this.options.timelineMcp?.close(this.timelineConfig);
+    if (this.importConfig) this.options.timelineMcp?.close(this.importConfig);
     this.pendingStart?.resolveStarted();
     this.pendingStart?.resolveKnown();
     if (this.threadId) this.registerLive(this.threadId);

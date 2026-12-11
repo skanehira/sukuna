@@ -47,7 +47,6 @@ import {
   ConversationStore,
   type ArchivedQuestion,
   type ConversationEnvironment,
-  type QuestionEvent,
   type MessageAttempt,
 } from "./conversation-store";
 import { createConversationActions, type ConversationActions } from "./actions";
@@ -64,12 +63,15 @@ import {
   conversationImageUrl,
   eventLines,
   groupedLines,
-  questionLines,
+  historyToolLines,
+  retractedMessageSeq,
   resultSummaryId,
   stoppedText,
   withAiSpeaker,
   retiredPermissionRequests,
-  retiredPermissionText,
+  retiredPermissionLine,
+  questionDisplayLines,
+  splitLines,
   type ConversationLine,
   type ResultSource,
   type ToolResultEvent,
@@ -85,7 +87,6 @@ import type {
 } from "./types";
 
 export type { ConversationEnvironment };
-type QuestionDisplay = "pending" | "answered" | "retired";
 type Block = {
   event: Event;
   lines: LineInfo[];
@@ -122,24 +123,6 @@ type QueueEdit = {
   judgeRequested: boolean;
   sentByThisTab: boolean;
 };
-/** 画面の 1 行は改行を含められないので、改行を含む文を行ごとに分け、2 行目からは本文の行にする */
-function splitLines(line: LineInfo): LineInfo[] {
-  const [first, ...rest] = line.text.split("\n");
-  return [
-    { ...line, text: first },
-    ...rest.map((text): LineInfo => ({
-      kind: "text",
-      text,
-      seq: line.seq,
-      ...(line.noQuote ? { noQuote: true as const } : {}),
-      ...(line.markdown ? { markdown: true as const } : {}),
-    })),
-  ];
-}
-/** 質問には画面が Q 番号を付けるので、AI が質問文の先頭に書いた「Q1:」などの番号は外す */
-function withoutNumber(question: string): string {
-  return question.replace(/^\s*Q\d+(?:\s*[.:：．)）]\s*|\s+)/i, "");
-}
 function authoredRange(item: QueueItem): { from: number; to: number } | null {
   const context = item.deliveryContext;
   if (context) {
@@ -725,14 +708,13 @@ export class ConversationSession {
       const retired = retiredPermissionRequests(this.events);
       for (const block of this.blocks) {
         if (block.event.type !== "permission_request" || !retired.has(block.event.seq)) continue;
-        this.replaceBlock(block, [
-          { kind: "note", text: retiredPermissionText(block.event), seq: block.event.seq },
-        ]);
+        this.replaceBlock(block, [retiredPermissionLine(block.event)]);
       }
     }
-    if (event.type === "retracted") {
+    const retracted = retractedMessageSeq(event);
+    if (retracted !== null) {
       const sent = this.blocks.find(
-        (block) => block.event.seq === event.payload.seq && block.event.type === "user_message",
+        (block) => block.event.seq === retracted && block.event.type === "user_message",
       );
       if (sent) this.replaceBlock(sent, []);
     }
@@ -791,9 +773,7 @@ export class ConversationSession {
     cwd: string,
     result: ToolResultEvent | null,
   ): LineInfo[] {
-    const asked = questionLines(event, result?.payload ?? null);
-    if (asked) return asked;
-    const lines = eventLines(event, this.id, cwd, result?.payload.content ?? null);
+    const lines = historyToolLines(event, this.id, cwd, result);
     if (!isLaunchTool(event.payload.name)) return lines;
     const id = event.payload.tool_use_id;
     return lines.map((line) => ({ ...line, open: () => this.openLaunch(id) }));
@@ -831,7 +811,7 @@ export class ConversationSession {
   private archiveQuestion({ question, answers, chronological }: ArchivedQuestion): void {
     this.installQuestionActions();
     this.setTail("question", []);
-    const lines = this.questionLines(question, answers ?? {}, answers ? "answered" : "retired");
+    const lines = questionDisplayLines(question, answers ?? {}, answers ? "answered" : "retired");
     const index = chronological
       ? this.blocks.findIndex((block) => block.event.seq > question.seq)
       : -1;
@@ -848,75 +828,6 @@ export class ConversationSession {
     if (!this.blocks.length) this.handle?.replaceAll(this.head);
     this.refreshTail();
     if (this.view === "stock-thread") this.emit();
-  }
-  private questionLines(
-    question: QuestionEvent,
-    answers: Answers,
-    display: QuestionDisplay,
-  ): LineInfo[] {
-    const pending = display === "pending";
-    const lines = question.payload.questions.flatMap((item, index): LineInfo[] => {
-      const answer = answers[index];
-      const choices = item.options.map((option, choice): LineInfo => {
-        if (display === "retired") return { kind: "text", text: option.label, seq: question.seq };
-        const selected = answer?.choices.includes(option.label) ?? false;
-        return {
-          kind: "menu",
-          text: option.label,
-          cols: [option.label],
-          action: pending ? `conversation.choice.${index}.${choice}` : "conversation.answered",
-          done: selected,
-          group: `question:${index}`,
-          seq: question.seq,
-        };
-      });
-      return [
-        ...splitLines({
-          kind: "ask",
-          text: `Q${index + 1}. ${withoutNumber(item.question)}`,
-          seq: question.seq,
-          markdown: true,
-        }),
-        ...choices,
-        ...(pending
-          ? [
-              {
-                kind: "menu" as const,
-                text: `Q${index + 1} に文章で答える`,
-                action: `conversation.answer.${index}`,
-                group: `question:${index}`,
-                seq: question.seq,
-              },
-            ]
-          : []),
-        ...(answer?.text
-          ? splitLines({
-              kind: "text",
-              text: `→ あなたの回答${pending ? " (まだ送っていない)" : ""}: ${answer.text}`,
-              noQuote: true,
-              seq: question.seq,
-            })
-          : []),
-      ];
-    });
-    if (pending) {
-      const count = Object.values(answers).filter(
-        (answer) => answer.choices.length || answer.text?.trim(),
-      ).length;
-      const total = question.payload.questions.length;
-      const description =
-        count === total ? "1 通にまとめて AI に届く" : `答えていない質問が ${total - count} 件ある`;
-      lines.push({
-        kind: "menu",
-        text: `回答をまとめて送る (${count} / ${total} 件)  ${description}`,
-        cols: [`回答をまとめて送る (${count} / ${total} 件)`, description],
-        action: "conversation.answers.send",
-        group: "send",
-        seq: question.seq,
-        main: true,
-      });
-    }
-    return lines.map((line, seqLine) => ({ ...line, seqLine }));
   }
   private installQuestionActions(): void {
     if (!this.viewConnection) return;
@@ -1063,7 +974,7 @@ export class ConversationSession {
         : [],
     );
     const questionLines = this.question
-      ? this.questionLines(this.question, this.answersForCurrentQuestion(), "pending")
+      ? questionDisplayLines(this.question, this.answersForCurrentQuestion(), "pending")
       : [];
     const permission = this.store.pendingPermission();
     if (permission) {

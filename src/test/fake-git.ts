@@ -6,6 +6,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -1186,7 +1187,11 @@ export class FakeGit {
     start: string | null,
     detach: boolean,
   ): Result<void, WorktreeError> {
-    if (this.liveTree(path) || this.onDisk(path)) return err(WORKTREE_CONFLICT);
+    if (
+      this.liveTree(path) ||
+      (this.onDisk(path) && (!lstatSync(path).isDirectory() || readdirSync(path).length > 0))
+    )
+      return err(WORKTREE_CONFLICT);
     let head: string;
     if (detach) {
       const resolved = start === null ? null : this.resolve(repository, start);

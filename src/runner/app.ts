@@ -19,6 +19,12 @@ import { registerStageTool } from "./modules/conversation/adapter/stage-tool";
 import { createRunnerAllowMerge } from "./modules/flow/adapter/allow-merge-dependencies";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
+import { realpath } from "node:fs/promises";
+import { createGitCli, createWorktreeGit } from "../server/modules/workspace/adapter/git-cli";
+import { scriptedCliHistories } from "./modules/conversation/adapter/scripted-cli-history";
+import { CliSessionImports } from "./modules/conversation/usecase/import-cli-session";
+import type { CliHistoryPort } from "./modules/conversation/usecase/cli-history-port";
+import type { Provider } from "../shared/provider";
 import { homedir } from "node:os";
 import { createHarness, readHarnessPlugin } from "./modules/settings/usecase/harness";
 import type { HarnessGit } from "./modules/settings/domain/harness-git";
@@ -40,6 +46,17 @@ import { ConversationRuntime } from "./modules/conversation/usecase/runtime";
 import { switchWorkspace } from "./modules/conversation/usecase/switch-workspace";
 import { restoreWorktree } from "./modules/conversation/usecase/restore-worktree";
 import { createWorktreeActivity } from "../shared/workspace/sqlite-worktree-activity";
+import {
+  checkoutIdentity,
+  directoryBirthtime,
+  physicalDirectory,
+  worktreeRegistrationBirthtime,
+} from "../shared/workspace/git-registration";
+import {
+  removeEmptyOwnedWorktreeDirectory,
+  reserveWorktreeDirectory,
+  withWorktreeDirectory,
+} from "../shared/workspace/owned-worktree-directory";
 import { recover } from "./modules/conversation/usecase/recover";
 import { SqliteConversationStore } from "./modules/conversation/adapter/sqlite-conversation-store";
 import { ProviderRouter } from "./modules/conversation/adapter/provider-router";
@@ -70,6 +87,7 @@ export async function startRunnerApp(options: {
   environment: Environment;
   log: Logger;
   agent?: AgentPort;
+  cliHistories?: Record<Provider, CliHistoryPort>;
   clock?: Clock;
   uuid?: () => string;
   children?: ChildProcesses;
@@ -101,57 +119,61 @@ export async function startRunnerApp(options: {
         )
       : undefined;
     const harnessFiles = createHarnessFiles(env.directories.state);
-    const agent: AgentPort =
-      options.agent ??
-      (env.agent === "fake"
-        ? new ScriptedAgent(
-            agentScriptSchema.parse(JSON.parse(readFileSync(env.agentScript ?? "", "utf8"))),
-          )
-        : new ProviderRouter(
-            new ClaudeAgentSdk(undefined, children.spawn, clock, (context, message, error) =>
-              log({
-                level: "warn",
-                component: "runner.agent",
-                message,
-                conversation_id: context.conversationId,
-                ...(context.issueId === null ? {} : { issue_id: context.issueId }),
-                error,
-              }),
-            ),
-            new CodexAppServer({
-              stateDir: env.directories.state,
-              timelineMcp,
-              spawn: spawnCodex(children.spawn, clock),
-              clock,
-              tools: () => runtime.tools.all(),
-              previousDuration: (id) => store.statusLine(id)?.apiDurationMs ?? 0,
-              previousUsageWindows: () => store.usageWindows("codex"),
-              canonicalPath: (path) => {
-                try {
-                  return realpathSync(path);
-                } catch {
-                  return path;
-                }
-              },
-              harnessIdentity: (path) => {
-                const plugin = readHarnessPlugin(
-                  harnessFiles.read(`${path}/.claude-plugin/plugin.json`),
-                );
-                if (!plugin) throw new Error(".claude-plugin/plugin.json を読めません");
-                return plugin;
-              },
-              warn: (context, message, error) =>
-                log({
-                  level: "warn",
-                  component: "runner.agent",
-                  message,
-                  ...(context ? { conversation_id: context.conversationId } : {}),
-                  ...(context?.issueId ? { issue_id: context.issueId } : {}),
-                  error,
-                }),
-            }),
-            clock,
-          ));
+    const script =
+      !options.agent && env.agent === "fake"
+        ? agentScriptSchema.parse(JSON.parse(readFileSync(env.agentScript ?? "", "utf8")))
+        : undefined;
+    let histories =
+      options.cliHistories ?? scriptedCliHistories(script?.cli_sessions ?? [], randomUUID);
+    const agent: AgentPort = options.agent ?? (script ? new ScriptedAgent(script) : realAgents());
+    function realAgents() {
+      const claude = new ClaudeAgentSdk(
+        undefined,
+        children.spawn,
+        clock,
+        (context, message, error) =>
+          log({
+            level: "warn",
+            component: "runner.agent",
+            message,
+            conversation_id: context.conversationId,
+            ...(context.issueId === null ? {} : { issue_id: context.issueId }),
+            error,
+          }),
+      );
+      const codex = new CodexAppServer({
+        stateDir: env.directories.state,
+        timelineMcp,
+        spawn: spawnCodex(children.spawn, clock),
+        clock,
+        tools: () => runtime.tools.all(),
+        previousDuration: (id) => store.statusLine(id)?.apiDurationMs ?? 0,
+        previousUsageWindows: () => store.usageWindows("codex"),
+        canonicalPath: (path) => {
+          try {
+            return realpathSync(path);
+          } catch {
+            return path;
+          }
+        },
+        harnessIdentity: (path) => {
+          const plugin = readHarnessPlugin(harnessFiles.read(`${path}/.claude-plugin/plugin.json`));
+          if (!plugin) throw new Error(".claude-plugin/plugin.json を読めません");
+          return plugin;
+        },
+        warn: (context, message, error) =>
+          log({
+            level: "warn",
+            component: "runner.agent",
+            message,
+            ...(context ? { conversation_id: context.conversationId } : {}),
+            ...(context?.issueId ? { issue_id: context.issueId } : {}),
+            error,
+          }),
+      });
+      histories = options.cliHistories ?? { claude: claude.cliHistory, codex: codex.cliHistory };
+      return new ProviderRouter(claude, codex, clock);
+    }
     const flowRepo = createStageRepository(database, () => clock.now());
     const allows = createFlowGate({
       globallyPaused: () => flowRepo.globallyPaused(),
@@ -331,6 +353,7 @@ export async function startRunnerApp(options: {
     const gh = createGhRunner(env.ghScript);
     const git = options.git?.(gh) ?? createRunnerGitPorts(gh);
     const restoringActivity = createWorktreeActivity(database.directories.state);
+    const fetchDeadline = () => AbortSignal.timeout(5_000);
     runtime.registerWorktreeRestorer((id) =>
       restoreWorktree(id, {
         store,
@@ -339,7 +362,7 @@ export async function startRunnerApp(options: {
         now: () => clock.now(),
         id: ulid,
         wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
-        fetchDeadline: () => AbortSignal.timeout(5_000),
+        fetchDeadline,
         changed: (ids) => {
           for (const conversationId of ids) runtime.partsChanged(conversationId, []);
         },
@@ -433,6 +456,36 @@ export async function startRunnerApp(options: {
     harness.start();
     await flow.recoverBeforeConversations();
     recover(runtime);
+    const cliImports = new CliSessionImports({
+      store,
+      histories,
+      git: createWorktreeGit(createGitCli(), gh),
+      directoryIdentity: physicalDirectory,
+      directoryBirthtime,
+      registrationBirthtime: worktreeRegistrationBirthtime,
+      reserveDirectory: reserveWorktreeDirectory,
+      withDirectory: withWorktreeDirectory,
+      removeEmptyDirectory: removeEmptyOwnedWorktreeDirectory,
+      checkoutIdentity,
+      fetchDeadline,
+      canonical: async (path) => {
+        try {
+          return await realpath(path);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            "code" in error &&
+            (error.code === "ENOENT" || error.code === "ENOTDIR")
+          )
+            return null;
+          throw error;
+        }
+      },
+      activity: restoringActivity,
+      id: ulid,
+      now: () => clock.now(),
+      changed: (projectId) => changes.publish({ kind: "project", project_id: projectId }),
+    });
     const routes = createIpcRoutes(
       runtime,
       log,
@@ -446,6 +499,7 @@ export async function startRunnerApp(options: {
             cancelled,
             input.attempt,
           ),
+        cliImports,
         sendStock: createStockSender(database.db, runtime),
         refreshHarness: () => harness.refresh(),
         ...options.ipc,

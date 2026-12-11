@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import Database from "better-sqlite3";
+import { applyMigrations, migrations } from "./migrate";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import {
   columnNames,
@@ -56,6 +58,27 @@ const expectedColumns: Record<string, string[]> = {
     "removed_worktree_id",
     "provider",
     "timeline_seed",
+    "codex_import_tools",
+    "previous_import_cwd",
+  ],
+  cli_session_imports: [
+    "id",
+    "project_id",
+    "provider",
+    "source_session_id",
+    "fork_session_id",
+    "conversation_id",
+    "state",
+    "fork_workspace",
+  ],
+  cli_session_workspaces: [
+    "project_id",
+    "provider",
+    "source_session_id",
+    "worktree_id",
+    "branch",
+    "existing_registration",
+    "creation",
   ],
   conversation_events: ["conversation_id", "seq", "type", "payload", "sdk_uuid", "created_at"],
   timeline_imports: ["conversation_id", "journal", "reports", "comments"],
@@ -120,6 +143,7 @@ const expectedColumns: Record<string, string[]> = {
     "issue_id",
     "port_slot",
     "removed_at",
+    "keep_after_conversation",
   ],
   pr_snapshots: ["issue_id", "pr_url", "payload", "fetched_at"],
   notifications: [
@@ -192,7 +216,7 @@ describe("データベースのスキーマ", () => {
     removeTempHome(home);
   });
 
-  it("空のデータベースに当てると、DESIGN.md の 18 テーブルと主な列ができる", () => {
+  it("空のデータベースに当てると、DESIGN.md の 20 テーブルと主な列ができる", () => {
     expect(tableNames(opened.sqlite)).toEqual(Object.keys(expectedColumns).sort());
     for (const [table, columns] of Object.entries(expectedColumns)) {
       expect(columnNames(opened.sqlite, table)).toEqual(columns);
@@ -215,4 +239,47 @@ describe("データベースのスキーマ", () => {
     );
     expect(primary?.columns).toEqual(["conversation_id", "seq"]);
   });
+});
+
+it("CLI の引き継ぎを足す移行後も、既存の会話と worktree は元の値と新しい偽の既定値を持つ", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    applyMigrations(sqlite, migrations.slice(0, 17))._unsafeUnwrap();
+    sqlite
+      .prepare(
+        "INSERT INTO worktrees (id, project_id, path, branch, origin) VALUES ('w','p','/work','work','user')",
+      )
+      .run();
+    sqlite
+      .prepare(
+        "INSERT INTO conversations (id, project_id, kind, cwd, worktree_id, provider, session_id) VALUES ('c','p','chat','/work','w','codex','old-session')",
+      )
+      .run();
+    applyMigrations(sqlite, migrations)._unsafeUnwrap();
+
+    expect(
+      sqlite
+        .prepare(
+          "SELECT provider, session_id, worktree_id, codex_import_tools, previous_import_cwd FROM conversations WHERE id='c'",
+        )
+        .get(),
+    ).toEqual({
+      provider: "codex",
+      session_id: "old-session",
+      worktree_id: "w",
+      codex_import_tools: 0,
+      previous_import_cwd: null,
+    });
+    expect(
+      sqlite
+        .prepare("SELECT path, branch, keep_after_conversation FROM worktrees WHERE id='w'")
+        .get(),
+    ).toEqual({
+      path: "/work",
+      branch: "work",
+      keep_after_conversation: 0,
+    });
+  } finally {
+    sqlite.close();
+  }
 });

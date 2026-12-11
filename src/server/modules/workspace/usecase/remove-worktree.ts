@@ -29,7 +29,7 @@ export type ClosingCheck = {
 };
 export type ClosingOutcome =
   | { kind: "removed"; keptBranch: KeptBranch | null }
-  | { kind: "reopened" }
+  | { kind: "reopened" | "protected" }
   | { kind: "shared" }
   | { kind: "background" };
 
@@ -75,6 +75,8 @@ export async function removeWorktree(
     if (closing) {
       const current = deps.repository.snapshot(project.id);
       if (current.isErr()) return err(current.error);
+      if (current.value.worktrees.find(({ id }) => id === record.id)?.keepAfterConversation)
+        return ok({ kind: "protected" });
       const stop = closingStop(current.value, record, closing);
       if (stop) return ok(stop);
     }

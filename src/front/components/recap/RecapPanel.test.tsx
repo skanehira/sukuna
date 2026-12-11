@@ -3,6 +3,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { itemTexts, itemWindow, lineView } from "../../items/item-window.test-support";
 import { expect, it, vi } from "vite-plus/test";
 import { BufferController } from "../../buffer/controller";
+import { Buffer } from "../../buffer/Buffer";
+import type { KeymapPort } from "../../buffer/keymap/registry";
 import { Layout } from "../../buffer/Layout";
 import { ConversationSession } from "../../lib/conversation/session";
 import { createConversationApi, ConversationApiError } from "../../lib/conversation/api";
@@ -12,6 +14,8 @@ import type { Event, Snapshot } from "../../lib/conversation/types";
 import type { RecapResponse } from "../../../shared/recap/api";
 import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { RecapPanel } from "./RecapPanel";
+import { registerConversationResume } from "../conversation/ConversationResume";
+import { createResumeApi } from "../../lib/conversation/resume-api";
 import type { EditorView } from "@codemirror/view";
 
 vi.setConfig({ testTimeout: 15_000 });
@@ -127,6 +131,8 @@ async function mount(
     lastReadSeq?: number;
     lastPosition?: number;
     working?: boolean;
+    activeRight?: boolean;
+    keymap?: KeymapPort;
     memory?: Map<string, string>;
     api?: Partial<RecapApi>;
     events?: Event[];
@@ -153,7 +159,8 @@ async function mount(
     dismiss: async () => {},
     ...options.api,
   };
-  const controller = new BufferController({ url: "/conversations/c" });
+  const controller = new BufferController({ url: "/conversations/c", keymap: options.keymap });
+  if (options.activeRight) controller.openRight({ view: "file-tree", target: "c" });
   const session = new ConversationSession(
     "c",
     createConversationApi(async (url) =>
@@ -190,7 +197,17 @@ async function mount(
       <Layout
         controller={controller}
         main={<ConversationPage session={session} openAtTail />}
-        renderRight={(view) => (view.view === "recent" ? <RecapPanel recap={recap} /> : null)}
+        renderRight={(view) =>
+          view.view === "recent" ? (
+            <RecapPanel recap={recap} />
+          ) : options.activeRight ? (
+            <Buffer
+              side="right"
+              lines={[{ kind: "text", text: "ファイルツリー" }]}
+              onReady={() => {}}
+            />
+          ) : null
+        }
       />
     </StrictMode>,
   );
@@ -770,6 +787,114 @@ it("未読の許可の確認から開き、右に直近を表示する", async (
     right: controller.right.current,
   }).toEqual({ selected: expected, marker: true, right: { view: "recent", target: "c" } });
 });
+
+it("直近を自動表示しても応答待ちに開いた指示欄へ入力を続けられる", async () => {
+  let complete!: (response: RecapResponse) => void;
+  const response = new Promise<RecapResponse>((resolve) => {
+    complete = resolve;
+  });
+  const loadRecent = vi.fn(() => response);
+  await mount({ working: true, api: { recent: loadRecent } });
+  expect(loadRecent).toHaveBeenCalled();
+
+  key(editor("会話: 再開"), "i");
+  const prompt = screen.getByRole("textbox", { name: "指示" });
+  expect(prompt).toHaveFocus();
+  await act(async () => complete(recent));
+  await flush();
+
+  expect(screen.getByRole("region", { name: "直近" })).toBeVisible();
+  expect(prompt).toHaveFocus();
+});
+
+it.each(["会話検索", "コマンド", "画像"] as const)(
+  "右を操作中に開いた %s のフォーカスを、遅れて届いた直近が奪わない",
+  async (inputLayer) => {
+    let complete!: (result: RecapResponse) => void;
+    const response = new Promise<RecapResponse>((resolve) => {
+      complete = resolve;
+    });
+    const { controller } = await mount({
+      working: true,
+      activeRight: true,
+      api: { recent: () => response },
+    });
+    expect(controller.snapshot().active).toBe("right");
+    const unregister = registerConversationResume(
+      controller,
+      createResumeApi(async () => Response.json({ projects: [] })),
+      () => 100,
+      () => null,
+    );
+    try {
+      let input: HTMLElement;
+      if (inputLayer === "画像") {
+        act(() => controller.openImageModal(["/picture.png"], 0));
+        input = screen.getByRole("dialog", { name: "画像 1 / 1" });
+      } else {
+        act(() => controller.openCommand("resume"));
+        const command = screen.getByRole("textbox", { name: "コマンド" });
+        if (inputLayer === "会話検索") {
+          await act(async () => fireEvent.keyDown(command, { key: "Enter" }));
+          input = screen.getByRole("combobox", { name: "プロジェクト名を検索" });
+        } else input = command;
+      }
+      expect(input).toHaveFocus();
+
+      await act(async () => complete(recent));
+      await flush();
+      const right = screen.getByRole("listbox", { name: "直近" });
+      expect(right).toBeVisible();
+      expect(input).toHaveFocus();
+
+      await act(async () => fireEvent.keyDown(input, { key: "Escape" }));
+      expect(right).toHaveFocus();
+    } finally {
+      unregister();
+    }
+  },
+);
+
+it.each([
+  { answer: "y", saves: 2 },
+  { answer: "n", saves: 0 },
+])(
+  "右で開いたキー割り当ての確認には、直近が表示された後も $answer で答えられる",
+  async ({ answer, saves }) => {
+    let complete!: (result: RecapResponse) => void;
+    const response = new Promise<RecapResponse>((resolve) => {
+      complete = resolve;
+    });
+    const save = vi.fn(async () => {});
+    const { controller } = await mount({
+      working: true,
+      activeRight: true,
+      api: { recent: () => response },
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [{ keys: "<Space>T", context: "normal", to: { action: "recap.recent" } }],
+        }),
+        subscribe: () => () => {},
+        save,
+      },
+    });
+    act(() => controller.openCommand("map <Space>T cmdline"));
+    const command = screen.getByRole("textbox", { name: "コマンド" });
+    await act(async () => fireEvent.keyDown(command, { key: "Enter" }));
+    expect(screen.getByLabelText("操作の確認")).toBeVisible();
+
+    await act(async () => complete(recent));
+    await flush();
+    const right = screen.getByRole("listbox", { name: "直近" });
+    expect(right).toBeVisible();
+    await act(async () => fireEvent.keyDown(document.activeElement!, { key: answer }));
+
+    expect(screen.queryByLabelText("操作の確認")).toBeNull();
+    expect(right).toHaveFocus();
+    expect(save).toHaveBeenCalledTimes(saves);
+  },
+);
 
 it("直近の応答待ちに q で閉じた右ウィンドウは開き直さない", async () => {
   let finish: (() => void) | undefined;

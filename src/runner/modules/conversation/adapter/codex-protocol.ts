@@ -157,6 +157,9 @@ const request = z.discriminatedUnion("method", [
 const page = <T extends z.ZodType>(entry: T) =>
   z.object({ data: z.array(entry), nextCursor: z.string().nullable() });
 
+const cliPage = <T extends z.ZodType>(entry: T) =>
+  page(entry).extend({ nextCursor: z.string().nullable().default(null) });
+
 export const codexProtocol = {
   frame: z
     .object({
@@ -181,6 +184,18 @@ export const codexProtocol = {
     }),
   ),
   turns: page(itemId),
+  cliThreads: cliPage(
+    itemId.extend({
+      source: z.unknown(),
+      originator: nullableText,
+      name: nullableText,
+      preview: z.string(),
+      cwd: z.string(),
+      createdAt: z.number().int().nonnegative().optional(),
+      updatedAt: z.number().int().nonnegative(),
+    }),
+  ),
+  cliTurns: cliPage(z.object({ items: z.array(z.looseObject({ type: z.string() })) })),
   terminals: page(z.object({ processId: id })),
   threadId: z.object({ thread: itemId }),
   open: z.object({ thread: itemId, model: z.string(), reasoningEffort: nullableText }),

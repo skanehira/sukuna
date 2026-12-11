@@ -143,7 +143,7 @@ it.each([
     status: "done",
     message: null,
     notice:
-      "11/26 03:00 のバックアップから戻しました。自動フローを一時停止しています。:resume で再開します。",
+      "11/26 03:00 のバックアップから戻しました。自動フローを一時停止しています。:flow-resume で再開します。",
   },
   {
     status: "failed",
@@ -243,7 +243,7 @@ it("復元で再読込する前後で受付番号を保ち、すでに届いた�
   expect(after.getResult).toHaveBeenCalledWith(requestId);
   await waitFor(() => expect(after.restore.restarting.snapshot()).toBe(false));
   expect(after.notice).toHaveBeenCalledWith(
-    "11/26 03:00 のバックアップから戻しました。自動フローを一時停止しています。:resume で再開します。",
+    "11/26 03:00 のバックアップから戻しました。自動フローを一時停止しています。:flow-resume で再開します。",
     "info",
   );
   act(() => after.dispose());

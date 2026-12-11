@@ -1,3 +1,4 @@
+import type { Answers } from "../../../shared/events";
 import { providerNames } from "../../../shared/provider";
 import { isLaunchTool } from "../../../shared/conversation/subagents";
 import { toolQuestionTexts } from "../../../shared/recap/tool-questions";
@@ -129,6 +130,21 @@ export function withAiSpeaker(event: Event, before: Band | null, lines: LineInfo
   if (bandAfter(lines.slice(0, at), before) === "ai") return lines;
   return [...lines.slice(0, at), { kind: "speaker", text: "AI" }, ...lines.slice(at)];
 }
+export const retractedMessageSeq = (event: Event) =>
+  event.type === "retracted" ? event.payload.seq : null;
+
+export function historyToolLines(
+  event: ToolUseEvent,
+  id: string,
+  cwd: string,
+  result: ToolResultEvent | null,
+) {
+  return (
+    questionLines(event, result?.payload ?? null) ??
+    eventLines(event, id, cwd, result?.payload.content ?? null)
+  );
+}
+
 export function resultSource<B extends { event: Event; lines: readonly LineInfo[] }>(
   blocks: readonly B[],
   result: ToolResultEvent,
@@ -315,6 +331,95 @@ function resultLines(
       : tool([...body, ...following], 0)),
   ];
 }
+type QuestionDisplay = "pending" | "answered" | "retired";
+
+/** 画面の 1 行は改行を含められないので、改行を含む文を行ごとに分け、2 行目からは本文の行にする */
+export function splitLines(line: LineInfo): LineInfo[] {
+  const [first, ...rest] = line.text.split("\n");
+  return [
+    { ...line, text: first },
+    ...rest.map((text): LineInfo => ({
+      kind: "text",
+      text,
+      seq: line.seq,
+      ...(line.noQuote ? { noQuote: true as const } : {}),
+      ...(line.markdown ? { markdown: true as const } : {}),
+    })),
+  ];
+}
+function withoutLeadingQuestionNumber(question: string): string {
+  return question.replace(/^\s*Q\d+(?:\s*[.:：．)）]\s*|\s+)/i, "");
+}
+export function questionDisplayLines(
+  question: Extract<Event, { type: "question" }>,
+  answers: Answers,
+  display: QuestionDisplay,
+): LineInfo[] {
+  const pending = display === "pending";
+  const lines = question.payload.questions.flatMap((item, index): LineInfo[] => {
+    const answer = answers[index];
+    const choices = item.options.map((option, choice): LineInfo => {
+      if (display === "retired") return { kind: "text", text: option.label, seq: question.seq };
+      const selected = answer?.choices.includes(option.label) ?? false;
+      return {
+        kind: "menu",
+        text: option.label,
+        cols: [option.label],
+        action: pending ? `conversation.choice.${index}.${choice}` : "conversation.answered",
+        done: selected,
+        group: `question:${index}`,
+        seq: question.seq,
+      };
+    });
+    return [
+      ...splitLines({
+        kind: "ask",
+        text: `Q${index + 1}. ${withoutLeadingQuestionNumber(item.question)}`,
+        seq: question.seq,
+        markdown: true,
+      }),
+      ...choices,
+      ...(pending
+        ? [
+            {
+              kind: "menu" as const,
+              text: `Q${index + 1} に文章で答える`,
+              action: `conversation.answer.${index}`,
+              group: `question:${index}`,
+              seq: question.seq,
+            },
+          ]
+        : []),
+      ...(answer?.text
+        ? splitLines({
+            kind: "text",
+            text: `→ あなたの回答${pending ? " (まだ送っていない)" : ""}: ${answer.text}`,
+            noQuote: true,
+            seq: question.seq,
+          })
+        : []),
+    ];
+  });
+  if (pending) {
+    const count = Object.values(answers).filter(
+      (answer) => answer.choices.length || answer.text?.trim(),
+    ).length;
+    const total = question.payload.questions.length;
+    const description =
+      count === total ? "1 通にまとめて AI に届く" : `答えていない質問が ${total - count} 件ある`;
+    lines.push({
+      kind: "menu",
+      text: `回答をまとめて送る (${count} / ${total} 件)  ${description}`,
+      cols: [`回答をまとめて送る (${count} / ${total} 件)`, description],
+      action: "conversation.answers.send",
+      group: "send",
+      seq: question.seq,
+      main: true,
+    });
+  }
+  return lines.map((line, seqLine) => ({ ...line, seqLine }));
+}
+
 export function retiredPermissionRequests(events: readonly Event[]): ReadonlySet<number> {
   const requests = new Map<string, number>();
   const retired = new Set<number>();
@@ -327,6 +432,12 @@ export function retiredPermissionRequests(events: readonly Event[]): ReadonlySet
     }
   }
   return retired;
+}
+
+export function retiredPermissionLine(
+  event: Extract<Event, { type: "permission_request" }>,
+): LineInfo {
+  return { kind: "note", seq: event.seq, text: retiredPermissionText(event) };
 }
 
 export function retiredPermissionText(event: Extract<Event, { type: "permission_request" }>) {

@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import type { Result } from "neverthrow";
+import { defaultWorktreeStart } from "../../../../shared/workspace/worktree-creation";
 import type {
   WorktreeActivity,
   WorktreeActivityLease,
@@ -111,12 +112,10 @@ async function create(
   const { project } = target;
   const excluded = await deps.git.exclude(project.path);
   if (excluded.isErr()) return excluded.error.message;
-  let start = `refs/heads/${project.defaultBranch}`;
-  if (project.usesGithub) {
-    const fetched = await deps.git.fetch(project.path, project.defaultBranch, deps.fetchDeadline());
-    if (fetched.isOk()) start = `refs/remotes/origin/${project.defaultBranch}`;
-  }
-  const branch = await freeBranch(project.path, basename(path), deps);
+  const { start } = await defaultWorktreeStart(project, (cwd, branch) =>
+    deps.git.fetch(cwd, branch, deps.fetchDeadline()),
+  );
+  const branch = await freeRestoredBranch(project.path, basename(path), deps.git);
   if (typeof branch !== "string") return branch.message;
   const id = deps.id();
   if (!deps.store.addRestoredWorktree({ id, projectId: project.id, path, branch })) return retry;
@@ -137,17 +136,17 @@ async function create(
   }
 }
 
-async function freeBranch(
+export async function freeRestoredBranch(
   cwd: string,
   name: string,
-  deps: RestoreWorktreeDependencies,
+  git: Pick<RestoreWorktreeGit, "branchExists" | "remoteBranchExists">,
 ): Promise<string | Failure> {
   for (let attempt = 1; ; attempt += 1) {
     const candidate = restoredBranchCandidate(name, attempt);
-    const local = await deps.git.branchExists(cwd, candidate);
+    const local = await git.branchExists(cwd, candidate);
     if (local.isErr()) return local.error;
     if (local.value) continue;
-    const remote = await deps.git.remoteBranchExists(cwd, candidate);
+    const remote = await git.remoteBranchExists(cwd, candidate);
     if (remote.isErr()) return remote.error;
     if (!remote.value) return candidate;
   }

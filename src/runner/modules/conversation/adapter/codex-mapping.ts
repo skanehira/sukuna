@@ -1,5 +1,5 @@
 import { objectOf } from "../../../../shared/activity/stage";
-import { timelineMcpName } from "./timeline-mcp";
+import { importMcpName, timelineMcpName } from "./timeline-mcp";
 import { isTimelineTool } from "./timeline-tools";
 import type { UsageWindow, UsageWindows } from "../../../../shared/status-line";
 import type {
@@ -144,7 +144,11 @@ function toolContent(items: unknown[]): { text: string; images: ToolResult["imag
   return { text: texts.join("\n"), images };
 }
 
-function mapItem(item: CodexItem, started: boolean): AgentOutput[] {
+function mapItem(
+  item: CodexItem,
+  started: boolean,
+  importTool: (name: string) => boolean,
+): AgentOutput[] {
   switch (item.type) {
     case "agentMessage":
       return started
@@ -184,14 +188,16 @@ function mapItem(item: CodexItem, started: boolean): AgentOutput[] {
       ];
     }
     case "mcpToolCall": {
-      const timeline = item.server === timelineMcpName && isTimelineTool(item.tool);
-      const name = timeline ? `${appToolPrefix}${item.tool}` : `mcp__${item.server}__${item.tool}`;
+      const appMcp =
+        (item.server === timelineMcpName && isTimelineTool(item.tool)) ||
+        (item.server === importMcpName && importTool(item.tool));
+      const name = appMcp ? `${appToolPrefix}${item.tool}` : `mcp__${item.server}__${item.tool}`;
       if (started) return [used(item.id, name, item.arguments)];
       const accepted = item.result?.structuredContent;
       const failed =
         item.status === "failed" ||
         item.error != null ||
-        (timeline && (item.status !== "completed" || objectOf(accepted).sukunaAccepted !== true));
+        (appMcp && (item.status !== "completed" || objectOf(accepted).sukunaAccepted !== true));
       const { text, images } = toolContent(item.result?.content ?? []);
       return [
         result(
@@ -384,7 +390,14 @@ export class CodexOutput {
   private duration: number;
   private limits: CodexAccountLimits;
 
-  constructor(model: string, duration: number, limits: CodexAccountLimits) {
+  private readonly importTool: (name: string) => boolean;
+  constructor(
+    model: string,
+    duration: number,
+    limits: CodexAccountLimits,
+    importTool: (name: string) => boolean = () => false,
+  ) {
+    this.importTool = importTool;
     this.model = model;
     this.duration = duration;
     this.limits = limits;
@@ -511,7 +524,7 @@ export class CodexOutput {
           const status = lastStatus(item.kind);
           return status ? this.finishTasks([item.agentThreadId], item.id, status) : [];
         }
-        return mapItem(item, started);
+        return mapItem(item, started, this.importTool);
       }
       case "thread/tokenUsage/updated": {
         const { tokenUsage, turnId } = event.params;

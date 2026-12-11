@@ -92,7 +92,7 @@ export function registerSettingsCommands(
       ...(
         [
           ["pause", true, "自動フローを一時停止する"],
-          ["resume", false, "自動フローを再開する"],
+          ["flow-resume", false, "自動フローを再開する"],
         ] as const
       ).map(([name, paused, label]) =>
         controller.commands.register({

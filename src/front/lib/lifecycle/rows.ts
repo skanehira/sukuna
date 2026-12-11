@@ -111,6 +111,13 @@ export function lifecycleRowId(row: LifecycleRow): string {
   return row.kind + ":" + row.id;
 }
 
+export function conversationStatus(
+  row: Pick<ChatRow, "closedAt" | "runState">,
+  kind: "chat" | "thread" = "chat",
+): string {
+  return row.closedAt === null ? runLabels[row.runState] : kind === "chat" ? "閉じた" : "終了";
+}
+
 export function lifecycleLine(
   row: LifecycleRow,
   project: string,
@@ -126,11 +133,7 @@ export function lifecycleLine(
       ? row.state === undefined
         ? ""
         : issueLabels[row.state]
-      : row.closedAt !== null
-        ? row.kind === "chat"
-          ? "閉じた"
-          : "終了"
-        : runLabels[row.runState];
+      : conversationStatus(row, row.kind);
   const cols = [
     (indent ? "  " : "") + singleLine(rowTitle),
     status ?? "",

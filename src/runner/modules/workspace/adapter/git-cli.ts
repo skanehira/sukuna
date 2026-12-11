@@ -8,7 +8,12 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import { startRefUpdate, updateLocalDesign } from "./local-design-update";
 import { gitMessage, isolatedMergeTree } from "../../../../shared/workspace/isolated-merge-tree";
-import { copyFile, lstat, mkdir, open, realpath, rmdir } from "node:fs/promises";
+import { copyFile, lstat, mkdir, realpath } from "node:fs/promises";
+import {
+  removeEmptyOwnedWorktreeDirectory,
+  reserveWorktreeDirectory,
+  withWorktreeDirectory,
+} from "../../../../shared/workspace/owned-worktree-directory";
 import { constants } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { err, ok, type Result } from "neverthrow";
@@ -492,23 +497,12 @@ export function createImplementationGit(
       const common = await run(cwd, ["rev-parse", "--git-common-dir"]);
       if (common.exitCode !== 0) return err(failure(common));
       const registrations = join(await realpath(resolve(cwd, common.stdout.trim())), "worktrees");
-      await mkdir(dirname(path), { recursive: true });
-      const reserved = await mkdir(path).then(
-        () => true,
-        () => false,
-      );
-      if (!reserved) return err(changed);
-      const directory = physicalDirectory(path);
+      const directory = await reserveWorktreeDirectory(path);
       if (!directory) return err(changed);
-      const pinned = await open(path, "r").catch(() => null);
-      if (!pinned) return err(changed);
-      try {
-        const row = await pinned.stat({ bigint: true });
-        const key = [row.dev, row.ino, row.birthtimeNs].join("\0");
-        if (directory !== key || physicalDirectory(path) !== directory) return err(changed);
+      const result = await withWorktreeDirectory(path, directory, async () => {
         const added = await workspace.add(cwd, path, branch, start);
         if (added.isErr()) {
-          if (physicalDirectory(path) === directory) await rmdir(path).catch(() => {});
+          await removeEmptyOwnedWorktreeDirectory(path, directory);
           return err(added.error);
         }
         const gitDir = worktreeGitDirectory(path);
@@ -517,9 +511,8 @@ export function createImplementationGit(
         const identity = registration ? { registration, directory } : null;
         if (!identity || !owns(path, identity)) return err(changed);
         return ok(identity);
-      } finally {
-        await pinned.close();
-      }
+      });
+      return result ?? err(changed);
     },
     ...createOwnedImplementationCleanup(owned, owns),
     async directoryKey(path) {

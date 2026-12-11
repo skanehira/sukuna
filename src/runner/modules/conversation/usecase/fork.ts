@@ -25,6 +25,7 @@ export function fork(
     const forked = await this.options.agent.fork(sessionId, {
       dir: parent.cwd,
       provider: parent.provider,
+      ...(parent.codexImportTools && { codexImportTools: true }),
     });
     if (forked.isErr()) return err({ code: "internal", message: forked.error.message });
     return this.start({
@@ -36,6 +37,7 @@ export function fork(
       issueId: parent.issueId,
       parentConversationId: id,
       sessionId: forked.value.sessionId,
+      codexImportTools: parent.codexImportTools,
       timelineSeed,
       callerCancelled,
     });

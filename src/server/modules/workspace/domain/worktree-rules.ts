@@ -12,15 +12,4 @@ export function validWorktreeName(name: string): boolean {
   );
 }
 
-export function defaultWorktreeName(
-  date: Date,
-  worktreeNames: string[],
-  branches: string[],
-): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const base = `chat-${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
-  const occupied = new Set([...worktreeNames, ...branches]);
-  let name = base;
-  for (let k = 2; occupied.has(name); k += 1) name = `${base}-${k}`;
-  return name;
-}
+export { defaultWorktreeName } from "../../../../shared/workspace/worktree-creation";

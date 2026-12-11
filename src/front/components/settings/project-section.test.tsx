@@ -563,7 +563,7 @@ it("全体の一時停止と再開をコマンドで保存し、設定を読み�
   await act(async () => app.controller.command(":pause"));
   await app.select("自動フロー  停止中");
   expect(app.buffer()).toHaveTextContent("自動フローを再開する");
-  await act(async () => app.controller.command(":resume"));
+  await act(async () => app.controller.command(":flow-resume"));
   await app.select("自動フロー  動作中");
   expect(app.buffer()).toHaveTextContent("自動フローを一時停止する");
   expect(app.notify.mock.calls).toEqual([]);

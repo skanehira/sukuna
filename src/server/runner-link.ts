@@ -11,7 +11,7 @@ import {
 } from "../shared/ipc";
 import type { Logger } from "../shared/log";
 type Clock = { setTimeout(callback: () => void, ms: number): () => void };
-type CallOptions = { missingRouteMessage: string };
+type CallOptions = { missingRouteMessage: string; timeoutMs?: number };
 
 export type RunnerUnavailable = { code: "runner_unavailable"; message: string };
 export const runnerUnavailable: RunnerUnavailable = unavailableRunnerError;
@@ -53,7 +53,8 @@ export class RunnerLink {
     input?: unknown,
     options?: CallOptions,
   ): Promise<Result<IpcResponse, RunnerUnavailable>> {
-    const deadline = this.now() + RUNNER_IPC_TIMEOUT_MS;
+    const timeout = options?.timeoutMs ?? RUNNER_IPC_TIMEOUT_MS;
+    const deadline = this.now() + timeout;
     return new Promise((resolve) => {
       let cancelTimeout = () => {};
       const finish = (result: Result<IpcResponse, RunnerUnavailable>) => {
@@ -94,7 +95,7 @@ export class RunnerLink {
       cancelTimeout = this.clock.setTimeout(() => {
         req.destroy(new Error("runner timeout"));
         finish(err(runnerUnavailable));
-      }, RUNNER_IPC_TIMEOUT_MS);
+      }, timeout);
       req.end(input === undefined ? undefined : JSON.stringify(input));
     });
   }

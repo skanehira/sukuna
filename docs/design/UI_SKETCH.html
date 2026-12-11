@@ -291,8 +291,8 @@ const at = (id) => CONV.findIndex((l) => l.id === id);
 const convKey = (pid, n) => `conv-${pid}--${n}`;
 const CLOSED0 = [convKey("shop-api", 2)];
 const RESUME_CLI = [
-  { id: "resume-claude", source: "Claude Code", project: "shop-api", title: "予約枠の競合を調べる", elapsed: "25分前", minutes: 25, workspaceMissing: true },
-  { id: "resume-codex", source: "Codex CLI", project: "shop-api", title: "決済の再試行テストを整理する", elapsed: "1時間前", minutes: 60 },
+  { id: "resume-claude", source: "Claude Code", project: "shop-api", title: "予約枠の競合を調べる", elapsed: "25分前", minutes: 25 },
+  { id: "resume-codex", source: "Codex CLI", project: "shop-api", title: "決済の再試行テストを整理する", elapsed: "1時間前", minutes: 60, flowWorkspace: true },
 ];
 const OTHER = {
   "決済の二重確定を直す": ["決済が二重に確定するのを直して。", "再試行と Webhook の両方で確定していました。Webhook の側だけで確定する形に直しました。", "● Update(src/payment/confirm.ts)  追加 8 行、削除 5 行", "テストを足し、PR を merge しました。"],
@@ -1714,7 +1714,7 @@ function ResumePicker({ state, setState, closed, gone, onClose, onOpen }) {
   const heading = project ? "会話を探す" : "プロジェクトを選ぶ";
   const choose = (row) => {
     if (!row || pending) return;
-    if (row.workspaceMissing) setState({ ...state, workspace: row });
+    if (row.flowWorkspace) setState({ ...state, workspace: row });
     else if (row.go) onOpen(row.go);
     else setState({ project: row.project, query: "", picked: 0 });
   };
@@ -1751,7 +1751,7 @@ function ResumePicker({ state, setState, closed, gone, onClose, onOpen }) {
           </header>
           <div className="space-y-2 p-4 text-[13px]">
             <p className="font-bold">{workspace.title}</p>
-            <p className="text-muted">元の作業場所が見つかりません。{project} で使う作業場所を選んでください。</p>
+            <p className="text-muted">引き継ぎに使う作業場所を選んでください。</p>
             {options.map(({ key, label }, index) => <button key={key} autoFocus={index === 0} className="block w-full rounded-md border border-line px-2.5 py-1.5 text-left hover:bg-raised" onClick={() => onOpen(workspace.go, key)}>{label}</button>)}
           </div>
         </section>
@@ -3206,7 +3206,7 @@ const SKETCH_VIEWS = {
   "pc-conv--resume-list": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 4 } } }),
   "pc-conv--resume": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "予壁", picked: 0 } } }),
   "pc-conv--resume-cli": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 2 } } }),
-  "pc-conv--resume-workspace": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 1, workspace: { ...RESUME_CLI[0], go: { s: "conv", project: "shop-api", conv: RESUME_CLI[0].id } } } } }),
+  "pc-conv--resume-workspace": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 1, workspace: { ...RESUME_CLI[1], go: { s: "conv", project: "shop-api", conv: RESUME_CLI[1].id } } } } }),
   "pc-conv--resume-pending": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 2, pending: true } } }),
   "pc-home--whichkey": pc({ s: "home" }, null, { once: { "pc.leader": " " } }),
   "pc-home--new-conv": pc({ s: "home" }, null, { once: { "pc.starter": { text: "", focus: "field", btn: 0, sel: 0, note: null } } }),

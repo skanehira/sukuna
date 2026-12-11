@@ -1,6 +1,20 @@
 import { describe, expect, it } from "vite-plus/test";
 import { mapSdkMessage } from "./sdk-message-mapping";
 import { outputEvents, toolResultEvents } from "../domain/event-mapping";
+
+it("モデル利用のない Claude のローカルコマンドを通常の成功と区別する", () => {
+  const result = {
+    type: "result",
+    subtype: "success",
+    duration_api_ms: 0,
+    usage: { input_tokens: 0, output_tokens: 0 },
+    modelUsage: {},
+  };
+  expect(mapSdkMessage(result)).toMatchObject([{ kind: "turn_end", localOnly: true }]);
+  expect(
+    mapSdkMessage({ ...result, usage: { ...result.usage, cache_read_input_tokens: 12 } })[0],
+  ).not.toHaveProperty("localOnly");
+});
 import { classifyStop } from "../domain/stop-reason";
 
 const usage = {

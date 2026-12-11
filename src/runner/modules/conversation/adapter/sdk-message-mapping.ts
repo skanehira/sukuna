@@ -301,10 +301,19 @@ export function mapSdkMessage(
     });
   if (m.type === "result") {
     const turnUsage = m.usage && "input_tokens" in m.usage ? m.usage : undefined;
+    const localOnly =
+      m.duration_api_ms === 0 &&
+      m.modelUsage !== undefined &&
+      Object.keys(m.modelUsage).length === 0 &&
+      turnUsage?.input_tokens === 0 &&
+      turnUsage.output_tokens === 0 &&
+      !turnUsage.cache_creation_input_tokens &&
+      !turnUsage.cache_read_input_tokens;
     return [
       {
         kind: "turn_end",
         subtype: m.subtype ?? "error_during_execution",
+        ...(localOnly && { localOnly: true }),
         usage: {
           inputTokens: turnUsage?.input_tokens ?? 0,
           outputTokens: turnUsage?.output_tokens ?? 0,

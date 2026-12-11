@@ -10,6 +10,7 @@ import { SWRConfig } from "swr";
 import { App } from "../../App";
 import { createNavigation } from "../../shell/navigation";
 import type { RealtimeSocket } from "../../lib/realtime";
+import type { ClientMessage } from "../../../shared/ws";
 import { BufferController } from "../../buffer/controller";
 import { createBrowserController } from "../../lib/browser";
 import { board, card, inboxFixture, pageOptions } from "../../lib/inbox.test-support";
@@ -18,6 +19,8 @@ import { Tree } from "../../components/tree";
 import { Layout } from "../../buffer/Layout";
 import { ConversationSession, type ConversationEnvironment } from "../../lib/conversation/session";
 import { ConversationApiError, createConversationApi } from "../../lib/conversation/api";
+import { createResumeApi } from "../../lib/conversation/resume-api";
+import { createRecapApi } from "../../lib/recap/api";
 import type { ConversationApi, Draft, Event, Snapshot } from "../../lib/conversation/types";
 import { ConversationPage } from "./ConversationPage";
 import { createConversationWorkspace } from "../../lib/conversation/workspace";
@@ -3796,3 +3799,133 @@ it.each([{ key: "Escape" }, { key: "[", ctrlKey: true }])(
     expect(view.contentDOM).toHaveFocus();
   },
 );
+
+it("閉じた未読の会話をプレビューして Esc で戻っても、表示中の購読と既読更新は通常の会話を開くまで起きない", async () => {
+  const target = {
+    ...snapshot.conversation,
+    id: "archived",
+    title: "閉じた履歴",
+    closedAt: 500,
+    lastReadSeq: 0,
+    lastSeq: 1,
+  };
+  const record: Event = {
+    seq: 1,
+    createdAt: 400,
+    type: "assistant_text",
+    payload: { text: "閉じた会話の未読の発言", parent_tool_use_id: null },
+  };
+  const requests: string[] = [];
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method ?? "GET";
+    requests.push(`${method} ${path}`);
+    if (path === "/api/projects/p1/conversations")
+      return Response.json({
+        conversations: [{ ...target, lastActivityAt: 500, threads: [] }],
+        issueThreads: [],
+      });
+    if (path.includes("/cli-sessions/")) return Response.json({ sessions: [], nextCursor: null });
+    if (path === "/api/conversations/archived") return Response.json({ conversation: target });
+    if (path.startsWith("/api/conversations/archived/events?"))
+      return Response.json({ events: [record], hasMore: false });
+    if (path === "/api/conversations/archived/read" && method === "POST") {
+      if (typeof init?.body !== "string") throw new Error("既読更新には JSON の本文が必要です");
+      const { readSeq } = JSON.parse(init.body) as { readSeq?: number };
+      if (readSeq !== undefined) target.lastReadSeq = readSeq;
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/recap"))
+      return Response.json({
+        questions: [],
+        pendingPermission: null,
+        draft: { exists: false },
+        counts: { stock: 0, threads: 0, activeThreads: 0, queue: 0 },
+        lastReadSeq: target.lastReadSeq,
+        lastPosition: null,
+      });
+    throw new Error("Unexpected route " + path);
+  };
+  const sent: ClientMessage[] = [];
+  const socket: RealtimeSocket = {
+    onopen: null,
+    onclose: null,
+    onmessage: null,
+    onerror: null,
+    close: () => {},
+    send: (message) => sent.push(JSON.parse(message) as ClientMessage),
+  };
+  const navigation = createNavigation({ kind: "conversation", id: "c1" }, () => {});
+  const controller = new BufferController({
+    url: "/conversations/c1",
+    navigate: navigation.navigate,
+  });
+  const api = fakeApi({
+    get: async (id) =>
+      id === target.id
+        ? { ...structuredClone(snapshot), conversation: { ...target } }
+        : structuredClone(snapshot),
+    events: async (id, after) => ({
+      events: id === target.id && after < record.seq ? [record] : [],
+      lastSeq: id === target.id ? record.seq : 0,
+      hasMore: false,
+    }),
+  });
+  const workspace = createConversationWorkspace(
+    api,
+    controller,
+    { clientId: "tab", id: () => "id", now: () => 1000, schedule: () => () => {} },
+    () => socket,
+    {
+      resumeApi: createResumeApi(fetcher),
+      recap: { api: createRecapApi(fetcher), storage: window.sessionStorage },
+    },
+  );
+  const stop = workspace.start();
+  socket.onopen?.();
+  const mounted = render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <App controller={controller} navigation={navigation} loadScreen={workspace.loadScreen} />
+    </SWRConfig>,
+  );
+  const targetTopic = "conversation:archived";
+  const targetMessages = () =>
+    sent.filter(
+      (message) =>
+        (message.op === "subscribe" && message.topic === targetTopic) ||
+        (message.op === "shown" && message.topics.includes(targetTopic)),
+    );
+
+  try {
+    const original = within(
+      await screen.findByRole("region", { name: "会話: 予約 API" }),
+    ).getByRole("textbox", { name: "バッファ" });
+    await act(async () => {
+      original.focus();
+      await controller.command(":resume");
+    });
+    const dialog = within(screen.getByRole("dialog", { name: "会話を探す" }));
+    expect(await dialog.findByText(record.payload.text, { exact: true })).toBeVisible();
+    await act(async () => fireEvent.keyDown(dialog.getByRole("combobox"), { key: "Escape" }));
+
+    expect(original).toHaveFocus();
+    expect(targetMessages()).toEqual([]);
+    expect(requests.filter((request) => !request.startsWith("GET "))).toEqual([]);
+    expect(api.send).not.toHaveBeenCalled();
+    expect(target).toMatchObject({ lastReadSeq: 0, closedAt: 500 });
+
+    await act(async () => controller.navigate("/conversations/archived"));
+    await screen.findByRole("region", { name: "会話: 閉じた履歴" });
+    await waitFor(() => expect(target.lastReadSeq).toBe(1));
+    expect(target.closedAt).toBe(500);
+    expect(targetMessages()).toEqual([
+      { op: "subscribe", topic: targetTopic, after: 1 },
+      { op: "shown", topics: [targetTopic] },
+    ]);
+  } finally {
+    mounted.unmount();
+    stop();
+    window.sessionStorage.removeItem("sukuna:recap:archived");
+    window.sessionStorage.removeItem("sukuna:recap:c1");
+  }
+});
