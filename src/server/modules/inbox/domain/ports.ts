@@ -52,7 +52,10 @@ export type InboxProject = {
 export type InboxSnapshot = { projects: InboxProject[]; flowPaused: boolean };
 export type InboxError = { code: "not_found" | "internal"; message: string };
 export interface InboxRepositoryPort {
-  load(projectId?: string): Result<InboxSnapshot, InboxError>;
+  load(
+    projectId?: string,
+    options?: { includeClosedStandaloneChats?: boolean },
+  ): Result<InboxSnapshot, InboxError>;
 }
 export type InboxTerminal = {
   id: string;

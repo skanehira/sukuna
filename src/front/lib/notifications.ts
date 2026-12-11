@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { InboxResponse } from "../../shared/inbox/schema";
+import type { ProjectsResponse } from "../../shared/inbox/schema";
 import {
   NOTIFICATION_LIST_LIMIT,
   notificationsResponseSchema,
@@ -9,10 +9,8 @@ import type { ServerMessage } from "../../shared/ws";
 
 export function createBrowserNotifications(deps: { title(value: string): void }) {
   return {
-    updateTitle: (snapshot: InboxResponse) => {
-      const count = snapshot.columns
-        .filter(({ name }) => name === "urgent")
-        .reduce((total, { cards }) => total + cards.filter(({ unread }) => unread).length, 0);
+    updateTitle: (snapshot: ProjectsResponse) => {
+      const count = snapshot.urgent.filter(({ unread }) => unread).length;
       deps.title(count === 0 ? "sukuna" : "(" + count + ") sukuna");
     },
   };

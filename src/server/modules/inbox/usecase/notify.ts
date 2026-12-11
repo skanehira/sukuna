@@ -1,5 +1,6 @@
 import type { InboxRow } from "../../../../shared/inbox/schema";
 import type { InboxDependencies, InboxProject } from "../domain/ports";
+import { projectRelations } from "../domain/project-relations";
 import { assignedConversation } from "../domain/conversation";
 import { notificationBasis } from "../domain/notification-basis";
 import {
@@ -35,12 +36,13 @@ export function createNotifications(deps: {
   const placements = new Map<string, Map<string, Section>>();
 
   function* rows(project: InboxProject, flowPaused: boolean) {
+    const relations = projectRelations(project);
     const conversations = new Map(project.conversations.map((c) => [c.id, c]));
     for (const target of [
       ...project.conversations.filter((c) => c.kind === "chat" || c.kind === "thread"),
       ...project.issues,
     ]) {
-      const row = refreshRow(project, target, deps.inbox, flowPaused);
+      const row = refreshRow(relations, target, deps.inbox, flowPaused);
       if (!row) continue;
       const issue = "state" in target ? target : undefined;
       const conversation = issue ? undefined : conversations.get(row.id);
@@ -56,7 +58,7 @@ export function createNotifications(deps: {
           ? notificationBasis(
               row,
               target,
-              issue ? (assignedConversation(issue, project) ?? undefined) : undefined,
+              issue ? (assignedConversation(issue, relations) ?? undefined) : undefined,
             )
           : null,
       };

@@ -2,6 +2,7 @@ import { err } from "neverthrow";
 import { expect, it } from "vite-plus/test";
 import type { BackgroundWait } from "../../../../shared/activity/background-wait";
 import type { InboxConversation, InboxDependencies, InboxProject } from "../domain/ports";
+import { projectRelations } from "../domain/project-relations";
 import { expectedRow } from "../test-support";
 import { refreshRow } from "./refresh-row";
 
@@ -105,7 +106,7 @@ it.each([
   ({ tasks, status, waitingAlive }) => {
     const project = implementing({ tasks });
 
-    const row = refreshRow(project, project.issues[0]!, deps, false);
+    const row = refreshRow(projectRelations(project), project.issues[0]!, deps, false);
 
     expect(row).toEqual(
       issueRow({
@@ -128,7 +129,12 @@ it("番の終わりのあとに足されたタスクの集合の記録は、会�
   const project = implementing(null);
   const chat = { ...project.conversations[0]!, kind: "chat", issueId: null };
 
-  const row = refreshRow({ ...project, conversations: [chat] }, chat, deps, false);
+  const row = refreshRow(
+    projectRelations({ ...project, conversations: [chat] }),
+    chat,
+    deps,
+    false,
+  );
 
   expect(row).toEqual(expectedRow({ title: "会話: (題名なし)" }));
 });

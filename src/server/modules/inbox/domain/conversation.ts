@@ -1,6 +1,7 @@
 import { objectOf } from "../../../../shared/activity/stage";
 import { isSubagentRecord, lastTurn } from "../../../../shared/activity/turn-origin";
-import type { InboxConversation, InboxIssue, InboxProject } from "./ports";
+import type { InboxConversation, InboxIssue } from "./ports";
+import type { ProjectRelations } from "./project-relations";
 import type { ConversationFacts } from "./section";
 export function conversationFacts(c: InboxConversation): ConversationFacts {
   return {
@@ -27,7 +28,7 @@ export function issueActiveState(issue: InboxIssue): string {
 }
 export function assignedConversation(
   issue: InboxIssue,
-  project: InboxProject,
+  relations: ProjectRelations,
 ): InboxConversation | null {
   const state = issueActiveState(issue);
   const kind =
@@ -39,8 +40,8 @@ export function assignedConversation(
           ? "impl"
           : null;
   return (
-    project.conversations
-      .filter((c) => c.issueId === issue.id && c.kind === kind)
+    (relations.conversationsByIssue.get(issue.id) ?? [])
+      .filter((c) => c.kind === kind)
       .sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))[0] ?? null
   );
 }
@@ -58,27 +59,28 @@ export function unreadConversation(c: InboxConversation): boolean {
 }
 export function childThreads(
   c: InboxConversation | null,
-  project: InboxProject,
+  relations: ProjectRelations,
 ): InboxConversation[] {
-  return c === null
-    ? []
-    : project.conversations.filter((t) => t.kind === "thread" && t.parentConversationId === c.id);
+  return c === null ? [] : (relations.threadsByParent.get(c.id) ?? []);
 }
-export function threadAnswerCount(c: InboxConversation | null, project: InboxProject): number {
-  return childThreads(c, project).filter((t) => t.runState === "idle" && unreadConversation(t))
+export function threadAnswerCount(
+  c: InboxConversation | null,
+  relations: ProjectRelations,
+): number {
+  return childThreads(c, relations).filter((t) => t.runState === "idle" && unreadConversation(t))
     .length;
 }
-export function lastActivity(c: InboxConversation, project: InboxProject): number {
+export function lastActivity(c: InboxConversation, relations: ProjectRelations): number {
   return Math.max(
     c.lastActivityAt ?? 0,
-    ...childThreads(c, project).map((t) => t.lastActivityAt ?? 0),
+    ...childThreads(c, relations).map((t) => t.lastActivityAt ?? 0),
   );
 }
-export function issueLastActivity(issue: InboxIssue, project: InboxProject): number {
-  const chats = project.conversations.filter((c) => c.issueId === issue.id);
+export function issueLastActivity(issue: InboxIssue, relations: ProjectRelations): number {
+  const chats = relations.conversationsByIssue.get(issue.id) ?? [];
   return Math.max(
     issue.createdAt,
     ...issue.events.map((e) => e.createdAt),
-    ...chats.map((c) => lastActivity(c, project)),
+    ...chats.map((c) => lastActivity(c, relations)),
   );
 }

@@ -12,12 +12,40 @@ import {
 } from "../../../../shared/db/schema";
 import { boardOf, emptyBoard, expectedCard, inboxFixture } from "../test-support";
 import { inboxResponseSchema, projectsResponseSchema } from "../../../../shared/inbox/schema";
+import { createInboxRepository } from "./inbox-repository";
 
 const working = { sign: "working" as const, stage: null };
 const unreadInstruction = { unread: true };
 
 describe("一覧のHTTP APIとSQLite", () => {
   const f = inboxFixture();
+  it("ツリーの取得から閉じた単独会話を外し、完了ボードとissueに紐づく会話を保つ", async () => {
+    f.conversation("closed", { closedAt: 30, stage: "implement" });
+    f.conversation("open");
+    f.issue("i", 1, { state: "done", closedAt: 40 });
+    f.conversation("issue-conversation", { kind: "impl", issueId: "i", closedAt: 40 });
+    f.conversation("waiting-thread", {
+      kind: "thread",
+      parentConversationId: "issue-conversation",
+      runState: "waiting_answer",
+    });
+
+    const repository = createInboxRepository(() => f.db);
+    const snapshot = repository
+      .load(undefined, { includeClosedStandaloneChats: false })
+      ._unsafeUnwrap();
+    expect(snapshot.projects[0]!.conversations.map(({ id }) => id)).toEqual([
+      "open",
+      "issue-conversation",
+      "waiting-thread",
+    ]);
+
+    const tree = projectsResponseSchema.parse(await (await f.request("/api/projects")).json());
+    expect(tree.urgent.find(({ id }) => id === "i")?.sign).toBe("decision");
+    const board = inboxResponseSchema.parse(await (await f.request("/api/inbox")).json());
+    expect(boardOf(board).done?.map(({ id }) => id)).toContain("closed");
+  });
+
   it("（US-002）複数プロジェクトの会話と issue を、要対応を左端に置いたカラムに分けて返す", async () => {
     f.conversation("c", { lastSeq: 2 });
     f.event("c", 1, "assistant_text", { text: "応答\n二行目" });

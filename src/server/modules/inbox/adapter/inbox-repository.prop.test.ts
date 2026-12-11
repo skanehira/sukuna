@@ -12,6 +12,7 @@ import {
 } from "../../../../shared/db/test-helpers";
 import type { InboxConversation, InboxProject } from "../domain/ports";
 import { notificationBasis } from "../domain/notification-basis";
+import { projectRelations } from "../domain/project-relations";
 import { refreshRow } from "../usecase/refresh-row";
 import { createInboxRepository } from "./inbox-repository";
 
@@ -97,7 +98,7 @@ test.prop([stored], { numRuns: 300 })(
     };
     const readings = (conversation: InboxConversation) => {
       const within: InboxProject = { ...project, conversations: [conversation] };
-      const row = refreshRow(within, conversation, deps, false);
+      const row = refreshRow(projectRelations(within), conversation, deps, false);
       return {
         row,
         bases:

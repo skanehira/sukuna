@@ -36,7 +36,7 @@ export function createInboxRoutes(deps: InboxDependencies) {
     );
   });
   app.get("/projects", (c) => {
-    const snapshot = deps.repository.load();
+    const snapshot = deps.repository.load(undefined, { includeClosedStandaloneChats: false });
     if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
     return c.json(buildTree(snapshot.value, deps));
   });

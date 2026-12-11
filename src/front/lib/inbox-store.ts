@@ -82,12 +82,21 @@ export class ListingResource<T> {
   private fetchData: () => Promise<T>;
   private env: InboxEnvironment;
   private onData?: (data: T) => void;
+  private retryOnError: boolean;
   private retries = 0;
   private disposed = false;
-  constructor(fetchData: () => Promise<T>, env: InboxEnvironment, onData?: (data: T) => void) {
+  constructor(
+    fetchData: () => Promise<T>,
+    env: InboxEnvironment,
+    {
+      onData,
+      retryOnError = onData !== undefined,
+    }: { onData?: (data: T) => void; retryOnError?: boolean } = {},
+  ) {
     this.fetchData = fetchData;
     this.env = env;
     this.onData = onData;
+    this.retryOnError = retryOnError;
     this.state = { data: null, error: null, loading: true, now: env.now() };
   }
   snapshot = () => this.state;
@@ -193,7 +202,7 @@ export class ListingResource<T> {
             loading: false,
           });
           if (
-            this.onData &&
+            this.retryOnError &&
             !this.changed &&
             this.queuedRefresh?.after !== this.pending &&
             this.retries > 0 &&
@@ -228,15 +237,17 @@ export class InboxStore {
   private expanded = new Map<string, boolean>();
   private api: InboxApi;
   private env: InboxEnvironment;
-  constructor(api: InboxApi, env: InboxEnvironment, onInboxData?: (data: InboxResponse) => void) {
+  constructor(
+    api: InboxApi,
+    env: InboxEnvironment,
+    onProjectsData?: (data: ProjectsResponse) => void,
+  ) {
     this.api = api;
     this.env = env;
-    this.inbox = new ListingResource(
-      () => api.inbox({ closed: this.isExpanded(HOME) }),
-      env,
-      onInboxData,
-    );
-    this.projects = new ListingResource(api.projects, env);
+    this.inbox = new ListingResource(() => api.inbox({ closed: this.isExpanded(HOME) }), env, {
+      retryOnError: onProjectsData !== undefined,
+    });
+    this.projects = new ListingResource(api.projects, env, { onData: onProjectsData });
   }
   board(id: string) {
     let resource = this.boards.get(id);
