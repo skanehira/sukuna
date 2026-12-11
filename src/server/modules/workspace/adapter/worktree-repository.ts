@@ -1,7 +1,9 @@
+import { dirname, join } from "node:path";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { err, ok, Result } from "neverthrow";
 import { z } from "zod";
 import { backgroundWaitSchema } from "../../../../shared/activity/background-wait";
+import { reflectedDesignHead, submittedDesignHead } from "../../../../shared/api/design";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
   conversations,
@@ -13,6 +15,8 @@ import {
 import {
   WORKTREE_CONFLICT,
   type WorktreeError,
+  type WorktreeProject,
+  type WorktreeRecord,
   type WorktreeRepositoryPort,
 } from "../domain/worktree-ports";
 
@@ -79,12 +83,13 @@ export function createWorktreeRepository(
             .all()
             .map((issue) => {
               const urls = issue.prUrl === null ? [] : [issue.prUrl];
-              for (const event of db
+              const events = db
                 .select()
                 .from(issueEvents)
                 .where(eq(issueEvents.issueId, issue.id))
                 .orderBy(asc(issueEvents.seq))
-                .all()) {
+                .all();
+              for (const event of events) {
                 if (event.type !== "design_pr_created" && event.type !== "reopened_for_fix")
                   continue;
                 const parsed = prEvent.safeParse(event.payload);
@@ -101,6 +106,8 @@ export function createWorktreeRepository(
                 title: issue.title,
                 state: issue.state,
                 prUrls: [...new Set(urls)],
+                submittedDesignHead: submittedDesignHead(events) ?? null,
+                reflectedDesignHead: reflectedDesignHead(events) ?? null,
               };
             }),
         };
@@ -184,7 +191,11 @@ export function createWorktreeRepository(
         if (removed.changes === 0) return [];
         return tx
           .update(conversations)
-          .set({ cwd: project.path, worktreeId: null })
+          .set({
+            cwd: project.path,
+            worktreeId: null,
+            ...(restorable(record, project) ? { removedWorktreeId: record.id } : {}),
+          })
           .where(and(eq(conversations.projectId, project.id), eq(conversations.cwd, record.path)))
           .returning({ id: conversations.id })
           .all()
@@ -193,4 +204,10 @@ export function createWorktreeRepository(
       });
     },
   };
+}
+
+function restorable(record: WorktreeRecord, project: WorktreeProject) {
+  return (
+    record.origin === "user" && dirname(record.path) === join(project.path, ".claude/worktrees")
+  );
 }

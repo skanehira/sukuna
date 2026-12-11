@@ -8,7 +8,10 @@ export function fork(
   input: { title: string; kind: "thread" },
   callerCancelled = () => false,
 ): Promise<Result<{ conversationId: string }, DeliveryError>> {
-  return withConversationAdmission(this, id, "thread", callerCancelled, async (parent) => {
+  return withConversationAdmission(this, id, "thread", callerCancelled, async (admitted) => {
+    if (admitted.sessionId === null) return err(conflict());
+    await this.restoreWorktree(id);
+    const parent = this.store.get(id) ?? admitted;
     if (parent.sessionId === null) return err(conflict());
     const forked = await this.options.agent.fork(parent.sessionId, {
       dir: parent.cwd,
@@ -20,6 +23,7 @@ export function fork(
       projectId: parent.projectId,
       cwd: parent.cwd,
       worktreeId: parent.worktreeId,
+      removedWorktreeId: parent.removedWorktreeId ?? null,
       issueId: parent.issueId,
       parentConversationId: id,
       sessionId: forked.value.sessionId,

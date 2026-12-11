@@ -26,7 +26,7 @@ function mount(
   disposals.push(registerBoardActions(controller, ["inbox"]));
   const closeConversation = vi.fn();
   const withdraw = vi.fn(async () => ({ stoppedDependents: [] }));
-  const removeWorktree = vi.fn(async (_id: string) => ({}));
+  const removeWorktree = vi.fn(async (_id: string) => ({ keptBranch: null }));
   const result = render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <Layout

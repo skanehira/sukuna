@@ -8,9 +8,10 @@ import {
 } from "../../workspace/adapter/git-cli";
 import type { DesignGit, DesignWorkspaceGit } from "../domain/design-ports";
 import type { ImplementationGit } from "../domain/impl-ports";
+import type { RestoreWorktreeGit } from "../../conversation/usecase/restore-worktree";
 
 export type RunnerGitPorts = {
-  workspace: DesignWorkspaceGit;
+  workspace: DesignWorkspaceGit & RestoreWorktreeGit;
   design: DesignGit;
   implementation: ImplementationGit;
 };

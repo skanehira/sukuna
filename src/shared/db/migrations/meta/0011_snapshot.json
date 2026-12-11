@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c2637751-ac08-4842-a37e-e21966f84f93",
+  "id": "817dd775-4a07-4bba-adc8-a33db6b3cfd1",
   "prevId": "abb9158b-9ed4-4b88-b855-6089ed5ed756",
   "tables": {
     "conversation_events": {
@@ -128,14 +128,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'claude'"
-        },
         "session_id": {
           "name": "session_id",
           "type": "text",
@@ -152,6 +144,13 @@
         },
         "worktree_id": {
           "name": "worktree_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "removed_worktree_id": {
+          "name": "removed_worktree_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -827,14 +826,6 @@
           "notNull": true,
           "autoincrement": false,
           "default": "'bypassPermissions'"
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'claude'"
         },
         "model": {
           "name": "model",

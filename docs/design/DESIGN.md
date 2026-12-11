@@ -44,7 +44,7 @@ flowchart LR
 | プロセス | 役割 |
 | --- | --- |
 | 画面のサーバー | SPA の配信、API、WebSocket での配信、接続範囲の制御、ファイルの読み取りと検索、ターミナル、Web Push の送信。開発者の操作で行う `git` と `gh` の実行 (worktree の一覧・作成・削除、設計の差分、PR の取得と投稿、issue の取り込み) |
-| ランナー | 会話ごとの AI の実行 (Claude Code は Agent SDK、Codex は `codex app-server`)、会話のイベントの保存、自動フローの進行、文章の質問の一覧の更新 (`features/recap.md`「番ごとの更新」)、利用枠の戻りを待つタイマー |
+| ランナー | 会話ごとの AI の実行 (Claude Code は Agent SDK、Codex は `codex app-server`)、会話のイベントの保存、自動フローの進行、AI がツールで渡した質問の受け取り (`features/recap.md`「質問の受け取り」)、利用枠の戻りを待つタイマー |
 
 - 2 つのプロセスは同じリポジトリの別の入口から起動する。データは同じ SQLite のファイルを共有する
 - 画面のサーバーからランナーへの操作 (指示の送信、停止、分岐など) は、Unix ドメインソケットの上の HTTP で送る
@@ -107,9 +107,9 @@ flowchart LR
 - 選択式の質問と許可の確認は、ランナーが受け取って保存し、開発者の回答が届くまで待たせる
 - スレッドは、元の会話の分岐として作る。分岐は会話の履歴だけを分け、ファイルは元の会話と共有する
 - 精査・設計・実装の AI も、それぞれ 1 つの会話として動かす。会話の最初の指示で、既存のスキル (`dev-triage`、`dev-feat-spec`、`dev-impl`) の手順を使うことと、issue の読み書きをアプリのツールで行うことを伝える (「横断規約 > 自動フローと既存のスキル」)。スキルは名前で指し、ファイルのパスでは指さない
-- 文章の質問の一覧は、AI の番が終わるたびに、ツールを持たない小さいモデルの別の実行で更新する。小さいモデルは、その会話のプロバイダーのものを使う (`features/provider.md`「プロバイダーとモデルの選び方」)。未回答の文章の質問と新しい番だけを渡し、質問の追加 (行の範囲と、足りているか) と回答済みだけを出させる (PoC `summary-ai-cost`)
-- どの会話の実行にも、判断の求め方の指示をシステムプロンプトの追記で渡す。開発者が始めた会話で、拾った質問だけでは何を決めるか分からないときは、ランナーがその会話に書き直しを 1 回だけ頼む (`features/recap.md`「判断の求め方の指示」「質問の書き直しを頼む」)
-- 開発者が始めた会話の題名は、最初の指示を、同じ小さいモデルの別の実行で要約して付ける (`features/conversation.md`「会話の題名」)
+- 会話の AI は、判断を求めるときにアプリのツールで質問を 1 件ずつ渡す。スレッドの AI だけは、判断を求める文を発言に書く。ランナーは、成功したツールの結果を記録するときに、渡された文をそのまま質問の一覧に足す。発言の文章から質問を拾う処理は持たない (`features/recap.md`「質問の受け取り」)
+- どの会話の実行にも、判断の求め方の指示をシステムプロンプトの追記で渡す。指示は、会話の種類に合う質問の渡し方を示す (`features/recap.md`「判断の求め方の指示」)
+- 開発者が始めた会話の題名は、最初の指示を、ツールを持たない小さいモデルの別の実行で要約して付ける (`features/conversation.md`「会話の題名」)。小さいモデルは、その会話のプロバイダーのものを使う (`features/provider.md`「プロバイダーとモデルの選び方」)。小さいモデルを呼ぶのは、この題名の要約だけである
 
 ## 開発・検証コマンド
 
@@ -173,7 +173,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | テーブル | 主な列 | 役割 |
 | --- | --- | --- |
 | `projects` | `id`、`name`、`path`、`uses_github`、`default_branch`、`provider`、`permission_mode`、`model`、`design_merge_mode`、`auto_stages`、`impl_concurrency`、`confirm_before_merge_default`、`flow_paused`、`removed_at` | 登録したプロジェクトと、自動フローの設定。`provider` は AI のプロバイダー (`claude` / `codex`)。`model` はそのプロバイダーのモデル。`auto_stages` は自動で処理する段階 (`triage` / `design` / `impl`) の配列。`confirm_before_merge_default` は新しい issue の merge 前の確認の初めの値 |
-| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`provider`、`session_id`、`cwd`、`worktree_id`、`removed_worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`recap_seq`、`recap_failed_at`、`no_question_turn_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`stage`、`stage_changed_at`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread`。`provider` は会話を作ったときに決めたプロバイダーで、変えない。`session_id` はそのプロバイダーの会話の識別子 (Codex ではスレッドの ID) である。`stage` と `stage_changed_at` は、開発者が始めた会話の工程と、それを AI が知らせた時刻である (`features/work-monitor.md`「開発者が始めた会話の工程」)。`no_question_turn_at` は判断待ちの質問なしで終わった最後の番の時刻で、issue を作った会話を自動で閉じる判定に使う (`features/conversation-lifecycle.md`)。`removed_worktree_id` は、作業ディレクトリにしていた開発者の worktree を消したときの、その worktree の id である。次に指示を届けるときに同じパスへ作り直すために使い、作り直すと空に戻る (`features/worktree-terminal.md`「消した worktree を作り直す」) |
+| `conversations` | `id`、`project_id`、`kind`、`issue_id`、`parent_conversation_id`、`title`、`provider`、`session_id`、`cwd`、`worktree_id`、`removed_worktree_id`、`run_state`、`stop_reason`、`resets_at`、`last_seq`、`last_read_seq`、`last_position`、`no_question_turn_at`、`last_activity_at`、`background_tasks`、`background_wait`、`status_line`、`stage`、`stage_changed_at`、`closed_at` | 会話。`kind` は `chat` / `triage` / `design` / `impl` / `thread`。`provider` は会話を作ったときに決めたプロバイダーで、変えない。`session_id` はそのプロバイダーの会話の識別子 (Codex ではスレッドの ID) である。`stage` と `stage_changed_at` は、開発者が始めた会話の工程と、それを AI が知らせた時刻である (`features/work-monitor.md`「開発者が始めた会話の工程」)。`no_question_turn_at` は判断待ちの質問なしで終わった最後の番の時刻で、issue を作った会話を自動で閉じる判定に使う (`features/conversation-lifecycle.md`)。`removed_worktree_id` は、作業ディレクトリにしていた開発者の worktree を消したときの、その worktree の id である。次に指示を届けるときに同じパスへ作り直すために使い、作り直すと空に戻る (`features/worktree-terminal.md`「消した worktree を作り直す」) |
 | `conversation_events` | `conversation_id`、`seq`、`type`、`payload`、`sdk_uuid`、`created_at` | 会話のイベントの記録。画面はこの記録を表示する |
 | `drafts` | `conversation_id`、`text`、`images`、`updated_at`、`updated_by`、`timeline_anchors` | 書きかけの入力。会話ごとに 1 つ |
 | `queued_instructions` | `id`、`conversation_id`、`text`、`images`、`position`、`stock_item_id`、`client_id`、`created_at`、`timeline_comments`、`timeline_anchors`、`delivery_context` | 届く前の指示。`client_id` は二重の送信を見分ける値。ストックから送った指示は、元のストックを指す。相談の配列の扱いは `features/work-monitor.md`「相談コメントの保存と抽出」に従う |
@@ -191,7 +191,7 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 
 - 会話の記録は、Agent SDK と Codex が持つ記録とは別に、`conversation_events` に保存する。画面の表示、未読の位置、引用の位置は `seq` で指す。Agent SDK と Codex の記録は、AI の文脈を続けるためだけに使う
 - `conversations.stop_reason` は `user` / `restarted` / `api_error` / `error` / `credits_required` / `usage_limit` とする。`run_state` との対応は `features/conversation.md` が正本である
-- `conversations.last_position` は、前回読んでいた行のイベントの `seq` とする。`recap_seq` は、番ごとの更新 (`features/recap.md`) に反映した最後の `seq` である
+- `conversations.last_position` は、前回読んでいた行のイベントの `seq` とする
 - 会話の画像 (貼り付けた画像とツールの結果の画像) はデータのディレクトリ (`features/operations.md`「データの置き場所」) の下のファイルで持つ。`drafts.images`、`queued_instructions.images`、`tool_result` の記録の `images` は画像の識別子で指す
 - どの列をどちらのプロセスが書くかは `features/runtime.md`「書くプロセスの分担」が正本である。同じ列を 2 つのプロセスが書くのは、分担の表に挙げた列だけとし、その更新は元の値を条件にして、前の変化を上書きしないようにする
 - `conversations.run_state` は `idle` / `working` / `waiting_answer` / `waiting_permission` / `stopped` / `failed` / `usage_limited` とする。一覧のセクション (判断待ち・指示待ち・作業中) は、この値と `questions`、裏のタスクの数 (`background_tasks`) と待っている内訳 (`background_wait`)、issue の状態から求める (決まりは `features/inbox.md`)
@@ -217,7 +217,8 @@ SQLite のファイルを 1 つ使う。識別子は ULID の文字列、時刻�
 | merge を許可する | `merge_allowed`・`state_changed`・`stage_changed` の `issue_events` への追加、`issues` の更新、指示の `conversation_events` への追加。会話の作業場所の同期と同じ worktree の排他の予約を使う |
 | issue の状態を移す | `issues` の `state` の更新、`issue_events` への追加 |
 | issue を確定する | `issues` の追加または更新、`issue_dependencies` の入れ替え、`issue_events` への追加 |
-| worktree を消す | `worktrees.removed_at` の更新、その worktree を作業ディレクトリにしていた `conversations` の `cwd` と `worktree_id` の更新 |
+| worktree を消す | `worktrees.removed_at` の更新、その worktree を作業ディレクトリにしていた `conversations` の `cwd`・`worktree_id`・`removed_worktree_id` の更新 |
+| 消した worktree を作り直した会話を戻す | 作り直した `worktrees` の行の `removed_at` が空であることの確認、`removed_worktree_id` が同じ会話の `cwd`・`worktree_id`・`removed_worktree_id` の更新 |
 
 ## API 一覧
 
@@ -449,6 +450,9 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 ## 既知の制約
 
 - `git remote get-url` は `url.<base>.insteadOf` の書き換えを当てた URL を返す。取得元が設定と同じかを比べるときは、書き換えを当てない `git config --get remote.origin.url` で読む ([Git の規定](https://git-scm.com/docs/git-remote#Documentation/git-remote.txt-get-url))
+- `git update-ref -d <参照> <旧い値>` は、参照が旧い値から変わっていたときも、ロックやほかの理由で失敗したときも、終了コード 1 で終わる。先端が変わったことは、エラーの文の `is at <コミット> but expected <コミット>` で見分ける
+- `git config --remove-section <節>` は、節が無いと `no such section` を出して終了コード 128 で終わる。ブランチの設定の節を消すときは、失敗を無視する
+- GitHub でブランチを消しても、手元の追跡ブランチ (`refs/remotes/origin/<名前>`) は残る。既定ブランチだけを取得する `git fetch --prune origin <既定ブランチ>` でも消えない。GitHub にいまブランチがあるかは、`git ls-remote -- origin refs/heads/<名前>` で問い合わせて読む
 - Git の短い参照名は、同名のタグがあると曖昧になる。新規 worktree の開始点には `refs/heads/` か `refs/remotes/origin/` で始まる完全な参照名を使う
 - `git worktree list` の出力順は作成順ではない。worktree の一覧 API は、main を先頭にした git の出力順を保つ ([Git の実装](https://github.com/git/git/blob/master/builtin/worktree.c#L1040-L1083))
 - Node.js の `existsSync` は、ファイルまでのディレクトリの探索権限がない場合も false を返す。読取りでは `readFileSync` を直接呼び、`ENOENT` だけを不存在とし、アクセス拒否はエラーにする
@@ -498,6 +502,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Unix ドメインソケットは、待ち受け中でもファイルを削除できる。ランナーは `<ソケットのパス>.lock` の排他のロックで、残ったファイルの確認・削除・待ち受けの確保を直列にする。ロックは確保後に外し、復旧処理の前にほかのランナーの起動を拒む。
 - Agent SDK の `plugins` で渡したプラグインは、端末用に入れたプラグインと同じ名前なら、渡した方だけが読み込まれる。`settings` の `enabledPlugins` で 1 つのキーを `false` にすると、そのプラグインは読み込まれない。読み込んだプラグインは、`init` の `plugins` にパスと `plugin.json` の `version` が並び、読み込めなかったものは `plugin_errors` に出る。`enabledPlugins` で同じ名前のキーを止めても、`plugins` で渡したプラグインは読み込まれる (Agent SDK 0.3.332。FEASIBILITY.md「PoC 結果 > agent-sdk-harness-plugin」、`features/harness.md`)
 - Agent SDK は、`init` (`system` の `init`) を実行の始めだけでなく番ごとに流す。`init` から決める番の値 (渡したプラグインを読み込めたか) は番ごとに決め直し、`init` を受けずに終わった番へ前の番の値を持ち越さない (FEASIBILITY.md「PoC 結果 > agent-sdk-conversation」、`features/harness.md`「使った版の記録」)
+- Agent SDK のアプリのツールに入力の形 (zod の shape) を渡すと、最上位に余分なキーを付けた呼び出しを断らず、そのキーを除いてハンドラに渡す。会話の記録には除く前の入力が残るので、記録を読み直す処理とツールの判定が食い違う。アプリのツールは、最上位も余分なキーを断る形 (`z.strictObject`) で登録する (Agent SDK 0.3.332。`features/recap.md`「エッジケースの決定」2)
 - Claude Code の会話の記録は、既定で 30 日後に消える。会話の実行には SDK の `settings: { cleanupPeriodDays: 36500 }` を渡し、保存期間を 36,500 日にする。ユーザーの設定ファイルは書き換えない。`0` は無効なので使わない (PoC `session-retention`)
 - 作業中の会話から分岐すると、実行途中のツールの呼び出しが「中断され結果不明」として分岐した側に写る (PoC `agent-sdk-thread`)
 - 利用枠切れは、利用枠の状態を知らせるイベントの「上限に達した」で判定する。Codex では、番の失敗の種類 (`usageLimitExceeded`) から同じイベントを作って判定する (`features/provider.md`「利用枠」)。発言に付くエラーの種類だけでは判定しない (クレジット不足にも同じ種類が付く)。超過分の利用が許可されているときは利用枠切れと扱わない。クレジットの購入が要る場合は、時刻を待っても戻らないので自動では再開しない。戻る時刻は秒単位で、省略されることがある。無いときは 15 分ごとに再開を試みる (PoC `usage-limit-detect`)
@@ -550,12 +555,12 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - xterm.js は、端末の行の数が変わったとき、代替バッファに出入りしたとき、プログラムがマウスの報告を切り替えたときに、選択を消す。アプリは選んだ範囲を自分で持ち、消されたら描き直すか選択を抜ける
 - 画面のサーバーは `@xterm/headless` と `@xterm/addon-serialize` を Node.js の CommonJS ローダーで読む。端末の出力は非同期に反映される。端末の状態を書き出す前に、それまでの出力が反映されるのを待つ
 - Tailscale のローカル API のポートとトークンは、Tailscale の再起動で変わる。起動時に固定せず、認証か接続に失敗したら読み直す (PoC `tailscale-identity`)
-- 番ごとの更新 (`features/recap.md`) の実行には、題名を必ず渡す。渡さないと、題名を作る別の呼び出しが毎回走る (PoC `summary-ai-cost`)
+- 1 回きりの呼び出し (`features/runtime.md`「Agent SDK を包む Port」) には、題名を必ず渡す。渡さないと、題名を作る別の呼び出しが毎回走る (PoC `summary-ai-cost`)
 - Agent SDK の実行は、端末の Claude Code と同じ設定では、1 回の呼び出しごとに約 4 万 7 千トークンの固定の入力が乗る
 - Agent SDK の `stream_event` のうち、`message_delta` の `delta` は `type` を持たず、出力トークンの数は `delta` ではなく `event.usage.output_tokens` にある。`delta.type` を必須にした検査では、この見本ごと捨ててしまう。写し方は `features/runtime.md`「Agent SDK のメッセージからの写し方」に従い、`event` と `delta` は知らない項目を許す形で読む (型は Agent SDK 0.3.332 が使う `@anthropic-ai/sdk` 1.14.0 の `BetaRawMessageDeltaEvent`)
 - Agent SDK の `system` の `task_notification` は、`usage` を `total_tokens`・`tool_uses`・`duration_ms` の形で持つ。`result` の `usage` (`input_tokens`・`output_tokens`) と同じ名前で形が違う。`result` の形だけを許す検査では、`usage` を持つ `task_notification` を見本ごと捨て、サブエージェントの終わりを写せない。`usage` は両方の形を許して読み、メッセージの種類ごとに使う形を選ぶ (型は Agent SDK 0.3.332 の `SDKTaskNotificationMessage`)
 - Agent SDK の発言の始まりの知らせは、`type` が `command_lifecycle` のメッセージで、送った発言の uuid を `command_uuid` に持つ。同じメッセージの `uuid` は知らせ自体の識別子なので、こちらで照らすと発言の始まりを見つけられず、取り消しの中断が始まりを待ち続ける。`command_uuid` と `state` の `started` で照らす。この形と、送る発言の `uuid` は、Agent SDK 0.3.332 の型の定義に無い (`features/runtime.md`「送った発言の取り消し」)
-- Agent SDK の偽物 (`ScriptedAgent`) は、指示を受けるとすぐに番を終える。画面のサーバーは、ランナーが指示を受け付けた応答の後に会話を開き直す。そのため、開き直す前に番ごとの更新が判定し、自動で閉じることがある。この閉鎖は、続く開き直しで消える。画面のサーバーの送信から自動で閉じる流れを確かめる結合テストでは、送信の応答が返るまで偽物への指示を遅らせる (`src/server/modules/conversation/adapter/auto-close.test.ts`)
+- Agent SDK の偽物 (`ScriptedAgent`) は、指示を受けるとすぐに番を終える。画面のサーバーは、ランナーが指示を受け付けた応答の後に会話を開き直す。そのため、開き直す前に番の終わりの記録が判定し、自動で閉じることがある。この閉鎖は、続く開き直しで消える。画面のサーバーの送信から自動で閉じる流れを確かめる結合テストでは、送信の応答が返るまで偽物への指示を遅らせる (`src/server/modules/conversation/adapter/auto-close.test.ts`)
 
 ## 未解決の論点
 

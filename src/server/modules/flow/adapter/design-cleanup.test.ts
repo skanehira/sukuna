@@ -58,21 +58,40 @@ describe("設計の作業場所の片付け", () => {
       cwd: spare,
       worktreeId: "other-id",
     });
-    expect(f.git.branchHead(f.repository, tree.branch)).toBe(tree.head);
+    expect({
+      branch: f.git.branchHead(f.repository, tree.branch),
+      designRef: f.git.ref(f.repository, "refs/sukuna/design/issue"),
+    }).toEqual({ branch: null, designRef: tree.head });
     expect(f.runner.runtime.store.get("same-path-different-id")).toMatchObject({
       cwd: tree.path,
       worktreeId: "other-id",
     });
     expect(existsSync(tree.path)).toBe(false);
     expect(listed).not.toContain(tree.path);
-    expect(f.events().at(-1)).toMatchObject({
-      type: "worktree_removed",
-      payload: { worktreeId: tree.id, retainedBranch: tree.branch },
-    });
+    expect(f.events().at(-1)).toMatchObject({ type: "worktree_removed" });
+    expect(f.events().at(-1)?.payload).toEqual({ worktreeId: tree.id, path: tree.path });
     expect(f.worktrees()).toMatchObject([{ id: tree.id, removedAt: expect.any(Number) }]);
     expect(f.runner.runtime.store.get("design")).toMatchObject({
       cwd: f.repository,
       worktreeId: null,
+    });
+  });
+
+  it("外部で消えた設計の作業場所の、設計のブランチに未 push のコミットがあれば、ブランチを残して記録する", async () => {
+    const tree = await f.prepare(false);
+    const head = f.git.commit(tree.path, "未 push の設計", { "notes.md": "書きかけ\n" });
+    f.git.removeWorktree(tree.path);
+
+    expect((await f.request("/api/issues/issue/withdraw", "POST")).status).toBe(200);
+    await f.runner.design.drain();
+    await expect.poll(() => f.events().at(-1)?.type).toBe("worktree_removed");
+
+    expect({
+      payload: f.events().at(-1)?.payload,
+      branch: f.git.branchHead(f.repository, tree.branch),
+    }).toEqual({
+      payload: { worktreeId: tree.id, path: tree.path, retainedBranch: tree.branch },
+      branch: head,
     });
   });
 

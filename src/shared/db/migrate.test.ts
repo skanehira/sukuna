@@ -221,7 +221,9 @@ it("プロバイダーの列を足すと既存のプロジェクトと会話が 
   const home = createTempHome();
   const opened = openDatabase(directoriesIn(home));
   try {
-    const providerMigration = migrations.findIndex(({ tag }) => tag.startsWith("0011_"));
+    const providerMigration = migrations.findIndex(({ statements }) =>
+      statements.some((statement) => statement.includes("ADD `provider`")),
+    );
     expect(providerMigration).toBeGreaterThan(0);
     applyMigrations(opened.sqlite, migrations.slice(0, providerMigration))._unsafeUnwrap();
     opened.sqlite.exec(

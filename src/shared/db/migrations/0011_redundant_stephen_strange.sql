@@ -1,0 +1,1 @@
+ALTER TABLE `conversations` ADD `removed_worktree_id` text;

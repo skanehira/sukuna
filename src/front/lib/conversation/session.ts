@@ -61,6 +61,7 @@ import {
   conversationImageUrl,
   eventLines,
   groupedLines,
+  questionLines,
   resultSource,
   resultSummaryId,
   stoppedText,
@@ -696,10 +697,7 @@ export class ConversationSession {
     if (event.type === "tool_result") {
       const { use, follows } = resultSource(this.blocks, event);
       if (use?.event.type === "tool_use") {
-        this.replaceBlock(
-          use,
-          this.toolUseLines(use.event, data.conversation.cwd, event.payload.content),
-        );
+        this.replaceBlock(use, this.toolUseLines(use.event, data.conversation.cwd, event));
         source = { use: use.event, follows };
       } else source = { follows };
     }
@@ -732,9 +730,11 @@ export class ConversationSession {
   private toolUseLines(
     event: Extract<Event, { type: "tool_use" }>,
     cwd: string,
-    result: string | null,
+    result: ToolResultEvent | null,
   ): LineInfo[] {
-    const lines = eventLines(event, this.id, cwd, result);
+    const asked = questionLines(event, result?.payload ?? null);
+    if (asked) return asked;
+    const lines = eventLines(event, this.id, cwd, result?.payload.content ?? null);
     if (!isLaunchTool(event.payload.name)) return lines;
     const id = event.payload.tool_use_id;
     return lines.map((line) => ({ ...line, open: () => this.openLaunch(id) }));

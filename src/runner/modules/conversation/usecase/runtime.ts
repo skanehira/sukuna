@@ -44,6 +44,7 @@ import type {
   PermissionDecision,
 } from "../domain/agent-port";
 import type { ImagePort, ImageWritePort, LoadedImage } from "../domain/image-port";
+import type { AutoClosed, AutoCloseStore } from "../domain/auto-close";
 import type { Clock } from "../domain/clock";
 import type {
   AcceptedInstruction,
@@ -109,6 +110,7 @@ export type RuntimeSignal = { conversationId: string } & (
   | { type: "delta"; text: string }
   | { type: "outputTokens"; tokens: number }
   | { type: "parts"; parts: ConversationPart[] }
+  | { type: "autoClosed"; closed: AutoClosed }
 );
 type ConversationPart =
   | "queue"
@@ -119,7 +121,8 @@ type ConversationPart =
   | "background_tasks"
   | "background_wait"
   | "status_line"
-  | "stage";
+  | "stage"
+  | "recap";
 export type RuntimeOptions = {
   store: ConversationStore;
   agent: AgentPort;
@@ -144,6 +147,7 @@ export type RuntimeOptions = {
   commands?: CommandCache;
   toolImages?: ImageWritePort;
   harness?: HarnessLeases;
+  autoClose?: AutoCloseStore;
 };
 export type HarnessLeases = {
   borrow(): { current: HarnessCurrent; release(): void } | null;
@@ -160,7 +164,6 @@ export type SendInput = {
   restoreDraft?: RestoreConversationDraft;
   stockIds?: string[];
   deliveryContext?: QueueDeliveryContext;
-  questionIds?: string[];
 };
 type DeliveryOptions = {
   includeQueued?: boolean;
@@ -283,6 +286,7 @@ export class ConversationRuntime {
   private commandFailures = new Map<string, string>();
   private harnessGeneration = 0;
   private operations = new Map<string, Promise<unknown>>();
+  private worktreeRestorer: ((id: string) => Promise<void>) | undefined;
   private acceptedDeliveries = new Map<string, { instructionId: string; job: Promise<void> }>();
   private listeners = new Set<(signal: RuntimeSignal) => void | Promise<void>>();
   private outputTokens = new Map<string, OutputTokens>();
@@ -375,6 +379,7 @@ export class ConversationRuntime {
       session: null,
     };
     this.backgroundOutbox.set(id, background.effects);
+    let asked = false;
     const recorded = this.recordWithin(id, () => {
       if (!unchanged()) return [];
       before();
@@ -387,6 +392,7 @@ export class ConversationRuntime {
         this.applyBackgroundTasks(id, { kind: "stopped" });
         background.session = stopping.session;
       }
+      asked = records.filter((record) => this.store.addToolQuestions(id, record)).length > 0;
       beforeCommit?.(records);
       return records;
     });
@@ -432,6 +438,7 @@ export class ConversationRuntime {
     if (previous && current && previous !== current)
       this.signal({ type: "runStateChanged", conversationId: id, previous, current });
     if (recorded.some((event) => event.type === "answer")) this.partsChanged(id, ["answers"]);
+    if (asked) this.partsChanged(id, ["recap"]);
     for (const effects of background.effects) this.publishBackground(id, effects);
     return recorded;
   }
@@ -595,6 +602,16 @@ export class ConversationRuntime {
       this.announceBackground(id, effects);
     } catch (error) {
       this.log(id, "バックグラウンドのタスクの数を戻せませんでした。", error);
+    }
+  }
+  registerWorktreeRestorer(restorer: (id: string) => Promise<void>): void {
+    this.worktreeRestorer = restorer;
+  }
+  async restoreWorktree(id: string): Promise<void> {
+    try {
+      await this.worktreeRestorer?.(id);
+    } catch (error) {
+      this.log(id, "worktree を作り直せませんでした。", error);
     }
   }
   partsChanged(id: string, parts: ConversationPart[]): void {
@@ -762,6 +779,7 @@ export class ConversationRuntime {
     };
     const preflight = check();
     if (preflight) return err(preflight);
+    if (!newConversation && this.store.get(id)?.removedWorktreeId) await this.restoreWorktree(id);
     const initial = prepare();
     if (initial.isErr()) return err(initial.error);
     const active = this.executions.get(id);
@@ -910,7 +928,6 @@ export class ConversationRuntime {
                   ]
                 : []),
             ],
-            ...(input.questionIds ? { question_ids: input.questionIds } : {}),
             ...(retract && !deferred ? { retract } : {}),
           },
         };
@@ -1553,6 +1570,7 @@ export class ConversationRuntime {
         return;
       }
       const stop = classifyStop(output, execution.rate, execution.assistantError, execution.intent);
+      const autoClosed: { value: AutoClosed | null } = { value: null };
       const records = this.record(
         id,
         [
@@ -1561,6 +1579,11 @@ export class ConversationRuntime {
         ],
         () => {
           this.applyBackgroundTasks(id, { kind: "turn_ended" });
+        },
+        undefined,
+        (recorded) => {
+          const end = recorded.find((event) => event.type === "turn_end");
+          if (end) autoClosed.value = this.closeIfDone(id, end.createdAt);
         },
       );
       execution.harnessLoaded = false;
@@ -1597,6 +1620,8 @@ export class ConversationRuntime {
       execution.turnActive = false;
       delete execution.sdkTurnSeq;
       execution.end();
+      if (autoClosed.value)
+        this.signal({ type: "autoClosed", conversationId: id, closed: autoClosed.value });
       if (stop.state === "usage_limited") {
         const stopped = records.find((record) => record.type === "stopped");
         this.scheduleUsageResume(
@@ -1650,6 +1675,18 @@ export class ConversationRuntime {
           )
         : outputEvents(output),
     );
+  }
+  private closeIfDone(id: string, turnEndAt: number): AutoClosed | null {
+    const autoClose = this.options.autoClose;
+    if (!autoClose) return null;
+    try {
+      return this.store.transaction(() =>
+        autoClose.closeIfDone(id, turnEndAt, this.options.clock.now()),
+      );
+    } catch (error) {
+      this.log(id, "会話を自動で閉じるかを判定できませんでした。", error);
+      return null;
+    }
   }
   private checkHarness(
     id: string,

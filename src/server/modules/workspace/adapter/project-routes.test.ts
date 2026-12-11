@@ -1003,7 +1003,7 @@ it.each([
     } else {
       f.database.sqlite
         .prepare(
-          "INSERT INTO conversations(id,project_id,kind,title,cwd,run_state,last_seq,recap_seq,last_activity_at) VALUES ('legacy-c','p1','chat','既存の会話',?,'idle',1,1,100)",
+          "INSERT INTO conversations(id,project_id,kind,title,cwd,run_state,last_seq,last_activity_at) VALUES ('legacy-c','p1','chat','既存の会話',?,'idle',1,100)",
         )
         .run(f.repository);
       f.database.sqlite

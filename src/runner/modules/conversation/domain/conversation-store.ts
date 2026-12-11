@@ -28,6 +28,7 @@ export type Conversation = {
   sessionId: string | null;
   cwd: string;
   worktreeId: string | null;
+  removedWorktreeId?: string | null;
   runState: RunState;
   stopReason: StopReason | null;
   resetsAt: number | null;
@@ -37,6 +38,32 @@ export type Conversation = {
   closedAt: number | null;
 };
 export type ConversationWorkspace = Pick<Conversation, "cwd" | "worktreeId">;
+export type WorktreeRestoreTarget = {
+  conversation: Pick<Conversation, "id" | "projectId" | "cwd" | "worktreeId"> & {
+    removedWorktreeId: string;
+  };
+  project: { id: string; path: string; defaultBranch: string; usesGithub: boolean };
+  removedPath: string | null;
+};
+export interface WorktreeRestoreStore {
+  restoreTarget(id: string): WorktreeRestoreTarget | null;
+  clearRemovedWorktree(id: string): void;
+  liveWorktreeAt(projectId: string, path: string): { id: string } | null;
+  markWorktreeRemoved(id: string, now: number): void;
+  addRestoredWorktree(record: {
+    id: string;
+    projectId: string;
+    path: string;
+    branch: string;
+  }): boolean;
+  returnRestoredConversations(input: {
+    worktreeId: string;
+    path: string;
+    projectPath: string;
+    removedWorktreeId: string;
+    conversationId: string;
+  }): string[] | null;
+}
 export type QueuedInstruction = {
   id: string;
   conversationId: string;
@@ -60,7 +87,7 @@ export const releaseCleanupFailure: ReleaseCleanupFailure = {
   message: "実行の予約を解除できませんでした。",
   unusable: false,
 };
-export interface ConversationStore {
+export interface ConversationStore extends WorktreeRestoreStore {
   transaction<T>(operation: () => T): T;
   withWorktreeReservation<T>(operation: (reservation: WorktreeActivityReservation) => T): T;
   withWorkspace<T>(id: string, operation: (worktreeId: string | null) => T): T;
@@ -100,6 +127,7 @@ export interface ConversationStore {
   recorded(id: string, sdkUuid: string): boolean;
   hasLaunchTool(id: string, toolUseId: string): boolean;
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[];
+  addToolQuestions(id: string, result: StoredEvent): boolean;
   firstInstruction(id: string, seq: number): string | null;
   replaceTitle(id: string, from: string, to: string): boolean;
   conversationStage(

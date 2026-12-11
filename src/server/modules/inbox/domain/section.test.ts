@@ -10,7 +10,6 @@ const idle: ConversationFacts = {
   runState: "idle",
   stopReason: null,
   closedAt: null,
-  pendingRecap: false,
   unansweredQuestions: 0,
   developerTurn: false,
   backgroundAlive: false,
@@ -20,24 +19,20 @@ const idle: ConversationFacts = {
 const row = (section: string, reason: string) => ({ section, reason });
 describe("一覧のセクション", () => {
   it.each([
-    ["working", null, false, 0, row("working", "working")],
-    ["waiting_answer", null, false, 0, row("decision", "question")],
-    ["waiting_permission", null, false, 0, row("decision", "permission")],
-    ["failed", "error", false, 0, row("decision", "failed")],
-    ["usage_limited", "usage_limit", false, 0, row("decision", "usage_limited")],
-    ["idle", null, true, 1, row("working", "summarizing")],
-    ["idle", null, false, 1, row("decision", "question")],
-    ["idle", null, false, 0, row("instruction", "turn_ended")],
-    ["stopped", "user", false, 0, row("instruction", "stopped_by_user")],
-    ["stopped", "restarted", false, 0, row("decision", "restarted")],
+    ["working", null, 0, row("working", "working")],
+    ["waiting_answer", null, 0, row("decision", "question")],
+    ["waiting_permission", null, 0, row("decision", "permission")],
+    ["failed", "error", 0, row("decision", "failed")],
+    ["usage_limited", "usage_limit", 0, row("decision", "usage_limited")],
+    ["idle", null, 1, row("decision", "question")],
+    ["idle", null, 0, row("instruction", "turn_ended")],
+    ["stopped", "user", 0, row("instruction", "stopped_by_user")],
+    ["stopped", "restarted", 0, row("decision", "restarted")],
   ] as const)(
     "会話 %s/%s は契約のセクションと理由になる",
-    (runState, stopReason, pendingRecap, unansweredQuestions, expected) => {
+    (runState, stopReason, unansweredQuestions, expected) => {
       expect(
-        conversationSection(
-          { ...idle, runState, stopReason, pendingRecap, unansweredQuestions },
-          false,
-        ),
+        conversationSection({ ...idle, runState, stopReason, unansweredQuestions }, false),
       ).toEqual(expected);
     },
   );
@@ -111,11 +106,9 @@ describe("一覧のセクション", () => {
         issueSection(state, null, { ...idle, runState }, false),
       ),
       issueSection(state, null, { ...idle, runState: "stopped", stopReason: "user" }, false),
-      issueSection(state, null, { ...idle, developerTurn: true, pendingRecap: true }, false),
       issueSection(state, null, { ...idle, developerTurn: true, unansweredQuestions: 1 }, false),
       issueSection(state, null, idle, false),
       issueSection(state, null, { ...idle, backgroundWaiting: true }, false),
-      issueSection(state, null, { ...idle, backgroundWaiting: true, pendingRecap: true }, false),
       issueSection(state, null, { ...idle, backgroundWaiting: true, developerTurn: true }, false),
       issueSection(
         state,
@@ -133,11 +126,9 @@ describe("一覧のセクション", () => {
       row("decision", "usage_limited"),
       row("working", "working"),
       row("instruction", "stopped_by_user"),
-      row("working", "summarizing"),
       row("instruction", "turn_ended"),
       row("working", "flow_waiting"),
       row("working", "background_waiting"),
-      row("working", "summarizing"),
       row("instruction", "turn_ended"),
       row("working", "background_waiting"),
       row("working", "flow_waiting"),

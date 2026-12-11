@@ -40,7 +40,7 @@ it.each([
   {
     previous: "working",
     section: "working",
-    reason: "summarizing",
+    reason: "working",
     unread: true,
     expected: false,
   },

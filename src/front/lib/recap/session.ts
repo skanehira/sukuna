@@ -6,7 +6,8 @@ import type { LineInfo } from "../../buffer/line";
 import { isTimelineView } from "../../buffer/right-window";
 import type { ConversationSession } from "../conversation/session";
 import type { Event, Snapshot } from "../conversation/types";
-import { eventLines } from "../conversation/lines";
+import { askedLines, eventLines, type ToolUseEvent } from "../conversation/lines";
+import { toolQuestionTexts } from "../../../shared/recap/tool-questions";
 import { findGroupLine } from "../../buffer/seq-index";
 import { parseRoute } from "../routes";
 import type { RecapApi } from "./api";
@@ -65,12 +66,18 @@ export class RecapSession {
       if (cursor && line)
         this.selectedWhileLoading = { line, index: cursor.line, column: cursor.column };
     }
+    const uses = new Map<string, ToolUseEvent>();
+    for (const event of events)
+      if (event.type === "tool_use") uses.set(event.payload.tool_use_id, event);
     const visibleEvents = events.filter(
       (event) =>
         this.conversation.shownInBody(event.seq) &&
         (event.type === "question" ||
           (event.type === "permission_request" && event.seq === data.pendingPermission?.seq) ||
-          eventLines(event, this.conversation.id, data.conversation.cwd).some(canPlaceCursor)),
+          eventLines(event, this.conversation.id, data.conversation.cwd, null, false, {
+            use: event.type === "tool_result" ? uses.get(event.payload.tool_use_id) : undefined,
+            follows: true,
+          }).some(canPlaceCursor)),
     );
     this.position = openPosition(
       visibleEvents,
@@ -317,6 +324,8 @@ export class RecapSession {
       if (event?.type === "assistant_text") {
         const offset = event.payload.text.split("\n").findIndex((text) => text === line.text);
         if (offset >= 0) seqLine = offset;
+      } else if (event?.type === "tool_use") {
+        seqLine = this.askedLine(event, line.id);
       } else if (event?.type === "question") {
         const choice = this.recent?.questions
           .filter((question) => question.seq === event.seq && question.kind === "choice")
@@ -333,6 +342,21 @@ export class RecapSession {
       seqLine === undefined ? this.findLine(line.seq) : this.main?.findSeq(line.seq, seqLine);
     this.conversation.controller.focus("main");
     if (index !== null && index !== undefined) this.main?.jumpTo(index);
+  }
+  private askedLine(use: ToolUseEvent, id: string): number | undefined {
+    const question = this.recent?.questions.find((question) => id === `question:${question.id}`);
+    const texts = toolQuestionTexts(use.payload);
+    if (!question || !texts) return undefined;
+    const number = Number(question.id.split(":").at(-1));
+    const seqLine = number === 0 ? 0 : askedLines(use.seq, texts.slice(0, number)).length + 1;
+    const first = question.text.split("\n")[0];
+    const found = this.conversation
+      .bodyLines()
+      .some(
+        (candidate) =>
+          candidate.seq === use.seq && candidate.seqLine === seqLine && candidate.text === first,
+      );
+    return found ? seqLine : undefined;
   }
   private async dismiss(): Promise<void> {
     const controller = this.conversation.controller;

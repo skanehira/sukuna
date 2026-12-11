@@ -354,17 +354,5 @@
     { "name": "dev-spec", "description": "設計ループ。要件から設計書を作る" },
     { "name": "dev-impl", "description": "実装ループ。issue を実装する" },
     { "name": "code-review", "description": "差分をレビューする" }
-  ],
-  "completions": [
-    {
-      "purpose": "recap",
-      "match": "回答を受け取りました。",
-      "text": "{\"questions\":[],\"answered\":[]}"
-    },
-    {
-      "purpose": "recap",
-      "match": "引き当ての期限は 30 分にしてください。",
-      "text": "{\"questions\":[],\"answered\":[\"recap-navigation-conversation-question\"]}"
-    }
   ]
 }

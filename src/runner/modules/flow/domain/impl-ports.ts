@@ -29,6 +29,7 @@ export interface ImplementationGit extends DesignWorkspaceGit {
     start: string,
   ): Promise<Result<ImplementationIdentity, GitError>>;
   owns(path: string, identity: ImplementationIdentity | null): boolean;
+  originHasBranch(cwd: string, branch: string): Promise<Result<boolean, GitError>>;
   registrationExists(identity: ImplementationIdentity): boolean;
   removeOwned(
     cwd: string,
@@ -58,6 +59,7 @@ export interface ImplementationGit extends DesignWorkspaceGit {
   ): Promise<Result<{ release(): Promise<void>; files?: ImplementationLock[] }, GitError>>;
   directoryKey(path: string): Promise<string | null>;
   canonical(path: string): Promise<string>;
+  keepDesignHead(cwd: string, issueId: string, head: string): Promise<Result<void, GitError>>;
   include(
     cwd: string,
     target: string,

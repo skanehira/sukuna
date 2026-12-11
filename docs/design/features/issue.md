@@ -33,7 +33,7 @@
 
 | 部品 | 選んだ手法 | 選ばなかった手法と理由 |
 | --- | --- | --- |
-| AI に渡すツール (`report_conversation_stage` と、会話の種類ごとに渡すツール) | 契約, デシジョンテーブル | 状態機械: ツールは受けた値を記録するだけで、記録の移り方は `features/work-monitor.md` が持つ |
+| AI に渡すツール (`report_conversation_stage`、`ask_developer` と、会話の種類ごとに渡すツール) | 契約, デシジョンテーブル | 状態機械: ツールは受けた値を記録するだけで、記録の移り方は `features/work-monitor.md` と `features/recap.md` が持つ |
 
 ## 入出力と振る舞い
 
@@ -439,11 +439,29 @@ issue を読み書きするツール:
 - `report_conversation_stage` は issue を扱わず、呼び出した会話の工程だけを記録する。上の「共通の決まり」のうち、issue についての決まりは当てない
 - `report_conversation_stage` は `autoAllow` を真にする (`features/runtime.md`「アプリのツールの受け渡し」)。一覧の表示だけを変え、ファイルにも issue にも触れないので、許可の確認で開発者を待たせない
 
+開発者に判断を求めるツール:
+
+| 名前 | 引数 | 戻り | 主な失敗 | 正本 |
+| --- | --- | --- | --- | --- |
+| `ask_developer` | `questions` (1〜20 件。1 件は `text` (1〜2,000 字) を持つ) | 「開発者に渡しました。答えは、この会話への発言で届きます」 | 件数か字数が範囲の外 | `features/recap.md`「質問の受け取り」 |
+
+- `ask_developer` の説明は「開発者に判断を求める質問を 1 件ずつ渡します。渡した質問は、画面の右の「判断すること」と一覧の判断待ちに出ます。サブエージェントからは呼ばず、この会話で呼んでください」とする
+
+- `ask_developer` は、判断を求める質問を 1 件ずつ受け取る。受け取った質問は、ランナーが成功の結果を記録するときに質問の一覧に足す (`features/recap.md`「質問の受け取り」)。ツールの処理そのものは何も書かない
+- `ask_developer` は、答えを待たずにすぐ戻る。AI は続けて作業してもよく、番を終えてもよい。質問は、開発者が後で発言するか判断済みにするまで残る
+- `ask_developer` は issue を扱わない。上の「共通の決まり」のうち、issue についての決まりは当てない
+- `ask_developer` は `autoAllow` を真にする。直近と一覧の表示だけを変え、ファイルにも issue にも触れないので、許可の確認で開発者を待たせない
+- `report_needs_human` の `questions` も、成功の結果を記録するときに質問の一覧に足す (`features/recap.md`「質問の受け取り」)。精査・設計・実装の会話には `ask_developer` を渡さず、判断を求める先を `report_needs_human` の 1 つにする
+
+決定: 開発者が始めた会話では、判断を求める質問を `ask_developer` で受け取る。精査・設計・実装の会話では `report_needs_human` で受け取る。スレッドにはどちらも渡さない
+理由: 精査・設計・実装の会話は、判断を求めると issue を停止中にする決まりで、`report_needs_human` がその入口である。同じ会話に 2 つの入口を渡すと、どちらを使うかが AI の読み方で分かれ、issue が停止中にならないまま判断を待つことがある。開発者が始めた会話には issue の状態が無いので、記録だけをするツールを渡す。スレッドは、渡した質問を出す場所が無い (`features/recap.md`「判断の求め方の指示」)
+採らなかった案: すべての会話に `ask_developer` を渡す (精査・設計・実装の会話で、issue を止めずに判断を待つ経路ができる)。`report_needs_human` を開発者が始めた会話にも渡す (issue を持たない会話で、番号の引数と停止の決まりが当てはまらない)
+
 #### 会話の種類ごとに渡すツール
 
 | 会話の種類 (`conversations.kind`) | 渡すツール |
 | --- | --- |
-| `chat` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_conversation_stage` |
+| `chat` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_conversation_stage`、`ask_developer` |
 | `thread` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment` |
 | `triage` | `issue_get`、`issue_list`、`issue_update`、`issue_comment`、`report_triage`、`report_needs_human` |
 | `design` | `issue_get`、`issue_list`、`issue_create`、`issue_update`、`issue_comment`、`report_design`、`report_needs_human` |

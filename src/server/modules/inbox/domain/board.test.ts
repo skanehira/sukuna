@@ -8,7 +8,6 @@ describe("ボードのカラムと記号", () => {
     ["issue", "triage", "working", "flow_waiting", "prepare", "waiting"],
     ["issue", "design", "working", "working", "prepare", "working"],
     ["issue", "implementing", "working", "flow_waiting", "implementing", "waiting"],
-    ["issue", "implementing", "working", "summarizing", "implementing", "working"],
     ["issue", "ready", null, null, "waiting", "waiting"],
     ["issue", "done", null, null, "done", "done"],
     ["issue", "withdrawn", null, null, "done", "withdrawn"],

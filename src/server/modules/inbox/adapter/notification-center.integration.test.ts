@@ -318,7 +318,7 @@ describe("通知の一覧と消去", () => {
     f.event("c", 2, "turn_end");
     f.db
       .update(conversations)
-      .set({ lastSeq: 2, runState: "idle", recapSeq: 2 })
+      .set({ lastSeq: 2, runState: "idle" })
       .where(eq(conversations.id, "c"))
       .run();
     s.changed("c", "idle");

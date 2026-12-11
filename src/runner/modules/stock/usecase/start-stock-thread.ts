@@ -71,6 +71,7 @@ export async function startStockThread(
         projectId: source.projectId,
         cwd: source.cwd,
         worktreeId: source.worktreeId,
+        removedWorktreeId: source.removedWorktreeId ?? null,
         parentConversationId: source.id,
         title: Array.from(item.text.split(/\r?\n/, 1)[0] ?? "")
           .slice(0, 40)

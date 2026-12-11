@@ -86,7 +86,7 @@
 
 | 項目 | 決まり |
 | --- | --- |
-| 名前 | `issue-<番号>`。同じ名前の worktree かブランチがすでにあれば、`issue-<番号>-<k>` (k は 2 から、空いている最小の数) |
+| 名前 | `issue-<番号>`。同じ名前の worktree か手元のブランチがあれば、`issue-<番号>-<k>` (k は 2 から、空いている最小の数) にする。GitHub を使うプロジェクトでは、GitHub に同じ名前のブランチがあるときも `-<k>` を付ける |
 | ブランチ | `sukuna/issue-<番号>`。名前に `-<k>` を付けたときは、ブランチにも同じものを付ける。既存のブランチは使わず、新しく作る |
 | 元にするもの | GitHub を使うプロジェクトは `git fetch origin <既定ブランチ>` のあと `origin/<既定ブランチ>`、使わないプロジェクトは手元の既定ブランチ。取得に失敗したら手元の既定ブランチから作る |
 | 置き場所 | `features/worktree-terminal.md`「作る場所と名前」 |
@@ -94,10 +94,14 @@
 | 使い直し | その issue の実装の worktree (`origin = flow`、名前が `issue-` で始まる) で片付けていないもののうち、最後の `implementation_done` と `reopened_for_fix` より後に作ったものがあれば、新しく作らずに使う。作った時刻は `worktrees.id` (ULID) の時刻で比べる。作成時の Git 登録とフォルダを照合する |
 
 - 取得に失敗して手元から作っても、通知もメッセージも出さない。merge の前の rebase (「merge の手順」の 7) で既定ブランチの最新を取り込むためである
+- GitHub のブランチは、`git ls-remote -- origin refs/heads/<ブランチ>` で GitHub に問い合わせて読む。手元の追跡ブランチ (`refs/remotes/origin/<ブランチ>`) は数えない。GitHub でブランチを消しても、追跡ブランチは手元に残るためである (DESIGN.md「既知の制約」)。問い合わせは 5 秒で打ち切る
+- GitHub に問い合わせられなければ、その名前は使わずに次の `-<k>` を選ぶ。それより後の名前は、手元の worktree とブランチだけで決める。名前がずれても push はできる。一方、同じ名前のブランチが GitHub に残っていると push を断られ、PR を作れないためである
 - 作った直後に、リポジトリの直下の `.worktreeinclude` に当たるファイルのうち、git が無視するものだけを複製する。手順は `dev-impl` の SKILL.md「2.0 並列実行の可否と枠組み」と同じにする
 - 依存の導入などのセットアップは、アプリは行わない。対象のリポジトリの `docs/design/DESIGN.md` の手順に沿って、実装の AI が行う
 - `port_slot` は、そのプロジェクトの片付けていない実装の worktree が使っていない最小の数 (0 から) とする。AI は、対象のリポジトリの基準のポートに `port_slot` × 10 を足したポートで、検証のサーバーを起動する
-- 完了した issue を直させるとき (`features/pr-review.md`「merge の後に直させる」) は、上の名前の規則で新しい worktree を作る。前の worktree が残っていて名前が重なるときだけ `-<k>` が付く。merge 済みのブランチの上では直さない
+- 完了した issue を直させるとき (`features/pr-review.md`「merge の後に直させる」) は、上の名前の規則で新しい worktree を作る。merge 済みのブランチの上では直さない
+  - `-<k>` が付くのは、前の worktree が残っていて名前が重なるときと、前の PR のブランチが GitHub に残っているときである。後者は、開発者が GitHub で merge してブランチを消さなかったときに起こる
+  - AI が merge したときは、GitHub のブランチも消える (「merge の手順」の 4)。手元のブランチは片付けが消すので、名前は `issue-<番号>` のままになる
 
 ### 実装の AI の最初の指示
 
@@ -172,7 +176,7 @@ merge の手順 (GitHub を使うプロジェクト)
    - 直すのに設計書か受け入れ基準を変える必要があるときと、secrets の不足・権限・CI の実行環境の障害などコードでは直せないときは、作業をコミットしてから、理由を needs_human に書いて report_ci_failed で報告し、番を終える。
    - それ以外は、needs_human を付けずに report_ci_failed で報告する。停止中にしたと返ってきたら、番を終える。既定ブランチで先に落ちていた検査も、この PR の中で直す。テストの期待値を変えて通すのは、設計書と受け入れ基準に合わせるときだけにする。
    - 直すよう返ってきたら、原因を直し、全体の検証をもう 1 巡して green を確かめ、コミットして push する。そのあと report_ready_for_merge を呼び直し、返ってきた文に従う。
-4. report_stage (merge) を呼び、gh pr merge <PR の URL> --repo <リポジトリ名> --squash --match-head-commit <HEAD> で merge する。
+4. report_stage (merge) を呼び、gh pr merge <PR の URL> --repo <リポジトリ名> --squash --delete-branch --match-head-commit <HEAD> で merge する。
 5. gh pr view <PR の URL> --json state,mergeCommit で state が MERGED であることを確かめる。
 6. MERGED なら、指摘の issue と完了のコメントを書き、report_implementation_done で PR の URL と merge のコミットを報告する。
 7. ぶつかって merge できない (mergeable が CONFLICTING、mergeStateStatus が DIRTY か BEHIND) ときは、1 回だけ origin/<既定ブランチ> へ rebase し、全体の検証をもう 1 巡して green を確かめ、git push --force-with-lease で押し直す。そのあと report_ready_for_merge を rebased: true で呼び直し、返ってきた文に従う。2 回目もぶつかったら report_needs_human で報告する。
@@ -187,6 +191,10 @@ merge の手順 (GitHub を使わないプロジェクト)
 4. 既定ブランチが先に進んでいて fast-forward できなければ、2 と 3 を 1 回だけやり直す。それでも入れられないか、開かれている worktree の未コミットの変更とぶつかったら、report_needs_human で報告する。
 5. 入れたら、完了のコメントを書き、report_implementation_done で既定ブランチの新しい先頭のコミットを報告する。
 ```
+
+決定: GitHub を使うプロジェクトの merge では、`--delete-branch` で PR のブランチを GitHub から消す
+理由: 完了の片付けは手元の `sukuna/issue-<番号>` を消すので、merge の後に直させるときは同じ名前でブランチを作る。squash で merge した古いブランチが GitHub に残ると、新しいブランチの push は non-fast-forward で断られる。`--repo` を付けると gh は手元のブランチを消さない。手元のブランチは「worktree の片付け」が消す。merge できたのに gh が 0 以外で終わったときは、手順の 8 で state が MERGED であることを確かめて 6 へ進む
+採らなかった案: worktree の片付けでリモートのブランチも消す (片付けが GitHub への書き込みを持つことになる)
 
 ### 実装の段階の記録
 
@@ -435,8 +443,8 @@ AI の報告で、merge 前の確認を指定した issue (`issues.confirm_befor
 | CI の失敗で止めるか直させるかの判定と、区切りより後に直した周回の数え方 (「CI の失敗」の表) | ドメイン | `src/runner/modules/flow/domain/ci-failure.ts` | 作る |
 | 完了の報告と照らす PR の用意の報告の選び方 (「merge を確かめる PR」)。PR の用意の報告を数える既存の関数 (`implementationReady`) は、merge の許可と rebase の許可の引き継ぎも使うので変えず、別の関数を足す | ドメイン | `src/runner/modules/flow/domain/impl-history.ts` | 足す |
 | 完了と片付けと親の確かめ → issues, issue_events, worktrees, conversations。片付けで worktree を消したあとと、起動時の復旧で消し終えたあとに、ブランチを消す (`features/worktree-terminal.md`「ブランチを消す」) | ユースケース | `src/runner/modules/flow/usecase/complete-implementation.ts` | 足す |
-| ランナーの git の Port に、ブランチを開いている worktree を読む口、ブランチの先端で未 push を数える口、先端を条件にブランチを消す口を足す | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/runner-git.ts` | 足す |
-| worktree の作成と削除 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
+| ランナーの git の Port に、ブランチを開いている worktree を読む口、ブランチの先端で未 push を数える口、先端を条件にブランチを消す口を足す。設計の参照を作る口も含め、口の実物は画面のサーバーと同じ `createWorktreeGit` を使う | インフラ (git の Port) | `src/runner/modules/flow/domain/design-ports.ts`、`src/runner/modules/flow/domain/impl-ports.ts`、`src/runner/modules/workspace/adapter/git-cli.ts`、`src/runner/modules/flow/adapter/runner-git.ts` | 足す |
+| worktree の作成と削除、名前を決めるときに GitHub のブランチを問い合わせる口 (git の実行) | インフラ (git の Port) | `src/runner/modules/workspace/adapter/git-cli.ts` | 足す |
 | PR の状態の確認 (`gh pr view`) | インフラ (GitHub の Port) | `src/runner/modules/flow/adapter/gh-cli.ts` | 足す |
 
 - 評価の本体は `features/issue-flow.md` の `evaluate-project.ts` で、実装を始める判断だけを `impl-queue.ts` に置く

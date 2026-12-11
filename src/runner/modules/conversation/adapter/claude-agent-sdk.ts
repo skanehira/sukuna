@@ -40,7 +40,7 @@ export interface QueryLike extends AsyncIterable<unknown> {
 }
 export type SdkApi = {
   query(params: { prompt: string | AsyncIterable<SDKUserMessage>; options?: Options }): QueryLike;
-  forkSession(id: string, options: { dir: string }): Promise<{ sessionId: string }>;
+  forkSession(id: string, options?: { dir: string }): Promise<{ sessionId: string }>;
   resolveSettings?(options: {
     cwd: string;
   }): Promise<{ effective: { alwaysThinkingEnabled?: boolean } }>;
@@ -144,21 +144,22 @@ export class ClaudeAgentSdk implements AgentPort {
     };
     const server = createSdkMcpServer({
       name: "sukuna",
-      tools: params.appTools.map((appTool) =>
-        tool(
-          appTool.name,
-          appTool.description,
-          appTool.input,
-          async (value) => {
-            const result = await appTool.handler(value, params.context);
-            return {
-              content: [{ type: "text" as const, text: result.text }],
-              isError: result.isError,
-            };
-          },
-          { alwaysLoad: appTool.alwaysLoad },
-        ),
-      ),
+      tools: params.appTools.map((appTool) => {
+        const handler = async (value: unknown) => {
+          const result = await appTool.handler(value, params.context);
+          return {
+            content: [{ type: "text" as const, text: result.text }],
+            isError: result.isError,
+          };
+        };
+        return {
+          ...tool(appTool.name, appTool.description, appTool.input, handler, {
+            alwaysLoad: appTool.alwaysLoad,
+          }),
+          inputSchema: z.strictObject(appTool.input),
+          handler,
+        };
+      }),
     });
     const harness = harnessOptions(params.harness);
     const run = this.sdk.query({
@@ -380,6 +381,13 @@ export class ClaudeAgentSdk implements AgentPort {
   async fork(sessionId: string, { dir }: { dir: string }) {
     try {
       return ok(await this.sdk.forkSession(sessionId, { dir }));
+    } catch {
+      return this.forkAnywhere(sessionId);
+    }
+  }
+  private async forkAnywhere(sessionId: string) {
+    try {
+      return ok(await this.sdk.forkSession(sessionId));
     } catch (error) {
       return err({
         message: error instanceof Error ? error.message : "会話の分岐に失敗しました。",

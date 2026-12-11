@@ -26,7 +26,7 @@ test.beforeAll(() => {
   for (const [index, [id, title]] of conversations.entries()) {
     const at = Date.now() - index * 1000;
     db.prepare(
-      "INSERT INTO conversations (id, project_id, kind, cwd, title, run_state, last_seq, recap_seq, last_activity_at) VALUES (?, ?, 'chat', ?, ?, 'idle', 1, 1, ?)",
+      "INSERT INTO conversations (id, project_id, kind, cwd, title, run_state, last_seq, last_activity_at) VALUES (?, ?, 'chat', ?, ?, 'idle', 1, ?)",
     ).run(id, projectId, home, title, at);
     db.prepare(
       "INSERT INTO conversation_events (conversation_id, seq, type, payload, created_at) VALUES (?, 1, 'assistant_text', ?, ?)",

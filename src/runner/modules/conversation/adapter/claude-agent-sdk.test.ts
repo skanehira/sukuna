@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ClaudeAgentSdk, type QueryLike } from "./claude-agent-sdk";
 import { AsyncQueue } from "../../../../shared/async-queue";
-import type { Options, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  McpSdkServerConfigWithInstance,
+  Options,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import type { OpenParams } from "../domain/agent-port";
+
+type Transport = Parameters<McpSdkServerConfigWithInstance["instance"]["connect"]>[0];
 
 it.each(["success", "startup", "stream", "result"] as const)(
   "complete の %s をResultで返し作成済み実行を閉じる",
@@ -55,6 +62,64 @@ it.each(["success", "startup", "stream", "result"] as const)(
     });
   },
 );
+
+it("complete を会話から独立した記録なしの 1 番の呼び出しで行い、中断できる", async () => {
+  let captured: Options | undefined;
+  const source = new AbortController();
+  let closed = false;
+  const sdk = new ClaudeAgentSdk({
+    query: ({ options }) => {
+      captured = options;
+      const messages = new AsyncQueue<unknown>();
+      options?.abortController?.signal.addEventListener(
+        "abort",
+        () => {
+          messages.push({
+            type: "result",
+            subtype: "error_during_execution",
+            errors: ["中断した要約"],
+          });
+          messages.close();
+        },
+        { once: true },
+      );
+      return {
+        [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+        interrupt: async () => {},
+        stopTask: async () => {},
+        supportedCommands: async () => [],
+        close: () => {
+          closed = true;
+        },
+      };
+    },
+    forkSession: async () => ({ sessionId: "unused" }),
+  });
+  const result = sdk.complete({
+    purpose: "title",
+    model: "small",
+    provider: "claude",
+    prompt: "題名を付けて",
+    system: "system",
+    title: "会話の題名を要約",
+    signal: source.signal,
+  });
+  expect(captured).toMatchObject({
+    model: "haiku",
+    title: "会話の題名を要約",
+    tools: [],
+    settingSources: [],
+    persistSession: false,
+    maxTurns: 1,
+    effort: "low",
+  });
+  source.abort();
+  const settled = await result;
+  expect({ error: settled.isErr() ? settled.error : undefined, closed }).toEqual({
+    error: { message: "中断した要約" },
+    closed: true,
+  });
+});
 
 it("SDK の実行で再開設定と保存期間を渡し、入力・質問・許可・バックグラウンド停止を通す", async () => {
   const captured: { prompt?: AsyncIterable<SDKUserMessage>; options?: Options } = {};
@@ -284,6 +349,77 @@ it("確認なしで使わせるアプリのツールだけを options.allowedToo
     onPermission: () => Promise.resolve({ behavior: "allow" }),
   });
   expect(options?.allowedTools).toEqual(["mcp__sukuna__example_read"]);
+  session.close();
+});
+
+it("アプリのツールは最上位に余分なキーを付けた呼び出しを断ってハンドラを呼ばず、キーの揃った呼び出しはハンドラに渡す", async () => {
+  let options: Options | undefined;
+  const messages = new AsyncQueue<unknown>();
+  const sdk = new ClaudeAgentSdk({
+    query: (args) => {
+      options = args.options;
+      return {
+        [Symbol.asyncIterator]: () => messages[Symbol.asyncIterator](),
+        interrupt: () => Promise.resolve(),
+        stopTask: () => Promise.resolve(),
+        supportedCommands: () => Promise.resolve([]),
+        close: () => messages.close(),
+      };
+    },
+    forkSession: () => Promise.resolve({ sessionId: "fork" }),
+  });
+  const received: unknown[] = [];
+  const session = sdk.open({
+    provider: "claude",
+    sessionId: "session",
+    resume: false,
+    cwd: "/repo",
+    model: null,
+    permissionMode: "default",
+    appendSystemPrompt: "",
+    appTools: [
+      {
+        name: "example_ask",
+        description: "質問を渡す架空のツール",
+        input: { text: z.string() },
+        alwaysLoad: true,
+        handler: (input) => {
+          received.push(input);
+          return Promise.resolve({ text: "渡しました", isError: false });
+        },
+      },
+    ],
+    context: { conversationId: "c", projectId: "p", issueId: null },
+    onQuestion: () => Promise.resolve({}),
+    onPermission: () => Promise.resolve({ behavior: "allow" }),
+  });
+  const server = options?.mcpServers?.sukuna;
+  if (server?.type !== "sdk") throw new Error("アプリのツールのサーバーがありません。");
+  const sent: { id?: unknown; result?: { isError?: boolean } }[] = [];
+  const transport: Transport = {
+    start: () => Promise.resolve(),
+    send: (message) => {
+      sent.push(message as (typeof sent)[number]);
+      return Promise.resolve();
+    },
+    close: () => Promise.resolve(),
+  };
+  await server.instance.connect(transport);
+  const call = async (id: number, args: unknown) => {
+    transport.onmessage?.({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "example_ask", arguments: args },
+    });
+    await expect.poll(() => sent.find((message) => message.id === id)).toBeDefined();
+    return sent.find((message) => message.id === id)?.result?.isError;
+  };
+
+  const results = [await call(1, { text: "a" }), await call(2, { text: "b", note: "x" })];
+
+  expect({ results, received }).toEqual({ results: [false, true], received: [{ text: "a" }] });
+  await server.instance.close();
   session.close();
 });
 
@@ -727,5 +863,44 @@ describe("ステータスラインの値", () => {
     for (const timer of timers.filter(({ ms }) => ms === 10_000)) await timer.fire();
     expect(await pending).toEqual({ error: { message } });
     run.session.close();
+  });
+});
+
+it("（US-021）作業場所が変わった会話でも、作業ディレクトリのフォルダに記録が無ければ、フォルダを指定せずに探し直して分岐する", async () => {
+  const calls: { id: string; options: { dir?: string } | undefined }[] = [];
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("使わない");
+    },
+    forkSession: async (id, options) => {
+      calls.push({ id, options });
+      if (options?.dir) throw new Error("Session session not found");
+      return { sessionId: "forked" };
+    },
+  });
+
+  const forked = await sdk.fork("session", { dir: "/repo" });
+
+  expect({ forked: forked._unsafeUnwrap(), calls }).toEqual({
+    forked: { sessionId: "forked" },
+    calls: [
+      { id: "session", options: { dir: "/repo" } },
+      { id: "session", options: undefined },
+    ],
+  });
+});
+
+it("フォルダを指定せずに探し直しても分岐できなければ、探し直したときの文で失敗を返す", async () => {
+  const sdk = new ClaudeAgentSdk({
+    query: () => {
+      throw new Error("使わない");
+    },
+    forkSession: async (_id, options) => {
+      throw new Error(options?.dir ? "フォルダに無い" : "どこにも無い");
+    },
+  });
+
+  expect((await sdk.fork("session", { dir: "/repo" }))._unsafeUnwrapErr()).toEqual({
+    message: "どこにも無い",
   });
 });

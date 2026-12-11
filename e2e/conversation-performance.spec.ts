@@ -31,8 +31,8 @@ const test = base.extend<{ workload: { ids: string[]; counts: () => number[] } }
         ).run(project, "キー応答の測定", directory);
         const add = db.prepare(`
           INSERT INTO conversations
-            (id,project_id,kind,cwd,title,last_seq,last_read_seq,recap_seq,last_activity_at)
-          VALUES(?,?,'chat',?,?,?,?,?,?)
+            (id,project_id,kind,cwd,title,last_seq,last_read_seq,last_activity_at)
+          VALUES(?,?,'chat',?,?,?,?,?)
         `);
         for (const [index, id] of ids.entries()) {
           const seq = index === 0 ? 1 : 0;
@@ -41,7 +41,6 @@ const test = base.extend<{ workload: { ids: string[]; counts: () => number[] } }
             project,
             directory,
             index === 0 ? title : `負荷 ${index}`,
-            seq,
             seq,
             seq,
             Date.now(),

@@ -1,12 +1,9 @@
 import { dirname, join } from "node:path";
 import { err, ok } from "neverthrow";
 import { issueConflict, type IssueDataRepository } from "../../../../shared/issue/ports";
-import {
-  designApprovalEventSchema,
-  designEvents,
-  designReflectedEventSchema,
-} from "../../../../shared/api/design";
+import { reflectedDesignHead, submittedDesignHead } from "../../../../shared/api/design";
 import { worktreeSafety } from "../../../../shared/workspace/worktree-safety";
+import { removeWorktreeBranch } from "../../../../shared/workspace/worktree-branch";
 import type { ConversationRuntime } from "../../conversation/usecase/runtime";
 import { activeStates } from "../../conversation/usecase/runtime";
 import type { IssueNoticePort, IssueRepositoryPort } from "../domain/ports";
@@ -52,13 +49,19 @@ const unapproved = err({
 });
 const closed = (record: StageSnapshot) => ["done", "withdrawn"].includes(record.issue.state);
 
-function reflectedDesignHead(record: StageSnapshot) {
-  const history = designEvents(record.events);
-  const reflected = designReflectedEventSchema.safeParse(history.reflected?.payload);
-  const approval = designApprovalEventSchema.safeParse(history.approval?.payload);
-  return reflected.success && reflected.data.mode === "direct" && approval.success
-    ? approval.data.headCommit
-    : undefined;
+function issuePrUrls(record: StageSnapshot) {
+  const urls = record.events.flatMap((event) => {
+    const payload = event.payload as { prUrl?: string | null; previousPrUrl?: string | null };
+    if (event.type === "reopened_for_fix" && payload.previousPrUrl) return [payload.previousPrUrl];
+    if (
+      ["ready_for_merge", "implementation_done", "design_pr_created"].includes(event.type) &&
+      payload.prUrl
+    )
+      return [payload.prUrl];
+    return [];
+  });
+  if (record.issue.prUrl) urls.push(record.issue.prUrl);
+  return [...new Set(urls)];
 }
 
 type CleanupPayload = { worktreeId?: string; awaitingTerminal?: boolean } | null;
@@ -201,7 +204,11 @@ export function createImplementationCompletion(deps: {
       if (record.events.some((event) => isKept(event, tree.id))) continue;
       const design = tree.branch.startsWith("sukuna/design-");
       try {
-        await removeOrKeep(record, tree, design ? reflectedDesignHead(record) : verifiedHead);
+        await removeOrKeep(
+          record,
+          tree,
+          design ? reflectedDesignHead(record.events) : verifiedHead,
+        );
       } catch (error) {
         if (design && issue.state === "withdrawn") deps.designCleanupFailed(issue.id, error);
         else logFailure(error, issue.id);
@@ -223,6 +230,32 @@ export function createImplementationCompletion(deps: {
     return terminals.available ? ("owned" as const) : ("awaiting_terminal" as const);
   }
 
+  async function removeBranch(
+    record: StageSnapshot,
+    tree: ImplementationTree,
+    published: string[],
+  ): Promise<{ retainedBranch?: string }> {
+    const { project, issue } = record;
+    const designHead = tree.branch.startsWith("sukuna/design-")
+      ? submittedDesignHead(record.events)
+      : undefined;
+    const outcome = await removeWorktreeBranch(
+      git,
+      project,
+      { path: tree.path, branch: tree.branch, branchCreated: true },
+      {
+        published: async (tip) =>
+          published.includes(tip) || !project.usesGithub
+            ? published
+            : [...published, ...(await git.mergedPrHeads(project.path, issuePrUrls(record)))],
+        beforeDelete: designHead
+          ? () => git.keepDesignHead(project.path, issue.id, designHead)
+          : undefined,
+      },
+    );
+    return outcome.kept ? { retainedBranch: outcome.kept.name } : {};
+  }
+
   async function removeOrKeep(
     record: StageSnapshot,
     tree: ImplementationTree,
@@ -237,6 +270,7 @@ export function createImplementationCompletion(deps: {
       return;
     }
     const stillClosed = () => currentClosed(record);
+    const published = verifiedHead ? [verifiedHead] : [];
     const append = (
       type: "worktree_kept" | "worktree_removed",
       payload: object,
@@ -250,7 +284,6 @@ export function createImplementationCompletion(deps: {
         return repo.append(issue.id, type, {
           worktreeId: tree.id,
           path: tree.path,
-          ...(removed && design ? { retainedBranch: tree.branch } : {}),
           ...payload,
         });
       }, lease.value);
@@ -277,7 +310,7 @@ export function createImplementationCompletion(deps: {
         tree.cleanupPath && git.owns(tree.cleanupPath, identity) ? tree.cleanupPath : tree.path;
       if (!git.owns(physical, identity)) {
         if (tree.cleanupPath && !git.registrationExists(identity))
-          return append("worktree_removed", {}, true);
+          return append("worktree_removed", await removeBranch(record, tree, published), true);
         if (design && !git.registrationExists(identity)) {
           const exists = await git.exists(physical);
           const listed = await git.list(project.path);
@@ -287,7 +320,7 @@ export function createImplementationCompletion(deps: {
             listed.isOk() &&
             !listed.value.some((entry) => entry.path === physical)
           )
-            return append("worktree_removed", {}, true);
+            return append("worktree_removed", await removeBranch(record, tree, published), true);
         }
         return kept();
       }
@@ -306,25 +339,13 @@ export function createImplementationCompletion(deps: {
         return;
       }
       if (status.value.branch !== tree.branch) return kept(physical);
-      const urls = record.events.flatMap((event) => {
-        const payload = event.payload as { prUrl?: string | null; previousPrUrl?: string | null };
-        if (event.type === "reopened_for_fix" && payload.previousPrUrl)
-          return [payload.previousPrUrl];
-        if (
-          ["ready_for_merge", "implementation_done", "design_pr_created"].includes(event.type) &&
-          payload.prUrl
-        )
-          return [payload.prUrl];
-        return [];
-      });
-      if (issue.prUrl) urls.push(issue.prUrl);
-      const mergedPrHeads = verifiedHead ? [verifiedHead] : [];
+      const mergedPrHeads = [...published];
       if (
         project.usesGithub &&
         status.value.unpushedCount > 0 &&
         !mergedPrHeads.includes(status.value.head)
       )
-        mergedPrHeads.push(...(await git.mergedPrHeads(project.path, [...new Set(urls)])));
+        mergedPrHeads.push(...(await git.mergedPrHeads(project.path, issuePrUrls(record))));
       const safety = (current = status.value) =>
         worktreeSafety({
           main: false,
@@ -413,7 +434,8 @@ export function createImplementationCompletion(deps: {
         await protection.value.release();
       }
       const pendingLocks = trees.forCleanup(project.id, tree.id)?.cleanupLocks;
-      if (cleanupRemoved && pendingLocks?.length === 0) append("worktree_removed", {}, true);
+      if (cleanupRemoved && pendingLocks?.length === 0)
+        append("worktree_removed", await removeBranch(record, tree, mergedPrHeads), true);
     } finally {
       lease.value.release();
       if (retry && !runtime.closing && stillClosed()) deps.schedule(project.id);
@@ -589,6 +611,14 @@ export function createImplementationCompletion(deps: {
           continue;
         }
         const result = await git.recoverOwned(record.project, tree);
+        const branch =
+          result.state === "removed"
+            ? await removeBranch(
+                record,
+                tree,
+                [reflectedDesignHead(record.events)].filter((head): head is string => !!head),
+              )
+            : {};
         repo.transaction(() => {
           if (!currentClosed(record)) return;
           const now = repo.now();
@@ -602,9 +632,7 @@ export function createImplementationCompletion(deps: {
               repo.append(tree.issueId, "worktree_removed", {
                 worktreeId: tree.id,
                 path: tree.path,
-                ...(tree.branch.startsWith("sukuna/design-")
-                  ? { retainedBranch: tree.branch }
-                  : {}),
+                ...branch,
               });
             return;
           }

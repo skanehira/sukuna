@@ -24,8 +24,6 @@ function implementing(backgroundWait: BackgroundWait | null): InboxProject {
     resetsAt: null,
     lastSeq: 6,
     lastReadSeq: 3,
-    recapSeq: 3,
-    recapFailedAt: null,
     lastActivityAt: 100,
     closedAt: null,
     stage: null,
@@ -125,14 +123,6 @@ it.each([
     );
   },
 );
-
-it("番の終わりのあとに記録が足されて最後の番号が進んでも、番ごとの更新が最後の番の終わりまで済んでいれば、応答をまとめている行にしない", () => {
-  const project = implementing(null);
-
-  const row = refreshRow(project, project.issues[0]!, deps, false);
-
-  expect(row).toEqual(issueRow({ reason: "flow_waiting", status: "開始を待っています" }));
-});
 
 it("番の終わりのあとに足されたタスクの集合の記録は、会話の行を未読にしない", () => {
   const project = implementing(null);

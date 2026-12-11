@@ -9,7 +9,6 @@ export const reasonSchema = z.enum([
   "permission",
   "failed",
   "usage_limited",
-  "summarizing",
   "turn_ended",
   "stopped_by_user",
   "restarted",

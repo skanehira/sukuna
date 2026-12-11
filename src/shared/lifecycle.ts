@@ -64,6 +64,7 @@ export const closedWorktreeSchema = z.object({
   name: z.string(),
   result: z.enum(["removed", "shared", "blocked", "unknown"]),
   message: z.string().nullable(),
+  keptBranch: z.object({ name: z.string(), message: z.string() }).nullable(),
 });
 export const closedConversationSchema = z.object({
   closedAt: z.number(),

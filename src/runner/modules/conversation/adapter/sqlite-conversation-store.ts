@@ -26,6 +26,7 @@ import {
 import { readPublicConversation } from "../../../../shared/conversation/sqlite-public-conversation";
 import { wasQuestionSuperseded } from "../../../../shared/conversation/sqlite-question";
 import { provisionalTitle } from "../domain/title";
+import { receivedQuestions, type QuestionToolUse } from "../../../../shared/recap/tool-questions";
 import {
   readWorkspaceSwitchReceipt,
   writeWorkspaceSwitchReceipt,
@@ -60,11 +61,12 @@ import type {
   ProjectRunReservation,
   ReleaseCleanupFailure,
   SendResult,
+  WorktreeRestoreTarget,
 } from "../domain/conversation-store";
 const acceptedInputPrefix = "runner-accepted-input:";
 const firstUserMessage =
   "NOT EXISTS (SELECT 1 FROM conversation_events u WHERE u.conversation_id=? AND u.type='user_message' AND u.seq<? AND NOT EXISTS (SELECT 1 FROM conversation_events r WHERE r.conversation_id=u.conversation_id AND r.type='retracted' AND json_extract(r.payload, '$.seq')=u.seq))";
-const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, provider, session_id AS sessionId, cwd, worktree_id AS worktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
+const selectConversation = `SELECT id, project_id AS projectId, kind, issue_id AS issueId, parent_conversation_id AS parentConversationId, COALESCE(title, '') AS title, provider, session_id AS sessionId, cwd, worktree_id AS worktreeId, removed_worktree_id AS removedWorktreeId, run_state AS runState, stop_reason AS stopReason, resets_at AS resetsAt, last_seq AS lastSeq, last_activity_at AS lastActivityAt, background_tasks AS backgroundTasks, closed_at AS closedAt FROM conversations`;
 export class SqliteConversationStore implements ConversationStore {
   private sqlite: Database.Database;
   private stateDirectory: string;
@@ -231,11 +233,122 @@ export class SqliteConversationStore implements ConversationStore {
     return (
       this.sqlite
         .prepare(
-          "UPDATE conversations SET cwd=?,worktree_id=? WHERE id=? AND cwd=? AND worktree_id IS ?",
+          "UPDATE conversations SET cwd=?,worktree_id=?,removed_worktree_id=NULL WHERE id=? AND cwd=? AND worktree_id IS ?",
         )
         .run(target.cwd, target.worktreeId, current.id, expected.cwd, expected.worktreeId)
-        .changes === 1
+        .changes === 1 && this.clearThreadMarks(current)
     );
+  }
+  private clearThreadMarks(conversation: Conversation) {
+    if (conversation.removedWorktreeId)
+      this.sqlite
+        .prepare(
+          "UPDATE conversations SET removed_worktree_id=NULL WHERE parent_conversation_id=? AND removed_worktree_id=?",
+        )
+        .run(conversation.id, conversation.removedWorktreeId);
+    return true;
+  }
+  restoreTarget(id: string): WorktreeRestoreTarget | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT c.id, c.project_id AS projectId, c.cwd, c.worktree_id AS worktreeId, c.removed_worktree_id AS removedWorktreeId,
+          p.path AS projectPath, p.default_branch AS defaultBranch, p.uses_github AS usesGithub,
+          w.path AS removedPath
+        FROM conversations c JOIN projects p ON p.id = c.project_id
+        LEFT JOIN worktrees w ON w.id = c.removed_worktree_id
+        WHERE c.id = ? AND c.removed_worktree_id IS NOT NULL AND p.removed_at IS NULL`,
+      )
+      .get(id) as
+      | {
+          id: string;
+          projectId: string;
+          cwd: string;
+          worktreeId: string | null;
+          removedWorktreeId: string;
+          projectPath: string;
+          defaultBranch: string;
+          usesGithub: number;
+          removedPath: string | null;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      conversation: {
+        id: row.id,
+        projectId: row.projectId,
+        cwd: row.cwd,
+        worktreeId: row.worktreeId,
+        removedWorktreeId: row.removedWorktreeId,
+      },
+      project: {
+        id: row.projectId,
+        path: row.projectPath,
+        defaultBranch: row.defaultBranch,
+        usesGithub: row.usesGithub === 1,
+      },
+      removedPath: row.removedPath,
+    };
+  }
+  clearRemovedWorktree(id: string): void {
+    this.sqlite.prepare("UPDATE conversations SET removed_worktree_id=NULL WHERE id=?").run(id);
+  }
+  liveWorktreeAt(projectId: string, path: string): { id: string } | null {
+    return (
+      (this.sqlite
+        .prepare("SELECT id FROM worktrees WHERE project_id=? AND path=? AND removed_at IS NULL")
+        .get(projectId, path) as { id: string } | undefined) ?? null
+    );
+  }
+  markWorktreeRemoved(id: string, now: number): void {
+    this.sqlite
+      .prepare("UPDATE worktrees SET removed_at=? WHERE id=? AND removed_at IS NULL")
+      .run(now, id);
+  }
+  addRestoredWorktree(record: { id: string; projectId: string; path: string; branch: string }) {
+    try {
+      this.sqlite
+        .prepare(
+          "INSERT INTO worktrees (id, project_id, path, branch, branch_created, origin) VALUES (?, ?, ?, ?, 1, 'user')",
+        )
+        .run(record.id, record.projectId, record.path, record.branch);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "SQLITE_CONSTRAINT_UNIQUE")
+        return false;
+      throw error;
+    }
+  }
+  returnRestoredConversations(input: {
+    worktreeId: string;
+    path: string;
+    projectPath: string;
+    removedWorktreeId: string;
+    conversationId: string;
+  }): string[] | null {
+    return this.transaction(() => {
+      const live = this.sqlite
+        .prepare("SELECT 1 FROM worktrees WHERE id=? AND removed_at IS NULL")
+        .get(input.worktreeId);
+      if (!live) return null;
+      return (
+        this.sqlite
+          .prepare(
+            `UPDATE conversations SET cwd=?, worktree_id=?, removed_worktree_id=NULL
+            WHERE removed_worktree_id=? AND worktree_id IS NULL AND cwd=?
+              AND (id=? OR run_state NOT IN ('working','waiting_answer','waiting_permission'))
+            RETURNING id`,
+          )
+          .all(
+            input.path,
+            input.worktreeId,
+            input.removedWorktreeId,
+            input.projectPath,
+            input.conversationId,
+          ) as { id: string }[]
+      )
+        .map((row) => row.id)
+        .sort();
+    });
   }
   workspaceSwitchSettled(attempt: WorkspaceSwitchAttempt, now: number): boolean {
     return readWorkspaceSwitchReceipt(this.sqlite, attempt, now) !== null;
@@ -309,7 +422,7 @@ export class SqliteConversationStore implements ConversationStore {
       () => {
         this.sqlite
           .prepare(
-            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, cwd, worktree_id, run_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO conversations (id, project_id, kind, issue_id, parent_conversation_id, title, provider, session_id, cwd, worktree_id, removed_worktree_id, run_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             c.id,
@@ -322,6 +435,7 @@ export class SqliteConversationStore implements ConversationStore {
             c.sessionId,
             c.cwd,
             c.worktreeId,
+            c.removedWorktreeId ?? null,
             c.runState,
           );
       },
@@ -477,6 +591,22 @@ export class SqliteConversationStore implements ConversationStore {
         )
         .get(id, toolUseId),
     );
+  }
+  addToolQuestions(id: string, result: StoredEvent): boolean {
+    if (result.type !== "tool_result") return false;
+    const use = this.sqlite
+      .prepare(
+        "SELECT seq, payload FROM conversation_events WHERE conversation_id = ? AND type = 'tool_use' AND json_extract(payload, '$.tool_use_id') = ? ORDER BY seq DESC LIMIT 1",
+      )
+      .get(id, result.payload.tool_use_id) as { seq: number; payload: string } | undefined;
+    if (!use) return false;
+    const texts = receivedQuestions(JSON.parse(use.payload) as QuestionToolUse, result.payload);
+    const insert = this.sqlite.prepare(
+      "INSERT INTO questions (id, conversation_id, seq, kind, text, answered) VALUES (?, ?, ?, 'text', ?, 0)",
+    );
+    for (const [index, text] of texts.entries())
+      insert.run(`${id}:${use.seq}:${index}`, id, use.seq, text);
+    return texts.length > 0;
   }
   subagentStarts(id: string, taskId: string): { agentToolUseId: string | null }[] {
     return this.sqlite

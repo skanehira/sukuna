@@ -189,6 +189,20 @@ export function designEvents(events: DesignEvent[]) {
   };
 }
 
+export function submittedDesignHead(events: DesignEvent[]) {
+  const submitted = designSubmittedSchema.safeParse(designEvents(events).submission?.payload);
+  return submitted.success ? submitted.data.headCommit : undefined;
+}
+
+export function reflectedDesignHead(events: DesignEvent[]) {
+  const history = designEvents(events);
+  const reflected = designReflectedEventSchema.safeParse(history.reflected?.payload);
+  const approval = designApprovalEventSchema.safeParse(history.approval?.payload);
+  return reflected.success && reflected.data.mode === "direct" && approval.success
+    ? approval.data.headCommit
+    : undefined;
+}
+
 export function designConflictWait(events: DesignEvent[]) {
   const origin = events.findLast((event) => {
     if (event.type !== "state_changed") return false;
