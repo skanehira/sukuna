@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { formatStageElapsed } from "../../../shared/activity/stage";
 import { formatElapsed } from "../../../shared/inbox/elapsed";
 import type { CardSign, ColumnName, InboxCard, InboxResponse } from "../../../shared/inbox/schema";
+import { MarkdownInline } from "../../items/MarkdownBlock";
 import { WorkingMark, type MotionPreference, type Schedule } from "../working-line";
 import type { BoardColumnView, BoardItem } from "./Board";
 
@@ -182,7 +183,7 @@ function CardContent({
             ●
           </span>
         ) : null}
-        <span>{card.title}</span>
+        <MarkdownInline source={card.title} />
       </div>
       {priority || env.showProject ? (
         <div className="mt-[3px] flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] leading-[18px] text-muted">

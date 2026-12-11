@@ -419,6 +419,28 @@ function blocks(source: string, query: string | null): ReactNode[] {
   return marked(parts, query);
 }
 
+const inlineMarkdown = markdown.configure({
+  parseBlock: [
+    {
+      name: "InlineText",
+      before: "IndentedCode",
+      parse(context, { text }) {
+        const from = context.lineStart;
+        const parts = context.parser.parseInline(text, from);
+        context.addElement(context.elt("Paragraph", from, from + text.length, parts));
+        context.nextLine();
+        return true;
+      },
+    },
+  ],
+});
+
+export function MarkdownInline({ source }: { source: string }) {
+  const text = source.replace(/\r\n?|\n/g, " ");
+  const line = inlineMarkdown.parse(text).topNode.firstChild;
+  return <span>{line ? children(line, text, null) : text}</span>;
+}
+
 export function MarkdownBlock({
   source,
   query = null,
