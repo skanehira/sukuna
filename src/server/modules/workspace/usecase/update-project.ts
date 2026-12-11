@@ -1,6 +1,6 @@
 import { err, ok, type Result } from "neverthrow";
 import { claudeModels } from "../../../../shared/provider";
-import type { ProjectPatch, ProjectSettings } from "../../../../shared/api/project";
+import type { ProjectPatchRequest, ProjectSettings } from "../../../../shared/api/project";
 import {
   invalidProjectName,
   projectNameTaken,
@@ -12,7 +12,7 @@ import {
 
 export async function updateProject(
   id: string,
-  input: ProjectPatch,
+  { expectedProvider, ...input }: ProjectPatchRequest,
   deps: ProjectDependencies,
 ): Promise<Result<ProjectSettings, ProjectError>> {
   const first = deps.repository.find(id);
@@ -27,8 +27,10 @@ export async function updateProject(
           github.reason ?? "GitHub を使うには、origin に GitHub のリポジトリを指定してください。",
       });
   }
-  if (!Object.keys(input).length) return ok(deps.repository.settings(first));
+  const hasUpdate = Object.keys(input).length > 0;
+  if (!hasUpdate && expectedProvider === undefined) return ok(deps.repository.settings(first));
   const validateBranch = input.defaultBranch !== undefined || input.usesGithub !== undefined;
+  let providerSupportVerified = false;
   for (;;) {
     const project = deps.repository.find(id);
     if (project?.removedAt !== null) return err(projectNotFound);
@@ -37,9 +39,14 @@ export async function updateProject(
     const validBranch =
       !validateBranch || (await deps.git.hasBranch(project.path, defaultBranch, usesGithub));
     const result = deps.transaction(
-      (): Result<{ settings: ProjectSettings; providerChanged: boolean }, ProjectError> | null => {
+      (): Result<ProjectSettings, ProjectError> | "retry_branch" | "verify_runner" => {
         const latest = deps.repository.find(id);
         if (latest?.removedAt !== null) return err(projectNotFound);
+        if (expectedProvider !== undefined && expectedProvider !== latest.provider)
+          return err({
+            code: "conflict",
+            message: "プロバイダーが変更されました。モデルを選び直してください。",
+          });
         const provider = input.provider ?? latest.provider;
         if (input.model !== undefined && input.model !== null) {
           const valid =
@@ -64,7 +71,7 @@ export async function updateProject(
           validateBranch &&
           (updated.usesGithub !== usesGithub || updated.defaultBranch !== defaultBranch)
         )
-          return null;
+          return "retry_branch";
         if (input.name !== undefined && deps.repository.nameTaken(input.name, id))
           return err(projectNameTaken);
         if (!updated.usesGithub && updated.designMergeMode === "pr")
@@ -79,16 +86,21 @@ export async function updateProject(
               ? "指定された既定ブランチが手元にも origin にもありません。"
               : "指定された既定ブランチが手元にありません。",
           });
-        deps.repository.update(id, patch);
-        return ok({
-          settings: deps.repository.settings(updated),
-          providerChanged: provider !== latest.provider,
-        });
+        if (provider === "codex" && latest.provider !== provider && !providerSupportVerified)
+          return "verify_runner";
+        const saved = hasUpdate ? deps.repository.update(id, patch) : latest;
+        return ok(deps.repository.settings(saved));
       },
     );
-    if (result === null) continue;
+    if (result === "retry_branch") continue;
+    if (result === "verify_runner") {
+      const support = await deps.verifyProviderSupport();
+      if (support.isErr()) return err(support.error);
+      providerSupportVerified = true;
+      continue;
+    }
     if (result.isErr()) return err(result.error);
-    await deps.changed(id, result.value.providerChanged);
-    return ok(result.value.settings);
+    if (hasUpdate) await deps.changed(id);
+    return result;
   }
 }

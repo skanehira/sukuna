@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,8 @@ import type { OpenedDatabase } from "../../../../shared/db/open";
 import { createGhRunner, type GhRunner } from "../../../../shared/gh/gh-runner";
 import { projectStopResponseSchema, providerModelsPath } from "../../../../shared/ipc";
 import { reserveProjectActivity } from "../../../../shared/project/sqlite-project-run-activity";
-import { runnerUnavailable } from "../../../runner-link";
+import { providerModelsSchema } from "../../../../shared/provider";
+import { runnerUnavailable, type RunnerLink } from "../../../runner-link";
 import { createProjectGithub } from "../../issue/adapter/gh-cli";
 import type { DirectoryEntry, DirectoryListing } from "../domain/path-candidates";
 import type { ProjectDependencies } from "../domain/project-settings";
@@ -24,6 +26,11 @@ import {
   type DirectoryReader,
   type ReadWait,
 } from "./directory-reader";
+
+const updateRunnerMessage = "ランナーを更新してから、プロバイダーを Codex に変更してください。";
+const runnerError = z.object({
+  error: z.object({ code: z.literal("runner_unavailable"), message: z.string() }),
+});
 
 async function listDirectories(reader: DirectoryReader, path: string): Promise<DirectoryListing> {
   const listing = await readDirectoryItems(reader, path);
@@ -43,8 +50,8 @@ async function listDirectories(reader: DirectoryReader, path: string): Promise<D
 }
 
 type Options = {
-  runner(): { forward(method: string, path: string, input?: unknown): Promise<Response> };
-  changed(projectId: string, providerChanged?: boolean): void;
+  runner(): Pick<RunnerLink, "forward">;
+  changed(projectId: string): void;
   notifications?: ProjectDependencies["notifications"];
   git?: ProjectGit;
   gh?: GhRunner;
@@ -106,8 +113,20 @@ export function createProjectDependencies(
     },
     notifications: options.notifications,
     models: (provider) => options.runner().forward("GET", providerModelsPath(provider)),
-    async changed(id, providerChanged) {
-      options.changed(id, providerChanged);
+    async verifyProviderSupport() {
+      const response = await options
+        .runner()
+        .forward("GET", providerModelsPath("claude"), undefined, {
+          missingRouteMessage: updateRunnerMessage,
+        });
+      const body: unknown = await response.json().catch(() => undefined);
+      if (response.ok && providerModelsSchema.safeParse(body).success) return ok(undefined);
+      if (response.status === 503)
+        return err(runnerError.safeParse(body).data?.error ?? runnerUnavailable);
+      return err({ code: "runner_unavailable", message: updateRunnerMessage });
+    },
+    async changed(id) {
+      options.changed(id);
       await options
         .runner()
         .forward("POST", "/flow/notify", { project_id: id })

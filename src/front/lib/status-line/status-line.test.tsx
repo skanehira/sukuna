@@ -359,8 +359,11 @@ describe("ステータス行", () => {
       seq: 1,
       type: "usage_windows",
       payload: {
-        providers: ["claude"],
-        windows: { claude: { ...windows, fiveHour: { percent: 36, resetsAt: null } }, codex: null },
+        providers: ["claude", "codex"],
+        windows: {
+          claude: { ...windows, fiveHour: { percent: 36, resetsAt: null } },
+          codex: { ...windows, fiveHour: { percent: 52, resetsAt: null }, sevenDay: null },
+        },
       },
     });
     const received = status();
@@ -369,7 +372,7 @@ describe("ステータス行", () => {
     await act(async () => realtime.onopen?.());
     await waitFor(() => expect(status()).toBe("NORMAL7d:90%"));
     expect({ received, reads: reads() }).toEqual({
-      received: "NORMAL5h:36%, 7d:78% →12/6 16:00",
+      received: "NORMALclaude 5h:36%, 7d:78% →12/6 16:00 | codex 5h:52%",
       reads: 3,
     });
   });

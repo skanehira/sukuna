@@ -26,6 +26,7 @@ test.prop([editable])("設定の欄の値を変えずに保存すると、元と
     id: "fixture",
     path: "/tmp/fixture",
     flowPaused: false,
+    settingsRevision: 0,
     globalFlowPaused: false,
     stopTargetCount: 0,
   };

@@ -13,7 +13,7 @@ import type {
   ConversationEventsPage,
   ConversationQueueItem,
 } from "../../../../shared/conversation/api";
-import { afterAll, afterEach, expect, it } from "vite-plus/test";
+import { afterAll, afterEach, expect, it, vi } from "vite-plus/test";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { err, ok } from "neverthrow";
@@ -32,6 +32,7 @@ import type {
   OpenParams,
 } from "../../../../runner/modules/conversation/domain/agent-port";
 import type { Clock } from "../../../../runner/modules/conversation/domain/clock";
+import { ProviderRouter } from "../../../../runner/modules/conversation/adapter/provider-router";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import { startRunnerApp } from "../../../../runner/app";
 import { createApp } from "../../../app";
@@ -125,6 +126,7 @@ class RunnerClock implements Clock {
 async function fixture(
   script: AgentScript = { rules: [], fallback: [{ text: "受け取りました" }, { hold: true }] },
   ipcClock?: RunnerClock,
+  codexAgent?: ScriptedAgent,
 ) {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
@@ -138,10 +140,18 @@ async function fixture(
     SUKUNA_AGENT_SCRIPT: scriptPath,
   });
   const agent = new RecordingAgent(script);
+  const runAgent = codexAgent ? new ProviderRouter(agent, codexAgent) : agent;
   const clock = new RunnerClock();
   let uuids = 0;
   const uuid = () => `uuid-${++uuids}`;
-  let runner = await startRunnerApp({ database, agent, environment, clock, uuid, log: () => {} });
+  let runner = await startRunnerApp({
+    database,
+    agent: runAgent,
+    environment,
+    clock,
+    uuid,
+    log: () => {},
+  });
   const hub = new WsHub(database.sqlite);
   const notices: unknown[] = [];
   const link = new RunnerLink({
@@ -246,7 +256,14 @@ async function fixture(
     runner: () => runner,
     restart: async () => {
       await runner.shutdown();
-      runner = await startRunnerApp({ database, agent, environment, clock, uuid, log: () => {} });
+      runner = await startRunnerApp({
+        database,
+        agent: runAgent,
+        environment,
+        clock,
+        uuid,
+        log: () => {},
+      });
     },
   };
 }
@@ -1110,6 +1127,57 @@ it.each([9999, 10000])(
     });
   },
 );
+
+it("公開の会話取得は同じプロジェクトの切り替え前後で、各会話に保存したプロバイダーを返す", async () => {
+  const f = await fixture();
+  const before = await f.start();
+  f.database.sqlite.prepare("UPDATE projects SET provider = 'codex' WHERE id = 'p'").run();
+  const after = await f.start();
+
+  const snapshots = await Promise.all([f.snapshot(before), f.snapshot(after)]);
+  expect(
+    snapshots.map(
+      ({
+        status,
+        body: {
+          conversation: { id, provider },
+        },
+      }) => ({ status, id, provider }),
+    ),
+  ).toEqual([
+    { status: 200, id: before, provider: "claude" },
+    { status: 200, id: after, provider: "codex" },
+  ]);
+});
+
+it("最初の指示はプロジェクトの切り替え後も会話の Codex で要約する", async () => {
+  const codex = new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] });
+  const completeCodex = vi
+    .spyOn(codex, "complete")
+    .mockResolvedValue(ok({ text: "Codex の題名", inputTokens: 2, outputTokens: 3 }));
+  const f = await fixture(undefined, undefined, codex);
+  const completeClaude = vi.spyOn(f.agent, "complete");
+  f.database.sqlite.prepare("UPDATE projects SET provider = 'codex' WHERE id = 'p'").run();
+  const id = await f.start();
+  f.database.sqlite.prepare("UPDATE projects SET provider = 'claude' WHERE id = 'p'").run();
+
+  expect(await f.send(id, "在庫の変動を調べて")).toEqual(delivered);
+  await expect
+    .poll(async () => (await f.snapshot(id)).body.conversation.title)
+    .toBe("Codex の題名");
+
+  expect(
+    completeCodex.mock.calls.map(([{ model, provider, purpose, prompt }]) => ({
+      model,
+      provider,
+      purpose,
+      prompt,
+    })),
+  ).toEqual([
+    { model: "small", provider: "codex", purpose: "title", prompt: "在庫の変動を調べて" },
+  ]);
+  expect(completeClaude).not.toHaveBeenCalled();
+});
 
 it("プロジェクトの空の会話を開始し、初回指示で題名・発言・実行設定を保存してスキルをそのまま届ける", async () => {
   const f = await fixture();
@@ -4075,4 +4143,10 @@ it("Codex の発言を取り消すと、保存した番の ID を渡して開き
     input?.type === "user_message" ? input.payload.retract?.turn_id : undefined,
   );
   expect(rebuild?.turnId).not.toBe(rebuild?.dropsTurn);
+
+  await f.restart();
+  expect(await f.send(id, "書き直した指示")).toEqual(delivered);
+  await settled(f, id, "idle");
+
+  expect(f.agent.opened.at(-1)?.resumeAt).toEqual(rebuild);
 });

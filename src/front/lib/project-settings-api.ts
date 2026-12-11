@@ -5,7 +5,8 @@ import {
   projectRegistrationResponseSchema,
   projectRemovalResponseSchema,
   projectSettingsSchema,
-  type ProjectPatch,
+  projectSettingsRevisionHeader,
+  type ProjectPatchRequest,
 } from "../../shared/api/project";
 import { issueRecordSchema } from "../../shared/issue/schema";
 import { flowPausedSchema } from "../../shared/settings/settings-schema";
@@ -23,9 +24,11 @@ const projectPath = (id: string) => `/api/projects/${encodeURIComponent(id)}`;
 
 export class ProjectSettingsRequestError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  readonly settingsRevision?: number;
+  constructor(status: number, message: string, revision: string | null) {
     super(message);
     this.status = status;
+    if (revision !== null && /^\d+$/.test(revision)) this.settingsRevision = Number(revision);
   }
 }
 
@@ -42,6 +45,7 @@ export function createProjectSettingsApi(fetcher: typeof fetch) {
       throw new ProjectSettingsRequestError(
         response.status,
         errorMessage.safeParse(data).data?.error.message ?? fallback,
+        response.headers.get(projectSettingsRevisionHeader),
       );
     return schema.parse(data);
   }
@@ -72,7 +76,7 @@ export function createProjectSettingsApi(fetcher: typeof fetch) {
         pathCandidatesSchema,
         "パスの候補を読み込めませんでした",
       ),
-    update: (id: string, patch: ProjectPatch) =>
+    update: (id: string, patch: ProjectPatchRequest) =>
       request(
         projectPath(id),
         projectSettingsSchema,

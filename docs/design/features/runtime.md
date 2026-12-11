@@ -204,6 +204,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/flow/projects/:id/stop` | プロジェクトの解除の前に、そのプロジェクトの会話を止める (`features/project-settings.md`「解除」) | なし | `stopped_conversation_ids` |
 | POST | `/harness/refresh` | ハーネスの設定が変わったことを知らせ、取得を始めさせる (`features/harness.md`「ランナーとのやりとり」) | なし | なし (204) |
 | POST | `/flow/notify` | issue の項目、プロジェクトの設定、一時停止が変わったことと、PR が GitHub で merge されたのを見たことを自動フローに知らせる | `project_id?`、`issue_id?` | なし |
+| GET | `/providers/:provider/models` | プロバイダーのモデル一覧 | なし | `models` |
 | GET | `/health` | 生きているかと版 | なし | `pid`、`started_at`、`version` |
 | GET | `/changes` | ランナーからの変化の知らせを受け続ける | なし | 改行区切りの JSON の流れ |
 
@@ -222,6 +223,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - 保存済みの回答を送るときは、画面のサーバーが `question_seq` に保存時の質問番号を入れ、その記録の `request_id` と回答を渡す。未回答の確認を受けた送信は、質問番号が必須の `/answers/checked` に送る
 - 質問番号のある送信は、ランナーが受付を記録するトランザクションで保存済みの回答を再照合する。内容が一致しなければ 409 `answers_changed` を返し、後から保存された回答を残す
 - 画面のサーバーだけを更新したとき、旧ランナーが `/answers/checked` を知らなければ、画面のサーバーは送信を止める。公開 API から 503 `runner_unavailable` を返し、ランナーの更新を案内する (`features/operations.md`「更新」)
+- Codex へ切り替える前に、画面のサーバーはランナーから Claude Code のモデル一覧を取得する。ランナーがこの操作に対応していれば、Codex の実物を組み込んでいなくても切り替えられる。未対応なら 503 を返し、ランナーの更新を案内する
 - 回答の操作の `result` は、質問を待っている会話に答えを返したとき `answered` とする。待ちの消えた質問の回答を指示の文にして送ったときは、指示を送る操作と同じく `delivered` か `queued` とする。`seq` は、記録を書いたときだけ返す
 - `/flow/projects/:id/stop` は、作業中と回答待ち・許可待ちの会話を止める。作業中でない `usage_limited` と `stopped` (`restarted`) の会話も、`stopped` (`user`) にし、利用枠の戻りを待つタイマーを外す。`idle` で `background_tasks` が 1 以上の会話も、バックグラウンドのタスクを止めて `stopped` (`user`) にする。その会話でタスクの終わりに SDK が始めた番が動いていれば、作業中の会話と同じく番も止める。この操作では、作業中でない会話も 409 にしない
 - `client_id` は、画面が送信ごとに作る ULID である (API の `clientMessageId`)。二重の送信の判定は、ランナーのこの操作の 1 か所だけで行う
@@ -1075,7 +1077,7 @@ type AppTool = {
 | 台本の項目 | 動き |
 | --- | --- |
 | 最上位の `session` (`{ "model": "claude-opus-5-5", "modelDisplayName": "Opus 5.5", "thinking": true, "fast": false }`) | `init` にこの値を載せる。無ければ `model` は `"fake"`、ほかは null と偽にする |
-| `end` の段に添える `values` (例: `{ "end": "success", "values": { "apiDurationMs": 397000, "costUsd": 3.57, "contextTokens": 152000, "contextWindow": 1000000, "effort": "high" } }`) | `turn_end` の前に `context_usage` と `effort` を流し、`turn_end` の `apiDurationMs`・`costUsd`・`contextWindows` にこの値を入れる。無ければ `context_usage` と `effort` を流さず、`turn_end` の値は 0 と空にする |
+| `end` の段に添える `values` (例: `{ "end": "success", "values": { "apiDurationMs": 397000, "costUsd": 3.57, "contextTokens": 152000, "contextWindow": 1000000, "effort": "high" } }`) | `turn_end` の前に `context_usage` と `effort` を流し、`turn_end` の `apiDurationMs`・`costUsd`・`contextWindows` にこの値を入れる。無ければ `context_usage` と `effort` を流さず、`turn_end` の値は 0 と空にする。Codex の `costUsd` は台本の値にかかわらず null とする |
 | `rate_limit` の段の `rateLimitType` と `utilization` | `rate_limit` の同じ項目に入れる |
 | 最上位の `usage_windows` (`{ "available": true, "fiveHour": null, "sevenDay": { "percent": 78, "resetsAt": 1796540400000 } }` か `"fail"`) | `usageWindows()` の答えにする。`"fail"` なら失敗を返す。無ければ `available: false` を返す |
 
@@ -1106,7 +1108,7 @@ type AppTool = {
 - 時間を待つ段は持たない。作業中の状態は `hold` で作り、実時間を待たずにテストを進める
 - `shell` は、偽物の AI に git の操作 (コミット、push、merge) やコマンドの実行をさせるためにある。E2E では `/bin/sh -c` で実行する。ユニットテストでは、テストが登録した処理が動く (「外界を使うテスト」)
 - `fork` は新しい UUID を返し、元の会話の規則をそのまま使う。再開は同じ台本の続きを使う
-- `uuid` を付けた指示を受けて番を始めるときは、段を流す前に、その `uuid` の `prompt_started` を流す
+- `uuid` を付けた指示を受けて番を始めるときは、段を流す前に、その `uuid` の `prompt_started` を流す。Codex では、指示の `uuid` とは別に番の ID を生成し、`turnId` に入れる
 - `resumeAt` を受けて開いたときは、`init` の直後に空の `turn_end` (`success`) を流す。実物が作り直しの直後に出す空の `result` の代わりである
 - 台本の最上位の `resume_drops_turn` が `"refuse"` なら、`resumeAt` を受けて開いた実行の `initialized()` は、`Resume rejected by --resume-drops-turn:` で始まる文で失敗を返す。このときは空の `turn_end` を流さない。SDK が作り直しを断ったときの扱いを確かめるためである
 - 時計とタイマーは `Clock` の Port で受け、テストでは進められる偽物を渡す

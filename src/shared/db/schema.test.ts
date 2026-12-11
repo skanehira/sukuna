@@ -27,6 +27,7 @@ const expectedColumns: Record<string, string[]> = {
     "flow_paused",
     "removed_at",
     "provider",
+    "settings_revision",
   ],
   conversations: [
     "id",

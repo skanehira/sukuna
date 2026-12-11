@@ -47,6 +47,7 @@ export function issueApi(issue: IssueView): IssueApi {
       designMergeMode: "direct",
       confirmBeforeMergeDefault: true,
       flowPaused: false,
+      settingsRevision: 0,
       globalFlowPaused: false,
       stopTargetCount: 0,
     }),

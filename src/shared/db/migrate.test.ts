@@ -236,10 +236,13 @@ it("プロバイダーの列を足すと既存のプロジェクトと会話が 
     applyMigrations(opened.sqlite, migrations)._unsafeUnwrap();
 
     expect(
-      opened.sqlite.prepare("SELECT provider, model FROM projects WHERE id = 'p'").get(),
+      opened.sqlite
+        .prepare("SELECT provider, model, settings_revision FROM projects WHERE id = 'p'")
+        .get(),
     ).toEqual({
       provider: "claude",
       model: "sonnet",
+      settings_revision: 0,
     });
     expect(
       opened.sqlite.prepare("SELECT provider FROM conversations WHERE id = 'c'").get(),

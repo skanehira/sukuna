@@ -64,6 +64,7 @@ export const projects = sqliteTable(
       .notNull()
       .default(false),
     flowPaused: integer("flow_paused", { mode: "boolean" }).notNull().default(false),
+    settingsRevision: integer("settings_revision").notNull().default(0),
     removedAt: integer("removed_at"),
   },
   (table) => [uniqueIndex("projects_path_unique").on(table.path)],

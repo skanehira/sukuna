@@ -53,7 +53,7 @@ export type ProjectRepository = {
   findPath(path: string): ProjectRecord | undefined;
   nameTaken(name: string, exceptId?: string): boolean;
   create(project: ProjectIdentity): void;
-  update(id: string, patch: ProjectPatch & { removedAt?: number | null }): void;
+  update(id: string, patch: ProjectPatch & { removedAt?: number | null }): ProjectRecord;
   settings(project: ProjectRecord): ProjectSettings;
 };
 export type ProjectDependencies = {
@@ -69,7 +69,8 @@ export type ProjectDependencies = {
   id(): string;
   stop(projectId: string): Promise<Result<string[], ProjectError>>;
   reserve(projectId: string): Result<{ release(): void }, ProjectError>;
-  changed(projectId: string, providerChanged?: boolean): Promise<void>;
+  changed(projectId: string): Promise<void>;
+  verifyProviderSupport(): Promise<Result<void, ProjectError>>;
   models(provider: Provider): Promise<Response>;
   notifications?: {
     dismissProject(id: string, at: number): void;

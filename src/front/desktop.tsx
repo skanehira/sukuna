@@ -216,8 +216,6 @@ export function mountDesktop(): void {
   const projectSettings = {
     api: createProjectSettingsApi(request),
     projects: inbox.projects,
-    subscribeApp: (receive: Parameters<typeof conversations.subscribeChanges>[1]) =>
-      conversations.subscribeChanges("app", receive),
     subscribeInbox: (receive: Parameters<typeof conversations.subscribeChanges>[1]) =>
       conversations.subscribeChanges("inbox", receive),
     projectForConversation: conversations.projectForConversation,

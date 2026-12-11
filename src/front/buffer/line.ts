@@ -26,6 +26,8 @@ export type OpenTarget = { url: string };
 
 export type FieldValue = string | number | boolean | string[];
 
+export type SaveField = (name: string, value: FieldValue, editScope?: string) => Promise<void>;
+
 export type FieldDef = {
   name: string;
   label: string;

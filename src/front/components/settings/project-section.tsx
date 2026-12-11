@@ -1,20 +1,18 @@
 import { useCallback, useRef, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- バッファの操作と配信の購読を画面の表示期間に登録する
 import { useEffect } from "react";
-import useSWR, { useSWRConfig } from "swr";
-import type { ModelInfo } from "../../../shared/provider";
-import type { ProjectPatch, ProjectSettings } from "../../../shared/api/project";
+import useSWR from "swr";
+import { providerSchema, type ModelInfo } from "../../../shared/provider";
+import type { ProjectSettings } from "../../../shared/api/project";
 import type { ServerMessage } from "../../../shared/ws";
 import type { BufferController, BufferSnapshot } from "../../buffer/controller";
 import type { ActionContext } from "../../buffer/keymap/registry";
-import type { FieldValue, LineInfo } from "../../buffer/line";
+import type { LineInfo, SaveField } from "../../buffer/line";
 import type { InboxStore } from "../../lib/inbox-store";
-import {
-  ProjectSettingsRequestError,
-  type ProjectSettingsApi,
-} from "../../lib/project-settings-api";
+import type { ProjectSettingsApi } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
 import { createPathCompletion } from "./path-completion";
+import { useProjectDetails } from "./project-details";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const flowAction = "settings.flow.toggle";
@@ -31,7 +29,6 @@ const usageTitle = "利用量を見る";
 export type ProjectSectionOptions = {
   api: ProjectSettingsApi;
   projects: InboxStore["projects"];
-  subscribeApp?: (receive: (message?: ServerMessage) => void) => () => void;
   subscribeInbox: (receive: (message?: ServerMessage) => void) => () => void;
   projectForConversation?: (id: string) => string | undefined;
 };
@@ -42,7 +39,7 @@ export type ProjectSection = {
   startAtProject: boolean;
   waitingForProject: boolean;
   missingProject?: { onHome: () => void; onReload: () => void };
-  saveField?: (name: string, value: FieldValue) => Promise<void>;
+  saveField?: SaveField;
 };
 
 export const projectSettingsUrl = (id: string) => `/settings?project=${encodeURIComponent(id)}`;
@@ -139,7 +136,6 @@ function selectedProjectId(
   if (!listed || index.error || listed.some((item) => item.id === requestedId)) return requestedId;
 }
 
-const projectKey = (id: string) => ["project-settings", id] as const;
 const savingModelSettings = new WeakMap<ProjectSettingsApi, Set<string>>();
 
 type Removal = {
@@ -239,34 +235,19 @@ export function useProjectSection(
   store: SettingsStore,
   selectedId: string | null,
 ): ProjectSection {
-  const { api, projects, subscribeApp, subscribeInbox } = options;
+  const { api, projects, subscribeInbox } = options;
   const settings = useSyncExternalStore(store.subscribe, store.snapshot);
   const index = useSyncExternalStore(projects.subscribe, projects.snapshot);
   const id = selectedProjectId(index, selectedId);
-  const { mutate: updateCache } = useSWRConfig();
-  const refreshProject = useCallback((id: string) => updateCache(projectKey(id)), [updateCache]);
-  const updateProject = useCallback(
-    async (id: string, patch: ProjectPatch) => {
-      await api.update(id, patch);
-      await refreshProject(id);
-    },
-    [api, refreshProject],
-  );
-  const { data, error } = useSWR(
-    id ? projectKey(id) : null,
-    ([, projectId]) => api.get(projectId),
-    {
-      dedupingInterval: 0,
-      revalidateOnMount: true,
-      revalidateOnFocus: false,
-      revalidateOnReconnect: false,
-      shouldRetryOnError: false,
-    },
-  );
-
-  const detailMissing = error instanceof ProjectSettingsRequestError && error.status === 404;
+  const {
+    data,
+    error,
+    refresh: refreshProject,
+    update: updateProject,
+  } = useProjectDetails(api, id);
+  const detailMissing = data?.project === null;
   const missing = selectedId !== null && (!id || detailMissing);
-  const project = detailMissing || missing ? undefined : data;
+  const project = missing ? undefined : (data?.project ?? undefined);
   const provider = project?.provider;
   const {
     data: models,
@@ -291,16 +272,11 @@ export function useProjectSection(
     if (!id) return;
     const stopInbox = subscribeInbox((message) => {
       if (!message || (message.type === "changed" && message.payload.project_ids?.includes(id)))
-        void refreshProject(id).catch(() => undefined);
+        void refreshProject(id);
     });
-    const stopApp = subscribeApp?.((message) => {
-      if (message?.type === "settings_changed") void refreshProject(id).catch(() => undefined);
-    });
-    return () => {
-      stopInbox();
-      stopApp?.();
-    };
-  }, [id, refreshProject, subscribeApp, subscribeInbox]);
+    void refreshProject(id);
+    return stopInbox;
+  }, [id, refreshProject, subscribeInbox]);
 
   useEffect(() => {
     if (!settings) return;
@@ -381,8 +357,8 @@ export function useProjectSection(
     updateProject,
   ]);
 
-  const saveField = useCallback(
-    async (name: string, value: FieldValue) => {
+  const saveField = useCallback<SaveField>(
+    async (name, value, editScope) => {
       const target = projectPatch(name, value);
       if (!target) return;
       const { id, patch } = target;
@@ -397,7 +373,12 @@ export function useProjectSection(
       savingModelSettings.set(api, saving);
       saving.add(id);
       try {
-        await updateProject(id, patch);
+        await updateProject(id, {
+          ...patch,
+          ...(patch.provider === undefined
+            ? { expectedProvider: providerSchema.parse(editScope) }
+            : {}),
+        });
       } finally {
         saving.delete(id);
       }
@@ -406,7 +387,9 @@ export function useProjectSection(
   );
 
   const listingError = index.error?.message;
-  const detailError = error instanceof Error ? error.message : undefined;
+  const detailError =
+    (data?.project === null ? data.missingMessage : undefined) ??
+    (error instanceof Error ? error.message : undefined);
   const problem = detailError ?? (!index.data ? listingError : undefined);
   const waiting = !problem && !project && (!index.data || id !== undefined);
   return {

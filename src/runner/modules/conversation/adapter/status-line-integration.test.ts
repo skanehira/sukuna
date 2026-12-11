@@ -278,6 +278,42 @@ it("プロバイダーを変更したプロジェクトの会話を再開する�
   expect(codex.opened).toEqual([]);
 });
 
+it("プロジェクトを切り替えても元の Codex セッションを分岐し、子を Codex の既定で開く", async () => {
+  const claude = new ScriptedAgent(noSteps);
+  const codex = new ScriptedAgent(noSteps);
+  const forkClaude = vi.spyOn(claude, "fork");
+  const forkCodex = vi.spyOn(codex, "fork").mockResolvedValue(ok({ sessionId: "codex-child" }));
+  const f = runtimeFixture(new ProviderRouter(claude, codex));
+  f.setProvider("codex", "sol");
+  const parent = await f.start();
+  f.store.session(parent, "codex-parent");
+  f.setProvider("claude", "sonnet");
+  const request = post(f);
+
+  const forked = await request(`/conversations/${parent}/fork`, { title: "分岐", kind: "thread" });
+  expect(forked.status).toBe(200);
+  const id = forked.body.conversation_id;
+  const { provider, parentConversationId, sessionId } = f.store.get(id)!;
+  expect({ provider, parentConversationId, sessionId }).toEqual({
+    provider: "codex",
+    parentConversationId: parent,
+    sessionId: "codex-child",
+  });
+  expect((await request(`/conversations/${id}/messages`, sendInput)).status).toBe(200);
+
+  expect(forkCodex.mock.calls).toEqual([["codex-parent", { dir: "/tmp", provider: "codex" }]]);
+  expect(forkClaude).not.toHaveBeenCalled();
+  expect(
+    codex.opened.map(({ provider, sessionId, resume, model }) => ({
+      provider,
+      sessionId,
+      resume,
+      model,
+    })),
+  ).toEqual([{ provider: "codex", sessionId: "codex-child", resume: true, model: null }]);
+  expect(claude.opened).toEqual([]);
+});
+
 const claudeCommands = [{ name: "claude-command", description: "Claude Code のスキル" }];
 const codexCommands = [{ name: "codex-command", description: "Codex のスキル" }];
 const flushCommands = () => new Promise((resolve) => setImmediate(resolve));

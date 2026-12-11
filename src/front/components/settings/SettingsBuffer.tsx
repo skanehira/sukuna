@@ -1,4 +1,4 @@
-import type { ColumnDef, FieldValue, LineInfo } from "../../buffer/line";
+import type { ColumnDef, LineInfo, SaveField } from "../../buffer/line";
 import { ItemWindow } from "../../items/ItemWindow";
 
 export function SettingsBuffer({
@@ -14,7 +14,7 @@ export function SettingsBuffer({
   lines: LineInfo[];
   columns: ColumnDef[];
   startLine?: number;
-  onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
+  onFieldSave?: SaveField;
 }) {
   return (
     <ItemWindow

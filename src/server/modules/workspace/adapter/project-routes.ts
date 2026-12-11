@@ -2,7 +2,11 @@ import { providerSchema } from "../../../../shared/provider";
 import { Hono, type Context } from "hono";
 import { err, type Result } from "neverthrow";
 import type { ZodError } from "zod";
-import { projectPatchSchema, projectRegistrationSchema } from "../../../../shared/api/project";
+import {
+  projectPatchSchema,
+  projectRegistrationSchema,
+  projectSettingsRevisionHeader,
+} from "../../../../shared/api/project";
 import type { ProjectDependencies, ProjectError } from "../domain/project-settings";
 import { getProject } from "../usecase/get-project";
 import { listPathCandidates } from "../usecase/list-path-candidates";
@@ -22,6 +26,7 @@ const fieldReasons = new Map<string, string>([
   ["path", "登録するパスは文字列で指定してください。"],
   ["name", "プロジェクト名は文字列で指定してください。"],
   ["provider", "プロバイダーは claude か codex を指定してください。"],
+  ["expectedProvider", "モデルを選んだときのプロバイダーは claude か codex を指定してください。"],
   ["model", "モデルの ID は文字列で、未指定は null で指定してください。"],
   [
     "permissionMode",
@@ -92,7 +97,14 @@ export function createProjectRoutes(deps: ProjectDependencies) {
       );
     return deps.models(parsed.data);
   });
-  app.get("/projects/:id", (c) => respond(c, getProject(c.req.param("id"), deps)));
+  app.get("/projects/:id", (c) => {
+    const result = getProject(c.req.param("id"), deps);
+    if (result.isOk()) return respond(c, result);
+    const { settingsRevision, ...error } = result.error;
+    if (settingsRevision !== undefined)
+      c.header(projectSettingsRevisionHeader, String(settingsRevision));
+    return respond(c, err(error));
+  });
   app.patch("/projects/:id", async (c) => {
     const parsed = projectPatchSchema.safeParse(await c.req.json().catch(() => undefined));
     return respond(

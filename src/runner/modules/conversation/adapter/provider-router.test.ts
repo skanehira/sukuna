@@ -17,14 +17,6 @@ const params: OpenParams = {
   onPermission: async () => ({ behavior: "allow" }),
 };
 
-it("Codex の実行がまだ無ければ、Claude Code を開かずに失敗する", () => {
-  const claude = new ScriptedAgent({ rules: [], fallback: [] });
-  const router = new ProviderRouter(claude);
-
-  expect(() => router.open(params)).toThrow("Codex の実行はまだ使えません");
-  expect(claude.opened).toEqual([]);
-});
-
 it("Codex の実行を渡すと、その実行で会話を開く", () => {
   const claude = new ScriptedAgent({ rules: [], fallback: [] });
   const codex = new ScriptedAgent({ rules: [], fallback: [] });

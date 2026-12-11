@@ -18,6 +18,7 @@ const project: ProjectSettings = {
   confirmBeforeMergeDefault: false,
   designMergeMode: "direct",
   flowPaused: false,
+  settingsRevision: 0,
   globalFlowPaused: false,
   stopTargetCount: 0,
 };

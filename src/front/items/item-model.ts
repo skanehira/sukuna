@@ -1,5 +1,5 @@
 import type { BufferController } from "../buffer/controller";
-import type { FieldDef, FieldValue, LineInfo } from "../buffer/line";
+import type { FieldDef, FieldValue, LineInfo, SaveField } from "../buffer/line";
 import { copyText } from "../buffer/clipboard";
 import { menuAt, menuRun, numberMenus } from "../buffer/menu";
 import { initialLine } from "../buffer/no-cursor";
@@ -54,7 +54,7 @@ export type ItemEnv = {
   temporary: boolean;
   followTail: boolean;
   posKey: () => string;
-  onFieldSave?: (name: string, value: FieldValue) => Promise<void>;
+  onFieldSave?: SaveField;
   changed: () => void;
   focus: () => void;
 };
@@ -836,7 +836,8 @@ export class ItemModel {
     this.env.changed();
     const version = this.linesVersion;
     try {
-      await save(field.name, value);
+      if (field.editScope === undefined) await save(field.name, value);
+      else await save(field.name, value, field.editScope);
       if (this.overrides.get(field.name) === saving) {
         if (!field.valueFromServer && this.linesVersion === version)
           this.overrides.set(field.name, { ...saving, state: "saved" });

@@ -153,11 +153,7 @@ const server = serve(
       ),
       projects: createProjectDependencies(getDatabase, {
         runner: getRunnerLink,
-        changed: (id, providerChanged) => {
-          const hub = getWsHub();
-          hub.notice({ kind: "project", project_id: id });
-          if (providerChanged) hub.settingsChanged();
-        },
+        changed: (id) => getWsHub().notice({ kind: "project", project_id: id }),
         notifications: {
           dismissProject: (id, at) => getWsHub().projectRemoved(id, at),
           restoreProject: (id) => getWsHub().projectRestored(id),

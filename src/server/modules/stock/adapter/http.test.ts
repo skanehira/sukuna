@@ -24,6 +24,7 @@ import { incomingWith } from "../../identity/test-support";
 import { createWorkspaceDependencies } from "../../workspace/adapter/dependencies";
 import { createStockDependencies } from "./dependencies";
 import { startRunnerApp } from "../../../../runner/app";
+import { ProviderRouter } from "../../../../runner/modules/conversation/adapter/provider-router";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
 import { RunnerLink } from "../../../runner-link";
 import { WsHub } from "../../../ws-hub";
@@ -957,6 +958,44 @@ describe("ストックとスレッド API", () => {
         baseItem("s002", { state: "sent", sentAt: expect.any(Number), sentSeq: 1 }),
       ],
     });
+  });
+
+  it("プロジェクトの切り替え後も、質問のスレッドは元の Codex セッションから分岐する", async () => {
+    const codex = new ScriptedAgent({
+      rules: [{ match: "^idle 元の会話$", steps: [{ text: "元の応答" }, { end: "success" }] }],
+      fallback: [{ hold: true }],
+    });
+    const forkCodex = vi.spyOn(codex, "fork").mockResolvedValue(ok({ sessionId: "codex-thread" }));
+    const forkClaude = vi.spyOn(agent, "fork");
+    runner.runtime.options.agent = new ProviderRouter(agent, codex);
+    database.sqlite.prepare("UPDATE projects SET provider='codex' WHERE id='p'").run();
+    database.sqlite.prepare("UPDATE conversations SET provider='codex' WHERE id='c'").run();
+    expect((await send("c", "idle 元の会話")).isOk()).toBe(true);
+    await idle();
+    const parent = runner.runtime.store.get("c")!;
+    database.sqlite
+      .prepare("UPDATE projects SET provider='claude', model='sonnet' WHERE id='p'")
+      .run();
+    await addQuestion("第1の質問");
+
+    const response = await sendStock({ kinds: "questions" });
+
+    expect(response.status).toBe(200);
+    const [thread] = await listThreads();
+    const { provider, parentConversationId, sessionId } = runner.runtime.store.get(thread.id)!;
+    expect({ provider, parentConversationId, sessionId }).toEqual({
+      provider: "codex",
+      parentConversationId: "c",
+      sessionId: "codex-thread",
+    });
+    expect(forkCodex.mock.calls).toEqual([[parent.sessionId, { dir: cwd, provider: "codex" }]]);
+    expect(forkClaude).not.toHaveBeenCalled();
+    expect(
+      codex.opened
+        .slice(1)
+        .map(({ provider, sessionId, resume, model }) => ({ provider, sessionId, resume, model })),
+    ).toEqual([{ provider: "codex", sessionId: "codex-thread", resume: true, model: null }]);
+    expect(agent.opened).toEqual([]);
   });
 
   it("質問だけなら元の会話を開き直さず、分岐への返信でも親の記録は維持する", async () => {

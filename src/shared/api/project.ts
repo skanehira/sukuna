@@ -36,8 +36,11 @@ export const projectRegistrationResponseSchema = z.object({
   restored: z.boolean(),
   notes: z.array(z.string()),
 });
+export const projectSettingsRevisionHeader = "x-sukuna-project-settings-revision";
+
 export const projectSettingsSchema = projectIdentity.extend({
   ...projectSettingsFields,
+  settingsRevision: z.number().int().nonnegative(),
   globalFlowPaused: z.boolean(),
   stopTargetCount: z.number().int().nonnegative(),
 });
@@ -45,6 +48,7 @@ export const projectSettingsSchema = projectIdentity.extend({
 export const projectPatchSchema = z
   .strictObject({
     ...projectSettingsFields,
+    expectedProvider: providerSchema,
     permissionMode: z
       .enum([
         "bypassPermissions",
@@ -81,7 +85,8 @@ export const projectRemovalResponseSchema = z.object({
 export type ProjectRegistration = z.infer<typeof projectRegistrationSchema>;
 export type ProjectRegistered = z.infer<typeof projectRegistrationResponseSchema>;
 export type ProjectSettings = z.infer<typeof projectSettingsSchema>;
-export type ProjectPatch = z.infer<typeof projectPatchSchema>;
+export type ProjectPatchRequest = z.infer<typeof projectPatchSchema>;
+export type ProjectPatch = Omit<ProjectPatchRequest, "expectedProvider">;
 
 export const pathCandidatesSchema = z.object({
   entries: z.array(z.object({ name: z.string(), repository: z.boolean() })),
