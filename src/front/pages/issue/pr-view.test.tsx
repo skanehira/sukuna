@@ -159,7 +159,7 @@ async function fixture(
     env,
     completion: new ConversationCompletion(conversationApi, env),
     subscribe,
-    showConversation: () => () => {},
+    subscribeThread: () => () => {},
     queuedId: () => undefined,
     openFile: () => {},
   });

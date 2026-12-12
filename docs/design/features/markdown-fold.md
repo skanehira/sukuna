@@ -146,6 +146,7 @@ PC の選択式の質問では、画面が先頭に付ける `Q1. ` などの番
 | 本文から対応する範囲、見出し、初期値と原文の位置を得る純粋な関数。節の開閉の遷移 | ドメイン | `src/front/lib/files/markdown-fold.ts` | 作る |
 | 選択式の質問の自動番号と本文の境界。定期レポートごとの識別 | UI | `src/front/lib/conversation/lines.ts`、`src/front/components/timeline-pane.tsx` | 足す |
 | 初回の接続と再接続を区別し、受け取った発言の長さを確定時に渡す | UI | `src/front/lib/conversation/workspace.tsx`、`src/front/lib/conversation/conversation-store.ts`、`src/front/lib/conversation/session.ts`、`src/front/buffer/tail.ts` | 足す |
+| 右のスレッドでも、主の会話と同じ方法で配信を購読し、書きかけの発言と確定した発言をバッファに反映する | UI | `src/front/lib/stock/workspace.tsx`、`src/front/components/stock/ThreadWindow.tsx` | 足す |
 | 書きかけの発言で受け取った文字と確定後の位置の対応 | ドメイン | `src/front/lib/files/received-text.ts` | 作る |
 | 発言とファイルの装飾に開閉を反映し、表・画像・図の表示範囲と並びを決める | UI | `src/front/buffer/markdown.ts`、`src/front/lib/files/markdown-decorations.ts`、`src/front/lib/files/markdown-images.ts`、`src/front/lib/files/markdown-mermaid.ts` | 足す |
 | バッファでの見出し操作、キーの割り当てと移動、コピー、選択の復元、Enter の振り分け | UI | `src/front/buffer/Buffer.tsx`、`src/front/buffer/keymap/apply-vim.ts`、`src/front/buffer/state.ts`、`src/front/buffer/controller.ts` | 足す |

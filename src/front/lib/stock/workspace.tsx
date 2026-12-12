@@ -59,7 +59,7 @@ export function createStockWorkspace({
   env,
   completion,
   subscribe,
-  showConversation,
+  subscribeThread,
   openFile,
   queuedId,
   lookup,
@@ -74,7 +74,7 @@ export function createStockWorkspace({
   env: ConversationEnvironment;
   completion: ConversationCompletion;
   subscribe: LifecycleFeed;
-  showConversation(this: void, id: string): () => void;
+  subscribeThread(this: void, session: ConversationSession, reload: () => void): () => void;
   lookup?(this: void, id: string): Scope | undefined;
   syncProvider?(this: void, id: string, error: unknown): Promise<void>;
   refreshProvider?(this: void, id: string, revision?: number): Promise<void>;
@@ -485,26 +485,6 @@ export function createStockWorkspace({
   }
 
   function start() {
-    let shownThread: { parent: string; target: string } | undefined;
-    let collapseScheduled = false;
-    const threadOnRight = () => {
-      const view = controller.right.current;
-      return view && isThreadRight(view) && view.parent
-        ? { parent: view.parent, target: view.target }
-        : undefined;
-    };
-    const collapseLeftThread = () => {
-      collapseScheduled = false;
-      const now = threadOnRight();
-      if (
-        shownThread &&
-        (now?.parent !== shownThread.parent || now.target !== shownThread.target)
-      ) {
-        const stock = sessions.get(shownThread.parent);
-        if (stock) threadSessions.get(stock)?.get(shownThread.target)?.collapseResults();
-      }
-      shownThread = now;
-    };
     let shownScreen = controller.screenOpening();
     const stopRoute = controller.subscribe(() => {
       const value = route();
@@ -514,9 +494,6 @@ export function createStockWorkspace({
         leave();
       if (screenChanged) reenterConversation();
       prepareThread();
-      if (collapseScheduled) return;
-      collapseScheduled = true;
-      queueMicrotask(collapseLeftThread);
     });
     const oldOpen = controller.options.openMarked;
     const open = (ctx: ActionContext) => openMarked(ctx) || oldOpen?.(ctx) || false;
@@ -700,7 +677,7 @@ export function createStockWorkspace({
             controller={controller}
             conversations={conversations}
             subscribe={subscribe}
-            showConversation={showConversation}
+            subscribeThread={subscribeThread}
             jump={jumpThread}
             finished={finishThread}
             missing={missingThread}

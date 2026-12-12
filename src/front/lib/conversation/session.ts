@@ -589,7 +589,10 @@ export class ConversationSession {
     );
     this.restyle();
     const body: LineInfo[] =
-      this.blocks.length || this.question || this.state.data?.queue.length
+      this.view === "stock-thread" ||
+      this.blocks.length ||
+      this.question ||
+      this.state.data?.queue.length
         ? this.blocks.flatMap((block) => block.shown)
         : [{ kind: "note", text: "i で指示を書いて送ると、AI が作業を始めます。" }];
     handle.replaceAll([...this.head, ...body]);
@@ -831,7 +834,6 @@ export class ConversationSession {
   private showReply(): void {
     if (!this.blocks.length) this.handle?.replaceAll(this.head);
     this.refreshTail();
-    if (this.view === "stock-thread") this.emit();
   }
   private installQuestionActions(): void {
     if (!this.viewConnection) return;

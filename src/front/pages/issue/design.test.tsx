@@ -419,7 +419,7 @@ async function renderReview(
       env,
       completion: new ConversationCompletion(conversations, env),
       subscribe: noFeed,
-      showConversation: noFeed,
+      subscribeThread: noFeed,
       openFile: () => {},
       queuedId: () => undefined,
     });

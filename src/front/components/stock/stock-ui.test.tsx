@@ -90,7 +90,16 @@ async function fixture(
         callbacks.delete(callback);
       };
     },
-    showConversation: () => () => {},
+    subscribeThread: (session, reload) => {
+      const receive = (message?: ServerMessage) => {
+        if (!message || message.type === "resync") reload();
+        else session.receive(message);
+      };
+      callbacks.add(receive);
+      return () => {
+        callbacks.delete(receive);
+      };
+    },
     openFile,
     queuedId: () => undefined,
     lookup,
