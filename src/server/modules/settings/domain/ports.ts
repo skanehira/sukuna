@@ -1,3 +1,4 @@
+import type { HarnessView } from "../../../../shared/settings/harness";
 import type { KeymapConfig } from "../../../../shared/settings/keymap-schema";
 import type { BackupItem } from "../../../../shared/settings/settings-schema";
 import type { Result } from "neverthrow";
@@ -13,6 +14,9 @@ export type SettingsDependencies = {
   putFlowPaused(paused: boolean): void;
   putHarnessRepository(repository: string | null): void;
   refreshHarness(): Promise<void>;
+  refreshHarnessAndWait(
+    repository: string,
+  ): Promise<Result<HarnessView, "conflict" | "runner_unavailable" | "unsupported" | "internal">>;
   notifyFlow(): Promise<void>;
   inboxChanged(): void;
   requestRestore?(

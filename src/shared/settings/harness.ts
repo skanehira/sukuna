@@ -22,10 +22,11 @@ export function harnessSource(repository: string, home: string): string {
   return repository;
 }
 
+export const harnessCommitSchema = z.string().regex(/^[0-9a-f]{40}$/);
 const currentSchema = z.object({
   name: z.string(),
   version: z.string().nullable(),
-  commit: z.string(),
+  commit: harnessCommitSchema,
   path: z.string(),
   preparedAt: z.number(),
 });
@@ -49,6 +50,18 @@ export const harnessViewSchema = z.object({
 });
 export type HarnessView = z.infer<typeof harnessViewSchema>;
 
+export const harnessTimeoutMs = 120_000;
+export const harnessRefreshFailure =
+  "ハーネスの更新結果を確認できませんでした。設定を開き直してください。";
+export const harnessRefreshResponse = z.object({
+  harness: harnessViewSchema.refine(
+    ({ repository, status, current, error }) =>
+      repository !== null &&
+      ((status === "ready" && current !== null && error === null) ||
+        (status === "failed" && error !== null)),
+  ),
+});
+
 export function harnessStateFor(repository: string | null, saved: unknown): HarnessState | null {
   const state = harnessStateSchema.safeParse(saved).data;
   return state && state.repository === repository ? state : null;
@@ -67,16 +80,23 @@ export function harnessView(repository: string | null, saved: unknown): HarnessV
   return { repository, status: state.status, current, error: state.error };
 }
 
-export function harnessVersionText(view: HarnessView, formatTime: (at: number) => string): string {
-  if (view.status === "none") return "未設定 (端末の Claude Code と同じスキルを使う)";
+export function harnessVersionParts(view: HarnessView, formatTime: (at: number) => string) {
+  if (view.status === "none")
+    return { value: "未設定 (端末の Claude Code と同じスキルを使う)", failure: null };
   const failure =
     view.status === "failed" && view.error
       ? `取得に失敗: ${view.error.message} (${formatTime(view.error.at)})`
       : null;
   const { current } = view;
-  if (!current) return failure ?? "取得中";
+  if (!current) return { value: failure ? "" : "取得中", failure };
   const version = `${current.version ?? "版なし"} (${current.commit.slice(0, 7)}`;
-  return failure
-    ? `${version})  ${failure}`
-    : `${version}、${formatTime(current.preparedAt)} から使用)`;
+  return {
+    value: failure ? `${version})` : `${version}、${formatTime(current.preparedAt)} から使用)`,
+    failure,
+  };
+}
+
+export function harnessVersionText(view: HarnessView, formatTime: (at: number) => string): string {
+  const { value, failure } = harnessVersionParts(view, formatTime);
+  return [value, failure].filter(Boolean).join("  ");
 }

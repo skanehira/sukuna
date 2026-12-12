@@ -3,6 +3,9 @@ import { and, count, eq, inArray, isNull } from "drizzle-orm";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { err, ok } from "neverthrow";
+import { harnessRefreshErrors } from "../../../../shared/ipc";
+import { harnessRefreshResponse, harnessTimeoutMs } from "../../../../shared/settings/harness";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import type { Directories } from "../../../../shared/env";
 import { conversations, projects, settings } from "../../../../shared/db/schema";
@@ -125,6 +128,30 @@ export function createSettingsDependencies(
         ?.runner()
         .forward("POST", "/harness/refresh")
         .catch(() => {});
+    },
+    async refreshHarnessAndWait(repository) {
+      const missingRouteMessage = harnessRefreshErrors.unsupported.message;
+      const response = await flow
+        ?.runner()
+        .forward(
+          "POST",
+          "/harness/refresh-and-wait",
+          { repository },
+          { timeoutMs: harnessTimeoutMs, missingRouteMessage },
+        )
+        .catch(() => null);
+      if (!response) return err("runner_unavailable");
+      if (response.status === 404) return err("unsupported");
+      if (response.status === 409) return err("conflict");
+      const body: unknown = await response.json().catch(() => null);
+      if (response.status === 503) {
+        const unsupported = z.object({
+          error: z.object({ message: z.literal(missingRouteMessage) }),
+        });
+        return err(unsupported.safeParse(body).success ? "unsupported" : "runner_unavailable");
+      }
+      const parsed = harnessRefreshResponse.safeParse(body);
+      return response.status === 200 && parsed.success ? ok(parsed.data.harness) : err("internal");
     },
     async notifyFlow() {
       await flow

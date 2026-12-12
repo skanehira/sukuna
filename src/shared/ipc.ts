@@ -6,6 +6,7 @@ import { answersSchema, originSchema, runStateSchema } from "./events";
 import { timelineInputCommentSchema } from "./progress/schema";
 import { timelineAnchorSchema, validTimelineAnchors } from "./progress/draft";
 import { restoreConversationDraftSchema, type PublicConversation } from "./conversation/api";
+import { harnessRefreshFailure, readHarnessRepository } from "./settings/harness";
 import { usageWindowsSchema } from "./status-line";
 
 export const providerModelsPath = (provider: string) =>
@@ -17,6 +18,30 @@ export const RUNNER_IPC_DEADLINE_HEADER = "x-sukuna-ipc-deadline";
 export const unavailableRunnerError = {
   code: "runner_unavailable",
   message: "AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。",
+} as const;
+
+export const harnessRefreshInput = z.object({
+  repository: z
+    .string()
+    .trim()
+    .refine((value) => value !== "" && readHarnessRepository(value).ok),
+});
+
+export const harnessRefreshErrors = {
+  invalid_input: {
+    code: "invalid_input",
+    message: "更新するハーネスの設定を確認してください。",
+  },
+  conflict: {
+    code: "conflict",
+    message: "ハーネスの設定が変わりました。取得元を確認してください。",
+  },
+  internal: { code: "internal", message: harnessRefreshFailure },
+  runner_unavailable: unavailableRunnerError,
+  unsupported: {
+    code: "runner_unavailable",
+    message: "ランナーを更新してから、ハーネスを更新してください。",
+  },
 } as const;
 
 export function runnerCallerCancelled(request: Request, now: () => number) {

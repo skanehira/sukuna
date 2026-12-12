@@ -1,11 +1,14 @@
 import {
+  harnessCommitSchema,
   harnessSource,
+  harnessView,
+  type HarnessView,
   harnessStateSchema,
   type HarnessCurrent,
   type HarnessState,
 } from "../../../../shared/settings/harness";
 import type { Clock } from "../../conversation/domain/clock";
-import type { Result } from "neverthrow";
+import { err, ok, type Result } from "neverthrow";
 import type { HarnessGit, HarnessGitError } from "../domain/harness-git";
 
 export type HarnessFiles = {
@@ -22,6 +25,10 @@ export type HarnessSettings = {
   write(state: HarnessState): void;
 };
 export type HarnessLease = { current: HarnessCurrent; release(): void };
+
+type RefreshResult = Result<HarnessView, "conflict" | "internal" | "runner_unavailable">;
+type RefreshRequest = { repository: string; resolve: (result: RefreshResult) => void };
+type QueuedFetch = { automatic: boolean; requests: RefreshRequest[] };
 
 export const harnessRefreshIntervalMs = 10 * 60_000;
 const detachedHead = "取得元の HEAD がブランチを指していません";
@@ -64,7 +71,7 @@ export function createHarness(deps: {
   const borrowed = new Map<string, number>();
   let current: { repository: string; value: HarnessCurrent } | null = null;
   let tail: Promise<void> = Promise.resolve();
-  let fetchQueued = false;
+  let queued: QueuedFetch | undefined;
   let stopped = false;
   let cancelTimer = () => {};
 
@@ -74,10 +81,13 @@ export function createHarness(deps: {
   const saved = () => harnessStateSchema.safeParse(settings.state()).data ?? null;
   const write = (state: HarnessState) => {
     const before = saved();
-    if (JSON.stringify(before) === JSON.stringify(state)) return;
-    if (!before && state.status === "none") return;
-    settings.write(state);
-    deps.changed();
+    const changed = before
+      ? JSON.stringify(before) !== JSON.stringify(state)
+      : state.status !== "none";
+    if (changed) settings.write(state);
+    if (state.status === "ready" && state.repository && state.current)
+      replaceCurrent({ repository: state.repository, value: state.current });
+    if (changed) deps.changed();
   };
   const replaceCurrent = (next: typeof current) => {
     const changed = current?.value.commit !== next?.value.commit;
@@ -87,10 +97,19 @@ export function createHarness(deps: {
       cleanup();
     }
   };
+  const removeUnused = (name: string) => {
+    if (name === current?.value.commit || borrowed.has(name)) return;
+    try {
+      files.remove(`${versions}/${name}`);
+    } catch (error) {
+      deps.failure(error);
+    }
+  };
   const cleanup = () => {
-    for (const name of files.list(versions)) {
-      const kept = name === current?.value.commit || (borrowed.get(name) ?? 0) > 0;
-      if (!kept) files.remove(`${versions}/${name}`);
+    try {
+      files.list(versions).forEach(removeUnused);
+    } catch (error) {
+      deps.failure(error);
     }
   };
   const fetchStep = async <T>(step: () => Promise<T>): Promise<T> => {
@@ -116,7 +135,12 @@ export function createHarness(deps: {
       else await checked(git.cloneMirror(source, mirror));
       const branch = await checked(git.headBranch(mirror));
       if (branch === null) throw new FetchFailed(detachedHead);
-      return await checked(git.branchCommit(mirror, branch));
+      const commit = await checked(git.branchCommit(mirror, branch));
+      if (!harnessCommitSchema.safeParse(commit).success)
+        throw new FetchFailed(
+          "このコミットの形式には対応していません。SHA-1 のリポジトリを指定してください。",
+        );
+      return commit;
     } catch (error) {
       files.remove(mirror);
       throw error;
@@ -144,8 +168,7 @@ export function createHarness(deps: {
     if (!plugin) throw new FetchFailed(unreadablePlugin);
     return { ...plugin, commit, path: directory };
   };
-  const fetchOnce = async () => {
-    const repository = settings.repository();
+  const fetchOnce = async (repository: string | null) => {
     if (repository === null) {
       replaceCurrent(null);
       write({ repository: null, status: "none", current: null, error: null });
@@ -156,14 +179,15 @@ export function createHarness(deps: {
     const failedBefore = before?.repository === repository && before.status === "failed";
     if (!current && !failedBefore)
       write({ repository, status: "preparing", current: null, error: null });
+    let candidate: string | undefined;
     try {
       const commit = await fetchStep(() => prepareMirror(harnessSource(repository, deps.home)));
+      candidate = commit;
       const prepared = await fetchStep(() => extract(commit));
       const value =
         current?.value.commit === commit
           ? { ...prepared, preparedAt: current.value.preparedAt }
           : { ...prepared, preparedAt: clock.now() };
-      replaceCurrent({ repository, value });
       write({ repository, status: "ready", current: value, error: null });
     } catch (error) {
       if (error instanceof FetchStopped) return;
@@ -176,24 +200,66 @@ export function createHarness(deps: {
         current: current?.value ?? null,
         error: { message, at },
       });
+    } finally {
+      if (candidate) removeUnused(candidate);
     }
   };
   const schedule = () => {
     cancelTimer();
     if (!stopped) cancelTimer = clock.setTimeout(() => refresh(), harnessRefreshIntervalMs);
   };
-  const refresh = () => {
-    if (stopped || fetchQueued) return;
-    fetchQueued = true;
+  const runFetch = async (batch: QueuedFetch) => {
+    const matching: RefreshRequest[] = [];
+    try {
+      const repository = settings.repository();
+      for (const request of batch.requests) {
+        if (request.repository === repository) matching.push(request);
+        else request.resolve(err("conflict"));
+      }
+      batch.requests = matching;
+      if (!batch.automatic && !matching.length) return;
+      cancelTimer();
+      await fetchOnce(repository);
+      if (!matching.length) return;
+      const result = fetchResult(repository);
+      for (const request of matching) request.resolve(result);
+    } finally {
+      if (batch.automatic || matching.length > 0) schedule();
+    }
+  };
+  const fetchResult = (repository: string | null): RefreshResult => {
+    if (stopped) return err("runner_unavailable");
+    if (settings.repository() !== repository) return err("conflict");
+    const view = harnessView(repository, settings.state());
+    return view.status === "ready" || view.status === "failed" ? ok(view) : err("internal");
+  };
+  const queueFetch = () => {
+    if (queued) return queued;
+    const batch: QueuedFetch = { automatic: false, requests: [] };
+    queued = batch;
     enqueue(async () => {
-      fetchQueued = false;
+      queued = undefined;
+      if (stopped) {
+        for (const request of batch.requests) request.resolve(err("runner_unavailable"));
+        return;
+      }
       try {
-        await fetchOnce();
-      } finally {
-        schedule();
+        await runFetch(batch);
+      } catch (error) {
+        for (const request of batch.requests) request.resolve(err("internal"));
+        throw error;
       }
     });
+    return batch;
   };
+  const refresh = () => {
+    if (!stopped) queueFetch().automatic = true;
+  };
+  const refreshAndWait = (repository: string): Promise<RefreshResult> =>
+    new Promise((resolve) => {
+      if (stopped) resolve(err("runner_unavailable"));
+      else queueFetch().requests.push({ repository, resolve });
+    });
 
   return {
     start() {
@@ -210,6 +276,7 @@ export function createHarness(deps: {
       refresh();
     },
     refresh,
+    refreshAndWait,
     borrow(): HarnessLease | null {
       if (!current || current.repository !== settings.repository()) return null;
       const { value } = current;
