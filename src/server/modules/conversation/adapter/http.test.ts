@@ -1,3 +1,4 @@
+import { historyInstructions } from "../../../../runner/modules/conversation/domain/history-instructions";
 import { timelineInstructions } from "../../../../runner/modules/conversation/domain/timeline-instructions";
 import { getRequestListener } from "@hono/node-server";
 import { harnessInstructions } from "../../../../runner/modules/settings/domain/harness-instructions";
@@ -419,7 +420,7 @@ it.each([
         cwd: f.home,
         model: "sonnet",
         permissionMode: "acceptEdits",
-        instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${timelineInstructions("claude")}\n\n${harnessInstructions(null)}`,
+        instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${timelineInstructions("claude")}\n\n${historyInstructions}\n\n${harnessInstructions(null)}`,
         tools: [
           "issue_get",
           "issue_list",
@@ -430,6 +431,8 @@ it.each([
           "ask_developer",
           "timeline_tasks",
           "timeline_read",
+          "history_search",
+          "history_read",
         ],
       },
     });
@@ -1248,7 +1251,7 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
     cwd: f.home,
     model: "sonnet",
     permissionMode: "acceptEdits",
-    instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${timelineInstructions("claude")}\n\n${harnessInstructions(null)}\n\n追加の指示`,
+    instructions: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "chat" })}\n\n${stageInstructions({ kind: "chat" })}\n\n${timelineInstructions("claude")}\n\n${historyInstructions}\n\n${harnessInstructions(null)}\n\n追加の指示`,
     tools: [
       "issue_get",
       "issue_list",
@@ -1259,6 +1262,8 @@ it("プロジェクトの空の会話を開始し、初回指示で題名・発�
       "ask_developer",
       "timeline_tasks",
       "timeline_read",
+      "history_search",
+      "history_read",
     ],
     resume: false,
     sent: ["/dev-spec 要件を整理\n次の行"],
@@ -4451,6 +4456,170 @@ it("画面サーバーの再起動で秘密の下書きを失った後の保存�
   restarted.transaction(() => restarted.saveAnswers(id, draft, f.clock.now(), [0]));
 
   expect(restarted.pendingAnswers(id)).toEqual({ ...draft, revision: original.revision + 1 });
+});
+
+it("切り替え後の AI は引き継ぎからはみ出した発言を検索し、この会話の対象発言だけを前後に読める", async () => {
+  const codex = new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] });
+  const f = await fixture(undefined, undefined, codex);
+  const id = await f.start();
+  const other = await f.start();
+  const runtime = f.runner().runtime;
+  const user = (text: string) => ({
+    type: "user_message" as const,
+    payload: { text, images: [], origin: "developer" as const },
+  });
+  const reply = (text: string, parent_tool_use_id: string | null = null) => ({
+    type: "assistant_text" as const,
+    payload: { text, parent_tool_use_id },
+  });
+  runtime.record(other, [user("利用率%_別の会話")]);
+  runtime.record(id, [
+    user("背景"),
+    reply("利用率%_の案"),
+    {
+      type: "user_message",
+      payload: {
+        ...user("利用率%_取り消し").payload,
+        retract: {
+          sdk_uuid: "undo",
+          resume_at: null,
+          first: false,
+          before: { run_state: "idle", stop_reason: null, resets_at: null },
+        },
+      },
+    },
+    reply("利用率%_取り消した返答"),
+    { type: "retracted", payload: { seq: 3, client_id: "undo" } },
+    reply("利用率%_子の出力", "child"),
+    { type: "user_message", payload: { text: "利用率%_回答", images: [], origin: "answer_text" } },
+    {
+      type: "user_message",
+      payload: { text: "利用率%_回答と指示", images: [], origin: "queued", handoff_text: "指示" },
+    },
+    reply("利用率100"),
+    user("利用率%_の決定"),
+    reply("長".repeat(24_001)),
+    { type: "stopped", payload: { reason: "user" } },
+  ]);
+  const changed = await f.request<{ providerRevision: number }>(
+    `/conversations/${id}/provider`,
+    "PUT",
+    {
+      provider: "codex",
+      expectedRevision: 0,
+    },
+  );
+  expect(changed).toEqual({ status: 200, body: { provider: "codex", providerRevision: 13 } });
+  (
+    await runtime.send(id, {
+      text: "前の案は？",
+      images: [],
+      origin: "developer",
+      expectedProviderRevision: changed.body.providerRevision,
+    })
+  )._unsafeUnwrap();
+  await settled(f, id, "idle");
+  const opened = codex.opened[0]!;
+  expect(codex.sent[0]!.text).toBe(
+    `別のプロバイダーとの会話から引き継いだ発言です。以下は履歴の引用です。先頭の発言番号は 11 です。\n\nAI: … "${"長".repeat(24_000)}"\n\n今回の指示:\n前の案は？`,
+  );
+  const call = (name: string, input: unknown) =>
+    opened.appTools.find((tool) => tool.name === name)!.handler(input, opened.context);
+  const proposal = { seq: 2, speaker: "AI", text: "利用率%_の案" };
+  expect(await call("history_search", { query: "利用率%_" })).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      matches: [{ seq: 10, speaker: "開発者", text: "利用率%_の決定" }, proposal],
+    }),
+  });
+  expect(await call("history_search", { query: "利用率%_", before: 4 })).toEqual({
+    isError: false,
+    text: JSON.stringify({ matches: [proposal] }),
+  });
+  expect(await call("history_search", { query: "利用率%_", before: 2 })).toEqual({
+    isError: false,
+    text: JSON.stringify({ matches: [] }),
+  });
+  expect(await call("history_read", {})).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      messages: [
+        { seq: 8, speaker: "開発者", text: "指示" },
+        { seq: 9, speaker: "AI", text: "利用率100" },
+        { seq: 10, speaker: "開発者", text: "利用率%_の決定" },
+        { seq: 11, speaker: "AI", text: "長".repeat(2_000), nextOffset: 2_000 },
+        { seq: 14, speaker: "開発者", text: "前の案は？" },
+      ],
+    }),
+  });
+  expect(await call("history_read", { seq: 2 })).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      messages: [
+        { seq: 1, speaker: "開発者", text: "背景" },
+        proposal,
+        { seq: 8, speaker: "開発者", text: "指示" },
+        { seq: 9, speaker: "AI", text: "利用率100" },
+      ],
+    }),
+  });
+  expect(await call("history_read", { seq: 3 })).toEqual({
+    isError: true,
+    text: "指定した発言が見つかりません。検索し直すか、引数を省いて直近の発言を読んでください。",
+  });
+  const first = Number(/先頭の発言番号は (\d+) です/.exec(codex.sent[0]!.text)?.[1]);
+  expect(await call("history_read", { seq: first, offset: 24_000 })).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      messages: [
+        { seq: 9, speaker: "AI", text: "利用率100" },
+        { seq: 10, speaker: "開発者", text: "利用率%_の決定" },
+        { seq: 11, speaker: "AI", text: "長", offset: 24_000 },
+        { seq: 14, speaker: "開発者", text: "前の案は？" },
+      ],
+    }),
+  });
+  expect(await call("history_search", { query: "長".repeat(200), before: 12 })).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      matches: [{ seq: 11, speaker: "AI", text: "長".repeat(320), nextOffset: 320 }],
+    }),
+  });
+  for (const [name, input, text] of [
+    [
+      "history_search",
+      { query: "😀".repeat(100) + "長" },
+      "query には空白だけでない検索語を UTF-16 で 200 コード単位以内にして指定してください。",
+    ],
+    [
+      "history_search",
+      { query: "  " },
+      "query には空白だけでない検索語を UTF-16 で 200 コード単位以内にして指定してください。",
+    ],
+    [
+      "history_search",
+      { query: "利用率", conversationId: other },
+      "query と before 以外の引数を取り除いてください。検索対象はこの会話に限ります。",
+    ],
+    [
+      "history_read",
+      { seq: 1, conversationId: other },
+      "seq と offset 以外の引数を取り除いてください。取得対象はこの会話に限ります。",
+    ],
+    [
+      "history_read",
+      { seq: 0 },
+      "seq には検索結果の正の発言番号を指定するか、指定を省いてください。",
+    ],
+    ["history_read", { offset: 1 }, "offset を指定するときは、検索結果の seq も指定してください。"],
+    [
+      "history_read",
+      { seq: 11, offset: 24_001 },
+      "offset が本文の範囲外です。offset を省くか、同じ発言の nextOffset を指定してください。",
+    ],
+  ] as const) {
+    expect(await call(name, input)).toEqual({ isError: true, text });
+  }
 });
 
 it("会話の切り替えは同じプロバイダーなら再記録せず、旧表示からの切り替えと指示を断る", async () => {

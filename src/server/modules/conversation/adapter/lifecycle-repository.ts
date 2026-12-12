@@ -10,6 +10,7 @@ import {
   settings,
   stockItems,
 } from "../../../../shared/db/schema";
+import { cancelledInstructionKey } from "../../../../shared/conversation/sqlite-draft";
 import { releaseReservationKey, retiredUsageTimerKey } from "../../../../shared/ipc";
 import type { SearchResult } from "../../../../shared/lifecycle";
 import { closeWithdrawalKeyPrefix } from "../../inbox/domain/notification";
@@ -196,7 +197,11 @@ export function createLifecycleRepository(database: () => OpenedDatabase): Lifec
         .where(
           inArray(
             settings.key,
-            ids.flatMap((id) => [pendingWithdrawalKey(id), retiredUsageTimerKey(id)]),
+            ids.flatMap((id) => [
+              pendingWithdrawalKey(id),
+              retiredUsageTimerKey(id),
+              cancelledInstructionKey(id),
+            ]),
           ),
         )
         .run();

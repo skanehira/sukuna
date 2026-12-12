@@ -65,7 +65,13 @@ test("（US-088）PC の会話の設定で切り替えて、同じ履歴と作�
   const switchButton = dialog.getByRole("button", { name: "切り替える" });
   await expect(switchButton).toBeEnabled();
   await capture(page, "PC で Codex を選んだ状態");
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 640, height: 330 });
+  await select.hover();
+  await page.mouse.wheel(0, 450);
+  await expect(switchButton).toBeInViewport({ ratio: 1 });
   await switchButton.click();
+  await page.setViewportSize(viewport);
   await expect(switchButton).toBeDisabled();
   await expect(select).toHaveValue("codex");
   await expect(keyboard.locator(".cm-kind-separator").filter({ hasText: "Codex" })).toBeVisible();

@@ -44,20 +44,7 @@ export function send(
     }
     return Promise.resolve(err(conflict()));
   }
-  const change = input.restoreDraft;
-  const deadline = callerInputAcceptance(callerCancelled);
-  const acceptance: InputAcceptance | undefined = change
-    ? {
-        ...deadline,
-        events: [],
-        check: () =>
-          deadline?.check?.() ??
-          (sameDraftReceipt(this.store.draft(id), change.expected)
-            ? null
-            : conflict("別の端末で書きかけが変わりました。預け直す前の書きかけを残しました。")),
-        before: () => this.store.writeDraft(id, change.replacement),
-      }
-    : deadline;
+  const acceptance = callerInputAcceptance(callerCancelled);
   return this.serial(
     id,
     () => sendUnlocked.call(this, id, input, acceptance, accepted, projectRun),
@@ -89,6 +76,34 @@ export async function sendUnlocked(
     input.origin === "developer"
   )
     return err(conflict(staleProviderMessage));
+  const change = input.restoreDraft;
+  if (change) {
+    const { text, images } = input;
+    const previous = acceptance;
+    const restored = () => this.store.cancelledInstruction(id, change.queuedId, text, images);
+    const context = restored();
+    const changed = conflict(
+      "別の端末で書きかけが変わりました。預け直す前の書きかけを残しました。",
+    );
+    if (context === null) return err(changed);
+    if (context)
+      input = { ...input, deliveryContext: { ...context, original: inputContent(input) } };
+    acceptance = {
+      ...previous,
+      events: previous?.events ?? [],
+      check: () =>
+        previous?.check?.() ??
+        (sameDraftReceipt(this.store.draft(id), change.expected) &&
+        JSON.stringify(context) === JSON.stringify(restored())
+          ? null
+          : changed),
+      before: () => {
+        previous?.before?.();
+        this.store.writeDraft(id, change.replacement);
+        this.store.clearCancelledInstruction(id);
+      },
+    };
+  }
   if (providerCommandBlocked(this, id, input.text))
     return err(conflict(providerFirstPromptMessage));
   const allowed = await this.runOptions.allowDelivery(c, input);
@@ -106,6 +121,8 @@ export async function sendUnlocked(
     if (batch.isErr()) return err(batch.error);
     const original = inputContent(input);
     const formatted = joinDraftContent({ text: batch.value.text, images: [] }, original);
+    const offset = formatted.text.length - original.text.length;
+    const ranges = input.deliveryContext?.originalRanges ?? [{ from: 0, to: original.text.length }];
     input = {
       ...input,
       text: formatted.text,
@@ -113,9 +130,8 @@ export async function sendUnlocked(
       deliveryContext: {
         stockIds: batch.value.ids,
         original,
-        originalRanges: [
-          { from: formatted.text.length - original.text.length, to: formatted.text.length },
-        ],
+        handoffSource: input.deliveryContext?.handoffSource,
+        originalRanges: ranges.map(({ from, to }) => ({ from: from + offset, to: to + offset })),
       },
     };
     const previous = acceptance;

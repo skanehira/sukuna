@@ -89,6 +89,7 @@ export interface AgentSession {
   readonly output: AsyncIterable<AgentOutput>;
   send(msg: {
     text: string;
+    instructionOffset?: number;
     images: { data: Buffer; mediaType: string }[];
     uuid?: string;
     additionalContext?: string;

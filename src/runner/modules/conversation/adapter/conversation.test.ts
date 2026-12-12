@@ -3132,6 +3132,72 @@ describe("会話のプロバイダーの切り替え", () => {
     },
   );
 
+  it("復旧した差し戻しで指示との区切りが分からなければ、同じ会話の回答を含む行だけを除く", async () => {
+    const f = fixture(holdScript);
+    const id = await f.start();
+    const other = await f.start();
+    for (const [conversationId, queued_id] of [
+      [id, "old-answer"],
+      [id, "incomplete"],
+      [other, "normal"],
+    ] as const) {
+      f.runtime.record(conversationId, [
+        { type: "answer", payload: { request_id: "q", answers: {}, as_message: true, queued_id } },
+      ]);
+    }
+    const rows = [
+      { queuedId: "old-answer", text: "回答と指示" },
+      { queuedId: "normal", text: "通常指示" },
+      { queuedId: "incomplete", text: "範囲の壊れた回答", originalRanges: [{ from: 0, to: 99 }] },
+    ];
+    for (const [position, { queuedId, text, originalRanges }] of rows.entries()) {
+      f.store.enqueue({
+        id: "restored-" + queuedId,
+        conversationId: id,
+        position,
+        clientId: "receipt-" + queuedId,
+        createdAt: 1,
+        text,
+        images: [],
+        deliveryContext: { queuedIds: [queuedId], originalRanges },
+      });
+    }
+    const sent = (await f.runtime.send(id, send("追加の指示")))._unsafeUnwrap();
+    expect(f.agent.sent.at(-1)?.text).toBe(
+      "回答と指示\n\n通常指示\n\n範囲の壊れた回答\n\n追加の指示",
+    );
+    expect([...f.store.historyMessages(id)]).toEqual([
+      {
+        seq: sent.result === "delivered" ? sent.seq : 0,
+        speaker: "開発者",
+        text: "通常指示\n\n追加の指示",
+      },
+    ]);
+  });
+
+  it("引き継ぐ本文が未記録の再送は、同じ会話の回答を含み区切りが不明な発言だけを除く", async () => {
+    const f = fixture(holdScript);
+    const id = await f.start();
+    const other = await f.start();
+    const answer = (queued_id: string) => ({
+      type: "answer" as const,
+      payload: { request_id: "question", answers: {}, as_message: true, queued_id },
+    });
+    const resent = (text: string, original: string) => ({
+      type: "user_message" as const,
+      payload: { origin: "queued" as const, text, images: [], queued_ids: ["restored", original] },
+    });
+    f.runtime.record(other, [answer("other-id")]);
+    const records = f.runtime.record(id, [
+      answer("answer-id"),
+      resent("預けた回答と指示", "answer-id"),
+      resent("通常の指示", "other-id"),
+    ]);
+    const expected = [{ seq: records[2].seq, speaker: "開発者", text: "通常の指示" }];
+    expect([...f.store.historyMessages(id)]).toEqual(expected);
+    expect([...f.store.historyMessages(id, records[1].seq, "from")]).toEqual(expected);
+  });
+
   it("引き継ぎは配達済みの発言と本文だけを含み、アプリの発言には今回の指示だけを残す", async () => {
     const f = fixture({ rules: [], fallback: [{ end: "success" }] });
     const id = await f.start();
@@ -3227,10 +3293,10 @@ it("引き継ぎの発言は使う分だけ読み、途中で止めた後も同�
   ]);
   const revision = f.store.get(id)!.lastSeq + 1;
   const prepare = vi.spyOn(f.database.sqlite, "prepare");
-  const messages = f.store.providerHandoff(id, revision);
+  const messages = f.store.historyMessages(id, revision);
   expect(prepare).not.toHaveBeenCalled();
   for (const message of messages) {
-    expect(message).toEqual({ speaker: "AI", text: "直近の発言" });
+    expect(message).toEqual({ seq: 2, speaker: "AI", text: "直近の発言" });
     break;
   }
   f.runtime.record(id, [
@@ -3247,9 +3313,9 @@ it("スラッシュコマンドは引き継げる最初の発言だけで拒否�
   const id = await f.start();
   const { provider_revision } = await (await switchProvider(f, id)).json();
   let closed = false;
-  vi.spyOn(f.runtime.store, "providerHandoff").mockImplementation(function* () {
+  vi.spyOn(f.runtime.store, "historyMessages").mockImplementation(function* () {
     try {
-      yield { speaker: "開発者", text: "引き継げる発言" };
+      yield { seq: 1, speaker: "開発者", text: "引き継げる発言" };
       throw new Error("スラッシュコマンドの判定に次の発言は不要");
     } finally {
       closed = true;

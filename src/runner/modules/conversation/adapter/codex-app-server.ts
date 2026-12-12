@@ -1,10 +1,10 @@
 import {
   importMcpName,
+  isSessionMcpTool,
   timelineMcpName,
   timelineMcpTokenKey,
   type TimelineMcp,
 } from "./timeline-mcp";
-import { isTimelineTool } from "./timeline-tools";
 import { isAbsolute, relative, resolve } from "node:path";
 import { err, ok } from "neverthrow";
 import { z } from "zod";
@@ -91,7 +91,7 @@ const titleConfig = {
 const appToolPattern = /mcp__sukuna__([a-zA-Z0-9_]+)/g;
 const modelText = (text: string, useImportMcp = false) =>
   text.replace(appToolPattern, (_match, name: string) => {
-    if (isTimelineTool(name)) return `mcp__${timelineMcpName}__${name}`;
+    if (isSessionMcpTool(name)) return `mcp__${timelineMcpName}__${name}`;
     return useImportMcp ? `mcp__${importMcpName}__${name}` : `${codexToolPrefix}${name}`;
   });
 const trust = (cwd: string) => ({ projects: { [cwd]: { trust_level: "trusted" } } });
@@ -717,7 +717,7 @@ class CodexSession implements AgentSession {
             ...settings,
             dynamicTools: this.options
               .tools()
-              .filter(({ name }) => !isTimelineTool(name))
+              .filter(({ name }) => !isSessionMcpTool(name))
               .map((tool) => ({
                 type: "function",
                 name: `${codexToolPrefix}${tool.name}`,
@@ -955,7 +955,7 @@ class CodexSession implements AgentSession {
   private importTool(name: string) {
     return (
       !!this.importConfig &&
-      !isTimelineTool(name) &&
+      !isSessionMcpTool(name) &&
       this.params.appTools.some((tool) => tool.name === name)
     );
   }
@@ -1028,7 +1028,7 @@ class CodexSession implements AgentSession {
         const allowed =
           _meta?.codex_approval_kind === "mcp_tool_call" &&
           typeof tool === "string" &&
-          ((serverName === timelineMcpName && isTimelineTool(tool)) ||
+          ((serverName === timelineMcpName && isSessionMcpTool(tool)) ||
             (serverName === importMcpName && this.importTool(tool)) ||
             (await permit({
               toolName: `mcp__${serverName}__${tool}`,
@@ -1040,7 +1040,7 @@ class CodexSession implements AgentSession {
         const { tool, arguments: input } = request.params;
         const name = tool.startsWith(codexToolPrefix) ? tool.slice(codexToolPrefix.length) : tool;
         const registered = this.params.appTools.find((entry) => entry.name === name);
-        if (!registered || isTimelineTool(name) || !tool.startsWith(codexToolPrefix))
+        if (!registered || isSessionMcpTool(name) || !tool.startsWith(codexToolPrefix))
           return toolResult(`このツールはこの会話では使えません: ${name}`, false);
         const validated = z.strictObject(registered.input).safeParse(input);
         if (!validated.success) return toolResult(validated.error.message, false);
@@ -1075,7 +1075,8 @@ class CodexSession implements AgentSession {
   }
 
   private async input(msg: Send) {
-    let text = modelText(msg.text, !!this.importConfig);
+    const start = msg.instructionOffset ?? 0;
+    let text = msg.text.slice(0, start) + modelText(msg.text.slice(start), !!this.importConfig);
     const slash = /^\/([^\s]+)/.exec(text);
     if (slash) {
       const skills = await this.listedCommands().catch((error: unknown) => {

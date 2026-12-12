@@ -1,3 +1,4 @@
+import type { QueueDeliveryContext } from "./api";
 import { eventSchema } from "../events";
 import { formatAnswerMessage } from "./answers";
 import { hasHandoffMessage, type HandoffMessage } from "./provider-handoff";
@@ -31,9 +32,9 @@ export function hasProviderTurn(sqlite: Database.Database, id: string, revision:
   );
 }
 
-const eligibleHandoff = `
+const eligibleHistory = `
   FROM conversation_events AS e
-  WHERE e.conversation_id=? AND e.seq<?
+  WHERE e.conversation_id=?
     AND e.type IN ('user_message', 'assistant_text')
     AND json_extract(e.payload, '$.text') <> ''
     AND (
@@ -53,7 +54,47 @@ const eligibleHandoff = `
         )
     )`;
 
-export function readLegacyQueuedAnswers(
+export function queuedAnswerContext(
+  sqlite: Database.Database,
+  id: string,
+  item: {
+    id: string;
+    text: string;
+    clientId: string | null;
+    stockItemId?: string | null;
+    deliveryContext?: QueueDeliveryContext;
+  },
+): QueueDeliveryContext | undefined {
+  const context = item.deliveryContext;
+  if (context?.answerDerived || context?.handoffSource === "none") return context;
+  const ranges = context?.originalRanges ?? [];
+  const located =
+    ranges.length > 0 &&
+    ranges.every(
+      ({ from, to }, index) =>
+        from >= (ranges[index - 1]?.to ?? 0) && from <= to && to <= item.text.length,
+    );
+  if (context?.handoffSource === "originalRanges")
+    return located ? context : { ...context, handoffSource: "none" };
+  const anonymous = !context && !item.clientId && !item.stockItemId;
+  if (!anonymous && !context?.queuedIds?.length) return context;
+  const answer = sqlite
+    .prepare(
+      `SELECT 1 FROM conversation_events
+     WHERE conversation_id=? AND type='answer' AND json_extract(payload, '$.as_message')=1
+       AND json_extract(payload, '$.queued_id') IN (SELECT value FROM json_each(?))
+     LIMIT 1`,
+    )
+    .get(id, JSON.stringify([item.id, ...(context?.queuedIds ?? [])]));
+  if (anonymous) {
+    return answer || readLegacyQueuedAnswers(sqlite, id, Number.MAX_SAFE_INTEGER).length
+      ? { answerDerived: true }
+      : undefined;
+  }
+  return answer ? { ...context, handoffSource: located ? "originalRanges" : "none" } : context;
+}
+
+function readLegacyQueuedAnswers(
   sqlite: Database.Database,
   id: string,
   before: number,
@@ -69,20 +110,28 @@ export function readLegacyQueuedAnswers(
      FROM conversation_events AS a
      WHERE a.conversation_id=? AND a.seq<? AND a.type='answer'
        AND json_extract(a.payload, '$.as_message')=1
-       AND json_extract(a.payload, '$.queued_id') IS NULL
-       AND a.seq > COALESCE((
-         SELECT MAX(m.seq) FROM conversation_events AS m
-         WHERE m.conversation_id=a.conversation_id AND m.type='user_message' AND m.seq<?
-           AND json_array_length(m.payload, '$.queued_ids')>0
-       ), 0)
-       AND NOT EXISTS (
-         SELECT 1 FROM conversation_events AS direct
-         WHERE direct.conversation_id=a.conversation_id AND direct.seq=a.seq+1
-           AND direct.type='user_message' AND json_extract(direct.payload, '$.origin')='answer_text'
+       AND (
+         json_extract(a.payload, '$.queued_id') IN (
+           SELECT q.value FROM conversation_events AS sent, json_each(sent.payload, '$.queued_ids') AS q
+           WHERE sent.conversation_id=a.conversation_id AND sent.seq=?
+         )
+         OR (
+           json_extract(a.payload, '$.queued_id') IS NULL
+           AND a.seq > COALESCE((
+             SELECT MAX(m.seq) FROM conversation_events AS m
+             WHERE m.conversation_id=a.conversation_id AND m.type='user_message' AND m.seq<?
+               AND json_array_length(m.payload, '$.queued_ids')>0
+           ), 0)
+           AND NOT EXISTS (
+             SELECT 1 FROM conversation_events AS direct
+             WHERE direct.conversation_id=a.conversation_id AND direct.seq=a.seq+1
+               AND direct.type='user_message' AND json_extract(direct.payload, '$.origin')='answer_text'
+           )
+         )
        )
      ORDER BY a.seq`,
     )
-    .all(id, before, before) as { answer: string; question: string | null }[];
+    .all(id, before, before, before) as { answer: string; question: string | null }[];
   return rows.map(({ answer, question }) => {
     const a = eventSchema.safeParse({ type: "answer", payload: JSON.parse(answer) });
     const q =
@@ -112,10 +161,11 @@ function withoutLegacyAnswers(
   return retained.join("\n\n");
 }
 
-export function* readProviderHandoff(
+export function* readHistoryMessages(
   sqlite: Database.Database,
   id: string,
-  revision: number,
+  boundary = Number.MAX_SAFE_INTEGER,
+  direction: "before" | "from" = "before",
 ): Generator<HandoffMessage> {
   const rows = sqlite
     .prepare(
@@ -133,12 +183,12 @@ export function* readProviderHandoff(
            )
            FROM json_each(e.payload, '$.queued_ids') AS q
          ) AS queue
-       ${eligibleHandoff}
-       ORDER BY e.seq DESC`,
+       ${eligibleHistory}
+       AND e.seq ${direction === "before" ? "<" : ">="} ?
+       ORDER BY e.seq ${direction === "before" ? "DESC" : "ASC"}`,
     )
-    .iterate(id, revision) as Iterable<
+    .iterate(id, boundary) as Iterable<
     HandoffMessage & {
-      seq: number;
       handoffText: string | null;
       fragments: string | null;
       queue: string;
@@ -156,12 +206,12 @@ export function* readProviderHandoff(
             readLegacyQueuedAnswers(sqlite, id, row.seq),
           )
         : row.text);
-    if (text) yield { speaker: row.speaker, text };
+    if (text) yield { seq: row.seq, speaker: row.speaker, text };
   }
 }
 
 export function readProviderSwitchPreview(sqlite: Database.Database, id: string, lastSeq: number) {
-  const handoff = hasHandoffMessage(readProviderHandoff(sqlite, id, lastSeq + 1));
+  const handoff = hasHandoffMessage(readHistoryMessages(sqlite, id, lastSeq + 1));
   const revision = readProviderRevision(sqlite, id);
   const unanswered = sqlite
     .prepare(

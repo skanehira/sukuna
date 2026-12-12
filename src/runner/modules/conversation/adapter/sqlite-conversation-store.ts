@@ -12,7 +12,12 @@ import {
 import type { ConversationStage } from "../../../../shared/activity/stage";
 import { queuedStockIds, queueDeliveryContextSchema } from "../../../../shared/conversation/api";
 import type { ConversationDraft } from "../../../../shared/conversation/api";
-import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
+import {
+  readCancelledInstruction,
+  clearCancelledInstruction,
+  readDraft,
+  writeDraft,
+} from "../../../../shared/conversation/sqlite-draft";
 import { statSync } from "node:fs";
 import {
   ConversationWorkspaceChanged,
@@ -66,8 +71,8 @@ import {
 } from "../../../../shared/status-line";
 import {
   readProviderRevision,
-  readProviderHandoff,
-  readLegacyQueuedAnswers,
+  readHistoryMessages,
+  queuedAnswerContext,
   hasProviderTurn,
 } from "../../../../shared/conversation/sqlite-provider-switch";
 import type { Provider } from "../../../../shared/provider";
@@ -755,11 +760,17 @@ export class SqliteConversationStore implements ConversationStore {
   hasProviderTurn(id: string, revision: number): boolean {
     return hasProviderTurn(this.sqlite, id, revision);
   }
-  hasLegacyQueuedAnswers(id: string, before: number) {
-    return readLegacyQueuedAnswers(this.sqlite, id, before).length > 0;
+  queuedAnswerContext(id: string, item: QueuedInstruction) {
+    return queuedAnswerContext(this.sqlite, id, item);
   }
-  providerHandoff(id: string, revision: number): ReturnType<typeof readProviderHandoff> {
-    return readProviderHandoff(this.sqlite, id, revision);
+  cancelledInstruction(id: string, queuedId: string | undefined, text: string, images: string[]) {
+    return readCancelledInstruction(this.sqlite, id, queuedId, text, images);
+  }
+  clearCancelledInstruction(id: string) {
+    clearCancelledInstruction(this.sqlite, id);
+  }
+  historyMessages(id: string, boundary?: number, direction?: "before" | "from") {
+    return readHistoryMessages(this.sqlite, id, boundary, direction);
   }
   resetForProvider(id: string, provider: Provider): void {
     this.sqlite

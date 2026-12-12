@@ -1230,6 +1230,7 @@ describe("会話の画面", () => {
           clientMessageId: "message-id",
           preserveDraft: true,
           restoreDraft: {
+            queuedId: queued.id,
             expected: {
               text: `書きかけ\n\n後の指示${extra}`,
               images: ["draft-image", "queued-image"],
@@ -2462,6 +2463,7 @@ describe("会話の画面", () => {
           clientMessageId: "message-id",
           preserveDraft: true,
           restoreDraft: {
+            queuedId: queued.id,
             expected: { text: "後の指示", images: [], updatedAt: 1000, updatedBy: "other" },
             replacement: { text: "", images: [], updatedAt: 1001, updatedBy: "tab" },
           },
@@ -3778,6 +3780,20 @@ describe("（US-015）送った発言の取り消し", () => {
       after: "",
     });
   });
+});
+
+it("切り替え先を選ぶと自動で渡す上限と同じ会話の古い発言も検索できることを知らせる", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "会話の設定" }));
+  const dialog = within(screen.getByRole("dialog", { name: "会話の設定" }));
+  const select = dialog.getByRole("combobox", { name: "プロバイダー" });
+  fireEvent.change(select, { target: { value: "codex" } });
+  const guidance = dialog.getByText(
+    "あなたと AI の直近の発言を、テキストで合計 24,000 文字まで自動で引き継ぎます。新しい AI は必要に応じて、この会話の古い発言も検索できます。",
+  );
+  expect(guidance).toBeVisible();
+  fireEvent.change(select, { target: { value: "claude" } });
+  expect(guidance).not.toBeInTheDocument();
 });
 
 it.each([{ key: "Escape" }, { key: "[", ctrlKey: true }])(

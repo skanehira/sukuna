@@ -59,6 +59,8 @@ function originalRanges(
     const separator = text && entry.text ? "\n\n" : "";
     const start = text.length + separator.length;
     text += separator + entry.text;
+    if (entry.deliveryContext?.answerDerived || entry.deliveryContext?.handoffSource === "none")
+      continue;
     const authored =
       "position" in entry
         ? (entry.deliveryContext?.original ??
@@ -94,6 +96,7 @@ export function deferredInstruction({
   createdAt,
   input,
   queue,
+  containsAnswers,
   prefix,
   stockIds,
   original,
@@ -103,6 +106,7 @@ export function deferredInstruction({
   createdAt: number;
   input: SendInput;
   queue: QueuedInstruction[];
+  containsAnswers: boolean;
   prefix?: string;
   stockIds?: readonly string[];
   original?: ConversationContent;
@@ -130,6 +134,7 @@ export function deferredInstruction({
   const ranges = originalRanges(queue, input, prefix ?? "", original);
   const structured = inputs.some((entry) => entry.timelineComments !== undefined);
   const context: QueueDeliveryContext = {
+    ...(containsAnswers ? { handoffSource: ranges.length ? "originalRanges" : "none" } : {}),
     ...(allStock.length ? { stockIds: allStock } : {}),
     ...(raw.text || raw.images.length ? { original: raw } : {}),
     ...(receipts.length ? { receipts } : {}),

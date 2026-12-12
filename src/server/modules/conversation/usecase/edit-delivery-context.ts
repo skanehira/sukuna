@@ -64,6 +64,15 @@ export function editDeliveryContext(
   const anchors =
     input.timeline_anchors ??
     (input.text === previous.text ? queueDraftContent(previous).timeline_anchors : undefined);
+  if (context.handoffSource === "originalRanges" && originalText === previous.text) {
+    return {
+      context: {
+        ...context,
+        original: { ...input, timeline_anchors: anchors },
+        originalRanges: ranges,
+      },
+    };
+  }
   const authored = ranges.reduce<ConversationContent>(
     (content, { from, to }) => {
       const local = anchors

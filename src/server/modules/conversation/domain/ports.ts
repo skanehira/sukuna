@@ -49,6 +49,7 @@ export interface ConversationRepository extends MessageRetractionReads {
   cancelWorkspaceSwitch(id: string, attempt: WorkspaceSwitchAttempt, now: number): void;
   draft(id: string): ConversationDraft | null;
   writeDraft(id: string, draft: ConversationDraft): void;
+  recordCancelledInstruction(id: string, item: QueueItem, addition: ConversationContent): void;
   queue(id: string): QueueItem[];
   editQueue(
     id: string,

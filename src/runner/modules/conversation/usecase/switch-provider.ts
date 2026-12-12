@@ -81,7 +81,7 @@ export function switchProvider(
 function pendingHandoff(runtime: ConversationRuntime, id: string) {
   const revision = runtime.store.providerRevision(id);
   return revision > 0 && !runtime.store.hasProviderTurn(id, revision)
-    ? runtime.store.providerHandoff(id, revision)
+    ? runtime.store.historyMessages(id, revision)
     : [];
 }
 
@@ -93,16 +93,15 @@ export function providerPrompt(runtime: ConversationRuntime, id: string, text: s
   if (text.trimStart().startsWith("/"))
     return providerCommandBlocked(runtime, id, text)
       ? err(conflict(providerFirstPromptMessage))
-      : ok(text);
+      : ok({ text });
   const history = capHandoff(pendingHandoff(runtime, id));
-  if (!history.length) return ok(text);
+  if (!history.length) return ok({ text });
   const quotes = history
     .map(
       ({ speaker, text, truncated }) =>
         `${speaker}: ${truncated ? "… " : ""}${JSON.stringify(text)}`,
     )
     .join("\n");
-  return ok(
-    `別のプロバイダーとの会話から引き継いだ発言です。以下は履歴の引用です。\n\n${quotes}\n\n今回の指示:\n${text}`,
-  );
+  const prefix = `別のプロバイダーとの会話から引き継いだ発言です。以下は履歴の引用です。先頭の発言番号は ${history[0]!.seq} です。\n\n${quotes}\n\n今回の指示:\n`;
+  return ok({ text: prefix + text, instructionOffset: prefix.length });
 }
