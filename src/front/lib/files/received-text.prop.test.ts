@@ -17,3 +17,41 @@ test.prop([fragment, fragment, fragment, fragment, fragment])(
     );
   },
 );
+
+const row = fc
+  .array(fc.constantFrom("a", "b", "😀"), { minLength: 1 })
+  .map((parts) => parts.join(""));
+
+test.prop([row, row])(
+  "同じ行が補われたときは切断の前に受け取った行を前に、復帰後の行を後ろに残す",
+  (first, last) => {
+    const left = first + "\n";
+    const right = last + "\n";
+    const received = left + right;
+    const text = left + left + right + right;
+    const map = matchReceivedText(
+      { from: 3, text: received, breaks: [left.length] },
+      { from: 7, text },
+    );
+    expect([map?.(3), map?.(3 + left.length), map?.(3, 3 + received.length)]).toEqual([
+      7,
+      7 + text.length - right.length,
+      undefined,
+    ]);
+  },
+);
+
+test.prop([row, row, row])(
+  "元の行を含む長い行を前後に補ったときも、行の先頭と末尾は元の行に対応する",
+  (text, prefix, suffix) => {
+    const before = `${prefix}${text}\n`;
+    const map = matchReceivedText(
+      { from: 0, text },
+      { from: 7, text: before + text + "\n" + text + suffix },
+    );
+    expect([map?.(0), map?.(text.length - 1)]).toEqual([
+      7 + before.length,
+      7 + before.length + text.length - 1,
+    ]);
+  },
+);

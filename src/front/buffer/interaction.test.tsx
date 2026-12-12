@@ -637,6 +637,48 @@ describe("画面の復元とコピー", () => {
     expect(restored.views[1].state.doc.line(1).text).toBe("二");
     expect(new BufferController().positions.position("/:main:main")).toBeNull();
   });
+  it("y の待機と取消しや f の引数では書き込まず、別のバッファと同じ文を連続でコピーできる", () => {
+    const write = vi.fn(async (_text: string) => {});
+    const controller = new BufferController({
+      clipboard: { secure: true, fallback: vi.fn(), write, notify: vi.fn() },
+    });
+    const { views } = mount(controller, [{ kind: "text", text: "ab😀 yep" }]);
+    const [tree, main] = views;
+    key(main, "y");
+    key(main, "Escape");
+    key(main, "f");
+    key(main, "y");
+    key(main, "y");
+    expect(write.mock.calls).toEqual([]);
+    key(main, "i");
+    key(main, "w");
+    expect(write.mock.calls).toEqual([["yep"]]);
+    key(tree, "y");
+    key(tree, "y");
+    key(main, "0");
+    key(main, "y");
+    key(main, "w");
+    key(main, "y");
+    key(main, "w");
+    expect(write.mock.calls).toEqual([["yep"], ["一覧\n"], ["ab"], ["ab"]]);
+  });
+
+  it("回数付きの行コピーは代替手段に一度渡し、書けなければ通知してレジスタに残す", () => {
+    const fallback = vi.fn(() => false);
+    const notify = vi.fn();
+    const controller = new BufferController({
+      clipboard: { secure: false, fallback, write: vi.fn(), notify },
+    });
+    const { views } = mount(controller, lines);
+    for (const input of "2yy") key(views[1], input);
+    const expected = "本文\n1  保存  内容を保存する\n";
+    expect(fallback.mock.calls).toEqual([[expected]]);
+    expect(notify.mock.calls).toEqual([
+      ["クリップボードに書けませんでした。Vim のレジスタには入っています", "error"],
+    ]);
+    expect(Vim.getVimGlobalState_().registerController.getRegister('"').toString()).toBe(expected);
+  });
+
   it("y で選択した文字は Vim のレジスタとコピーの手段へ渡す", async () => {
     const fallback = vi.fn(() => true);
     const controller = new BufferController({
@@ -737,6 +779,65 @@ describe("画面の復元とコピー", () => {
       expect(write.mock.calls).toEqual([[expected]]);
     },
   );
+  it.each([
+    { title: "ab😀 next", keys: "llyE", expected: "😀 next" },
+    { title: "abが next", keys: "llyw", expected: "が " },
+    { title: "ab👍🏼 next", keys: "llyB", expected: "ab" },
+    { title: "ab 👩🏽‍🚀", keys: "y2e", expected: "ab 👩🏽‍🚀" },
+    { title: "ab 😀", keys: "wyW", expected: "😀" },
+    { title: "ab😀 end", keys: "2yE", expected: "ab😀 end" },
+  ])(
+    "見出し $title の $keys はタグを語に含めず表示文字の境界までコピーする",
+    ({ title, keys, expected }) => {
+      const { views } = mount(new BufferController(), [
+        { kind: "text", text: `<details><summary>${title}</summary>`, markdown: true },
+        { kind: "text", text: "中身", markdown: true },
+        { kind: "text", text: "</details>", markdown: true },
+        { kind: "text", text: "次" },
+      ]);
+      for (const input of keys) key(views[1], input);
+      expect(Vim.getVimGlobalState_().registerController.getRegister('"').toString()).toBe(
+        expected,
+      );
+    },
+  );
+
+  it("ye の移動先が補った「詳細」なら、直前の改行までをコピーする", () => {
+    const { views } = mount(
+      new BufferController(),
+      ["x", "<details>", "中身", "</details>"].map((text) => ({
+        kind: "text",
+        text,
+        markdown: true,
+      })),
+    );
+    for (const input of "ye") key(views[1], input);
+    expect(Vim.getVimGlobalState_().registerController.getRegister('"').toString()).toBe("x\n");
+  });
+
+  it("閉じた節を越える ye は、移動先の最後の表示文字までの原文をコピーする", () => {
+    const body = ["one", "<details><summary>字</summary>", "中身", "</details>", "👩🏽‍🚀 next"];
+    const { views } = mount(
+      new BufferController(),
+      body.map((text) => ({ kind: "text", text, markdown: true })),
+    );
+    for (const input of "3ye") key(views[1], input);
+    expect(Vim.getVimGlobalState_().registerController.getRegister('"').toString()).toBe(
+      "one\n<details><summary>字</summary>\n中身\n</details>\n👩🏽‍🚀",
+    );
+  });
+
+  it("絵文字で終わる単語の先へ E で選択を伸ばし、次の単語までコピーする", async () => {
+    const fallback = vi.fn(() => true);
+    const controller = new BufferController({
+      clipboard: { secure: false, fallback, write: vi.fn(), notify: vi.fn() },
+    });
+    const { views } = mount(controller, [{ kind: "text", text: "ab👩🏽‍🚀 next more" }]);
+    const view = views[1];
+    for (const input of ["v", "E", "E", "y"]) key(view, input);
+    await act(async () => {});
+    expect(fallback.mock.calls).toEqual([["ab👩🏽‍🚀 next"]]);
+  });
   it("節の本文の末尾の絵文字まで単語で選択して Esc で戻ると、同じ絵文字だけをコピーできる", async () => {
     const write = vi.fn(async (_text: string) => {});
     const controller = new BufferController({

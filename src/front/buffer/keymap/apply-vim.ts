@@ -1,4 +1,4 @@
-import { getCM, Vim } from "@replit/codemirror-vim";
+import { getCM, type Operation, Vim } from "@replit/codemirror-vim";
 import type { EditorView } from "@codemirror/view";
 import type { BufferController, Mode } from "../controller";
 import { copyText } from "../clipboard";
@@ -95,14 +95,26 @@ export function applyVim(
         });
       };
   cm.on("vim-mode-change", modeChanged);
-  const copied = (key: string) => {
-    syncMode();
-    if (key === "y" && controller.options.clipboard) {
-      const register = Vim.getVimGlobalState_().registerController.getRegister('"');
-      void copyText(register.toString(), controller.options.clipboard);
-    }
+  let yank: { operation: Operation; before: string[] } | undefined;
+  const register = () => Vim.getVimGlobalState_().registerController.getRegister('"');
+  const beginCommand = () => {
+    const command = cm.state.vim?.lastEditInputState;
+    yank =
+      cm.curOp && command?.operator === "yank" && command.registerName !== "+"
+        ? { operation: cm.curOp, before: register().keyBuffer }
+        : undefined;
   };
-  cm.on("vim-keypress", copied);
+  const copyYank = () => {
+    const current = yank;
+    yank = undefined;
+    if (!current || current.operation !== cm.curOp || !controller.options.clipboard) return;
+    const result = register();
+    if (result.keyBuffer !== current.before)
+      void copyText(result.toString(), controller.options.clipboard);
+  };
+  cm.on("vim-command-done", beginCommand);
+  cm.on("cursorActivity", copyYank);
+  cm.on("vim-keypress", syncMode);
   const invoke = (entry: KeymapEntry, context: ActionContext) => {
     if (!entry.to) return;
     const mode = getCM(view)?.state.vim?.visualMode ? "visual" : "normal";
@@ -207,6 +219,8 @@ export function applyVim(
     attached = false;
     view.dom.removeEventListener("keydown", receive, true);
     cm.off("vim-mode-change", modeChanged);
-    cm.off("vim-keypress", copied);
+    cm.off("vim-command-done", beginCommand);
+    cm.off("cursorActivity", copyYank);
+    cm.off("vim-keypress", syncMode);
   };
 }

@@ -1,4 +1,3 @@
-import { matchReceivedText } from "./received-text";
 import {
   parseFolds,
   foldParts,
@@ -163,8 +162,13 @@ type MessageSource = {
   changed: (tr: Transaction) => boolean;
 };
 export const messageSource = Facet.define<MessageSource>();
-export const confirmReply = StateEffect.define<{ epoch: number; seq: number }>();
+export const confirmReply = StateEffect.define<{
+  epoch: number;
+  seq: number;
+  position: (from: number, to?: number) => number | undefined;
+}>();
 const filePreview = Facet.define<boolean>();
+export const revealReply = StateEffect.define<number>();
 export const changeFolds = StateEffect.define<FoldStates>();
 
 class DefaultHeading extends WidgetType {
@@ -281,38 +285,59 @@ function foldLayout(state: EditorState, sources: Sources, states: FoldStates) {
   };
 }
 
-export function confirmedText(tr: Transaction, previous: Sources, sources: Sources) {
+function confirmedFolds(tr: Transaction, previous: Sources, sources: Sources) {
   const confirmation = tr.effects.find((item) => item.is(confirmReply))?.value;
-  if (!confirmation) return;
+  if (!confirmation) return [];
   const partial = previous.find((source) => source.partial === confirmation.epoch);
   const confirmed = sources.find((source) => source.seq === confirmation.seq);
-  if (!partial || !confirmed) return;
-  const position = matchReceivedText(
-    { text: partial.text, from: tr.startState.doc.line(partial.first + 1).from },
-    { text: confirmed.text, from: tr.newDoc.line(confirmed.first + 1).from },
-  );
-  if (position) return { partial, confirmed, position };
-}
-
-function confirmedFolds(tr: Transaction, previous: Sources, sources: Sources) {
-  const match = confirmedText(tr, previous, sources);
-  if (!match) return [];
-  const { partial, confirmed, position } = match;
+  if (!partial || !confirmed) return [];
+  const { position } = confirmation;
   const { startState } = tr;
-  const mappedLine = (index: number) => {
-    const line = startState.doc.line(partial.first + index + 1);
-    const offset = position(line.from, line.to);
-    if (offset === undefined) return;
-    const next = tr.newDoc.lineAt(offset);
-    if (next.text === line.text) return next.number - confirmed.first - 1;
-  };
   const byStart = new Map(confirmed.folds.map((fold) => [fold.start, fold]));
   return partial.folds.flatMap((previous) => {
-    const start = mappedLine(previous.start);
-    const fold = start === undefined ? undefined : byStart.get(start);
-    if (!fold || fold.heading !== mappedLine(previous.heading)) return [];
+    const start = startState.doc.line(partial.first + previous.start + 1);
+    const heading = startState.doc.line(partial.first + previous.heading + 1);
+    const offset = position(start.from, heading.to);
+    if (offset === undefined) return [];
+    const first = tr.newDoc.lineAt(offset);
+    const fold = byStart.get(first.number - confirmed.first - 1);
+    if (
+      !fold ||
+      first.text !== start.text ||
+      fold.heading - fold.start !== previous.heading - previous.start ||
+      tr.newDoc.line(confirmed.first + fold.heading + 1).text !== heading.text
+    )
+      return [];
     return [{ fold, oldKey: previous.key }];
   });
+}
+
+function revealNewFolds(
+  tr: Transaction,
+  states: FoldStates,
+  reply: number,
+  previousSources: Sources,
+  sources: Sources,
+  carried: ReturnType<typeof confirmedFolds>,
+) {
+  const previous = previousSources.find((source) => source.partial !== undefined);
+  const existing = new Set(previous?.folds.map((fold) => fold.key));
+  for (const { fold } of carried) existing.add(fold.key);
+  const ranges = tr.newSelection.ranges;
+  const first = tr.newDoc.lineAt(ranges[0].from).number - 1 - reply;
+  const last = ranges[ranges.length - 1];
+  const end = tr.newDoc.lineAt(Math.max(last.from, last.to - 1)).number - 1 - reply;
+  for (const fold of sources.find((source) => source.first === reply)?.folds ?? []) {
+    if (
+      fold.heading < end &&
+      first < fold.end &&
+      fold.heading + 1 < fold.end &&
+      !existing.has(fold.key) &&
+      !foldOpen(states, fold)
+    )
+      states = setFold(states, fold, true);
+  }
+  return states;
 }
 
 export const foldField = StateField.define<ReturnType<typeof foldLayout>>({
@@ -328,8 +353,13 @@ export const foldField = StateField.define<ReturnType<typeof foldLayout>>({
     if (!changed && !effect) return value;
     const sources = changed ? readSources(tr.state) : value.sources;
     let states: FoldStates = effect?.value ?? value.states;
+    const reply = tr.effects.find((item) => item.is(revealReply))?.value;
+    const carried =
+      changed && (states.size || reply !== undefined)
+        ? confirmedFolds(tr, value.sources, sources)
+        : [];
     if (changed && states.size) {
-      for (const { fold, oldKey } of confirmedFolds(tr, value.sources, sources)) {
+      for (const { fold, oldKey } of carried) {
         const previous = states.get(oldKey);
         if (previous !== undefined) states = setFold(states, fold, previous);
       }
@@ -338,6 +368,8 @@ export const foldField = StateField.define<ReturnType<typeof foldLayout>>({
         sources.flatMap((source) => source.folds),
       );
     }
+    if (reply !== undefined)
+      states = revealNewFolds(tr, states, reply, value.sources, sources, carried);
     return foldLayout(tr.state, sources, states);
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),

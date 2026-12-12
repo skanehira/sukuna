@@ -9,7 +9,8 @@ export const TAIL_ORDER: readonly TailPart[] = ["reply", "question", "queue", "i
 
 export type BufferContent = {
   replyEpoch?: number;
-  confirmedReply?: { epoch: number; seq: number };
+  replyBreaks?: readonly number[];
+  confirmedReply?: { epoch: number; seq: number; received: LineInfo[]; breaks?: readonly number[] };
   committed: LineInfo[];
   tail: Record<TailPart, LineInfo[]>;
 };
@@ -159,7 +160,14 @@ export function appendLines(
     const epoch = content.replyEpoch ?? 0;
     next.replyEpoch = epoch + 1;
     const seq = lines.find((line) => line.markdown)?.seq;
-    if (seq !== undefined) next.confirmedReply ??= { epoch, seq };
+    if (seq !== undefined)
+      next.confirmedReply ??= {
+        epoch,
+        seq,
+        received: content.tail.reply,
+        breaks: content.replyBreaks,
+      };
+    delete next.replyBreaks;
   }
   return {
     content: next,
@@ -168,7 +176,12 @@ export function appendLines(
   };
 }
 
-export function setTailLines(content: BufferContent, part: TailPart, lines: LineInfo[]): BufferOp {
+export function setTailLines(
+  content: BufferContent,
+  part: TailPart,
+  lines: LineInfo[],
+  breaks?: readonly number[],
+): BufferOp {
   const range = tailPartRange(content, part);
   const next: BufferContent = {
     ...content,
@@ -176,6 +189,7 @@ export function setTailLines(content: BufferContent, part: TailPart, lines: Line
   };
   if (part === "reply" && !lines.length && content.tail.reply.length)
     next.replyEpoch = (content.replyEpoch ?? 0) + 1;
+  if (part === "reply") next.replyBreaks = breaks;
   const nextRange = tailPartRange(next, part);
   const total = next.committed.length + tailLineCount(next);
   return {

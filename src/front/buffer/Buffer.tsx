@@ -38,6 +38,8 @@ import { findGroupLine, findSeqLine } from "./seq-index";
 import {
   bufferChangeFilter,
   restoreFoldPosition,
+  tagPosition,
+  type SearchMatch,
   bufferColumns,
   bufferCursorFilter,
   bufferField,
@@ -164,7 +166,7 @@ type LinePositionOptions = { remember?: boolean; topLine?: number; column?: numb
 export type BufferHandle = {
   append(lines: LineInfo[], clearTail?: TailPart[]): void;
   replace(from: number, to: number, lines: LineInfo[]): void;
-  setTail(part: TailPart, lines: LineInfo[]): void;
+  setTail(part: TailPart, lines: LineInfo[], breaks?: readonly number[]): void;
   replaceAll(
     lines: LineInfo[],
     options?: { missingCursorTarget?: string; ready?: boolean; position?: LinePosition },
@@ -341,6 +343,7 @@ function cursorSelection(
 type ReplyMap = {
   first: number;
   last: number;
+  target: number;
   doc: Text;
   locate: (from: number, to?: number) => number | undefined;
 };
@@ -412,29 +415,25 @@ function carrySelection(
   return EditorSelection.create(ranges, selection.mainIndex);
 }
 
-function replySelection(
-  state: EditorState,
-  content: BufferContent,
-  lines: LineInfo[],
-  nextDoc: Text,
-  linewise: boolean,
-  fallback: EditorSelection,
-  columns?: VisualColumns,
-): EditorSelection | undefined {
+function replyMap(state: EditorState, content: BufferContent, nextDoc: Text): ReplyMap | undefined {
   const partial = state.field(foldField).sources.find((source) => source.partial !== undefined);
   if (!partial) return;
-  const { doc, selection } = state;
   const { first, last } = partial;
-  const origin = doc.line(first + 1).from;
-  if (selection.ranges[0].from > doc.line(last + 1).to || selection.ranges.at(-1)!.to < origin)
-    return;
+  const origin = state.doc.line(first + 1).from;
   const { confirmedReply, committed, tail } = content;
-  const cursor = EditorSelection.single(fallback.main.head);
   let target: number;
   let end: number;
+  let received = partial.text;
+  let breaks: readonly number[] = [];
   if (confirmedReply && confirmedReply.epoch === partial.partial) {
     target = committed.findIndex((line) => line.markdown && line.seq === confirmedReply.seq);
-    if (target < 0) return cursor;
+    if (target < 0) return;
+    breaks = confirmedReply.breaks ?? [];
+    if (breaks.length)
+      received = confirmedReply.received
+        .filter((line) => line.markdown)
+        .map((line) => line.text)
+        .join(BUFFER_LINE_SEPARATOR);
     end = target;
     while (
       committed[end + 1]?.markdown &&
@@ -444,17 +443,40 @@ function replySelection(
       end++;
   } else {
     const start = tail.reply.findIndex((line) => line.markdown);
-    if ((content.replyEpoch ?? 0) !== partial.partial || start < 0) return cursor;
+    if ((content.replyEpoch ?? 0) !== partial.partial || start < 0) return;
     target = committed.length + start;
     end = committed.length + tail.reply.length - 1;
   }
   const offset = nextDoc.line(target + 1).from;
   const locate = matchReceivedText(
-    { from: origin, text: partial.text },
+    { from: origin, text: received, breaks, folds: partial.folds },
     { from: offset, text: nextDoc.sliceString(offset, nextDoc.line(end + 1).to) },
   );
-  if (!locate) return cursor;
-  const reply: ReplyMap = { first, last, doc: nextDoc, locate };
+  if (locate) return { first, last, target, doc: nextDoc, locate };
+}
+
+function replySelection(
+  state: EditorState,
+  reply: ReplyMap | undefined,
+  lines: LineInfo[],
+  linewise: boolean,
+  fallback: EditorSelection,
+  search?: SearchMatch,
+  columns?: VisualColumns,
+): BufferTransactionOptions | undefined {
+  const partial = state.field(foldField).sources.find((source) => source.partial !== undefined);
+  if (!partial) return;
+  const { doc } = state;
+  const selection = search ? EditorSelection.single(search.position) : state.selection;
+  const { first, last } = partial;
+  if (
+    selection.ranges[0].from > doc.line(last + 1).to ||
+    selection.ranges.at(-1)!.to < doc.line(first + 1).from
+  )
+    return;
+  const cursor = { selection: EditorSelection.single(fallback.main.head) };
+  if (!reply) return cursor;
+  const { doc: nextDoc, target } = reply;
   const previous = state.field(bufferField).lines;
   const mapped = carrySelection(doc, selection, previous, lines, linewise, reply);
   if (!mapped) return cursor;
@@ -484,7 +506,11 @@ function replySelection(
       }
     }
   }
-  return mapped;
+  return {
+    selection: mapped,
+    search: search && { ...search, position: mapped.main.head },
+    revealReply: search || !mapped.main.empty || mapped.ranges.length > 1 ? target : undefined,
+  };
 }
 
 type VisualColumns = { anchor: number; head: number };
@@ -553,6 +579,7 @@ export function Buffer({
     const display = new Compartment();
     let rememberSelection = () => {};
     let cursorRevision = 0;
+    let searchKey: KeyboardEvent | undefined;
     const extensions: Extension[] = [
       EditorView.updateListener.of((update) => {
         if (
@@ -578,7 +605,11 @@ export function Buffer({
       EditorView.editable.of(false),
       bufferChangeFilter,
       EditorState.transactionFilter.of((tr) =>
-        bufferCursorFilter(tr, viewRef.current ? getCM(viewRef.current)?.state.vim : undefined),
+        bufferCursorFilter(
+          tr,
+          viewRef.current ? getCM(viewRef.current)?.state.vim : undefined,
+          !!searchKey?.eventPhase,
+        ),
       ),
       bufferColumns.of(config.columns),
       bufferField.init((state) => initialBufferView(state, content, config.columns)),
@@ -631,12 +662,15 @@ export function Buffer({
       let doc = view.state.doc;
       let selection = view.state.selection;
       let currentLines = view.state.field(bufferField).lines;
-      const mayFollow = config.followTail && !isBusy(view) && selection.main.empty;
+      const vimState = getCM(view)?.state.vim;
+      const match = view.state.field(tagPosition);
+      const search =
+        match && match.query === vimState?.searchState_?.getQuery() ? match : undefined;
+      const mayFollow = config.followTail && !isBusy(view) && selection.main.empty && !search;
       let follow =
         mayFollow && doc.lineAt(selection.main.head).number - 1 === lastVisibleLine(view.state);
       let followed = false;
       let explicit = false;
-      const vimState = getCM(view)?.state.vim;
       const number = Number(vimCount(view));
       const columns: VisualColumns | undefined =
         vimState?.visualBlock || vimState?.visualLine
@@ -684,17 +718,19 @@ export function Buffer({
           }
         }
       }
+      const mapping = replyMap(view.state, batch.content, doc);
+      options.locateReply = mapping?.locate;
       if (!followed && !explicit && !menuChanged) {
         const reply = replySelection(
           view.state,
-          batch.content,
+          mapping,
           currentLines,
-          doc,
           !!vimState?.visualLine,
           selection,
+          search,
           columns,
         );
-        if (reply) options.selection = reply;
+        if (reply) Object.assign(options, reply);
       }
       view.dispatch(bufferTransaction(batch.changes, batch.content, batch.rebuild, options));
       const layout = view.state.field(foldField);
@@ -861,6 +897,13 @@ export function Buffer({
         event.preventDefault();
     };
     const keyFold = (event: KeyboardEvent) => {
+      searchKey =
+        (event.key === "Enter" && event.target instanceof HTMLInputElement) ||
+        (event.target === view.contentDOM &&
+          /^[nN*#]$/.test(event.key) &&
+          !cm?.state.vim?.expectLiteralNext)
+          ? event
+          : undefined;
       if (!controller?.snapshot().prefix) foldKeys(view, event);
     };
     const doubleClick = (event: MouseEvent) => {
@@ -925,10 +968,10 @@ export function Buffer({
           replaceLines(base, from, to, replaceLines_),
         );
       },
-      setTail(part, tailLines) {
+      setTail(part, tailLines, breaks) {
         enqueue(
           (base) => ({ kind: "setTail", ...tailPartRange(base, part), count: tailLines.length }),
-          (base) => setTailLines(base, part, tailLines),
+          (base) => setTailLines(base, part, tailLines, breaks),
         );
       },
       replaceAll(allLines, { ready = true, missingCursorTarget, position } = {}) {

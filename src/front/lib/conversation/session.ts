@@ -565,7 +565,11 @@ export class ConversationSession {
   }
   private setTail(part: "reply" | "question" | "queue", lines: LineInfo[]): void {
     this.tailLines[part] = part === "question" ? this.withUnread(lines) : lines;
-    this.handle?.setTail(part, this.tailLines[part]);
+    this.handle?.setTail(
+      part,
+      this.tailLines[part],
+      part === "reply" ? this.store.replyBreaks : undefined,
+    );
   }
   hasQuestion = (): boolean => this.question !== null;
   surround(head: LineInfo[], footer: LineInfo[]): void {

@@ -50,6 +50,7 @@ export class ConversationStore {
   readonly events: Event[] = [];
   draft: DraftSync;
   reply = "";
+  replyBreaks: readonly number[] = [];
   question: QuestionEvent | null = null;
   online = true;
   private signals: WorkingSignals = {
@@ -356,7 +357,10 @@ export class ConversationStore {
     const subagent = isSubagentRecord(event, owner);
     const archived = subagent ? [] : this.trackQuestion(event);
     if (!subagent && event.type !== "question") {
-      if (endsPartialReply(event)) this.reply = "";
+      if (endsPartialReply(event)) {
+        this.reply = "";
+        this.replyBreaks = [];
+      }
       const data = this.state.data;
       if (
         data &&
@@ -474,7 +478,12 @@ export class ConversationStore {
   private replayed(seq: number): boolean {
     return this.replay !== null && seq <= this.replay.through;
   }
+  private markReplyBreak(): void {
+    if (this.replyBreaks.at(-1) !== this.reply.length)
+      this.replyBreaks = [...this.replyBreaks, this.reply.length];
+  }
   expectReplay(): void {
+    if (this.reply) this.markReplyBreak();
     this.replay = { through: Infinity };
   }
   async settleReplay(): Promise<void> {
@@ -484,6 +493,7 @@ export class ConversationStore {
     replay.through = page.lastSeq;
   }
   connection(online: boolean): void {
+    if (!online && this.online) this.markReplyBreak();
     this.online = online;
     this.updateWorking(
       online ? { online, outputTokens: null, samples: [], heldRate: null } : { online },

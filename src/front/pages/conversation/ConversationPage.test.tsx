@@ -1708,6 +1708,39 @@ describe("会話の画面", () => {
       screen.getByText("未送信: ランナーにつながりません", { exact: true }),
     ).toBeInTheDocument();
   });
+  it.each(["切断の表示後", "切断が表示される前"])(
+    "%sに復帰し、開いた節の前に見出しも本文も同じ節が補われても、元の節だけが開く",
+    async (timing) => {
+      const { session } = await mount();
+      const intro = "Intro\n".repeat(9);
+      const section = "<details>\n<summary>Results</summary>\none\n</details>\n";
+      act(() => {
+        session.delta(intro);
+        if (timing === "切断の表示後") session.connection(false);
+        session.connection(true);
+        if (timing === "切断が表示される前") session.expectReplay();
+        session.delta(section);
+      });
+      await flush();
+      fireEvent.click(main().contentDOM.querySelector("button[data-md-fold]")!);
+      act(() =>
+        session.receiveEvent({
+          seq: 1,
+          createdAt: 0,
+          type: "assistant_text",
+          payload: { text: intro + section + section, parent_tool_use_id: null },
+        }),
+      );
+      await flush();
+      expect(
+        [...main().contentDOM.querySelectorAll("button[data-md-fold]")].map((button) =>
+          button.getAttribute("aria-expanded"),
+        ),
+      ).toEqual(["false", "true"]);
+      expect(getCM(main())?.getCursor()).toEqual({ line: 15, ch: 9 });
+    },
+  );
+
   it("（US-014）delta を末尾へ逐次追加し、保存した発言が届くと一度だけ表示し、番の終わりでも消す", async () => {
     const { session } = await mount();
     act(() => {

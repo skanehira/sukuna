@@ -1,7 +1,7 @@
 import type { vimState } from "@replit/codemirror-vim";
 import {
   changeFolds,
-  confirmedText,
+  revealReply,
   confirmReply,
   foldField,
 } from "../lib/files/markdown-decorations";
@@ -162,6 +162,9 @@ export function initialBufferView(
 }
 
 export type BufferTransactionOptions = {
+  locateReply?: (from: number, to?: number) => number | undefined;
+  revealReply?: number;
+  search?: SearchMatch;
   selection?: EditorSelection;
   scrollIntoView?: boolean;
 };
@@ -174,11 +177,20 @@ export function bufferTransaction(
 ): TransactionSpec {
   const { confirmedReply, ...rendered } = content;
   const effects: StateEffect<unknown>[] = [bufferContentEffect.of({ content: rendered, rebuild })];
-  if (confirmedReply) effects.push(confirmReply.of(confirmedReply));
+  if (confirmedReply && options.locateReply)
+    effects.push(
+      confirmReply.of({
+        epoch: confirmedReply.epoch,
+        seq: confirmedReply.seq,
+        position: options.locateReply,
+      }),
+    );
+  if (options.revealReply !== undefined) effects.push(revealReply.of(options.revealReply));
+  const change = bufferChangeAnnotation.of(true);
   return {
     changes,
     effects,
-    annotations: bufferChangeAnnotation.of(true),
+    annotations: options.search ? [change, originalMatch.of(options.search)] : change,
     ...(options.selection === undefined ? {} : { selection: options.selection }),
     ...(options.scrollIntoView === true ? { scrollIntoView: true } : {}),
   };
@@ -196,15 +208,16 @@ function linesOf(tr: Transaction): LineInfo[] {
 
 export const restoreFoldPosition = Annotation.define<boolean>();
 
-type TagMatch = { position: number; query: RegExp };
-const originalTag = Annotation.define<TagMatch>();
-export const tagPosition = StateField.define<TagMatch | undefined>({
+export type SearchMatch = { position: number; query: RegExp };
+const originalMatch = Annotation.define<SearchMatch>();
+export const tagPosition = StateField.define<SearchMatch | undefined>({
   create: () => undefined,
   update(value, tr) {
-    const incoming = tr.annotation(originalTag);
+    const incoming = tr.annotation(originalMatch);
     if (incoming) return incoming;
     if (!value) return;
-    if (!tr.annotation(bufferChangeAnnotation) && !tr.annotation(restoreFoldPosition))
+    if (tr.annotation(restoreFoldPosition)) return value;
+    if (!tr.annotation(bufferChangeAnnotation))
       return tr.selection || tr.docChanged ? undefined : value;
     const { startState, state } = tr;
     const before = startState.doc.lineAt(startState.selection.main.head);
@@ -215,17 +228,7 @@ export const tagPosition = StateField.define<TagMatch | undefined>({
       oldLayout.headings.get(before.number - 1) ?? oldLayout.hidden.get(before.number - 1);
     const current =
       newLayout.headings.get(after.number - 1) ?? newLayout.hidden.get(after.number - 1);
-    if (!previous || !current) return;
-    if (previous.key !== current.key) {
-      const position = confirmedText(tr, oldLayout.sources, newLayout.sources)?.position(
-        value.position,
-      );
-      if (position === undefined) return;
-      const index = state.doc.lineAt(position).number - 1;
-      if ((current.start <= index && index <= current.heading) || index === current.end)
-        return { ...value, position };
-      return;
-    }
+    if (!previous || !current || previous.key !== current.key) return;
     const source = startState.doc.lineAt(value.position);
     const target =
       source.number - 1 === previous.end
@@ -265,6 +268,7 @@ function characterSelection(tr: Transaction) {
 export function bufferCursorFilter(
   tr: Transaction,
   vim?: vimState | null,
+  searching = false,
 ): TransactionSpec | readonly TransactionSpec[] {
   const selection = tr.newSelection;
   if (selection.ranges.length > 1 || !selection.main.empty) {
@@ -272,6 +276,9 @@ export function bufferCursorFilter(
       return characterSelection(tr);
     return tr;
   }
+  const query =
+    searching && tr.selection && !tr.docChanged ? vim?.searchState_?.getQuery() : undefined;
+  const match = query ? originalMatch.of({ position: selection.main.head, query }) : undefined;
   const lines = linesOf(tr);
   const line = tr.newDoc.lineAt(selection.main.head).number - 1;
   const layout = tr.startState.field(foldField, false);
@@ -308,15 +315,11 @@ export function bufferCursorFilter(
       const at = target
         ? tr.newDoc.line(target.heading + 1).from + Math.max(0, target.column)
         : position;
-      const query = vim?.searchState_?.getQuery();
       return [
         tr,
         {
           selection: EditorSelection.single(at),
-          annotations:
-            target && query && !restore && !tr.annotation(bufferChangeAnnotation)
-              ? originalTag.of({ position: selection.main.head, query })
-              : [],
+          annotations: match,
           effects: states === layout.states ? [] : [changeFolds.of(states)],
           sequential: true,
         },
@@ -328,10 +331,16 @@ export function bufferCursorFilter(
     if (!tr.selection || vim?.visualMode) return tr;
     const row = tr.newDoc.line(line + 1);
     const offset = selection.main.head - row.from;
-    if (offset >= row.length) return tr;
-    const cursor = characterAt(row.text, offset);
-    if (cursor === offset) return tr;
-    return [tr, { selection: EditorSelection.single(row.from + cursor), sequential: true }];
+    const cursor = offset >= row.length ? offset : characterAt(row.text, offset);
+    if (cursor === offset && !match) return tr;
+    return [
+      tr,
+      {
+        selection: EditorSelection.single(row.from + cursor),
+        annotations: match,
+        sequential: true,
+      },
+    ];
   }
   const previous = tr.startState.doc.lineAt(tr.startState.selection.main.head).number - 1;
   const resolved = placeCursor(lines, previous, line);

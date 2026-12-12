@@ -1,6 +1,6 @@
 import { EditorSelection, findClusterBreak, type EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { getCM, Vim } from "@replit/codemirror-vim";
+import { CodeMirror, getCM, Vim } from "@replit/codemirror-vim";
 import {
   changeFolds,
   foldField,
@@ -96,12 +96,13 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
     return;
   }
   if (event.target !== view.contentDOM) return;
-  const { hidden, headings } = view.state.field(foldField);
+  const { headings } = view.state.field(foldField);
   const key = event.key;
   const right = key === "l" || key === "ArrowRight";
   const left = key === "h" || key === "ArrowLeft";
   const wordEnd = key === "e" || key === "E";
-  if (!headings.size && !right && !left && !wordEnd) return;
+  const word = /^[wWbBeE]$/.test(key);
+  if (!headings.size && !right && !left && !word) return;
   const direction =
     event.key === "j" || event.key === "ArrowDown"
       ? 1
@@ -111,14 +112,15 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
 
   const cm = getCM(view);
   const vim = cm?.state.vim;
-  if (!cm || !vim || vim.expectLiteralNext || vim.inputState.operator) return;
+  if (!cm || !vim || vim.expectLiteralNext) return;
+  const yank = vim.inputState.operator === "yank";
+  if (vim.inputState.operator && !(yank && word)) return;
   const count = vimCount(view);
   if (!count && vim.inputState.keyBuffer.length) return;
   const match = view.state.field(tagPosition);
   const original =
     match && match.query === vim.searchState_?.getQuery() ? match.position : undefined;
   const search = (key === "n" || key === "N") && original !== undefined;
-  const word = /^[wWbBeE]$/.test(key);
   const current = vim.visualMode ? vim.sel.head : cm.getCursor();
   const heading = headings.get(current.line);
   const crossCluster =
@@ -135,16 +137,21 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
   if (!direction && !search && !word && !horizontal) return;
   event.stopImmediatePropagation();
   event.preventDefault();
-  if (direction || horizontal) {
-    const context = vim.visualMode ? "visual" : "normal";
+  if (direction || horizontal || word) {
+    const context = yank ? "operatorPending" : vim.visualMode ? "visual" : "normal";
     const binding = "<SukunaFoldMotion>";
     Vim.mapCommand(
       binding,
       "motion",
-      direction || key === "$" ? "sukunaFoldRows" : "sukunaFoldHorizontal",
+      word
+        ? "sukunaFoldWords"
+        : direction || key === "$"
+          ? "sukunaFoldRows"
+          : "sukunaFoldHorizontal",
       {
-        forward: direction > 0 || right || key === "$",
-        wordEnd: key === "$",
+        forward: word ? key === "w" || key === "W" : direction > 0 || right || key === "$",
+        wordEnd: wordEnd || key === "$",
+        bigWord: key === "W" || key === "E" || key === "B",
         toFirstChar: lineStart,
       },
       { context },
@@ -156,27 +163,71 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
     }
     return;
   }
-  const getLine = cm.getLine.bind(cm);
-  if (search) cm.getCursor = () => cm.posFromIndex(original);
-  if (word)
-    cm.getLine = (line) => {
-      const fold = headings.get(line);
-      const text = fold
-        ? fold.column < 0
-          ? "#"
-          : " ".repeat(fold.column) + fold.label
-        : hidden.has(line)
-          ? " "
-          : getLine(line);
-      return wordEnd ? text.replace(/[\u{10000}-\u{10FFFF}]/gu, "##") : text;
-    };
+  if (original === undefined) return;
+  cm.getCursor = () => cm.posFromIndex(original);
   try {
     Vim.handleKey(cm, key, "user");
   } finally {
-    if (search) Reflect.deleteProperty(cm, "getCursor");
-    if (word) Reflect.deleteProperty(cm, "getLine");
+    Reflect.deleteProperty(cm, "getCursor");
   }
 }
+
+export function wordColumns(text: string, bigWord: boolean, wordEnd: boolean) {
+  if (!text) return wordEnd ? [] : [0];
+  const stops: number[] = [];
+  let previous = "space";
+  let last = 0;
+  for (let at = 0; at < text.length; at = findClusterBreak(text, at)) {
+    const char = String.fromCodePoint(text.codePointAt(at)!);
+    const kind = /\s/.test(char)
+      ? "space"
+      : bigWord || CodeMirror.isWordChar(char)
+        ? "word"
+        : "symbol";
+    if (kind !== previous) {
+      if (wordEnd && previous !== "space") stops.push(last);
+      if (!wordEnd && kind !== "space") stops.push(at);
+    }
+    last = at;
+    previous = kind;
+  }
+  if (wordEnd && previous !== "space") stops.push(last);
+  return stops;
+}
+
+Vim.defineMotion("sukunaFoldWords", (cm, head, args, _vim, input) => {
+  const view: EditorView = cm.cm6;
+  const { headings, hidden } = view.state.field(foldField);
+  const yank = input.operator === "yank";
+  const forward = args.forward || args.wordEnd;
+  const direction = forward ? 1 : -1;
+  let remaining = args.repeat;
+  let edge = head;
+  for (let line = head.line; line >= 0 && line < view.state.doc.lines; line += direction) {
+    if (hidden.has(line)) continue;
+    const fold = headings.get(line);
+    const column = Math.max(0, fold?.column ?? 0);
+    const text = fold ? (fold.column < 0 ? "#" : fold.label) : cm.getLine(line);
+    const stops = wordColumns(text, !!args.bigWord, !!args.wordEnd);
+    for (const offset of forward ? stops : stops.reverse()) {
+      const ch = column + offset;
+      if (line === head.line && direction * (ch - head.ch) <= 0) continue;
+      if (--remaining === 0) {
+        if (yank && args.wordEnd && fold?.column !== -1)
+          return { line, ch: column + findClusterBreak(text, offset) };
+        return { line, ch };
+      }
+    }
+    if (yank && forward) {
+      edge = { line, ch: column + (fold?.column === -1 ? 0 : text.length) };
+      if (!args.wordEnd && remaining === 1 && text.length) return edge;
+    } else {
+      edge = { line, ch: column + (forward ? characterAt(text, text.length) : 0) };
+    }
+  }
+  if (yank && !forward && edge.line === head.line && edge.ch === head.ch) return;
+  return edge;
+});
 
 Vim.defineMotion("sukunaFoldHorizontal", (cm, head, args) => {
   const view: EditorView = cm.cm6;
