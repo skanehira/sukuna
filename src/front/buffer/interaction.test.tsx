@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { SWRConfig } from "swr";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { getCM } from "@replit/codemirror-vim";
+import { getCM, Vim } from "@replit/codemirror-vim";
 import { EditorView } from "@codemirror/view";
 import { Buffer, type BufferHandle } from "./Buffer";
 import { App } from "../App";
@@ -648,6 +648,116 @@ describe("画面の復元とコピー", () => {
     key(views[1], "y");
     await act(async () => {});
     expect(fallback.mock.calls).toEqual([["co"]]);
+  });
+  it.each([
+    { title: "a😀b", keys: ["l", "v"], expected: "😀" },
+    { title: "ab😀", keys: ["$", "v", "Escape", "v"], expected: "😀" },
+    { title: "a👩🏽‍🚀b", keys: ["l", "v", "h"], expected: "a👩🏽‍🚀" },
+  ])(
+    "見出し $title で $keys の後、選択した文字だけを y でコピーする",
+    async ({ title, keys, expected }) => {
+      const write = vi.fn(async (_text: string) => {});
+      const controller = new BufferController({
+        clipboard: { secure: true, fallback: vi.fn(), write, notify: vi.fn() },
+      });
+      const { views } = mount(controller, [
+        { kind: "text", text: "<details>", markdown: true },
+        { kind: "text", text: `<summary>${title}</summary>`, markdown: true },
+        { kind: "text", text: "本文", markdown: true },
+        { kind: "text", text: "</details>", markdown: true },
+      ]);
+      const view = views[1];
+      for (const input of keys) key(view, input);
+      expect(getCM(view)?.getSelection()).toBe(expected);
+      expect(view.contentDOM.querySelector(".cm-buffer-visual-selection")?.textContent).toBe(
+        expected,
+      );
+      key(view, "y");
+      await act(async () => {});
+      expect(Vim.getVimGlobalState_().registerController.getRegister('"').toString()).toBe(
+        expected,
+      );
+      expect(write.mock.calls).toEqual([[expected]]);
+    },
+  );
+  it.each([
+    { text: "a😀b", keys: ["v", "l"], expected: "a😀" },
+    { text: "aéb", keys: ["l", "v", "l"], expected: "éb" },
+    { text: "a👍🏼b", keys: ["v", "2", "l"], expected: "a👍🏼b" },
+  ])(
+    "通常の行 $text で右へ選択を伸ばしても表示文字を切らずにコピーする",
+    async ({ text, keys, expected }) => {
+      const fallback = vi.fn(() => true);
+      const controller = new BufferController({
+        clipboard: { secure: false, fallback, write: vi.fn(), notify: vi.fn() },
+      });
+      const { views } = mount(controller, [{ kind: "text", text }]);
+      for (const input of [...keys, "y"]) key(views[1], input);
+      await act(async () => {});
+      expect(fallback.mock.calls).toEqual([[expected]]);
+    },
+  );
+  it.each([
+    { operation: "追記", first: "👍", rest: "🏼", expected: "👍🏼" },
+    { operation: "確定", first: "か", rest: "゙", expected: "が" },
+  ])(
+    "見出しの末尾の $first が $operation で1文字になったら選択色とコピーに同じ文字を使う",
+    async ({ operation, first, rest, expected }) => {
+      const write = vi.fn(async (_text: string) => {});
+      const controller = new BufferController({
+        clipboard: { secure: true, fallback: vi.fn(), write, notify: vi.fn() },
+      });
+      const { views, handles } = mount(controller, [{ kind: "text", text: "依頼" }]);
+      const view = views[1];
+      const handle = handles[1];
+      const reply = (rows: string[], seq?: number): LineInfo[] =>
+        rows.map((text) => ({ kind: "text", text, markdown: true, seq }));
+      const title = "<summary>ab" + first;
+      await act(async () => {
+        handle.setTail("reply", reply(["<details open>", title]));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      for (const input of ["G", "$", "v"]) key(view, input);
+      expect(getCM(view)?.getSelection()).toBe(first);
+      const complete = ["<details open>", title + rest + "</summary>", "本文", "</details>"];
+      await act(async () => {
+        if (operation === "追記") handle.setTail("reply", reply(complete));
+        else handle.append(reply(["追加", ...complete], 2), ["reply"]);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(getCM(view)?.getSelection()).toBe(expected);
+      expect(view.contentDOM.querySelector(".cm-buffer-visual-selection")?.textContent).toBe(
+        expected,
+      );
+      key(view, "y");
+      await act(async () => {});
+      expect(Vim.getVimGlobalState_().registerController.getRegister('"').toString()).toBe(
+        expected,
+      );
+      expect(write.mock.calls).toEqual([[expected]]);
+    },
+  );
+  it("節の本文の末尾の絵文字まで単語で選択して Esc で戻ると、同じ絵文字だけをコピーできる", async () => {
+    const write = vi.fn(async (_text: string) => {});
+    const controller = new BufferController({
+      clipboard: { secure: true, fallback: vi.fn(), write, notify: vi.fn() },
+    });
+    const { views, handles } = mount(controller, [
+      { kind: "text", text: "<details open>", markdown: true },
+      { kind: "text", text: "ab👩🏽‍🚀", markdown: true },
+      { kind: "text", text: "</details>", markdown: true },
+      { kind: "text", text: "次" },
+    ]);
+    const view = views[1];
+    act(() => handles[1].jumpTo(1));
+    for (const input of ["v", "E"]) key(view, input);
+    expect(getCM(view)?.getSelection()).toBe("ab👩🏽‍🚀");
+    key(view, "Escape");
+    expect(getCM(view)?.getCursor()).toEqual({ line: 1, ch: 2 });
+    key(view, "v");
+    key(view, "y");
+    await act(async () => {});
+    expect(write.mock.calls).toEqual([["👩🏽‍🚀"]]);
   });
   it("改行直前の文字に選択端を戻して y を押すと、行末の文字までコピーする", async () => {
     const fallback = vi.fn(() => true);

@@ -1,7 +1,7 @@
+import { matchReceivedText } from "./received-text";
 import {
   parseFolds,
   foldParts,
-  foldKey,
   foldOpen,
   visibleParts,
   retainFolds,
@@ -281,27 +281,38 @@ function foldLayout(state: EditorState, sources: Sources, states: FoldStates) {
   };
 }
 
-function includesReceivedText(confirmed: string, partial: string) {
-  let offset = 0;
-  for (let i = 0; i < partial.length; i++) {
-    const found = confirmed.indexOf(partial[i], offset);
-    if (found < 0) return false;
-    offset = found + 1;
-  }
-  return true;
-}
-
-export function confirmedFolds(tr: Transaction, previous: Sources, sources: Sources) {
+export function confirmedText(tr: Transaction, previous: Sources, sources: Sources) {
   const confirmation = tr.effects.find((item) => item.is(confirmReply))?.value;
-  if (!confirmation) return [];
+  if (!confirmation) return;
   const partial = previous.find((source) => source.partial === confirmation.epoch);
   const confirmed = sources.find((source) => source.seq === confirmation.seq);
-  if (!partial || !confirmed || !includesReceivedText(confirmed.text, partial.text)) return [];
-  const lines = confirmed.text.split("\n");
-  return confirmed.folds.map((fold) => ({
-    fold,
-    oldKey: foldKey(partial.scope, lines, fold.start, fold.heading),
-  }));
+  if (!partial || !confirmed) return;
+  const position = matchReceivedText(
+    { text: partial.text, from: tr.startState.doc.line(partial.first + 1).from },
+    { text: confirmed.text, from: tr.newDoc.line(confirmed.first + 1).from },
+  );
+  if (position) return { partial, confirmed, position };
+}
+
+function confirmedFolds(tr: Transaction, previous: Sources, sources: Sources) {
+  const match = confirmedText(tr, previous, sources);
+  if (!match) return [];
+  const { partial, confirmed, position } = match;
+  const { startState } = tr;
+  const mappedLine = (index: number) => {
+    const line = startState.doc.line(partial.first + index + 1);
+    const offset = position(line.from, line.to);
+    if (offset === undefined) return;
+    const next = tr.newDoc.lineAt(offset);
+    if (next.text === line.text) return next.number - confirmed.first - 1;
+  };
+  const byStart = new Map(confirmed.folds.map((fold) => [fold.start, fold]));
+  return partial.folds.flatMap((previous) => {
+    const start = mappedLine(previous.start);
+    const fold = start === undefined ? undefined : byStart.get(start);
+    if (!fold || fold.heading !== mappedLine(previous.heading)) return [];
+    return [{ fold, oldKey: previous.key }];
+  });
 }
 
 export const foldField = StateField.define<ReturnType<typeof foldLayout>>({

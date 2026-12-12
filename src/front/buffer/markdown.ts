@@ -11,7 +11,7 @@ import {
 import { foldOpen, setFold } from "../lib/files/markdown-fold";
 import { questionPrefix } from "../lib/conversation/lines";
 import { bandOf } from "./band";
-import { bufferField, tagPosition } from "./state";
+import { bufferField, characterAt, tagPosition } from "./state";
 import { imageRun } from "./line";
 import { menuRun } from "./menu";
 import { vimCount } from "./keymap/apply-vim";
@@ -97,7 +97,11 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
   }
   if (event.target !== view.contentDOM) return;
   const { hidden, headings } = view.state.field(foldField);
-  if (!headings.size) return;
+  const key = event.key;
+  const right = key === "l" || key === "ArrowRight";
+  const left = key === "h" || key === "ArrowLeft";
+  const wordEnd = key === "e" || key === "E";
+  if (!headings.size && !right && !left && !wordEnd) return;
   const direction =
     event.key === "j" || event.key === "ArrowDown"
       ? 1
@@ -110,7 +114,6 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
   if (!cm || !vim || vim.expectLiteralNext || vim.inputState.operator) return;
   const count = vimCount(view);
   if (!count && vim.inputState.keyBuffer.length) return;
-  const key = event.key;
   const match = view.state.field(tagPosition);
   const original =
     match && match.query === vim.searchState_?.getQuery() ? match.position : undefined;
@@ -118,10 +121,16 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
   const word = /^[wWbBeE]$/.test(key);
   const current = vim.visualMode ? vim.sel.head : cm.getCursor();
   const heading = headings.get(current.line);
-  const right = key === "l" || key === "ArrowRight";
+  const crossCluster =
+    (right || left) &&
+    !vim.visualBlock &&
+    !vim.visualLine &&
+    (count !== "" ||
+      Math.abs(findClusterBreak(cm.getLine(current.line), current.ch, right) - current.ch) > 1);
   const lineStart = (key === "0" && !count) || key === "^";
   const horizontal =
-    (heading && (right || key === "h" || key === "ArrowLeft" || lineStart)) ||
+    crossCluster ||
+    (heading && (right || left || lineStart)) ||
     (key === "$" && (heading || count));
   if (!direction && !search && !word && !horizontal) return;
   event.stopImmediatePropagation();
@@ -152,8 +161,14 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
   if (word)
     cm.getLine = (line) => {
       const fold = headings.get(line);
-      if (fold) return fold.column < 0 ? "#" : " ".repeat(fold.column) + fold.label;
-      return hidden.has(line) ? " " : getLine(line);
+      const text = fold
+        ? fold.column < 0
+          ? "#"
+          : " ".repeat(fold.column) + fold.label
+        : hidden.has(line)
+          ? " "
+          : getLine(line);
+      return wordEnd ? text.replace(/[\u{10000}-\u{10FFFF}]/gu, "##") : text;
     };
   try {
     Vim.handleKey(cm, key, "user");
@@ -163,21 +178,19 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
   }
 }
 
-function characterAt(text: string, offset: number) {
-  if (!text || offset <= 0) return 0;
-  return findClusterBreak(text, Math.min(text.length, offset + 1), false);
-}
-
 Vim.defineMotion("sukunaFoldHorizontal", (cm, head, args) => {
   const view: EditorView = cm.cm6;
-  const fold = view.state.field(foldField).headings.get(head.line)!;
-  if (fold.column < 0) return { line: head.line, ch: 0 };
-  const { label, column } = fold;
+  const fold = view.state.field(foldField).headings.get(head.line);
+  if (fold && fold.column < 0) return { line: head.line, ch: 0 };
+  const label = fold?.label ?? cm.getLine(head.line);
+  const column = fold?.column ?? 0;
   if (args.toFirstChar) return { line: head.line, ch: column };
-  let offset = characterAt(label, head.ch - column);
+  const allowBreak = !fold && cm.state.vim?.visualMode;
+  let offset =
+    allowBreak && head.ch === label.length ? head.ch : characterAt(label, head.ch - column);
   for (let n = 0; n < args.repeat; n++) {
     const next = findClusterBreak(label, offset, args.forward);
-    if (next === offset || next >= label.length) break;
+    if (next === offset || (next >= label.length && !allowBreak)) break;
     offset = next;
   }
   return { line: head.line, ch: column + offset };

@@ -1,7 +1,7 @@
 import type { vimState } from "@replit/codemirror-vim";
 import {
   changeFolds,
-  confirmedFolds,
+  confirmedText,
   confirmReply,
   foldField,
 } from "../lib/files/markdown-decorations";
@@ -216,13 +216,16 @@ export const tagPosition = StateField.define<TagMatch | undefined>({
     const current =
       newLayout.headings.get(after.number - 1) ?? newLayout.hidden.get(after.number - 1);
     if (!previous || !current) return;
-    if (
-      previous.key !== current.key &&
-      !confirmedFolds(tr, oldLayout.sources, newLayout.sources).some(
-        ({ oldKey, fold }) => oldKey === previous.key && fold.key === current.key,
-      )
-    )
+    if (previous.key !== current.key) {
+      const position = confirmedText(tr, oldLayout.sources, newLayout.sources)?.position(
+        value.position,
+      );
+      if (position === undefined) return;
+      const index = state.doc.lineAt(position).number - 1;
+      if ((current.start <= index && index <= current.heading) || index === current.end)
+        return { ...value, position };
       return;
+    }
     const source = startState.doc.lineAt(value.position);
     const target =
       source.number - 1 === previous.end
@@ -233,18 +236,23 @@ export const tagPosition = StateField.define<TagMatch | undefined>({
   },
 });
 
-function headingSelection(tr: Transaction) {
+export function characterAt(text: string, offset: number) {
+  if (!text || offset <= 0) return 0;
+  return findClusterBreak(text, Math.min(text.length, offset + 1), false);
+}
+
+function characterSelection(tr: Transaction) {
   const { from, to, head } = tr.newSelection.main;
-  const { headings } = tr.startState.field(foldField);
+  const { headings } = tr.state.field(foldField);
   const boundary = (pos: number, end: boolean) => {
     const line = tr.newDoc.lineAt(pos);
     const fold = headings.get(line.number - 1);
-    if (!fold) return pos;
-    if (fold.column < 0) return line.from;
-    const start = line.from + fold.column;
-    const offset = Math.min(fold.label.length, Math.max(0, pos - start));
-    if (offset === 0 || offset === fold.label.length) return start + offset;
-    return start + findClusterBreak(fold.label, offset + (end ? -1 : 1), end);
+    if (fold && fold.column < 0) return line.from;
+    const start = line.from + (fold?.column ?? 0);
+    const text = fold?.label ?? line.text;
+    const offset = Math.min(text.length, Math.max(0, pos - start));
+    if (offset === 0 || offset === text.length) return start + offset;
+    return start + (end ? findClusterBreak(text, offset - 1) : characterAt(text, offset));
   };
   const first = boundary(from, false);
   const last = boundary(to, true);
@@ -260,8 +268,8 @@ export function bufferCursorFilter(
 ): TransactionSpec | readonly TransactionSpec[] {
   const selection = tr.newSelection;
   if (selection.ranges.length > 1 || !selection.main.empty) {
-    if (tr.selection && !tr.docChanged && vim?.visualMode && !vim.visualBlock && !vim.visualLine)
-      return headingSelection(tr);
+    if (tr.selection && vim?.visualMode && !vim.visualBlock && !vim.visualLine)
+      return characterSelection(tr);
     return tr;
   }
   const lines = linesOf(tr);
@@ -283,19 +291,23 @@ export function bufferCursorFilter(
         else if (fold.heading < line && line < fold.end && !foldOpen(states, fold))
           states = setFold(states, fold, true);
       }
-    const currentColumn = selection.main.head - tr.newDoc.line(line + 1).from;
+    let position = selection.main.head;
+    const currentColumn = position - tr.newDoc.line(line + 1).from;
     if (
       target &&
       target.heading === line &&
       target.column >= 0 &&
       currentColumn >= target.column &&
       currentColumn < target.column + target.label.length
-    )
+    ) {
+      const offset = currentColumn - target.column;
+      position += characterAt(target.label, offset) - offset;
       target = undefined;
-    if (target || states !== layout.states) {
+    }
+    if (target || position !== selection.main.head || states !== layout.states) {
       const at = target
         ? tr.newDoc.line(target.heading + 1).from + Math.max(0, target.column)
-        : selection.main.head;
+        : position;
       const query = vim?.searchState_?.getQuery();
       return [
         tr,
@@ -312,7 +324,15 @@ export function bufferCursorFilter(
     }
   }
   const current = lines[line];
-  if (current === undefined || canPlaceCursor(current)) return tr;
+  if (current === undefined || canPlaceCursor(current)) {
+    if (!tr.selection || vim?.visualMode) return tr;
+    const row = tr.newDoc.line(line + 1);
+    const offset = selection.main.head - row.from;
+    if (offset >= row.length) return tr;
+    const cursor = characterAt(row.text, offset);
+    if (cursor === offset) return tr;
+    return [tr, { selection: EditorSelection.single(row.from + cursor), sequential: true }];
+  }
   const previous = tr.startState.doc.lineAt(tr.startState.selection.main.head).number - 1;
   const resolved = placeCursor(lines, previous, line);
   const annotated = tr.annotation(bufferChangeAnnotation) === true;
