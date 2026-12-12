@@ -88,19 +88,25 @@ test("キーを変更し、別タブで開いているヘルプを更新して�
 
   await command(page, "set");
   const settings = page.getByRole("region", { name: "設定" });
-  await expect(settings.getByText("キーの割り当てを既定に戻す", { exact: true })).toBeVisible();
+  await expect(settings.getByText("キーの割り当てを開く", { exact: true })).toBeVisible();
   await capture(page, "変更した割り当てがある設定画面");
   const settingsRows = await settings.locator('[role="option"]').allTextContents();
-  const resetRow = settingsRows.findIndex((line) => line.includes("キーの割り当てを既定に戻す"));
+  const resetRow = settingsRows.findIndex((line) => line.includes("キーの割り当てを開く"));
   await command(page, String(resetRow + 1));
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("操作の確認")).toBeVisible();
+  await page.getByRole("button", { name: "すべて既定に戻す" }).click();
+  await expect(page.getByRole("alertdialog", { name: "確認" })).toBeVisible();
   await capture(page, "既定の割り当てに戻す前の確認");
   await page.keyboard.press("y");
   await expect(help.getByText("Space h", { exact: true })).toBeVisible();
   await expect(help.getByText("Space i", { exact: true })).toBeVisible();
   await expect(help.getByText("Space b", { exact: true })).toBeVisible();
-  await expect(settings.getByText("既定のまま", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alertdialog", { name: "確認" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "すべて既定に戻す" })).toBeDisabled();
+  await page.keyboard.press("-");
+  await expect(
+    settings.getByRole("option", { selected: true }).filter({ hasText: "キーの割り当てを開く" }),
+  ).toBeVisible();
   await capture(page, "既定の割り当てに戻した設定画面");
   expect(errors).toEqual([]);
 });

@@ -62,7 +62,7 @@ type BoardMove = (shape: BoardShape, at: BoardCursor, count: number) => BoardCur
 class BoardModel {
   columns: BoardColumnView[] = [];
   cursor: BoardCursor | null = null;
-  private pending = "";
+  pending = "";
   private searchOrigin: BoardCursor | null = null;
   private env: BoardEnvironment;
   constructor(env: BoardEnvironment) {
@@ -294,6 +294,9 @@ export function Board({
   model.sync(columns);
   const [target] = useState<ItemKeyTarget>(() => ({
     visual: () => false,
+    clearPending: () => {
+      model.pending = "";
+    },
     builtin: (key, count) => model.builtin(key, count),
     escape: () => model.escape(),
     exitVisual: () => {},

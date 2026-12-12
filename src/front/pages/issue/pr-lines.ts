@@ -1,4 +1,5 @@
 import { foldOpen, type FoldStates } from "../../lib/files/markdown-fold";
+import { foldedDiff, type DiffKeys } from "../../buffer/hints";
 import type { PrCheck, PrFile, PrResponse } from "../../../shared/api/pr";
 import type { LineInfo, OpenImages } from "../../buffer/line";
 import type { PrPosition, QuoteSource } from "../../lib/stock/quote";
@@ -12,7 +13,8 @@ export type PrLine = LineInfo & {
   hiddenDiffPositions?: PrPosition[];
   image?: { alt: string; url: string };
 };
-type PrLineOptions = {
+type PrLineOptions = DiffKeys & {
+  terminalKey?: string | null;
   github: boolean;
   merged: boolean;
   expanded: ReadonlySet<string>;
@@ -203,7 +205,7 @@ function diffRows(file: PrFile, commit: string, options: PrLineOptions): PrLine[
       ? [
           ...lines.slice(0, 10),
           {
-            ...note(`残り ${lines.length - 10} 行 (Enter か zo で開く)`),
+            ...note(foldedDiff(lines.length - 10, options)),
             open: () => options.expand?.(file.path),
             id: `pr-fold:${file.path}`,
             diffPath: file.path,
@@ -232,6 +234,7 @@ export function mergePrompt(count: number): string {
 }
 
 export function prLines(data: PrResponse, options: PrLineOptions): PrLine[] {
+  const { terminalKey = "Space g" } = options;
   const local = options.merged ? null : data.local;
   const head = data.pr?.headSha ?? local?.headSha;
   const rows: PrLine[] = [];
@@ -284,7 +287,10 @@ export function prLines(data: PrResponse, options: PrLineOptions): PrLine[] {
   if (head) {
     if (data.diffTooLarge)
       rows.push(
-        note("差分が大きすぎて GitHub から取得できません。Space g のターミナルで確かめてください"),
+        note(
+          "差分が大きすぎて GitHub から取得できません。" +
+            (terminalKey ? `${terminalKey} のターミナルで確かめてください` : ""),
+        ),
       );
     else if (data.files.length === 0) rows.push(note("変更はありません"));
     for (const file of data.files)

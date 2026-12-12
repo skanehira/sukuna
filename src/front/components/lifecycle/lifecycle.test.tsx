@@ -1069,3 +1069,57 @@ it("閉じる要求を送ってから画面を外したら、閉じた応答で�
     null,
   ]);
 });
+
+it("取り下げのキーを解除したときは :close のメッセージからキーだけを省く", async () => {
+  const app = mount("/conversations/issue-conv");
+  try {
+    await screen.findByRole("region", { name: mainTitle });
+    app.controller.options.keymap = {
+      load: async () => ({ version: 1, entries: [{ context: "normal", keys: "dd", to: null }] }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    };
+    let stop!: () => void;
+    await act(async () => {
+      stop = app.controller.start();
+    });
+    await act(() => app.controller.command("close"));
+    expect(screen.getByRole("alert").textContent).toBe(
+      "! 締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で取り下げます",
+    );
+    stop();
+  } finally {
+    app.close();
+  }
+});
+
+it("スレッドのプレビューで展開操作のない差分は残り行数だけを案内する", async () => {
+  const event = {
+    type: "diff",
+    seq: 1,
+    createdAt: 1,
+    payload: {
+      tool_use_id: "tool",
+      change: "create",
+      path: "x",
+      hunks: [],
+      content: Array.from({ length: 26 }, () => "a").join("\n"),
+      truncated: false,
+    },
+  };
+  const app = mount("/conversations/c1?thread=t1", (request) =>
+    request.path.startsWith("/api/conversations/t1/events?")
+      ? Response.json({ events: [event], lastSeq: 1, hasMore: false })
+      : undefined,
+  );
+  try {
+    const title = "スレッド: 在庫の質問";
+    await find(title, "▸ ツールの実行を表示");
+    key(choose(title, "▸ ツールの実行を表示"), "Enter");
+    await find(title, "残り 16 行");
+    const doc = editor(title).state.doc;
+    expect(doc.line(doc.lines).text).toBe("1  残り 16 行  ");
+  } finally {
+    app.close();
+  }
+});

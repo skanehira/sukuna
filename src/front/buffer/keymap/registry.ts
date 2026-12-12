@@ -41,7 +41,11 @@ export type KeymapPort = {
   subscribe(changed: () => void): () => void;
 } & (
   | {
-      replace(entries: KeymapEntry[], revision?: string): Promise<KeymapConfig | null>;
+      replace(
+        entries: KeymapEntry[],
+        revision?: string,
+        leader?: string,
+      ): Promise<KeymapConfig | null>;
       loadLatest?(): Promise<KeymapConfig & { revision?: string }>;
       save?: never;
     }

@@ -1,3 +1,5 @@
+import { firstKeys } from "../../buffer/hints";
+import type { KeymapEntry } from "../../buffer/keymap/registry";
 import { providerNames, type Provider } from "../../../shared/provider";
 import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
 import { ConversationApiError } from "../conversation/api";
@@ -48,6 +50,7 @@ export type StockPrompt = {
   close(this: void, text: string): void;
 };
 export type StockHost = {
+  entries?(): KeymapEntry[];
   openPrompt(spec: StockPrompt): void;
   snapshot(): { promptId: number; prompt: unknown };
   promptText(): string;
@@ -254,7 +257,12 @@ export class StockSession {
 
   async cancel(item: StockItem) {
     await this.withdraw(item);
-    this.controller.notify(`${label(item.kind)}を取り消しました。u で戻せます`);
+    const undo = this.controller.entries
+      ? firstKeys(this.controller.entries(), "normal", "item.undo")
+      : "u";
+    this.controller.notify(
+      `${label(item.kind)}を取り消しました。` + (undo ? `${undo} で戻せます` : ""),
+    );
   }
 
   async restore(id: string) {

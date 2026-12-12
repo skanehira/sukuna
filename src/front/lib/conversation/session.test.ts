@@ -5726,3 +5726,43 @@ it("曖昧な発言をuで取り消す途中で別の受付が届いても、押
     disconnect();
   }
 });
+
+it("会話の差分を畳んだままキーを変えると開くキーの案内を更新する", async () => {
+  const f = fixture();
+  const disconnect = f.session.connect();
+  await f.session.load();
+  f.session.receiveEvent({
+    type: "diff",
+    seq: 2,
+    createdAt: 2,
+    payload: {
+      tool_use_id: "tool",
+      change: "create",
+      path: "x",
+      hunks: [],
+      content: Array.from({ length: 26 }, () => "a").join("\n"),
+      truncated: false,
+    },
+  });
+  f.controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        { context: "normal", keys: "zo", to: null },
+        { context: "normal", keys: "<CR>", to: null },
+        { context: "normal", keys: "Q", to: { action: "open" } },
+        { context: "normal", keys: "Q", to: { action: "menu.next" } },
+        { context: "normal", keys: "O", to: { action: "open" } },
+        { context: "normal", keys: "O", to: { action: "image.row.next" } },
+      ],
+    }),
+    save: async () => {},
+    subscribe: () => () => {},
+  };
+  const stop = f.controller.start();
+  await Promise.resolve();
+  await openGroups(f);
+  expect(f.lines().find((line) => line.id === "diff:2")?.text).toBe("残り 16 行 (O で開く)");
+  stop();
+  disconnect();
+});

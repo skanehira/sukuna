@@ -5,7 +5,7 @@ import type { OpenTerminalInput, TerminalOpened } from "../../../shared/api/term
 import type { StockItem } from "../../../shared/stock";
 import type { BufferController } from "../../buffer/controller";
 import { Frame } from "../../buffer/Frame";
-import { resolveHints } from "../../buffer/hints";
+import { firstKeys, resolveHints } from "../../buffer/hints";
 import type { KeymapEntry } from "../../buffer/keymap/registry";
 import { eventKey } from "../../buffer/keymap/notation";
 import { TerminalInput, TerminalNormal, type TerminalRemoved } from "../../buffer/terminal";
@@ -244,7 +244,8 @@ export function TerminalPage({
       if (ready) channel?.send(frame);
     };
     const input = (value: string) => sendTerminalInput(send, value);
-    const term = terminal.createSurface(element, input);
+    const keyboard = new TerminalInput(controller, input);
+    const term = terminal.createSurface(element, keyboard.data);
     surface.current = term;
     const guard = (draw: () => void) => {
       drawing = true;
@@ -291,7 +292,7 @@ export function TerminalPage({
     const removed = (tracked: Track | null | undefined): TerminalRemoved =>
       !tracked ? 0 : tracked.mark.disposed() ? "gone" : tracked.line - tracked.mark.line();
     normalState.current = normalMode;
-    const keyboard = new TerminalInput(controller, input);
+
     const inNormal = () => outputMode.current === "normal";
     if (inNormal()) term.setNormal(true);
     const normal = () => {
@@ -330,7 +331,10 @@ export function TerminalPage({
     const covered = () => {
       const { prefix, command, confirmation, notice } = controller.snapshot();
       return (
-        prefix.startsWith("<Space>") || command !== null || confirmation !== null || notice !== null
+        prefix.startsWith(controller.leader) ||
+        command !== null ||
+        confirmation !== null ||
+        notice !== null
       );
     };
     const resize = () => {
@@ -427,6 +431,7 @@ export function TerminalPage({
     start();
     return () => {
       abort.abort();
+      keyboard.flush();
       stopResizing();
       stopChanges();
       stopSelection();
@@ -555,11 +560,13 @@ export function TerminalPage({
     return () => remove.forEach((stop) => stop());
   }, [compose, controller, record, remember, rememberMode, status.kind, terminal]);
 
+  const openKey = firstKeys(entries, "normal", "prompt.open");
   const guide =
     status.kind === "ended"
       ? `[終了しました (コード ${status.code})]`
       : status.kind === "missing"
-        ? "ターミナルは終了しています (画面のサーバーが再起動しました)。i で新しく開きます"
+        ? "ターミナルは終了しています (画面のサーバーが再起動しました)。" +
+          (openKey ? `${openKey} で新しく開きます` : "")
         : status.kind === "failed"
           ? "ターミナルにつながりません"
           : undefined;

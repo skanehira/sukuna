@@ -2341,3 +2341,89 @@ describe("左のツリーの開閉", () => {
     expect(views[1].hasFocus).toBe(true);
   });
 });
+
+it("プレフィックス変更後は新しい候補からだけ操作し、同じ設定の再配信では続きを入力できる", async () => {
+  let changed = () => {};
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: ",",
+        entries: [{ keys: "<Space>P", context: "normal", to: { action: "back" } }],
+      }),
+      subscribe: (listener) => {
+        changed = listener;
+        return () => {};
+      },
+      save: vi.fn(),
+    },
+  });
+  const run = register(controller, "stock.question");
+  const {
+    views: [, view],
+  } = mount(controller);
+  await act(async () => {});
+  key(view, " ");
+  expect(screen.queryByLabelText("続けて押せるキー")).toBeNull();
+  key(view, "q");
+  key(view, ",");
+  await act(async () => changed());
+  expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+    ",q stock.questionm ツリーを開く・閉じる",
+  );
+  key(view, "q");
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("メニューの候補は同じキーの通常動作より行の動作を優先し、Vim の右辺も案内する", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: ",",
+        entries: [
+          { context: "normal", keys: "<Leader>Q", to: { action: "menu.next" } },
+          { context: "normal", keys: "<Leader>Q", to: { action: "back" } },
+          { context: "normal", keys: "<Leader>Z", to: { keys: "j" } },
+          { context: "normal", keys: "<Leader>sZ", to: { action: "back" } },
+        ],
+      }),
+      subscribe: () => () => {},
+      save: vi.fn(),
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller);
+  await act(async () => {});
+  key(view, "2");
+  key(view, "G");
+  key(view, ",");
+  expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+    ",m ツリーを開く・閉じるQ 並びの右のボタンへZ Vim: js +操作",
+  );
+  key(view, "Q");
+  expect(controller.currentLine()?.action).toBe("delete");
+});
+
+it("設定を変えると Vim の回数と次の文字待ちだけを消す", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({ version: 1, entries: [] }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abcdef" }]);
+  await act(async () => {});
+  key(view, "2");
+  await act(() => controller.command("map Q back"));
+  key(view, "l");
+  expect(view.state.selection.main.head).toBe(1);
+  key(view, "f");
+  await act(() => controller.command("map R back"));
+  key(view, " ");
+  expect(screen.getByLabelText("続けて押せるキー")).toBeVisible();
+});

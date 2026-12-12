@@ -1,0 +1,324 @@
+.km {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scroll-padding: 48px;
+  padding: 0 16px 12px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.km :is(button, input) {
+  font: inherit;
+  color: inherit;
+}
+.km :is(button, input):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.km :is(button, input):disabled,
+.km button[aria-disabled="true"] {
+  opacity: 0.8;
+  cursor: default;
+}
+.km :is(.km-code, input:not([type="search"])),
+.km-keys kbd {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 13px;
+}
+.km-row,
+.km-keys,
+.km-keys span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.km-keys {
+  gap: 4px 12px;
+}
+.km-keys span {
+  gap: 5px;
+}
+.km-keys small {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.km-keys kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 25px;
+  padding: 0 7px;
+  background: var(--color-surface);
+  border: 1px solid #cdd2dc;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.km-keys kbd.km-lead {
+  border-color: #a4adf5;
+  color: #3540b7;
+  background: #eef0ff;
+}
+.km :is(.km-muted, small) {
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.km .km-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  padding: 4px 12px;
+  min-height: 30px;
+  background: var(--color-surface);
+  gap: 6px;
+}
+.km .km-btn:hover {
+  background: var(--color-ground);
+  border-color: var(--color-accent);
+}
+.km .km-apply,
+.km .km-apply:hover {
+  color: white;
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+.km .km-cancel {
+  font-size: 13px;
+  padding: 4px 8px;
+}
+.km .km-cancel:hover {
+  text-decoration: underline;
+}
+.km-prefix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--color-ground);
+  border-radius: 8px;
+  margin: 8px 0 16px;
+}
+.km-prefix .km-row > strong {
+  font-size: 15px;
+}
+.km-prefix .km-row > small {
+  font-size: 13px;
+}
+.km-prefix .km-keys kbd {
+  height: 30px;
+  min-width: 32px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+.km-prefix .km-example {
+  gap: 8px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+.km .km-tabs {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-line);
+}
+.km .km-tabs button {
+  font-size: 14px;
+  line-height: 26px;
+  padding: 0 4px 8px;
+  color: var(--color-muted);
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.km .km-tabs button:is([aria-selected="true"], :hover) {
+  color: var(--color-accent);
+  border-color: var(--color-accent);
+  font-weight: 700;
+}
+.km-tools {
+  padding: 12px 0;
+  gap: 12px;
+}
+.km-search {
+  display: flex;
+  flex: 1;
+  min-width: min(100%, 12rem);
+  max-width: 26rem;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  color: var(--color-muted);
+  border: 1px solid #cdd2dc;
+  border-radius: 6px;
+}
+.km .km-search input {
+  outline: none;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  height: 24px;
+  color: var(--color-ink);
+  background: transparent;
+}
+.km-search input::placeholder {
+  color: var(--color-muted);
+}
+.km-search:focus-within {
+  outline: 2px solid var(--color-accent);
+}
+.km-search kbd {
+  padding: 0 5px;
+  font-size: 12px;
+  background: var(--color-ground);
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+}
+.km-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr) minmax(0, 1.05fr) 60px;
+  align-items: center;
+  gap: 4px 16px;
+  text-align: left;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+}
+.km-head {
+  background: var(--color-ground);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-muted);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.km-entry {
+  border-bottom: 1px solid var(--color-line);
+}
+.km-entry .km-grid {
+  width: 100%;
+  min-height: 44px;
+  line-height: 26px;
+}
+.km-entry .km-grid:hover {
+  background: var(--color-ground);
+}
+.km-entry .km-grid:focus-visible {
+  outline-offset: -2px;
+}
+.km-entry.km-active {
+  background: #f6f7ff;
+  border-left: 3px solid var(--color-accent);
+}
+.km-entry .km-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-weight: 500;
+}
+.km-entry .km-label small {
+  color: var(--color-accent);
+}
+.km .km-code {
+  color: #50586c;
+  white-space: pre-wrap;
+}
+.km .km-edit {
+  justify-self: end;
+  color: var(--color-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.km :is(.km-active, button:hover, button:focus-visible) .km-edit {
+  color: var(--color-accent);
+}
+.km-entry .km-grid:disabled {
+  opacity: 1;
+}
+.km-entry .km-grid:disabled .km-edit {
+  visibility: hidden;
+}
+.km .km-editor {
+  padding: 4px 12px 12px;
+  flex: 1 1 100%;
+}
+.km .km-editor input {
+  flex: 1;
+  min-width: 9rem;
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: white;
+  border: 1px solid var(--color-accent);
+}
+.km .km-editor p {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.km .km-error {
+  color: var(--color-wait);
+  font-weight: 600;
+}
+.km .km-empty {
+  padding: 24px 0;
+  color: var(--color-muted);
+  text-align: center;
+}
+@container (width < 44rem) {
+  .km {
+    padding: 0 12px 12px;
+  }
+  .km .km-tabs {
+    gap: 4px 12px;
+  }
+  .km .km-tabs button {
+    padding: 4px 0;
+    font-size: 13px;
+  }
+  .km-grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+  }
+  .km-grid .km-keys {
+    grid-row: 2;
+  }
+  .km-grid .km-code {
+    grid-row: 3;
+    font-size: 12px;
+  }
+  .km .km-edit {
+    grid-column: 2;
+    grid-row: 1/3;
+  }
+  .km-head {
+    display: none;
+  }
+  .km-prefix {
+    padding: 12px;
+    margin-bottom: 8px;
+  }
+  .km .km-editor input {
+    flex-basis: 100%;
+  }
+}
+@container (width < 34rem) {
+  .km-shortcuts {
+    display: none;
+  }
+  .km .km-search {
+    flex-basis: 100%;
+  }
+  .km .km-tools small {
+    margin-left: 0;
+    margin-right: auto;
+  }
+}

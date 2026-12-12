@@ -11,6 +11,10 @@ export function recapAction(
 }
 
 export const recapActions = {
+  jump: recapAction("recap.jump", "本文へ移る", ["recent"], "直近"),
+  draft: recapAction("recap.draft", "入力の続きを書く", ["recent"], "直近"),
+  stock: recapAction("recap.stock", "ストック", ["recent"], "直近"),
+  threads: recapAction("recap.threads", "スレッド", ["recent"], "直近"),
   recent: recapAction("recap.recent", "直近", ["conversation", "recent"]),
 };
 

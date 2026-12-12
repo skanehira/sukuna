@@ -714,6 +714,7 @@ export function ItemWindow({
   useSyncExternalStore(subscribeMarks, () => markStore.version);
   const windowRef = useRef<WindowHandle | null>(null);
   const [target] = useState<ItemKeyTarget>(() => ({
+    clearPending: () => model.clearPending(),
     visual: () => model.anchor !== null,
     builtin: (key, count) => model.builtin(key, count),
     escape: () => model.escape(),

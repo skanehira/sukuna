@@ -1,4 +1,5 @@
 import type { ColumnName, InboxCard, InboxResponse } from "../../../shared/inbox/schema";
+import { firstKeys } from "../../buffer/hints";
 import type { BufferController } from "../../buffer/controller";
 import type { ActionContext } from "../../buffer/keymap/registry";
 import { ConversationApiError } from "../../lib/conversation/api";
@@ -30,8 +31,16 @@ export function confirmWithdraw(
   });
 }
 
-export const closedConversationNotice =
-  "閉じた会話です。消すときは、会話とスレッドの一覧 (Space b) で dd を押します";
+function closedConversationNotice(controller: BufferController) {
+  const list = firstKeys(controller.entries(), "normal", "conversation.list");
+  const remove = firstKeys(controller.entries(), "normal", "item.delete");
+  return (
+    "閉じた会話です。" +
+    (list && remove
+      ? `消すときは、会話とスレッドの一覧 (${list}) で ${remove === "d d" ? "dd" : remove} を押します`
+      : "")
+  );
+}
 
 export const closedIssueNotice = (number: number) =>
   `#${number} は閉じています。スレッドに答えるか、スレッドを終えると一覧から外れます`;
@@ -86,7 +95,7 @@ export function registerCardActions(
         const { card, column } = found;
         const issue = card.issue;
         if (issue === null) {
-          if (column === "done") controller.notify(closedConversationNotice, "error");
+          if (column === "done") controller.notify(closedConversationNotice(controller), "error");
           else
             actions.closeConversation(card.id, card.title.replace(/^会話: /, ""), card.project.id);
           return true;

@@ -1,3 +1,4 @@
+import { foldedDiff, type DiffKeys } from "../../buffer/hints";
 import type { Answers } from "../../../shared/events";
 import { providerNames } from "../../../shared/provider";
 import { isLaunchTool } from "../../../shared/conversation/subagents";
@@ -455,6 +456,7 @@ export function eventLines(
   result: string | null = null,
   expanded = false,
   source: ResultSource = { follows: true },
+  keys?: DiffKeys,
 ): ConversationLine[] {
   const { seq } = event;
   const line = (kind: LineInfo["kind"], text: string, extra: Partial<LineInfo> = {}): LineInfo => ({
@@ -523,7 +525,7 @@ export function eventLines(
       return lines.length > 25 && !expanded
         ? [
             ...lines.slice(0, 10),
-            line("menu", `残り ${lines.length - 10} 行 (Enter か zo で開く)`, {
+            line("menu", foldedDiff(lines.length - 10, keys), {
               action: `conversation.diff.${seq}`,
               id: `diff:${seq}`,
             }),

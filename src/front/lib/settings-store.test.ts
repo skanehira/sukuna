@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { KeymapConfig, KeymapEntry } from "../../shared/settings/keymap-schema";
 import type { Settings } from "../../shared/settings/settings-schema";
+import { BufferController } from "../buffer/controller";
+import { loadSettingsScreen } from "./settings-workspace";
 import { createSettingsApi, createSettingsStore } from "./settings-store";
 
 const defaults: Settings = {
@@ -410,4 +412,51 @@ describe("手動更新と配信", () => {
       result: "updated",
     });
   });
+});
+
+it("同じタブで保存中に通知が届いたら送信後に1回だけ読み直し、新しい設定を反映する", async () => {
+  const later = deferred<KeymapConfig>();
+  const newer: Settings = { ...defaults, keymap: { ...config("Q"), leader: "," } };
+  const load = vi.fn(async () => newer).mockResolvedValueOnce(defaults);
+  const store = createSettingsStore({
+    load,
+    replace: () => later.promise,
+    saveHarness: async () => {},
+    refreshHarness: async () => defaults.harness,
+  });
+  await store.refresh();
+  const writing = store.keymap.replace([], "initial", ",");
+  const notices = [store.refresh(), store.refresh()];
+  expect(load).toHaveBeenCalledTimes(1);
+  later.resolve({ ...defaults.keymap, leader: "," });
+  await Promise.all([...notices, writing]);
+  expect(store.snapshot()).toEqual(newer);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("キーの設定を直接開いたとき初回の読み込みを配信が追い越しても、最新の設定を読めてから画面を開く", async () => {
+  const first = deferred<Settings>();
+  const newer = deferred<Settings>();
+  const load = vi.fn(() => newer.promise).mockReturnValueOnce(first.promise);
+  const store = createSettingsStore({
+    load,
+    replace: async () => defaults.keymap,
+    saveHarness: async () => {},
+    refreshHarness: async () => defaults.harness,
+  });
+  const controller = new BufferController({ keymap: store.keymap });
+  const opened = loadSettingsScreen(
+    { kind: "settings", query: "section=keymap" },
+    controller,
+    store,
+    String,
+  )!.then((screen) => ({ kind: screen.kind, keymap: store.snapshot()?.keymap }));
+  const initial = store.keymap.load();
+  const delivery = store.refresh();
+  first.resolve(defaults);
+  const keymap = config("Q");
+  newer.resolve({ ...defaults, keymap });
+  await delivery;
+  expect(await initial).toEqual(keymap);
+  expect(await opened).toEqual({ kind: "ready", keymap });
 });

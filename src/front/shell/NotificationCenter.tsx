@@ -6,6 +6,7 @@ import {
   type ItemKeyTarget,
   type WindowHandle,
 } from "../buffer/controller";
+import { eventKey } from "../buffer/keymap/notation";
 import type { LineInfo } from "../buffer/line";
 import {
   formatNotificationTime,
@@ -256,6 +257,9 @@ function OpenList({
     let pending = "";
     let host: HTMLDivElement | null = null;
     const target: ItemKeyTarget = {
+      clearPending: () => {
+        pending = "";
+      },
       visual: () => false,
       escape: () => area.close(),
       exitVisual: () => {},
@@ -320,7 +324,10 @@ function OpenList({
       };
       const keys = (event: KeyboardEvent) => {
         if (event.target !== element) return;
-        if (!controller.snapshot().prefix && [" ", "/", "?"].includes(event.key)) {
+        if (
+          !controller.snapshot().prefix &&
+          (eventKey(event) === controller.leader || ["/", "?"].includes(event.key))
+        ) {
           event.preventDefault();
           return;
         }

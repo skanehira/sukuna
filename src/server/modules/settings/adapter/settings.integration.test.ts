@@ -29,12 +29,13 @@ import { createSettingsDependencies } from "./dependencies";
 import { directoriesIn } from "../../../../test/directories";
 
 const keymap = {
+  leader: "<Space>",
   version: 1,
   entries: [{ keys: "<Space>T", context: "normal", to: { action: "timeline.open" } }],
 };
 const active = ["working", "waiting_answer", "waiting_permission"] as const;
 const initial = {
-  keymap: { version: 1, entries: [] },
+  keymap: { version: 1, leader: "<Space>", entries: [] },
   flowPaused: false,
   runningAiCount: 0,
   backup: { schedule: "03:00", lastAt: null, lastError: null, items: [] },
@@ -409,6 +410,52 @@ describe("設定と配信", () => {
     },
   );
 
+  it("（US-027）旧設定を Space で補い、プレフィックスだけの変更でも版を更新し、省略した PUT では現在値を保つ", async () => {
+    const f = await fixture();
+    f.database.db
+      .insert(settings)
+      .values({
+        key: "keymap",
+        value: { version: 1, entries: keymap.entries },
+      })
+      .run();
+    const previous = await fetch(f.owner + "/api/settings");
+    expect(await previous.json()).toEqual({ ...initial, keymap });
+    const revision = previous.headers.get("X-Keymap-Revision")!;
+    const changed = await f.save({ leader: ",", entries: keymap.entries }, revision);
+    expect(await changed.json()).toEqual({ ...keymap, leader: "," });
+    expect((await f.save({ entries: [] }, revision)).status).toBe(412);
+    const entries = [
+      { keys: "<Esc>", context: "normal", to: { action: "back" } },
+      { keys: "<M-x>", context: "terminal", to: { action: "terminal.normal" } },
+      { keys: "<Leader>x", context: "visual", to: null },
+    ];
+    const saved = { version: 1, leader: ",", entries };
+    expect(await (await f.save({ entries })).json()).toEqual(saved);
+    expect(await f.read()).toEqual({ ...initial, keymap: saved });
+  });
+
+  it("別表記のプレフィックスは同じキーで保存し、同じ版を返す", async () => {
+    const f = await fixture();
+    const alternate = await f.save({ leader: "<S-q>", entries: keymap.entries });
+    const standard = await f.save({ leader: "Q", entries: keymap.entries });
+    expect(await alternate.json()).toEqual({ ...keymap, leader: "Q" });
+    expect(alternate.headers.get("x-keymap-revision")).toBe(
+      standard.headers.get("x-keymap-revision"),
+    );
+  });
+  it.each(["<S-1>", "<C-<>", "<C- >", "", "ab", "<Leader>", "<C-[>", "1", "<C-w>", "<Shift>"])(
+    "プレフィックスに %s は保存できない",
+    async (leader) => {
+      const f = await fixture();
+      const response = await f.save({ leader, entries: [] });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: { code: "invalid_input", message: "キーの割り当ての形が正しくありません。" },
+      });
+    },
+  );
+
   it("取得後に別の保存があれば古い版の置き換えを拒み、最新の版では保存する", async () => {
     const f = await fixture();
     const readRevision = async () =>
@@ -450,6 +497,11 @@ describe("設定と配信", () => {
   });
 
   it.each([
+    { keys: "<Leader>", context: "normal", to: null },
+    { keys: "<Leader><Leader>x", context: "visual", to: null },
+    { keys: "g<Leader>x", context: "normal", to: null },
+    { keys: "<Leader>x", context: "terminal", to: null },
+    { keys: "x", context: "normal", to: { keys: "<Leader>x" } },
     { keys: "", context: "normal", to: null },
     { keys: " ", context: "normal", to: null },
     { keys: "g", context: "other", to: null },

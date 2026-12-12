@@ -9,7 +9,7 @@ export type SettingsDependencies = {
   countRunningAi(): number;
   listBackups(): Promise<BackupItem[]>;
   readVapidPublicKey(): Promise<string | null>;
-  putKeymap(keymap: KeymapConfig, revision?: string): boolean;
+  putKeymap(keymap: KeymapConfig, revision?: string): KeymapConfig | null;
   changed(): void;
   putFlowPaused(paused: boolean): void;
   putHarnessRepository(repository: string | null): void;

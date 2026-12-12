@@ -1,4 +1,5 @@
-import { useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { diffKeys, firstKeys } from "../../buffer/hints";
+import { useContext, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: PR の配信とキー操作を登録し、画面を離れると解除する
 import { useEffect } from "react";
 import useSWR, { SWRConfig } from "swr";
@@ -298,6 +299,7 @@ function PrReviewBody({
     }
   };
 
+  const bindings = useSyncExternalStore(controller.subscribe, controller.bindingSnapshot);
   const lines: PrLine[] = snapshot
     ? prLines(
         {
@@ -306,6 +308,8 @@ function PrReviewBody({
           waitingMergeConfirm: snapshot.waitingMergeConfirm && awaitingMerge(issue),
         },
         {
+          ...diffKeys(bindings),
+          terminalKey: firstKeys(bindings, "normal", "terminal.open"),
           github: project.usesGithub,
           merged: issue.state === "done",
           expanded,

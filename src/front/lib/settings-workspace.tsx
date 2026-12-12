@@ -1,3 +1,4 @@
+import { stageLabels } from "../pages/issue/issue-head-lines";
 import { SWRConfig } from "swr";
 import type { ReadyScreen, ScreenContent } from "../App";
 import type { BufferController } from "../buffer/controller";
@@ -9,8 +10,9 @@ import {
   type ProjectSectionOptions,
 } from "../components/settings/project-section";
 import { HelpPage } from "../pages/help";
-import { resetKeymapAction, SettingsPage } from "../pages/settings";
-import { parseRoute, type Route } from "./routes";
+import { KeymapSettings } from "../components/settings/KeymapSettings";
+import { openKeymapAction, resetKeymapAction, SettingsPage } from "../pages/settings";
+import { parseRoute, routeUrl, type Route } from "./routes";
 import type { SettingsStore } from "./settings-store";
 
 async function openSettings(
@@ -56,7 +58,101 @@ export function registerSettingsCommands(
   projects?: ProjectSectionOptions,
   settings?: SettingsStore,
 ): () => void {
+  const issue = {
+    group: "そのほか" as const,
+    where: "issue",
+    views: ["issue", "conversation", "issue-design", "issue-diff"],
+  };
   const remove = [
+    controller.actions.declareHelp([
+      {
+        name: "board.expand",
+        label: "完了したカードをさらに表示する",
+        group: "そのほか",
+        where: "一覧とプロジェクトのボード",
+        views: ["inbox", "project"],
+      },
+      { ...issue, name: "view.next", label: "次の表示", group: "開く・戻る" },
+      { ...issue, name: "issue.edit", label: "編集の画面を開く" },
+      { ...issue, name: "issue.diff", label: "差分の表示を開く" },
+      { ...issue, name: "issue.reopen", label: "この issue を再開する" },
+      ...Object.entries(stageLabels).map(([kind, label]) => ({
+        ...issue,
+        name: `issue.conversation.${kind}`,
+        label: `${label}の会話`,
+      })),
+      {
+        name: "design.approve",
+        label: "承認して実装へ進める",
+        where: "設計",
+        views: ["issue-design"],
+        group: "そのほか",
+      },
+      {
+        name: "design.reject",
+        label: "指摘を書いて差し戻す",
+        where: "設計",
+        views: ["issue-design"],
+        group: "そのほか",
+      },
+      {
+        name: "issue.confirm",
+        label: "確定する",
+        where: "issue の作成・編集",
+        views: ["issue-form"],
+        group: "そのほか",
+      },
+      {
+        name: "issue.save-draft",
+        label: "下書きとして保存する",
+        where: "issue の作成・編集",
+        views: ["issue-form"],
+        group: "そのほか",
+      },
+      {
+        name: "project.conversation.start",
+        label: "会話を始める",
+        where: "プロジェクト",
+        views: ["project"],
+        group: "開く・戻る",
+      },
+      {
+        name: "lifecycle.open-thread",
+        label: "元の会話とスレッドを開く",
+        where: "会話とスレッドの一覧",
+        views: ["conversation-list"],
+        group: "開く・戻る",
+      },
+      {
+        name: "stock.publish",
+        label: "PR のレビューコメントを GitHub に投稿する",
+        where: "ストックの一覧",
+        views: ["stock-list"],
+        range: true,
+        group: "質問と指示",
+      },
+      {
+        name: "settings.flow.toggle",
+        label: "自動フローを一時停止・再開する",
+        where: "設定",
+        views: ["settings"],
+        group: "そのほか",
+      },
+      {
+        name: "settings.project.register",
+        label: "プロジェクトを登録する",
+        where: "設定",
+        views: ["settings"],
+        group: "そのほか",
+      },
+      {
+        name: "settings.project.usage",
+        label: "利用量を見る",
+        where: "設定",
+        views: ["settings"],
+        group: "そのほか",
+      },
+    ]),
     controller.commands.register({
       name: "h",
       label: "ヘルプ",
@@ -78,13 +174,24 @@ export function registerSettingsCommands(
       },
     }),
     controller.actions.register({
+      name: openKeymapAction,
+      label: "キーの割り当てを開く",
+      group: "そのほか",
+      where: "設定",
+      views: ["settings"],
+      run: () => {
+        const query = new URLSearchParams(parseRoute(controller.options.url ?? "/settings").query);
+        query.set("section", "keymap");
+        return controller.navigate(routeUrl({ kind: "settings", query: query.toString() }));
+      },
+    }),
+    controller.actions.register({
       name: resetKeymapAction,
       label: "キーの割り当てを既定に戻す",
       group: "そのほか",
       where: "設定",
       views: ["settings"],
-      confirm: "キーの割り当てを既定に戻しますか?",
-      run: () => controller.resetKeymap(),
+      run: (context) => controller.confirmKeymapReset(context),
     }),
   ];
   if (projects && settings) {
@@ -157,17 +264,32 @@ export function loadSettingsScreen(
       content: <HelpPage controller={controller} />,
     });
   if (route.kind === "settings") {
+    const query = new URLSearchParams(route.query);
+    const keymap = query.get("section") === "keymap";
+    const back = () => {
+      query.delete("section");
+      const url = routeUrl({ kind: "settings", query: query.toString() });
+      controller.positions.setPosition(`${url}:main:settings`, {
+        id: openKeymapAction,
+        line: 0,
+        column: 0,
+        topLine: 0,
+      });
+      return controller.navigate(url);
+    };
     const screen: ReadyScreen = {
       kind: "ready",
       title: "設定",
       fullWindow: true,
-      content: projects ? (
+      content: keymap ? (
+        <KeymapSettings controller={controller} store={store} back={back} />
+      ) : projects ? (
         <SettingsWithProjectSection
           controller={controller}
           store={store}
           formatTime={formatTime}
           projects={projects}
-          selectedProject={new URLSearchParams(route.query).get("project")}
+          selectedProject={query.get("project")}
         />
       ) : (
         <SettingsPage store={store} formatTime={formatTime} />

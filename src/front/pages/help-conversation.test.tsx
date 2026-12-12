@@ -513,3 +513,52 @@ describe("設定の通常操作", () => {
     },
   );
 });
+
+it.each([
+  { command: ":unmap Q", keys: "Q", context: "normal", to: { action: "home" } },
+  {
+    command: ":tmap zz terminal.normal",
+    keys: "yy",
+    context: "terminal",
+    to: { action: "terminal.normal" },
+  },
+  { command: ":tunmap yy", keys: "yy", context: "terminal", to: { keys: "x" } },
+] as const)(
+  "（US-027）$command の送信中に別端末が対象を変更したら 412 後に新しい割り当てを消さない",
+  async ({ command, keys, context, to }) => {
+    const remote = [{ keys, context, to }];
+    const f = await start({
+      entries: [
+        {
+          keys: command.startsWith(":tmap") ? "xx" : keys,
+          context,
+          to: { action: context === "terminal" ? "terminal.normal" : "open" },
+        },
+      ],
+      concurrentSave: remote,
+    });
+    await f.command(command);
+    expect(f.entries()).toEqual(remote);
+    expect(f.controller.snapshot().notice).toEqual({
+      kind: "error",
+      message: "別の端末で変更されました。最新の値でやり直してください",
+    });
+  },
+);
+
+it("確認の後に別の端末が同じ左辺に別の動作を割り当てたら置き換えを中止する", async () => {
+  const remote = [{ keys: "Q", context: "normal", to: { action: "open" } }] as const;
+  const f = await start({
+    entries: [{ keys: "Q", context: "normal", to: { action: "back" } }],
+    concurrentSave: [...remote],
+  });
+  await f.command(":map Q jump.back");
+  await act(async () => {
+    f.controller.answer(new KeyboardEvent("keydown", { key: "y" }));
+  });
+  expect(f.controller.snapshot().notice).toEqual({
+    kind: "error",
+    message: "別の端末で変更されました。最新の値でやり直してください",
+  });
+  expect(f.entries()).toEqual(remote);
+});

@@ -1,5 +1,5 @@
 import type { ActionRegistry, KeymapEntry } from "./keymap/registry";
-import { normalizeKeys, parseKeys } from "./keymap/notation";
+import { normalizeKeys, parseKeys, sourceKeys } from "../../shared/settings/key-notation";
 export type CommandInfo = { name: string; label: string; where?: string };
 export type CommandDef = CommandInfo & { run(args: string[], raw: string): void | Promise<void> };
 export class CommandRetry extends Error {
@@ -73,11 +73,11 @@ export async function executeCommand(input: string, env: CommandEnvironment): Pr
   if (["map", "unmap", "tmap", "tunmap"].includes(name)) {
     const [keys, target] = args;
     const remove = name === "unmap" || name === "tunmap";
-    if (!keys || (!remove && !target)) {
+    if (!keys || args.length !== (remove ? 1 : 2) || (!remove && !target)) {
       env.notify(`使い方: :${name} <キー>${remove ? "" : " <動作の名前か Vim のキー列>"}`, "error");
       return;
     }
-    if (!parseKeys(keys)) {
+    if (!parseKeys(keys, remove ? "stored" : "new")) {
       env.notify(`キーの書き方が読めません: ${keys}`, "error");
       return;
     }
@@ -96,7 +96,7 @@ export async function executeCommand(input: string, env: CommandEnvironment): Pr
         return;
       }
     }
-    await env.save({ keys: normalizeKeys(keys), context, to });
+    await env.save({ keys: sourceKeys(keys), context, to });
     return;
   }
   const command = env.commands.get(name);

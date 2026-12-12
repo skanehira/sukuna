@@ -14,7 +14,12 @@ const missingMessage = "日本語入力の辞書が見つかりません。Mac �
 async function mount({
   dictionary = true,
   extra = {},
-}: { dictionary?: boolean; extra?: Partial<PromptSpec> } = {}) {
+  keymap,
+}: {
+  keymap?: NonNullable<ConstructorParameters<typeof BufferController>[0]>["keymap"];
+  dictionary?: boolean;
+  extra?: Partial<PromptSpec>;
+} = {}) {
   const anthy = fakeAnthy(
     {
       にほんご: ["日本語", "二本後"],
@@ -40,7 +45,7 @@ async function mount({
     notify: (message, kind) => notices.push([message, kind]),
     schedule: () => () => {},
   });
-  const controller = new BufferController({ ime });
+  const controller = new BufferController({ ime, keymap });
   const submit = vi.fn();
   const interrupt = vi.fn();
   controller.openPrompt({
@@ -53,10 +58,12 @@ async function mount({
     close: vi.fn(),
     ...extra,
   });
-  const result = render(
-    <StrictMode>
-      <Layout controller={controller} main={<div>会話</div>} />
-    </StrictMode>,
+  const result = await act(async () =>
+    render(
+      <StrictMode>
+        <Layout controller={controller} main={<div>会話</div>} />
+      </StrictMode>,
+    ),
   );
   const view = EditorView.findFromDOM(result.container.querySelector<HTMLElement>(".cm-editor")!)!;
   const press = async (key: string, init: Partial<KeyboardEventInit> = {}) => {
@@ -380,4 +387,38 @@ describe("ほかのキーの前の確定", () => {
     act(() => controller.closePrompt(controller.promptText()));
     expect(close.mock.calls).toEqual([["か"]]);
   });
+});
+
+it("（US-027）送信を Ctrl+s に替えても Insert は変換と改行、Normal は新しいキーだけで 1 回送る", async () => {
+  const { press, typeKeys, submit, view } = await mount({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: ",",
+        entries: [
+          { context: "prompt", keys: "<CR>", to: null },
+          { context: "prompt", keys: "<C-s>", to: { action: "prompt.submit" } },
+        ],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  await press("j", { ctrlKey: true });
+  await typeKeys("nihongo");
+  await press(" ");
+  await press("Enter");
+  await press("Enter");
+  expect(view.state.doc.toString()).toBe("日本語\n");
+  await press("s", { ctrlKey: true });
+  await press("Escape");
+  expect(
+    screen.getByText("Ctrl+s 送る　Ctrl+Enter 送る　Esc 閉じる (書きかけは残る)", {
+      normalizer: (value) => value,
+    }),
+  ).toBeVisible();
+  await press("Enter");
+  expect(submit.mock.calls).toEqual([]);
+  await press("s", { ctrlKey: true });
+  expect(submit.mock.calls).toEqual([["日本語\n"]]);
 });

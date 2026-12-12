@@ -13,7 +13,7 @@ import { WaitingLine } from "../../components/waiting-line";
 import { turnProgress } from "../../../shared/activity/last-action";
 import { progressResponseSchema, type ProgressResponse } from "../../../shared/progress/schema";
 import type { ServerMessage } from "../../../shared/ws";
-import type { ActionContext } from "../../buffer/keymap/registry";
+import type { ActionContext, ActionInfo } from "../../buffer/keymap/registry";
 import { isTimelineView } from "../../buffer/right-window";
 import { timelineFailure, timelineNote } from "../timeline-lines";
 import type { TabStorage } from "../recap/read-tracking";
@@ -111,29 +111,13 @@ export class WorkMonitor {
 
   private start(): () => void {
     const { controller } = this.conversation;
-    const register = (
-      name: string,
-      label: string,
-      view: TimelineView,
-      run: (context: ActionContext) => void | Promise<void>,
-    ) =>
-      controller.actions.register({
-        name,
-        label,
-        where: view === "timeline" ? "タイムライン" : "タスクの詳細",
-        group: "そのほか",
-        views: [view],
-        run,
-      });
+    const register = (info: ActionInfo, run: (context: ActionContext) => void | Promise<void>) =>
+      controller.actions.register({ ...info, run });
     const removers = [
       this.conversation.registerStop(),
-      register(timelineActions.next.name, timelineActions.next.label, "timeline", () =>
-        this.shift(1),
-      ),
-      register(timelineActions.prev.name, timelineActions.prev.label, "timeline", () =>
-        this.shift(-1),
-      ),
-      register("timeline.task", "タスクの詳細を開く", "timeline", ({ window }) => {
+      register(timelineActions.next, () => this.shift(1)),
+      register(timelineActions.prev, () => this.shift(-1)),
+      register(timelineActions.task, ({ window }) => {
         const taskId = controller.currentLine(window)?.id;
         if (
           taskId === undefined ||
@@ -152,11 +136,11 @@ export class WorkMonitor {
           controller.openRight({ view: "timeline-task", target: this.target.id });
         }
       }),
-      register("timeline.continue", "続きを依頼する", "timeline", async () => {
+      register(timelineActions.continue, async () => {
         const tree = selectedTree(this.state.data?.timeline ?? null, this.treeId);
         if (tree) await this.conversation.continueTimeline(tree.title);
       }),
-      register("timeline.consult", "このタスクについて相談する", "timeline-task", async () => {
+      register(timelineActions.consult, async () => {
         const selected = this.selectedTask();
         const task = this.state.data?.timeline?.tasks.find(({ id }) => id === selected);
         if (!task) return;

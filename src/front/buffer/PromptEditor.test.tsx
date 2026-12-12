@@ -1326,3 +1326,48 @@ describe("Ctrl+v の貼り付け", () => {
     },
   );
 });
+
+async function mountWindowBinding(binding: string) {
+  const { view, controller } = mount("本文");
+  const run = vi.fn();
+  act(() => {
+    controller.actions.register({ ...controller.actions.get("win.up")!, run });
+  });
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [{ context: "prompt", keys: binding, to: { action: "win.up" } }],
+    }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  let stop!: () => void;
+  await act(async () => {
+    stop = controller.start();
+  });
+  key(view, "Escape");
+  onTestFinished(stop);
+  return { view, run };
+}
+
+it.each([
+  ["<Tab>", ["Tab"]],
+  ["x<Tab>", ["x", "Tab"]],
+  [":x", [":", "x"]],
+] as const)("Normal の %s を入力欄からの移動に割り当てられる", async (binding, keys) => {
+  const { view, run } = await mountWindowBinding(binding);
+  for (const token of keys) key(view, token);
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("Normal で移動キーの途中の Tab が一致しなければ直前の x で一文字消して打ちかけを終える", async () => {
+  const { view, run } = await mountWindowBinding("xx");
+  key(view, "0");
+  key(view, "x");
+  expect(fireEvent.keyDown(view.contentDOM, { key: "Tab" })).toBe(false);
+  expect(view.state.doc.toString()).toBe("文");
+  key(view, "x");
+  expect(run).toHaveBeenCalledTimes(0);
+  key(view, "x");
+  expect(run).toHaveBeenCalledTimes(1);
+});

@@ -20,6 +20,26 @@ export class TerminalInput {
   private send: (text: string) => void;
   private prefix = "";
   private pending = "";
+  private awaitingData = false;
+  data = (text: string): void => {
+    if (this.awaitingData) {
+      this.awaitingData = false;
+      this.pending += text;
+    } else {
+      this.flush();
+      this.send(text);
+    }
+  };
+  private unsubscribe?: () => void;
+  flush = (): void => {
+    this.awaitingData = false;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    const text = this.pending;
+    this.prefix = "";
+    this.pending = "";
+    if (text) this.send(text);
+  };
   constructor(controller: BufferController, send: (text: string) => void) {
     this.controller = controller;
     this.send = send;
@@ -30,8 +50,8 @@ export class TerminalInput {
   receive(event: KeyboardEvent): boolean {
     if (this.controller.snapshot().mode !== "TERMINAL" || event.metaKey) return false;
     if (this.intercept(event)) return true;
-    if (eventKey(event)) this.send(terminalText(event));
-    return false;
+    if (eventKey(event)) this.data(terminalText(event));
+    return !!this.prefix;
   }
   intercept(event: KeyboardEvent): boolean {
     if (this.controller.snapshot().mode !== "TERMINAL" || event.metaKey) return false;
@@ -47,24 +67,26 @@ export class TerminalInput {
           "action" in entry.to &&
           entry.to.action === "terminal.normal",
       );
-    const text = terminalText(event);
+
     const hold = (keys: string) => {
       if (event.isComposing || !entries.some((entry) => entry.keys.startsWith(keys))) return false;
-      event.preventDefault();
       this.prefix = keys;
-      this.pending += text;
       if (entries.some((entry) => entry.keys === keys)) {
-        this.prefix = "";
+        event.preventDefault();
         this.pending = "";
+        this.flush();
         this.controller.update({ mode: "NORMAL" });
+      } else {
+        this.awaitingData = true;
+        this.unsubscribe ??= this.controller.onKeymapChange(this.flush);
       }
       return true;
     };
-    if (hold(keys)) return true;
-    if (this.pending) this.send(this.pending);
-    this.prefix = "";
-    this.pending = "";
-    return hold(token);
+    if (!hold(keys)) {
+      this.flush();
+      if (!hold(token)) return false;
+    }
+    return !this.awaitingData;
   }
 }
 
@@ -130,6 +152,9 @@ export class TerminalNormal {
     this.view = view;
     this.options = options;
     this.target = {
+      clearPending: () => {
+        this.pending = "";
+      },
       visual: () => this.visual !== null,
       builtin: (key, count) => this.builtin(key, count),
       escape: () => this.escape(),

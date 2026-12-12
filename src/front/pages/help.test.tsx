@@ -54,8 +54,8 @@ function mountHelp(beforeSave?: () => Promise<void>) {
     put,
     navigate,
     unregister,
-    remote(entries: KeymapConfig["entries"]) {
-      config = { version: 1, entries };
+    remote(entries: KeymapConfig["entries"], leader?: string) {
+      config = { version: 1, entries, leader };
       changed();
     },
   };
@@ -324,4 +324,77 @@ describe("ヘルプとキーの設定", () => {
     });
     act(() => f.unregister());
   });
+});
+
+it("配信で開いたヘルプのプレフィックスと場面別のキーを更新し、解除した場面も表示する", async () => {
+  const f = mountHelp();
+  await act(async () => f.remote([{ context: "visual", keys: ":", to: null }], ","));
+  const rows = itemTexts(itemWindow("ヘルプ"));
+  expect(
+    rows.filter((text) => text.startsWith("プレフィックスは") || text.includes("  cmdline  ")),
+  ).toEqual([
+    "プレフィックスは「,」です。:set の「キーの割り当てを開く」で変更できます。",
+    ":  コマンド  cmdline  共通（通常操作、添付画像）",
+    "—  コマンド  cmdline  共通（範囲選択）",
+  ]);
+  act(() => f.unregister());
+});
+
+it("画面を開く前から範囲選択による投稿と issue の表示切り替えのキーを調べられる", async () => {
+  const f = mountHelp();
+  await act(async () => {});
+  expect(
+    itemTexts(itemWindow("ヘルプ")).filter((row) => /  (stock.publish|view.next)  /.test(row)),
+  ).toEqual([
+    "Ctrl+l  次の表示  view.next  issue",
+    "Space s g  PR のレビューコメントを GitHub に投稿する  stock.publish  ストックの一覧",
+  ]);
+  act(() => f.unregister());
+});
+
+it("設定で初期化の確認中に別の端末で変更したら、初期化をやり直すまで最新のキーを保持する", async () => {
+  const f = mountHelp();
+  await act(async () => {
+    f.remote([{ context: "normal", keys: "W", to: { action: "back" } }]);
+  });
+  await act(async () => {
+    await f.controller.run("settings.keymap-reset", {
+      ...f.controller.context(),
+      view: "settings",
+    });
+  });
+  const other = { context: "normal", keys: "R", to: { action: "back" } } as const;
+  await act(async () => f.remote([other]));
+  await act(async () => answer(f.controller, "y"));
+  expect(f.controller.entries().filter((entry) => entry.keys === "R")).toEqual([other]);
+  expect(f.put.mock.calls).toEqual([]);
+  await act(async () => answer(f.controller, "y"));
+  expect(f.put.mock.calls).toEqual([[[]]]);
+  act(() => f.unregister());
+});
+
+it("先行する保存が412後に取り込んだ別端末のキーを待機中のコマンドでは解除しない", async () => {
+  const entry = { context: "normal", keys: "Q", to: { action: "back" } } as const;
+  let current: KeymapConfig = { version: 1, entries: [entry] };
+  const replace = vi.fn(async (entries: KeymapConfig["entries"]) => {
+    if (current.entries[0] === entry) {
+      current = { version: 1, entries: [{ ...entry, to: { action: "open" } }] };
+      return null;
+    }
+    current = { version: 1, entries };
+    return current;
+  });
+  const controller = new BufferController({
+    keymap: { load: async () => current, subscribe: () => () => {}, replace },
+  });
+  const stop = controller.start();
+  await Promise.resolve();
+  await Promise.all([controller.command("map R back"), controller.command("unmap Q")]);
+  expect(controller.snapshot().notice).toEqual({
+    message: "別の端末で変更されました。最新の値でやり直してください",
+    kind: "error",
+  });
+  expect(replace).toHaveBeenCalledTimes(2);
+  expect(controller.contextAction("normal", "Q")).toBe("open");
+  stop();
 });

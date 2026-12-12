@@ -450,3 +450,13 @@ it("図を 1 回クリックすると閉じのフェンスの行へカーソル�
     opened: { urls, index: 0, kind: "diagram" },
   });
 });
+
+it("画像を閉じるキーをすべて外しても Esc の案内と操作は残る", async () => {
+  const { press, controller } = await mount([urls[0]], 0, [
+    { context: "image-modal", keys: "<Esc>", to: null },
+    { context: "image-modal", keys: "q", to: null },
+  ]);
+  expect(hint()).toBe("Esc 閉じる");
+  press("Escape");
+  expect(controller.snapshot().imageModal).toBeNull();
+});

@@ -1186,3 +1186,20 @@ it.each([
     expect(view.state.doc.toString().split("\n").slice(-expected.length)).toEqual(expected);
   },
 );
+
+it("直近の書きかけは入力を開く先頭のキーを更新し、全解除すると案内を省く", async () => {
+  const { controller } = await mount({
+    keymap: {
+      load: async () => ({ version: 1, entries: [] }),
+      subscribe: () => () => {},
+      save: async () => {},
+    },
+  });
+  const draft = () => editor("直近").state.doc.line(4).text;
+  select(editor("直近"), "どうしますか?");
+  await act(() => controller.command("unmap i"));
+  expect(draft()).toBe("入力の書きかけ (a で続きを書く)");
+  await act(() => controller.command("unmap a"));
+  expect(draft()).toBe("入力の書きかけ");
+  expect(selected(editor("直近"))).toBe("どうしますか?");
+});

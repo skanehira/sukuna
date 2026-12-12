@@ -115,6 +115,7 @@ export type SubagentDisplay = {
   openGroups: ReadonlySet<number>;
   openResults: ReadonlySet<number>;
   openDiffs: ReadonlySet<number>;
+  openKey?: string | null;
   toggleGroup(seq: number): void;
   toggleResult(seq: number): void;
   openDiff(seq: number): void;
@@ -168,7 +169,10 @@ function recordLines(run: SubagentRun<SubagentEvent>, display: SubagentDisplay):
     else if (event.type === "diff")
       blocks.push({
         event,
-        lines: eventLines(event, id, cwd, null, display.openDiffs.has(event.seq)).map((line) =>
+        lines: eventLines(event, id, cwd, null, display.openDiffs.has(event.seq), undefined, {
+          openKey: display.openKey,
+          expandKey: null,
+        }).map((line) =>
           line.kind === "menu"
             ? { ...line, action: undefined, open: () => display.openDiff(event.seq) }
             : line,

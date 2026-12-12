@@ -2242,3 +2242,42 @@ describe("部品のウィンドウでの節の表示と移動", () => {
     expect(write.mock.calls).toEqual([["<details>\n<summary>題</summary>"], [source]]);
   });
 });
+
+it("範囲選択中は通常操作の長い列より選択の完全一致を案内し、変更後は g の続きを破棄する", async () => {
+  const { controller, window } = setup([text("先頭"), text("次")]);
+  const run = vi.fn();
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      leader: ",",
+      entries: [
+        { context: "visual", keys: "<Leader>Q", to: { action: "stock.question" } },
+        { context: "normal", keys: "<Leader>Qz", to: { action: "back" } },
+      ],
+    }),
+    subscribe: () => () => {},
+    save: vi.fn(),
+  };
+  let stop!: () => void;
+  await act(async () => {
+    controller.actions.register({
+      name: "stock.question",
+      label: "質問",
+      run,
+      where: "一覧",
+      group: "会話",
+    });
+    stop = controller.start();
+  });
+  press(window, "jV,");
+  expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+    ",q 質問m ツリーを開く・閉じるQ 質問",
+  );
+  press(window, "Q");
+  expect(run).toHaveBeenCalledTimes(1);
+  press(window, "g");
+  await act(() => controller.command("map R back"));
+  press(window, "g");
+  expect(cursorText(window)).toBe("次");
+  stop();
+});

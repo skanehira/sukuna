@@ -683,7 +683,7 @@ it("サブエージェントの表示で、ツールの実行のまとまり・�
       "  ▸ 結果を表示 (2 行・Edit(a.ts))",
       "● Write(b.ts)",
       ...diffLines.slice(0, 10),
-      "1  残り 16 行 (Enter か zo で開く)  ",
+      "1  残り 16 行 (Enter で開く)  ",
       "動作中…",
     ]),
   );
@@ -696,11 +696,24 @@ it("サブエージェントの表示で、ツールの実行のまとまり・�
       ...resultShown,
       "● Write(b.ts)",
       ...diffLines.slice(0, 10),
-      "1  残り 16 行 (Enter か zo で開く)  ",
+      "1  残り 16 行 (Enter で開く)  ",
       "動作中…",
     ]),
   );
-  enterOn("1  残り 16 行 (Enter か zo で開く)  ");
+  const { controller } = session;
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries: [] }),
+    save: async () => {},
+    subscribe: () => () => {},
+  };
+  await act(() => controller.command("unmap <CR>"));
+  await waitFor(() => expect(body().at(-2)).toBe("1  残り 16 行  "));
+  await act(() => controller.command("map O open"));
+  await waitFor(() => expect(body().at(-2)).toBe("1  残り 16 行 (O で開く)  "));
+  await act(() => controller.command("map <CR> open"));
+  await act(() => controller.command("unmap O"));
+  await waitFor(() => expect(body().at(-2)).toBe("1  残り 16 行 (Enter で開く)  "));
+  enterOn("1  残り 16 行 (Enter で開く)  ");
   await waitFor(() =>
     expect(body()).toEqual([
       "AI",

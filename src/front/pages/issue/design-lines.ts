@@ -1,3 +1,4 @@
+import { foldedDiff, type DiffKeys } from "../../buffer/hints";
 import {
   designCarryRefusal,
   designPathList,
@@ -59,6 +60,7 @@ function changeLines(
   design: DesignResponse,
   expanded: ReadonlySet<string>,
   toggle?: (path: string) => void,
+  keys?: DiffKeys,
 ): LineInfo[] {
   if (design.diffError) return [{ kind: "note", text: design.diffError }];
   if (!design.files.length) return [{ kind: "note", text: noChanges }];
@@ -94,7 +96,7 @@ function changeLines(
       ...rows.slice(0, 10),
       {
         kind: "note",
-        text: `残り ${rows.length - 10} 行 (Enter か zo で開く)`,
+        text: foldedDiff(rows.length - 10, keys),
         designDiff: { path },
         open: toggle && (() => toggle(path)),
       },
@@ -116,6 +118,7 @@ export function designLines(
   expanded: ReadonlySet<string> = new Set(),
   toggle?: (path: string) => void,
   stopReason: IssueStopReason | null = null,
+  keys?: DiffKeys,
 ): LineInfo[] {
   const front = notice(design, stopReason);
   if (design.status === "none") return [{ kind: "note", text: noDesign }];
@@ -142,7 +145,7 @@ export function designLines(
           })),
         )
       : [{ kind: "note" as const, text: "ありません" }]),
-    ...changeLines(design, expanded, toggle),
+    ...changeLines(design, expanded, toggle, keys),
     ...(design.status === "reviewing"
       ? [
           { kind: "heading" as const, text: "操作" },
