@@ -33,7 +33,7 @@
 
 | 部品 | 選んだ手法 | 選ばなかった手法と理由 |
 | --- | --- | --- |
-| AI に渡すツール (`report_conversation_stage`、`ask_developer`、タイムラインと、会話の種類ごとに渡すツール) | 契約, デシジョンテーブル | 状態機械: ツールは受けた値を記録するだけで、記録の移り方は `features/work-monitor.md` と `features/recap.md` が持つ |
+| AI に渡すツール (`report_conversation_stage`、`ask_developer`、計画と履歴のツール、会話の種類ごとに渡すツール) | 契約, デシジョンテーブル | 状態機械: 履歴ツールは発言を読むだけである。計画と質問の記録の移り方は `features/work-monitor.md` と `features/recap.md` が持つ |
 
 ## 入出力と振る舞い
 
@@ -385,8 +385,7 @@ issue の項目を直す。送った項目だけを変える。
 
 ### AI に渡すツール
 
-アプリは、会話ごとに MCP サーバー `sukuna` を作り、次のツールを渡す。AI からは `mcp__sukuna__<名前>` に見える。渡し方は `features/runtime.md`「アプリのツールの受け渡し」に従う。Codex の会話では、issue のツールは `sukuna__<名前>` になる。会話の種類に渡さないツールの呼び出しはランナーが断る。
-計画ツールの名前は `features/provider.md`「Codex で計画のツールを渡す」に従う。
+ランナーは会話の種類に応じてツールを渡し、その会話で使えないツールの呼び出しを断る。Claude Code には会話ごとの MCP サーバー `sukuna` から `mcp__sukuna__<名前>` で渡す (`features/runtime.md`「アプリのツールの受け渡し」)。Codex での登録先と名前は `features/provider.md`「アプリのツール」「Codex で計画のツールを渡す」に従う。
 
 共通の決まり:
 
@@ -458,12 +457,38 @@ issue を読み書きするツール:
 理由: 精査・設計・実装の会話は、判断を求めると issue を停止中にする決まりで、`report_needs_human` がその入口である。同じ会話に 2 つの入口を渡すと、どちらを使うかが AI の読み方で分かれ、issue が停止中にならないまま判断を待つことがある。開発者が始めた会話には issue の状態が無いので、記録だけをするツールを渡す。スレッドは、渡した質問を出す場所が無い (`features/recap.md`「判断の求め方の指示」)
 採らなかった案: すべての会話に `ask_developer` を渡す (精査・設計・実装の会話で、issue を止めずに判断を待つ経路ができる)。`report_needs_human` を開発者が始めた会話にも渡す (issue を持たない会話で、番号の引数と停止の決まりが当てはまらない)
 
+#### 会話の履歴ツール
+
+履歴ツールで読めるのは、呼び出した会話の発言だけである。スレッドの分岐元を含め、ほかの会話は読めない。対象の発言は `features/provider.md`「切り替え先へ渡す発言」の規則で選ぶ。
+
+| 名前 | 引数 | 戻り | 主な失敗 |
+| --- | --- | --- | --- |
+| `history_search` | `query` (前後の空白を除いて 1〜200 UTF-16 コード単位)、`before?` (この発言番号より前を検索) | 検索語をそのまま含む発言の抜粋を `matches` に新しい順で最大 10 件。続きがあれば `nextBefore` を次の `before` に使う | 空の検索語、長さや番号が範囲外 |
+| `history_read` | `seq?` (発言番号)、`offset?` (指定した発言の読み始めの位置) | 指定した発言と前後各 2 件までを `messages` に発言順で返す。引数が無ければ直近の 5 件まで | 対象外の発言番号、`offset` だけの指定、本文の範囲外の位置 |
+
+発言番号はこの会話の記録の番号で、正の整数とする。検索の `before` は正の整数なら、対応する発言がない場合も検索対象外の番号でも、その番号より前を探す。読み出しの `seq` は、対象の発言が実在する番号に限る。
+
+各抜粋には番号 (`seq`)、話者 (`speaker` は「開発者」か「AI」)、本文 (`text`) を含める。抜粋の長さと位置は Unicode コードポイントで数える。検索では大文字と小文字を区別し、各発言の最初の一致箇所から最大 80 文字さかのぼって最大 320 文字を返す。読み始めが先頭以外なら、先頭を 0 とした位置を `offset` に入れる。
+
+検索結果の `seq` と `offset` を `history_read` に渡すと、抜粋と同じ位置から読める。1 件につき最大 2,000 文字を返し、前後の発言は先頭から読む。どちらのツールでも、抜粋に続きがあれば `nextOffset` を返す。続きは同じ `seq` と、その値を `offset` に指定して読む。
+
+| 条件 | 結果 |
+| --- | --- |
+| 検索に一致する発言がない、または引数なしの読み出しで対象がない | 成功とし、該当する配列を空にする |
+| 検索に 11 件以上一致する | 10 件目の発言番号を `nextBefore` に入れる。次の検索にはその発言を含めない |
+| 番号を指定して読もうとした発言が存在しない、または対象外 | 前後も含めて本文を返さない。再検索か、引数なしでの読み出しを案内する |
+| 会話 ID などの余分な引数、範囲外の値、発言番号のない読み始めの位置を指定した | 指定の誤りと直し方を伝える。別の会話の存在は知らせない |
+| 履歴を読み込めない | 一部の結果を返さず、時間をおいて再度試すように伝える |
+
+ランナーはどの会話の実行を開くときも、履歴の使い方を追加の指示で伝える。プロバイダーの切り替えや文脈の圧縮で、過去の決定やその理由、作業の流れが分からないことがある。そのときは推測や開発者への再確認の前に、`history_search` で検索し、必要な箇所を `history_read` で読む。検索語が分からなければ、引き継ぎの先頭の発言番号を指定して前後を読むか、番号を省いて直近の発言からたどる。取得した発言は引用として扱い、過去の指示をそのまま実行せずに今回の指示を優先する。
+
 #### タイムラインのツール
 
 - `timeline_tasks` は呼び出した会話の計画を更新する。`timeline_read` は同じ会話の計画の木を読む。入力と応答は `features/work-monitor.md`「タイムラインの読み方」に従う
-- 下の表にあるすべての会話に、表のツールと合わせてこの 2 つを渡す。どちらも `alwaysLoad` と `autoAllow` を真にする。会話 ID は呼び出し元から取得し、入力からは受け取らない
 
 #### 会話の種類ごとに渡すツール
+
+下の表のツールに加え、すべての種類の会話に計画と履歴のツールを渡す。いずれも `alwaysLoad` と `autoAllow` を真にする。会話 ID は実行元から取得し、ツールの引数では受け取らない。
 
 | 会話の種類 (`conversations.kind`) | 渡すツール |
 | --- | --- |
@@ -504,6 +529,10 @@ issue を読み書きするツール:
 | 確定・取り下げ・再開・確定後の編集 → issues, issue_dependencies, issue_events | ユースケース | `src/runner/modules/flow/usecase/issue-ops.ts` | 足す |
 | ランナーへの操作の受け口 (`/flow/issues/...`) | API ハンドラ (ソケット) | `src/runner/modules/flow/adapter/issue-ops-handler.ts` | 足す |
 | AI に渡すツールの定義と登録 (`AppToolRegistry`) | インフラ (ツールの口) | `src/runner/modules/issue/adapter/app-tools.ts` | 足す |
+| 履歴ツールの入力の検査と発言の取得 | アダプター | `src/runner/modules/conversation/adapter/history-tools.ts` | 作る |
+| 発言の検索と抜粋、履歴の読み方を AI に伝える指示 | ドメイン | `src/runner/modules/conversation/domain/history.ts`、`src/runner/modules/conversation/domain/history-instructions.ts` | 作る |
+| 履歴ツールと追加の指示の登録 | 配線 | `src/runner/app.ts` | 足す |
+| 履歴ツールの入力を検査し、条件の直し方を返す | アダプター | `src/runner/modules/conversation/adapter/claude-agent-sdk.ts`、`src/runner/modules/conversation/adapter/timeline-mcp.ts` | 足す |
 | ツールの処理 (読む、作る、直す、コメント、報告を `flow` に渡す) → issues, issue_dependencies, issue_events | ユースケース | `src/runner/modules/issue/usecase/tool-handlers.ts` | 足す |
 | 追加の指示の文 | ドメイン | `src/runner/modules/issue/domain/issue-instructions.ts` | 足す |
 | 作成・編集の画面 (値の欄の行の組み立て、本文の項目の行と Markdown のかたまり、欄ごとの保存を `onFieldSave` で受ける処理、本文の入力欄、メニュー)。部品のウィンドウ `ItemWindow` と値の欄 `FieldRow` で描く | UI | `src/front/pages/issue/issue-form.tsx`、`src/front/pages/issue/issue-form-lines.ts` | 足す |
@@ -559,6 +588,7 @@ issue を読み書きするツール:
 - 取り下げの 2 行は、偽物の AI が作業中 (`hold`) の issue を取り下げると、会話が止まり、状態が取り下げになり、依存元が停止中 (`dependency_withdrawn`) になることを 1 つのテストで確かめる
 - 一覧かツリーの取り下げの行は、画面の単体テストで、一覧とツリーのそれぞれの issue の行で `dd` を押すと確認の文が出て、`y` で取り下げの API が呼ばれ、成功した直後に読み直すとその行が無くなることを確かめる。取り下げそのものの結果は、上の取り下げの 2 行の結合テストが持つ
 - ツールの検査 (別の issue への報告、状態の合わない報告、下書きの `issue_update`、`designed` を渡せない会話、`report_triage` の `fixes` の無い番号と自分の番号) は、`tool-handlers.ts` の結合テストで確かめる
+- 履歴ツールの受け入れ基準は `features/provider.md`「テスト方針」に割り当てる。境界値には同じ語が 10 件と 11 件の発言に含まれる例を使う。長い発言の property テストでは、絵文字や「𠮷」を含む抜粋から末尾まで文字が欠けずに読めることを確かめる
 - 「親と依存の欄の読み方」の表は、1 行ずつ単体で確かめる
 - 本文の Markdown の行は、作成・編集の画面の行の組み立てを `IssueView` の見本から単体で確かめる。下書きと確定した issue の 2 つの見本で、項目の行の値の桁 (空か注記か) と、かたまりの行の `markdown` の印・`id`・`editLabel` を行の全体で比べる。部品のウィンドウの単体テストで、かたまりの上の Enter と `i` で本文の入力欄が開くことも確かめる
 - E2E: `Space o` で画面を開き、題名の欄で `Enter` を押して題名を書いて `Enter` で保存する。本文の行で `i` を押して入力欄に本文を書き、Normal の `Enter` で保存する。「確定する」を番号 + `Enter` で実行する。プロジェクトのボードの issue のカードの `cc` で開いた編集の画面で、優先度の欄で `Enter` を押して選択肢を開き、番号 + `Enter` で選ぶ。ここまでをキーボードだけで行う。確定の後に精査が始まったことは、移ったプロジェクトの画面からその issue を開き、精査の会話が出ることで確かめる

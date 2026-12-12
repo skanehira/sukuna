@@ -17,7 +17,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 
 **主な決まり**:
 
-- 会話を切り替えても、画面で読める履歴と作業場所を保つ。新しい AI には直近の発言を渡す (BR-129)
+- プロバイダーを切り替えても、画面で読める履歴と作業場所を保つ。新しい AI には直近の発言を渡す。AI は必要に応じて同じ会話の過去の発言を検索し、その前後を読める (BR-129、BR-131)
 - issue の自動フローは作成時のプロジェクト設定で動く。ストックから分岐するスレッドは、分岐時の元の会話のプロバイダーを継ぐ (BR-129)
 - 質問や許可の確認など、普段の会話の操作はどちらのプロバイダーでも使える (BR-130)
 - タイムラインには、Claude Code と Codex のどちらでも、会話に記録した計画と定期レポートが出る。プロバイダーを切り替えたときも、同じ会話の計画と報告を読み直す
@@ -32,7 +32,8 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | Codex の実行 (app-server とのやりとり) | シーケンス, 契約 | 状態機械: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」が持つ。Codex の実行は、app-server の知らせを同じ出力に写すだけで、自分では状態を決めない |
 | Codex の出力の写し方 | デシジョンテーブル | 状態機械: 1 つの知らせの写し先は、知らせと item の種類だけで決まる |
 | モデルの一覧 | 契約 | 状態機械: 一覧は問い合わせの結果を返すだけで、状態を持たない |
-| プロバイダーごとの計画ツールと催促 | 契約 | 状態機械: 会話の実行状態と催促の条件はランナーが管理する。ここでは各プロバイダーの実行へ渡せるものを決める |
+| プロバイダーごとの計画と履歴のツール、計画の催促 | 契約 | 状態機械: 会話の実行状態と催促の条件はランナーが管理する。ここでは各プロバイダーの実行へ渡せるものを決める |
+| 自動引き継ぎと履歴ツールで読む発言 | 不変条件 | 状態機械: 発言を選ぶときは会話の記録を読むだけで、状態を変えない |
 
 ## 入出力と振る舞い
 
@@ -92,7 +93,8 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | PC で会話の見出しの「会話の設定」を押す。Normal では Space , でも開ける | 「会話の設定」のダイアログを開く。閉じたら開く前の位置へ戻る |
 | スマホで「…」から「会話の設定」を押す | 「会話の設定」のシートを開く。戻ると会話に戻る |
 | 設定を開く | 保存済みのプロバイダーを表示する。変更できるときは「プロバイダー」の行に「Claude Code」「Codex」と「切り替える」を出す。現在の値を選んでいる間はボタンを押せない |
-| 別のプロバイダーを選ぶ | 「次の指示から、選んだプロバイダーを使います。会話の履歴と作業場所は残ります。新しい AI に渡すのは直近のテキストの発言です。」を出す。引き継ぐ発言がある場合の案内は「切り替え先へ渡す発言」に従う |
+| 別のプロバイダーを選ぶ | 「次の指示から、選んだプロバイダーを使います。会話の履歴と作業場所は残ります。あなたと AI の直近の発言を、テキストで合計 24,000 文字まで自動で引き継ぎます。新しい AI は必要に応じて、この会話の古い発言も検索できます。」を出す。引き継ぐ発言がある場合の案内は「切り替え先へ渡す発言」に従う |
+| 切り替えを確定する前に現在のプロバイダーを選び直す | 引き継ぎの案内を消し、「切り替える」を押せない状態に戻す |
 | 「切り替える」を押す | 保存が終わるまで項目を操作できない。成功すると新しいプロバイダーを表示し、会話に「プロバイダーを Codex に切り替えました」のような区切りを出す |
 | 保存に失敗する | メニューに理由を出し、現在の値と変更できるかどうかを読み直す。もう一度操作できる状態に戻す |
 | ほかの端末から切り替わる | 最新のプロバイダーと選べる状態を表示し、変更前の画面で選んでいた値は取り消す。書きかけは保つ |
@@ -126,12 +128,21 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 
 #### 切り替え先へ渡す発言
 
-引き継ぎは、切り替え先で最初の番が正常に終わるまで、届ける指示に添える。ランナーは、最後の区切りより後の通常の番の終了記録を見て、引き継ぎが済んだかを判定する。この記録の `input_seq` は `features/runtime.md`「会話の記録の種類」に従う。引き継ぐ発言はアプリの記録から選ぶ。
+ランナーは、引き継ぎと履歴ツール (`features/issue.md`「AI に渡すツール」) に使う発言を、同じ規則で会話の記録から選ぶ。
 
-- 最新の区切りより前の、届けた開発者の発言と会話本文に出る AI の発言を対象にする。開発者の発言は `origin` が `developer`、`queued`、`interrupt` の発言とする。ストックから送った指示は `stock_items.sent_seq` で識別する。ストックと入力欄をまとめて送った発言も、引用を含むため発言全体を対象から外す。取り消した発言とその番の出力は除く。画像、ツールの入出力、質問や許可の答え、サブエージェントの発言は渡さない。
+- 届けた開発者の発言と会話本文に出る AI の発言のうち、本文があるものを対象にする。開発者の発言は `origin` が `developer`、`queued`、`interrupt` の発言とする。ストックから送った指示は `stock_items.sent_seq` で識別する。ストックと入力欄をまとめて送った発言も、引用を含むため発言全体を対象から外す。取り消した発言とその番の出力は除く。画像、ツールの入出力、質問や許可の答え、サブエージェントの発言は渡さない。
 - ランナーは預けた回答の出どころをキューの行と回答の記録に保存する。回答と通常の指示をまとめて届けたときは、引き継げる本文を配達した発言に記録する。
-- 出どころの記録が無い場合は、元の質問と回答から復元した本文を、配達済みの発言の区切りと照合して除く。回答と指示の境目を特定できない発言は引き継ぎから外す。
-- 本文は新しいものから合計 24,000 Unicode コードポイントまで選ぶ。上限で欠ける発言は末尾を使い、省略を示す。渡すときは発言順に戻し、各発言に話者を添える。対象が無ければ通常の最初の指示として届ける。
+- 出どころの記録が無い場合は、元の質問と回答から復元した本文を、配達済みの発言の区切りと照合して除く。回答と指示の境目を特定できない発言は対象から外す。
+
+履歴ツールでは、切り替えの有無にかかわらず、会話の最初から最新の発言までを対象にする。切り替えの区切りと次の文字数の上限は、自動で添える引き継ぎにだけ適用する。履歴を取得するたびに対象の発言を選び直すため、取り消し後はその発言番号を指定しても読めない。
+
+決定: 直近の発言は自動で渡し、それより前の発言は AI が必要に応じて取得する。
+理由: 長い会話の途中で AI を替えても、開発者が過去の決定を説明し直さずに済むようにする。
+採らなかった案: 最初の指示にすべての発言を添える。長い会話では、次の作業に使う文脈の余裕が減り、入力に収まらないこともある。
+
+引き継ぎは、切り替え先で最初の番が正常に終わるまで、届ける指示に添える。ランナーは、最後の区切りより後の通常の番の終了記録を見て、引き継ぎが済んだかを判定する。この記録の `input_seq` は `features/runtime.md`「会話の記録の種類」に従う。
+
+- 最新の区切りより前の本文を、新しいものから合計 24,000 Unicode コードポイントまで選ぶ。上限で欠ける発言は末尾を使い、省略を示す。渡すときは発言順に戻し、各発言に話者を添える。AI がそこから前後を読めるように、引用の冒頭に先頭の発言番号 (`conversation_events.seq`) を示す。対象が無ければ通常の最初の指示として届ける。
 - AI に渡す入力では、履歴を引用として囲み、今回届ける指示と区別する。アプリの記録や画面には開発者の今回の指示だけを残す。初回の実行や番の開始が失敗した場合も、次の指示や再開に渡す。最初の発言を取り消した場合は、書きかけを送るときに同じ規則で組み立てる。
 - 引き継ぐ発言がある状態では、空白を除いた先頭が `/` の指示を 409 `conflict` で断り、書きかけを保つ。切り替え先で最初の番が正常に終わったら、切り替え先のコマンドを通常どおり使える。変更を確定する前と対象となる入力を断るときに「切り替え後の最初のやり取りは、スラッシュコマンド以外の文で送ってください。」と案内する。
 
@@ -174,12 +185,12 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 | `model` | 「プロバイダーとモデルの選び方」の表のモデル。null なら渡さない |
 | `approvalPolicy`、`sandbox` | 下の「許可の扱い」の表 |
 | `developerInstructions` | 追加の指示 (`OpenParams.appendSystemPrompt`) のツール名を Codex 用に置き換えたもの (下の「アプリのツール」)。組み込みの指示は置き換えない |
-| `dynamicTools` | 計画ツールを除くアプリのツール (下の「アプリのツール」)。新しいスレッドを作るときだけ渡す。分岐したスレッドと再開したスレッドは、作ったときのツールを引き継ぐ |
+| `dynamicTools` | 計画と履歴のツールを除くアプリのツール (下の「アプリのツール」)。新しいスレッドを作るときだけ渡す。分岐したスレッドと再開したスレッドは、作ったときのツールを引き継ぐ |
 | `config.projects.<cwd>.trust_level` | `trusted` |
 | `config.features.default_mode_request_user_input` | 真 (下の「質問と許可の確認」) |
 
 - `config.projects` を渡すのは、Codex が書き込みのできる実行を始めたディレクトリを、ユーザーの `~/.codex/config.toml` に書き足すのを止めるためである。worktree を作るたびに設定ファイルが育つのを防ぐ
-- 再開 (`thread/resume`) には `dynamicTools` を渡さない。アプリのツールはスレッドに残り、再開した後も呼べる
+- 再開 (`thread/resume`) には `dynamicTools` を渡さない。動的なツールはスレッドに残り、計画と履歴のツールは実行を開くたびに渡す (DESIGN.md「既知の制約」)
 
 **許可の扱い**:
 
@@ -243,22 +254,23 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 
 **アプリのツール**:
 
-- アプリのツール (`AppTool`) は、Sukuna でスレッドを作るときに `dynamicTools` (`type` は `function`) で渡す。名前は `sukuna__<name>`、入力の形は Zod のスキーマを JSON Schema に直したものにする。渡すのは、ランナーに登録した計画以外のアプリのツールである。計画ツールは「Codex で計画のツールを渡す」に従う
+- 計画と履歴のツールは「Codex で計画のツールを渡す」に従う。ほかのアプリのツール (`AppTool`) は、Sukuna でスレッドを作るときに `dynamicTools` (`type` は `function`) で渡す。名前は `sukuna__<name>`、入力の形は Zod のスキーマを JSON Schema に直したものにする
 - app-server の要求 `item/tool/call` を受けたら、名前の `sukuna__` を外して `AppTool` を引き、`handler` を `OpenParams.context` で呼ぶ。結果は `{ contentItems: [{ type: "inputText", text }], success: !isError }` で返す
 - その会話の種類に渡すツール (`features/issue.md`「AI に渡すツール」) に無い名前には、`handler` を呼ばずに `success` を偽にして「このツールはこの会話では使えません: <name>」を返す。分岐したスレッドは元の会話のツールを引き継ぎ、スレッドに渡さない報告のツールも AI から見えるためである
 - アプリのツールには許可の確認を出さない。動的なツールは、Codex の承認の方針に関係なく呼ばれる
 - 会話の記録では、アプリのツールの呼び出しを `mcp__sukuna__<name>` の名前で写す (「Codex の出力の写し方」)。会話の画面の issue のツールの行の決まり (`features/conversation.md`) をそのまま使うためである
-- AI に送る文では、追加の指示と開発者の指示にあるアプリのツール名を Codex 用に置き換える。計画の 2 ツールは `mcp__sukuna_timeline__<名前>` にする。ほかの `mcp__sukuna__<名前>` は、登録先に応じて `sukuna__<名前>` か `mcp__sukuna_import__<名前>` にする
+- アプリのツール名を Codex 用に置き換えるのは、追加の指示と今回届ける指示の中だけにする。計画と履歴のツールは `mcp__sukuna_timeline__<名前>` にする。ほかの `mcp__sukuna__<名前>` は、登録先に応じて `sukuna__<名前>` か `mcp__sukuna_import__<名前>` にする
+- 自動で添える引用は、今回の指示と分けて扱う。本文を選んだ後でツール名を置き換えると、元の発言と異なる文になり、24,000 文字を超えることもある。引用内のツール名は変換しない。本文に「今回の指示:」と書かれていても、その文字列で境目を判定しない
 
-CLI 履歴から分岐した Codex のセッションを再開するときは、計画以外のアプリのツールを MCP サーバー `sukuna_import` に登録する。そのセッションから分岐したスレッドでも同じ中継を使う。動的なツールを追加できるのは新規のスレッドだけである。計画の 2 ツールには `sukuna_timeline` を使う。
+CLI 履歴から分岐した Codex のセッションを再開するときは、計画と履歴のツールを除くアプリのツールを MCP サーバー `sukuna_import` に登録する。そのセッションから分岐したスレッドでも同じ中継を使う。動的なツールを追加できるのは新規のスレッドだけである。
 
 - 登録先は会話の `codex_import_tools` で決める。Codex の引き継ぎを確定するときに真にし、その会話からスレッドを分岐するときも値を写す。プロバイダーを切り替えて別のセッションを始めるときは偽にする。
-- MCP の中継・トークン・会話の照合は「Codex で計画のツールを渡す」と同じ方式を使う。計画の 2 ツールを登録した中継とは名前を分ける。その会話の種類に渡すアプリのツールだけを公開し、呼び出し時にも同じ条件を確かめる。
+- MCP の中継・トークン・会話の照合は「Codex で計画のツールを渡す」と同じ方式を使う。その会話の種類に渡すアプリのツールだけを公開し、呼び出し時にも同じ条件を確かめる。
 - AI からは `mcp__sukuna_import__<名前>` で見える。対応を確かめた呼び出しの記録と結果は、通常のアプリのツールと同じ `mcp__sukuna__<名前>` の名前を使う。許可の確認を省く条件は、ランナーが登録したこのサーバーの、会話で使えるツールに限る。
 
-決定: Sukuna で始めた Codex のスレッドには、計画以外のアプリのツールを `sukuna__<name>` の名前で渡す。CLI 履歴から分岐したスレッドでは中継を使う。AI に送る文の中の名前は、使う登録先に合わせる
+決定: Sukuna で始めた Codex のスレッドには、計画と履歴を除くアプリのツールを `sukuna__<name>` の名前で渡す。CLI 履歴から分岐したスレッドでは中継を使う。AI に送る文の中の名前は、使う登録先に合わせる
 理由: Codex は `mcp__` で始まるツールの名前を予約している。`mcp__sukuna__<name>` の名前では、動的なツールを登録できない (FEASIBILITY.md「PoC 結果 > codex-app-server」)。置き換えは機械的に決まるので、指示の文をプロバイダーごとに 2 通り持たずに済む
-採らなかった案: アプリのツールをすべて MCP サーバーとして渡す (呼び出し先と許可の扱いを、計画ツール以外にも変える必要がある)。名前空間 (`namespace` を `sukuna`) で渡す (AI から見える名前が確かめられておらず、指示の文の置き換え先が決まらない)
+採らなかった案: アプリのツールをすべて MCP サーバーとして渡す (計画と履歴以外のツールも呼び出し先と許可の扱いを変える必要がある)。名前空間 (`namespace` を `sukuna`) で渡す (AI から見える名前が確かめられておらず、指示の文の置き換え先が決まらない)
 
 **ハーネスの渡し方**: 渡すものの表は `features/harness.md`「実行に渡すもの」が正本である。Codex の実物は次のとおりに渡す。
 
@@ -288,7 +300,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | `item/completed` | `commandExecution` | `tool_result` (`content` は `aggregatedOutput`、`isError` は終了コードが 0 でないか、`status` が `failed`・`declined`) |
 | `item/started` | `fileChange` | 変更 1 つごとに `tool_use`。種類が `add` なら `Write` (`{ file_path, content }`。`content` は `diff` の本文)、`update` なら `Edit` (`{ file_path }`。移動 (`move_path`) があれば `new_path` も)、`delete` なら `Delete` (`{ file_path }`)。`toolUseId` は `<item の id>:<変更の順>` |
 | `item/completed` | `fileChange` | 変更 1 つごとに `tool_result`。`diff` は、`update` なら変更の unified diff を hunk に分けたもの (`change` は `update`)、`add` なら `change` を `create` にして `content` に `diff` の本文を入れたもの、`delete` なら null にする |
-| `item/started`・`item/completed` | `mcpToolCall` | `tool_use` と `tool_result`。計画ツールと、引き継いだ会話に登録したアプリのツールは `mcp__sukuna__<名前>` とする (「アプリのツール」)。その他は `mcp__<サーバー>__<ツール>` とする |
+| `item/started`・`item/completed` | `mcpToolCall` | `tool_use` と `tool_result`。`sukuna_timeline` と `sukuna_import` に登録したアプリのツールは `mcp__sukuna__<名前>` とする (「アプリのツール」)。その他は `mcp__<サーバー>__<ツール>` とする |
 | `item/started`・`item/completed` | `dynamicToolCall` | `tool_use` と `tool_result` (`name` は `mcp__sukuna__<name>`。`sukuna__` を外した名前に付ける) |
 | `item/started`・`item/completed` | `webSearch` | `tool_use` と `tool_result` (`name` は `WebSearch`、`input` は `{ query }`) |
 | `item/started` | `collabAgentToolCall` で、サブエージェントを起動するもの | `tool_use` (`name` は `Agent`、`input` は `{ prompt }`、`toolUseId` は item の `id`) |
@@ -330,18 +342,18 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 
 #### Codex で計画のツールを渡す
 
-決定: Codex の計画ツールは、各実行で登録する MCP サーバー `sukuna_timeline` から使う。
+決定: Codex では、計画と履歴のツールを各実行で登録する MCP サーバー `sukuna_timeline` から使う。
 理由: `thread/resume` には動的ツールを追加する欄が無い。この方法なら、既存のスレッドを同じ ID で再開できる。
-採らなかった案: 計画ツールも `thread/start` の `dynamicTools` で渡す。更新前に作ったスレッドではツールを使えない。
+採らなかった案: 計画と履歴のツールも `thread/start` の `dynamicTools` で渡す。更新前に作ったスレッドではツールを使えない。
 
 1. Codex アダプターは、実行ごとにランナーのメモリに接続用の一時トークンを発行し、呼び出し元の会話に結び付ける
 2. 新規・再開の両方で、`config.mcp_servers.sukuna_timeline` に stdio の中継を指定する。Node.js で中継専用の入口を実行し、稼働中のランナーの Unix ソケットへ接続する
 3. 中継は `initialize`、`tools/list`、`tools/call` を扱う。ツールの定義と実行は Unix ソケット経由でランナーに求める。設定の `required` を真にする。接続に失敗したら、既存の起動失敗の経路で知らせる。再開では `threadId` に会話の既存の ID を使う
 4. Unix ソケットの MCP 中継専用の IPC は、トークンに結び付けた会話だけを扱う。台帳には期限を設けず、実行を閉じるときに取り消す。トークンは中継の環境に渡し、会話の記録やログには書かない
-5. Codex は `mcp__sukuna_timeline__timeline_tasks` と `mcp__sukuna_timeline__timeline_read` を使う。許可の確認が来たら、このサーバーの 2 ツールだけを許可なしで使わせる。アダプターは主のスレッドの呼び出しを、共通名 `mcp__sukuna__<名前>` で記録する
+5. `sukuna_timeline` で公開し、許可の確認を省くのは `timeline_tasks`、`timeline_read`、`history_search`、`history_read` の 4 つに限る。アダプターは主のスレッドの呼び出しを、共通名 `mcp__sukuna__<名前>` で記録する
 
-- 中継はツールの成否を MCP の応答に入れ、`structuredContent.sukunaAccepted` にも真偽を入れる。アダプターは、この 2 ツールの成功を `completed` と真の値が揃ったときだけ `tool_result` に写す。接続や検査に失敗した呼び出しを木に反映させない
-- 2 つの名前は `dynamicTools` から外す。他のアプリのツールの登録と許可は「アプリのツール」に従う
+- 中継はツールの成否を MCP の応答に入れ、`structuredContent.sukunaAccepted` にも真偽を入れる。アダプターは、エラーが無く、`completed` と真の値が揃ったときだけ `tool_result` に成功を記録する。接続や検査に失敗した呼び出しを計画の木に反映させない
+- この 4 つは `dynamicTools` にも `sukuna_import` にも登録しない。ほかのアプリのツールの登録と許可は「アプリのツール」に従う
 - 候補の取得、分岐だけを行う呼び出し、定期レポートなどの 1 回きりの呼び出しには、このサーバーを渡さない。分岐後の実行を開くときに渡す
 - 中継の起動にはランナーと同じ Node.js の絶対パスを使う。開発と本番では、ランナーの入口と同じディレクトリにある `timeline-mcp-relay.mjs` を使う
 - 中継は Unix ソケットだけを使う。Codex のユーザー設定を書き換えず、実行の設定だけに中継を入れる
@@ -400,13 +412,15 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | 会話の `provider` の読み書き → conversations | アダプター | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/runner/modules/conversation/domain/conversation-store.ts` | 足す |
 | 会話の設定の API、入力の検査、画面とランナー間の中継 | 共有・API ハンドラ | `src/shared/conversation/api.ts`、`src/shared/ipc.ts`、`src/server/modules/conversation/adapter/http.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
 | プロバイダー変更の直列処理と履歴から作る引き継ぎ | ユースケース | `src/runner/modules/conversation/usecase/switch-provider.ts` | 作る |
+| 引き継ぎと履歴ツールで共通の発言の抽出、引き継ぐ本文の文字数の制限 | 共有 | `src/shared/conversation/sqlite-provider-switch.ts`、`src/shared/conversation/provider-handoff.ts` | 足す |
+| 引き継ぐ引用と今回の指示を区別し、Codex に渡す指示だけのツール名を変換する | ユースケース・アダプター | `src/runner/modules/conversation/usecase/switch-provider.ts`、`src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/codex-app-server.ts` | 足す |
 | 変更の番号の読み出し、会話と区切りの保存、公開する変更条件 | インフラ | `src/runner/modules/conversation/domain/conversation-store.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/shared/conversation/sqlite-public-conversation.ts`、`src/shared/events.ts` | 足す |
 | 変更前の未回答の質問と許可の確認を閉じる。古い要求は断る | 共有・API ハンドラ・ユースケース | `src/shared/conversation/sqlite-question.ts`、`src/server/modules/conversation/adapter/message-routes.ts`、`src/runner/modules/conversation/usecase/answers.ts` | 足す |
 | 変更番号つきの指示とストックの送信、競合時の再取得 | 共有・API ハンドラ・ユースケース | `src/shared/conversation/api.ts`、`src/shared/ipc.ts`、`src/server/modules/conversation/adapter/message-routes.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts`、`src/runner/modules/stock/usecase/send-stock.ts` | 足す |
 | 開いている Codex の実行に裏の端末が残っていないか調べる | Port とアダプター | `src/runner/modules/conversation/domain/agent-port.ts`、`src/runner/modules/conversation/adapter/codex-app-server.ts` | 足す |
 | プロバイダー変更後の利用量と状況の表示 | ユースケース・API ハンドラ | `src/runner/modules/conversation/usecase/status-line.ts`、`src/server/modules/conversation/adapter/usage-routes.ts` | 足す |
 | 最初の入力の組み立てと、区切りを越える再開点・取り消し・分岐の制限 | ユースケース | `src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/usecase/retract.ts`、`src/runner/modules/conversation/usecase/fork.ts`、`src/runner/modules/stock/usecase/start-stock-thread.ts` | 足す |
-| PC とスマホが共用する設定フォーム | UI | `src/front/components/conversation/ConversationSettings.tsx` | 作る |
+| PC とスマホが共用する設定フォーム。引き継ぎの案内には本文を切り詰める処理と同じ上限を使う | UI | `src/front/components/conversation/ConversationSettings.tsx` | 足す |
 | 見出しと「…」からフォームを開く操作、キーの案内、更新の取得と区切りの表示 | UI | `src/front/pages/conversation/ConversationPage.tsx`、`src/front/lib/conversation/keymap.ts`、`src/front/buffer/keymap/defaults.ts`、`src/front/lib/conversation/workspace.tsx`、`src/front/lib/conversation/api.ts`、`src/front/lib/conversation/conversation-store.ts`、`src/front/lib/conversation/lines.ts`、`src/front/phone/screens/ConversationScreen.tsx` | 足す |
 | 小さいモデルの呼び出しに会話の `provider` を渡す | ユースケース | `src/runner/modules/conversation/usecase/summarize-title.ts` | 足す |
 | スキルの一覧の覚え方を、プロジェクトとプロバイダーの組で分ける | アダプター | `src/runner/modules/conversation/adapter/command-cache.ts` | 足す |
@@ -442,7 +456,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 4. 並行操作・二重実行: 会話ごとに操作を 1 列に並べるランナーの決まり (`features/runtime.md`「Agent SDK を包む Port」) は、Codex の実行にも当たる。番が動いているあいだに届ける指示は `turn/steer` で同じ番に足す。`turn/steer` と番の終わりが重なったら、`turn/start` で送り直す。プロジェクトのプロバイダーを、会話が動いているあいだに替えても、その会話は止めない
 5. 再表示時の整合: 画面は現在のプロバイダーに対応するモデルの選択肢を表示する。設定の再取得と保存が重なったときの扱いは、`features/project-settings.md`「設定の項目」に従う
 6. 表示の寿命: モデルの一覧を読めなかった文は、次に一覧を読めるか、設定の画面を閉じるまで出す
-7. 送る前のデータ: 該当なし (プロバイダーの行は選んだらすぐ保存し、送る前のデータを持たない)
+7. 送る前のデータ: 「会話の設定」では「切り替える」を押すまで選択を保存しない。確定せずに閉じると選択を破棄する。プロジェクトの設定では選んだらすぐ保存する
 8. 状態の移り変わり: 会話の状態の移り変わりは `features/runtime.md`「会話の状態の移り変わり」に従い、Codex の出力も同じ `AgentOutput` で移る。プロバイダーを変更したときの状態は「保存と次の実行」に従う
 9. 自動で進むこと: 利用枠切れからの自動の再開 (`features/runtime.md`「再開と利用枠の戻り」) は、Codex の会話でも、写した `rate_limit` の戻る時刻で行う。Codex の一時の失敗 (`willRetry` が真) は Codex が自分で再試行し、ランナーは何もしない
 10. 端末と画面をまたぐこと: 端末の Codex の設定とログインを、アプリの Codex の実行も使う。アプリは `~/.codex` の設定ファイルを書き換えない (スレッドの設定の `config.projects`)
@@ -469,6 +483,16 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | （US-088）利用枠切れの会話を切り替えると、前の利用枠が戻っても自動再開せず、次の指示を新しいプロバイダーへ届ける | 結合 |
 | （US-088）AI が作業中、回答待ち、または届く前の指示があるときは、会話の設定からプロバイダーを変更できない | 結合 |
 | （US-088）切り替え先に直近の発言を引き継ぎ、取り消した発言、画像、ツールの入出力、質問や許可への回答は渡さない | 結合 |
+| （US-088）「会話の設定」で切り替え先を選ぶと、直近の発言を合計 24,000 文字まで自動で渡すことと、同じ会話の古い発言も検索できることが分かる | 単体 |
+| （US-088）切り替え前の対象発言が合計 24,000 文字を超えると、自動で渡す本文は最新の 24,000 文字だけになり、先頭の発言が途中からなら省略を示す | 結合 |
+| （US-088）Codex に切り替えたとき、今回の指示にあるツール名は Codex 用に変換し、引用した発言の中の同じ名前は原文のまま渡す | 結合 |
+| （US-088）プロバイダーを切り替えると、自動で渡す引用の先頭に発言番号が付き、新しい AI はその番号から引用より前の発言も読める | 結合 |
+| （US-088）Claude Code と Codex のどちらでも、会話の開始・再開時に履歴ツールと、過去の決定が分からなければ推測や再確認の前に履歴を調べる指示が届く | 結合 |
+| （US-088）AI が履歴を検索すると、切り替えの有無にかかわらず、同じ会話で引き継ぎの対象になる発言だけが見つかる | 結合 |
+| （US-088）検索結果が 10 件を超えると、AI は新しい順に重複なく続きを取得できる | 結合 |
+| （US-088）AI は指定した発言と前後各 2 件までを発言順に読める。発言番号を省くと直近の 5 件までを読める | 結合 |
+| （US-088）長い発言の検索結果から続きをたどると、絵文字を含む本文も抜粋の開始位置から末尾まで欠けずに読める | 単体 |
+| （US-088）AI が別の会話の指定や範囲外の発言番号で履歴を求めると、本文を返さずに条件の直し方を伝える | 結合 |
 | （US-088）切り替え前の表示から指示を送ると、新しい AI には届かず、書きかけを残してプロバイダーの変更が表示される | 結合 |
 
 E2E 対象動線: （US-088）設定の画面でプロジェクトのプロバイダーを Codex に替えると、モデルの行が `Codex の既定` に戻り、選択肢が Codex のモデルの一覧に替わる
@@ -478,6 +502,9 @@ E2E 対象動線: （US-088）会話の設定で Claude Code から Codex に切
 E2E 対象動線: （US-088）スマホの「この会話」から「会話の設定」を開いてプロバイダーを変更でき、PC にも変更が届く
 
 - 結合と E2E は、本物の SQLite と AI の偽物 (`ScriptedAgent`) で確かめる。偽物は `OpenParams` の `provider` を覚え、`models()` に台本のモデルの一覧を返す
+- 履歴の結合テストでは、引き継ぎの上限を超える本文と、同じ検索語を含む対象外の発言や別の会話を用意する。切り替え先で引用の先頭の発言番号からさかのぼり、対象の発言だけを検索・取得できることを確かめる。
+- Codex に送る直前の入力で、引用の本文がちょうど 24,000 文字のときも原文が保たれることを確かめる。引用と今回の指示には、変換すると長くなる同じツール名を含める。
+- プロバイダーごとの結合テストでは、Claude Code の SDK と Codex の通信相手をそれぞれ偽物にする。会話の開始・再開時に、指示に書いた名前で履歴ツールを呼べることを確かめる。Codex では既存のスレッドと CLI 由来のスレッドも再開し、計画と同じ MCP サーバーにだけ登録されることを確かめる。
 - PC の切り替えの E2E は、切り替えの前後で同じ会話 ID と worktree を確認する。偽物は、開いたときのプロバイダーに応じて違う返答を返す。切り替え先の返答が、元の会話の履歴の続きに出ることを確かめる。
 - 結合テストは、古い画面からの同時送信、質問への回答、切り替え直後の失敗と取り消しを確かめる。切り替え後の分岐、セッションをまたぐ料金、Codex の裏の端末が残るときの拒否も確かめる。
 - Codex の実物の単体は、app-server のプロセスを偽物の JSON-RPC の相手に差し替えて確かめる。偽物は、台本どおりに知らせを流し、要求を送り、受けた要求と応答を覚える。本物の Codex CLI は、テストから呼ばない (DESIGN.md「開発・検証コマンド」)

@@ -865,7 +865,7 @@ issue の会話 (`kind` が `triage` / `design` / `impl`) へ開発者の指示�
   - 会話の `cwd`。追加の読み取りディレクトリは渡さない
   - プロジェクトのモデルと許可の扱い。値の読み方は `features/project-settings.md` が決める。会話のプロバイダーがプロジェクトと違えば、モデルはプロバイダーの既定にする
   - アプリのツール (`features/issue.md`「AI に渡すツール」)
-  - 追加の指示。`features/issue.md`「issue の扱いの追加の指示」の文と、`features/recap.md`「判断の求め方の指示」の会話の種類に合う文を、どの会話の実行にも渡す。開発者が始めた会話 (`kind` が `chat`) には、`features/work-monitor.md`「開発者が始めた会話の工程」の追加の指示の文も渡す
+  - 追加の指示。どの会話にも `features/issue.md`「issue の扱いの追加の指示」「会話の履歴ツール」に従って、issue の扱いと履歴の調べ方を伝える。`features/recap.md`「判断の求め方の指示」の会話の種類に合う文も渡す。開発者が始めた会話 (`kind` が `chat`) には、`features/work-monitor.md`「開発者が始めた会話の工程」の追加の指示の文も渡す
   - ハーネスの現在の版があれば、その版のディレクトリ。渡し方は `features/harness.md`「実行に渡すもの」に従う
   - `features/harness.md`「ハーネスの追加の指示」の文。版の有無で文が替わり、どの会話の実行にも渡す
 - ユーザー設定 (`~/.claude` の skills、プラグイン、CLAUDE.md、hooks。Codex の会話では `~/.codex` の設定、スキル、プラグイン、`AGENTS.md`、hooks) は、端末の Claude Code と Codex と同じに読み込ませる。例外は、ハーネスを渡す実行で止める端末用のハーネスだけである (DESIGN.md「AI の実行の作り」、`features/provider.md`「Codex の実行」)
