@@ -2259,6 +2259,8 @@ export class ConversationSession {
     this.restyle();
   }
   receive(message: ServerMessage): void {
+    if (message.topic === "app" && message.type === "runner" && !message.payload.connected)
+      this.store.markReplyBreak();
     if (message.topic !== `conversation:${this.id}`) return;
     (this.activeMonitor ?? this.monitor)?.receive(message);
     if (
@@ -2270,8 +2272,8 @@ export class ConversationSession {
     if (message.type === "changed" || message.type === "state") this.recap?.changed();
     this.store.receive(message);
   }
-  expectReplay(): void {
-    this.store.expectReplay();
+  expectReplay(reconnected?: boolean): void {
+    this.store.expectReplay(reconnected);
   }
   settleReplay(): Promise<void> {
     return this.store.settleReplay();

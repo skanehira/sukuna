@@ -128,10 +128,13 @@ PC の選択式の質問では、画面が先頭に付ける `Q1. ` などの番
 
 - 見出しと本文の各文字に元の行と桁を対応させる。バッファの原文は残し、折りたたみのタグはカーソル行でも隠す。三角や補った「詳細」は引用に含めない
 - 検索は閉じた中身も対象にする。タグ内に一致したら見出しを指し、次の検索は原文で一致した桁から続ける。通常の位置の復元は、閉じた中身に当たれば見えている親の見出しに置く
+- PC のバッファでは単語の移動先を表示文字で決める (DESIGN.md「既知の制約」)。前の語末へ戻る `ge` と `gE` では空行も 1 語と数える。`yge` と `ygE` は移動先から元のカーソルの文字までを両端の表示文字を含めてコピーする
 - 引用は `features/stock-thread.md`「引用の持ち方」に従う。閉じた部分をまたぐ選択は両端の間の原文を含む。閉じた中の印は隠し、印へ直接移るときは対象の節を開く。ツールの実行自体を畳んだときの印の扱いは変えない
 - 同じ表示で、本文の識別子、本文内の開始位置、開始タグと見出しが同じなら同じ節とする。開始タグと見出しはひと組で照合する。別の本文への置き換えでは引き継がない
 - PC の書きかけの発言では、追記や確定で閉じタグが届いたときに、検索中の一致や選択中の文字を隠す節を親まで開く。範囲の途中にある節も対象にする。すでに閉じていた節は閉じたままにし、ほかの新しい節には初期値を使う。検索後に別の場所へ移った場合は、通常の位置の復元に従う
-- 発言の末尾に文字が増えても、受け取った文字の位置は変えない。切断に気づいたときと購読を再開するときに、受け取った発言の長さを覚える。復帰後に文字が補われたときは、続けて受け取った区間ごとに確定した発言と順に照合する。区間が一致しなければ、節全体、開始タグと見出しの組、行全体の順に照合する。検索、選択、開閉には同じ対応を使う
+- 通常の追記と確定では、すでに受け取った文字の位置を保つ。PC では配信が途切れたときと再接続したときに、その発言で受け取った文字数を覚える。画面とサーバーの接続が続いていても、サーバーとランナーの接続が切れれば配信は途切れる。同じ位置での切断は 1 回と数え、最初の文字が届く前なら 0 文字で区切る。初回の接続通知では区切らない。再送で発言が確定したら、次の発言には区切りを引き継がない
+- 確定した発言では、最初の切断までに受け取った文字の位置を固定する。再接続後は、次に切断するまでに受け取った文をひと続きの区間として照合する。前後の文を含む区間全体が複数の箇所に一致する場合は、受信順を保てる最後の一致を選ぶ。例えば再接続後に受け取った節の直前に同じ節が補われた場合、後ろの節を指す
+- 一部の区間に文字が補われても、完全に一致したほかの区間の位置は保つ。区間全体が一致しなかったときだけ、前後の区間に重ならない範囲で節全体、開始タグと見出しの組、行全体の順に照合する。検索、選択、開閉には同じ対応を使う
 - 選んだ文字が連続して残るときは、選択範囲と選択色を保つ。間に別の文字が入って範囲を保てないときは、余分な文字をコピーしないように選択を解く
 - 定期レポートは会話、報告の時刻の値、本文で区別する。同じ組が複数あれば、古い側から数えた順も使う。新しい報告が先頭に増えても、開閉した節はその報告に残る
 - 同じ発言の追記や確定、同じ内容の再取得、画面外の行の描き直しでも、開閉状態を保つ。表示を離れるときに破棄する (DESIGN.md「既知の制約」の SWR と CodeMirror の項)
@@ -142,10 +145,10 @@ PC の選択式の質問では、画面が先頭に付ける `Q1. ` などの番
 | --- | --- | --- | --- |
 | 本文から対応する範囲、見出し、初期値と原文の位置を得る純粋な関数。節の開閉の遷移 | ドメイン | `src/front/lib/files/markdown-fold.ts` | 作る |
 | 選択式の質問の自動番号と本文の境界。定期レポートごとの識別 | UI | `src/front/lib/conversation/lines.ts`、`src/front/components/timeline-pane.tsx` | 足す |
-| 切断と再購読の時点で受け取った発言の長さを記録し、確定時に渡す | UI | `src/front/lib/conversation/conversation-store.ts`、`src/front/lib/conversation/session.ts`、`src/front/buffer/tail.ts` | 足す |
+| 初回の接続と再接続を区別し、受け取った発言の長さを確定時に渡す | UI | `src/front/lib/conversation/workspace.tsx`、`src/front/lib/conversation/conversation-store.ts`、`src/front/lib/conversation/session.ts`、`src/front/buffer/tail.ts` | 足す |
 | 書きかけの発言で受け取った文字と確定後の位置の対応 | ドメイン | `src/front/lib/files/received-text.ts` | 作る |
 | 発言とファイルの装飾に開閉を反映し、表・画像・図の表示範囲と並びを決める | UI | `src/front/buffer/markdown.ts`、`src/front/lib/files/markdown-decorations.ts`、`src/front/lib/files/markdown-images.ts`、`src/front/lib/files/markdown-mermaid.ts` | 足す |
-| バッファでの見出し操作、移動先と選択の復元、Enter の振り分け | UI | `src/front/buffer/Buffer.tsx`、`src/front/buffer/state.ts`、`src/front/buffer/controller.ts` | 足す |
+| バッファでの見出し操作、キーの割り当てと移動、コピー、選択の復元、Enter の振り分け | UI | `src/front/buffer/Buffer.tsx`、`src/front/buffer/keymap/apply-vim.ts`、`src/front/buffer/state.ts`、`src/front/buffer/controller.ts` | 足す |
 | 段落に分ける前の範囲の認識。本文、修正方針、証跡の画像行に元の範囲を引き継ぐ | UI | `src/front/items/markdown-paragraphs.ts`、`src/front/buffer/line.ts`、`src/front/pages/issue/issue-form-lines.ts`、`src/front/pages/issue/design-lines.ts`、`src/front/pages/issue/pr-lines.ts` | 足す |
 | 部品の見出し、移動と検索、表示する行と画像の並び | UI | `src/front/items/MarkdownBlock.tsx`、`src/front/items/ItemWindow.tsx`、`src/front/items/item-model.ts`、`src/front/items/motions.ts` | 足す |
 | スマホの見出しと行の位置。設計の修正方針は段落ごとの描画でも開閉範囲を保つ | UI | `src/front/phone/Markdown.tsx`、`src/front/phone/screens/IssueScreens.tsx`、`src/front/phone/screens/ConversationScreen.tsx` | 足す |

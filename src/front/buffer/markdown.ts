@@ -15,6 +15,7 @@ import { bufferField, characterAt, tagPosition } from "./state";
 import { imageRun } from "./line";
 import { menuRun } from "./menu";
 import { vimCount } from "./keymap/apply-vim";
+import { eventKey } from "./keymap/notation";
 import { canPlaceCursor } from "./no-cursor";
 
 function messages(state: EditorState) {
@@ -85,10 +86,9 @@ export function toggleHeading(
 export const foldButton = "[data-md-fold]";
 
 export function foldKeys(view: EditorView, event: KeyboardEvent) {
-  if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.defaultPrevented)
-    return;
+  if (event.altKey || event.metaKey || event.isComposing || event.defaultPrevented) return;
   if (event.target instanceof HTMLElement && event.target.matches(foldButton)) {
-    if (event.key === " " || event.key === "Enter") {
+    if (!event.ctrlKey && (event.key === " " || event.key === "Enter")) {
       event.stopImmediatePropagation();
       event.preventDefault();
       event.target.click();
@@ -96,27 +96,48 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
     return;
   }
   if (event.target !== view.contentDOM) return;
+  const key = eventKey(event);
+  if (key && (!event.ctrlKey || motionKeys[key]) && foldMotion(view, key, "user")) {
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }
+}
+
+const motionKeys: Record<string, string> = {
+  "<Right>": "l",
+  "<Space>": "l",
+  "<Left>": "h",
+  "<BS>": "h",
+  "<C-Space>": "W",
+  "<C-BS>": "B",
+  "<S-Space>": "w",
+  "<S-BS>": "b",
+  "<C-n>": "j",
+  "<C-p>": "k",
+  "<Down>": "j",
+  "<Up>": "k",
+  "<Home>": "0",
+  "<End>": "$",
+};
+
+export function foldMotion(view: EditorView, token: string, origin: "user" | "mapping") {
+  const key = motionKeys[token] ?? token;
   const { headings } = view.state.field(foldField);
-  const key = event.key;
-  const right = key === "l" || key === "ArrowRight";
-  const left = key === "h" || key === "ArrowLeft";
+  const right = key === "l";
+  const left = key === "h";
   const wordEnd = key === "e" || key === "E";
   const word = /^[wWbBeE]$/.test(key);
   if (!headings.size && !right && !left && !word) return;
-  const direction =
-    event.key === "j" || event.key === "ArrowDown"
-      ? 1
-      : event.key === "k" || event.key === "ArrowUp"
-        ? -1
-        : 0;
-
+  const direction = key === "j" ? 1 : key === "k" ? -1 : 0;
   const cm = getCM(view);
   const vim = cm?.state.vim;
   if (!cm || !vim || vim.expectLiteralNext) return;
   const yank = vim.inputState.operator === "yank";
   if (vim.inputState.operator && !(yank && word)) return;
   const count = vimCount(view);
-  if (!count && vim.inputState.keyBuffer.length) return;
+  const pending = vim.inputState.keyBuffer.join("");
+  const previousEnd = wordEnd && /^(?:[1-9]\d*)?g$/.test(pending);
+  if (pending && !count && !previousEnd) return;
   const match = view.state.field(tagPosition);
   const original =
     match && match.query === vim.searchState_?.getQuery() ? match.position : undefined;
@@ -135,13 +156,12 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
     (heading && (right || left || lineStart)) ||
     (key === "$" && (heading || count));
   if (!direction && !search && !word && !horizontal) return;
-  event.stopImmediatePropagation();
-  event.preventDefault();
   if (direction || horizontal || word) {
     const context = yank ? "operatorPending" : vim.visualMode ? "visual" : "normal";
     const binding = "<SukunaFoldMotion>";
+    const command = previousEnd ? "g" + binding : binding;
     Vim.mapCommand(
-      binding,
+      command,
       "motion",
       word
         ? "sukunaFoldWords"
@@ -149,7 +169,9 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
           ? "sukunaFoldRows"
           : "sukunaFoldHorizontal",
       {
-        forward: word ? key === "w" || key === "W" : direction > 0 || right || key === "$",
+        forward: word
+          ? key === "w" || key === "W" || (wordEnd && !previousEnd)
+          : direction > 0 || right || key === "$",
         wordEnd: wordEnd || key === "$",
         bigWord: key === "W" || key === "E" || key === "B",
         toFirstChar: lineStart,
@@ -157,19 +179,20 @@ export function foldKeys(view: EditorView, event: KeyboardEvent) {
       { context },
     );
     try {
-      Vim.handleKey(cm, binding, "user");
+      Vim.handleKey(cm, binding, origin);
     } finally {
-      Vim.unmap(binding, context);
+      Vim.unmap(command, context);
     }
-    return;
+    return true;
   }
   if (original === undefined) return;
   cm.getCursor = () => cm.posFromIndex(original);
   try {
-    Vim.handleKey(cm, key, "user");
+    Vim.handleKey(cm, key, origin);
   } finally {
     Reflect.deleteProperty(cm, "getCursor");
   }
+  return true;
 }
 
 export function wordColumns(text: string, bigWord: boolean, wordEnd: boolean) {
@@ -199,7 +222,16 @@ Vim.defineMotion("sukunaFoldWords", (cm, head, args, _vim, input) => {
   const view: EditorView = cm.cm6;
   const { headings, hidden } = view.state.field(foldField);
   const yank = input.operator === "yank";
-  const forward = args.forward || args.wordEnd;
+  const forward = args.forward;
+  // CodeMirror Vim は forward の移動でコピー範囲の末尾の改行を削る。語末は表示文字の直後までをそのまま使う。
+  if (yank && args.wordEnd) args.forward = false;
+  const destination = (target: typeof head): typeof head | [typeof head, typeof head] => {
+    if (!yank || forward || !args.wordEnd) return target;
+    const fold = headings.get(head.line);
+    const column = Math.max(0, fold?.column ?? 0);
+    const text = fold ? (fold.column < 0 ? "" : fold.label) : cm.getLine(head.line);
+    return [target, { line: head.line, ch: column + findClusterBreak(text, head.ch - column) }];
+  };
   const direction = forward ? 1 : -1;
   let remaining = args.repeat;
   let edge = head;
@@ -208,14 +240,14 @@ Vim.defineMotion("sukunaFoldWords", (cm, head, args, _vim, input) => {
     const fold = headings.get(line);
     const column = Math.max(0, fold?.column ?? 0);
     const text = fold ? (fold.column < 0 ? "#" : fold.label) : cm.getLine(line);
-    const stops = wordColumns(text, !!args.bigWord, !!args.wordEnd);
+    const stops = !text && !forward ? [0] : wordColumns(text, !!args.bigWord, !!args.wordEnd);
     for (const offset of forward ? stops : stops.reverse()) {
       const ch = column + offset;
       if (line === head.line && direction * (ch - head.ch) <= 0) continue;
       if (--remaining === 0) {
-        if (yank && args.wordEnd && fold?.column !== -1)
+        if (yank && forward && args.wordEnd && fold?.column !== -1)
           return { line, ch: column + findClusterBreak(text, offset) };
-        return { line, ch };
+        return destination({ line, ch });
       }
     }
     if (yank && forward) {
@@ -226,7 +258,7 @@ Vim.defineMotion("sukunaFoldWords", (cm, head, args, _vim, input) => {
     }
   }
   if (yank && !forward && edge.line === head.line && edge.ch === head.ch) return;
-  return edge;
+  return destination(edge);
 });
 
 Vim.defineMotion("sukunaFoldHorizontal", (cm, head, args) => {

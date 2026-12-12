@@ -478,12 +478,12 @@ export class ConversationStore {
   private replayed(seq: number): boolean {
     return this.replay !== null && seq <= this.replay.through;
   }
-  private markReplyBreak(): void {
+  markReplyBreak(): void {
     if (this.replyBreaks.at(-1) !== this.reply.length)
       this.replyBreaks = [...this.replyBreaks, this.reply.length];
   }
-  expectReplay(): void {
-    if (this.reply) this.markReplyBreak();
+  expectReplay(reconnected = this.replay !== null): void {
+    if (this.reply || reconnected) this.markReplyBreak();
     this.replay = { through: Infinity };
   }
   async settleReplay(): Promise<void> {

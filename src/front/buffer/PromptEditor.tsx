@@ -524,7 +524,7 @@ export function PromptEditor({
     view.contentDOM.addEventListener("compositionstart", refreshCompletion);
     view.contentDOM.addEventListener("compositionend", refreshCompletion);
     const unsubscribeCompletion = spec.completion?.subscribe(refreshCompletion);
-    const removeKeys = applyVim(view, controller, "prompt", "prompt", true);
+    const removeKeys = applyVim(view, controller, "prompt", "prompt");
     const focus = () => controller.focus("prompt");
     view.dom.addEventListener("focusin", focus);
     const removeFocus = controller.registerPromptFocus((insert) => {

@@ -125,6 +125,8 @@ export function createConversationWorkspace(
             ),
           );
   };
+  let socketOpened = false;
+  let runnerOffline = false;
   const routing = createRealtimeRouting({
     connect: socket,
     verifyConnection,
@@ -133,10 +135,15 @@ export function createConversationWorkspace(
       if (!value) fileRealtime?.connected();
       for (const session of new Set([...active, ...rightTimelines, ...reviewDrafts]))
         session.connection(!value);
-      if (!value) for (const session of active) session.expectReplay();
+      if (!value) {
+        for (const session of active) session.expectReplay(socketOpened);
+        socketOpened = true;
+      }
     },
     reload,
     message: (message) => {
+      if (message.topic === "app" && message.type === "runner")
+        runnerOffline = !message.payload.connected;
       inbox?.receive(message);
       notifications?.receive(message);
       if (message.topic === "app" && message.type === "settings_changed") settingsChanged?.();
@@ -281,7 +288,7 @@ export function createConversationWorkspace(
   const subscribe = (session: ConversationSession) => {
     active.add(session);
     session.connection(connected());
-    session.expectReplay();
+    session.expectReplay(runnerOffline);
     const unsubscribe = realtime.subscribe(`conversation:${session.id}`, session.receivedThrough());
     void session.settleReplay().catch(() => {});
     const unshow = showConversation(session.id);
@@ -744,8 +751,7 @@ export function createConversationWorkspace(
       const removeCommandHelp = controller.commands.declareHelp(
         Object.values(conversationCommands),
       );
-      const unsubscribeApp =
-        settingsChanged || notifications ? realtime.subscribe("app") : undefined;
+      const unsubscribeApp = realtime.subscribe("app");
       const unsubscribeInbox = inbox ? realtime.subscribe("inbox") : undefined;
       const stopFiles = files?.start();
       const stopStock = stock?.start();
@@ -759,7 +765,7 @@ export function createConversationWorkspace(
         unsubscribeFileFocus?.();
         removeActionHelp();
         removeCommandHelp();
-        unsubscribeApp?.();
+        unsubscribeApp();
         unsubscribeInbox?.();
         stopFiles?.();
         stopStock?.();

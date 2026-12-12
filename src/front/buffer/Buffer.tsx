@@ -63,7 +63,7 @@ import {
   type TailPart,
 } from "./tail";
 import { bufferGutters } from "./gutters";
-import { messageMarkdown, toggleHeading, foldKeys, foldButton } from "./markdown";
+import { messageMarkdown, toggleHeading, foldKeys, foldButton, foldMotion } from "./markdown";
 import { imageResized } from "./image-item";
 import { imagesAtCursor, imagesAtElement, isMarkdownImage } from "../lib/files/markdown-images";
 import {
@@ -1022,7 +1022,11 @@ export function Buffer({
     const unregister = controller?.registerWindow(logicalSide, window, initialize);
     if (!controller) initialize();
     const unmap = controller
-      ? applyVim(view, controller, logicalSide, viewName ?? side)
+      ? applyVim(view, controller, logicalSide, viewName ?? side, (key, event) => {
+          searchKey =
+            /^[nN*#/?]$/.test(key) && !cm?.state.vim?.expectLiteralNext ? event : undefined;
+          return foldMotion(view, key, "mapping");
+        })
       : undefined;
     rememberSelection = () => {
       remember();
