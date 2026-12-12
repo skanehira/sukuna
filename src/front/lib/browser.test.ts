@@ -230,27 +230,29 @@ it("初回の確認中に別の所属の履歴に戻ったら、最新の URL �
   }
 });
 
-it("issue の表示を替えた後に同じ所属の別プロジェクトが外れても、今の表示と戻る位置を保つ", async () => {
+async function workspaceTab(
+  contains: (id: string, kind: string, target: string) => Promise<boolean>,
+) {
   window.sessionStorage.clear();
   window.sessionStorage.setItem("sukuna:workspace", "A");
   window.history.replaceState(null, "", "/");
-  const previous = { id: "A", name: "仕事", projectIds: ["p", "q"] };
-  let space = previous;
+  let space = { id: "A", name: "仕事", projectIds: ["p", "q"] };
   let current: ReturnType<typeof createBrowserController> | undefined;
   const store = createWorkspaceStore({
     storage: window.sessionStorage,
     api: {
       list: async () => [space],
-      contains: async (id, kind, target) => id === "A" && kind === "issue" && target === "i",
+      contains,
       create: async () => space,
       homeTerminal: async () => false,
     },
     display(next) {
       current?.dispose();
+      current = undefined;
       if (!next) return;
-      window.history.replaceState(next.history ?? null, "", next.url);
       current = createBrowserController(window, vi.fn(), {
         id: next.space.id,
+        initial: next,
         reset: next.reset,
         revision: next.revision,
         navigate: store.navigate,
@@ -258,18 +260,37 @@ it("issue の表示を替えた後に同じ所属の別プロジェクトが外�
       });
     },
   });
+  await store.open("/");
   const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  return {
+    store,
+    back,
+    controller: () => current!.controller,
+    remove() {
+      space = { ...space, projectIds: ["p"] };
+    },
+    close() {
+      store.close();
+      window.sessionStorage.clear();
+      window.history.replaceState(null, "", "/");
+    },
+  };
+}
+
+it("issue の表示を替えた後に同じ所属の別プロジェクトが外れても、今の表示と戻る位置を保つ", async () => {
+  const tab = await workspaceTab(
+    async (id, kind, target) => id === "A" && kind === "issue" && target === "i",
+  );
   try {
-    await store.open("/");
-    await current!.controller.navigate("/issues/i/conversation", "f2");
-    current!.controller.replaceViewUrl("/issues/i/design");
-    space = { ...previous, projectIds: ["p"] };
-    await store.refresh();
+    await tab.controller().navigate("/issues/i/conversation", "f2");
+    tab.controller().replaceViewUrl("/issues/i/design");
+    tab.remove();
+    await tab.store.refresh();
     expect([
       window.location.pathname,
       window.history.state,
-      current!.controller.options.back?.(),
-      back.mock.calls,
+      tab.controller().options.back?.(),
+      tab.back.mock.calls,
     ]).toEqual([
       "/issues/i/design",
       { workspaceId: "A", revision: 1, sukunaDepth: 1, sukunaEntry: "f2" },
@@ -277,8 +298,91 @@ it("issue の表示を替えた後に同じ所属の別プロジェクトが外�
       [[]],
     ]);
   } finally {
-    current?.dispose();
-    window.sessionStorage.clear();
-    window.history.replaceState(null, "", "/");
+    tab.close();
+  }
+});
+
+async function duringNavigation(included = true) {
+  let release!: (value: boolean) => void;
+  const pending = new Promise<boolean>((resolve) => {
+    release = resolve;
+  });
+  let started!: () => void;
+  const checking = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const contains = vi
+    .fn(async () => included)
+    .mockImplementationOnce(() => {
+      started();
+      return pending;
+    });
+  const tab = await workspaceTab(contains);
+  await tab.controller().navigate("/help");
+  const push = vi.spyOn(window.history, "pushState");
+  return { ...tab, push, checking, release };
+}
+
+it("移動中に別の所属変更で確認をやり直しても、許可された移動を履歴に一度だけ追加して戻れる", async () => {
+  const tab = await duringNavigation();
+  try {
+    const url = "/issues/i/design";
+    const moving = tab.controller().navigate(url, "f2");
+    await tab.checking;
+    tab.remove();
+    await tab.store.receive({
+      topic: "inbox",
+      type: "changed",
+      seq: 1,
+      payload: { project_ids: ["q"] },
+    });
+    tab.release(true);
+    await moving;
+    const state = { workspaceId: "A", revision: 1, sukunaDepth: 2, sukunaEntry: "f2" };
+    expect([
+      tab.push.mock.calls,
+      window.location.pathname,
+      window.history.state,
+      tab.controller().options.back?.(),
+      tab.back.mock.calls,
+    ]).toEqual([[[state, "", url]], url, state, true, [[]]]);
+  } finally {
+    tab.close();
+  }
+});
+
+it("置き換え中の再接続では履歴を追加せず、深さと移動先の項目を保つ", async () => {
+  const tab = await duringNavigation();
+  try {
+    const moving = tab.controller().replace("/issues/i/design", "f2");
+    await tab.checking;
+    await tab.store.reconnect();
+    tab.release(false);
+    await moving;
+    expect([tab.push.mock.calls, window.location.pathname, window.history.state]).toEqual([
+      [],
+      "/issues/i/design",
+      { workspaceId: "A", sukunaDepth: 1, sukunaEntry: "f2" },
+    ]);
+  } finally {
+    tab.close();
+  }
+});
+
+it("移動中の再確認で所属外と分かった対象は、古い許可が届いても履歴に加えない", async () => {
+  const tab = await duringNavigation(false);
+  try {
+    const moving = tab.controller().navigate("/issues/i/design", "f2");
+    await tab.checking;
+    await tab.store.refresh();
+    tab.release(true);
+    await moving;
+    expect([tab.push.mock.calls, window.location.pathname, window.history.state]).toEqual([
+      [],
+      "/",
+      { workspaceId: "A", sukunaDepth: 0 },
+    ]);
+  } finally {
+    tab.close();
   }
 });

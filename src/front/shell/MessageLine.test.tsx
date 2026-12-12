@@ -3,16 +3,21 @@ import { afterEach, expect, it } from "vite-plus/test";
 import { App } from "../App";
 import { BufferController } from "../buffer/controller";
 import { ItemWindow } from "../items/ItemWindow";
-import { createWorkspaceStore } from "../lib/workspaces/store";
+import { createWorkspaceStore, type WorkspaceDisplay } from "../lib/workspaces/store";
 import { createMessages } from "./messages";
-import { attachScreenMessages, renderMessagesRight } from "./MessagesWindow";
+import { attachScreenMessages, renderMessagesRight, type MessageHistory } from "./MessagesWindow";
 
 afterEach(() => cleanup());
 
-function mount(note?: string) {
+function mount(display?: WorkspaceDisplay, previous?: MessageHistory) {
   let now = new Date(2026, 11, 6, 15, 56, 7).getTime();
   const controller = new BufferController();
-  const { messages, stop } = attachScreenMessages(controller, () => now, note);
+  const { messages, stop, history } = attachScreenMessages(
+    controller,
+    () => now,
+    display,
+    previous,
+  );
   render(
     <App
       controller={controller}
@@ -32,6 +37,7 @@ function mount(note?: string) {
   return {
     controller,
     messages,
+    history,
     press,
     line,
     stop,
@@ -151,7 +157,7 @@ it("表示先を切り替えた後の :messages は現在の画面で出した�
       homeTerminal: async () => false,
     },
     display: (next) => {
-      if (next) current = mount(next.note);
+      if (next) current = mount(next);
       else {
         current.stop();
         cleanup();
@@ -183,7 +189,7 @@ it("登録後に所属の配信を受けても注意の文は次の操作まで�
     display: (next) => {
       current?.stop();
       cleanup();
-      if (next) current = mount(next.note);
+      if (next) current = mount(next);
     },
   });
   await store.open("/");
@@ -196,4 +202,79 @@ it("登録後に所属の配信を受けても注意の文は次の操作まで�
     null,
     [note],
   ]);
+});
+
+it("ほかのプロジェクトが外れても登録の注意と履歴を保ち、登録したプロジェクトが外れたら消す", async () => {
+  let space = { id: "A", name: "仕事", projectIds: ["p", "q"] };
+  const note = "リポジトリの最上位のパスで登録しました";
+  let current: ReturnType<typeof mount>;
+  const store = createWorkspaceStore({
+    storage: { getItem: () => "A", setItem: () => {} },
+    api: {
+      list: async () => [space],
+      create: async () => space,
+      contains: async () => false,
+      homeTerminal: async () => false,
+    },
+    display(next) {
+      const previous = next?.sameScreen ? current.history() : undefined;
+      current?.stop();
+      cleanup();
+      if (next) current = mount(next, previous);
+    },
+  });
+  await store.open("/");
+  space = { ...space, projectIds: ["p", "q", "new"] };
+  await store.save("A", async () => ({ project: "new", note }));
+  const history = current!.messages.snapshot();
+  space = { ...space, projectIds: ["q", "new"] };
+  await store.receive({ topic: "inbox", seq: 1, type: "changed", payload: { project_ids: ["p"] } });
+  expect([current!.line()?.textContent, current!.messages.snapshot()]).toEqual([note, history]);
+  current!.press("j");
+  act(() => {
+    current.controller.notify("q の処理に失敗しました", "error");
+  });
+  space = { ...space, projectIds: ["new"] };
+  await store.refresh();
+  expect([current!.line(), current!.messages.snapshot()]).toEqual([null, history]);
+  space = { ...space, projectIds: [] };
+  await store.refresh();
+  expect([current!.line(), current!.messages.snapshot()]).toEqual([null, []]);
+});
+
+it("別画面への移動中に一覧を読み直しても、残ったプロジェクトの登録メッセージだけを履歴に残す", async () => {
+  let space = { id: "A", name: "仕事", projectIds: ["p", "q"] };
+  let current: ReturnType<typeof mount> | undefined;
+  let history: MessageHistory | undefined;
+  const store = createWorkspaceStore({
+    storage: { getItem: () => "A", setItem: () => {} },
+    api: {
+      list: async () => [space],
+      create: async () => space,
+      contains: async () => true,
+      homeTerminal: async () => false,
+    },
+    display(next, temporary) {
+      history = current?.history() ?? history;
+      if (!next && !temporary) history = undefined;
+      current?.stop();
+      cleanup();
+      current = next ? mount(next, history) : undefined;
+    },
+  });
+  await store.open("/");
+  await store.save("A", async () => ({ project: "p", note: "パスを補正しました" }));
+  await store.save("A", async () => ({ project: "q", note: "GitHub を使えません" }));
+  current!.press("j");
+  const moving = store.navigate("/help", () => {});
+  space = { ...space, projectIds: ["q"] };
+  await store.reconnect();
+  await moving;
+  expect([current!.line(), current!.messages.snapshot().map(({ text }) => text)]).toEqual([
+    null,
+    ["GitHub を使えません"],
+  ]);
+  await act(async () => current!.controller.command("messages clear"));
+  await store.save("A", async () => "q");
+  expect(current!.messages.snapshot()).toEqual([]);
 });

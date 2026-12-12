@@ -390,7 +390,9 @@ export function registerTreeActions(
       const urgent = data?.urgent.find((value) => `urgent:${value.key}` === line);
       const id = urgent?.key ?? line;
       const conversation = data?.projects
-        .flatMap((project) => project.conversations)
+        .flatMap((project) =>
+          project.conversations.map((value) => ({ ...value, projectId: project.id })),
+        )
         .find((value) => `conversation:${value.id}` === id);
       const issue = data?.projects
         .flatMap((project) => project.issues)
@@ -402,7 +404,11 @@ export function registerTreeActions(
       if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
         controller.notify(closedIssueNotice(urgent.issue.number), "error");
       else if (conversation)
-        rows.closeConversation(conversation.id, conversation.title || "(題名なし)");
+        rows.closeConversation(
+          conversation.id,
+          conversation.title || "(題名なし)",
+          conversation.projectId,
+        );
       else if (issue)
         confirmWithdraw(
           controller,

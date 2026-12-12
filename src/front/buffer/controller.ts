@@ -21,7 +21,7 @@ import type { ClipboardPort } from "./clipboard";
 import type { CompletionSpec } from "./completion-window";
 import { eventKey, parseKeys } from "./keymap/notation";
 import type { ImeEngine } from "../ime/engine";
-import { clearsMessage } from "../shell/messages";
+import { clearsMessage, type MessageOwner } from "../shell/messages";
 import type { LocalNotification } from "../lib/notifications";
 
 export const NOTIFICATIONS_SIDE = "notifications";
@@ -167,6 +167,7 @@ export type ControllerOptions = {
   clipboard?: ClipboardPort;
   openMarked?(this: void, context: ActionContext): boolean;
   notify?(message: string, kind: "error" | "info"): void;
+  notifyScoped?(message: string, kind: "error" | "info", owner: MessageOwner): void;
   ime?: ImeEngine;
   notifyTab?(local: LocalNotification, content: TabNotification): void;
   now?(): number;
@@ -278,6 +279,7 @@ export class BufferController {
   private rightUnavailable = false;
   private promptDraft = "";
   private opening = 0;
+  private readonly leaving = new Set<() => void>();
   private interaction = 0;
   private restoration: PendingJump | null = null;
   private imageReturn: ReturnPoint | null = null;
@@ -288,7 +290,7 @@ export class BufferController {
   private held: HeldKey[] = [];
   private deliveringKeys = false;
   private waiting: KeyWait | null = null;
-  private featureHold: { escape: () => void } | null = null;
+  private readonly keyHolds = new Set<{ escape?: () => void }>();
   private operations: Promise<void>[] = [];
   private keyDelivery: KeyDelivery | null = null;
   constructor(options: ControllerOptions = {}) {
@@ -647,8 +649,9 @@ export class BufferController {
       this.positions.flush();
     };
   }
-  notify = (message: string, kind: "error" | "info" = "info"): void => {
-    this.options.notify?.(message, kind);
+  notify = (message: string, kind: "error" | "info" = "info", owner?: MessageOwner): void => {
+    if (owner && this.options.notifyScoped) this.options.notifyScoped(message, kind, owner);
+    else this.options.notify?.(message, kind);
     this.update({ notice: { message, kind } });
   };
   private undoSequence = 0;
@@ -1582,12 +1585,22 @@ export class BufferController {
   screenOpening(): number {
     return this.opening;
   }
+  onLeave(listener: () => void): () => void {
+    this.leaving.add(listener);
+    return () => {
+      this.leaving.delete(listener);
+    };
+  }
+  beginNavigation(): void {
+    this.leaving.forEach((listener) => listener());
+  }
   changeScreen(
     url: string,
     entry?: string,
     restoringPosition = false,
     jump: Jump | null = null,
   ): void {
+    this.beginNavigation();
     if (url !== this.options.url || entry !== this.options.entry) {
       this.commandRevision++;
       this.commandRetry = null;
@@ -1697,13 +1710,12 @@ export class BufferController {
       if (this.keyDelivery === delivery) this.keyDelivery = null;
     };
   }
-  holdKeys(escape: () => void): KeyHold {
+  holdKeys(escape?: () => void): KeyHold {
     const hold = { escape };
-    this.featureHold = hold;
+    this.keyHolds.add(hold);
     return {
       end: (deliver) => {
-        if (this.featureHold !== hold) return;
-        this.featureHold = null;
+        if (!this.keyHolds.delete(hold)) return;
         if (deliver) this.queueDelivery();
         else this.held = [];
       },
@@ -1711,9 +1723,12 @@ export class BufferController {
   }
   holdKey(event: KeyboardEvent, focusNowhere: boolean): boolean {
     if (this.deliveringKeys || passesThrough(event)) return false;
-    if (this.featureHold) {
-      if (event.key === "Escape" || (event.ctrlKey && event.key === "[")) this.featureHold.escape();
-      else this.held.push(heldKey(event));
+    if (this.keyHolds.size) {
+      if (event.key === "Escape" || (event.ctrlKey && event.key === "[")) {
+        const cancel = [...this.keyHolds].find((hold) => hold.escape)?.escape;
+        if (cancel) cancel();
+        else this.discardHeldKeys();
+      } else this.held.push(heldKey(event));
       return true;
     }
     this.expireWaiting();
@@ -1765,7 +1780,7 @@ export class BufferController {
     );
   }
   private deliverHeld(): void {
-    if (this.featureHold) return;
+    if (this.keyHolds.size) return;
     this.expireSwitching();
     if (this.switching && !this.atDeliveryPoint()) return;
     this.switching = null;

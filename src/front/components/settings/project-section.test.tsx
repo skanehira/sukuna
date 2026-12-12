@@ -257,7 +257,7 @@ async function setup(
     display: (next) => {
       if (next?.reset) navigate(next.url);
       if (next?.reset)
-        destinationMessages = attachScreenMessages(new BufferController(), () => 0, next.note);
+        destinationMessages = attachScreenMessages(new BufferController(), () => 0, next);
     },
   });
   await workspaces.open(url);

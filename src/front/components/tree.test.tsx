@@ -403,7 +403,7 @@ describe("左のツリー", () => {
     {
       text: "  › 会話: 壁打ち  shop-api",
       url: "/conversations/c",
-      closing: [["c", "壁打ち"]],
+      closing: [["c", "壁打ち", "p"]],
       confirmation: null,
     },
     {

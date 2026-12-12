@@ -1,4 +1,4 @@
-import type { WorkspaceStore } from "./workspaces/store";
+import type { WorkspaceDisplay, WorkspaceStore } from "./workspaces/store";
 import { BufferController } from "../buffer/controller";
 import { browserClipboard } from "../buffer/clipboard";
 import { isThreadRight } from "../buffer/right-window";
@@ -35,6 +35,7 @@ export function createBrowserController(
     id: string;
     reset: boolean;
     revision?: number;
+    initial?: Pick<WorkspaceDisplay, "url" | "history" | "pushHistory">;
     navigate: WorkspaceStore["navigate"];
     rememberView?: WorkspaceStore["rememberView"];
   },
@@ -50,15 +51,29 @@ export function createBrowserController(
     workspace,
   );
   let active = true;
-  const initial = historyState.safeParse(browser.history.state).data;
+  const initial = workspace?.initial
+    ? workspace.initial.history
+    : historyState.safeParse(browser.history.state).data;
   let depth = initial?.sukunaDepth ?? 0;
-  const stateFor = (entry?: string) => ({
-    sukunaDepth: depth,
+  const stateFor = (entry?: string, sukunaDepth = depth) => ({
+    sukunaDepth,
     ...(workspace ? { workspaceId: workspace.id } : {}),
     ...(workspace?.revision ? { revision: workspace.revision } : {}),
     ...(entry === undefined ? {} : { sukunaEntry: entry }),
   });
-  browser.history.replaceState(stateFor(initial?.sukunaEntry), "");
+  const writeHistory = (
+    url: string | undefined,
+    state: ReturnType<typeof stateFor>,
+    push: boolean,
+  ) => {
+    if (push) browser.history.pushState(state, "", url);
+    else browser.history.replaceState(state, "", url);
+  };
+  writeHistory(
+    workspace?.initial?.url,
+    stateFor(initial?.sukunaEntry),
+    !!workspace?.initial?.pushHistory,
+  );
   const controller = new BufferController({
     positions,
     rightViews,
@@ -67,32 +82,27 @@ export function createBrowserController(
     now: () => browser.performance.now(),
     navigate(destination, entry, replace) {
       if (!active) return;
+      const current = parseRoute(browser.location.pathname + browser.location.search);
+      const next = parseRoute(destination);
+      const sameIssue =
+        current.kind === "issue" &&
+        next.kind === "issue" &&
+        current.id === next.id &&
+        current.view !== "edit" &&
+        next.view !== "edit";
+      const push = !replace && !sameIssue;
+      const state = stateFor(entry, depth + Number(push));
       const show = (url: string) => {
         if (!active) return;
-        if (destination !== url) {
-          controller.changeScreen(url);
-          entry = undefined;
-          replace = true;
-        }
-        const current = parseRoute(`${browser.location.pathname}${browser.location.search}`);
-        const next = parseRoute(url);
-        if (
-          replace ||
-          (current.kind === "issue" &&
-            next.kind === "issue" &&
-            current.id === next.id &&
-            current.view !== "edit" &&
-            next.view !== "edit")
-        )
-          browser.history.replaceState(stateFor(entry), "", url);
-        else {
-          depth += 1;
-          browser.history.pushState(stateFor(entry), "", url);
-        }
-        workspace?.rememberView?.(url, stateFor(entry));
-        display(url, entry);
+        const permitted = destination === url;
+        if (!permitted) controller.changeScreen(url);
+        const history = permitted ? state : stateFor();
+        depth = history.sukunaDepth;
+        writeHistory(url, history, permitted && push);
+        workspace?.rememberView?.(url, history);
+        display(url, history.sukunaEntry);
       };
-      if (workspace) return workspace.navigate(destination, show);
+      if (workspace) return workspace.navigate(destination, show, undefined, { push, state });
       show(destination);
     },
     replaceViewUrl(url, entry) {
@@ -101,6 +111,7 @@ export function createBrowserController(
     },
     back() {
       if (!active || depth === 0) return false;
+      controller.beginNavigation();
       browser.history.back();
       return true;
     },
@@ -151,6 +162,7 @@ export function createBrowserController(
     openRoute(url, open, entry);
   };
   const pop = () => {
+    controller.beginNavigation();
     const state = historyState.safeParse(browser.history.state).data;
     depth = state?.sukunaDepth ?? 0;
     const url = `${browser.location.pathname}${browser.location.search}`;

@@ -701,7 +701,8 @@ export function createConversationWorkspace(
     },
     projectForConversation,
     subscribeChanges,
-    closeConversation: (id: string, title: string) => lifecycle?.closeFromRow(id, title),
+    closeConversation: (id: string, title: string, projectId: string) =>
+      lifecycle?.closeFromRow(id, title, projectId),
     start() {
       const currentProject = () => {
         const route = parseRoute(controller.options.url ?? "/");

@@ -5,7 +5,11 @@ import {
   type WorkspaceStore,
 } from "./lib/workspaces/store";
 import { createWorkspaceApi, scopedRequest } from "./lib/workspaces/api";
-import { ChooseWorkspace, registerWorkspaceControls } from "./components/WorkspacePicker";
+import {
+  ChooseWorkspace,
+  registerWorkspaceControls,
+  type WorkspaceInputs,
+} from "./components/WorkspacePicker";
 import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
@@ -16,13 +20,18 @@ import { createBuildCheck } from "./lib/build-check";
 import { parseRoute } from "./lib/routes";
 import { ServerConnectionGate, createServerStateLoader } from "./shell/ServerConnectionGate";
 import { createNavigation } from "./shell/navigation";
-import { attachScreenMessages, renderMessagesRight } from "./shell/MessagesWindow";
+import {
+  attachScreenMessages,
+  renderMessagesRight,
+  type MessageHistory,
+} from "./shell/MessagesWindow";
 import { NotificationCenter, createNotificationArea } from "./shell/NotificationCenter";
 import { ShellBoundary } from "./shell/ShellBoundary";
 import { createRecapApi } from "./lib/recap/api";
 import { createResumeApi } from "./lib/conversation/resume-api";
 import { createConversationApi } from "./lib/conversation/api";
 import { createLifecycleApi } from "./lib/lifecycle/api";
+import { createCloseRunner } from "./lib/lifecycle/workspace";
 import { createProgressApi } from "./lib/conversation/work-monitor";
 import { reducedMotionPreference } from "./components/working-line";
 import { createConversationWorkspace } from "./lib/conversation/workspace";
@@ -125,7 +134,10 @@ export function mountDesktop(): void {
       }),
   });
   const stopWatchingChunks = buildCheck.watchChunks(window);
-  const tab = { locals, timer, formatTime, monitor, buildCheck };
+  let workspaceId: string | undefined;
+  let previousMessages: MessageHistory | undefined;
+  const closing = createCloseRunner();
+  const tab = { locals, timer, formatTime, monitor, buildCheck, closing };
   const waitingFeed = new Realtime({
     connect: connectSocket,
     verifyConnection: (signal) => restoreConnection.verify(signal, buildCheck.observe),
@@ -144,14 +156,29 @@ export function mountDesktop(): void {
     ),
     storage: window.sessionStorage,
     suspend: () => active?.suspend(host),
-    display(next) {
+    verified: closing.resume,
+    display(next, temporary) {
+      const keepWorkspace = next ? workspaceId === next.space.id : temporary;
+      if (!temporary) workspaceId = next?.space.id;
+      if (active) previousMessages = active.history();
+      if (!keepWorkspace) previousMessages = undefined;
+      const inputs = next?.sameScreen ? active?.takeInputs() : undefined;
       active?.stop();
       active = undefined;
+      closing.retain(keepWorkspace ? next?.space.projectIds : [], !!next?.sameScreen);
       document.title = "sukuna";
       if (next) {
         waitingFeed.stop();
-        window.history.replaceState(next.history ?? null, "", next.url);
-        active = startDesktop(next, workspaces, restoreConnection, reload, tab);
+        active = startDesktop(
+          next,
+          workspaces,
+          restoreConnection,
+          reload,
+          tab,
+          previousMessages,
+          inputs,
+        );
+        previousMessages = undefined;
         delayed.forEach((content, kind) => notifyTab(kind, content));
         delayed.clear();
       } else waitingFeed.start();
@@ -212,7 +239,7 @@ function connectSocket() {
 }
 
 function startDesktop(
-  { space, reset, url, revision, note }: WorkspaceDisplay,
+  initial: WorkspaceDisplay,
   workspaces: WorkspaceStore,
   restoreConnection: ReturnType<typeof createRestoreConnection>,
   reload: () => void,
@@ -222,14 +249,19 @@ function startDesktop(
     formatTime,
     monitor,
     buildCheck,
+    closing,
   }: {
     locals: Map<string, CenterItem>;
     timer: { schedule: (fn: () => void, ms: number) => () => void };
     formatTime: (at: number) => string;
     monitor: ReturnType<typeof createRestoreMonitor>;
     buildCheck: ReturnType<typeof createBuildCheck>;
+    closing: ReturnType<typeof createCloseRunner>;
   },
+  previousMessages?: MessageHistory,
+  inputs?: WorkspaceInputs,
 ) {
+  const { space, reset, url, revision } = initial;
   let running = true;
   const request = scopedRequest(restoreConnection.request, space.id);
   const navigation = createNavigation(parseRoute(url), reload, (url) => controller.navigate(url));
@@ -237,14 +269,15 @@ function startDesktop(
     id: space.id,
     reset,
     revision,
+    initial,
     navigate: workspaces.navigate,
     rememberView: workspaces.rememberView,
   });
-  const { messages, stop: stopMessagesCommand } = attachScreenMessages(
-    controller,
-    () => Date.now(),
-    note,
-  );
+  const {
+    messages,
+    history,
+    stop: stopMessagesCommand,
+  } = attachScreenMessages(controller, () => Date.now(), initial, previousMessages);
   const projectIds = [...space.projectIds];
   const center = createNotificationCenter({
     scoped: true,
@@ -343,7 +376,7 @@ function startDesktop(
         issues.screenProject(route) ??
         worktrees.screenProject(route) ??
         settingsProject(inbox.projects, route),
-      lifecycle: { api: createLifecycleApi(request) },
+      lifecycle: { api: createLifecycleApi(request), closing },
       resumeApi: createResumeApi(request),
       notifications: center,
       settingsChanged: settings.refreshInBackground,
@@ -377,7 +410,12 @@ function startDesktop(
       conversations.subscribeChanges("inbox", receive),
     projectForConversation: conversations.projectForConversation,
   };
-  const stopControls = registerWorkspaceControls(controller, workspaces, projectSettings.api);
+  const stopControls = registerWorkspaceControls(
+    controller,
+    workspaces,
+    projectSettings.api,
+    inputs,
+  );
   const stopSettingsCommands = registerSettingsCommands(controller, projectSettings, settings);
   const issues = createIssueWorkspace({
     controller,
@@ -548,7 +586,8 @@ function startDesktop(
   };
   function suspend(host: HTMLElement) {
     suspended = true;
-    const keys = controller.holdKeys(() => controller.discardHeldKeys());
+    closing.suspend();
+    const keys = controller.holdKeys();
     host.style.clipPath = "inset(100%)";
     document.title = "sukuna";
     return () => {
@@ -559,5 +598,12 @@ function startDesktop(
       host.style.clipPath = "";
     };
   }
-  return { props, center, stop, suspend };
+  return {
+    props,
+    center,
+    stop,
+    suspend,
+    history,
+    takeInputs: stopControls.take,
+  };
 }

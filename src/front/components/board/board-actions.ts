@@ -5,7 +5,7 @@ import { ConversationApiError } from "../../lib/conversation/api";
 import { removedWorktreeNotice, type WorktreeRemoved } from "../../lib/worktree-api";
 
 export type CardActions = {
-  closeConversation: (id: string, title: string) => void;
+  closeConversation: (id: string, title: string, projectId: string) => void;
   withdraw: (id: string) => Promise<{ stoppedDependents: number[] }>;
   removeWorktree: (id: string) => Promise<Pick<WorktreeRemoved, "keptBranch">>;
   forgetWorktree: (projectId: string, worktreeId: string) => void;
@@ -87,7 +87,8 @@ export function registerCardActions(
         const issue = card.issue;
         if (issue === null) {
           if (column === "done") controller.notify(closedConversationNotice, "error");
-          else actions.closeConversation(card.id, card.title.replace(/^会話: /, ""));
+          else
+            actions.closeConversation(card.id, card.title.replace(/^会話: /, ""), card.project.id);
           return true;
         }
         if (issue.state !== "done" && issue.state !== "withdrawn") {

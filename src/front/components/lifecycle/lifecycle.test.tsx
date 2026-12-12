@@ -1022,3 +1022,50 @@ it("一覧の経過表示を環境の30秒タイマーで更新し、画面を�
   }
   expect(scheduled.size).toBe(0);
 });
+
+it("ワークスペースを切り替えて会話の画面を外したら、残りなしの応答が届いても会話を閉じない", async () => {
+  let finish!: (response: Response) => void;
+  const summary = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const app = mount("/conversations/c1", ({ path }) =>
+    path.endsWith("/closing-summary") ? summary : undefined,
+  );
+  try {
+    await screen.findByRole("region", { name: mainTitle });
+    key(editor(mainTitle), " ", "z", "j");
+    expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([
+      { method: "GET", path: "/api/conversations/c1/closing-summary", body: null },
+    ]);
+  } finally {
+    app.close();
+  }
+  await act(async () => finish(Response.json(emptySummary)));
+  expect([closeRequests(app.requests), app.controller.snapshot().notice]).toEqual([[], null]);
+});
+
+it("閉じる要求を送ってから画面を外したら、閉じた応答で通知も移動もしない", async () => {
+  let finish!: (response: Response) => void;
+  const closing = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const app = mount("/conversations/c1", ({ path }) =>
+    path.endsWith("/close") ? closing : undefined,
+  );
+  try {
+    await screen.findByRole("region", { name: mainTitle });
+    key(editor(mainTitle), " ", "z");
+    await waitFor(() =>
+      expect(closeRequests(app.requests)).toEqual([
+        { method: "POST", path: "/api/conversations/c1/close", body: { stopIfWorking: false } },
+      ]),
+    );
+  } finally {
+    app.close();
+  }
+  await act(async () => finish(Response.json({ closedAt: 10, worktree: null })));
+  expect([app.controller.options.url, app.controller.snapshot().notice]).toEqual([
+    "/conversations/c1",
+    null,
+  ]);
+});

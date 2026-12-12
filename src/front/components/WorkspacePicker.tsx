@@ -35,7 +35,64 @@ function WorkspaceName({ name, index }: { name: string; index: number }) {
 const focus = (element: HTMLElement | null) => {
   element?.focus();
 };
+type Creation = { text: string; error: string; saving: boolean };
+
+function createNameForm() {
+  let input: Creation | null = null;
+  const listeners = new Set<() => void>();
+  function set(next: Creation | null) {
+    input = next;
+    listeners.forEach((notify) => notify());
+  }
+  return {
+    snapshot: () => input,
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    close: () => set(null),
+    edit: (text: string) => set({ text, error: "", saving: false }),
+    async submit(store: WorkspaceStore, choose: (space: Workspace) => void) {
+      if (!input || input.saving) return;
+      const { text } = input;
+      const parsed = workspaceNameSchema.safeParse(text);
+      if (!parsed.success) {
+        set({
+          ...input,
+          error: !text.trim()
+            ? "名前を入力してください。"
+            : "制御文字を含めず、40 文字以内で入力してください。",
+        });
+        return;
+      }
+      const operation = store.operation();
+      const sending = { ...input, saving: true };
+      set(sending);
+      try {
+        const space = await store.create(parsed.data);
+        if (input !== sending || operation !== store.operation()) return;
+        set(null);
+        choose(space);
+      } catch (error) {
+        if (input !== sending || operation !== store.operation()) return;
+        set({
+          text,
+          saving: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : "作成できませんでした。もう一度お試しください。",
+        });
+      }
+    },
+  };
+}
+type NameForm = ReturnType<typeof createNameForm>;
+
 type PickerProps = {
+  form: NameForm;
   store: WorkspaceStore;
   controller?: BufferController;
   selected: Workspace | null;
@@ -47,6 +104,7 @@ type PickerProps = {
   button?: React.RefObject<HTMLButtonElement | null>;
 };
 function WorkspacePicker({
+  form,
   store,
   controller,
   selected,
@@ -58,44 +116,15 @@ function WorkspacePicker({
   button,
 }: PickerProps) {
   const { spaces } = useSyncExternalStore(store.subscribe, store.snapshot);
-  const [creating, setCreating] = useState(false);
-  const host = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const creating = useSyncExternalStore(form.subscribe, form.snapshot);
+  const saving = creating?.saving;
   function back() {
-    setText("");
-    setError("");
-    setCreating(false);
+    form.close();
     controller?.update({ workspaceMode: "NORMAL" });
   }
   function pick(space: Workspace) {
     back();
     choose(space);
-  }
-  async function create() {
-    if (saving) return;
-    const parsed = workspaceNameSchema.safeParse(text);
-    if (!parsed.success) {
-      setError(
-        !text.trim()
-          ? "名前を入力してください。"
-          : "制御文字を含めず、40 文字以内で入力してください。",
-      );
-      return;
-    }
-    const operation = store.operation();
-    setSaving(true);
-    try {
-      const space = await store.create(parsed.data);
-      if (host.current && operation === store.operation()) pick(space);
-    } catch (error) {
-      setError(
-        error instanceof Error ? error.message : "作成できませんでした。もう一度お試しください。",
-      );
-    } finally {
-      setSaving(false);
-    }
   }
   function key(event: KeyboardEvent<HTMLDivElement>) {
     event.stopPropagation();
@@ -135,7 +164,6 @@ function WorkspacePicker({
   const label = register ? "登録先のワークスペース" : "ワークスペース";
   return (
     <div
-      ref={host}
       className="relative min-w-0 text-[13px]"
       onKeyDown={key}
       onFocus={() => {
@@ -195,7 +223,7 @@ function WorkspacePicker({
               className="flex flex-col gap-2 p-1"
               onSubmit={(event) => {
                 event.preventDefault();
-                void create();
+                void form.submit(store, register ? choose : (space) => void store.select(space.id));
               }}
             >
               <strong>ワークスペースを作成</strong>
@@ -205,16 +233,15 @@ function WorkspacePicker({
                   ref={focus}
                   className="mt-1 w-full rounded border border-line px-2 py-1.5 text-sm text-ink"
                   disabled={saving}
-                  value={text}
+                  value={creating.text}
                   onChange={(event) => {
-                    setText(event.target.value);
-                    setError("");
+                    form.edit(event.target.value);
                   }}
                 />
               </label>
-              {error ? (
+              {creating.error ? (
                 <p role="alert" className="text-wait">
-                  {error}
+                  {creating.error}
                 </p>
               ) : null}
               <div className="flex justify-end gap-2">
@@ -260,7 +287,7 @@ function WorkspacePicker({
                 className="mt-1 w-full border-t border-line px-1 pt-2 pb-1 text-left font-bold text-accent"
                 onClick={() => {
                   controller?.dismissConfirmation();
-                  setCreating(true);
+                  form.edit("");
                 }}
               >
                 <span aria-hidden="true">＋ </span>ワークスペースを作成
@@ -276,6 +303,7 @@ function WorkspacePicker({
 export function ChooseWorkspace({ store, retry }: { store: WorkspaceStore; retry: () => void }) {
   const { failed } = useSyncExternalStore(store.subscribe, store.snapshot);
   const [open, setOpen] = useState(true);
+  const [form] = useState(createNameForm);
   return (
     <div className="w-64 p-3">
       {failed ? (
@@ -288,6 +316,7 @@ export function ChooseWorkspace({ store, retry }: { store: WorkspaceStore; retry
       ) : null}
       <WorkspacePicker
         store={store}
+        form={form}
         selected={null}
         open={open}
         change={setOpen}
@@ -298,9 +327,11 @@ export function ChooseWorkspace({ store, retry }: { store: WorkspaceStore; retry
 }
 
 function CurrentWorkspace({
+  form,
   controller,
   store,
 }: {
+  form: NameForm;
   controller: BufferController;
   store: WorkspaceStore;
 }) {
@@ -314,7 +345,7 @@ function CurrentWorkspace({
   return (
     <div className="shrink-0 bg-ground px-3 pt-3 pb-1">
       <WorkspacePicker
-        key={workspaceMenu ? controller.screenOpening() : "closed"}
+        form={form}
         store={store}
         controller={controller}
         selected={selected}
@@ -329,22 +360,41 @@ function CurrentWorkspace({
   );
 }
 
+type RegistrationDraft = {
+  form: NameForm;
+  controller?: BufferController;
+  path: string;
+  workspaceId?: string;
+  saving: boolean;
+  choosing: boolean;
+};
+
+export type WorkspaceInputs = { menu?: NameForm; registration?: RegistrationDraft };
+
 export function registerWorkspaceControls(
   controller: BufferController,
   store: WorkspaceStore,
   api: ProjectSettingsApi,
+  inputs?: WorkspaceInputs,
 ) {
+  const menu = inputs?.menu ?? createNameForm();
+  let registration: RegistrationDraft | undefined;
   const savingNotice = "登録か移動の保存中です。保存後にもう一度お試しください。";
-  function register() {
-    if (store.saving()) {
+  function register(previous?: RegistrationDraft) {
+    if (!previous && store.saving()) {
       controller.notify(savingNotice, "error");
       return;
     }
-    const current = store.snapshot().selected;
+    const { selected: current, spaces } = store.snapshot();
     if (!current) return;
-    let target: Workspace | undefined;
-    let saving = false;
-    let choosing = false;
+    if (previous?.workspaceId && !spaces.some((space) => space.id === previous.workspaceId)) return;
+    const draft: RegistrationDraft = previous ?? {
+      form: createNameForm(),
+      path: "",
+      saving: false,
+      choosing: false,
+    };
+    draft.controller = controller;
     const button = { current: null as HTMLButtonElement | null };
     const submit = { current: null as HTMLButtonElement | null };
     controller.openPrompt({
@@ -352,6 +402,7 @@ export function registerWorkspaceControls(
       target: "Git リポジトリ",
       verb: "登録する",
       singleLine: true,
+      initialText: draft.path,
       completion: createPathCompletion(api.pathCandidates),
       tab(backwards) {
         if (backwards || submit.current?.disabled) button.current?.focus();
@@ -362,46 +413,88 @@ export function registerWorkspaceControls(
           editor={editor}
           controller={controller}
           store={store}
-          target={target ?? current}
-          confirmed={!!target}
+          target={
+            store.snapshot().spaces.find((space) => space.id === draft.workspaceId) ?? current
+          }
+          confirmed={!!draft.workspaceId}
           button={button}
           submit={submit}
-          saving={saving}
+          saving={draft.saving}
+          form={draft.form}
+          open={draft.choosing}
           choosing={(value) => {
-            choosing = value;
+            draft.choosing = value;
+            controller.update({});
           }}
           choose={(space) => {
-            target = space;
-            controller.update({});
+            const active = draft.controller;
+            if (!active) return;
+            const confirmed = !!draft.workspaceId;
+            draft.choosing = false;
+            draft.workspaceId = space.id;
+            active.update({ workspaceMode: undefined });
+            if (confirmed) active.focus("prompt", true);
           }}
         />
       ),
       async submit(path) {
-        if (!target || saving || choosing) return false;
-        saving = true;
+        const workspaceId = draft.workspaceId;
+        if (!workspaceId || draft.saving || draft.choosing) return false;
+        draft.saving = true;
         controller.update({});
-        const workspaceId = target.id;
+        const operation = store.operation();
         try {
-          const sent = await store.save(workspaceId, async () => {
-            const result = await api.register(path, workspaceId);
-            return { project: result.project.id, note: result.notes.join(" / ") };
-          });
-          if (!sent) controller.notify(savingNotice, "error");
+          const sent = await store.save(
+            workspaceId,
+            async () => {
+              const result = await api.register(path, workspaceId);
+              return { project: result.project.id, note: result.notes.join(" / ") };
+            },
+            operation,
+            () => !!draft.controller,
+          );
+          if (!sent) draft.controller?.notify(savingNotice, "error", "registration");
           return sent;
+        } catch (error) {
+          if (operation === store.operation())
+            draft.controller?.notify(
+              error instanceof Error ? error.message : "送れませんでした",
+              "error",
+              "registration",
+            );
+          return false;
         } finally {
-          saving = false;
-          controller.update({});
+          draft.saving = false;
+          draft.controller?.update({});
         }
       },
-      close() {},
+      close() {
+        if (registration !== draft) return;
+        draft.controller = undefined;
+        draft.form.close();
+        registration = undefined;
+      },
     });
+    registration = draft;
   }
   controller.options.workspace = {
     name: store.snapshot().selected?.name ?? "",
-    register,
-    picker: <CurrentWorkspace controller={controller} store={store} />,
+    register: () => register(),
+    picker: <CurrentWorkspace controller={controller} store={store} form={menu} />,
   };
-  return controller.actions.register({
+  if (inputs?.registration) register(inputs.registration);
+  if (inputs?.menu)
+    controller.update({
+      workspaceMenu: true,
+      workspaceMode: menu.snapshot() ? "INSERT" : "NORMAL",
+    });
+  const leave = controller.onLeave(() => {
+    menu.close();
+    if (controller.snapshot().workspaceMenu)
+      controller.update({ workspaceMenu: false, workspaceMode: undefined });
+    if (registration) controller.closePrompt();
+  });
+  const remove = controller.actions.register({
     name: "workspace.select",
     label: "ワークスペースを選ぶ",
     group: "ウィンドウ",
@@ -411,9 +504,29 @@ export function registerWorkspaceControls(
       controller.update({ workspaceMenu: true, workspaceMode: "NORMAL" });
     },
   });
+  let transferring = false;
+  const stop = () => {
+    remove();
+    leave();
+    if (!transferring) menu.close();
+  };
+  function take(): WorkspaceInputs {
+    transferring = true;
+    const draft = registration;
+    if (draft) {
+      controller.flushPrompt();
+      draft.path = controller.promptText();
+      draft.controller = undefined;
+      registration = undefined;
+    }
+    return { menu: controller.snapshot().workspaceMenu ? menu : undefined, registration: draft };
+  }
+  return Object.assign(stop, { take });
 }
 
 function Registration({
+  form,
+  open,
   controller,
   store,
   editor,
@@ -427,6 +540,8 @@ function Registration({
 }: {
   controller: BufferController;
   store: WorkspaceStore;
+  form: NameForm;
+  open: boolean;
   editor: ReactNode;
   target: Workspace;
   choose: (space: Workspace) => void;
@@ -436,13 +551,12 @@ function Registration({
   saving: boolean;
   choosing: (value: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const initial = useRef(true);
+  const initial = useRef(!open);
   return (
     <div
       className="mx-2 mb-2 flex shrink-0 items-start gap-3 rounded-lg border border-line bg-ground p-3 shadow-md"
       ref={(host) => {
-        if (host && initial.current) {
+        if (host && initial.current && !open) {
           button.current?.focus();
           initial.current = false;
         }
@@ -452,23 +566,17 @@ function Registration({
         <WorkspacePicker
           store={store}
           register
+          form={form}
           controller={controller}
           selected={target}
           open={open}
           button={button}
           change={(value) => {
             choosing(value);
-            setOpen(value);
             if (!value) button.current?.focus();
           }}
           cancel={() => controller.closePrompt()}
-          choose={(space) => {
-            choosing(false);
-            controller.update({ workspaceMode: undefined });
-            setOpen(false);
-            choose(space);
-            if (confirmed) controller.focus("prompt", true);
-          }}
+          choose={choose}
         />
       </div>
       <div className="min-w-0 flex-1">

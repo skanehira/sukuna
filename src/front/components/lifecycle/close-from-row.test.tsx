@@ -637,3 +637,54 @@ it("一覧の会話の行の dd で残りを確かめられないときは、エ
   );
   expect(closeRequests(app.requests)).toEqual([]);
 });
+
+it.each([
+  { when: "所属の確認中", key: "Escape", ctrlKey: false, completed: false },
+  { when: "所属の確認後", key: "[", ctrlKey: true, completed: true },
+])(
+  "dd のあと $when でも取消キーで確認をやめ、会話を閉じない",
+  async ({ key: cancel, ctrlKey, completed }) => {
+    let finish!: (response: Response) => void;
+    const summary = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const app = mount("/", initialData(), ({ path }) =>
+      path.endsWith("/closing-summary") ? summary : undefined,
+    );
+    await find(inboxTitle, c1.title);
+    const view = choose(inboxTitle, c1.title);
+    key(view, "d", "d", "j");
+    expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([
+      { method: "GET", path: "/api/conversations/c1/closing-summary" },
+    ]);
+    const checking = app.controller.holdKeys();
+    if (completed) await act(async () => checking.end(true));
+    fireEvent.keyDown(view.contentDOM, { key: cancel, ctrlKey });
+    if (!completed) await act(async () => checking.end(true));
+    await act(async () => finish(Response.json(emptySummary)));
+    expect([
+      closeRequests(app.requests),
+      app.controller.currentLine()?.id,
+      app.controller.snapshot().notice,
+    ]).toEqual([[], "conversation:c1", null]);
+  },
+);
+
+it("移動先の描画前に残りなしが届いても、元の行の会話を閉じない", async () => {
+  let finish!: (response: Response) => void;
+  const summary = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const app = mount("/", initialData(), ({ path }) =>
+    path.endsWith("/closing-summary") ? summary : undefined,
+  );
+  await find(inboxTitle, c1.title);
+  key(choose(inboxTitle, c1.title), "d", "d");
+  await act(async () => {
+    app.controller.changeScreen("/projects/p");
+    finish(Response.json(emptySummary));
+  });
+  expect(app.requests.filter(({ path }) => path.startsWith("/api/conversations/"))).toEqual([
+    { method: "GET", path: "/api/conversations/c1/closing-summary" },
+  ]);
+});

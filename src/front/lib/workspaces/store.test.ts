@@ -14,6 +14,7 @@ const b = { id: "B", name: "個人", projectIds: [] };
 function fixture(saved: string | null = "A") {
   const resume = vi.fn();
   const suspend = vi.fn(() => resume);
+  const verified = vi.fn();
   const screens: (WorkspaceDisplay | null)[] = [];
   const list = vi.fn(async (): Promise<Workspace[]> => [a, b]);
   const contains = vi.fn(
@@ -29,8 +30,9 @@ function fixture(saved: string | null = "A") {
     },
     display: (screen) => screens.push(screen),
     suspend,
+    verified,
   });
-  return { store, screens, list, contains, selection: () => saved, suspend, resume };
+  return { store, screens, list, contains, selection: () => saved, suspend, resume, verified };
 }
 it("初回に複数の候補があれば、所属名だけを出し、選択後は一覧を開く", async () => {
   const { store, selection, screens } = fixture(null);
@@ -308,4 +310,19 @@ it("再接続直後の確認から所属確認まで操作を保留し、サー�
     [[], []],
     [[], []],
   ]);
+});
+
+it("再接続できない間は保留した操作を進めず、最新の所属確認が成功したときだけ再開する", async () => {
+  const { store, verified, list } = fixture();
+  await store.open("/");
+  verified.mockClear();
+  await store.reconnect(async () => false);
+  expect(verified.mock.calls).toEqual([]);
+  const stale = deferredResult<Workspace[]>();
+  list.mockReturnValueOnce(stale.promise);
+  const first = store.refresh();
+  await store.reconnect();
+  stale.resolve([a, b]);
+  await first;
+  expect(verified.mock.calls).toEqual([[]]);
 });

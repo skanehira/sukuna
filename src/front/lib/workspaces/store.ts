@@ -16,7 +16,9 @@ export type WorkspaceDisplay = {
   reset: boolean;
   revision?: number;
   history?: HistoryEntry;
-  note?: string;
+  note?: { projectId: string; text: string };
+  sameScreen?: boolean;
+  pushHistory?: boolean;
 };
 type SavedProject = { project: string; note?: string };
 type Destination = {
@@ -25,6 +27,7 @@ type Destination = {
   reset: boolean;
   history?: HistoryEntry;
   saved?: SavedProject & { workspaceId: string };
+  navigation?: { push: boolean; state: HistoryEntry };
 };
 type Snapshot = { spaces: Workspace[]; selected: Workspace | null; failed: boolean };
 export type HistoryEntry = {
@@ -76,11 +79,13 @@ export function createWorkspaceStore({
   storage,
   display,
   suspend,
+  verified,
 }: {
   api: WorkspaceApi;
   storage: Pick<Storage, "getItem" | "setItem">;
-  display: (value: WorkspaceDisplay | null) => void;
+  display: (value: WorkspaceDisplay | null, temporary?: boolean) => void;
   suspend?: () => (() => void) | undefined;
+  verified?: () => void;
 }) {
   let state: TabState = { phase: "unselected", request: 0, failed: false };
   let snapshot: Snapshot = { spaces: [], selected: null, failed: false };
@@ -117,8 +122,10 @@ export function createWorkspaceStore({
   }
   const reconnects = new Set<() => void>();
   function finishChecks() {
-    resume?.();
+    const ready = resume;
     resume = undefined;
+    ready?.();
+    if (state.phase === "checking") return;
     reconnects.forEach((done) => done());
     reconnects.clear();
   }
@@ -145,10 +152,11 @@ export function createWorkspaceStore({
     const request = state.request;
     candidates++;
     const resuming = target === confirmed;
-    if (resuming) resume ??= suspend?.();
-    else if (!show && snapshot.selected) {
+    if (resuming || show) resume ??= suspend?.();
+    else if (snapshot.selected || confirmed) {
       publish([], null);
-      display(null);
+      if (event.type === "changed" || event.type === "request") display(null, true);
+      else display(null);
     }
     try {
       const spaces = await api.list();
@@ -165,7 +173,8 @@ export function createWorkspaceStore({
       const revision = space ? memberships.get(space.id)!.revision : 0;
       const next =
         moved && saved ? "/settings?project=" + encodeURIComponent(saved.project) : target.url;
-      const permitted = !!space && (await allowed(api, space, next, revision, target.history));
+      const requestedHistory = target.history ?? target.navigation?.state;
+      const permitted = !!space && (await allowed(api, space, next, revision, requestedHistory));
       const effect = send({ type: "response", request, selected: !!space });
       if (effect === "none") return;
       if (!space) {
@@ -186,7 +195,7 @@ export function createWorkspaceStore({
         !!confirmed && (confirmed.id !== space.id || confirmed.history?.revision !== revision);
       const reset = target.reset || !permitted || changed;
       const history = {
-        ...(permitted && !target.reset ? target.history : {}),
+        ...(permitted && !target.reset ? requestedHistory : {}),
         workspaceId: space.id,
         revision,
       };
@@ -202,12 +211,15 @@ export function createWorkspaceStore({
           reset,
           ...(revision ? { revision } : {}),
           ...(history.sukunaDepth !== undefined ? { history } : {}),
-          ...(moved && saved?.note ? { note: saved.note } : {}),
+          ...(permitted && target.navigation?.push ? { pushHistory: true } : {}),
+          ...(moved && saved?.note ? { note: { projectId: saved.project, text: saved.note } } : {}),
+          ...(resuming && permitted && target.id === space.id ? { sameScreen: true } : {}),
         });
     } catch {
       fail(request);
     } finally {
       if (request === state.request) finishChecks();
+      if (request === state.request && state.phase === "visible") verified?.();
     }
   }
   function refresh() {
@@ -249,11 +261,17 @@ export function createWorkspaceStore({
       storage.setItem(selectionKey, id);
       return verify({ type: "switch" }, { id, url: "/", reset: true });
     },
-    navigate(this: void, next: string, show: (url: string) => void, history?: HistoryEntry) {
+    navigate(
+      this: void,
+      next: string,
+      show: (url: string) => void,
+      history?: HistoryEntry,
+      navigation?: Destination["navigation"],
+    ) {
       operation++;
       return verify(
         { type: history ? "history" : "navigate" },
-        { id: destination.id, url: next, reset: false, history },
+        { id: destination.id, url: next, reset: false, history, navigation },
         show,
       );
     },
@@ -308,12 +326,17 @@ export function createWorkspaceStore({
       await refreshCandidates();
       return space;
     },
-    async save(id: string, write: () => Promise<string | SavedProject>, token = operation) {
+    async save(
+      id: string,
+      write: () => Promise<string | SavedProject>,
+      token = operation,
+      active = () => true,
+    ) {
       if (saving) return false;
       saving = true;
       try {
         const result = await write();
-        if (token !== operation) {
+        if (token !== operation || !active()) {
           if (state.phase === "visible") await refreshCandidates();
           return true;
         }
