@@ -65,7 +65,11 @@ function recordLines(
         ...(use?.event.type === "tool_use" ? { use: use.event } : {}),
         follows,
       });
-    } else lines = eventLines(event, id, cwd);
+    } else
+      lines = eventLines(event, id, cwd, null, false, undefined, {
+        openKey: null,
+        expandKey: null,
+      });
     const opening = withImageModal(lines, openImages).map((line): LineInfo =>
       line.id === resultSummaryId(event.seq)
         ? { ...line, open: () => toggle("results", event.seq) }

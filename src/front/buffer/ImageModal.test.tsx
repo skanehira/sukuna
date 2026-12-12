@@ -450,3 +450,119 @@ it("図を 1 回クリックすると閉じのフェンスの行へカーソル�
     opened: { urls, index: 0, kind: "diagram" },
   });
 });
+
+it("画像を閉じるキーをすべて外しても Esc の案内と操作は残る", async () => {
+  const { press, controller } = await mount([urls[0]], 0, [
+    { context: "image-modal", keys: "<Esc>", to: null },
+    { context: "image-modal", keys: "q", to: null },
+  ]);
+  expect(hint()).toBe("Esc 閉じる");
+  press("Escape");
+  expect(controller.snapshot().imageModal).toBeNull();
+});
+
+it("画像表示の xx の途中で背景を押すと、元のウィンドウの xx は最初の一打から受け取る", async () => {
+  const { controller, press } = await mount(urls, 1, [
+    { context: "image-modal", keys: "xx", to: { action: "image.next" } },
+    { context: "normal", keys: "xx", to: { action: "tree.toggle" } },
+  ]);
+  const initial = controller.snapshot().treeOpen;
+  press("x");
+  expect(controller.snapshot().prefix).toBe("x");
+  fireEvent.click(screen.getByRole("dialog"));
+  press("x");
+  expect(controller.snapshot().treeOpen).toBe(initial);
+  press("x");
+  expect(controller.snapshot().treeOpen).toBe(!initial);
+});
+
+it("添付画像で移動の途中に本文へ戻ると、入力欄の同じ移動キーの続きにはならない", async () => {
+  const { controller } = await mount(urls, 1, [
+    { context: "prompt-images", keys: "xx", to: { action: "prompt.image.next" } },
+    { context: "prompt", keys: "xx", to: { action: "win.up" } },
+  ]);
+  act(() => {
+    controller.closeImageModal();
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      pastedImages: [{ id: "a", url: urls[0] }],
+      submit() {},
+      close() {},
+    });
+  });
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  press("Escape");
+  await act(() => controller.run("win.down"));
+  press("x");
+  expect(controller.snapshot().prefix).toBe("x");
+  act(() => controller.focus("prompt"));
+  press("x");
+  expect(controller.snapshot().active).toBe("prompt");
+  press("x");
+  expect(controller.snapshot().active).toBe("main");
+});
+
+it("添付画像から本文へ戻る割り当てをすべて解除しても常設の Esc を案内する", async () => {
+  const { controller } = await mount(urls, 1, [
+    { context: "prompt-images", keys: "<C-w>k", to: null },
+    { context: "prompt-images", keys: "<Esc>", to: null },
+  ]);
+  act(() => {
+    controller.closeImageModal();
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      pastedImages: [{ id: "a", url: urls[0] }],
+      submit() {},
+      close() {},
+    });
+  });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await act(() => controller.run("win.down"));
+  expect(screen.getByText(/^h l 選ぶ/).textContent).toBe(
+    "h l 選ぶ　d 外す　Enter 開く　Esc 本文へ",
+  );
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.getByRole("textbox", { name: "指示" })).toHaveFocus();
+});
+
+it("画像表示、添付画像と入力欄の移動は未知の打鍵で中断し、Shift だけでは続けられる", async () => {
+  const { controller, press } = await mount(urls, 0, [
+    { context: "image-modal", keys: "xx", to: { action: "image.next" } },
+    { context: "prompt-images", keys: "xx", to: { action: "prompt.image.prev" } },
+    { context: "prompt", keys: "xx", to: { action: "win.up" } },
+  ]);
+  const type = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  for (const key of ["x", "PageDown", "x"]) press(key);
+  expect(controller.snapshot().imageModal?.index).toBe(0);
+  press("Shift");
+  press("x");
+  expect(controller.snapshot().imageModal?.index).toBe(1);
+  act(() => {
+    controller.closeImageModal();
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      pastedImages: urls.map((url, id) => ({ id: String(id), url })),
+      submit() {},
+      close() {},
+    });
+  });
+  type("Escape");
+  await act(() => controller.run("win.down"));
+  for (const key of ["x", "PageDown", "x"]) type(key);
+  expect(controller.snapshot().promptImage).toBe("2");
+  type("Shift");
+  type("x");
+  expect(controller.snapshot().promptImage).toBe("1");
+  type("Escape");
+  for (const key of ["x", "PageDown", "x"]) type(key);
+  expect(controller.snapshot().active).toBe("prompt");
+  type("Shift");
+  type("x");
+  expect(controller.snapshot().active).toBe("main");
+});

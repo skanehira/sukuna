@@ -3,6 +3,27 @@ import type { ActionInfo } from "../buffer/keymap/registry";
 import type { MessageResult } from "./conversation/types";
 
 export const timelineActions = {
+  task: {
+    name: "timeline.task",
+    label: "タスクの詳細を開く",
+    group: "そのほか",
+    where: "タイムライン",
+    views: ["timeline"],
+  },
+  continue: {
+    name: "timeline.continue",
+    label: "続きを依頼する",
+    group: "そのほか",
+    where: "タイムライン",
+    views: ["timeline"],
+  },
+  consult: {
+    name: "timeline.consult",
+    label: "このタスクについて相談する",
+    group: "そのほか",
+    where: "タスクの詳細",
+    views: ["timeline-task"],
+  },
   open: { name: "timeline.open", label: "タイムラインを開く", where: "共通", group: "そのほか" },
   next: {
     name: "timeline.next",

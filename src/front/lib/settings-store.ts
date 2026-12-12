@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { defaultLeader } from "../../shared/settings/key-notation";
 import {
   keymapSchema,
   type KeymapConfig,
@@ -21,7 +22,7 @@ type SettingsRead = Settings & { keymapRevision?: string };
 type ReadPurpose = "open" | "save" | "restore" | "keymap" | "initial-keymap";
 type SettingsApi = {
   load(): Promise<SettingsRead>;
-  replace(entries: KeymapEntry[], revision?: string): Promise<KeymapConfig | null>;
+  replace(entries: KeymapEntry[], revision?: string, leader?: string): Promise<KeymapConfig | null>;
   saveHarness(repository: string | null): Promise<void>;
   refreshHarness(repository: string): Promise<HarnessView>;
 };
@@ -41,14 +42,14 @@ export function createSettingsApi(fetcher: typeof fetch): SettingsApi {
       const revision = response.headers.get("X-Keymap-Revision");
       return revision === null ? settings : { ...settings, keymapRevision: revision };
     },
-    async replace(entries, revision) {
+    async replace(entries, revision, leader = defaultLeader) {
       const response = await fetcher("/api/settings/keymap", {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
           ...(revision === undefined ? {} : { "If-Match": revision }),
         },
-        body: JSON.stringify({ entries }),
+        body: JSON.stringify({ leader, entries }),
       });
       if (revision !== undefined && response.status === 412) return null;
       return keymapSchema.parse(await body(response, "キーの割り当てを保存できませんでした。"));
@@ -177,11 +178,12 @@ export function createSettingsStore(
   };
   const refresh = () => {
     transition({ type: "external" });
-    return readSettings("caller");
+    return writes > 0 ? readLatest("open") : readSettings("caller");
   };
   const refreshInBackground = () => {
     transition({ type: "external" });
-    void readSettings("background").catch(() => {});
+    if (writes > 0) refreshAfterWrite = true;
+    else void readSettings("background").catch(() => {});
   };
   const readLatest = (source: ReadPurpose) => {
     const result = new Promise<SettingsRead>((resolve) => {
@@ -201,7 +203,7 @@ export function createSettingsStore(
     if (previous.kind !== manual.kind) emit();
     return readLatest("open");
   };
-  const keymap: KeymapPort = {
+  const keymap = {
     load: async () => savedKeymap ?? (await readLatest("initial-keymap")).keymap,
     async loadLatest() {
       const settings = await readLatest("keymap");
@@ -210,15 +212,17 @@ export function createSettingsStore(
         : { ...settings.keymap, revision: settings.keymapRevision };
     },
     subscribe,
-    async replace(entries, revision) {
+    async replace(entries: KeymapEntry[], revision?: string, leader?: string) {
       refreshAfterWrite ||= pendingRead !== undefined;
       pendingRead = undefined;
       ++writes;
       try {
         const keymap =
-          revision === undefined
-            ? await api.replace(entries)
-            : await api.replace(entries, revision);
+          leader !== undefined
+            ? await api.replace(entries, revision, leader)
+            : revision === undefined
+              ? await api.replace(entries)
+              : await api.replace(entries, revision);
         if (keymap === null) return null;
         savedKeymap = keymap;
         if (current) current = { ...current, keymap };
@@ -231,7 +235,7 @@ export function createSettingsStore(
         }
       }
     },
-  };
+  } satisfies KeymapPort;
   const saveHarness = async (repository: string | null) => {
     ++pendingHarnessSaves;
     emit();

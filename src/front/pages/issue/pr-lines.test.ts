@@ -367,6 +367,15 @@ describe("差分の行", () => {
 
     const data = { ...base, files: [longFile(26)] };
     const folded = rows(data);
+    const foldHint = (openKey: string | null, expandKey: string | null) =>
+      prLines(data, { github: true, merged: false, expanded: new Set(), openKey, expandKey }).find(
+        (line) => line.hiddenDiffPositions,
+      )?.text;
+    expect([foldHint("O", "Z"), foldHint(null, "Z"), foldHint(null, null)]).toEqual([
+      "残り 16 行 (O か Z で開く)",
+      "残り 16 行 (Z で開く)",
+      "残り 16 行",
+    ]);
     expect(folded.filter((line) => line.kind === "add")).toHaveLength(10);
     expect(folded.some((line) => line.text === "残り 16 行 (Enter か zo で開く)")).toBe(true);
     const expanded = prLines(data, { github: true, merged: false, expanded: new Set([file.path]) });
@@ -382,4 +391,14 @@ describe("差分の行", () => {
     );
     expect(mergePrompt(0)).toBe("merge を許可しますか?");
   });
+});
+
+it("差分が大きすぎるときは変更後のターミナルのキーを案内する", () => {
+  const lines = prLines(
+    { ...base, diffTooLarge: true },
+    { github: true, merged: false, expanded: new Set(), terminalKey: ", g" },
+  );
+  expect(
+    lines.filter((row) => row.text.startsWith("差分が大きすぎて")).map((row) => row.text),
+  ).toEqual(["差分が大きすぎて GitHub から取得できません。, g のターミナルで確かめてください"]);
 });

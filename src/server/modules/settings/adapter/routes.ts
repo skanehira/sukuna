@@ -38,7 +38,7 @@ export function createSettingsRoutes(deps: SettingsDependencies) {
         400,
       );
     try {
-      const saved = saveKeymap(parsed.data.entries, deps, c.req.header("If-Match"));
+      const saved = saveKeymap(parsed.data, deps, c.req.header("If-Match"));
       return saved === null
         ? c.json(
             { error: { code: "keymap_changed", message: "キーの割り当てが変更されました。" } },

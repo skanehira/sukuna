@@ -1,8 +1,9 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useContext, useMemo, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: ストック一覧のキーを登録し閉じると解除する
 import { useEffect } from "react";
 import type { PublishResponse } from "../../../shared/api/pr";
-import type { BufferController } from "../../buffer/controller";
+import { firstKeys } from "../../buffer/hints";
+import { BufferControllerContext, type BufferController } from "../../buffer/controller";
 import type { Quote, StockItem } from "../../../shared/stock";
 import { providerNames } from "../../../shared/provider";
 import { Frame } from "../../buffer/Frame";
@@ -37,6 +38,8 @@ export function StockWindow({
   showSentInstructions?: boolean;
 }) {
   const state = useSyncExternalStore(stock.subscribe, stock.snapshot, stock.snapshot);
+  const owner = useContext(BufferControllerContext)!;
+  const bindings = useSyncExternalStore(owner.subscribe, owner.bindingSnapshot);
   const controller = publication?.controller;
   const publish = publication?.publish;
   useEffect(() => {
@@ -125,11 +128,17 @@ export function StockWindow({
     ]);
     if (state.errors.stock) rows.push({ kind: "note", text: firstLine(state.errors.stock) });
     else if (!state.loaded.stock) rows.push({ kind: "skeleton", text: "読み込み中" });
-    else if (!visible.length)
-      rows.push(
-        { kind: "note", text: "この会話のストックはありません。" },
-        { kind: "note", text: "箇所を選び、Space q で質問、Space c で指示を書きます。" },
-      );
+    else if (!visible.length) {
+      const question = firstKeys(bindings, "visual", "stock.question");
+      const instruction = firstKeys(bindings, "visual", "stock.instruct");
+      const hints = [
+        question && `${question} で質問`,
+        instruction && `${instruction} で指示`,
+      ].filter(Boolean);
+      rows.push({ kind: "note", text: "この会話のストックはありません。" });
+      if (hints.length)
+        rows.push({ kind: "note", text: `箇所を選び、${hints.join("、")}を書きます。` });
+    }
     const destination = state.destination ?? {};
     const provider = destination.provider ? providerNames[destination.provider] : undefined;
     if (items.length)
@@ -156,7 +165,7 @@ export function StockWindow({
         },
       );
     return rows;
-  }, [state, stock, title, jump, showSentInstructions]);
+  }, [state, stock, title, jump, showSentInstructions, bindings]);
   return (
     <Frame title={`ストック: ${title}`} side="right">
       <ItemWindow

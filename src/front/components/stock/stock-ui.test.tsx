@@ -1,7 +1,9 @@
+import { findConflicts } from "../../buffer/keymap/conflicts";
+import { helpLines } from "../../buffer/help-lines";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { expect, it, vi } from "vite-plus/test";
-import type { StockItem, Thread } from "../../../shared/stock";
+import type { StockItem, StockSendResponse, Thread } from "../../../shared/stock";
 import type { ServerMessage } from "../../../shared/ws";
 import { Buffer } from "../../buffer/Buffer";
 import { Frame } from "../../buffer/Frame";
@@ -15,7 +17,8 @@ import { markdownPreview } from "../../lib/files/markdown-decorations";
 import type { StockApi } from "../../lib/stock/api";
 import { conversationSource, fileSource } from "../../lib/stock/quote";
 import { createStockWorkspace } from "../../lib/stock/workspace";
-import { lineView } from "../../items/item-window.test-support";
+import { deferred } from "../../deferred.test-support";
+import { cursorText, itemWindow, lineView } from "../../items/item-window.test-support";
 
 const conversationLines: LineInfo[] = [
   { kind: "text", text: "abcd", seq: 1, seqLine: 0 },
@@ -69,7 +72,10 @@ async function fixture(
       items = [restored];
       return restored;
     }),
-    send: vi.fn(async () => ({ instructions: { count: 0, delivery: null }, questions: [] })),
+    send: vi.fn<StockApi["send"]>(async () => ({
+      instructions: { count: 0, delivery: null },
+      questions: [],
+    })),
     propose: vi.fn<StockApi["propose"]>(async () => null),
     close: vi.fn(async () => ({ id: "thread", closedAt: 100 })),
     finish: vi.fn(async () => ({ item: items[0], thread: { id: "thread", closedAt: 100 } })),
@@ -515,6 +521,56 @@ const stockSeed = (id: string, text: string, start: number, end = start): StockI
     start: { seq: 1, line: start, col: 0 },
     end: { seq: 1, line: end, col: 4 },
   },
+});
+
+async function openStockForSend() {
+  const instruction = stockSeed("i", "残す指示", 1);
+  const f = await fixture(conversationLines, "conversation", [
+    { ...stockSeed("q", "質問", 0), kind: "question" },
+    instruction,
+  ]);
+  const sending = deferred<StockSendResponse>();
+  f.api.send.mockReturnValueOnce(sending.promise);
+  f.focus(0, 0);
+  await f.press(" ", "l");
+  const requests = () => f.api.send.mock.calls.map(([, body]) => body.kinds);
+  return { f, instruction, sending, requests };
+}
+
+it("ストックの質問を送信中に 3 番を Enter で選んでも、完了後の Enter はカーソルの質問だけを送る", async () => {
+  const { f, instruction, sending, requests } = await openStockForSend();
+  try {
+    await f.press("2", "Enter");
+    await f.press("3", "Enter");
+    await f.update([instruction]);
+    await act(async () =>
+      sending.resolve({
+        instructions: { count: 0, delivery: null },
+        questions: [{ stockId: "q", ok: true, threadId: "t" }],
+      }),
+    );
+    expect(cursorText(itemWindow())).toBe("2  質問だけ送る (0 件)");
+    await f.press("Enter");
+    expect(requests()).toEqual(["questions", "questions"]);
+  } finally {
+    f.close();
+  }
+});
+
+it("ストックの送信キーで送信中は番号でも別の送信キーでも重ねず、失敗後は送り直せる", async () => {
+  const { f, sending, requests } = await openStockForSend();
+  try {
+    await f.press(" ", "s", "q");
+    await f.press("3", "Enter");
+    await f.press(" ", "s", "a");
+    expect(requests()).toEqual(["questions"]);
+    await act(async () => sending.reject(new Error("送信できませんでした")));
+    expect(f.controller.snapshot().notice?.message).toBe("送信できませんでした");
+    await f.press(" ", "s", "c");
+    expect(requests()).toEqual(["questions", "instructions"]);
+  } finally {
+    f.close();
+  }
 });
 
 async function openThread(
@@ -1587,4 +1643,46 @@ it("開始タグと見出しに別の印があると、見出しの Enter は表
   } finally {
     f.close();
   }
+});
+
+it("ストックの質問と指示のヘルプは送信できる表示に限り、拒否する表示でもキーの重なりを検出する", async () => {
+  const f = await fixture();
+  const { controller } = f;
+  const rows = helpLines(controller.entries(), controller.actions, controller.commands).filter(
+    (line) => ["stock.question", "stock.instruct"].includes(line.cols?.[2] ?? ""),
+  );
+  expect(rows.map((line) => [line.cols![2], line.cols![3]])).toEqual(
+    ["stock.question", "stock.instruct"].map((name) => [
+      name,
+      "会話・ファイル・設計・差分・ターミナル",
+    ]),
+  );
+  act(() => {
+    controller.actions.declareHelp([
+      {
+        name: "subagent.only",
+        label: "詳細",
+        group: "そのほか",
+        where: "サブエージェント",
+        views: ["subagent"],
+      },
+      ...["files.diff-question", "files.diff-instruct"].map((name) => ({
+        name,
+        label: name,
+        group: "そのほか" as const,
+        where: "差分",
+        views: ["file-changes"],
+      })),
+    ]);
+  });
+  expect(
+    ["<Space>q", "<Space>c"].map((keys) =>
+      findConflicts(
+        controller.entries(),
+        { keys, context: "normal", to: { action: "subagent.only" } },
+        controller.actions,
+      ).map((entry) => entry.to),
+    ),
+  ).toEqual([[{ action: "stock.question" }], [{ action: "stock.instruct" }]]);
+  f.close();
 });

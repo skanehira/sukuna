@@ -12,7 +12,7 @@ import {
   type PastedImage,
   type PromptSpec,
 } from "./controller";
-import { resolveHints } from "./hints";
+import { firstKeys, resolveHints } from "./hints";
 import { applyVim, vimMode } from "./keymap/apply-vim";
 import { pasteClipboard } from "./clipboard";
 import { displayKeys, eventKey } from "./keymap/notation";
@@ -37,6 +37,8 @@ import { CandidateWindow } from "../ime/CandidateWindow";
 import {
   createPromptIme,
   promptImeExtension,
+  imeKeyAction,
+  type ImePhase,
   type ImeStatus,
   type PromptIme,
 } from "../ime/prompt-ime";
@@ -95,16 +97,6 @@ function completionKeyHints(entries: KeymapEntry[]): string {
     .filter(Boolean)
     .join("　");
 }
-function firstKeys(entries: KeymapEntry[], context: KeymapEntry["context"], action: string) {
-  const entry = entries.find(
-    (candidate) =>
-      candidate.context === context &&
-      candidate.to !== null &&
-      "action" in candidate.to &&
-      candidate.to.action === action,
-  );
-  return entry ? displayKeys(entry.keys) : null;
-}
 function imeWindowHints(entries: KeymapEntry[], model: CandidateWindowModel): string {
   const keys = (...actions: string[]) =>
     actions
@@ -158,19 +150,60 @@ function withoutLineBreaks(transaction: Transaction): TransactionSpec | readonly
     { changes: breaks.map(({ index }) => ({ from: index, to: index + 1 })), sequential: true },
   ];
 }
-function insertHint(spec: PromptSpec, listing: boolean): string {
-  const quick = `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}`;
-  if (!spec.singleLine) return `Esc Normal へ　${quick}`;
-  return ["Esc Normal へ", listing ? null : `Enter ${spec.verb}`, spec.interrupt ? quick : null]
+function cursorLine(state: EditorState) {
+  if (state.doc.lines === 1) return "only";
+  const line = state.doc.lineAt(state.selection.main.head).number;
+  return line === 1 ? "first" : line === state.doc.lines ? "last" : "middle";
+}
+function promptAction(
+  action: string | undefined,
+  spec: PromptSpec,
+  mode: string,
+  line: ReturnType<typeof cursorLine>,
+) {
+  if (mode.startsWith("VISUAL")) return;
+  if (action === "prompt.submit" && mode !== "NORMAL" && !spec.singleLine) return;
+  if (action === "prompt.prev" && line !== "first" && line !== "only") return;
+  if (action === "prompt.next" && line !== "last" && line !== "only") return;
+  return action;
+}
+function promptMove(action: string | undefined, spec: PromptSpec | null) {
+  if (action === "prompt.prev" && spec?.prev) return "prev";
+  if (action === "prompt.next" && spec?.next) return "next";
+}
+function activeCompletion(action: string | undefined, answer?: CompletionAnswer) {
+  if (
+    answer &&
+    (action === "prompt.completion.close" || (answer.kind === "items" && answer.items.length))
+  )
+    return action;
+}
+function promptHints(entries: KeymapEntry[], spec: PromptSpec, insert: boolean, escape: boolean) {
+  const submit = firstKeys(entries, "prompt", "prompt.submit");
+  const quick = firstKeys(entries, "prompt", "prompt.interrupt");
+  return [
+    insert && escape && "Esc Normal へ",
+    submit && `${submit} ${spec.verb}`,
+    quick &&
+      ((insert && !spec.singleLine) || spec.interrupt) &&
+      `${quick} ${spec.interruptVerb ?? spec.verb}`,
+    !insert && `Esc ${promptCloseHint(spec)}`,
+  ]
     .filter(Boolean)
     .join("　");
 }
-const promptImageHints: [string, string][] = [
-  ["h l", "選ぶ"],
-  ["prompt.image.delete", "外す"],
-  ["prompt.image.open", "開く"],
-  ["win.up", "本文へ"],
-];
+function promptImageHints(entries: KeymapEntry[]): [string, string][] {
+  const move = ["prompt.image.prev", "prompt.image.next"]
+    .map((action) => firstKeys(entries, "prompt-images", action))
+    .filter(Boolean)
+    .join(" ");
+  return [
+    ...(move ? [[move, "選ぶ"] as [string, string]] : []),
+    ["prompt.image.delete", "外す"],
+    ["prompt.image.open", "開く"],
+    [firstKeys(entries, "prompt-images", "win.up") ? "win.up" : "prompt.image.leave", "本文へ"],
+  ];
+}
 function hintText(
   controller: BufferController,
   hints: [string, string][],
@@ -199,8 +232,12 @@ export function PromptEditor({
   const imePlacer = useRef<(element: HTMLDivElement | null) => void>(() => {});
   const imePicker = useRef<(index: number) => void>(() => {});
   const [imeStatus, setImeStatus] = useState<ImeStatus>("off");
+  const [imePhase, setImePhase] = useState<ImePhase>("idle");
   const [imeWindow, setImeWindow] = useState<CandidateWindowModel | null>(null);
   const [mode, setMode] = useState("INSERT");
+  const [line, setLine] = useState<ReturnType<typeof cursorLine>>(() =>
+    controller.promptText().includes("\n") ? "last" : "only",
+  );
   const [completion, setCompletion] = useState<{
     answer: CompletionAnswer;
     selected: number;
@@ -317,7 +354,7 @@ export function PromptEditor({
     picker.current = acceptItem;
     const completionKey = (token: string): boolean => {
       if (!shown || !cm.state.vim?.insertMode) return false;
-      const action = controller.completionAction(token);
+      const action = activeCompletion(controller.completionAction(token), shown.answer);
       if (action === "prompt.completion.close") {
         if (shown.word.whole) wholeClosed = true;
         else closedFrom = shown.word.from;
@@ -367,6 +404,8 @@ export function PromptEditor({
             "&.cm-focused": { outline: "none" },
           }),
           EditorView.updateListener.of((update) => {
+            if (update.docChanged || update.selectionSet || update.focusChanged)
+              setLine(cursorLine(update.state));
             if (update.docChanged) {
               if (!keepingClosed) wholeClosed = false;
               const text = update.state.doc.toString();
@@ -402,10 +441,11 @@ export function PromptEditor({
           action: (keys) => controller.imeAction(keys),
           insertMode: () => vimMode(view) === "INSERT",
           notify: controller.notify,
-          changed: (status, window) => {
+          changed: (status, window, phase) => {
             if (destroyed) return;
             if (controller.snapshot().ime !== status) controller.update({ ime: status });
             setImeStatus(status);
+            setImePhase(phase);
             setImeWindow(window);
             if (window) measureIme();
             refreshCompletion();
@@ -438,6 +478,16 @@ export function PromptEditor({
       if (event.isComposing || controller.snapshot().confirmation) return;
       const token = eventKey(event);
       const state = cm.state.vim;
+      const action =
+        token && !controller.snapshot().prefix && !state?.expectLiteralNext
+          ? promptAction(
+              controller.contextAction("prompt", token),
+              spec,
+              vimMode(view),
+              cursorLine(view.state),
+            )
+          : undefined;
+      const move = promptMove(action, controller.snapshot().prompt);
       let consumed = false;
       if (ime?.receive(event, token)) {
         consumed = true;
@@ -449,33 +499,41 @@ export function PromptEditor({
         else {
           controller.closePrompt(view.state.doc.toString());
         }
-      } else if (token === "<CR>" || token === "<A-CR>" || token === "<C-CR>") {
+      } else if (token === "<CR>" && state?.insertMode && !spec.singleLine) {
         consumed = true;
-        const quick = token !== "<CR>";
-        if (state?.insertMode && !quick && !spec.singleLine)
-          view.dispatch({
-            changes: {
-              from: view.state.selection.main.from,
-              to: view.state.selection.main.to,
-              insert: "\n",
-            },
-            selection: { anchor: view.state.selection.main.from + 1 },
-            scrollIntoView: true,
-          });
-        else if (!state?.visualMode && !submitting) {
+        view.dispatch({
+          changes: {
+            from: view.state.selection.main.from,
+            to: view.state.selection.main.to,
+            insert: "\n",
+          },
+          selection: { anchor: view.state.selection.main.from + 1 },
+          scrollIntoView: true,
+        });
+      } else if (action === "prompt.interrupt" || action === "prompt.submit") {
+        consumed = true;
+        if (!submitting && !event.repeat) {
           submitting = true;
-          void controller.submitPrompt(view.state.doc.toString(), quick).then(() => {
-            submitting = false;
-          });
+          void controller
+            .submitPrompt(view.state.doc.toString(), action === "prompt.interrupt")
+            .then(() => {
+              submitting = false;
+            });
         }
-      } else if (token === "<Up>" || token === "<Down>") {
-        const current = controller.snapshot().prompt;
-        const move = token === "<Up>" ? current?.prev : current?.next;
-        const line = view.state.doc.lineAt(view.state.selection.main.head).number;
-        if (move && !state?.visualMode && line === (token === "<Up>" ? 1 : view.state.doc.lines)) {
-          consumed = true;
-          void controller.movePrompt(token === "<Up>" ? "prev" : "next", view.state.doc.toString());
-        }
+      } else if (move) {
+        consumed = true;
+        void controller.movePrompt(move, view.state.doc.toString());
+      } else if (
+        (token === "<Tab>" || token === ":") &&
+        !state?.insertMode &&
+        (state?.expectLiteralNext ||
+          controller.snapshot().prefix ||
+          (!state?.visualMode &&
+            controller
+              .matchKeys("prompt", "prompt", controller.snapshot().prefix + token, true)
+              .matches.some(({ to }) => to && "action" in to && to.action.startsWith("win."))))
+      ) {
+        return;
       } else if (token === "<Tab>" || (spec.tab && event.key === "Tab")) {
         consumed = true;
         spec.tab?.(event.shiftKey);
@@ -494,7 +552,7 @@ export function PromptEditor({
           },
           notify: controller.notify,
         });
-      } else if (token === ":" && !state?.insertMode) {
+      } else if (token === ":" && !state?.insertMode && !controller.snapshot().prefix && !action) {
         consumed = true;
         controller.openCommand();
       }
@@ -567,6 +625,54 @@ export function PromptEditor({
       view.destroy();
     };
   }, [controller]);
+  const insert = mode === "INSERT" || mode === "REPLACE";
+  const imeUses = (key: string) =>
+    mode === "INSERT" &&
+    controller.options.ime &&
+    (imeKeyAction(imeStatus, imePhase, controller.imeAction(key)) ||
+      (imeStatus !== "off" && (key === "<lt>" || /^[!-~]$/.test(key))));
+  const available = (key: string) =>
+    !imeUses(key) &&
+    !(insert && activeCompletion(controller.completionAction(key), completion?.answer));
+  const entries = controller.entries();
+  const promptEntries = entries.filter(
+    ({ context, keys, to }) =>
+      context === "prompt" &&
+      to &&
+      "action" in to &&
+      promptAction(to.action, spec, mode, line) &&
+      available(keys),
+  );
+  const previous = firstKeys(promptEntries, "prompt", "prompt.prev");
+  const clipboard = controller.options.clipboard;
+  const commandPaste = clipboard?.mac && !clipboard.secure;
+  const paste = commandPaste ? "<M-v>" : "<C-v>";
+  const availableForInput = (key: string) => {
+    if (!available(key)) return false;
+    const action = promptAction(controller.contextAction("prompt", key), spec, mode, line);
+    return action !== "prompt.interrupt" && action !== "prompt.submit" && !promptMove(action, spec);
+  };
+  const toggle = controller.options.ime && firstKeys(entries, "prompt-ime", "prompt.ime.toggle");
+  const hints = [
+    mode.startsWith("VISUAL")
+      ? "Esc Normal へ"
+      : promptHints(promptEntries, spec, insert, available("<Esc>")),
+    ...(insert && spec.completion
+      ? spec.completion.sources.map((source) =>
+          "char" in source && availableForInput(source.char)
+            ? `${source.char} ${source.name}`
+            : null,
+        )
+      : []),
+    toggle &&
+      mode === "INSERT" &&
+      `${toggle} ${imeStatus === "off" ? "日本語入力" : "日本語入力を止める"}`,
+    spec.paste &&
+      insert &&
+      availableForInput(paste) &&
+      `${commandPaste ? "Cmd+V" : "Ctrl+v"} 貼り付け`,
+    spec.prevHint && previous && `${previous} ${spec.prevHint}`,
+  ];
   return (
     <div
       ref={frame}
@@ -584,7 +690,7 @@ export function PromptEditor({
         <CompletionWindow
           answer={completion.answer}
           selected={completion.selected}
-          keys={completionKeyHints(controller.entries())}
+          keys={completionKeyHints(entries.filter(({ keys }) => !imeUses(keys)))}
           place={(element) => placer.current(element)}
           pick={(index) => picker.current(index)}
         />
@@ -629,22 +735,8 @@ export function PromptEditor({
       ) : null}
       <div className="px-3 pb-2 text-xs text-muted">
         {selectedImage !== null
-          ? hintText(controller, promptImageHints, "prompt-images")
-          : mode === "INSERT" || mode === "REPLACE"
-            ? insertHint(spec, completion?.answer.kind === "items")
-            : `Enter ${spec.verb}　${spec.interrupt ? `Ctrl+Enter ${spec.interruptVerb ?? spec.verb}　` : ""}Esc ${promptCloseHint(spec)}`}
-        {spec.completion && selectedImage === null && (mode === "INSERT" || mode === "REPLACE")
-          ? spec.completion.sources
-              .map((source) => ("char" in source ? `　${source.char} ${source.name}` : ""))
-              .join("")
-          : null}
-        {controller.options.ime && selectedImage === null && mode === "INSERT"
-          ? `　${firstKeys(controller.entries(), "prompt-ime", "prompt.ime.toggle") ?? ""} ${imeStatus === "off" ? "日本語入力" : "日本語入力を止める"}`
-          : null}
-        {spec.paste && (mode === "INSERT" || mode === "REPLACE")
-          ? `　${controller.options.clipboard?.mac && !controller.options.clipboard.secure ? "Cmd+V" : "Ctrl+v"} 貼り付け`
-          : null}
-        {spec.prevHint && selectedImage === null ? `　↑ ${spec.prevHint}` : null}
+          ? hintText(controller, promptImageHints(controller.entries()), "prompt-images")
+          : hints.filter(Boolean).join("　")}
         {spec.images ? (
           <span className="ml-4 text-accent">画像 {spec.images} 件 (送信時に一緒に送る)</span>
         ) : null}

@@ -2,7 +2,9 @@ import { paragraphParts } from "./markdown-paragraphs";
 import { timelineLines } from "../components/timeline-pane";
 import { prLines } from "../pages/issue/pr-lines";
 import { base } from "../pages/issue/pr.test-support";
+import { deferred } from "../deferred.test-support";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { BufferHandle } from "../buffer/Buffer";
 import { BufferController } from "../buffer/controller";
@@ -356,6 +358,45 @@ describe("部品のウィンドウのメニューの行", () => {
       cursor: cursorText(window),
       mode: controller.snapshot().mode,
     }).toEqual({ selected: ["上の行", "1  送る"], cursor: "1  送る", mode: "VISUAL LINE" });
+  });
+
+  it("開く先のない見出しをダブルクリックしても隣のボタンを実行せず、開く先のある見出しはその行を開く", async () => {
+    const user = userEvent.setup();
+    const opened = vi.fn();
+    const confirmed = vi.fn();
+    setup([
+      { kind: "menu", text: "戻る", open: confirmed },
+      { kind: "heading", text: "操作" },
+      { kind: "menu", text: "確定する", open: confirmed },
+      { kind: "heading", text: "詳細", target: { url: "/detail" }, open: opened },
+    ]);
+
+    await user.dblClick(screen.getByText("操作"));
+    expect(confirmed).not.toHaveBeenCalled();
+    await user.dblClick(screen.getByText("詳細"));
+
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it("番号を打ちかけてもクリックしたボタンだけを実行し、行を押すと打ちかけの列も消える", async () => {
+    const allow = vi.fn();
+    const deny = vi.fn();
+    const { window } = setup([
+      { kind: "menu", text: "許可する", open: allow },
+      { kind: "menu", text: "拒否する", open: deny },
+      text("本文"),
+    ]);
+    press(window, "1");
+    const second = itemRows(window)[1];
+    fireEvent.mouseDown(second);
+    fireEvent.click(second, { detail: 1 });
+    await flush();
+    expect([allow.mock.calls.length, deny.mock.calls.length]).toEqual([0, 1]);
+
+    press(window, "g");
+    fireEvent.mouseDown(itemRows(window)[2]);
+    press(window, "g");
+    expect(cursorText(window)).toBe("本文");
   });
 
   it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
@@ -1150,6 +1191,55 @@ const fieldLine = (field: FieldDef): LineInfo => ({
 });
 
 describe("値の欄", () => {
+  it("値をダブルクリックして編集し、欄内で単語をダブルクリックしても書きかけの値を保存できる", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn(async () => {});
+    setup([fieldLine(textField)], { onFieldSave: save });
+
+    await user.dblClick(screen.getByText("shop"));
+    const input = screen.getByRole("textbox", { name: "名前" });
+    await user.type(input, " api");
+    await user.dblClick(input);
+    await user.keyboard("{Enter}");
+
+    expect(save.mock.calls).toEqual([["project.name", "shop api"]]);
+  });
+
+  it("値の欄に入る前の g は閉じた後に続かず、選択肢の中の gg は先頭を選べる", async () => {
+    const save = vi.fn(async () => {});
+    const { window } = setup([text("先頭"), fieldLine(choiceField)], { onFieldSave: save });
+
+    press(window, "jg<CR>Ggg<CR>");
+    await flush();
+    press(window, "g");
+
+    expect(save.mock.calls).toEqual([["project.permission", "bypassPermissions"]]);
+    expect(cursorText(window)).toBe("許可の扱い  確認しない (bypassPermissions)");
+  });
+
+  it("番号で開いた確認を中止すると、確認前の g は次の g に続かない", () => {
+    const { window, controller } = setup([
+      text("先頭"),
+      { kind: "menu", text: "削除する", action: "remove" },
+    ]);
+    act(() => {
+      controller.actions.register({
+        name: "remove",
+        label: "削除する",
+        where: "一覧",
+        group: "そのほか",
+        confirm: "削除しますか?",
+        run: vi.fn(),
+      });
+    });
+
+    press(window, "g1<CR>");
+    expect(screen.getByLabelText("操作の確認").textContent).toBe("削除しますか? (y / n)");
+    press(window, "ng");
+
+    expect(cursorText(window)).toBe("1  削除する");
+  });
+
   it("数の欄で Ctrl+a を 3 回続けて押すと、値が 3 増えて出て、最後に押してから 500 ミリ秒後に保存が 1 回だけ呼ばれる。max の値では増えない", async () => {
     vi.useFakeTimers();
     const save = vi.fn(async () => {});
@@ -2241,4 +2331,187 @@ describe("部品のウィンドウでの節の表示と移動", () => {
     press(window, "jyykVjjy");
     expect(write.mock.calls).toEqual([["<details>\n<summary>題</summary>"], [source]]);
   });
+});
+
+it("範囲選択中は通常操作の長い列より選択の完全一致を案内し、変更後は g の続きを破棄する", async () => {
+  const { controller, window } = setup([text("先頭"), text("次")]);
+  const run = vi.fn();
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      leader: ",",
+      entries: [
+        { context: "visual", keys: "<Leader>Q", to: { action: "stock.question" } },
+        { context: "normal", keys: "<Leader>Qz", to: { action: "back" } },
+      ],
+    }),
+    subscribe: () => () => {},
+    save: vi.fn(),
+  };
+  let stop!: () => void;
+  await act(async () => {
+    controller.actions.register({
+      name: "stock.question",
+      label: "質問",
+      run,
+      where: "一覧",
+      group: "会話",
+    });
+    stop = controller.start();
+  });
+  press(window, "jV,");
+  expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+    ",q 質問m ツリーを開く・閉じるQ 質問",
+  );
+  press(window, "Q");
+  expect(run).toHaveBeenCalledTimes(1);
+  press(window, "g");
+  await act(() => controller.command("map R back"));
+  press(window, "g");
+  expect(cursorText(window)).toBe("次");
+  stop();
+});
+
+it("同じ一覧への再フォーカスなら回数を保ち、入力欄への移動では g の続きを破棄する", () => {
+  const { controller, window } = setup([text("先頭"), text("中"), text("末尾")]);
+  press(window, "2");
+  act(() => controller.focus("main"));
+  press(window, "j");
+  expect(cursorText(window)).toBe("末尾");
+  press(window, "g");
+  act(() =>
+    controller.openPrompt({
+      label: "編集",
+      target: "一覧",
+      verb: "保存",
+      submit: vi.fn(),
+      close: vi.fn(),
+    }),
+  );
+  act(() => controller.closePrompt());
+  press(window, "g");
+  expect(cursorText(window)).toBe("末尾");
+});
+
+it("範囲選択の取り込みを変更すると旧キーと通常の開くは取り込まず、新キーと番号付き Enter は選択行を渡す", async () => {
+  const action = "github-import.selected";
+  const { controller, window } = setup([
+    { ...text("42"), action },
+    { ...text("43"), action },
+    { kind: "menu", text: "取り込む", action },
+  ]);
+  const run = vi.fn();
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        { context: "visual", keys: "<CR>", to: null },
+        { context: "visual", keys: "Q", to: { action } },
+        { context: "normal", keys: "<Leader>Q", to: { action: "open" } },
+      ],
+    }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  let stop!: () => void;
+  await act(async () => {
+    controller.actions.register({
+      name: action,
+      label: "取り込む",
+      where: "一覧",
+      group: "そのほか",
+      range: true,
+      run,
+    });
+    stop = controller.start();
+  });
+  press(window, "Vj<CR>");
+  expect(visualTexts(window)).toEqual(["42", "43"]);
+  press(window, "<Space>");
+  expect(controller.snapshot().prefixChoices.map(({ keys }) => keys)).not.toContain("<Space>Q");
+  press(window, "QQ");
+  await flush();
+  press(window, "Vk1<CR>");
+  await flush();
+  press(window, "<CR>");
+  await flush();
+  expect(
+    run.mock.calls.map(([ctx]) => ctx.selectedLines?.map((line: LineInfo) => line.text)),
+  ).toEqual([["42", "43"], ["42", "43"], undefined]);
+  stop();
+});
+
+it("処理中に番号と複数打で開こうとしたら、その番号だけを捨てて次の移動回数を使う", async () => {
+  const wait = deferred<void>();
+  const save = vi.fn(() => wait.promise);
+  const remove = vi.fn();
+  const { window, controller } = setup([
+    { kind: "menu", text: "保存", open: save },
+    { kind: "menu", text: "削除", open: remove },
+    text("先頭"),
+    text("中央"),
+    text("末尾"),
+  ]);
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries: [] }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  await act(() => controller.command("map <Leader><F5> open"));
+  press(window, "1<Space><F5>");
+  await flush();
+  press(window, "2<Space><F5>2j");
+  await act(async () => wait.resolve());
+  expect([save.mock.calls.length, remove.mock.calls.length, cursorText(window)]).toEqual([
+    1,
+    0,
+    "中央",
+  ]);
+});
+
+it("処理中に押したメニューは、完了後に離しても番号とカーソルを保ち、新しく押したときだけ実行する", async () => {
+  const user = userEvent.setup();
+  const wait = deferred<void>();
+  const save = vi.fn(() => wait.promise);
+  const remove = vi.fn();
+  const { window, controller } = setup([
+    { kind: "menu", text: "保存", open: save },
+    { kind: "menu", text: "削除", open: remove },
+  ]);
+  press(window, "<CR>1");
+  await user.pointer({ target: itemRows(window)[1], keys: "[MouseLeft>]" });
+  await act(async () => wait.resolve());
+  await user.pointer("[/MouseLeft]");
+  expect([cursorText(window), controller.snapshot().number, remove.mock.calls.length]).toEqual([
+    "1  保存",
+    "1",
+    0,
+  ]);
+  press(window, "<CR>");
+  await flush();
+  expect(save).toHaveBeenCalledTimes(2);
+  await user.click(itemRows(window)[1]);
+  expect(remove).toHaveBeenCalledOnce();
+});
+
+it("キー変更コマンドの確認中に別ボタンを押してもカーソルを移さず、確認後に離しても実行しない", async () => {
+  const user = userEvent.setup();
+  const remove = vi.fn();
+  const { controller, window } = setup([
+    { kind: "menu", text: "保存", open: vi.fn() },
+    { kind: "menu", text: "削除", open: remove },
+  ]);
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries: [] }),
+    save: async () => {},
+    subscribe: () => () => {},
+  };
+  await act(() => controller.command("map j back"));
+  await user.pointer({ target: itemRows(window)[1], keys: "[MouseLeft>]" });
+  press(window, "n");
+  await user.pointer("[/MouseLeft]");
+  expect(cursorText(window)).toBe("1  保存");
+  expect(remove).not.toHaveBeenCalled();
+  await user.click(itemRows(window)[1]);
+  expect(remove).toHaveBeenCalledOnce();
 });

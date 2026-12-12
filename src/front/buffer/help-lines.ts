@@ -1,5 +1,8 @@
+import { withSavedActions } from "../lib/keymap-actions";
 import type { ActionInfo, ActionRegistry, HelpGroup, KeymapEntry } from "./keymap/registry";
 import { displayKeys } from "./keymap/notation";
+import { defaultKeymap } from "./keymap/defaults";
+import { contextNames } from "../components/settings/keymap-fields";
 import { vimKeys } from "./keymap/vim-builtins";
 import type { LineInfo } from "./line";
 import type { CommandInfo, CommandRegistry } from "./commands";
@@ -152,6 +155,8 @@ export function helpLines(
   actions: ActionRegistry | ActionInfo[],
   commands: CommandRegistry | CommandInfo[],
   column?: string,
+  leader?: string,
+  savedEntries: readonly KeymapEntry[] = entries,
 ): LineInfo[] {
   const lines: LineInfo[] = [
     { kind: "note", text: "Ctrl を使うキーは macOS のブラウザを前提にしています。" },
@@ -160,7 +165,15 @@ export function helpLines(
       text: "名前の列の値を :map <キー> <動作> の <動作> に書くと、その動作にキーを割り当てられます。",
     },
   ];
-  const allActions = Array.isArray(actions) ? actions : actions.snapshot();
+  if (leader)
+    lines.push({
+      kind: "note",
+      text: `プレフィックスは「${displayKeys(leader)}」です。:set の「キーの割り当てを開く」で変更できます。`,
+    });
+  const allActions = withSavedActions(
+    Array.isArray(actions) ? actions : actions.snapshot(),
+    savedEntries,
+  );
   for (const group of helpGroups) {
     lines.push({ kind: "heading", text: group });
     const groupActions = allActions
@@ -169,24 +182,38 @@ export function helpLines(
         (a, b) => (actionOrder.get(a.name) ?? Infinity) - (actionOrder.get(b.name) ?? Infinity),
       );
     for (const action of groupActions) {
-      const keys =
-        [
-          ...new Set(
-            entries
-              .filter(
-                (entry) =>
-                  entry.to !== null && "action" in entry.to && entry.to.action === action.name,
-              )
-              .map((entry) => displayKeys(entry.keys)),
-          ),
-        ].join("、") || "—";
-      const cols = [keys, action.label, action.name, action.where];
-      lines.push({
-        kind: "pair",
-        text: cols.join("  "),
-        cols,
-        ...(column ? { id: action.name, colDef: column } : {}),
-      });
+      const forAction = (entry: KeymapEntry) =>
+        entry.to && "action" in entry.to && entry.to.action === action.name;
+      const bound = entries.filter(forAction);
+      const contexts = new Set(
+        (column ? [...defaultKeymap.filter(forAction), ...bound] : bound).map(
+          (entry) => entry.context,
+        ),
+      );
+      const groups = new Map<string, string[]>();
+      for (const context of contexts) {
+        const label =
+          bound
+            .filter((entry) => entry.context === context)
+            .map((entry) => displayKeys(entry.keys))
+            .join("、") || "—";
+        groups.set(label, [...(groups.get(label) ?? []), contextNames[context]]);
+      }
+      if (!groups.size) groups.set("—", []);
+      let first = true;
+      for (const [keys, places] of groups) {
+        const where = groups.size === 1 ? action.where : `${action.where}（${places.join("、")}）`;
+        const cols = [keys, action.label, action.name, where];
+        lines.push({
+          kind: "pair",
+          text: cols.join("  "),
+          cols,
+          ...(column
+            ? { id: first ? action.name : `${action.name}:${places[0]}`, colDef: column }
+            : {}),
+        });
+        first = false;
+      }
     }
   }
   lines.push({ kind: "heading", text: "コマンド" });
@@ -245,7 +272,9 @@ export function helpLines(
     );
   });
   const available = [...vimKeys, ...pagingAndArrowKeys].filter(
-    (keys) => !globalMappings.some((entry) => keys.startsWith(entry.keys)),
+    (keys) =>
+      (!leader || !keys.startsWith(leader)) &&
+      !globalMappings.some((entry) => keys.startsWith(entry.keys)),
   );
   lines.push({
     kind: "text",

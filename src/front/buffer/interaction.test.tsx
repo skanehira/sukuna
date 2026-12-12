@@ -1,4 +1,6 @@
 import { StrictMode } from "react";
+import { deferred } from "../deferred.test-support";
+import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -255,7 +257,7 @@ describe("メニューと確認", () => {
       expect(remove).toHaveBeenCalledTimes(1);
     },
   );
-  it("処理中は同じウィンドウの Enter を重ねず Spinner を出す", async () => {
+  it("処理中は同じウィンドウの Enter を重ねず Spinner を出し、別のボタンをクリックしても操作先を変えない", async () => {
     let finish = () => {};
     const pending = new Promise<void>((resolve) => {
       finish = resolve;
@@ -273,6 +275,7 @@ describe("メニューと確認", () => {
     key(view, "Enter");
     expect(screen.getByRole("progressbar", { name: "操作の実行中" })).toBeInTheDocument();
     expect(save).toHaveBeenCalledTimes(1);
+    await userEvent.click(view.contentDOM.querySelectorAll(".cm-menu-name")[1]);
     await act(async () => finish());
     key(view, "Enter");
     await act(async () => {});
@@ -307,6 +310,126 @@ describe("メニューと確認", () => {
       [3, 0],
       [2, 0],
     ]);
+  });
+
+  it("本文で番号を打ちかけて別のボタンの名前を押すと、離したときと続く Enter でそのボタンを一度ずつ実行する", async () => {
+    const controller = new BufferController();
+    const save = register(controller, "save");
+    const remove = register(controller, "delete");
+    const { views } = mount(controller);
+    const view = views[1];
+    const user = userEvent.setup();
+    vi.spyOn(view, "posAndSideAtCoords").mockReturnValue({
+      pos: view.state.doc.line(3).from + 3,
+      assoc: 1,
+    });
+
+    key(view, "1");
+    await user.pointer({
+      target: view.contentDOM.querySelectorAll(".cm-menu-name")[1],
+      keys: "[MouseLeft>]",
+    });
+    expect(controller.context().line).toBe(0);
+    await user.pointer("[/MouseLeft]");
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([0, 1]);
+    key(view, "Enter");
+    await act(async () => {});
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([0, 2]);
+  });
+
+  it("押したボタンから外へドラッグして戻しても実行せず、元の番号で Enter を押せる", async () => {
+    const controller = new BufferController();
+    const save = register(controller, "save");
+    const remove = register(controller, "delete");
+    const { views, handles } = mount(controller);
+    const view = views[1];
+    act(() => handles[1].jumpTo(2));
+    const user = userEvent.setup();
+    const [first, second] = view.contentDOM.querySelectorAll(".cm-menu-button");
+    vi.spyOn(view, "posAndSideAtCoords").mockReturnValue({
+      pos: view.state.doc.line(3).from,
+      assoc: 1,
+    });
+
+    key(view, "1");
+    await user.pointer([
+      { target: second, keys: "[MouseLeft>]" },
+      { target: first },
+      { target: second, keys: "[/MouseLeft]" },
+    ]);
+    key(view, "Enter");
+    await act(async () => {});
+
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it.each([
+    { changed: "動作", change: { action: "next" }, after: [0, 1] },
+    { changed: "質問", change: { seq: 2 }, after: [1, 0] },
+  ])(
+    "ボタンを押している間に同じ名前で $changed が替わると中止し、改めて押したときだけ実行する",
+    async ({ change, after }) => {
+      const controller = new BufferController();
+      const save = register(controller, "save");
+      const next = register(controller, "next");
+      const original = { ...lines[1], seq: 1 };
+      const { views, handles } = mount(controller, [lines[0], original]);
+      const view = views[1];
+      const button = () => view.contentDOM.querySelector(".cm-menu-button")!;
+
+      fireEvent.mouseDown(button());
+      act(() => handles[1].replaceAll([lines[0], { ...original, ...change }]));
+      fireEvent.mouseUp(button());
+      fireEvent.click(button());
+      await act(async () => {});
+      expect([save.mock.calls.length, next.mock.calls.length]).toEqual([0, 0]);
+
+      await userEvent.click(button());
+      expect([save.mock.calls.length, next.mock.calls.length]).toEqual(after);
+    },
+  );
+
+  it("番号の入力後、押したボタンを離すまでに本文だけが更新されても、そのボタンを実行し、続く Enter にも番号を渡さない", async () => {
+    const controller = new BufferController();
+    const save = register(controller, "save");
+    const remove = register(controller, "delete");
+    const { views, handles } = mount(controller);
+    const view = views[1];
+    act(() => handles[1].jumpTo(2));
+    const user = userEvent.setup();
+    key(view, "1");
+    await user.pointer({
+      target: view.contentDOM.querySelectorAll(".cm-menu-number")[1],
+      keys: "[MouseLeft>]",
+    });
+    act(() => handles[1].replaceAll([{ kind: "text", text: "新しい本文" }, ...lines.slice(1)]));
+    await user.pointer("[/MouseLeft]");
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([0, 1]);
+    key(view, "Enter");
+    await act(async () => {});
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([0, 2]);
+  });
+
+  it("番号入力後のダブルクリックは見出しやボタンの余白で隣の操作を呼ばず、本文ならその行を開く", async () => {
+    const controller = new BufferController();
+    const open = vi.fn();
+    const save = register(controller, "save");
+    const { views, handles } = mount(controller, [
+      { ...lines[0], open },
+      { kind: "heading", text: "操作" },
+      lines[1],
+    ]);
+    const view = views[1];
+    act(() => handles[1].jumpTo(2));
+
+    for (const row of [".cm-kind-heading", ".cm-menu", ".cm-kind-text"]) {
+      key(view, "1");
+      fireEvent.doubleClick(view.contentDOM.querySelector(row)!);
+      await act(async () => {});
+    }
+
+    expect(save).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledOnce();
   });
 
   it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
@@ -2340,4 +2463,347 @@ describe("左のツリーの開閉", () => {
     expect(controller.snapshot().active).toBe("main");
     expect(views[1].hasFocus).toBe(true);
   });
+});
+
+it("プレフィックス変更後は新しい候補からだけ操作し、同じ設定の再配信では続きを入力できる", async () => {
+  let changed = () => {};
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: ",",
+        entries: [{ keys: "<Space>P", context: "normal", to: { action: "back" } }],
+      }),
+      subscribe: (listener) => {
+        changed = listener;
+        return () => {};
+      },
+      save: vi.fn(),
+    },
+  });
+  const run = register(controller, "stock.question");
+  const {
+    views: [, view],
+  } = mount(controller);
+  await act(async () => {});
+  key(view, " ");
+  expect(screen.queryByLabelText("続けて押せるキー")).toBeNull();
+  key(view, "q");
+  key(view, ",");
+  await act(async () => changed());
+  expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+    ",q stock.questionm ツリーを開く・閉じる",
+  );
+  key(view, "q");
+  expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("メニューの候補は同じキーの通常動作より行の動作を優先し、Vim の右辺も案内する", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: ",",
+        entries: [
+          { context: "normal", keys: "<Leader>Q", to: { action: "menu.next" } },
+          { context: "normal", keys: "<Leader>Q", to: { action: "back" } },
+          { context: "normal", keys: "<Leader>Z", to: { keys: "j" } },
+          { context: "normal", keys: "<Leader>sZ", to: { action: "back" } },
+        ],
+      }),
+      subscribe: () => () => {},
+      save: vi.fn(),
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller);
+  await act(async () => {});
+  key(view, "2");
+  key(view, "G");
+  key(view, ",");
+  expect(screen.getByLabelText("続けて押せるキー").textContent).toBe(
+    ",m ツリーを開く・閉じるQ 並びの右のボタンへZ Vim: js +操作",
+  );
+  key(view, "Q");
+  expect(controller.currentLine()?.action).toBe("delete");
+});
+
+it("設定を変えると Vim の回数と次の文字待ちだけを消す", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({ version: 1, entries: [] }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abcdef" }]);
+  await act(async () => {});
+  key(view, "2");
+  await act(() => controller.command("map Q back"));
+  key(view, "l");
+  expect(view.state.selection.main.head).toBe(1);
+  key(view, "f");
+  await act(() => controller.command("map R back"));
+  key(view, " ");
+  expect(screen.getByLabelText("続けて押せるキー")).toBeVisible();
+});
+
+it("入力欄の移動と主の戻るが同じ xx でも、ウィンドウを移ると打ちかけを引き継がない", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        entries: [
+          { context: "prompt", keys: "xx", to: { action: "win.up" } },
+          { context: "normal", keys: "xx", to: { action: "back" } },
+        ],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const back = register(controller, "back");
+  const {
+    views: [, main],
+  } = mount(controller);
+  await act(async () => {
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      submit: vi.fn(),
+      close: vi.fn(),
+    });
+  });
+  const prompt = EditorView.findFromDOM(screen.getByRole("textbox", { name: "指示" }))!;
+  key(prompt, "Escape");
+  key(prompt, "x");
+  expect(controller.snapshot().prefix).toBe("x");
+  key(prompt, "Escape");
+  key(main, "x");
+  expect(back).toHaveBeenCalledTimes(0);
+  act(() => controller.focus("main"));
+  key(main, "x");
+  expect(back).toHaveBeenCalledTimes(1);
+});
+
+it("別のウィンドウに移ると Vim の回数と文字待ちを解除し、選択中の範囲は残す", async () => {
+  const controller = new BufferController();
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abcdef" }]);
+  const visitTree = () =>
+    act(() => {
+      controller.focus("tree");
+      controller.focus("main");
+    });
+  key(view, "v");
+  key(view, "3");
+  visitTree();
+  key(view, "l");
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe(
+    "ab",
+  );
+  key(view, "Escape");
+  key(view, "f");
+  visitTree();
+  key(view, " ");
+  await act(async () => {});
+  expect(screen.getByLabelText("続けて押せるキー")).toBeVisible();
+});
+
+it("画面の切り替えを始めたら以前の候補を消し、同じ側の表示が差し替わっても続きを受け付けない", () => {
+  const controller = new BufferController();
+  const {
+    views: [, view],
+  } = mount(controller);
+  key(view, " ");
+  act(() => controller.changeScreen("/settings"));
+  expect(controller.snapshot().prefix).toBe("");
+  const handle = {
+    name: "設定",
+    temporary: true,
+    url: "/settings",
+    posKey: "settings",
+    position: () => ({ line: 0, column: 0, topLine: 0 }),
+    lines: () => [],
+    place() {},
+    scrollCursor() {},
+    focus() {},
+  };
+  key(view, " ");
+  act(() => {
+    controller.registerWindow("main", { ...handle, view: "settings", identity: {} });
+  });
+  key(view, "m");
+  expect(controller.snapshot().treeOpen).toBe(true);
+});
+
+it("0 を先頭に持つ割り当ては通常の動作も選択中の Vim の移動も一度だけ実行する", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: "0",
+        entries: [
+          { context: "normal", keys: "0", to: null },
+          { context: "visual", keys: "0Q", to: { keys: "l" } },
+        ],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abc" }]);
+  await act(async () => {});
+  key(view, "0");
+  key(view, "m");
+  expect(controller.snapshot().treeOpen).toBe(false);
+  key(view, "v");
+  key(view, "0");
+  key(view, "Q");
+  await act(async () => {});
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe(
+    "ab",
+  );
+});
+
+it("プレフィックスが 0 でも 10 の末尾は回数として読み取る", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: "0",
+        entries: [{ context: "normal", keys: "0", to: null }],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abcdefghijk" }]);
+  await act(async () => {});
+  for (const token of "10l") key(view, token);
+  expect(view.state.selection.main.head).toBe(10);
+});
+
+it("Vim はプレフィックスの途中の PageDown で候補を閉じ、修飾キーだけでは閉じない", async () => {
+  const controller = new BufferController();
+  const {
+    views: [, view],
+  } = mount(controller);
+  key(view, " ");
+  expect(fireEvent.keyDown(view.contentDOM, { key: "PageDown" })).toBe(false);
+  expect(screen.queryByLabelText("続けて押せるキー")).toBeNull();
+  key(view, "m");
+  expect(controller.snapshot().treeOpen).toBe(true);
+  key(view, "Escape");
+  key(view, " ");
+  key(view, "Shift");
+  key(view, "m");
+  expect(controller.snapshot().treeOpen).toBe(false);
+  await act(async () => {});
+});
+
+it("割り当ての確認中は会話のボタンをクリックしても動かず、取り消した後は実行できる", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({ version: 1, entries: [] }),
+      save: async () => {},
+      subscribe: () => () => {},
+    },
+  });
+  const save = register(controller, "save");
+  const {
+    views: [, view],
+  } = mount(controller);
+  await act(() => controller.command("map j back"));
+  const button = () => view.contentDOM.querySelector(".cm-menu-button")!;
+  await userEvent.click(button());
+  expect(save).not.toHaveBeenCalled();
+  key(view, "n");
+  await userEvent.click(button());
+  expect(save).toHaveBeenCalledOnce();
+});
+
+async function mapWithDelayedRead() {
+  const config: KeymapConfig = { version: 1, entries: [] };
+  const loadLatest = vi.fn(async () => config);
+  const replace = vi.fn(async (entries: KeymapEntry[]) => ({ ...config, entries }));
+  const controller = new BufferController({
+    keymap: { load: async () => config, loadLatest, replace, subscribe: () => () => {} },
+  });
+  const {
+    views: [, view, right],
+  } = mount(controller, lines, { right: true });
+  await act(async () => {});
+  const delay = () => {
+    const read = deferred<KeymapConfig>();
+    loadLatest.mockReturnValueOnce(read.promise);
+    return () => act(async () => read.resolve(config));
+  };
+  const submit = async (value: string) => {
+    key(view, ":");
+    const input = screen.getByRole("textbox", { name: "コマンド" });
+    fireEvent.change(input, { target: { value } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+  };
+  return { delay, submit, replace, view, right };
+}
+
+it("キー変更の読み直しと承認後の再取得で同じ行をクリックしても、確認と保存を続ける", async () => {
+  const { view, delay, submit, replace } = await mapWithDelayedRead();
+  const line = () => view.contentDOM.querySelector(".cm-line")!;
+  const finish = delay();
+  await submit("map j back");
+  await userEvent.click(line());
+  await finish();
+  expect(screen.getByLabelText("操作の確認")).toBeVisible();
+  const finishApproved = delay();
+  key(view, "y");
+  await userEvent.click(line());
+  await finishApproved();
+  expect(replace).toHaveBeenCalledOnce();
+  expect(screen.getByText("キーの割り当てを保存しました")).toBeVisible();
+});
+
+it("読み直し中に範囲選択に入り元のモードへ戻ったらキー変更の確認を出さない", async () => {
+  const { view, delay, submit, replace } = await mapWithDelayedRead();
+  const finish = delay();
+  await submit("map j back");
+  await act(async () => key(view, "v"));
+  await act(async () => key(view, "Escape"));
+  await finish();
+  expect(screen.queryByLabelText("操作の確認")).toBeNull();
+  await submit("map <F4> back");
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it("別ウィンドウへのクリックで未送信の変更を中止し、送信済みの保存を続ける", async () => {
+  const { view, right, delay, submit, replace } = await mapWithDelayedRead();
+  const other = () => userEvent.click(right.contentDOM.querySelector(".cm-line")!);
+  const finish = delay();
+  await submit("map <F4> back");
+  await other();
+  await finish();
+  expect(replace.mock.calls).toEqual([]);
+  await userEvent.click(view.contentDOM.querySelector(".cm-line")!);
+  const saved = deferred<KeymapConfig>();
+  replace.mockReturnValueOnce(saved.promise);
+  await submit("map <F5> back");
+  await other();
+  const entries = [{ context: "normal", keys: "<F5>", to: { action: "back" } }] as const;
+  expect(replace.mock.calls).toEqual([[entries]]);
+  await act(async () => saved.resolve({ version: 1, entries: [...entries] }));
+  await userEvent.click(view.contentDOM.querySelector(".cm-line")!);
+  key(view, "F5");
+  expect(screen.getByText("これより前の画面はありません")).toBeVisible();
 });

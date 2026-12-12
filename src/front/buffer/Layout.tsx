@@ -4,6 +4,7 @@ import {
   useState,
   useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { flushSync } from "react-dom";
@@ -173,6 +174,14 @@ export function Layout({
       selectedImage={state.promptImage}
     />
   ) : null;
+  const blockedPress = useRef(false);
+  const focused = useRef<EventTarget | null>(null);
+  const blockConfirmationClick = (event: ReactMouseEvent) => {
+    if (!controller.snapshot().confirmation && !(blockedPress.current && event.detail)) return;
+    if (event.target instanceof Element && event.target.closest("[data-workspace-toggle]")) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
   const rightNode = controller.rightClosed
     ? null
     : controller.right.current && renderRight
@@ -182,10 +191,23 @@ export function Layout({
     <BufferControllerContext value={controller}>
       <div
         className={`relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-surface ${dragging ? "cursor-col-resize select-none" : ""}`}
+        onFocusCapture={(event) => {
+          if (
+            focused.current !== event.target &&
+            event.target.matches("input, textarea, select, button")
+          )
+            controller.changeKeymapInput();
+          focused.current = event.target;
+        }}
         onPointerDownCapture={(event) => {
+          blockedPress.current = !!controller.snapshot().confirmation;
+          if (blockedPress.current) return blockConfirmationClick(event);
           if (!(event.target instanceof Node && edge.current?.contains(event.target)))
             controller.recordInteraction();
         }}
+        onMouseDownCapture={blockConfirmationClick}
+        onClickCapture={blockConfirmationClick}
+        onDoubleClickCapture={blockConfirmationClick}
         onKeyDownCapture={(event) => {
           controller.recordInteraction();
           controller.clearMessage(event.nativeEvent);

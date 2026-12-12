@@ -62,7 +62,7 @@ type BoardMove = (shape: BoardShape, at: BoardCursor, count: number) => BoardCur
 class BoardModel {
   columns: BoardColumnView[] = [];
   cursor: BoardCursor | null = null;
-  private pending = "";
+  pending = "";
   private searchOrigin: BoardCursor | null = null;
   private env: BoardEnvironment;
   constructor(env: BoardEnvironment) {
@@ -294,6 +294,9 @@ export function Board({
   model.sync(columns);
   const [target] = useState<ItemKeyTarget>(() => ({
     visual: () => false,
+    clearPending: () => {
+      model.pending = "";
+    },
     builtin: (key, count) => model.builtin(key, count),
     escape: () => model.escape(),
     exitVisual: () => {},
@@ -318,7 +321,7 @@ export function Board({
       posKey,
       focus: () => {
         element?.focus();
-        controller?.update({ mode: "NORMAL", number: "" });
+        controller?.update({ mode: "NORMAL" });
       },
       lines: () => model.lines(),
       position: () => model.position(),
@@ -410,10 +413,10 @@ export function Board({
                       : "border-line"
                   }`}
                   onMouseDown={() => {
-                    controller?.focus(SIDE);
+                    controller?.focusFromPointer(SIDE);
                     model.move({ column: columnIndex, index });
                   }}
-                  onDoubleClick={() => controller?.open()}
+                  onDoubleClick={() => controller?.openFromPointer(SIDE, at)}
                 >
                   {item.content}
                 </div>

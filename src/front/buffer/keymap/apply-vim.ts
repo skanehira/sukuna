@@ -1,8 +1,9 @@
+import { defaultLeader } from "../../../shared/settings/key-notation";
 import { getCM, type Operation, Vim } from "@replit/codemirror-vim";
 import type { EditorView } from "@codemirror/view";
 import type { BufferController, Mode } from "../controller";
 import { copyText } from "../clipboard";
-import { eventKey, parseKeys } from "./notation";
+import { parseKeys } from "./notation";
 import type { BufferSelection } from "../selection";
 import type { ActionContext, KeymapEntry } from "./registry";
 
@@ -121,6 +122,15 @@ export function applyVim(
   const prompt = side === "prompt";
   let prefix = "";
   let attached = true;
+  const stopReset = controller.onInputReset(() => {
+    prefix = "";
+    const state = cm.state.vim;
+    if (!state) return;
+    const { inputState } = state;
+    state.inputState = new (inputState.constructor as new () => typeof inputState)();
+    state.status = "";
+    state.expectLiteralNext = false;
+  });
   const syncMode = () => {
     if (controller.snapshot().active === side && view.hasFocus) {
       controller.update({ mode: vimMode(view) });
@@ -158,10 +168,12 @@ export function applyVim(
   cm.on("vim-keypress", syncMode);
   const invoke = (entry: KeymapEntry, context: ActionContext, event: KeyboardEvent) => {
     if (!entry.to) return;
+    const mappingKey = "<SukunaDispatch>";
     const mode = getCM(view)?.state.vim?.visualMode ? "visual" : "normal";
     if ("keys" in entry.to) {
       if (mappedMotion) return runMappedKeys(cm, entry.to.keys, mappedMotion, event);
-      Vim.noremap(entry.keys, entry.to.keys, mode);
+      const keys = entry.to.keys;
+      Vim.noremap(mappingKey, keys, mode);
     } else {
       const name = entry.to.action;
       Vim.defineAction("sukunaDispatch", () => {
@@ -169,12 +181,12 @@ export function applyVim(
           Vim.handleKey(cm, "<Esc>", "mapping");
         void controller.run(name, context);
       });
-      Vim.mapCommand(entry.keys, "action", "sukunaDispatch", {}, { context: mode });
+      Vim.mapCommand(mappingKey, "action", "sukunaDispatch", {}, { context: mode });
     }
     try {
-      Vim.handleKey(cm, entry.keys, "user");
+      Vim.handleKey(cm, mappingKey, "user");
     } finally {
-      Vim.unmap(entry.keys, mode);
+      Vim.unmap(mappingKey, mode);
     }
   };
   const receive = (event: KeyboardEvent) => {
@@ -185,7 +197,7 @@ export function applyVim(
     }
     if (event.isComposing || event.defaultPrevented) return;
     prefix = controller.snapshot().prefix;
-    const token = eventKey(event);
+    const token = controller.bindingKey(event);
     if (!token) return;
     if (event.ctrlKey && event.key === "[" && event.target !== view.contentDOM) {
       event.preventDefault();
@@ -209,20 +221,26 @@ export function applyVim(
     }
     if (event.target !== view.contentDOM && !(event.ctrlKey && event.key === "[")) return;
     if (state?.insertMode || (state?.expectLiteralNext && !prefix)) return;
+    if (!prefix && token === "0" && vimCount(view)) {
+      controller.update({ number: vimCount(view) + token });
+      return;
+    }
     const context = state?.visualMode ? "visual" : prompt ? "prompt" : "normal";
     const full = `${prefix}${token}`;
-    const { matches, exact } = controller.matchKeys(
+    const { matches, exact, stale } = controller.matchInputKeys(
       context,
       viewName,
       full,
       prompt,
       context === "normal" ? controller.currentLine(side)?.kind : undefined,
     );
+    if (state?.inputState.operator && !prefix && !matches.some(({ to }) => to && "keys" in to))
+      return;
     const consume = () => {
       event.preventDefault();
       event.stopImmediatePropagation();
     };
-    if (token === "<Esc>" && !exact) {
+    if (token === "<Esc>" && (prefix || !exact)) {
       consume();
       prefix = "";
       controller.update({ prefix: "", number: "", notice: null });
@@ -251,21 +269,31 @@ export function applyVim(
       );
       return;
     }
-    if (matches.length > 0 || full === "<Space>" || full === "<C-w>") {
+    if (matches.length > 0 || (!prompt && full === controller.leader) || full === "<C-w>") {
       consume();
       prefix = full;
-      controller.update({ prefix, prefixChoices: matches });
+      controller.waitForKey(viewName, prefix, matches);
       return;
     }
     const previous = prefix;
     prefix = "";
+    if (stale) {
+      consume();
+      if (vimCount(view)) Vim.handleKey(cm, "<Esc>", "mapping");
+      controller.discardStaleKeys(side);
+      return;
+    }
     controller.update({ prefix: "" });
-    if (previous.startsWith("<Space>") || previous.startsWith("<C-w>")) {
+    if (
+      (!prompt && (previous.startsWith(controller.leader) || previous.startsWith(defaultLeader))) ||
+      previous.startsWith("<C-w>")
+    ) {
       consume();
       return;
     }
     if (previous) {
       for (const key of parseKeys(previous) ?? []) Vim.handleKey(cm, key, "user");
+      if (prompt && token === "<Tab>") consume();
     }
     const count = `${cm.state.vim?.inputState.keyBuffer.join("") ?? ""}${token}`;
     controller.update({ number: /^[1-9]\d*$/.test(count) ? count : "" });
@@ -273,6 +301,7 @@ export function applyVim(
   view.dom.addEventListener("keydown", receive, true);
   return () => {
     attached = false;
+    stopReset();
     view.dom.removeEventListener("keydown", receive, true);
     cm.off("vim-mode-change", modeChanged);
     cm.off("vim-command-done", beginCommand);

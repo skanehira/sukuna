@@ -49,3 +49,10 @@ it.each<{ label: string; worktree: ClosedWorktree | null; message: string }>([
 ])("会話を閉じたあとのメッセージは、$label とき「$message」になる", ({ worktree, message }) => {
   expect(closedMessage("在庫の設計", worktree)).toBe(message);
 });
+
+it("会話を閉じた後の案内には今の一覧のキーを出し、割り当てがなければ案内を省く", () => {
+  expect([closedMessage("在庫", null, ", B"), closedMessage("在庫", null, null)]).toEqual([
+    "会話: 在庫 を閉じました。, B の一覧から開き直せます",
+    "会話: 在庫 を閉じました。",
+  ]);
+});

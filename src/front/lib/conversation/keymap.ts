@@ -11,7 +11,27 @@ export function conversationAction(
   return { name, label, group, where: "会話", views: ["conversation"] };
 }
 
+export function numberedConversationAction(name: string): ActionInfo | undefined {
+  const diff = /^conversation\.diff\.([1-9]\d*)$/.exec(name);
+  if (diff && Number.isSafeInteger(Number(diff[1])))
+    return conversationAction(name, `記録 ${diff[1]} の差分を開く`);
+  const answer = /^conversation\.answer\.(0|[1-9]\d*)$/.exec(name);
+  const choice = /^conversation\.choice\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(name);
+  if (!answer && !choice) return;
+  const index = Number(answer?.[1] ?? choice?.[1]) + 1;
+  const option = Number(choice?.[2] ?? 0) + 1;
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(option)) return;
+  const label = choice ? `質問 ${index} の選択肢 ${option} を選ぶ` : `質問 ${index} に文章で答える`;
+  return {
+    ...conversationAction(name, label),
+    where: "会話・スレッド",
+    views: ["conversation", "stock-thread"],
+  };
+}
+
 export const conversationActions = {
+  allow: conversationAction("conversation.permission.allow", "許可する"),
+  deny: conversationAction("conversation.permission.deny", "拒否する"),
   settings: conversationAction("conversation.settings", "会話の設定"),
   stop: conversationAction("agent.stop", "AI を止める"),
   resume: conversationAction("conversation.resume", "再開する"),
@@ -38,20 +58,53 @@ const itemLabels: Record<string, string> = {
   [conversationActions.undoItem.name]: "消した項目を戻す",
 };
 
+export const stockQuoteViews = [
+  "conversation",
+  "file",
+  "markdown-file",
+  "issue-design",
+  "issue-diff",
+];
+export const stockUndoViews = ["stock-list", ...stockQuoteViews];
+
+const sharedItems = [
+  { names: ["item.delete", "item.edit"], where: "ボード", views: ["inbox", "project"] },
+  {
+    names: ["item.delete"],
+    where: "ツリー・通知・worktree",
+    views: ["tree", "notifications", "worktree"],
+  },
+  {
+    names: ["item.delete", "item.edit", "item.undo"],
+    where: "ストック・ファイル・設計・差分",
+    views: stockUndoViews,
+  },
+  {
+    names: ["diff.expand", "diff.collapse"],
+    where: "設計・差分",
+    views: ["issue-design", "issue-diff"],
+  },
+  { names: ["agent.stop"], where: "issue", views: ["issue", "issue-design", "issue-diff"] },
+];
+
 export function conversationActionHelp(
   additionalItems: ScopedAction[],
   timeline = false,
+  threads = false,
 ): ActionInfo[] {
   return Object.values(conversationActions).map((action) => {
-    if (timeline && action === conversationActions.stop) return timelineStopAction;
-    const additional = additionalItems.filter((item) => item.name === action.name);
-    if (additional.length === 0) return action;
-    const places = [action, ...additional];
+    const main = timeline && action === conversationActions.stop ? timelineStopAction : action;
+    const places = [
+      main,
+      ...(threads ? [{ where: "スレッド", views: ["stock-thread"] }] : []),
+      ...sharedItems.filter((item) => item.names.includes(action.name)),
+      ...additionalItems.filter((item) => item.name === action.name),
+    ];
     return {
       ...action,
-      label: itemLabels[action.name] ?? action.label,
+      label: additionalItems.length ? (itemLabels[action.name] ?? action.label) : action.label,
       where: places.map((place) => place.where).join("・"),
-      views: places.flatMap((place) => place.views),
+      views: [...new Set(places.flatMap((place) => place.views))],
     };
   });
 }

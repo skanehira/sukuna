@@ -428,3 +428,79 @@ describe("入力欄の動作", () => {
     });
   });
 });
+
+it("（US-027）範囲選択で質問を解除しプレフィックスを替えると、通常操作の質問は選択中に実行しない", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: ",",
+        entries: [{ context: "visual", keys: "<Leader>q", to: null }],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const calls: string[] = [];
+  controller.actions.register({
+    ...action,
+    run: () => {
+      calls.push("質問");
+    },
+  });
+  const stop = controller.start();
+  await Promise.resolve();
+  let visual = true;
+  for (const key of [",", "q", ",", "q"]) {
+    controller.receiveItemKey(new KeyboardEvent("keydown", { key }), "main", "conversation", {
+      visual: () => visual,
+      exitVisual: () => {
+        visual = false;
+      },
+      builtin: () => false,
+      escape: () => {},
+      openField: () => false,
+      editField: () => false,
+      stepField: () => false,
+      search: () => false,
+      endSearch: () => {},
+    });
+    if (key === "q") visual = false;
+  }
+  expect(calls).toEqual(["質問"]);
+  stop();
+});
+
+it.each([
+  "map <Leader> open",
+  "map 2n open",
+  "map <Esc> open",
+  "map <Space> open",
+  "tmap <M-x> terminal.normal",
+  "map Q <Leader>z",
+])("新しい割り当てで使えない指定は理由を示して断る (%s)", async (command) => {
+  const save = vi.fn();
+  const controller = new BufferController({
+    keymap: { load: async () => ({ version: 1, entries: [] }), save, subscribe: () => () => {} },
+  });
+  await controller.command(command);
+  expect(controller.snapshot().notice).toEqual({
+    kind: "error",
+    message: `この場面では使えないキーです: ${command.endsWith("<Leader>z") ? "<Leader>z" : command.split(" ")[1]}`,
+  });
+  expect(save.mock.calls).toEqual([]);
+});
+
+it("補助平面の文字を一打として読む", () => {
+  expect(eventKey(new KeyboardEvent("keydown", { key: "😀" }))).toBe("😀");
+});
+
+it("固定に割り当てた後で追従する既定の操作に置き換えた場合は後の操作だけを残す", () => {
+  const current = resolveKeymap(defaultKeymap, [
+    { context: "normal", keys: "<Space>m", to: { action: "back" } },
+    { context: "normal", keys: "<Leader>m", to: { action: "tree.toggle" } },
+  ]);
+  expect(current.filter(({ keys }) => keys === "<Space>m")).toEqual([
+    { context: "normal", keys: "<Space>m", to: { action: "tree.toggle" } },
+  ]);
+});

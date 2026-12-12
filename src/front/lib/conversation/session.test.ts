@@ -1,6 +1,9 @@
+import { keymapFields } from "../../components/settings/keymap-fields";
+import { helpLines } from "../../buffer/help-lines";
+import { conversationActionHelp } from "./keymap";
 import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
 import { ChangeSet } from "@codemirror/state";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import type { ConversationMessage } from "../../../shared/conversation/api";
 import type { BufferHandle } from "../../buffer/Buffer";
 import { BufferController, type PromptSpec } from "../../buffer/controller";
@@ -854,6 +857,7 @@ it("欠番回復後もツールの行先、質問の回答と展開済みの差�
   f.events.push(result, question, diff);
   f.session.receiveEvent(diff);
   await f.session.load();
+  onTestFinished(f.session.connect());
   await f.session.controller.run("conversation.diff.4", {
     view: "conversation",
     window: "main",
@@ -1569,6 +1573,7 @@ it("（US-016）質問の文の行にだけ Markdown の印を付け、選択肢
     text,
     cols: [text],
     action: `conversation.choice.${index}.${choice}`,
+    menuTarget: `["c1",2,"q","conversation.choice.${index}.${choice}"]`,
     done: false,
     group: `question:${index}`,
     seq: 2,
@@ -1586,6 +1591,7 @@ it("（US-016）質問の文の行にだけ Markdown の印を付け、選択肢
         kind: "menu",
         text: "Q1 に文章で答える",
         action: "conversation.answer.0",
+        menuTarget: '["c1",2,"q","conversation.answer.0"]',
         group: "question:0",
         seq: 2,
         seqLine: 5,
@@ -1604,6 +1610,7 @@ it("（US-016）質問の文の行にだけ Markdown の印を付け、選択肢
         kind: "menu",
         text: "Q2 に文章で答える",
         action: "conversation.answer.1",
+        menuTarget: '["c1",2,"q","conversation.answer.1"]',
         group: "question:1",
         seq: 2,
         seqLine: 10,
@@ -1613,6 +1620,7 @@ it("（US-016）質問の文の行にだけ Markdown の印を付け、選択肢
         text: "回答をまとめて送る (1 / 2 件)  答えていない質問が 1 件ある",
         cols: ["回答をまとめて送る (1 / 2 件)", "答えていない質問が 1 件ある"],
         action: "conversation.answers.send",
+        menuTarget: '["c1",2,"q","conversation.answers.send"]',
         group: "send",
         seq: 2,
         main: true,
@@ -5725,4 +5733,166 @@ it("曖昧な発言をuで取り消す途中で別の受付が届いても、押
     release.resolve();
     disconnect();
   }
+});
+
+it("会話の差分を畳んだままキーを変えると開くキーの案内を更新する", async () => {
+  const f = fixture();
+  const disconnect = f.session.connect();
+  await f.session.load();
+  f.session.receiveEvent({
+    type: "diff",
+    seq: 2,
+    createdAt: 2,
+    payload: {
+      tool_use_id: "tool",
+      change: "create",
+      path: "x",
+      hunks: [],
+      content: Array.from({ length: 26 }, () => "a").join("\n"),
+      truncated: false,
+    },
+  });
+  f.controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        { context: "normal", keys: "zo", to: null },
+        { context: "normal", keys: "<CR>", to: null },
+        { context: "normal", keys: "Q", to: { action: "open" } },
+        { context: "normal", keys: "Q", to: { action: "menu.next" } },
+        { context: "normal", keys: "O", to: { action: "open" } },
+        { context: "normal", keys: "O", to: { action: "image.row.next" } },
+      ],
+    }),
+    save: async () => {},
+    subscribe: () => () => {},
+  };
+  const stop = f.controller.start();
+  await Promise.resolve();
+  await openGroups(f);
+  expect(f.lines().find((line) => line.id === "diff:2")?.text).toBe("残り 16 行 (O で開く)");
+  stop();
+  disconnect();
+});
+
+it("非表示の会話が後から読み込みを終えても表示中の依頼だけを許可し、切断後の操作を無視する", async () => {
+  const f = fixture();
+  const decisions: unknown[][] = [];
+  f.api.permission = async (...args) => {
+    decisions.push(args);
+  };
+  f.data.pendingPermission = { seq: 2, requestId: "visible", toolName: "Read", summary: "B.txt" };
+  const hidden = new ConversationSession("hidden", f.api, f.controller, {
+    clientId: "tab",
+    id: () => "id",
+    now: () => 0,
+    schedule: () => () => {},
+  });
+  await f.session.load();
+  const disconnect = f.session.connect();
+  f.data.pendingPermission = { seq: 2, requestId: "hidden", toolName: "Read", summary: "A.txt" };
+  await hidden.load();
+  f.data.pendingPermission = { seq: 2, requestId: "visible", toolName: "Read", summary: "B.txt" };
+  const name = "conversation.permission.allow";
+  const chosen = f.controller.actions.get(name)!;
+  await f.controller.run(name, answerContext);
+  disconnect();
+  await chosen.run(answerContext);
+  expect(decisions).toEqual([["c1", "visible", "allow"]]);
+});
+
+it("スレッドを開いた時点の依頼を拒否し、解決後に届いた次の依頼を同じ画面で許可できる", async () => {
+  const f = fixture("stock-thread");
+  const decisions: unknown[][] = [];
+  f.api.permission = async (...args) => {
+    decisions.push(args);
+    f.data.pendingPermission = null;
+  };
+  f.data.pendingPermission = { seq: 2, requestId: "first", toolName: "Read", summary: "a" };
+  await f.session.load();
+  onTestFinished(f.session.connect());
+  const context = { view: "stock-thread", window: "right", line: 0 };
+  await f.controller.run("conversation.permission.deny", context);
+  const enabled = f.controller.canRun("conversation.permission.allow", context.view);
+  f.data.pendingPermission = { seq: 4, requestId: "second", toolName: "Read", summary: "b" };
+  await f.session.refresh();
+  await f.controller.run("conversation.permission.allow", context);
+  expect({ decisions, enabled }).toEqual({
+    decisions: [
+      ["c1", "first", "deny"],
+      ["c1", "second", "allow"],
+    ],
+    enabled: false,
+  });
+});
+
+it("会話で登録した番号付きの操作は切断後も一覧・件数とヘルプに残り、無関係な名前は対象外になる", async () => {
+  const { controller, disconnect, f } = await answeringFixture([firstQuestion]);
+  controller.actions.declareHelp(conversationActionHelp([], true, true));
+  f.session.receiveEvent({
+    type: "diff",
+    seq: 3,
+    createdAt: 3,
+    payload: {
+      tool_use_id: "tool",
+      change: "create",
+      path: "x",
+      hunks: [],
+      content: "a",
+      truncated: false,
+    },
+  });
+  const names = ["conversation.answer.0", "conversation.choice.0.0", "conversation.diff.3"];
+  const entries = [
+    { context: "normal" as const, keys: "<F4>", to: { action: "conversation.diff.xyz" } },
+  ];
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries: [...entries] }),
+    save: async (entry) => {
+      if (entry.to && "action" in entry.to && entry.context === "normal")
+        entries.push({ context: "normal", keys: entry.keys, to: entry.to });
+    },
+    subscribe: () => () => {},
+  };
+  onTestFinished(controller.start());
+  await Promise.resolve();
+  for (const [index, name] of names.entries())
+    await controller.command(`map <F${index + 1}> ${name}`);
+  disconnect();
+  const fields = keymapFields({ version: 1, entries }, controller.actions);
+  expect(fields.rows.filter((row) => row.changed).map((row) => [row.action, row.keys])).toEqual(
+    names.map((name, index) => [name, [`<F${index + 1}>`]]),
+  );
+  expect(fields.count).toBe(3);
+  const lines = helpLines(controller.entries(), controller.actions.snapshot(), controller.commands);
+  expect(names.map((name) => lines.find((line) => line.cols?.[2] === name)?.cols)).toEqual([
+    ["F1", "質問 1 に文章で答える", "conversation.answer.0", "会話・スレッド"],
+    ["F2", "質問 1 の選択肢 1 を選ぶ", "conversation.choice.0.0", "会話・スレッド"],
+    ["F3", "記録 3 の差分を開く", "conversation.diff.3", "会話"],
+  ]);
+});
+
+it("同じ会話を開き直すと記録番号を指定したキーでその差分を展開できる", async () => {
+  const f = fixture();
+  await f.session.load();
+  const disconnect = f.session.connect();
+  f.session.receiveEvent({
+    type: "diff",
+    seq: 2,
+    createdAt: 2,
+    payload: {
+      tool_use_id: "tool",
+      change: "create",
+      path: "x",
+      hunks: [],
+      content: Array.from({ length: 26 }, (_, i) => `line${i + 1}`).join("\n"),
+      truncated: false,
+    },
+  });
+  await openGroups(f);
+  disconnect();
+  expect(f.controller.canRun("conversation.diff.2", "conversation")).toBe(false);
+  onTestFinished(f.session.connect());
+  await f.controller.run("conversation.diff.2", answerContext);
+  expect(f.session.bodyLines().at(-1)?.text).toBe("26 +line26");
 });

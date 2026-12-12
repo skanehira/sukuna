@@ -753,3 +753,33 @@ it("移動先の描画前に残りなしが届いても、元の行の会話を�
     { method: "GET", path: "/api/conversations/c1/closing-summary" },
   ]);
 });
+
+it("一覧を読み直している間にプレフィックスが変わったら新しいキーで会話の再開を案内する", async () => {
+  let finish!: (response: Response) => void;
+  const reload = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  let closing = false;
+  const app = mount("/", initialData(), ({ path }) => {
+    if (path.endsWith("/close")) closing = true;
+    if (closing && path === "/api/inbox") return reload;
+  });
+  await find(inboxTitle, "会話: 予約 API の壁打ち");
+  key(choose(inboxTitle, "会話: 予約 API の壁打ち"), "d", "d");
+  await waitFor(() => expect(app.requests.filter((r) => r.path === "/api/inbox")).toHaveLength(2));
+  app.controller.options.keymap = {
+    load: async () => ({ version: 1, leader: ",", entries: [] }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  let stop!: () => void;
+  await act(async () => {
+    stop = app.controller.start();
+  });
+  await act(async () => finish(Response.json(app.data.inbox)));
+  expect(app.notify).toHaveBeenLastCalledWith(
+    "会話: 予約 API の壁打ち を閉じました。, b の一覧から開き直せます",
+    "info",
+  );
+  stop();
+});

@@ -1,3 +1,4 @@
+import { firstKeys } from "../../buffer/hints";
 import type { Quote, StockItem } from "../../../shared/stock";
 import type { BufferController } from "../../buffer/controller";
 import type { ActionContext, ActionDef } from "../../buffer/keymap/registry";
@@ -7,6 +8,7 @@ import { StockWindow, stockView, type PublishStock } from "../../components/stoc
 import { ThreadList, threadListView } from "../../components/stock/ThreadList";
 import { ThreadWindow, stockThreadView } from "../../components/stock/ThreadWindow";
 import type { LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
+import { stockQuoteViews as quoteViews, stockUndoViews as undoViews } from "../conversation/keymap";
 import { ConversationApiError } from "../conversation/api";
 import type { ConversationApi, Conversation } from "../conversation/types";
 import { ConversationSession, type ConversationEnvironment } from "../conversation/session";
@@ -19,8 +21,7 @@ import { conversationSource, designSource, fileSource, makeQuote } from "./quote
 import { StockSession, type QuoteSources } from "./session";
 
 const designView = "issue-design";
-const quoteViews = ["conversation", "file", "markdown-file", designView, "issue-diff"];
-const undoViews = [stockView, ...quoteViews];
+
 type Scope = Pick<Conversation, "id" | "title" | "issueId" | "providerRevision"> & {
   cwd?: string;
   provider?: Conversation["provider"];
@@ -499,20 +500,23 @@ export function createStockWorkspace({
     const open = (ctx: ActionContext) => openMarked(ctx) || oldOpen?.(ctx) || false;
     controller.options.openMarked = open;
     const remove = [
-      register(
-        "stock.question",
-        "箇所に質問を書く",
-        (ctx) => compose("question", ctx),
-        quoteViews,
-        true,
-      ),
-      register(
-        "stock.instruct",
-        "箇所に指示を書く",
-        (ctx) => compose("instruction", ctx),
-        quoteViews,
-        true,
-      ),
+      ...(["question", "instruction"] as const).flatMap((kind) => {
+        const name = kind === "question" ? "stock.question" : "stock.instruct";
+        const label = kind === "question" ? "箇所に質問を書く" : "箇所に指示を書く";
+        return [
+          controller.actions.declareHelp([
+            {
+              name,
+              label,
+              views: [...quoteViews, "terminal-output", "subagent"],
+              where: "会話・ファイル・設計・差分・ターミナル",
+              range: true,
+              group: "質問と指示",
+            },
+          ]),
+          register(name, label, (ctx) => compose(kind, ctx), quoteViews, true),
+        ];
+      }),
       register("stock.list", "ストックの一覧", () => {
         const value = context();
         if (value) openList(value.stock);
@@ -533,13 +537,12 @@ export function createStockWorkspace({
             const value = context();
             if (!value) return;
             const right = controller.right.current;
-            if (right?.view === stockView && right.target === value.stock.id) {
-              const rendered = controller
-                .windowLines("right")
-                .find((line) => line.id === `stock.send.${kind}`);
-              if (rendered?.open) return rendered.open();
-            }
-            return value.stock.send(kind);
+            const send = () => value.stock.send(kind);
+            if (right?.view !== stockView || right.target !== value.stock.id) return send();
+            const sendFromList = controller
+              .windowLines("right")
+              .find((line) => line.id === `stock.send.${kind}`)?.open;
+            return controller.runMenu("right", async () => (sendFromList ?? send)());
           },
         ),
       ),
@@ -586,9 +589,12 @@ export function createStockWorkspace({
         async run() {
           const uncertain = [...unconfirmed.values()].at(-1);
           if (uncertain) {
+            const undoKey = firstKeys(controller.entries(), "normal", "item.undo");
             controller.notify(
               uncertain.waiting
-                ? "取り消しの結果を確認してから u で戻せます"
+                ? undoKey
+                  ? `取り消しの結果を確認してから ${undoKey} で戻せます`
+                  : "取り消しの結果を確認しています"
                 : "このタブで取り消したことを確認できないため、戻せません",
             );
             return true;

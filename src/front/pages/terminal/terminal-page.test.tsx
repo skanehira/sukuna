@@ -103,7 +103,9 @@ function mount(
   let term!: Terminal;
   let messages: (frame: TerminalOutputFrame) => void;
   let closed: () => void;
-  const createSurface = vi.fn((host: HTMLDivElement) => {
+  let emitData!: (text: string) => void;
+  const createSurface = vi.fn((host: HTMLDivElement, input: (text: string) => void) => {
+    emitData = input;
     term = new Terminal({ cols: 20, rows: 4, scrollback: 50, allowProposedApi: true });
     const buffer = () => term.buffer.active;
     const record = (name: string) => () => {
@@ -209,6 +211,7 @@ function mount(
     controller,
     requests,
     surfaceCalls,
+    data: (text: string) => emitData(text),
     term: () => term,
     useMouse: () => {
       mouse = true;
@@ -1264,4 +1267,31 @@ it("シェルを開き直したら新しい識別子で所属を確認する画�
   await ui.press({ key: "i" });
   await waitFor(() => expect(ui.remember).toHaveBeenCalledWith(next));
   expect(navigate.mock.calls).toEqual([["/terminals/new", undefined, true]]);
+});
+
+it("複数打の途中で設定が変わると xterm が返した制御列を一度だけ送る", async () => {
+  const ui = mount(undefined, null, false, undefined, [
+    { keys: "<Home>j", context: "terminal", to: { action: "terminal.normal" } },
+  ]);
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "output" });
+  const onKey = ui.key.mock.calls[0][0] as (event: KeyboardEvent) => boolean;
+  const sent = () => ui.send.mock.calls.filter(([frame]) => frame.type === "input");
+  if (onKey(new KeyboardEvent("keydown", { key: "Home" }))) ui.data("\x1bOH");
+  expect(sent()).toEqual([]);
+  await act(() => ui.controller.command("tmap jk terminal.normal"));
+  expect(sent()).toEqual([[{ type: "input", data: "\x1bOH" }]]);
+});
+
+it("再接続時に端末が消えていたら割り当て直したキーでの起動を案内する", async () => {
+  const ui = mount(undefined, null, false, undefined, [
+    { keys: "i", context: "normal", to: null },
+    { keys: "a", context: "normal", to: null },
+    { keys: "T", context: "normal", to: { action: "prompt.open" } },
+  ]);
+  await ui.disconnect();
+  expect(
+    screen.getByText(
+      "ターミナルは終了しています (画面のサーバーが再起動しました)。T で新しく開きます",
+    ),
+  ).toBeVisible();
 });

@@ -467,3 +467,91 @@ describe("ターミナルの Normal モード", () => {
     expect(t.normal.cursor).toEqual({ row: 1, col: 2 });
   });
 });
+
+it("配信でキーを変更すると保留中の文字を元のターミナルに一度だけ渡し、新しいキーとつなげない", async () => {
+  let keys = "jk";
+  let changed = () => {};
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        entries: [{ context: "terminal", keys, to: { action: "terminal.normal" } }],
+      }),
+      save: vi.fn(),
+      subscribe: (fn) => {
+        changed = fn;
+        return () => {};
+      },
+    },
+  });
+  const stop = controller.start();
+  await Promise.resolve();
+  const send = vi.fn();
+  const terminal = new TerminalInput(controller, send);
+  terminal.enter();
+  terminal.receive(new KeyboardEvent("keydown", { key: "j" }));
+  expect(send.mock.calls).toEqual([]);
+  keys = "jl";
+  changed();
+  await Promise.resolve();
+  expect(send.mock.calls).toEqual([["j"]]);
+  terminal.receive(new KeyboardEvent("keydown", { key: "l" }));
+  expect(send.mock.calls).toEqual([["j"], ["l"]]);
+  stop();
+});
+
+it("Normal の g の途中で設定が変わっても次の g で先頭へ飛ばず選択を保つ", async () => {
+  const t = await normalMode("abc\r\ndef", { cols: 10 });
+  await t.press("vg");
+  await t.controller.command("map Q back");
+  await t.press("g");
+  expect([t.normal.cursor.row, t.normal.visual]).toEqual([1, "char"]);
+  t.dispose();
+});
+
+it("Command を含む列は先頭も保留せず有効なターミナルの戻りキーだけを残す", async () => {
+  const t = await normalMode(
+    "abc",
+    { cols: 10 },
+    {
+      entries: [
+        { context: "terminal", keys: "<C-]>", to: null },
+        { context: "terminal", keys: "x<M-a>", to: { action: "terminal.normal" } },
+        { context: "terminal", keys: "jk", to: { action: "terminal.normal" } },
+      ],
+    },
+  );
+  const input = new TerminalInput(t.controller, vi.fn());
+  input.enter();
+  expect(input.intercept(new KeyboardEvent("keydown", { key: "x" }))).toBe(false);
+  expect(
+    t.controller
+      .entries()
+      .filter((e) => e.context === "terminal")
+      .map((e) => e.keys),
+  ).toEqual(["jk"]);
+  t.dispose();
+});
+
+it("端末で保留した文字は通知に移ったとき一度だけ送られ、戻った後の打鍵とつながらない", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({ version: 1, entries: [] }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  await controller.command("tmap jk terminal.normal");
+  const send = vi.fn();
+  const terminal = new TerminalInput(controller, send);
+  terminal.enter();
+  terminal.intercept(new KeyboardEvent("keydown", { key: "j" }));
+  terminal.data("j");
+  controller.update({ active: "notifications", mode: "NORMAL" });
+  expect(send.mock.calls).toEqual([["j"]]);
+  controller.update({ active: "main", mode: "TERMINAL" });
+  terminal.receive(new KeyboardEvent("keydown", { key: "k" }));
+  terminal.flush();
+  expect(send.mock.calls).toEqual([["j"], ["k"]]);
+  expect(controller.snapshot().mode).toBe("TERMINAL");
+});

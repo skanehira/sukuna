@@ -103,6 +103,10 @@ export class ItemModel {
   private pending = "";
   private searchState: ItemSearchState | null = null;
   private match?: { query: string; unit: number; offset: number; tag?: number; text: string };
+  clearPending(): void {
+    this.pending = "";
+    if (this.edit?.kind === "choice") this.edit = { ...this.edit, pending: "", digits: "" };
+  }
   private overrides = new Map<string, Override>();
   private timer: { name: string; handle: ReturnType<typeof setTimeout> } | null = null;
   private heights = new Map<string | number, number>();

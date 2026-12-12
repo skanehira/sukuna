@@ -8,7 +8,11 @@ import type {
 } from "../../buffer/controller";
 import type { RightView } from "../../buffer/right-window";
 import { createCloseConfirmModal } from "../../components/lifecycle/CloseConfirmModal";
-import { ConversationList, listTitle } from "../../components/lifecycle/ConversationList";
+import {
+  ConversationList,
+  listTitle,
+  issueDelete,
+} from "../../components/lifecycle/ConversationList";
 import { SearchResults, searchTitle } from "../../components/lifecycle/SearchResults";
 import { ThreadPreview, threadView } from "../../components/lifecycle/ThreadPreview";
 import type { LifecycleClock, LifecycleFeed } from "../../components/lifecycle/use-lifecycle";
@@ -27,6 +31,7 @@ import {
   type CloseFlowEvent,
   type CloseFlowState,
 } from "./close-flow";
+import { firstKeys } from "../../buffer/hints";
 import { closedMessage } from "./closing-worktree";
 
 export type LifecycleOptions = {
@@ -113,6 +118,11 @@ export function createCloseRunner() {
     if (sent.delete(target))
       screen?.controller.notify(message, level, { projectId: target.projectId });
   }
+  const notifyClosed = (target: CloseRequest, worktree: Parameters<typeof closedMessage>[1]) => {
+    if (!screen) return;
+    const listKey = firstKeys(screen.controller.entries(), "normal", "conversation.list");
+    report(target, closedMessage(target.title, worktree, listKey));
+  };
   const close = async (target: CloseRequest, stopIfWorking: boolean, request: number) => {
     if (!screen) return;
     sent.add(target);
@@ -120,7 +130,7 @@ export function createCloseRunner() {
       const { worktree } = await screen.api.close(target.id, stopIfWorking);
       deliver(() => {
         if (pending(request)) dispatch({ type: "closed", worktree });
-        else report(target, closedMessage(target.title, worktree));
+        else notifyClosed(target, worktree);
       });
     } catch (error) {
       const { status, message } = failureOf(error);
@@ -132,13 +142,13 @@ export function createCloseRunner() {
       });
     }
   };
-  const finish = async (target: CloseRequest, message: string) => {
+  const finish = async (target: CloseRequest, worktree: Parameters<typeof closedMessage>[1]) => {
     if (!screen) return;
     const { controller, reloadListings } = screen;
     const route = parseRoute(controller.options.url ?? "/");
     if (route.kind === "conversation" && route.id === target.id) await controller.navigate("/");
     else await reloadListings?.();
-    deliver(() => report(target, message));
+    deliver(() => notifyClosed(target, worktree));
   };
   function perform(effect: CloseFlowEffect<CloseRequest>, projectId?: string) {
     switch (effect.kind) {
@@ -191,7 +201,7 @@ export function createCloseRunner() {
         clearMessage();
         return;
       case "finish":
-        void finish(effect.target, effect.message);
+        void finish(effect.target, effect.worktree);
         return;
     }
   }
@@ -274,10 +284,7 @@ export function createLifecycleWorkspace({
       route.kind === "issue" ||
       (route.kind === "conversation" && conversation?.kind === "issue")
     ) {
-      controller.notify(
-        "締めくくれるのは会話です。issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます",
-        "error",
-      );
+      controller.notify("締めくくれるのは会話です。" + issueDelete(controller), "error");
       return;
     }
     if (route.kind === "conversation" && !route.view && conversation?.kind === "chat") {

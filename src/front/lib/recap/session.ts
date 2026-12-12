@@ -1,4 +1,5 @@
 import type { RecapResponse } from "../../../shared/recap/api";
+import { firstKeys } from "../../buffer/hints";
 import type { BufferHandle } from "../../buffer/Buffer";
 import type { ActionInfo } from "../../buffer/keymap/registry";
 import { canPlaceCursor } from "../../buffer/no-cursor";
@@ -11,7 +12,7 @@ import { toolQuestionTexts } from "../../../shared/recap/tool-questions";
 import { findGroupLine } from "../../buffer/seq-index";
 import { parseRoute } from "../routes";
 import type { RecapApi } from "./api";
-import { recapAction, recapActions, recapItemActions } from "./keymap";
+import { recapActions, recapItemActions } from "./keymap";
 import { openPosition } from "./open-position";
 import {
   forgetOpening,
@@ -145,7 +146,11 @@ export class RecapSession {
   }
   connect(): () => void {
     const controller = this.conversation.controller;
-    const removers: (() => void)[] = [];
+    const removers = [
+      controller.onKeymapChange(() => {
+        if (controller.right.current?.view === "recent") this.repaint();
+      }),
+    ];
     const register = (action: ActionInfo, run: () => void | Promise<void>) => {
       removers.push(controller.actions.register({ ...action, run }));
     };
@@ -161,19 +166,16 @@ export class RecapSession {
       removers.push(() => {
         controller.actions.register(old);
       });
-    const jump = (name: string, label: string, run: () => void | Promise<void>) => {
-      register(recapAction(name, label, ["recent"]), run);
-    };
-    jump("recap.jump", "本文へ移る", () => this.selectedJump());
-    jump("recap.draft", "入力の続きを書く", () =>
+    register(recapActions.jump, () => this.selectedJump());
+    register(recapActions.draft, () =>
       controller.run("prompt.open", {
         window: "main",
         view: "conversation",
         line: controller.context("main").line,
       }),
     );
-    jump("recap.stock", "ストック", () => controller.run("stock.list", controller.context()));
-    jump("recap.threads", "スレッド", () => controller.run("thread.list", controller.context()));
+    register(recapActions.stock, () => controller.run("stock.list", controller.context()));
+    register(recapActions.threads, () => controller.run("thread.list", controller.context()));
     let previousCursor = controller.windowPosition("main");
     let previousSeq = this.cursorSeq();
     if (this.main && this.opening) this.tracking.cursor(previousSeq);
@@ -300,8 +302,14 @@ export class RecapSession {
     if (!data.questions.length && !data.pendingPermission)
       rows.push({ kind: "note", text: "ありません" });
     rows.push({ kind: "heading", text: "書きかけ" });
-    if (data.draft.exists)
-      rows.push({ kind: "text", text: "入力の書きかけ (i で続きを書く)", action: "recap.draft" });
+    if (data.draft.exists) {
+      const key = firstKeys(this.conversation.controller.entries(), "normal", "prompt.open");
+      rows.push({
+        kind: "text",
+        text: "入力の書きかけ" + (key ? ` (${key} で続きを書く)` : ""),
+        action: "recap.draft",
+      });
+    }
     rows.push(
       { kind: "text", text: `ストック ${data.counts.stock} 件`, action: "recap.stock" },
       {

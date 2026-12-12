@@ -4,6 +4,10 @@ import {
   harnessVersionText,
   type HarnessView,
 } from "../../shared/settings/harness";
+import { defaultLeader } from "../../shared/settings/key-notation";
+import { displayKeys } from "../buffer/keymap/notation";
+import type { ActionRegistry } from "../buffer/keymap/registry";
+import { keymapFields } from "../components/settings/keymap-fields";
 import type { Settings } from "../../shared/settings/settings-schema";
 import { BufferControllerContext } from "../buffer/controller";
 import { columnWidth } from "../buffer/line";
@@ -25,6 +29,7 @@ const columns: ColumnDef[] = [{ name: "settings", widths: [12, 38], heads: ["項
 const projectColumns: ColumnDef[] = [{ ...columns[0], widths: [18, 36] }];
 const waiting: LineInfo[] = [{ kind: "skeleton", text: "読み込み中" }];
 
+export const openKeymapAction = "settings.keymap-open";
 export const resetKeymapAction = "settings.keymap-reset";
 const harnessField = "settings.harness";
 
@@ -115,6 +120,7 @@ function harnessVersionRow(
 
 function settingsLines(
   settings: Settings,
+  actions: ActionRegistry,
   formatTime: (at: number) => string,
   version: LineInfo,
   projectSection?: ProjectSection,
@@ -156,25 +162,22 @@ function settingsLines(
     },
     version,
     ...(projectSection?.globalFlow ? [projectSection.globalFlow[1]] : []),
-    pair(
-      "キーの割り当て",
-      keymap.entries.length === 0
-        ? "既定のまま"
-        : `既定から ${keymap.entries.length} 件を変更 (:map で変える)`,
-    ),
-    {
-      kind: "menu",
-      id: resetKeymapAction,
-      action: resetKeymapAction,
-      text: "キーの割り当てを既定に戻す",
-      cols: ["キーの割り当てを既定に戻す", ""],
-    },
     {
       kind: "menu",
       id: restoreAction,
       action: restoreAction,
       text: "バックアップから復元する",
       cols: ["バックアップから復元する", "確認のうえ復元する"],
+    },
+    { kind: "heading", text: "キーの割り当て" },
+    pair("プレフィックス", displayKeys(keymap.leader ?? defaultLeader)),
+    pair("変更した項目", `${keymapFields(keymap, actions).count} 件`),
+    {
+      kind: "menu",
+      id: openKeymapAction,
+      action: openKeymapAction,
+      text: "キーの割り当てを開く",
+      cols: ["キーの割り当てを開く", ""],
     },
     ...(projectSection?.projectLines ?? []),
   ];
@@ -199,15 +202,16 @@ export function SettingsPage({
   formatTime: (at: number) => string;
   projectSection?: ProjectSection;
 }) {
+  const controller = useContext(BufferControllerContext)!;
+  const { actions } = controller;
+  const descriptions = useSyncExternalStore(actions.subscribe, actions.snapshot);
   const settings = useSyncExternalStore(store.subscribe, store.snapshot);
   const refresh = useSyncExternalStore(store.subscribeHarness, store.refreshState);
   const saving = useSyncExternalStore(store.subscribe, store.savingHarness);
-  const controller = useContext(BufferControllerContext);
   const editing = useSyncExternalStore(
-    controller?.subscribe ?? (() => () => {}),
+    controller.subscribe,
     () =>
-      controller?.snapshot().field === "text" &&
-      controller.currentLine("main")?.id === harnessField,
+      controller.snapshot().field === "text" && controller.currentLine("main")?.id === harnessField,
   );
   const displayColumns = projectSection ? projectColumns : columns;
   const lines = useMemo(() => {
@@ -222,8 +226,19 @@ export function SettingsPage({
         void store.updateHarness(editing);
       },
     );
-    return settingsLines(settings, formatTime, version, projectSection);
-  }, [settings, formatTime, displayColumns, refresh, editing, saving, store, projectSection]);
+    return settingsLines(settings, actions, formatTime, version, projectSection);
+  }, [
+    settings,
+    actions,
+    descriptions,
+    formatTime,
+    displayColumns,
+    refresh,
+    editing,
+    saving,
+    store,
+    projectSection,
+  ]);
   const saveField: SaveField = async (name, value, editScope) => {
     const send = async () => {
       if (name === harnessField) return store.saveHarness(String(value).trim() || null);

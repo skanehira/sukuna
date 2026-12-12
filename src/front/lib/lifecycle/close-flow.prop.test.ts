@@ -1,3 +1,4 @@
+import { closedMessage } from "./closing-worktree";
 import { fc } from "@fast-check/vitest";
 import { expect, it } from "vite-plus/test";
 import type { RunState } from "../../../shared/events";
@@ -199,7 +200,7 @@ const table: Record<EventName, (model: Model, params: Params) => Expected> = {
         {
           kind: "finish",
           target: model.target!,
-          message: closedNotice(model.target!.title, worktree),
+          worktree,
         },
       ]);
     return unchanged(model);
@@ -392,6 +393,12 @@ class EventCommand implements fc.Command<Model, Real> {
     const expected = table[this.name](model, this.params);
     const actual = stepCloseFlow(real.state, event);
     expect(actual).toEqual({ state: realState(expected.model), effects: expected.effects });
+    for (const effect of actual.effects) {
+      if (effect.kind === "finish")
+        expect(closedMessage(effect.target.title, effect.worktree)).toBe(
+          closedNotice(model.target!.title, this.params.worktree),
+        );
+    }
     this.visited.add(visitedPair(model, this.name, this.params));
     Object.assign(model, expected.model);
     real.state = actual.state;

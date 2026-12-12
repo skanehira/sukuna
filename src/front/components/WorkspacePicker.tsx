@@ -230,6 +230,7 @@ function WorkspacePicker({
         type="button"
         ref={button}
         aria-label={label}
+        data-workspace-toggle={register ? undefined : ""}
         aria-expanded={open}
         disabled={saving}
         className={`flex h-9 w-full items-center justify-between rounded-md border bg-surface px-2 font-bold ${open ? "border-accent" : "border-line"}`}

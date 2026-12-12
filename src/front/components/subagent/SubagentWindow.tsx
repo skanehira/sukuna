@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { collectSubagents } from "../../../shared/conversation/subagents";
 import { Buffer, type BufferHandle } from "../../buffer/Buffer";
 import { Frame } from "../../buffer/Frame";
+import { diffKeys } from "../../buffer/hints";
 import type { LineInfo } from "../../buffer/line";
 import type { ConversationSession } from "../../lib/conversation/session";
 import { subagentColumns, subagentWindowLines } from "../../lib/subagent/lines";
@@ -36,6 +37,9 @@ export function SubagentWindow({
     [snapshot, session, agentId],
   );
   const { groups, results, diffs } = view;
+  const { controller } = session;
+  const bindings = useSyncExternalStore(controller.subscribe, controller.bindingSnapshot);
+  const { openKey } = diffKeys(bindings, { controller, view: subagentView });
   const lines = useMemo((): LineInfo[] => {
     if (!snapshot.data) return [{ kind: "skeleton", text: "読み込み中" }];
     if (!agent) return [{ kind: "note", text: "このサブエージェントの記録が見つかりません。" }];
@@ -46,13 +50,14 @@ export function SubagentWindow({
       openGroups: groups,
       openResults: results,
       openDiffs: diffs,
+      openKey,
       toggleGroup: state.toggleGroup,
       toggleResult: state.toggleResult,
       openDiff: state.openDiff,
       openLaunch: openChild,
       openImages: (urls, index) => session.controller.openImageModal(urls, index),
     });
-  }, [snapshot, agent, session, state, now, openChild, groups, results, diffs]);
+  }, [snapshot, agent, session, state, now, openChild, groups, results, diffs, openKey]);
   const previous = useRef(lines);
   const received = useRef(snapshot);
   const place = (target: BufferHandle) => {

@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { firstKeys } from "../../buffer/hints";
+import { useMemo, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: 一覧を表示中だけバッファのキー操作を登録する
 import { useEffect } from "react";
 import type { BufferController } from "../../buffer/controller";
@@ -35,7 +36,14 @@ export const listDeleteAction = {
   where: "会話一覧",
   views: [listView],
 } satisfies ActionInfo;
-const issueDelete = "issue は、一覧・ツリー・プロジェクトの画面で dd を押して取り下げます";
+export function issueDelete(controller: BufferController) {
+  const key = firstKeys(controller.entries(), "normal", "item.delete");
+  return (
+    "issue は、一覧・ツリー・プロジェクトの画面で" +
+    (key ? ` ${key === "d d" ? "dd" : key} を押して` : "") +
+    "取り下げます"
+  );
+}
 
 export function ConversationList({
   api,
@@ -65,6 +73,7 @@ export function ConversationList({
     "inbox",
     inboxChanged,
   );
+  const bindings = useSyncExternalStore(controller.subscribe, controller.bindingSnapshot);
   const groups = useMemo(() => groupsForProjects(data ?? []), [data]);
   const now = useElapsedClock(clock);
   const rows = useMemo(
@@ -84,8 +93,13 @@ export function ConversationList({
       ...group.threads.map((thread) => lifecycleLine(thread, group.projectName, now, true)),
     ]);
     if (error) items.unshift({ kind: "note", text: errorText(error) });
-    if (groups.length === 0)
-      items.push({ kind: "note", text: "会話はまだありません。Space n で始めます" });
+    if (groups.length === 0) {
+      const key = firstKeys(bindings, "normal", "conversation.new");
+      items.push({
+        kind: "note",
+        text: "会話はまだありません。" + (key ? `${key} で始めます` : ""),
+      });
+    }
     return [
       ...items,
       {
@@ -93,7 +107,7 @@ export function ConversationList({
         text: "閉じた会話は、開くと読めます。続きを書いて送ると再開し、一覧に戻ります。",
       },
     ];
-  }, [data, error, groups, now]);
+  }, [data, error, groups, now, bindings]);
   useEffect(() => {
     const current = () => rows.get(controller.currentLine()?.id ?? "");
     const removeDelete = controller.actions.register({
@@ -103,7 +117,7 @@ export function ConversationList({
         const selected = current();
         if (!selected) return;
         if (selected.kind === "issue") {
-          controller.notify(issueDelete, "error");
+          controller.notify(issueDelete(controller), "error");
           return;
         }
         const name = singleLine(selected.title);

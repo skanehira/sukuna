@@ -1,11 +1,15 @@
+import userEvent from "@testing-library/user-event";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vite-plus/test";
 import { BufferController, BufferControllerContext } from "../buffer/controller";
+import { Layout } from "../buffer/Layout";
+import { deferred } from "../deferred.test-support";
+import { createConversationApi } from "../lib/conversation/api";
 import { ConversationSession } from "../lib/conversation/session";
 import { MonitorPane, WorkMonitor } from "../lib/conversation/work-monitor";
-import type { ConversationApi, Snapshot } from "../lib/conversation/types";
+import type { ConversationApi, MessageResult, Snapshot } from "../lib/conversation/types";
 import type { ProgressResponse, Timeline } from "../../shared/progress/schema";
-import { lineView } from "../items/item-window.test-support";
+import { lineView, press } from "../items/item-window.test-support";
 
 const state: Snapshot = {
   conversation: {
@@ -258,6 +262,95 @@ it("次と前の木に移り、配信で行が増えても同じタスクを選�
     expect(api).toHaveBeenCalledTimes(beforeRestore + 1);
     unmount();
   } finally {
+    disconnect();
+  }
+});
+
+it("タイムラインの続きは割り当てたキーとメニューで二重に送らず、失敗後も成功後も再び依頼できる", async () => {
+  const controller = new BufferController({
+    url: "/conversations/chat",
+    keymap: {
+      load: async () => ({
+        version: 1,
+        entries: [
+          { context: "normal", keys: "Q", to: { action: "timeline.continue" } },
+          { context: "normal", keys: "<Leader>C", to: { action: "timeline.continue" } },
+        ],
+      }),
+      subscribe: () => () => {},
+      save: vi.fn(),
+    },
+  });
+  const user = userEvent.setup();
+  const first = deferred<MessageResult>();
+  const second = deferred<MessageResult>();
+  const delivered = { result: "delivered", queueItem: null } as const;
+  const send = vi
+    .fn<ConversationApi["send"]>()
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValue(delivered);
+  const clock = { now: () => 1000, schedule: () => () => {} };
+  let messageId = 0;
+  const session = new ConversationSession(
+    "chat",
+    {
+      ...createConversationApi(async () => new Response(null, { status: 404 })),
+      get: async () => state,
+      events: async () => ({ events: [], lastSeq: 0, hasMore: false }),
+      send,
+    },
+    controller,
+    { ...clock, clientId: "one", id: () => String(++messageId) },
+  );
+  await session.load();
+  const monitor = new WorkMonitor(session, {
+    ...clock,
+    storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    api: async () => ({
+      conversationId: "chat",
+      activity: null,
+      readError: null,
+      timeline: {
+        defaultTreeId: "A",
+        trees: [root("A", "会計")],
+        tasks: [task("A", null, "会計")],
+        history: [],
+        reports: [],
+        comments: [],
+        unresolvedComments: [],
+      },
+    }),
+  });
+  const disconnect = monitor.connect();
+  monitor.open();
+  const { unmount } = render(
+    <Layout
+      controller={controller}
+      main={null}
+      right={<MonitorPane monitor={monitor} view="timeline" />}
+    />,
+  );
+  try {
+    const pane = await screen.findByRole("listbox");
+    press(pane, "GQ");
+    expect(send).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByText("続きを依頼する"));
+    press(pane, "<Space>C1<CR>");
+    expect(send).toHaveBeenCalledTimes(1);
+
+    await act(async () => first.reject(new Error("送信できませんでした")));
+    expect(controller.snapshot().notice?.message).toBe("送信できませんでした");
+    press(pane, "1<CR>");
+    expect(send).toHaveBeenCalledTimes(2);
+    press(pane, "Q");
+    expect(send).toHaveBeenCalledTimes(2);
+
+    await act(async () => second.resolve(delivered));
+    await act(async () => press(pane, "<Space>C"));
+    expect(send).toHaveBeenCalledTimes(3);
+  } finally {
+    unmount();
     disconnect();
   }
 });

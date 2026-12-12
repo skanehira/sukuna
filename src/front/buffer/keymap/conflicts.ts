@@ -20,6 +20,7 @@ export function findConflicts(
         (value) =>
           value.to !== null &&
           value.context === entry.context &&
+          parseKeys(value.keys) !== null &&
           builtinKeys.startsWith(normalizeKeys(value.keys)),
       )
       .flatMap(({ to }) => {

@@ -1,3 +1,4 @@
+import { defaultLeader } from "../../../../shared/settings/key-notation";
 import { keymapSchema } from "../../../../shared/settings/keymap-schema";
 import {
   backupStatusSchema,
@@ -8,7 +9,8 @@ import { harnessView } from "../../../../shared/settings/harness";
 import type { SettingsDependencies } from "../domain/ports";
 
 export function readKeymap(value: unknown): Settings["keymap"] {
-  return keymapSchema.safeParse(value).data ?? { version: 1, entries: [] };
+  const stored = keymapSchema.safeParse(value).data;
+  return { version: 1, leader: stored?.leader ?? defaultLeader, entries: stored?.entries ?? [] };
 }
 
 export function readHarness(values: Map<string, unknown>): Settings["harness"] {

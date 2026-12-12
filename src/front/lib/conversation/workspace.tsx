@@ -747,6 +747,7 @@ export function createConversationWorkspace(
             ...(lifecycle ? [listDeleteAction] : []),
           ],
           progress !== undefined,
+          !!stock,
         ),
         ...(progress ? Object.values(timelineActions) : []),
         ...(recap ? Object.values(recapActions) : []),

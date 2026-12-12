@@ -16,9 +16,10 @@ export function HelpPage({ controller }: { controller: BufferController }) {
     controller.commands.subscribe,
     controller.commands.snapshot,
   );
+  const { leader, savedEntries } = controller;
   const lines = useMemo(
-    () => helpLines(entries, actions, commands, "help"),
-    [entries, actions, commands],
+    () => helpLines(entries, actions, commands, "help", leader, savedEntries),
+    [entries, actions, commands, leader, savedEntries],
   );
   return (
     <Frame title="ヘルプ" side="main" columns={columns}>

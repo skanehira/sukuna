@@ -1,6 +1,5 @@
 import type { RunState } from "../../../shared/events";
 import type { ClosedWorktree, ClosingSummary } from "../../../shared/lifecycle";
-import { closedMessage } from "./closing-worktree";
 
 export type CloseTarget = { id: string; title: string };
 export type CloseFlowState<T extends CloseTarget> =
@@ -25,7 +24,7 @@ export type CloseFlowEffect<T extends CloseTarget> =
   | { kind: "closeModal"; restore: boolean }
   | { kind: "notify"; message: string; level: "info" | "error" }
   | { kind: "clearMessage" }
-  | { kind: "finish"; target: T; message: string };
+  | { kind: "finish"; target: T; worktree: ClosedWorktree | null };
 export type CloseFlowStep<T extends CloseTarget> = {
   state: CloseFlowState<T>;
   effects: CloseFlowEffect<T>[];
@@ -178,7 +177,7 @@ export function stepCloseFlow<T extends CloseTarget>(
           {
             kind: "finish",
             target: state.target,
-            message: closedMessage(state.target.title, event.worktree),
+            worktree: event.worktree,
           },
         ],
       };

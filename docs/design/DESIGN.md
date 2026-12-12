@@ -524,6 +524,9 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - `http://macstudio:<port>` は安全なオリジンではない。Service Worker、通知の許可、Web Push の購読、クリップボードの読み取り (Clipboard API の `read`) は使えない。使えるかは実行時に判定し、使えないときは通知の購読を試みない (PoC `web-push-tailscale`)。クリップボードの扱いは `features/conversation.md`「貼り付けた画像」に従う
 - Playwright の `Desktop Chrome` は `navigator.userAgentData.platform` を `Windows` にする。macOS かの判定は `navigator.platform` で行い、E2E では `addInitScript` で `navigator.platform` を差し替える
 - Playwright のテスト内で作る別のブラウザコンテキストは、テストの端末設定を継ぐ。スマホのテストから PC の画面を開くときは、`Desktop Chrome` の端末設定を指定する。
+- Chromium では右クリックで文字を選ぶことがある。会話のボタンで単語を選んで Vim のビジュアルモードに入らないよう、ボタン内だけ `selectstart` を取り消す
+- Chromium では、フォーカスのあるボタンに `disabled` を付けるとフォーカスが外れる。保存中もフォーカスを保つボタンには `aria-disabled` を付け、クリックとキーの処理でも操作を止める
+- Chromium では、ラベルの文字を押すと、チェックボックスにフォーカスが移る前に元のボタンからフォーカスが外れる。編集中の範囲を `tabIndex={-1}` でフォーカスできるようにし、範囲外へ移ったときだけ編集を中止する
 - Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す
 - Chromium では、CSS のコンテナーを入れ子にして外側の幅で行の配置を切り替えると、幅を変えた直後に切り替え前の行の高さが返ることがある。サブエージェントの一覧では右のウィンドウだけをコンテナーにし、見出しと行を同じ幅で切り替える
 - Chromium では、`inert` 属性を付けた範囲で `focus()` を呼んでもフォーカスは移らない。所属を確認して `inert` を外したら、ほかの操作が始まっていない場合に限り、元の要素か操作中のウィンドウにフォーカスを戻す
@@ -588,7 +591,8 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - jsdom では、`img` の `referrerPolicy` に代入しても `referrerpolicy` の属性が付かない。リファラーを送らない指定は `setAttribute("referrerpolicy", "no-referrer")` で付け、テストは属性を見る
 - jsdom には `ResizeObserver` が無く、ルートの要素の `getComputedStyle` の `fontSize` は `medium` を返す。単体テストでは `src/test/setup.ts` が何もしない `ResizeObserver` を置く。px から rem に直すときは、数として読めない文字の大きさを 16px とする
 - jsdom では、バッファのウィンドウで `j` を押すと、カーソルが次の行ではなく末尾の行まで動く。単体テストでバッファのカーソルの移動を確かめるときは、`G` や `<数>G` のように、行き先が行の番号で決まるキーを使う
-- CodeMirror は、選択の移動などで装飾を作り直すと、その範囲の要素を新しい要素に替える。単体テストでメニューの行のボタンのような装飾の要素へ続けてイベントを送るときは、送るたびに要素を取り直す。古い要素はエディターから外れているので、イベントが受け口に届かず、届かないまま通るテストになる
+- CodeMirror はカーソルが動くと、装飾を作り直した範囲の要素を入れ替える。ボタンを押した時点でカーソルを動かすと、離したときに元のボタンに `click` が届かない。ボタン上では `mousedown` による選択を止め、クリックが成立してからカーソルを移す。単体テストでは、装飾を作り直した後にイベントを送るたびに要素を取り直す
+- CodeMirror Vim は `0m` や `2k` の先頭の数字を回数として読み、`:` で始まる複数打を Ex コマンドと解釈する。`Vim.unmap(":x", "normal")` は `Mode not supported for ex mappings` の例外を投げる。アプリで照合した後は、専用のキー名で割り当て、実行、解除を行う
 - CodeMirror Vim は、途中まで合う追加キーより、最後まで合う組み込みキーを先に使う。設定したプレフィックス (既定は Space) と `Ctrl+w` は先頭で受け止め、キー列が完成してから Vim に渡す。`f` / `t` などが次の文字を待つ間は、その文字を Vim に直接渡す
 - `src/front/main.tsx` で PC とスマホの組み立てを動的 import (`import()`) に分けると、`vp dev` で開いた直後のキー入力が届かないことがある。PC の E2E では、一覧が出てすぐの `Space n` で会話を始めるモーダルが開かずに落ちる。組み立ては静的に import し、端末の判定の後に一方の関数だけを呼ぶ (`features/phone.md`「実装の配置」)
 - 同じ worktree で `vp build` と `vp dev` を並行すると、最適化した依存の URL が古くなり、画面の読み込みが 504 になることがある。順に実行し、発生時は `vp dev --force` で再起動する
@@ -611,6 +615,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - `node-pty` の終了操作は、擬似端末で直接起動したプロセスだけを止める。監視役が生きている間に、macOS では制御端末、Linux ではセッションでジョブの所属を確認して止める
 - Linux のファイルシステムは、削除したディレクトリの inode 番号を再利用できる。端末が動く間は作業ディレクトリのファイル記述子を開いたままにし、同じパスに作り直したディレクトリと区別する
 - 端末の作業ディレクトリに入るには、検索権限が要る。macOS では `O_SEARCH` でファイル記述子を取得する。Linux では検索権限を確かめてから `O_PATH` で取得する
+- xterm.js が送る制御列は端末のモードによって変わる。たとえば ↑ は通常の `ESC [ A` からアプリケーションカーソルモードの `ESC O A` に変わる。複数打の途中では、`onData` で受け取った列を保留する
 - xterm.js の装飾 (`registerDecoration`) は、代替バッファ (vim・less などの全画面のプログラムが使う画面) のあいだは作れない。ターミナルの Normal モードのカーソルは、端末の上に重ねた要素で描く (`features/buffer-ui.md`「ターミナルの Normal モード」)
 - xterm.js の印 (`registerMarker`) は、ブラウザ版では代替バッファでも作れ、画面がスクロールすると上へ動いて消える。`@xterm/headless` は代替バッファでは印を作らない。ターミナルの Normal モードは、代替バッファのあいだは印を置かない
 - xterm.js の `write` は、解析を後のタスクに回し、書き込みごとにその解析の直後でコールバックを呼ぶ。`write` を呼んだ時点で読んだ行の番号は、先に呼んだ書き込みの解析で古くなる。ターミナルの Normal モードは、消えた行の数をコールバックごとに印から読み直す (`features/worktree-terminal.md`「ターミナルの画面」)

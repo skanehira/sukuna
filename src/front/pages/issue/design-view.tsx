@@ -1,4 +1,5 @@
-import { useContext, useMemo, useRef, useState } from "react";
+import { diffKeys } from "../../buffer/hints";
+import { useContext, useMemo, useRef, useState, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- 外部システムとの同期: 設計の配信とバッファの操作を登録する
 import { useEffect } from "react";
 import useSWR from "swr";
@@ -254,6 +255,7 @@ export function DesignView({
     title,
   ]);
 
+  const bindings = useSyncExternalStore(controller.subscribe, controller.bindingSnapshot);
   const lines: LineInfo[] = data
     ? designLines(
         data.status === "merge_failed" && stopDetail
@@ -262,6 +264,7 @@ export function DesignView({
         expanded,
         open,
         stopReason,
+        diffKeys(bindings),
       )
     : [
         {

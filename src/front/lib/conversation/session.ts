@@ -1,6 +1,7 @@
+import { diffKeys, firstKeys } from "../../buffer/hints";
 import type { ActionContext, ActionInfo } from "../../buffer/keymap/registry";
 import {
-  conversationAction,
+  numberedConversationAction,
   conversationActions,
   conversationCommands,
   timelineStopAction,
@@ -174,11 +175,9 @@ function queueEdit(item: QueueItem): QueueEdit {
     ...tracking,
   };
 }
-const emptyQueueEdit = "内容が空です。取り消すときは、届く前の指示の行で dd を押してください";
 const undoPending =
   "預けた指示を戻しています。対象の編集や送信は、復帰の結果が出てから行ってください。";
 const undoConflict = "戻した指示を書きかけの中で確認できません。書きかけはそのまま残しました。";
-const retractableNotice = "送りました。u で取り消せます";
 const retractPending = "送った発言を取り消しています。入力欄は、取り消しの結果が出てから使えます";
 const retractNoticeMs = 5_000;
 export class ConversationSession {
@@ -220,6 +219,7 @@ export class ConversationSession {
     available: boolean;
     order: number;
   } | null = null;
+  private retractableNotice = "";
   private cancelRetractNotice: (() => void) | null = null;
   private retracting = false;
   private deferredDraftSave: DeferredDraftSave | null = null;
@@ -235,6 +235,11 @@ export class ConversationSession {
   private readonly actions: ConversationActions;
   readonly controller: BufferController;
   private env: ConversationEnvironment;
+  private permissionBinding?: {
+    seq: number;
+    requestId: string;
+    remove(): void;
+  };
   private readonly questionRemovers: (() => void)[] = [];
   private answerPrompt: { questionSeq: number; promptId: number } | undefined;
   private answerConfirmation: { questionSeq: number; dismiss: () => void } | undefined;
@@ -368,6 +373,7 @@ export class ConversationSession {
       queueMicrotask(() => {
         if (connecting) this.controller.notify("閉じた会話です。続きを書いて送ると再開します");
       });
+    this.removers.push(this.controller.onKeymapChange(() => this.updateKeyHints()));
     const main = this.view === "conversation";
     const oldPrompt = this.controller.options.prompt?.bind(this.controller.options);
     const removePrompt = main
@@ -379,23 +385,35 @@ export class ConversationSession {
     this.activeMonitor = monitor;
     const disconnectMonitor = main ? (monitor?.connect() ?? this.registerStop()) : undefined;
     if (!main) this.bindAction(conversationActions.stop, () => this.stopAgent());
-    this.bindAction(conversationActions.resume, async () => {
-      await this.actions.resume(this.id);
-      await this.refresh();
-    });
+    this.bindAction(
+      {
+        ...conversationActions.resume,
+        menuTarget: this.menuTarget(conversationActions.resume.name),
+      },
+      async () => {
+        await this.actions.resume(this.id);
+        await this.refresh();
+      },
+    );
     this.bindAction(conversationActions.settings, () => {
       if (this.state.data) openConversationSettings(this.store, this.controller);
     });
-    this.bindAction(conversationActions.sendQueue, async () => {
-      this.requireUndoResult();
-      try {
-        await this.actions.sendQueue(this.id, this.env.id(), this.store.expectedProviderRevision);
-      } catch (error) {
-        await this.store.syncProviderOnConflict(error);
-        throw error;
-      }
-      await this.refresh();
-    });
+    this.bindAction(
+      {
+        ...conversationActions.sendQueue,
+        menuTarget: this.menuTarget(conversationActions.sendQueue.name),
+      },
+      async () => {
+        this.requireUndoResult();
+        try {
+          await this.actions.sendQueue(this.id, this.env.id(), this.store.expectedProviderRevision);
+        } catch (error) {
+          await this.store.syncProviderOnConflict(error);
+          throw error;
+        }
+        await this.refresh();
+      },
+    );
     this.bindAction(conversationActions.deleteItem, () => this.deleteQueue());
     this.bindAction(conversationActions.editItem, () => this.editQueue());
     this.bindAction(conversationActions.undoItem, () =>
@@ -405,8 +423,10 @@ export class ConversationSession {
     );
     this.bindAction(conversationActions.expandDiff, () => this.fold(false));
     this.bindAction(conversationActions.collapseDiff, () => this.fold(true));
-    this.bindAction(conversationActions.sendAnswers, (context) => this.sendAnswers(context));
-    this.bindAction(conversationActions.confirmAnswers, (context) => this.sendAnswers(context));
+    if (this.blocks.length) this.updateKeyHints();
+    for (const { event } of this.blocks)
+      if (event.type === "diff") this.installDiffAction(event.seq);
+    this.syncPermissionActions();
     this.bindAction(conversationActions.answered, () => {
       this.controller.notify("この質問には、回答を送ってあります");
     });
@@ -432,6 +452,7 @@ export class ConversationSession {
       hideCompletion();
       connecting = false;
       this.viewConnection = null;
+      this.syncPermissionActions();
       this.dismissRetiredAnswers(Infinity);
       this.questionRemovers.splice(0).forEach((remove) => remove());
       disconnectRecap?.();
@@ -476,23 +497,61 @@ export class ConversationSession {
     await this.actions.stop(this.id);
     await this.refresh();
   }
-  private action(
-    name: string,
-    label: string,
-    run: () => void | Promise<void>,
-    confirm?: string,
-  ): void {
-    this.bindAction(conversationAction(name, label), run, confirm);
+  private installDiffAction(seq: number): void {
+    if (!this.viewConnection || this.view !== "conversation") return;
+    this.bindAction(numberedConversationAction(`conversation.diff.${seq}`)!, () =>
+      this.expandDiff(seq, true),
+    );
+  }
+  private menuTarget(action: string, seq?: number, requestId?: string): string {
+    const button =
+      action === conversationActions.confirmAnswers.name
+        ? conversationActions.sendAnswers.name
+        : action;
+    return JSON.stringify([this.id, seq, requestId, button]);
+  }
+  private syncPermissionActions(): void {
+    const connection = this.viewConnection;
+    const permission = connection && this.store.pendingPermission();
+    if (
+      this.permissionBinding?.seq === permission?.seq &&
+      this.permissionBinding?.requestId === permission?.requestId
+    )
+      return;
+    this.permissionBinding?.remove();
+    this.permissionBinding = undefined;
+    if (!permission) return;
+    const { seq, requestId } = permission;
+    const remove = (["allow", "deny"] as const).map((decision) =>
+      this.registerConversationAction(
+        {
+          ...conversationActions[decision],
+          menuTarget: this.menuTarget(conversationActions[decision].name, seq, requestId),
+        },
+        async () => {
+          const pending = this.store.pendingPermission();
+          if (
+            this.viewConnection !== connection ||
+            pending?.seq !== seq ||
+            pending.requestId !== requestId
+          )
+            return;
+          await this.actions.answerPermission(this.id, requestId, decision);
+          await this.refresh();
+        },
+      ),
+    );
+    this.permissionBinding = { seq, requestId, remove: () => remove.forEach((unbind) => unbind()) };
   }
   private bindAction(
-    info: ActionInfo,
+    info: ActionInfo & { menuTarget?: string },
     run: (context: ActionContext) => void | Promise<void>,
     confirm?: string,
   ): void {
     this.removers.push(this.registerConversationAction(info, run, confirm));
   }
   private registerConversationAction(
-    info: ActionInfo,
+    info: ActionInfo & { menuTarget?: string },
     run: (context: ActionContext) => void | Promise<void>,
     confirm?: string,
   ): () => void {
@@ -500,6 +559,7 @@ export class ConversationSession {
       ? this.controller.actions.register({ ...info, run, ...(confirm ? { confirm } : {}) })
       : this.controller.registerActionInterceptor(info.name, {
           views: [this.view],
+          menuTarget: info.menuTarget,
           run: async (ctx) => {
             if (confirm) this.controller.confirm(confirm, ctx, () => run(ctx));
             else await run(ctx);
@@ -564,7 +624,14 @@ export class ConversationSession {
     ];
   }
   private setTail(part: "reply" | "question" | "queue", lines: LineInfo[]): void {
-    this.tailLines[part] = part === "question" ? this.withUnread(lines) : lines;
+    const next = part === "question" ? this.withUnread(lines) : lines;
+    if (
+      part === "question" &&
+      next.length &&
+      JSON.stringify(next) === JSON.stringify(this.tailLines[part])
+    )
+      return;
+    this.tailLines[part] = next;
     this.handle?.setTail(
       part,
       this.tailLines[part],
@@ -578,9 +645,38 @@ export class ConversationSession {
     this.head = head;
     this.footer = footer;
   }
+  private emptyHint(): LineInfo {
+    const open = firstKeys(this.controller.entries(), "normal", "prompt.open");
+    return {
+      kind: "note",
+      text: (open ? `${open} で` : "") + "指示を書いて送ると、AI が作業を始めます。",
+    };
+  }
+  private updateKeyHints() {
+    if (!this.blocks.length && !this.question && !this.state.data?.queue.length) {
+      this.handle?.replace(this.head.length, this.head.length + 1, [this.emptyHint()]);
+      return;
+    }
+    const changed = new Set<Block>();
+    for (const block of this.blocks) {
+      if (
+        block.event.type !== "diff" ||
+        !block.lines.some((line) => line.kind === "menu") ||
+        !this.state.data
+      )
+        continue;
+      block.lines = this.diffLines(block.event, this.state.data.conversation.cwd, false);
+      changed.add(block);
+    }
+    if (changed.size) {
+      this.relayout(0, changed);
+      if (this.view === "stock-thread") this.emit();
+    }
+  }
   bind = (handle: BufferHandle, openAtTail = false): void => {
     this.loadingUnboundHistory = false;
     this.handle = handle;
+    this.tailLines = {};
     this.removeRecordOpener ??= this.controller.registerRecordOpener(this.view, (seq, seqLine) =>
       this.openRecord(seq, seqLine),
     );
@@ -594,7 +690,7 @@ export class ConversationSession {
       this.question ||
       this.state.data?.queue.length
         ? this.blocks.flatMap((block) => block.shown)
-        : [{ kind: "note", text: "i で指示を書いて送ると、AI が作業を始めます。" }];
+        : [this.emptyHint()];
     handle.replaceAll([...this.head, ...body]);
     if (this.footer.length > 0) handle.setTail("issue-footer", this.footer);
     this.refreshTail();
@@ -749,10 +845,7 @@ export class ConversationSession {
         source = { use: use.event, follows };
       } else source = { follows };
     }
-    if (event.type === "diff" && this.view === "conversation")
-      this.action(`conversation.diff.${event.seq}`, "差分を開く", () =>
-        this.expandDiff(event.seq, true),
-      );
+    if (event.type === "diff") this.installDiffAction(event.seq);
     const openingQuestion =
       this.view === "stock-thread" &&
       event.type === "user_message" &&
@@ -816,6 +909,10 @@ export class ConversationSession {
     return withImageModal(lines, (urls, index) => this.controller.openImageModal(urls, index));
   }
   private archiveQuestion({ question, answers, chronological }: ArchivedQuestion): void {
+    if (this.answerConfirmation?.questionSeq === question.seq) {
+      this.answerConfirmation.dismiss();
+      this.answerConfirmation = undefined;
+    }
     this.installQuestionActions();
     this.setTail("question", []);
     const lines = questionDisplayLines(question, answers ?? {}, answers ? "answered" : "retired");
@@ -838,25 +935,38 @@ export class ConversationSession {
   private installQuestionActions(): void {
     if (!this.viewConnection) return;
     this.questionRemovers.splice(0).forEach((remove) => remove());
-    const register = (name: string, label: string, run: () => void | Promise<void>) =>
-      this.questionRemovers.push(
-        this.registerConversationAction(conversationAction(name, label), run),
-      );
     const question = this.question;
-    question?.payload.questions.forEach((item, index) => {
-      item.options.forEach((option, choice) =>
-        register(`conversation.choice.${index}.${choice}`, "選択肢を選ぶ", async () => {
-          const current = this.answersForCurrentQuestion();
-          const answer = current[index] ?? { choices: [], text: null };
-          const choices = answer.choices.includes(option.label)
-            ? answer.choices.filter((label) => label !== option.label)
-            : item.multi_select
-              ? [...answer.choices, option.label]
-              : [option.label];
-          await this.saveAnswers(question.seq, { ...current, [index]: { ...answer, choices } });
-        }),
+    if (!question) return;
+    const register = (info: ActionInfo, run: (context: ActionContext) => void | Promise<void>) =>
+      this.questionRemovers.push(
+        this.registerConversationAction(
+          {
+            ...info,
+            views: [this.view],
+            menuTarget: this.menuTarget(info.name, question.seq, question.payload.request_id),
+          },
+          run,
+        ),
       );
-      register(`conversation.answer.${index}`, "文章で答える", () => {
+    register(conversationActions.sendAnswers, (context) => this.sendAnswers(context));
+    register(conversationActions.confirmAnswers, (context) => this.sendAnswers(context));
+    question.payload.questions.forEach((item, index) => {
+      item.options.forEach((option, choice) =>
+        register(
+          numberedConversationAction(`conversation.choice.${index}.${choice}`)!,
+          async () => {
+            const current = this.answersForCurrentQuestion();
+            const answer = current[index] ?? { choices: [], text: null };
+            const choices = answer.choices.includes(option.label)
+              ? answer.choices.filter((label) => label !== option.label)
+              : item.multi_select
+                ? [...answer.choices, option.label]
+                : [option.label];
+            await this.saveAnswers(question.seq, { ...current, [index]: { ...answer, choices } });
+          },
+        ),
+      );
+      register(numberedConversationAction(`conversation.answer.${index}`)!, (context) => {
         this.controller.openPrompt({
           label: `Q${index + 1} への回答`,
           target: this.state.data!.conversation.title,
@@ -864,10 +974,13 @@ export class ConversationSession {
           scope: this.id,
           initialText: this.answersForCurrentQuestion()[index]?.text ?? "",
           submit: async (text) => {
-            const current = this.answersForCurrentQuestion();
-            await this.saveAnswers(question.seq, {
-              ...current,
-              [index]: { choices: current[index]?.choices ?? [], text },
+            if (this.controller.busy(context.window)) return false;
+            await this.controller.runMenu(context.window, async () => {
+              const current = this.answersForCurrentQuestion();
+              await this.saveAnswers(question.seq, {
+                ...current,
+                [index]: { choices: current[index]?.choices ?? [], text },
+              });
             });
           },
           close: () => {
@@ -979,9 +1092,18 @@ export class ConversationSession {
           ]
         : [],
     );
-    const questionLines = this.question
-      ? questionDisplayLines(this.question, this.answersForCurrentQuestion(), "pending")
+    const question = this.question;
+    const questionLines = question
+      ? questionDisplayLines(question, this.answersForCurrentQuestion(), "pending").map((line) =>
+          line.action
+            ? {
+                ...line,
+                menuTarget: this.menuTarget(line.action, question.seq, question.payload.request_id),
+              }
+            : line,
+        )
       : [];
+    this.syncPermissionActions();
     const permission = this.store.pendingPermission();
     if (permission) {
       const title = splitLines({
@@ -990,20 +1112,14 @@ export class ConversationSession {
         seq: permission.seq,
       }).map((line, seqLine) => ({ ...line, seqLine }));
       questionLines.push(...title);
-      const choices = [
-        ["allow", "許可する"],
-        ["deny", "拒否する"],
-      ] as const;
-      for (const [index, [decision, label]] of choices.entries()) {
-        this.action(`conversation.permission.${decision}`, label, async () => {
-          if (this.store.pendingPermission()?.seq !== permission.seq) return;
-          await this.actions.answerPermission(this.id, permission.requestId, decision);
-          await this.refresh();
-        });
+      const choices = ["allow", "deny"] as const;
+      for (const [index, decision] of choices.entries()) {
+        const action = conversationActions[decision];
         questionLines.push({
           kind: "menu",
-          text: label,
-          action: `conversation.permission.${decision}`,
+          text: action.label,
+          action: action.name,
+          menuTarget: this.menuTarget(action.name, permission.seq, permission.requestId),
           seq: permission.seq,
           seqLine: title.length + index,
         });
@@ -1018,7 +1134,12 @@ export class ConversationSession {
         id: `queue:${item.id}`,
       }));
     if (data.queue.length && !this.working())
-      queued.push({ kind: "menu", text: "届く前の指示を送る", action: "conversation.queue.send" });
+      queued.push({
+        kind: "menu",
+        text: "届く前の指示を送る",
+        action: conversationActions.sendQueue.name,
+        menuTarget: this.menuTarget(conversationActions.sendQueue.name),
+      });
     const { runState, stopReason, resetsAt, closedAt } = data.conversation;
     if (
       ["failed", "usage_limited"].includes(runState) ||
@@ -1033,7 +1154,8 @@ export class ConversationSession {
       queued.push({
         kind: "menu",
         text: runState === "usage_limited" && closedAt === null ? "いま再開する" : "再開する",
-        action: "conversation.resume",
+        action: conversationActions.resume.name,
+        menuTarget: this.menuTarget(conversationActions.resume.name),
       });
     }
     this.setTail("queue", queued);
@@ -1129,12 +1251,13 @@ export class ConversationSession {
   private closeDraftPrompt(text: string, stockIds?: string[]): void {
     if (text !== this.draft.content().text) this.editDraft(text);
     void this.saveDraft();
+    const open = firstKeys(this.controller.entries(), "normal", "prompt.open");
     if (text || this.draft.content().images.length)
       this.controller.notify(
         this.undo?.pending
           ? "書きかけは預け直しが確定したあとに保存します。"
           : stockIds === undefined
-            ? "書きかけを残しました。i で続きを書けます"
+            ? "書きかけを残しました。" + (open ? `${open} で続きを書けます` : "")
             : "書きかけを残しました。「指摘を書いて実装に戻す」で続きを書けます",
       );
   }
@@ -1220,7 +1343,15 @@ export class ConversationSession {
   private async putQueueEdit(editing: QueueEdit): Promise<boolean> {
     const content = editing.content;
     if (sameDraftContent(content, editing.base)) return true;
-    if (!content.text.trim() && !content.images.length) throw new Error(emptyQueueEdit);
+    if (!content.text.trim() && !content.images.length) {
+      const remove = firstKeys(this.controller.entries(), "normal", "item.delete");
+      throw new Error(
+        "内容が空です。" +
+          (remove
+            ? `取り消すときは、届く前の指示の行で ${remove === "d d" ? "dd" : remove} を押してください`
+            : ""),
+      );
+    }
     if (hasUnlocatedEdits(content)) throw new Error(unlocatedConsultationNotice);
     try {
       const edited = (await this.api.editQueue(this.id, editing.item.id, {
@@ -1951,7 +2082,10 @@ export class ConversationSession {
           this.draft = new DraftSync(this.env.clientId, stored);
         }
       }
-      this.controller.notify("預けた指示を取り消しました。u で戻せます");
+      const undoKey = firstKeys(this.controller.entries(), "normal", "item.undo");
+      this.controller.notify(
+        "預けた指示を取り消しました。" + (undoKey ? `${undoKey} で戻せます` : ""),
+      );
     } catch (error) {
       if (error instanceof ConversationApiError && error.status === 404) {
         await this.refresh();
@@ -1982,7 +2116,7 @@ export class ConversationSession {
     }
     if (status.kind === "pending") {
       if (sent.available) {
-        this.controller.dismissNotice(retractableNotice);
+        this.controller.dismissNotice(this.retractableNotice);
         sent.available = false;
         sent.targetSeq = undefined;
         this.cancelRetractNotice?.();
@@ -2002,7 +2136,9 @@ export class ConversationSession {
       return;
     }
     sent.available = true;
-    this.controller.notify(retractableNotice);
+    const undoKey = firstKeys(this.controller.entries(), "normal", "item.undo");
+    this.retractableNotice = "送りました。" + (undoKey ? `${undoKey} で取り消せます` : "");
+    this.controller.notify(this.retractableNotice);
     this.cancelRetractNotice?.();
     this.cancelRetractNotice = this.env.schedule(
       () => {
@@ -2015,7 +2151,7 @@ export class ConversationSession {
     );
   }
   private clearRetractable(): void {
-    if (this.sent?.available) this.controller.dismissNotice(retractableNotice);
+    if (this.sent?.available) this.controller.dismissNotice(this.retractableNotice);
     this.sent = null;
     this.cancelRetractNotice?.();
     this.cancelRetractNotice = null;
@@ -2192,7 +2328,15 @@ export class ConversationSession {
     cwd: string,
     open: boolean,
   ): LineInfo[] {
-    return eventLines(event, this.id, cwd, null, open).map((line) =>
+    return eventLines(
+      event,
+      this.id,
+      cwd,
+      null,
+      open,
+      undefined,
+      diffKeys(this.controller.entries(), { controller: this.controller, view: this.view }),
+    ).map((line) =>
       line.kind === "menu" ? { ...line, open: () => this.expandDiff(event.seq, true) } : line,
     );
   }

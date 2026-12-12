@@ -4,6 +4,28 @@ import type { ImeEngine } from "./engine";
 import { ImeSession, type CandidateWindowModel, type PreeditPart } from "./session";
 
 export type ImeStatus = "off" | "on" | "ascii";
+export type ImePhase = "idle" | "reading" | "conversion" | "completion" | "selected";
+export function imeKeyAction(status: ImeStatus, phase: ImePhase, action: string | undefined) {
+  if (action === "prompt.ime.toggle") return action;
+  if (status === "off" || !action) return;
+  if (action === "prompt.ime.ascii") return action;
+  if (phase === "idle") return;
+  switch (action) {
+    case "prompt.ime.next":
+    case "prompt.ime.prev":
+      return phase !== "reading" ? action : undefined;
+    case "prompt.ime.completion.cancel":
+      return phase === "selected" ? action : undefined;
+    case "prompt.ime.segment.next":
+    case "prompt.ime.segment.prev":
+    case "prompt.ime.expand":
+    case "prompt.ime.shrink":
+      return phase === "conversion" ? action : undefined;
+    default:
+      return action;
+  }
+}
+
 type Preedit = { at: number; parts: PreeditPart[] } | null;
 
 const setPreedit = StateEffect.define<Preedit>();
@@ -70,7 +92,7 @@ export type PromptImeHost = {
   action(keys: string): string | undefined;
   insertMode(): boolean;
   notify(message: string, kind: "error" | "info"): void;
-  changed(status: ImeStatus, window: CandidateWindowModel | null): void;
+  changed(status: ImeStatus, window: CandidateWindowModel | null, phase: ImePhase): void;
 };
 
 export type PromptIme = {
@@ -96,11 +118,17 @@ export function createPromptIme(host: PromptImeHost): PromptIme {
   const { view, engine } = host;
   const session = new ImeSession(() => engine.port());
   const status = (): ImeStatus => (engine.enabled() ? (session.ascii() ? "ascii" : "on") : "off");
+  const phase = (): ImePhase => {
+    if (session.empty()) return "idle";
+    if (session.converting()) return "conversion";
+    if (session.completionSelected()) return "selected";
+    return session.completionShown() ? "completion" : "reading";
+  };
   const render = () => {
     const parts = session.preedit().filter(({ text }) => text !== "");
     const at = view.state.selection.main.head;
     view.dispatch({ effects: setPreedit.of(parts.length ? { at, parts } : null) });
-    host.changed(status(), session.window());
+    host.changed(status(), session.window(), phase());
   };
   const insert = (text: string) => {
     if (!text) return;
@@ -131,24 +159,21 @@ export function createPromptIme(host: PromptImeHost): PromptIme {
       return true;
     },
     "prompt.ime.next": () => {
-      if (!session.converting() && !session.completionShown()) return false;
       session.nextCandidate();
       return true;
     },
     "prompt.ime.prev": () => {
-      if (!session.converting() && !session.completionShown()) return false;
       session.prevCandidate();
       return true;
     },
     "prompt.ime.completion.cancel": () => {
-      if (!session.completionSelected()) return false;
       session.cancelCompletion();
       return true;
     },
-    "prompt.ime.segment.next": () => session.converting() && (session.nextSegment(), true),
-    "prompt.ime.segment.prev": () => session.converting() && (session.prevSegment(), true),
-    "prompt.ime.expand": () => session.converting() && (session.expand(), true),
-    "prompt.ime.shrink": () => session.converting() && (session.shrink(), true),
+    "prompt.ime.segment.next": () => (session.nextSegment(), true),
+    "prompt.ime.segment.prev": () => (session.prevSegment(), true),
+    "prompt.ime.expand": () => (session.expand(), true),
+    "prompt.ime.shrink": () => (session.shrink(), true),
     "prompt.ime.katakana": () => {
       insert(session.katakana());
       return true;
@@ -185,7 +210,7 @@ export function createPromptIme(host: PromptImeHost): PromptIme {
   return {
     receive(event, token) {
       if (!host.insertMode() || token === null) return false;
-      const action = host.action(token);
+      const action = imeKeyAction(status(), phase(), host.action(token));
       if (action === "prompt.ime.toggle") {
         toggle();
         return true;
@@ -196,7 +221,7 @@ export function createPromptIme(host: PromptImeHost): PromptIme {
         render();
         return true;
       }
-      if (!session.empty() && action && actions[action]?.()) {
+      if (action && actions[action]?.()) {
         render();
         return true;
       }

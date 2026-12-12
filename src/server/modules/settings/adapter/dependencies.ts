@@ -85,22 +85,22 @@ export function createSettingsDependencies(
         .get()?.total ?? 0,
     listBackups: () => listBackups(join(directories.data, "backups")),
     readVapidPublicKey: () => readVapidPublicKey(join(directories.data, "vapid.json")),
-    putKeymap: (value, revision) =>
+    putKeymap: (input, revision) =>
       database().transaction(
         (db) => {
-          if (revision !== undefined) {
-            const saved = db
-              .select({ value: settings.value })
-              .from(settings)
-              .where(eq(settings.key, "keymap"))
-              .get()?.value;
-            if (keymapRevision(readKeymap(saved)) !== revision) return false;
-          }
+          const saved = db
+            .select({ value: settings.value })
+            .from(settings)
+            .where(eq(settings.key, "keymap"))
+            .get()?.value;
+          const current = readKeymap(saved);
+          if (revision !== undefined && keymapRevision(current) !== revision) return null;
+          const value = { ...input, leader: input.leader ?? current.leader };
           db.insert(settings)
             .values({ key: "keymap", value })
             .onConflictDoUpdate({ target: settings.key, set: { value } })
             .run();
-          return true;
+          return value;
         },
         { behavior: "immediate" },
       ),

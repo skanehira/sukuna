@@ -1,3 +1,5 @@
+import { deferred } from "../../deferred.test-support";
+import type { KeymapConfig } from "../../buffer/keymap/registry";
 import { sameDraftReceipt } from "../../../shared/conversation/api";
 import { joinDraftContent } from "../../../shared/progress/draft";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -16,6 +18,8 @@ import { createBrowserController } from "../../lib/browser";
 import { board, card, inboxFixture, pageOptions } from "../../lib/inbox.test-support";
 import { InboxPage } from "../inbox";
 import { Tree } from "../../components/tree";
+import { Buffer } from "../../buffer/Buffer";
+import { conversationActionHelp } from "../../lib/conversation/keymap";
 import { Layout } from "../../buffer/Layout";
 import { ConversationSession, type ConversationEnvironment } from "../../lib/conversation/session";
 import { ConversationApiError, createConversationApi } from "../../lib/conversation/api";
@@ -4037,4 +4041,621 @@ it("閉じた未読の会話をプレビューして Esc で戻っても、表�
     window.sessionStorage.removeItem("sukuna:recap:archived");
     window.sessionStorage.removeItem("sukuna:recap:c1");
   }
+});
+
+async function menuKeys(
+  view: "conversation" | "stock-thread",
+  api: ConversationApi,
+  keys: Record<string, string>,
+  initial: Event[] = [],
+) {
+  let config: KeymapConfig = {
+    version: 1,
+    entries: Object.entries(keys).map(([keys, action]) => ({
+      keys,
+      context: "normal",
+      to: { action },
+    })),
+  };
+  const loadLatest = vi.fn(async () => config);
+  const replace = vi.fn(async (entries: KeymapConfig["entries"]) => {
+    config = { ...config, entries };
+    return config;
+  });
+  const controller = new BufferController({
+    keymap: { load: async () => config, loadLatest, replace, subscribe: () => () => {} },
+  });
+  controller.actions.declareHelp(conversationActionHelp([], true, true));
+  const session = new ConversationSession(
+    "c1",
+    api,
+    controller,
+    { clientId: "tab", id: () => "id", now: () => 0, schedule: () => () => {} },
+    { view },
+  );
+  await session.load();
+  initial.forEach((event) => session.receiveEvent(event));
+  onTestFinished(session.connect());
+  const side = view === "conversation" ? "main" : "right";
+  const pane = <Buffer side={side} viewName={view} lines={[]} onReady={session.bind} />;
+  await act(async () => {
+    render(
+      <Layout
+        controller={controller}
+        main={side === "main" ? pane : null}
+        right={side === "right" ? pane : null}
+      />,
+    );
+  });
+  act(() => controller.focus(side));
+  const editor = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+  const press = async (...tokens: string[]) => {
+    await act(async () => {
+      for (const token of tokens) key(editor, token);
+    });
+  };
+  return { controller, session, press, editor, loadLatest, replace };
+}
+
+it.each(["conversation", "stock-thread"] as const)(
+  "%s の許可操作は先頭の打鍵で見えた同じ依頼だけに答える",
+  async (view) => {
+    const permission = vi.fn<ConversationApi["permission"]>(async () => {});
+    const data = structuredClone(snapshot);
+    const api = fakeApi({ get: async () => structuredClone(data), permission });
+    const { session, press } = await menuKeys(view, api, {
+      "<Leader><F4>": "conversation.permission.allow",
+      "<Leader><F5>": "conversation.permission.deny",
+    });
+    await press(" ");
+    data.pendingPermission = { seq: 1, requestId: "a", toolName: "Read", summary: "A.txt" };
+    await act(() => session.refresh());
+    await press("F4", " ");
+    data.pendingPermission = { ...data.pendingPermission, requestId: "b" };
+    await act(() => session.refresh());
+    await press("F5", " ");
+    data.pendingPermission = { ...data.pendingPermission, seq: 2 };
+    await act(() => session.refresh());
+    await press("F4", " ");
+    await act(() => session.refresh());
+    await press("F5");
+    expect(permission.mock.calls).toEqual([["c1", "b", "deny"]]);
+  },
+);
+
+it("スレッドで質問が替わったら前の打鍵で文章回答を開かず、同じ質問のままなら開く", async () => {
+  const { controller, session, press } = await menuKeys(
+    "stock-thread",
+    fakeApi(),
+    { "<Leader>Qx": "conversation.answer.0" },
+    [question],
+  );
+  await press(" ");
+  act(() => session.receiveEvent({ ...question, seq: 2 }));
+  await press("Q", "x");
+  expect(controller.snapshot().prompt).toBeNull();
+  await press(" ", "Q", "x");
+  expect(controller.snapshot().prompt?.label).toBe("Q1 への回答");
+});
+
+it("会話で質問が替わったら前の打鍵で新しい選択肢を保存しない", async () => {
+  const api = fakeApi();
+  const { session, press } = await menuKeys(
+    "conversation",
+    api,
+    { "<Leader><F1>": "conversation.choice.0.0" },
+    [question],
+  );
+  await press(" ");
+  act(() => session.receiveEvent({ ...question, seq: 2 }));
+  await press("F1", " ", "F1");
+  expect(vi.mocked(api.saveAnswers).mock.calls).toEqual([
+    ["c1", 2, { 0: { choices: ["A"], text: null } }],
+  ]);
+});
+
+it.each(["send", "confirm"])(
+  "回答の %s では質問が替わる前に押したキーで次の回答を送らない",
+  async (action) => {
+    const api = fakeApi();
+    const { session, press } = await menuKeys(
+      "conversation",
+      api,
+      { "<Leader><F1>": "conversation.answers." + action },
+      [question],
+    );
+    await press(" ");
+    act(() => session.receiveEvent({ ...question, seq: 2 }));
+    api.get = async () => ({
+      ...snapshot,
+      pendingAnswers: {
+        questionSeq: 2,
+        answers: { 0: { choices: ["B"], text: null }, 1: { choices: ["はい"], text: null } },
+      },
+    });
+    await act(() => session.refresh());
+    await press("F1", " ", "F1");
+    expect(vi.mocked(api.sendAnswers).mock.calls).toEqual([
+      ["c1", { confirmUnanswered: false, questionSeq: 2 }],
+    ]);
+  },
+);
+
+it("途中で届いた差分を前のプレフィックスでは開かず、押し直せば展開できる", async () => {
+  const { session, press } = await menuKeys("conversation", fakeApi(), {
+    "<Leader><F6>": "conversation.diff.1",
+  });
+  await press(" ");
+  act(() =>
+    session.receiveEvent({
+      type: "diff",
+      seq: 1,
+      createdAt: 1,
+      payload: {
+        tool_use_id: "t",
+        change: "create",
+        path: "x",
+        hunks: [],
+        content: Array.from({ length: 26 }, (_, i) => "line" + (i + 1)).join("\n"),
+        truncated: false,
+      },
+    }),
+  );
+  act(() => {
+    session.openRecord(1);
+  });
+  const expanded = () => session.bodyLines().some((line) => line.text === "26 +line26");
+  await press("F6");
+  expect(expanded()).toBe(false);
+  await press(" ", "F6");
+  expect(expanded()).toBe(true);
+});
+
+it("会話の選択肢の直通キーで保存する間、番号・クリック・別の直通キーで回答を重ねない", async () => {
+  const saving = deferred<void>();
+  const saveAnswers = vi.fn<ConversationApi["saveAnswers"]>(async (_id, questionSeq, answers) => {
+    await saving.promise;
+    return { pendingAnswers: { questionSeq, answers } };
+  });
+  const api = fakeApi({ saveAnswers });
+  const { controller, press } = await menuKeys(
+    "conversation",
+    api,
+    {
+      "<F1>": "conversation.choice.0.0",
+      "<F2>": "conversation.choice.0.1",
+      "<F3>": "conversation.answer.0",
+    },
+    [
+      {
+        ...question,
+        payload: {
+          ...question.payload,
+          questions: [{ ...question.payload.questions[0], multi_select: true }],
+        },
+      },
+    ],
+  );
+  await press("F1", "2", "Enter");
+  act(() =>
+    controller.openFromPointer(
+      "main",
+      controller.windowLines().findIndex((line) => line.action === "conversation.choice.0.1"),
+    ),
+  );
+  await press("F2", "F3");
+  expect(controller.snapshot().prompt).toBeNull();
+  await act(async () => saving.resolve());
+  await press("F2");
+  expect(saveAnswers.mock.calls).toEqual([
+    ["c1", 1, { 0: { choices: ["A"], text: null } }],
+    ["c1", 1, { 0: { choices: ["A", "B"], text: null } }],
+  ]);
+});
+
+it("右スレッドで番号から許可を処理している間は拒否のキーを止め、失敗後は受け付ける", async () => {
+  const saving = deferred<void>();
+  const permission = vi
+    .fn<ConversationApi["permission"]>()
+    .mockReturnValueOnce(saving.promise)
+    .mockResolvedValue(undefined);
+  const api = fakeApi({
+    get: async () => ({
+      ...snapshot,
+      pendingPermission: { seq: 1, requestId: "req", toolName: "Read", summary: "a" },
+    }),
+    permission,
+  });
+  const { press } = await menuKeys("stock-thread", api, { "<F1>": "conversation.permission.deny" });
+  await press("1", "Enter", "F1");
+  await act(async () => saving.reject(new Error("失敗")));
+  await press("F1");
+  expect(permission.mock.calls).toEqual([
+    ["c1", "req", "allow"],
+    ["c1", "req", "deny"],
+  ]);
+});
+
+it("文章回答の確定を保存中に会話へ戻っても、更新前の回答を送信しない", async () => {
+  const saving = deferred<void>();
+  const answer = {
+    questionSeq: 1,
+    answers: { 0: { choices: ["A"], text: null }, 1: { choices: ["はい"], text: null } },
+  };
+  const api = fakeApi({
+    get: async () => ({ ...snapshot, pendingAnswers: answer }),
+    saveAnswers: async (_id, questionSeq, answers) => {
+      await saving.promise;
+      return { pendingAnswers: { questionSeq, answers } };
+    },
+  });
+  const { press, controller } = await menuKeys(
+    "conversation",
+    api,
+    { "<F1>": "conversation.answer.0", "<F2>": "conversation.answers.confirm" },
+    [question],
+  );
+  await press("F1");
+  let submission: Promise<boolean>;
+  act(() => {
+    controller.setPromptDraft("文章");
+    submission = controller.submitPrompt("文章");
+    controller.focus("main");
+  });
+  await press("F2");
+  await act(async () => {
+    saving.resolve();
+    await submission;
+  });
+  await press("F2");
+  expect(vi.mocked(api.sendAnswers).mock.calls).toEqual([
+    ["c1", { confirmUnanswered: false, questionSeq: 1 }],
+  ]);
+});
+
+it.each(["queue.send", "resume"])(
+  "会話で %s の直通キーと番号を続けて押しても処理を重ねない",
+  async (action) => {
+    const saving = deferred<void>();
+    const started = vi.fn(async () => {
+      await saving.promise;
+      return { result: "delivered" as const, queueItem: null };
+    });
+    const api = fakeApi({
+      get: async () =>
+        action === "resume"
+          ? { ...snapshot, conversation: { ...snapshot.conversation, runState: "failed" } }
+          : {
+              ...snapshot,
+              queue: [
+                {
+                  id: "q1",
+                  text: "続ける",
+                  images: [],
+                  position: 1,
+                  stockItemId: null,
+                  clientId: null,
+                  createdAt: 0,
+                },
+              ],
+            },
+      send: started,
+      resume: started,
+    });
+    const { press } = await menuKeys("conversation", api, { "<F1>": "conversation." + action });
+    await press("F1", "1", "Enter");
+    await act(async () => saving.resolve());
+    expect(started).toHaveBeenCalledTimes(1);
+    await press("1", "Enter");
+    expect(started).toHaveBeenCalledTimes(2);
+  },
+);
+
+it("許可を押してから離す間に同じ記録番号の依頼IDが変わったら、新しい依頼には答えない", async () => {
+  const permission = vi.fn<ConversationApi["permission"]>(async () => {});
+  const data = {
+    ...snapshot,
+    pendingPermission: { seq: 1, requestId: "a", toolName: "Read", summary: "a" },
+  };
+  const { session, editor } = await menuKeys(
+    "conversation",
+    fakeApi({ get: async () => structuredClone(data), permission }),
+    {},
+  );
+  const button = () => editor.contentDOM.querySelector(".cm-menu-button")!;
+  fireEvent.mouseDown(button());
+  data.pendingPermission.requestId = "b";
+  await act(async () => {
+    await session.refresh();
+    fireEvent.mouseUp(button());
+    fireEvent.click(button());
+  });
+  expect(permission).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.mouseDown(button());
+    fireEvent.mouseUp(button());
+    fireEvent.click(button());
+  });
+  expect(permission.mock.calls).toEqual([["c1", "b", "allow"]]);
+});
+
+function permissionSetup() {
+  const permission = vi.fn<ConversationApi["permission"]>(async () => {});
+  const request = { seq: 1, requestId: "a", toolName: "Read", summary: "A.txt" };
+  const api = fakeApi({
+    get: async () => ({ ...snapshot, pendingPermission: { ...request } }),
+    permission,
+  });
+  return { api, request, permission };
+}
+
+it("会話で許可の行を開く複数打は同じ依頼の再取得だけを引き継ぐ", async () => {
+  const { api, request, permission } = permissionSetup();
+  const { controller, session, press } = await menuKeys("conversation", api, {
+    "<Leader><F5>": "open",
+  });
+  act(() =>
+    controller.place(
+      "main",
+      controller.windowLines().findIndex((line) => line.action === "conversation.permission.allow"),
+      0,
+    ),
+  );
+  await press(" ");
+  request.requestId = "b";
+  await act(() => session.refresh());
+  await flush();
+  await press("F5");
+  await press(" ");
+  await act(() => session.refresh());
+  await flush();
+  await press("F5");
+  expect(permission.mock.calls).toEqual([["c1", "b", "allow"]]);
+});
+
+it("スレッドで番号を押した時点の依頼が替わったら、Enter で番号の行もカーソル行も実行しない", async () => {
+  const { api, request, permission } = permissionSetup();
+  const { controller, session, press } = await menuKeys("stock-thread", api, {});
+  act(() =>
+    controller.place(
+      "right",
+      controller.windowLines().findIndex((line) => line.action === "conversation.permission.deny"),
+      0,
+    ),
+  );
+  await press("1");
+  request.seq++;
+  await act(() => session.refresh());
+  await flush();
+  await press("Enter");
+  await press("Enter");
+  expect(permission.mock.calls).toEqual([["c1", "a", "deny"]]);
+});
+
+it("番号入力の後で届いた質問に、続けて打った複数打で答えない", async () => {
+  const api = fakeApi();
+  const { session, press } = await menuKeys("conversation", api, { "<Leader><F5>": "open" });
+  await press("2");
+  act(() => session.receiveEvent(question));
+  await flush();
+  await press(" ", "F5");
+  await press("1", " ", "F5");
+  expect(vi.mocked(api.saveAnswers).mock.calls).toEqual([
+    ["c1", 1, { 0: { choices: ["A"], text: null } }],
+  ]);
+});
+
+it("質問が替わったら前の番号では文章回答を開けず、番号を押し直せば開ける", async () => {
+  const { controller, session, press } = await menuKeys("stock-thread", fakeApi(), {}, [question]);
+  await press("3");
+  act(() => session.receiveEvent({ ...question, seq: 2 }));
+  await flush();
+  await press("Enter");
+  expect(controller.snapshot().prompt).toBeNull();
+  await press("3", "Enter");
+  expect(controller.snapshot().prompt?.label).toBe("Q1 への回答");
+});
+
+it("新しい依頼の描画前に押した先頭キー・単打・クリックでは新しい依頼を許可しない", async () => {
+  const { api, request, permission } = permissionSetup();
+  const { session, editor, press } = await menuKeys("stock-thread", api, {
+    "<Leader><F4>": "conversation.permission.allow",
+    "<F6>": "conversation.permission.allow",
+  });
+  await act(async () => {
+    request.requestId = "b";
+    await session.refresh();
+    key(editor, " ");
+  });
+  await flush();
+  await press("F4");
+  await act(async () => {
+    request.requestId = "c";
+    await session.refresh();
+    key(editor, "F6");
+  });
+  await flush();
+  await act(async () => {
+    request.requestId = "d";
+    await session.refresh();
+    const button = editor.contentDOM.querySelector(".cm-menu-button")!;
+    fireEvent.mouseDown(button);
+    fireEvent.mouseUp(button);
+    fireEvent.click(button);
+  });
+  await press("F6");
+  expect(permission.mock.calls).toEqual([["c1", "d", "allow"]]);
+});
+
+it("依頼が替わると候補から許可と拒否の組だけが消え、打ちかけの続きでは単打も実行しない", async () => {
+  const { api, request, permission } = permissionSetup();
+  const { controller, session, press } = await menuKeys("conversation", api, {
+    "<Leader><F4>y": "conversation.permission.allow",
+    "<Leader><F4>n": "conversation.permission.deny",
+    "<F4>": "tree.toggle",
+  });
+  const choices = () => within(screen.getByLabelText("続けて押せるキー"));
+  await press(" ");
+  expect(choices().getByText("F4")).toBeVisible();
+  request.requestId = "b";
+  await act(() => session.refresh());
+  await flush();
+  expect(choices().queryByText("F4")).toBeNull();
+  await press("F4");
+  expect(controller.snapshot().treeOpen).toBe(true);
+  await press(" ");
+  await act(() => session.refresh());
+  await flush();
+  await press("F4", "n");
+  expect(permission.mock.calls).toEqual([["c1", "b", "deny"]]);
+});
+
+it("質問が替わると続きの候補から古い選択肢が消え、同じ組の別の操作は使える", async () => {
+  const { controller, session, press } = await menuKeys(
+    "stock-thread",
+    fakeApi(),
+    {
+      "<Leader>Qx": "conversation.choice.0.0",
+      "<Leader>Qm": "tree.toggle",
+    },
+    [question],
+  );
+  await press(" ", "Q");
+  const choices = () => screen.getByLabelText("続けて押せるキー").textContent;
+  expect(choices()).toBe("Space Qx 質問 1 の選択肢 1 を選ぶm ツリーを開く・閉じる");
+  act(() => session.receiveEvent({ ...question, seq: 2 }));
+  await flush();
+  expect(choices()).toBe("Space Qm ツリーを開く・閉じる");
+  await press("m");
+  expect(controller.snapshot().treeOpen).toBe(false);
+});
+
+it("選択肢の保存中にキー変更を承認しても、先の保存が終わるまで次の選択肢を保存しない", async () => {
+  const first = deferred<void>();
+  const saveAnswers = vi.fn<ConversationApi["saveAnswers"]>(async (_id, questionSeq, answers) => {
+    await first.promise;
+    return { pendingAnswers: { questionSeq, answers } };
+  });
+  const { controller, press, editor, replace } = await menuKeys(
+    "conversation",
+    fakeApi({ saveAnswers }),
+    {
+      "<F1>": "conversation.choice.0.0",
+      "<F2>": "conversation.choice.0.1",
+    },
+    [
+      {
+        ...question,
+        payload: {
+          ...question.payload,
+          questions: [{ ...question.payload.questions[0], multi_select: true }],
+        },
+      },
+    ],
+  );
+  await press("F1");
+  await press(":");
+  await act(() => controller.command("map j back"));
+  await press("y");
+  expect(replace).toHaveBeenCalledOnce();
+  await press("F2");
+  await press("2", "Enter");
+  await act(async () => fireEvent.click(editor.contentDOM.querySelectorAll(".cm-menu-button")[1]));
+  await act(async () => first.resolve());
+  await press("F2");
+  expect(saveAnswers.mock.calls).toEqual([
+    ["c1", 1, { 0: { choices: ["A"], text: null } }],
+    ["c1", 1, { 0: { choices: ["A", "B"], text: null } }],
+  ]);
+});
+
+it("依頼への応答とキー変更が順に失敗しても、最後の失敗後だけスレッドのメニューを再実行できる", async () => {
+  const responding = deferred<void>();
+  const saving = deferred<KeymapConfig>();
+  const { api, permission } = permissionSetup();
+  permission.mockReturnValueOnce(responding.promise);
+  const { controller, press, replace } = await menuKeys("stock-thread", api, {
+    "<F1>": "conversation.permission.allow",
+  });
+  replace.mockReturnValueOnce(saving.promise);
+  await press("F1");
+  await press(":");
+  await act(() => controller.command("map j back"));
+  await press("y");
+  expect(replace).toHaveBeenCalledOnce();
+  await act(async () => responding.reject(new Error("応答失敗")));
+  await press("1", "Enter");
+  await act(async () => saving.reject(new Error("保存失敗")));
+  expect(controller.snapshot().notice).toEqual({ message: "保存失敗", kind: "error" });
+  await press("2", "Enter");
+  expect(permission.mock.calls).toEqual([
+    ["c1", "a", "allow"],
+    ["c1", "a", "deny"],
+  ]);
+});
+
+it("回答の保存中に押した番号は保存直後の Enter に渡さず、移動には回数を使える", async () => {
+  const responding = deferred<void>();
+  const { api, permission } = permissionSetup();
+  permission.mockReturnValueOnce(responding.promise);
+  const { controller, press } = await menuKeys("conversation", api, {
+    "<F1>": "conversation.permission.allow",
+  });
+  await press("F1", "2");
+  await act(async () => responding.resolve());
+  await press("Enter");
+  expect(permission.mock.calls).toEqual([["c1", "a", "allow"]]);
+  await press("2", "G");
+  expect(controller.currentLine()?.text).toBe("許可の確認: Read(A.txt)");
+});
+
+it("割り当ての確認が遅れて届いても、未回答を含む送信の確認で y を押すと回答だけを送る", async () => {
+  const answers = { 0: { choices: ["A"], text: null } };
+  const api = fakeApi({
+    get: async () => ({ ...snapshot, pendingAnswers: { questionSeq: 1, answers } }),
+  });
+  const { controller, loadLatest, replace, press } = await menuKeys(
+    "stock-thread",
+    api,
+    {
+      "<F1>": "conversation.answers.send",
+    },
+    [question],
+  );
+  const read = deferred<KeymapConfig>();
+  const current = await loadLatest();
+  loadLatest.mockReturnValueOnce(read.promise);
+  await press(":");
+  let command: Promise<void>;
+  await act(async () => {
+    command = controller.command("map j back");
+  });
+  await press("F1");
+  expect(screen.getByLabelText("操作の確認").textContent).toBe(
+    "答えていない質問が 1 件あります。このまま送りますか? (y / n)",
+  );
+  await act(async () => {
+    read.resolve(current);
+    await command;
+  });
+  await press("y");
+  expect(vi.mocked(api.sendAnswers).mock.calls).toEqual([
+    ["c1", { questionSeq: 1, confirmUnanswered: true, confirmedAnswers: answers }],
+  ]);
+  expect(replace.mock.calls).toEqual([]);
+});
+
+it("会話の許可を押してから離すまでに同じ依頼が再配信されても、その依頼に一度だけ答える", async () => {
+  const { api, permission } = permissionSetup();
+  const { session, editor, press } = await menuKeys("conversation", api, {});
+  const button = () => editor.contentDOM.querySelector(".cm-menu-button")!;
+  await press("2");
+  fireEvent.mouseDown(button());
+  await act(() => session.refresh());
+  await flush();
+  await act(async () => {
+    fireEvent.mouseUp(button());
+    fireEvent.click(button());
+  });
+  expect(permission.mock.calls).toEqual([["c1", "a", "allow"]]);
 });

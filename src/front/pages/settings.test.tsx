@@ -112,9 +112,11 @@ describe("ハーネスの 2 行", () => {
       "バックアップ  毎日 03:00  (まだありません)",
       `ハーネス  ${harness}`,
       `ハーネスの版  ${version}`,
-      "キーの割り当て  既定のまま",
-      "1  キーの割り当てを既定に戻す",
-      "2  バックアップから復元する",
+      "1  バックアップから復元する",
+      "キーの割り当て",
+      "プレフィックス  Space",
+      "変更した項目  0 件",
+      "2  キーの割り当てを開く",
     ];
     expect(itemTexts(view.buffer())).toEqual(
       rows("未設定", "未設定 (端末の Claude Code と同じスキルを使う)"),
@@ -175,9 +177,11 @@ describe("ハーネスの手動更新", () => {
     expect(within(view.buffer()).getByRole("status").textContent).toBe("✓ すでに最新版です");
     expect(itemTexts(view.buffer()).slice(3)).toEqual([
       "ハーネスの版  0.1.0 (40c3e04、時刻1 から使用)  更新する  ✓ すでに最新版です",
-      "キーの割り当て  既定のまま",
-      "1  キーの割り当てを既定に戻す",
-      "2  バックアップから復元する",
+      "1  バックアップから復元する",
+      "キーの割り当て",
+      "プレフィックス  Space",
+      "変更した項目  0 件",
+      "2  キーの割り当てを開く",
     ]);
   });
 
@@ -626,7 +630,7 @@ describe("設定画面", () => {
       const navigate = vi.fn();
       const controller = new BufferController({ keymap: store.keymap, navigate });
       const unregister = registerSettingsCommands(controller);
-      const { container } = render(
+      const { container, rerender } = render(
         <Layout
           controller={controller}
           main={<SettingsPage store={store} formatTime={() => "11/26 03:00"} />}
@@ -639,27 +643,39 @@ describe("設定画面", () => {
             : "毎日 03:00  (最終: 11/26 03:00、1 日分)",
         ),
       );
-      expect(container.textContent).toContain("既定から 2 件を変更 (:map で変える)");
+      expect(itemTexts(itemWindow("設定"))).toContain("変更した項目  1 件");
       await act(async () => controller.command(":set"));
       expect(navigate).toHaveBeenCalledWith("/settings");
-      const chooseReset = async () => {
-        const index = itemTexts(itemWindow("設定")).findIndex((line) =>
-          line.includes("キーの割り当てを既定に戻す"),
+      const index = itemTexts(itemWindow("設定")).indexOf("2  キーの割り当てを開く");
+      expect(index).toBeGreaterThanOrEqual(0);
+      await act(async () => controller.command(String(index + 1)));
+      act(() => controller.open());
+      expect(navigate).toHaveBeenLastCalledWith("/settings?section=keymap");
+      await act(async () => {
+        const page = await loadSettingsScreen(
+          { kind: "settings", query: "section=keymap" },
+          controller,
+          store,
+          String,
         );
-        expect(index).toBeGreaterThanOrEqual(0);
-        await act(async () => controller.command(String(index + 1)));
-        act(() => controller.open());
-        expect(screen.getByLabelText("操作の確認").textContent).toContain(
-          "キーの割り当てを既定に戻しますか?",
+        if (page?.kind !== "ready") throw new Error("設定を取得できません");
+        rerender(<Layout controller={controller} main={page.content} />);
+      });
+      const chooseReset = () => {
+        fireEvent.click(screen.getByRole("button", { name: "すべて既定に戻す" }));
+        expect(screen.getByRole("alertdialog").textContent).toBe(
+          "プレフィックスとすべてのキーの割り当てを既定に戻しますか?はい (y)いいえ (n)",
         );
       };
-      await chooseReset();
-      await act(async () => controller.answer(new KeyboardEvent("keydown", { key: "n" })));
+      chooseReset();
+      fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "n" });
       expect(replace).not.toHaveBeenCalled();
-      await chooseReset();
-      await act(async () => controller.answer(new KeyboardEvent("keydown", { key: "y" })));
+      chooseReset();
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole("alertdialog"), { key: "y" });
+      });
       expect(replace).toHaveBeenCalledExactlyOnceWith([]);
-      await waitFor(() => expect(container.textContent).toContain("既定のまま"));
+      await waitFor(() => expect(screen.getByText("変更した項目 0 件")).toBeVisible());
       expect(controller.snapshot().notice).toBeNull();
       act(() => unregister());
     },

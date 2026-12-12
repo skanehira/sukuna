@@ -35,7 +35,7 @@ import { findImages, type ImageBase } from "../lib/files/markdown-images";
 import { diagramsInSource } from "../lib/files/markdown-mermaid";
 import { highlighted, partMarker } from "./highlighted";
 import { menuRun } from "../buffer/menu";
-import { settleLine, unitEnd } from "./motions";
+import { canPlace, settleLine, unitEnd } from "./motions";
 import { clipsLine, fullLineRows, placeFullLine, type FullLineSpot } from "./truncated-line";
 
 export type ItemWindowProps = {
@@ -210,7 +210,7 @@ type RowProps = {
   markImageFailed: (url: string) => void;
   onOpenImages: (urls: string[], index: number, kind?: "diagram") => void;
   onPick: (index: number) => void;
-  onOpen: () => void;
+  onOpen: (index: number) => void;
   onHover: (key: string) => void;
   onLeave: (key: string) => void;
 };
@@ -340,7 +340,10 @@ const Row = memo(function Row({
         }
         onPick(index);
       }}
-      onDoubleClick={onOpen}
+      onDoubleClick={(event) => {
+        if (event.target instanceof Element && event.target.closest('input, [role="menu"]')) return;
+        onOpen(index);
+      }}
       onMouseEnter={clip ? () => onHover(rowKey) : undefined}
       onMouseLeave={clip ? () => onLeave(rowKey) : undefined}
     >
@@ -423,7 +426,8 @@ type ButtonRunProps = {
   hideNumber: boolean;
   numbered: boolean;
   onPick: (index: number) => void;
-  onRun: () => void;
+  onRun: (index: number) => void;
+  busy: () => boolean;
 };
 
 function buttonClass(line: LineInfo, cursor: boolean, selected: boolean): string {
@@ -460,7 +464,9 @@ function ButtonRun({
   numbered,
   onPick,
   onRun,
+  busy,
 }: ButtonRunProps) {
+  const pressed = useRef<number | null>(null);
   const metrics = METRICS[side];
   const at = cursor - start;
   const current = active && at >= 0 && at < lines.length ? lines[at] : undefined;
@@ -507,9 +513,28 @@ function ButtonRun({
                 data-visual={selected ? "" : undefined}
                 data-kind="menu"
                 className={buttonClass(line, here, selected)}
-                onMouseDown={() => onPick(index)}
+                onPointerDown={(event) => {
+                  pressed.current = null;
+                  if (busy()) event.preventDefault();
+                }}
+                onMouseDown={(event) => {
+                  pressed.current = null;
+                  if (event.button !== 0 || event.detail >= 2 || busy()) {
+                    event.preventDefault();
+                    return;
+                  }
+                  pressed.current = index;
+                  onPick(index);
+                }}
                 onClick={(event) => {
-                  if (event.detail < 2) onRun();
+                  const picked = pressed.current;
+                  pressed.current = null;
+                  if (
+                    event.button === 0 &&
+                    (event.detail === 0 || (event.detail === 1 && picked === index)) &&
+                    !busy()
+                  )
+                    onRun(index);
                 }}
               >
                 <span className="item-text inline-flex min-w-0 items-center gap-2">
@@ -714,6 +739,7 @@ export function ItemWindow({
   useSyncExternalStore(subscribeMarks, () => markStore.version);
   const windowRef = useRef<WindowHandle | null>(null);
   const [target] = useState<ItemKeyTarget>(() => ({
+    clearPending: () => model.clearPending(),
     visual: () => model.anchor !== null,
     builtin: (key, count) => model.builtin(key, count),
     escape: () => model.escape(),
@@ -730,10 +756,12 @@ export function ItemWindow({
     pick: (picked: number) => {
       if (model.edit?.kind === "choice") model.closeEdit();
       if (pickFocus.current) pickFocus.current(model.lines[picked]);
-      else controller?.focus(logicalSide);
+      else controller?.focusFromPointer(logicalSide);
       model.moveCursor(settleLine(model.lines, model.cursor, picked), { select: true });
     },
-    open: () => controller?.open(),
+    open: (picked: number) => {
+      if (canPlace(model.lines, picked)) controller?.openFromPointer(logicalSide, picked);
+    },
     openImages: (urls: string[], index: number, kind?: "diagram") =>
       controller?.openImageModal(urls, index, kind),
     hover: (key: string) => setHovered(key),
@@ -766,7 +794,6 @@ export function ItemWindow({
               : model.anchor === null
                 ? "NORMAL"
                 : "VISUAL LINE",
-          number: "",
         });
       },
       lines: () => model.lines,
@@ -902,6 +929,7 @@ export function ItemWindow({
           numbered={numbered}
           onPick={pointer.pick}
           onRun={pointer.open}
+          busy={() => controller?.busy(logicalSide) ?? false}
         />,
       );
       index = run.end;
@@ -1067,7 +1095,7 @@ export function ItemWindow({
               onMouseEnter={() => pointer.hover(full.key)}
               onMouseLeave={() => pointer.leave(full.key)}
               onMouseDown={() => pointer.pick(full.index)}
-              onDoubleClick={pointer.open}
+              onDoubleClick={() => pointer.open(full.index)}
             >
               {full.markWidth ? (
                 <span
