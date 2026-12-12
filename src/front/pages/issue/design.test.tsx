@@ -699,3 +699,59 @@ it("（US-009）閉じていないコードの囲みを含む確かめたい点�
     act(() => view.dispose());
   }
 });
+
+it("（US-009）修正方針は段落をまとめて開閉し、確認点は隣と差分を保つ", async () => {
+  const view = await renderReview(0, {
+    stockFetch: async () => new Response(null, { status: 404 }),
+    get: async () => ({
+      ...design,
+      policy: "<details><summary>案</summary>\n方針1\n\n方針2\n</details>",
+      checks: ["<details>\n確認1\n</details>", "<details>\n確認2\n</details>"],
+    }),
+  });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "案" }));
+    expect(screen.getByText("方針1")).toBeVisible();
+    expect(screen.getByText("方針2")).toBeVisible();
+    fireEvent.click(screen.getAllByRole("button", { name: "詳細" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "案" }));
+    expect(screen.queryByText("方針2")).toBeNull();
+    expect(screen.queryByText("確認1")).toBeNull();
+    expect(screen.getByText("確認2")).toBeVisible();
+    expect(screen.getByText("予約時に確保する")).toBeVisible();
+    act(() => view.controller.place("main", 2, 0));
+    expect(screen.getByText("方針1")).toBeVisible();
+  } finally {
+    act(() => view.dispose());
+  }
+});
+
+it("設計の再取得では開閉を保ち、新しい提出では修正方針と確認点を初期値に戻す", async () => {
+  let refresh = () => {};
+  let submittedAt = 123;
+  const view = await renderReview(0, {
+    stockFetch: stockServer().stockFetch,
+    get: async () => ({
+      ...design,
+      submittedAt,
+      policy: "<details>\n案\n</details>\n版" + submittedAt,
+      checks: ["<details>\n点\n</details>"],
+    }),
+    subscribe: (_topic, listener) => {
+      refresh = () => listener();
+      return () => {};
+    },
+  });
+  try {
+    const headings = () => screen.getAllByRole("button", { name: "詳細" });
+    for (const header of headings()) fireEvent.click(header);
+    await act(async () => refresh());
+    expect(headings().map((el) => el.getAttribute("aria-expanded"))).toEqual(["true", "true"]);
+    submittedAt++;
+    await act(async () => refresh());
+    expect(await screen.findByText("版124")).toBeVisible();
+    expect(headings().map((el) => el.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+  } finally {
+    act(() => view.dispose());
+  }
+});

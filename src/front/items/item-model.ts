@@ -1,3 +1,11 @@
+import {
+  foldDisplay,
+  foldOpen,
+  parseFolds,
+  retainFolds,
+  setFold,
+  type MarkdownFold,
+} from "../lib/files/markdown-fold";
 import type { BufferController, PlaceOptions } from "../buffer/controller";
 import type { FieldDef, FieldValue, LineInfo, SaveField } from "../buffer/line";
 import { copyText } from "../buffer/clipboard";
@@ -23,6 +31,7 @@ import {
 export const FIELD_SAVE_DELAY = 500;
 export const RENDER_MARGIN = 100;
 
+type ItemMatch = { index: number; wrapped: boolean; text: string; tag?: number };
 type SearchPosition = { line: number; id?: string };
 type ItemSearchState = {
   start: SearchPosition;
@@ -74,7 +83,9 @@ const lineOnlyViews = new Set(["issue-design", "issue-diff"]);
 const lineKey = (line: LineInfo) => line.id ?? `text:${line.text}`;
 
 export class ItemModel {
-  lines: LineInfo[];
+  lines: LineInfo[] = [];
+  private groups = new Map<number, MarkdownFold[]>();
+  states = new Map<string, boolean>();
   ready: boolean;
   cursor: number;
   anchor: number | null = null;
@@ -83,6 +94,7 @@ export class ItemModel {
   scroller: HTMLElement | null = null;
   private pending = "";
   private searchState: ItemSearchState | null = null;
+  private match?: { query: string; unit: number; offset: number; tag?: number; text: string };
   private overrides = new Map<string, Override>();
   private timer: { name: string; handle: ReturnType<typeof setTimeout> } | null = null;
   private heights = new Map<string | number, number>();
@@ -104,9 +116,11 @@ export class ItemModel {
   constructor(env: ItemEnv, lines: LineInfo[], ready: boolean, startLine?: number) {
     this.env = env;
     this.source = { lines, ready };
-    this.lines = numberMenus(lines);
+    this.setLines(lines);
     this.ready = ready;
-    this.cursor = this.lines.length ? unitStart(this.lines, initialLine(this.lines, startLine)) : 0;
+    this.cursor = this.lines.length
+      ? settleLine(this.lines, 0, initialLine(this.lines, startLine))
+      : 0;
   }
 
   private reach(effect: () => void): void {
@@ -163,6 +177,7 @@ export class ItemModel {
   }
 
   rowHeight(index: number): number {
+    if (this.lines[index]?.hiddenBy !== undefined) return 0;
     return this.heights.get(this.heightKey(index)) ?? this.estimatedHeight ?? this.env.rowHeight;
   }
 
@@ -239,7 +254,10 @@ export class ItemModel {
         : [this.indexAt(top) - RENDER_MARGIN, this.indexAt(top + height - 1) + RENDER_MARGIN + 1];
     const from = Math.max(0, start);
     const to = Math.min(this.lines.length, end);
-    return [menuRun(this.lines, from)?.start ?? from, to];
+    return [
+      menuRun(this.lines, from)?.start ?? unitStart(this.lines, from),
+      to === 0 ? 0 : unitEnd(this.lines, to - 1),
+    ];
   }
 
   private scrollTo(top: number): void {
@@ -323,6 +341,7 @@ export class ItemModel {
   }
 
   moveCursor(next: number, options: { scroll?: boolean; select?: boolean } = {}): void {
+    this.match = undefined;
     const target = Math.max(0, Math.min(next, Math.max(0, this.lines.length - 1)));
     const moved = target !== this.cursor;
     if (options.select ?? moved) this.confirmSelection();
@@ -338,7 +357,10 @@ export class ItemModel {
     this.env.changed();
   }
 
-  place(position: SavedPosition, { select = false, returnToId }: PlaceOptions = {}): void {
+  place(
+    position: SavedPosition,
+    { select = false, returnToId, restore = false }: PlaceOptions = {},
+  ): void {
     const byId = position.id ? this.lines.findIndex((line) => line.id === position.id) : -1;
     const bySeq =
       byId < 0 && position.seq !== undefined
@@ -346,6 +368,7 @@ export class ItemModel {
         : null;
     const requested = byId >= 0 ? byId : (bySeq ?? position.line);
     const clamped = Math.max(0, Math.min(requested, this.lines.length - 1));
+    if (!restore) this.revealFold(clamped);
     const topLine = position.topLine + requested - position.line;
     let scrollTop = topLine <= 0 ? 0 : this.offsetOf(topLine) + this.paddingTop;
     if (
@@ -366,6 +389,7 @@ export class ItemModel {
 
   jumpTo(line: number, topLine?: number): void {
     const clamped = Math.max(0, Math.min(line, this.lines.length - 1));
+    this.revealFold(clamped);
     this.moveCursor(settleLine(this.lines, clamped, clamped), { scroll: topLine === undefined });
     if (topLine !== undefined) this.scrollTo(this.offsetOf(topLine));
   }
@@ -382,7 +406,93 @@ export class ItemModel {
           this.viewportAnchor = { line, offset: this.scrollTop() - this.offsetOf(previous) };
       }
     }
+    const previous = this.lines;
     this.lines = numberMenus(next);
+    this.groups.clear();
+    const folds: MarkdownFold[] = [];
+    for (let index = 0; index < this.lines.length; index = unitEnd(this.lines, index)) {
+      const line = this.lines[index];
+      const end = unitEnd(this.lines, index);
+      for (let inner = index + 1; inner < end; inner++) this.collapse(inner);
+      if (line.fold) folds.push(line.fold);
+      else if (
+        line.markdown &&
+        !line.foldParents &&
+        !line.id?.match(/^(body|design-policy|pr-evidence):/)
+      ) {
+        const texts = this.lines.slice(index, unitEnd(this.lines, index)).map((row) => row.text);
+        const group = parseFolds(texts, line.foldScope ?? JSON.stringify([line.id, line.seq]));
+        if (group.length) {
+          this.groups.set(index, group);
+          folds.push(...group);
+        }
+      }
+    }
+    this.states = retainFolds(this.states, folds);
+    this.applyFolds();
+    this.match = this.remapMatch(previous);
+  }
+
+  private remapMatch(previous: LineInfo[]) {
+    const match = this.match;
+    if (!match || match.unit !== this.cursor) return;
+    const old = previous[match.unit];
+    if (!old.markdown) return;
+    let unit = match.unit;
+    if (old.fold) {
+      unit = this.lines.findIndex((line) => line.fold?.key === old.fold?.key);
+    } else if (old.foldScope !== undefined || old.id !== undefined || old.seq !== undefined) {
+      unit = this.lines.findIndex(
+        (line) => line.foldScope === old.foldScope && line.id === old.id && line.seq === old.seq,
+      );
+    }
+    const source = this.lines[unit];
+    if (!source?.markdown || unit + match.offset >= unitEnd(this.lines, unit)) return;
+    const text =
+      match.tag !== undefined
+        ? source.foldSource?.[match.tag]
+        : this.lineText(this.lines[unit + match.offset]);
+    if (text === match.text) return { ...match, unit };
+  }
+
+  private applyFolds() {
+    const headings = new Map<string, number>();
+    this.lines = this.lines.map((line, index) => {
+      if (line.fold) headings.set(line.fold.key, index);
+      const closed = line.foldParents?.find((fold) => !foldOpen(this.states, fold));
+      const hiddenBy = closed && headings.get(closed.key);
+      const key = this.heightKey(index);
+      if (hiddenBy !== line.hiddenBy && this.heights.get(key) !== 0) this.heights.delete(key);
+      if (line.openEvidence)
+        return { ...line, hiddenBy, open: () => line.openEvidence?.(this.states) };
+      return hiddenBy === line.hiddenBy ? line : { ...line, hiddenBy };
+    });
+  }
+
+  markdownAt(index: number) {
+    const lines = this.lines.slice(index, unitEnd(this.lines, index)).map((row) => row.text);
+    const group = this.groups.get(index);
+    if (!group) return { source: lines.join("\n"), headings: undefined };
+    return foldDisplay(lines, group, this.states);
+  }
+
+  toggleFold(index = this.cursor, fold = this.lines[index]?.fold): boolean {
+    if (!fold) return false;
+    this.states = setFold(this.states, fold, !foldOpen(this.states, fold));
+    this.applyFolds();
+    this.moveCursor(index);
+    return true;
+  }
+
+  private revealFold(index: number) {
+    const first = unitStart(this.lines, index);
+    const local = index - first;
+    const parents =
+      this.lines[index]?.foldParents ??
+      this.groups.get(first)?.filter((f) => f.heading < local && local < f.end);
+    if (!parents?.length) return;
+    for (const fold of parents) this.states = setFold(this.states, fold, true);
+    this.applyFolds();
   }
 
   private updateEdit(previous: LineInfo[]): void {
@@ -450,10 +560,12 @@ export class ItemModel {
     this.updateEdit(previous);
     let cursor: number;
     if (options.position && this.lines.length) {
+      this.match = undefined;
       cursor = initialLine(this.lines, Math.min(options.position.line, this.lines.length - 1));
     } else {
       const byId =
-        cursorId === undefined ? -1 : this.lines.findIndex((line) => line.id === cursorId);
+        this.match?.unit ??
+        (cursorId === undefined ? -1 : this.lines.findIndex((line) => line.id === cursorId));
       const fallback =
         byId < 0 && options.missingCursorTarget
           ? this.lines.findIndex((line) => line.id === options.missingCursorTarget)
@@ -576,6 +688,7 @@ export class ItemModel {
       cursor = Math.min(cursor, start + Math.max(0, more.length - 1));
     else if (cursor >= end) cursor += more.length - (end - start);
     this.setLines(next);
+    cursor = this.match?.unit ?? cursor;
     this.cursor = this.lines.length ? settleLine(this.lines, cursor, cursor) : 0;
     this.env.changed();
   }
@@ -598,9 +711,9 @@ export class ItemModel {
 
   selectedText(): string {
     const [from, to] = this.selection() ?? [this.cursor, unitEnd(this.lines, this.cursor) - 1];
-    return this.lines
-      .slice(from, to + 1)
-      .map((line) => this.lineText(line))
+    return this.sourceRows()
+      .filter((row) => row.at >= from && (row.closing ? row.at < to : row.at <= to))
+      .map((row) => row.text)
       .join("\n");
   }
 
@@ -610,8 +723,58 @@ export class ItemModel {
     this.exitVisual();
   }
 
-  private searchTexts(): string[] {
-    return this.lines.map((line) => this.lineText(line));
+  private sourceRows() {
+    const rows: { at: number; line: number; text: string; tag?: number; closing?: boolean }[] = [];
+    const endings: { line: number; tag: number; text: string }[] = [];
+    for (const [index, line] of this.lines.entries()) {
+      const depth = line.foldParents?.length ?? 0;
+      while (endings.length > depth) rows.push({ at: index - 1, closing: true, ...endings.pop()! });
+      const { fold, foldSource } = line;
+      if (fold && foldSource) {
+        for (let i = fold.start; i <= fold.heading; i++)
+          rows.push({ at: index, line: index, tag: i, text: foldSource[i] });
+        endings.push({ line: index, tag: fold.end, text: foldSource[fold.end] });
+      } else rows.push({ at: index, line: index, text: this.lineText(line) });
+    }
+    while (endings.length)
+      rows.push({ at: this.lines.length - 1, closing: true, ...endings.pop()! });
+    return rows;
+  }
+
+  private findMatch(
+    query: string,
+    direction: 1 | -1,
+    origin: number,
+    repeat = false,
+  ): ItemMatch | null {
+    const rows = this.sourceRows();
+    const match = this.match;
+    const previous =
+      repeat && match?.query === query && match.unit === origin
+        ? rows.findIndex(
+            (row) =>
+              row.line === origin + match.offset &&
+              row.tag === match.tag &&
+              row.text === match.text,
+          )
+        : -1;
+    const from = previous >= 0 ? previous : rows.findIndex((row) => row.at === origin);
+    const found = searchLine(
+      rows.map((row) => row.text),
+      from,
+      query,
+      direction,
+    );
+    if (!found) return null;
+    const { line, tag, text } = rows[found.index];
+    return { index: line, wrapped: found.wrapped, tag, text };
+  }
+
+  private showMatch(query: string, { index, tag, text }: ItemMatch, select: boolean) {
+    this.revealFold(index);
+    const unit = unitStart(this.lines, index);
+    this.moveCursor(unit, { select });
+    this.match = { query, unit, offset: index - unit, tag, text };
   }
 
   private searchIndex({ id, line }: SearchPosition): number {
@@ -624,9 +787,9 @@ export class ItemModel {
     if (!preview && state.match && query === this.highlight) {
       const current = this.lines[this.cursor];
       if (current?.id === state.match.id && matchesQuery(this.lineText(current), query))
-        return { index: this.cursor, wrapped: state.match.wrapped };
+        return { index: this.cursor, wrapped: state.match.wrapped, text: this.lineText(current) };
     }
-    return searchLine(this.searchTexts(), this.searchIndex(state.start), query, direction);
+    return this.findMatch(query, direction, this.searchIndex(state.start));
   }
 
   search(query: string, direction: 1 | -1, preview: boolean): boolean {
@@ -643,7 +806,7 @@ export class ItemModel {
       const id = found && this.lines[found.index].id;
       this.searchState.match = id && found ? { id, wrapped: found.wrapped } : undefined;
     }
-    if (found) this.moveCursor(unitStart(this.lines, found.index), { select: !preview });
+    if (found) this.showMatch(query, found, !preview);
     else if (preview || this.searchState.restore.id !== undefined)
       this.moveCursor(this.searchIndex(this.searchState.restore), { select: false });
     else this.env.changed();
@@ -678,8 +841,8 @@ export class ItemModel {
     if (!last) return;
     const direction = (reverse ? -last.direction : last.direction) as 1 | -1;
     this.highlight = last.query;
-    const found = searchLine(this.searchTexts(), this.cursor, last.query, direction);
-    if (found) this.moveCursor(unitStart(this.lines, found.index), { select: true });
+    const found = this.findMatch(last.query, direction, this.cursor, true);
+    if (found) this.showMatch(last.query, found, true);
     else this.env.changed();
     this.notifySearch(last.query, direction, found);
   }
@@ -703,6 +866,7 @@ export class ItemModel {
       this.pending = "";
       const combo = pending + key;
       if (combo === "gg") {
+        if (count) this.revealFold(count - 1);
         this.moveCursor(
           count ? gotoLine(this.lines, this.cursor, count) : edgeLine(this.lines, "first"),
           { select: true },
@@ -730,6 +894,7 @@ export class ItemModel {
         this.moveCursor(stepLines(this.lines, this.cursor, -(count ?? 1)));
         return done();
       case "G":
+        if (count) this.revealFold(count - 1);
         this.moveCursor(
           count ? gotoLine(this.lines, this.cursor, count) : edgeLine(this.lines, "last"),
           { select: true },

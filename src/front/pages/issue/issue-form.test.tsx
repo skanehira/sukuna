@@ -579,3 +579,22 @@ it("初回保存が失敗したときは下書きIDを残さず、同じ入力�
   ]);
   expect(navigate).toHaveBeenCalledExactlyOnceWith("/issues/i/edit", undefined, true);
 });
+
+it.each(["draft", "ready"] as const)(
+  "（US-004）%s の本文見出しで Enter は開閉し、下書きの i はタグを含む原文を開く",
+  async (state) => {
+    const body =
+      "<details>\r\n<summary>結果</summary>\r\n\r\n|A|B|\r\n|-|-|\r\n|1|2|\r\n</details>\r\n次の文";
+    const { controller, editor } = mount(issueView({ state, body }));
+    const header = await screen.findByRole("button", { name: "結果" });
+    act(() => controller.place("main", 3, 0));
+    fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+    expect(screen.getByRole("cell", { name: "2" })).toBeVisible();
+    fireEvent.keyDown(editor().contentDOM, { key: "Enter" });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("次の文")).toBeVisible();
+    fireEvent.keyDown(editor().contentDOM, { key: "i" });
+    expect(controller.snapshot().prompt?.initialText).toBe(state === "draft" ? body : undefined);
+  },
+);

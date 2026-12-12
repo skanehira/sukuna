@@ -1,3 +1,4 @@
+import type { FoldStates } from "../lib/files/markdown-fold";
 import {
   memo,
   useCallback,
@@ -184,10 +185,7 @@ function progressStyle(parts: number[]): string {
 function cursorMarkdown(model: ItemModel): string | null {
   const at = model.cursor;
   if (model.lines[at]?.markdown !== true) return null;
-  return model.lines
-    .slice(at, unitEnd(model.lines, at))
-    .map((value) => value.text)
-    .join("\n");
+  return model.markdownAt(at).source;
 }
 
 type RowProps = {
@@ -195,7 +193,6 @@ type RowProps = {
   line: LineInfo;
   index: number;
   rowKey: string;
-  end: number;
   side: BufferSide;
   clip: boolean;
   def: ColumnDef | undefined;
@@ -205,7 +202,7 @@ type RowProps = {
   query: string | null;
   mark: string | undefined;
   fieldState: string;
-  source: string;
+  states: FoldStates;
   numbered: boolean;
   imageBase: ImageBase | null;
   windowHeight: number;
@@ -223,7 +220,6 @@ const Row = memo(function Row({
   line,
   index,
   rowKey,
-  end,
   side,
   clip,
   def,
@@ -232,7 +228,7 @@ const Row = memo(function Row({
   selected,
   query,
   mark,
-  source,
+  states,
   numbered,
   imageBase,
   windowHeight,
@@ -277,8 +273,19 @@ const Row = memo(function Row({
         query={query}
       />
     );
-  else if (line.markdown) content = <MarkdownBlock source={source} query={query} images={images} />;
-  else if (line.kind === "skeleton")
+  else if (line.markdown) {
+    const { source, headings } = model.markdownAt(index);
+    content = (
+      <MarkdownBlock
+        source={line.fold ? "" : source}
+        query={query}
+        images={images}
+        headings={line.fold ? new Map([[0, line.fold]]) : headings}
+        states={states}
+        toggle={(fold) => model.toggleFold(index, fold)}
+      />
+    );
+  } else if (line.kind === "skeleton")
     content = (
       <span
         className="item-text flex items-center"
@@ -325,7 +332,6 @@ const Row = memo(function Row({
         rowElement.current = element;
         if (!element) return;
         model.measure(index, element.offsetHeight);
-        for (let inner = index + 1; inner < end; inner += 1) model.measure(inner, 0);
       }}
       onMouseDown={(event) => {
         if (event.target instanceof Element && event.target.closest("input")) {
@@ -782,6 +788,7 @@ export function ItemWindow({
       position: () => model.position(),
       selectionLines: () => model.selection(),
       place: (position, options) => model.place(position, options),
+      toggleFold: () => model.toggleFold(),
       moveCursor: (line) => model.moveCursor(line),
       scrollCursor: () => model.scrollCursor(),
       holdScroll: () => {
@@ -860,6 +867,10 @@ export function ItemWindow({
   const clipKeys = new Map<number, string>();
   for (let index = start; index < end;) {
     const line = model.lines[index];
+    if (line.hiddenBy !== undefined) {
+      index++;
+      continue;
+    }
     const run = menuRun(model.lines, index);
     if (run) {
       const key =
@@ -900,7 +911,6 @@ export function ItemWindow({
         line={line}
         index={index}
         rowKey={key}
-        end={last}
         side={side}
         clip={clip}
         def={columns?.find((column) => column.name === line.colDef)}
@@ -914,14 +924,7 @@ export function ItemWindow({
             ? `${model.display(field)}:${model.edit?.index === index ? JSON.stringify(model.edit) : ""}:${model.saving(field.name)}`
             : ""
         }
-        source={
-          line.markdown
-            ? model.lines
-                .slice(index, last)
-                .map((value) => value.text)
-                .join("\n")
-            : ""
-        }
+        states={model.states}
         numbered={numbered}
         imageBase={imageBase ?? null}
         windowHeight={line.markdown ? windowHeight : 0}

@@ -1,7 +1,7 @@
 import { issueNumberSchema, type IssueInput, type IssueView } from "../../../shared/issue/schema";
 import type { ColumnDef, FieldDef, LineInfo } from "../../buffer/line";
 import { halfWidthDigits } from "../../items/field-value";
-import { markdownParagraphs } from "../../items/markdown-paragraphs";
+import { paragraphParts } from "../../items/markdown-paragraphs";
 
 export const issueFormTitle = "issue の作成・編集";
 export const issueFields = {
@@ -170,12 +170,13 @@ function bodyLines(issue: IssueView | null, open: (() => void) | undefined): Lin
   const edit = open ? { editLabel: issueFields.body, open } : {};
   return [
     { ...issuePair("body", issueFields.body, locked ? LOCKED_NOTE : ""), ...edit },
-    ...markdownParagraphs(issue?.body ?? "").flatMap((lines, block) =>
+    ...paragraphParts(issue?.body ?? "", issue?.id ?? "draft").flatMap(({ lines, meta }, block) =>
       lines.map((text): LineInfo => ({
         kind: "text",
         text,
         markdown: true,
         id: `body:${block}`,
+        ...meta,
         ...edit,
       })),
     ),

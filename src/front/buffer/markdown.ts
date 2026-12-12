@@ -1,132 +1,238 @@
-import type { EditorState, Range, Transaction } from "@codemirror/state";
+import { EditorSelection, findClusterBreak, type EditorState } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { getCM, Vim } from "@replit/codemirror-vim";
 import {
-  Decoration,
-  type DecorationSet,
-  type EditorView,
-  ViewPlugin,
-  type ViewUpdate,
-} from "@codemirror/view";
-import { markdownRanges, markdownTheme } from "../lib/files/markdown-decorations";
-import {
-  hasImageSyntax,
-  markdownImageBase,
-  markdownImageField,
-  type ImageSpan,
-} from "../lib/files/markdown-images";
+  changeFolds,
+  foldField,
+  markdownDisplay,
+  messageSource,
+  type MarkdownSource,
+} from "../lib/files/markdown-decorations";
+import { foldOpen, setFold } from "../lib/files/markdown-fold";
+import { questionPrefix } from "../lib/conversation/lines";
 import { bandOf } from "./band";
-import { findMermaid, mermaidField, type MermaidBlock } from "../lib/files/markdown-mermaid";
-import { TableLayout } from "../lib/files/markdown-table";
-import type { LineInfo } from "./line";
-import { bufferField } from "./state";
+import { bufferField, tagPosition } from "./state";
+import { imageRun } from "./line";
+import { menuRun } from "./menu";
+import { vimCount } from "./keymap/apply-vim";
+import { canPlaceCursor } from "./no-cursor";
 
-function sameMessage(a: LineInfo | undefined, b: LineInfo): boolean {
-  return a?.markdown === true && a.seq === b.seq;
-}
-
-function build(view: EditorView, layout: TableLayout): DecorationSet {
-  const { doc, selection } = view.state;
-  const lines = view.state.field(bufferField).lines;
-  const active = doc.lineAt(selection.main.head).number;
-  const ranges: Range<Decoration>[] = [];
-  const limit = Math.min(lines.length, doc.lines);
-  let done = -1;
-  for (const visible of view.visibleRanges) {
-    const last = Math.min(doc.lineAt(visible.to).number, limit);
-    for (let index = Math.max(doc.lineAt(visible.from).number - 1, done + 1); index < last;) {
-      const line = lines[index];
-      if (line.markdown !== true) {
-        index += 1;
-        continue;
-      }
-      let start = index;
-      while (start > 0 && sameMessage(lines[start - 1], line)) start -= 1;
-      let end = index;
-      while (end + 1 < limit && sameMessage(lines[end + 1], line)) end += 1;
-      ranges.push(
-        ...markdownRanges(doc, active, doc.line(start + 1).from, doc.line(end + 1).to, {
-          width: layout.width,
-          available: layout.available,
-          base: view.state.facet(markdownImageBase),
-          imageWidth: layout.imageWidth,
-        }),
-      );
-      done = end;
-      index = end + 1;
+function messages(state: EditorState) {
+  const { lines, content } = state.field(bufferField);
+  const sources: MarkdownSource[] = [];
+  const counts = new Map<number | undefined, number>();
+  for (let first = 0; first < lines.length;) {
+    const line = lines[first];
+    if (!line.markdown) {
+      first++;
+      continue;
     }
+    let last = first;
+    while (
+      lines[last + 1]?.markdown &&
+      lines[last + 1].seq === line.seq &&
+      lines[last + 1].kind !== "ask"
+    )
+      last++;
+    const ordinal = counts.get(line.seq) ?? 0;
+    counts.set(line.seq, ordinal + 1);
+    const partial =
+      first >= content.committed.length &&
+      first < content.committed.length + content.tail.reply.length;
+    sources.push({
+      first,
+      last,
+      partial: partial ? (content.replyEpoch ?? 0) : undefined,
+      seq: ordinal === 0 && !partial ? line.seq : undefined,
+      scope: partial
+        ? JSON.stringify(["reply", content.replyEpoch ?? 0])
+        : JSON.stringify([line.seq, line.id, ordinal]),
+      prefix: questionPrefix(line),
+      band: bandOf(lines, first),
+    });
+    first = last + 1;
   }
-  return Decoration.set(ranges, true);
+  return sources;
 }
-
-function messageMermaid(state: EditorState): MermaidBlock[][] {
-  const { doc } = state;
-  const lines = state.field(bufferField).lines;
-  const limit = Math.min(lines.length, doc.lines);
-  const chunks: MermaidBlock[][] = [];
-  for (let index = 0; index < limit;) {
-    const line = lines[index];
-    let end = index;
-    if (line.markdown === true) {
-      while (end + 1 < limit && sameMessage(lines[end + 1], line)) end += 1;
-      const blocks = findMermaid(doc, index + 1, end + 1);
-      if (blocks.length > 0) chunks.push(blocks);
-    }
-    index = end + 1;
-  }
-  return chunks;
-}
-
-function messageImageSpans(state: EditorState): ImageSpan[] {
-  const { doc } = state;
-  const lines = state.field(bufferField).lines;
-  const limit = Math.min(lines.length, doc.lines);
-  const spans: ImageSpan[] = [];
-  for (let index = 0; index < limit;) {
-    const line = lines[index];
-    let end = index;
-    if (line.markdown === true) {
-      while (end + 1 < limit && sameMessage(lines[end + 1], line)) end += 1;
-      const from = doc.line(index + 1).from;
-      const to = doc.line(end + 1).to;
-      if (hasImageSyntax(doc.sliceString(from, to)))
-        spans.push({ from, to, band: bandOf(lines, index) });
-    }
-    index = end + 1;
-  }
-  return spans;
-}
-
-const linesChanged = (before: EditorState, after: EditorState) =>
-  before.field(bufferField).lines !== after.field(bufferField).lines;
-
-const bufferChanged = (tr: Transaction) => tr.docChanged || linesChanged(tr.startState, tr.state);
 
 export const messageMarkdown = [
-  mermaidField(messageMermaid, bufferChanged),
-  markdownImageField(messageImageSpans, bufferChanged),
-  ViewPlugin.fromClass(
-    class {
-      layout: TableLayout;
-      decorations: DecorationSet;
-
-      constructor(view: EditorView) {
-        this.layout = new TableLayout(view, "sans");
-        this.decorations = build(view, this.layout);
-      }
-      update(update: ViewUpdate) {
-        if (
-          this.layout.changed(update) ||
-          update.docChanged ||
-          update.selectionSet ||
-          update.viewportChanged ||
-          linesChanged(update.startState, update.state)
-        )
-          this.decorations = build(update.view, this.layout);
-      }
-      destroy() {
-        this.layout.destroy();
-      }
-    },
-    { decorations: (plugin) => plugin.decorations },
-  ),
-  markdownTheme,
+  messageSource.of({
+    lines: messages,
+    changed: (tr) => tr.startState.field(bufferField).lines !== tr.state.field(bufferField).lines,
+  }),
+  markdownDisplay,
+  tagPosition,
 ];
+
+export function toggleHeading(
+  view: EditorView,
+  index = view.state.doc.lineAt(view.state.selection.main.head).number - 1,
+) {
+  const { states, headings } = view.state.field(foldField);
+  const fold = headings.get(index);
+  if (!fold) return false;
+  const head = view.state.doc.line(index + 1).from + Math.max(0, fold.column);
+  view.dispatch({
+    selection: EditorSelection.single(head),
+    effects: [
+      changeFolds.of(setFold(states, fold, !foldOpen(states, fold))),
+      EditorView.scrollIntoView(head),
+    ],
+  });
+  return true;
+}
+
+export const foldButton = "[data-md-fold]";
+
+export function foldKeys(view: EditorView, event: KeyboardEvent) {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.defaultPrevented)
+    return;
+  if (event.target instanceof HTMLElement && event.target.matches(foldButton)) {
+    if (event.key === " " || event.key === "Enter") {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      event.target.click();
+    }
+    return;
+  }
+  if (event.target !== view.contentDOM) return;
+  const { hidden, headings } = view.state.field(foldField);
+  if (!headings.size) return;
+  const direction =
+    event.key === "j" || event.key === "ArrowDown"
+      ? 1
+      : event.key === "k" || event.key === "ArrowUp"
+        ? -1
+        : 0;
+
+  const cm = getCM(view);
+  const vim = cm?.state.vim;
+  if (!cm || !vim || vim.expectLiteralNext || vim.inputState.operator) return;
+  const count = vimCount(view);
+  if (!count && vim.inputState.keyBuffer.length) return;
+  const key = event.key;
+  const match = view.state.field(tagPosition);
+  const original =
+    match && match.query === vim.searchState_?.getQuery() ? match.position : undefined;
+  const search = (key === "n" || key === "N") && original !== undefined;
+  const word = /^[wWbBeE]$/.test(key);
+  const current = vim.visualMode ? vim.sel.head : cm.getCursor();
+  const heading = headings.get(current.line);
+  const right = key === "l" || key === "ArrowRight";
+  const lineStart = (key === "0" && !count) || key === "^";
+  const horizontal =
+    (heading && (right || key === "h" || key === "ArrowLeft" || lineStart)) ||
+    (key === "$" && (heading || count));
+  if (!direction && !search && !word && !horizontal) return;
+  event.stopImmediatePropagation();
+  event.preventDefault();
+  if (direction || horizontal) {
+    const context = vim.visualMode ? "visual" : "normal";
+    const binding = "<SukunaFoldMotion>";
+    Vim.mapCommand(
+      binding,
+      "motion",
+      direction || key === "$" ? "sukunaFoldRows" : "sukunaFoldHorizontal",
+      {
+        forward: direction > 0 || right || key === "$",
+        wordEnd: key === "$",
+        toFirstChar: lineStart,
+      },
+      { context },
+    );
+    try {
+      Vim.handleKey(cm, binding, "user");
+    } finally {
+      Vim.unmap(binding, context);
+    }
+    return;
+  }
+  const getLine = cm.getLine.bind(cm);
+  if (search) cm.getCursor = () => cm.posFromIndex(original);
+  if (word)
+    cm.getLine = (line) => {
+      const fold = headings.get(line);
+      if (fold) return fold.column < 0 ? "#" : " ".repeat(fold.column) + fold.label;
+      return hidden.has(line) ? " " : getLine(line);
+    };
+  try {
+    Vim.handleKey(cm, key, "user");
+  } finally {
+    if (search) Reflect.deleteProperty(cm, "getCursor");
+    if (word) Reflect.deleteProperty(cm, "getLine");
+  }
+}
+
+function characterAt(text: string, offset: number) {
+  if (!text || offset <= 0) return 0;
+  return findClusterBreak(text, Math.min(text.length, offset + 1), false);
+}
+
+Vim.defineMotion("sukunaFoldHorizontal", (cm, head, args) => {
+  const view: EditorView = cm.cm6;
+  const fold = view.state.field(foldField).headings.get(head.line)!;
+  if (fold.column < 0) return { line: head.line, ch: 0 };
+  const { label, column } = fold;
+  if (args.toFirstChar) return { line: head.line, ch: column };
+  let offset = characterAt(label, head.ch - column);
+  for (let n = 0; n < args.repeat; n++) {
+    const next = findClusterBreak(label, offset, args.forward);
+    if (next === offset || next >= label.length) break;
+    offset = next;
+  }
+  return { line: head.line, ch: column + offset };
+});
+
+Vim.defineMotion("sukunaFoldRows", function moveByLines(cm, head, args, vim) {
+  const view: EditorView = cm.cm6;
+  const lines = view.state.field(bufferField).lines;
+  const { hidden, headings } = view.state.field(foldField);
+  const direction = args.forward ? 1 : -1;
+  if (args.wordEnd) {
+    vim.lastHPos = Infinity;
+    vim.lastHSPos = cm.charCoords(head, "div").left;
+  } else if (vim.lastMotion !== moveByLines) {
+    vim.lastHPos = Math.max(0, head.ch - Math.max(0, headings.get(head.line)?.column ?? 0));
+    vim.lastHSPos = cm.charCoords(head, "div").left;
+  }
+  const position = (line: number) => {
+    const fold = headings.get(line);
+    const column = Math.max(0, fold?.column ?? 0);
+    const text = fold ? (fold.column < 0 ? "" : fold.label) : lines[line].text;
+    return { line, ch: column + characterAt(text, vim.lastHPos) };
+  };
+  let current = args.wordEnd ? position(head.line) : head;
+  for (let n = args.wordEnd ? 1 : 0; n < args.repeat; n++) {
+    const run = vim.visualMode
+      ? null
+      : (menuRun(lines, current.line) ?? imageRun(lines, current.line));
+    let next = current.line + direction;
+    if (run) {
+      const moved = cm.findPosV(current, direction, "line", vim.lastHSPos);
+      if (
+        moved.line >= run.start &&
+        moved.line < run.end &&
+        moved.line !== current.line &&
+        cm.charCoords(moved, "div").top !== cm.charCoords(current, "div").top
+      ) {
+        current = moved;
+        continue;
+      }
+      next = direction > 0 ? run.end : run.start - 1;
+    }
+    while (lines[next] && (hidden.has(next) || (!vim.visualMode && !canPlaceCursor(lines[next]))))
+      next += direction;
+    if (!lines[next]) break;
+    const destination = vim.visualMode ? null : (menuRun(lines, next) ?? imageRun(lines, next));
+    if (destination) {
+      const moved = cm.findPosV(current, direction, "line", vim.lastHSPos);
+      current =
+        moved.line >= destination.start && moved.line < destination.end
+          ? moved
+          : { line: destination.start, ch: 0 };
+      continue;
+    }
+    current = position(next);
+  }
+  return current;
+});

@@ -1,8 +1,17 @@
+import type { vimState } from "@replit/codemirror-vim";
+import {
+  changeFolds,
+  confirmedFolds,
+  confirmReply,
+  foldField,
+} from "../lib/files/markdown-decorations";
+import { foldOpen, setFold } from "../lib/files/markdown-fold";
 import {
   Annotation,
   EditorSelection,
   EditorState,
   Facet,
+  findClusterBreak,
   StateEffect,
   StateField,
   type ChangeSet,
@@ -163,9 +172,12 @@ export function bufferTransaction(
   rebuild: LineRange,
   options: BufferTransactionOptions = {},
 ): TransactionSpec {
+  const { confirmedReply, ...rendered } = content;
+  const effects: StateEffect<unknown>[] = [bufferContentEffect.of({ content: rendered, rebuild })];
+  if (confirmedReply) effects.push(confirmReply.of(confirmedReply));
   return {
     changes,
-    effects: bufferContentEffect.of({ content, rebuild }),
+    effects,
     annotations: bufferChangeAnnotation.of(true),
     ...(options.selection === undefined ? {} : { selection: options.selection }),
     ...(options.scrollIntoView === true ? { scrollIntoView: true } : {}),
@@ -182,11 +194,123 @@ function linesOf(tr: Transaction): LineInfo[] {
   return tr.startState.field(bufferField).lines;
 }
 
-export const bufferCursorFilter = EditorState.transactionFilter.of((tr) => {
+export const restoreFoldPosition = Annotation.define<boolean>();
+
+type TagMatch = { position: number; query: RegExp };
+const originalTag = Annotation.define<TagMatch>();
+export const tagPosition = StateField.define<TagMatch | undefined>({
+  create: () => undefined,
+  update(value, tr) {
+    const incoming = tr.annotation(originalTag);
+    if (incoming) return incoming;
+    if (!value) return;
+    if (!tr.annotation(bufferChangeAnnotation) && !tr.annotation(restoreFoldPosition))
+      return tr.selection || tr.docChanged ? undefined : value;
+    const { startState, state } = tr;
+    const before = startState.doc.lineAt(startState.selection.main.head);
+    const after = state.doc.lineAt(state.selection.main.head);
+    const oldLayout = startState.field(foldField);
+    const newLayout = state.field(foldField);
+    const previous =
+      oldLayout.headings.get(before.number - 1) ?? oldLayout.hidden.get(before.number - 1);
+    const current =
+      newLayout.headings.get(after.number - 1) ?? newLayout.hidden.get(after.number - 1);
+    if (!previous || !current) return;
+    if (
+      previous.key !== current.key &&
+      !confirmedFolds(tr, oldLayout.sources, newLayout.sources).some(
+        ({ oldKey, fold }) => oldKey === previous.key && fold.key === current.key,
+      )
+    )
+      return;
+    const source = startState.doc.lineAt(value.position);
+    const target =
+      source.number - 1 === previous.end
+        ? state.doc.line(current.end + 1)
+        : state.doc.line(source.number + current.heading - previous.heading);
+    if (target.text === source.text)
+      return { ...value, position: target.from + value.position - source.from };
+  },
+});
+
+function headingSelection(tr: Transaction) {
+  const { from, to, head } = tr.newSelection.main;
+  const { headings } = tr.startState.field(foldField);
+  const boundary = (pos: number, end: boolean) => {
+    const line = tr.newDoc.lineAt(pos);
+    const fold = headings.get(line.number - 1);
+    if (!fold) return pos;
+    if (fold.column < 0) return line.from;
+    const start = line.from + fold.column;
+    const offset = Math.min(fold.label.length, Math.max(0, pos - start));
+    if (offset === 0 || offset === fold.label.length) return start + offset;
+    return start + findClusterBreak(fold.label, offset + (end ? -1 : 1), end);
+  };
+  const first = boundary(from, false);
+  const last = boundary(to, true);
+  if (first === from && last === to) return tr;
+  const selection =
+    head === to ? EditorSelection.single(first, last) : EditorSelection.single(last, first);
+  return [tr, { selection, sequential: true }];
+}
+
+export function bufferCursorFilter(
+  tr: Transaction,
+  vim?: vimState | null,
+): TransactionSpec | readonly TransactionSpec[] {
   const selection = tr.newSelection;
-  if (!selection.main.empty) return tr;
+  if (selection.ranges.length > 1 || !selection.main.empty) {
+    if (tr.selection && !tr.docChanged && vim?.visualMode && !vim.visualBlock && !vim.visualLine)
+      return headingSelection(tr);
+    return tr;
+  }
   const lines = linesOf(tr);
   const line = tr.newDoc.lineAt(selection.main.head).number - 1;
+  const layout = tr.startState.field(foldField, false);
+  if (
+    layout &&
+    layout.all.length &&
+    tr.selection &&
+    !tr.docChanged &&
+    !tr.effects.some((effect) => effect.is(changeFolds))
+  ) {
+    let states = layout.states;
+    const restore = tr.annotation(restoreFoldPosition);
+    let target = restore ? (layout.hidden.get(line) ?? layout.headings.get(line)) : undefined;
+    if (!restore)
+      for (const fold of layout.all) {
+        if ((fold.start <= line && line <= fold.heading) || fold.end === line) target = fold;
+        else if (fold.heading < line && line < fold.end && !foldOpen(states, fold))
+          states = setFold(states, fold, true);
+      }
+    const currentColumn = selection.main.head - tr.newDoc.line(line + 1).from;
+    if (
+      target &&
+      target.heading === line &&
+      target.column >= 0 &&
+      currentColumn >= target.column &&
+      currentColumn < target.column + target.label.length
+    )
+      target = undefined;
+    if (target || states !== layout.states) {
+      const at = target
+        ? tr.newDoc.line(target.heading + 1).from + Math.max(0, target.column)
+        : selection.main.head;
+      const query = vim?.searchState_?.getQuery();
+      return [
+        tr,
+        {
+          selection: EditorSelection.single(at),
+          annotations:
+            target && query && !restore && !tr.annotation(bufferChangeAnnotation)
+              ? originalTag.of({ position: selection.main.head, query })
+              : [],
+          effects: states === layout.states ? [] : [changeFolds.of(states)],
+          sequential: true,
+        },
+      ];
+    }
+  }
   const current = lines[line];
   if (current === undefined || canPlaceCursor(current)) return tr;
   const previous = tr.startState.doc.lineAt(tr.startState.selection.main.head).number - 1;
@@ -199,4 +323,4 @@ export const bufferCursorFilter = EditorState.transactionFilter.of((tr) => {
     selection: EditorSelection.single(tr.newDoc.line(resolved + 1).from),
     scrollIntoView: tr.scrollIntoView,
   };
-});
+}

@@ -1,4 +1,24 @@
-import type { Extension, Range, Text } from "@codemirror/state";
+import {
+  parseFolds,
+  foldParts,
+  foldKey,
+  foldOpen,
+  visibleParts,
+  retainFolds,
+  setFold,
+  type MarkdownFold,
+  type FoldStates,
+} from "./markdown-fold";
+import {
+  Facet,
+  StateField,
+  StateEffect,
+  type EditorState,
+  type Transaction,
+  type Extension,
+  type Range,
+  type Text,
+} from "@codemirror/state";
 import {
   Decoration,
   EditorView,
@@ -26,8 +46,9 @@ import {
   markdownImageField,
   markdownImageTheme,
   type ImageBase,
+  type ImageSpan,
 } from "./markdown-images";
-import { mermaidPreview, mermaidTheme } from "./markdown-mermaid";
+import { findMermaid, mermaidField, mermaidTheme } from "./markdown-mermaid";
 import { markdown } from "./markdown-syntax";
 import { markdownSpans, type InlineFormat } from "./markdown-ranges";
 
@@ -128,21 +149,236 @@ export function markdownRanges(
   return [...blockRanges(doc, tree, from, active, quotedRules), ...ranges];
 }
 
-function decorations(view: EditorView, tree: MarkdownTree, layout: TableLayout): DecorationSet {
+export type MarkdownSource = {
+  first: number;
+  last: number;
+  scope: string;
+  band?: ImageSpan["band"];
+  prefix?: number;
+  partial?: number;
+  seq?: number;
+};
+type MessageSource = {
+  lines: (state: EditorState) => MarkdownSource[];
+  changed: (tr: Transaction) => boolean;
+};
+export const messageSource = Facet.define<MessageSource>();
+export const confirmReply = StateEffect.define<{ epoch: number; seq: number }>();
+const filePreview = Facet.define<boolean>();
+export const changeFolds = StateEffect.define<FoldStates>();
+
+class DefaultHeading extends WidgetType {
+  readonly index: number;
+  readonly open: boolean;
+  constructor(index: number, open: boolean) {
+    super();
+    this.index = index;
+    this.open = open;
+  }
+  eq(other: DefaultHeading) {
+    return other.index === this.index && other.open === this.open;
+  }
+  toDOM(view: EditorView) {
+    const button = view.dom.ownerDocument.createElement("button");
+    button.type = "button";
+    button.textContent = "詳細";
+    button.dataset.mdFold = String(this.index);
+    button.setAttribute("aria-expanded", String(this.open));
+    return button;
+  }
+}
+
+function decorateFold(
+  doc: Text,
+  fold: MarkdownFold,
+  open: boolean,
+  ranges: Range<Decoration>[],
+  prefix: number,
+) {
+  const { start, heading, column, label, end } = fold;
+  const from = doc.line(start + 1).from + prefix;
+  const line = doc.line(heading + 1);
+  const last = open ? line.to : doc.line(end + 1).to;
+  if (column < 0)
+    ranges.push(
+      Decoration.replace({ widget: new DefaultHeading(heading, open) }).range(from, last),
+    );
+  else {
+    const at = line.from + column;
+    ranges.push(
+      Decoration.replace({}).range(from, at),
+      Decoration.mark({
+        tagName: "button",
+        attributes: {
+          "data-md-fold": String(heading),
+          "aria-expanded": String(open),
+          type: "button",
+        },
+      }).range(at, at + label.length),
+      Decoration.replace({}).range(at + label.length, last),
+    );
+  }
+  if (open) ranges.push(Decoration.replace({}).range(doc.line(end).to, doc.line(end + 1).to));
+}
+
+function readSources(state: EditorState) {
+  const { doc } = state;
+  const sources: MarkdownSource[] = state.facet(filePreview).length
+    ? [{ first: 0, last: doc.lines - 1, scope: JSON.stringify(state.facet(markdownImageBase)) }]
+    : state.facet(messageSource).flatMap((source) => source.lines(state));
+  return sources.map((source) => {
+    const { first, last, prefix = 0 } = source;
+    const text = doc.sliceString(doc.line(first + 1).from + prefix, doc.line(last + 1).to);
+    const folds = /<details/i.test(text) ? parseFolds(text.split("\n"), source.scope) : [];
+    return { ...source, text, folds };
+  });
+}
+
+type Sources = ReturnType<typeof readSources>;
+
+function foldLayout(state: EditorState, sources: Sources, states: FoldStates) {
+  const { doc } = state;
+  const decorations: Range<Decoration>[] = [];
+  const headings = new Map<number, MarkdownFold>();
+  const hidden = new Map<number, MarkdownFold>();
+  const all: MarkdownFold[] = [];
+  const groups = sources.map((source) => {
+    const { first, last, folds, prefix = 0 } = source;
+    const absolute = folds.map((fold) => ({
+      ...fold,
+      start: first + fold.start,
+      heading: first + fold.heading,
+      end: first + fold.end,
+      prefix: fold.start === 0 ? prefix : 0,
+      column: fold.column >= 0 && fold.heading === 0 ? fold.column + prefix : fold.column,
+    }));
+    all.push(...absolute);
+    const parts = visibleParts(foldParts(last - first + 1, folds), states);
+    const ranges = parts.flatMap((part) => {
+      if (part.heading) return [];
+      const from = doc.line(first + part.first + 1).from;
+      const to = doc.line(first + part.last + 1).to;
+      return [{ from, to }];
+    });
+    for (const fold of absolute) {
+      if (hidden.has(fold.start)) continue;
+      const open = foldOpen(states, fold);
+      headings.set(fold.heading, fold);
+      for (let i = fold.start; i < fold.heading; i++) hidden.set(i, fold);
+      for (let i = open ? fold.end : fold.heading + 1; i <= fold.end; i++) hidden.set(i, fold);
+      decorateFold(doc, fold, open, decorations, fold.prefix);
+    }
+    return { from: doc.line(first + 1).from, to: doc.line(last + 1).to, band: source.band, ranges };
+  });
+  return {
+    sources,
+    groups,
+    all,
+    headings,
+    hidden,
+    states,
+    decorations: Decoration.set(decorations, true),
+  };
+}
+
+function includesReceivedText(confirmed: string, partial: string) {
+  let offset = 0;
+  for (let i = 0; i < partial.length; i++) {
+    const found = confirmed.indexOf(partial[i], offset);
+    if (found < 0) return false;
+    offset = found + 1;
+  }
+  return true;
+}
+
+export function confirmedFolds(tr: Transaction, previous: Sources, sources: Sources) {
+  const confirmation = tr.effects.find((item) => item.is(confirmReply))?.value;
+  if (!confirmation) return [];
+  const partial = previous.find((source) => source.partial === confirmation.epoch);
+  const confirmed = sources.find((source) => source.seq === confirmation.seq);
+  if (!partial || !confirmed || !includesReceivedText(confirmed.text, partial.text)) return [];
+  const lines = confirmed.text.split("\n");
+  return confirmed.folds.map((fold) => ({
+    fold,
+    oldKey: foldKey(partial.scope, lines, fold.start, fold.heading),
+  }));
+}
+
+export const foldField = StateField.define<ReturnType<typeof foldLayout>>({
+  create(state) {
+    return foldLayout(state, readSources(state), new Map());
+  },
+  update(value, tr) {
+    const changed =
+      tr.docChanged ||
+      tr.reconfigured ||
+      tr.state.facet(messageSource).some((provider) => provider.changed(tr));
+    const effect = tr.effects.find((effect) => effect.is(changeFolds));
+    if (!changed && !effect) return value;
+    const sources = changed ? readSources(tr.state) : value.sources;
+    let states: FoldStates = effect?.value ?? value.states;
+    if (changed && states.size) {
+      for (const { fold, oldKey } of confirmedFolds(tr, value.sources, sources)) {
+        const previous = states.get(oldKey);
+        if (previous !== undefined) states = setFold(states, fold, previous);
+      }
+      states = retainFolds(
+        states,
+        sources.flatMap((source) => source.folds),
+      );
+    }
+    return foldLayout(tr.state, sources, states);
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
+});
+
+function decorations(
+  view: EditorView,
+  layout: TableLayout,
+  trees: Map<number, MarkdownTree>,
+): DecorationSet {
   const { doc, selection } = view.state;
-  return Decoration.set(
-    markdownRanges(doc, doc.lineAt(selection.main.head).number, 0, doc.length, {
-      tree,
-      width: layout.width,
-      available: layout.available,
-      base: view.state.facet(markdownImageBase),
-      imageWidth: layout.imageWidth,
-    }),
-    true,
-  );
+  const active = doc.lineAt(selection.main.head).number;
+  const decorations: Range<Decoration>[] = [];
+  for (const group of view.state.field(foldField).groups) {
+    if (!view.visibleRanges.some((range) => group.from <= range.to && range.from <= group.to))
+      continue;
+    for (const { from, to } of group.ranges) {
+      const tree = trees.get(from) ?? markdown.parse(doc.sliceString(from, to));
+      trees.set(from, tree);
+      decorations.push(
+        ...markdownRanges(doc, active, from, to, {
+          tree,
+          width: layout.width,
+          available: layout.available,
+          base: view.state.facet(markdownImageBase),
+          imageWidth: layout.imageWidth,
+        }),
+      );
+    }
+  }
+  return Decoration.set(decorations, true);
 }
 
 export const markdownTheme: Extension = EditorView.theme({
+  "[data-md-fold]": {
+    display: "inline-block",
+    width: "100%",
+    textAlign: "left",
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    fontWeight: "700",
+    paddingBlock: "4px",
+    cursor: "pointer",
+    borderRadius: "4px",
+  },
+  "[data-md-fold]:hover": { backgroundColor: "var(--color-raised)" },
+  "[data-md-fold]:focus-visible": {
+    outline: "2px solid var(--color-accent)",
+    outlineOffset: "-2px",
+  },
+  "[data-md-fold]::before": { content: "'▸'", color: "var(--color-accent)", marginRight: "8px" },
+  '[data-md-fold][aria-expanded="true"]::before': { content: "'▾'" },
   ".cm-file-heading": { fontWeight: "700", fontSize: "1.12em" },
   ".cm-file-heading-1": { fontSize: "1.4em" },
   ".cm-file-heading-2": { fontSize: "1.25em" },
@@ -164,22 +400,29 @@ export const markdownTheme: Extension = EditorView.theme({
   ...markdownImageTheme,
 });
 
-export const markdownPreview: Extension = [
+const layoutChanged = (tr: Transaction) =>
+  tr.startState.field(foldField) !== tr.state.field(foldField);
+export const markdownDisplay: Extension = [
+  foldField,
   ViewPlugin.fromClass(
     class {
-      tree: MarkdownTree;
       layout: TableLayout;
+      trees = new Map<number, MarkdownTree>();
       decorations: DecorationSet;
-
       constructor(view: EditorView) {
-        this.tree = markdown.parse(view.state.doc.toString());
-        this.layout = new TableLayout(view, "mono");
-        this.decorations = decorations(view, this.tree, this.layout);
+        this.layout = new TableLayout(view, view.state.facet(filePreview).length ? "mono" : "sans");
+        this.decorations = decorations(view, this.layout, this.trees);
       }
       update(update: ViewUpdate) {
-        if (update.docChanged) this.tree = markdown.parse(update.state.doc.toString());
-        if (this.layout.changed(update) || update.docChanged || update.selectionSet) {
-          this.decorations = decorations(update.view, this.tree, this.layout);
+        const changed = update.startState.field(foldField) !== update.state.field(foldField);
+        if (changed) this.trees.clear();
+        if (
+          this.layout.changed(update) ||
+          changed ||
+          update.selectionSet ||
+          update.viewportChanged
+        ) {
+          this.decorations = decorations(update.view, this.layout, this.trees);
         }
       }
       destroy() {
@@ -188,10 +431,18 @@ export const markdownPreview: Extension = [
     },
     { decorations: (plugin) => plugin.decorations },
   ),
-  mermaidPreview,
-  markdownImageField(
-    (state) => [{ from: 0, to: state.doc.length }],
-    (tr) => tr.docChanged,
+  mermaidField(
+    (state) =>
+      state
+        .field(foldField)
+        .groups.map((group) =>
+          group.ranges.flatMap(({ from, to }) =>
+            findMermaid(state.doc, state.doc.lineAt(from).number, state.doc.lineAt(to).number),
+          ),
+        ),
+    layoutChanged,
   ),
+  markdownImageField((state) => state.field(foldField).groups, layoutChanged),
   markdownTheme,
 ];
+export const markdownPreview: Extension = [filePreview.of(true), markdownDisplay];

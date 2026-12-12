@@ -236,8 +236,6 @@ export function mermaidField(
   return [field, mermaidChunksOf.of((state) => state.field(field).chunks), diagramFit];
 }
 
-export const mermaidPreview = mermaidField((state) => [findMermaid(state.doc, 1, state.doc.lines)]);
-
 function blockAt(
   state: EditorState,
   found: (block: MermaidBlock) => boolean,

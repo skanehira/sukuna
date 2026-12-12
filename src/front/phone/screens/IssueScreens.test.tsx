@@ -687,3 +687,149 @@ it("issue の概要の画像を画像のビューアで見ているあいだに 
     url: "/issues/i1",
   });
 });
+
+it("（US-081）設計レビューの方針で段落をまたいで表を開き、確認点は別にタップで開く", async () => {
+  const { services } = reviewing();
+  vi.mocked(services.design.get).mockResolvedValue({
+    ...design,
+    policy: "<details>\n<summary>方針</summary>\n先頭\n\n|項目|値|\n|---|---|\n|数|1|\n</details>",
+    checks: ["<details>\n確認\n</details>"],
+  });
+  await openPhone(services);
+  const policy = await screen.findByRole("button", { name: "方針" });
+  fireEvent.click(policy);
+  expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
+  fireEvent.click(screen.getByRole("button", { name: "詳細" }));
+  fireEvent.click(policy);
+  expect(screen.queryByText("先頭")).toBeNull();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("確認")).toBeVisible();
+});
+
+it("（US-081）PR の本文内の見出しをタップしても外側は開いたまま表だけを開閉する", async () => {
+  const { services } = waitingMerge();
+  vi.mocked(services.pr.get).mockResolvedValue({
+    ...base,
+    issueId: "i1",
+    evidence: { markdown: "<details open>\n|列|値|\n|---|---|\n|番号|2|\n</details>", images: [] },
+  });
+  await openPhone(services);
+  const body = await screen.findByRole("button", { name: "PR の本文を開く" });
+  fireEvent.click(body);
+  expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
+  fireEvent.click(screen.getByRole("button", { name: "詳細" }));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(body).toHaveAttribute("aria-expanded", "true");
+});
+
+it("（US-081）issue の概要で見出しをタップすると表が開閉し、表の後の文が残る", async () => {
+  const { services } = appServices("/issues/i1", {
+    issues: issueApis({
+      state: "ready",
+      body: "<details><summary>結果</summary>\n|列|値|\n|---|---|\n|番号|2|\n</details>\n次",
+    }),
+  });
+  await openPhone(services);
+  const header = await screen.findByRole("button", { name: "結果" });
+  fireEvent.click(header);
+  expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
+  fireEvent.click(header);
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("次")).toBeVisible();
+});
+
+it("PR の本文を開き直しても、節の開閉は維持し、閉じた間は画像を出さない", async () => {
+  const { services } = waitingMerge();
+  vi.mocked(services.pr.get).mockResolvedValue({
+    ...base,
+    issueId: "i1",
+    evidence: {
+      markdown:
+        "<details>\n![画像](https://example.test/a.png)\n</details>\n<details open><summary>補足</summary>\n文\n</details>",
+      images: [],
+    },
+  });
+  await openPhone(services);
+  const outer = await screen.findByRole("button", { name: "PR の本文を開く" });
+  fireEvent.click(outer);
+  fireEvent.click(screen.getByRole("button", { name: "詳細" }));
+  fireEvent.click(screen.getByRole("button", { name: "補足" }));
+  fireEvent.click(outer);
+  expect(screen.queryByRole("button", { name: "画像" })).toBeNull();
+  fireEvent.click(outer);
+  expect(screen.getByRole("button", { name: "画像" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "補足" })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("修正方針で複数の段落を開いても、画像と図のビューアは選んだ段落に限る", async () => {
+  const { services } = reviewing();
+  const first = "![前](https://example.test/a.png)\n~~~mermaid\nA\n~~~";
+  const second = "![次](https://example.test/b.png)\n~~~mermaid\nB\n~~~";
+  vi.mocked(services.design.get).mockResolvedValue({
+    ...design,
+    policy: "<details>\n" + first + "\n\n" + second + "\n</details>",
+  });
+  await openPhone(services, async () => '<svg viewBox="0 0 100 100"></svg>');
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "詳細" })));
+  const diagrams = screen
+    .getAllByRole("button", { name: /図 / })
+    .map((el) => el.getAttribute("aria-label"));
+  fireEvent.click(screen.getByRole("button", { name: "前" }));
+  const viewer = screen.getByRole("dialog", { name: "画像のビューア" });
+  expect([within(viewer).getByRole("heading").textContent, diagrams]).toEqual([
+    "画像 1 / 1",
+    ["図 1 / 1", "図 1 / 1"],
+  ]);
+});
+
+it("同じ設計の再取得で節を保ち、別の版では方針と確認点を閉じ直す", async () => {
+  const { services } = reviewing();
+  let refresh = () => {};
+  services.watchIssue = vi.fn((_id: string, receive: () => void) => {
+    refresh = receive;
+    return () => {};
+  });
+  const submitted = {
+    ...design,
+    policy: "<details>\n案\n</details>",
+    checks: ["<details>\n点\n</details>"],
+  };
+  vi.mocked(services.design.get).mockResolvedValue(submitted);
+  await openPhone(services);
+  const headers = () => screen.getAllByRole("button", { name: "詳細" });
+  for (const header of headers()) fireEvent.click(header);
+  await act(async () => refresh());
+  expect(headers().map((el) => el.getAttribute("aria-expanded"))).toEqual(["true", "true"]);
+  vi.mocked(services.design.get).mockResolvedValue({ ...submitted, submittedAt: 456 });
+  await act(async () => refresh());
+  expect(headers().map((el) => el.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+});
+
+it("概要の見出しのダブルクリックは1度だけ開き、次のタップでは閉じる", async () => {
+  const { services } = appServices("/issues/i1", {
+    issues: issueApis({ state: "ready", body: "<details>\n本文\n</details>" }),
+  });
+  await openPhone(services);
+  const header = screen.getByRole("button", { name: "詳細" });
+  fireEvent.click(header, { detail: 1 });
+  fireEvent.click(header, { detail: 2 });
+  fireEvent.doubleClick(header);
+  expect(header).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(header, { detail: 1 });
+  expect(header).toHaveAttribute("aria-expanded", "false");
+});
+
+it("同じ描画までに異なる見出しを続けて押すと両方の本文が出る", async () => {
+  const { services } = appServices("/issues/i1", {
+    issues: issueApis({
+      state: "ready",
+      body: "<details>\n甲\n</details>\n<details>\n乙\n</details>",
+    }),
+  });
+  await openPhone(services);
+  act(() => {
+    for (const header of screen.getAllByRole("button", { name: "詳細" })) fireEvent.click(header);
+  });
+  expect(screen.getByText("甲")).toBeVisible();
+  expect(screen.getByText("乙")).toBeVisible();
+});

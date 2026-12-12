@@ -1,6 +1,7 @@
 import type { Extension } from "@codemirror/state";
 import { gutter, GutterMarker } from "@codemirror/view";
-import { markField, type BufferMarks } from "./marks";
+import { strongestSymbol } from "../lib/stock/marks";
+import { headingLines, markField, type BufferMarks } from "./marks";
 import { bufferField } from "./state";
 import { MARK_GUTTER } from "./theme";
 
@@ -32,9 +33,13 @@ function markGutter(field?: ReturnType<typeof markField>): Extension {
       (field !== undefined && update.startState.field(field) !== update.state.field(field)),
     lineMarker(view, block) {
       const index = view.state.doc.lineAt(block.from).number - 1;
-      const mark =
-        (field && view.state.field(field).get(index)) ??
-        view.state.field(bufferField).lines[index]?.mark;
+      const mark = strongestSymbol(
+        headingLines(view.state, index).map(
+          (line) =>
+            (field && view.state.field(field).get(line)) ??
+            view.state.field(bufferField).lines[line]?.mark,
+        ),
+      );
       if (mark === undefined || mark === "") return null;
       return new MarkMarker(mark);
     },

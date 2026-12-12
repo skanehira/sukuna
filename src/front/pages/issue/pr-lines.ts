@@ -1,7 +1,8 @@
+import { foldOpen, type FoldStates } from "../../lib/files/markdown-fold";
 import type { PrCheck, PrFile, PrResponse } from "../../../shared/api/pr";
 import type { LineInfo, OpenImages } from "../../buffer/line";
 import type { PrPosition, QuoteSource } from "../../lib/stock/quote";
-import { markdownParagraphs } from "../../items/markdown-paragraphs";
+import { paragraphParts } from "../../items/markdown-paragraphs";
 import { issuePair } from "./issue-form-lines";
 
 type DiffLine = { path: string; commit: string; position: PrPosition };
@@ -111,17 +112,17 @@ function withEvidenceModal(
   return rows.map((row) => {
     const { image, open: openTab } = row;
     if (!image) return row;
-    return {
-      ...row,
-      open: () => {
-        if (failed(image.url)) return openTab?.();
-        const shown = images.filter(({ url }) => !failed(url));
-        open(
-          shown.map(({ url }) => url),
-          shown.findIndex((shownImage) => shownImage.row === row),
-        );
-      },
+    const openEvidence = (states: FoldStates) => {
+      if (failed(image.url)) return openTab?.();
+      const shown = images.filter(
+        ({ url, row }) => !failed(url) && !row.foldParents?.some((fold) => !foldOpen(states, fold)),
+      );
+      open(
+        shown.map(({ url }) => url),
+        shown.findIndex((shownImage) => shownImage.row === row),
+      );
     };
+    return { ...row, openEvidence, open: () => openEvidence(new Map()) };
   });
 }
 
@@ -134,29 +135,35 @@ const prose = (text: string, block: number): LineInfo => ({
 
 function evidenceRows(
   evidence: PrResponse["evidence"],
+  scope: string,
   { openExternal, evidenceImages }: Pick<PrLineOptions, "openExternal" | "evidenceImages">,
 ): PrLine[] {
   if (!evidence.markdown.trim()) return [note("動作確認の証跡はありません")];
 
   const rows: PrLine[] = [];
   const images = new Set(evidence.images.map(({ alt, url }) => JSON.stringify([alt, url])));
-  for (const [block, lines] of markdownParagraphs(evidence.markdown).entries())
+  for (const [block, { lines, meta }] of paragraphParts(evidence.markdown, scope).entries())
     for (const line of lines) {
+      if (meta.fold) {
+        rows.push({ ...prose(line, block), ...meta });
+        continue;
+      }
       let end = 0;
       for (const match of line.matchAll(/!\[([^\]]*)\]\(<?([^\s>]+)>?(?:\s+"[^"]*")?\)/g)) {
         const [, alt, address] = match;
         if (!images.has(JSON.stringify([alt, address]))) continue;
         if (line.slice(end, match.index).trim())
-          rows.push(prose(line.slice(end, match.index), block));
+          rows.push({ ...prose(line.slice(end, match.index), block), ...meta });
         const url = webUrl(address);
         rows.push({
           ...urlRow(address, openExternal),
+          ...meta,
           ...(url && { image: { alt, url } }),
         });
         end = match.index + match[0].length;
       }
       const rest = line.slice(end);
-      if (end === 0 || rest.trim()) rows.push(prose(rest, block));
+      if (end === 0 || rest.trim()) rows.push({ ...prose(rest, block), ...meta });
     }
   return evidenceImages ? withEvidenceModal(rows, evidenceImages) : rows;
 }
@@ -259,7 +266,7 @@ export function prLines(data: PrResponse, options: PrLineOptions): PrLine[] {
       },
       ...checkRows(data.checks, data.fetchedAt),
       section("動作確認"),
-      ...evidenceRows(data.evidence, options),
+      ...evidenceRows(data.evidence, pr.url, options),
     );
   } else if (local) {
     rows.push(heading(`実装のブランチ ${oneLine(local.branch)} と既定ブランチの差分`));

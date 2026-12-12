@@ -144,6 +144,11 @@ test("キーボードで PR の差分に指摘を送り、直しを確認して 
   await expect(
     diff.getByRole("strong").filter({ hasText: "GET /api/holidays?year=<year> — 祝日の一覧" }),
   ).toBeVisible();
+  const evidenceHeading = diff.getByRole("button", {
+    name: "GET /api/holidays?year=<year> — 祝日の一覧",
+  });
+  await expect(evidenceHeading).toHaveAttribute("aria-expanded", "false");
+  await evidenceHeading.click();
   await expect(diff.getByRole("code").filter({ hasText: "curl -sS" })).toBeVisible();
   await expect(diff.getByText(/<\/?details>|<summary>|```/)).toHaveCount(0);
   await api.scrollIntoViewIfNeeded();

@@ -1,4 +1,13 @@
 import {
+  foldDisplay,
+  foldOpen,
+  parseFolds,
+  retainFolds,
+  setFold,
+  type FoldStates,
+  type MarkdownFold,
+} from "../lib/files/markdown-fold";
+import {
   createContext,
   Fragment,
   useCallback,
@@ -569,19 +578,112 @@ function DiagramFrame({
   );
 }
 
-export function Markdown({
-  text,
-  imageConversation,
-  onOpenImages,
-  quoteLine,
-  markOf,
+export function FoldHeading({
+  fold,
+  states,
+  toggle,
+  position,
+  mark,
 }: {
-  text: string;
+  fold: MarkdownFold;
+  states: FoldStates;
+  toggle: (fold: MarkdownFold) => void;
+  position?: number;
+  mark?: string;
+}) {
+  const expanded = foldOpen(states, fold);
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      className="relative flex min-h-11 w-full items-baseline gap-2 rounded py-2.5 text-left font-bold [overflow-wrap:anywhere] focus-visible:outline-accent"
+      {...(position === undefined ? {} : { [quoteLineAttribute]: position })}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (event.detail <= 1) toggle(fold);
+      }}
+    >
+      {mark ? (
+        <span aria-hidden="true" className="absolute -left-4 select-none text-accent">
+          {mark}
+        </span>
+      ) : null}
+      <span aria-hidden="true" className="shrink-0 select-none text-accent">
+        {expanded ? "▾" : "▸"}
+      </span>
+      <strong
+        data-col={fold.column < 0 ? undefined : fold.column}
+        className={fold.column < 0 ? "select-none" : "whitespace-pre-wrap"}
+      >
+        {fold.label}
+      </strong>
+    </button>
+  );
+}
+
+export function useFoldStates(folds: readonly MarkdownFold[], initial?: FoldStates) {
+  const [view, setView] = useState(() => ({
+    folds,
+    states: retainFolds(initial ?? new Map(), folds),
+  }));
+  if (view.folds !== folds)
+    setView((current) => ({ folds, states: retainFolds(current.states, folds) }));
+  const toggle = (fold: MarkdownFold) =>
+    setView((current) => ({
+      ...current,
+      states: setFold(current.states, fold, !foldOpen(current.states, fold)),
+    }));
+  return { states: view.states, toggle };
+}
+
+export function useMarkdownDocument(text: string) {
+  return useMemo(() => {
+    const lines = text.split(/\r?\n/);
+    return { lines, folds: parseFolds(lines), raw: text };
+  }, [text]);
+}
+
+type MarkdownProps = {
   imageConversation: string | null;
   onOpenImages: OpenImages;
   quoteLine?: (line: number) => number | undefined;
   markOf?: (line: number) => string | undefined;
+};
+
+export function Markdown({
+  text,
+  initialFolds,
+  hidden,
+  ...props
+}: MarkdownProps & {
+  text: string;
+  initialFolds?: FoldStates;
+  hidden?: boolean;
 }) {
+  const document = useMarkdownDocument(text);
+  const view = useFoldStates(document.folds, initialFolds);
+  return hidden ? null : <MarkdownContent {...props} document={document} {...view} />;
+}
+
+export function MarkdownContent({
+  document: { raw, lines, folds },
+  states,
+  toggle,
+  imageConversation,
+  onOpenImages,
+  quoteLine,
+  markOf,
+}: MarkdownProps & {
+  document: ReturnType<typeof useMarkdownDocument>;
+  states: FoldStates;
+  toggle: (fold: MarkdownFold) => void;
+}) {
+  const display = useMemo(
+    () => (folds.length ? foldDisplay(lines, folds, states) : null),
+    [lines, folds, states],
+  );
+  const text = display?.source ?? raw;
   const blocks = useMemo(() => markdownBlocks(text), [text]);
   const render = useContext(DiagramRenderer);
   const diagrams = useMemo(() => lineDiagrams(text), [text]);
@@ -660,6 +762,19 @@ export function Markdown({
             </Fragment>
           );
         const { index, line } = block;
+        const fold = display?.headings.get(index);
+        if (fold)
+          return (
+            <FoldHeading
+              key={fold.key}
+              fold={fold}
+              states={states}
+              toggle={toggle}
+              position={fold.column < 0 ? undefined : quoteLine?.(fold.heading)}
+              mark={markOf?.(fold.heading)}
+            />
+          );
+        if (display && !display.shown.has(index)) return null;
         const diagram = diagrams.find(({ first, last }) => first <= index && index <= last);
         if (diagram) {
           if (diagram.first !== index) return null;

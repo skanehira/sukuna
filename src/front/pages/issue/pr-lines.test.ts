@@ -245,6 +245,7 @@ describe("差分の行", () => {
       "",
       "}",
       "```",
+      "<details>",
       "本文",
     ]);
     expect(unitStarts(lines).map((index) => lines[index].text)).toEqual([

@@ -1503,3 +1503,79 @@ it("作業中のスレッドの AI を止めると、止める要求を送り、
     f.close();
   }
 });
+
+it("（US-077）Markdown ファイルで閉じた中を飛ばし、検索は該当する節だけ開いて原文の行を引用する", async () => {
+  const source = [
+    "最初",
+    "<details>",
+    "<summary>結果</summary>",
+    "一つ目",
+    "対象の行",
+    "</details>",
+    "続き",
+    "<details>",
+    "別",
+    "</details>",
+  ];
+  const f = await fixture(
+    source.map((text) => ({ kind: "code", text, cursor: true })),
+    "markdown-file",
+  );
+  try {
+    f.focus(0, 0);
+    await f.press("j");
+    expect(screen.getByRole("button", { name: "結果" })).toHaveAttribute("aria-expanded", "false");
+    expect(f.controller.windowPosition("main")?.line).toBe(2);
+    await f.press("j");
+    expect(f.controller.currentLine()?.text).toBe("続き");
+    await f.press("k");
+    expect(f.controller.windowPosition("main")?.column).toBe(9);
+    await f.press("/");
+    const input = f.main.querySelector<HTMLInputElement>(".cm-vim-panel input")!;
+    fireEvent.input(input, { target: { value: "対象" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+    expect(screen.getByRole("button", { name: "結果" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "詳細" })).toHaveAttribute("aria-expanded", "false");
+    await f.press("V", " ", "q");
+    await f.submit("位置");
+    expect(f.api.add).toHaveBeenCalledWith("c", {
+      kind: "question",
+      text: "位置",
+      quote: {
+        kind: "file",
+        mode: "line",
+        path: "readme.md",
+        text: "対象の行",
+        start: { line: 5, col: 0 },
+        end: { line: 5, col: 4 },
+      },
+    });
+    expect(f.marks()).toEqual(["?"]);
+    fireEvent.click(screen.getByRole("button", { name: "結果" }));
+    expect(f.marks()).toEqual([]);
+    expect(f.controller.windowPosition("main")?.line).toBe(2);
+    expect(screen.getByRole("button", { name: "結果" }).textContent).toBe("結果");
+  } finally {
+    f.close();
+  }
+});
+
+it("開始タグと見出しに別の印があると、見出しの Enter は表示した印のストックを開く", async () => {
+  const lines = ["前", "<details>", "<summary>案</summary>", "本文", "</details>"].map(
+    (text, seqLine): LineInfo => ({ kind: "text", text, markdown: true, seq: 1, seqLine }),
+  );
+  const f = await fixture(lines, "conversation", [
+    stockSeed("b", "開始行への指示", 1),
+    { ...stockSeed("a", "見出しへの質問", 2), kind: "question" },
+  ]);
+  try {
+    f.focus(2, 9);
+    expect(f.marks()).toEqual(["!"]);
+    await f.press("Enter");
+    expect(f.controller.currentLine()?.id).toBe("b");
+    await f.press("c", "c");
+    expect(f.controller.snapshot().prompt?.initialText).toBe("開始行への指示");
+  } finally {
+    f.close();
+  }
+});

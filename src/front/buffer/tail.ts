@@ -8,6 +8,8 @@ export type TailPart = "reply" | "question" | "queue" | "issue-footer";
 export const TAIL_ORDER: readonly TailPart[] = ["reply", "question", "queue", "issue-footer"];
 
 export type BufferContent = {
+  replyEpoch?: number;
+  confirmedReply?: { epoch: number; seq: number };
   committed: LineInfo[];
   tail: Record<TailPart, LineInfo[]>;
 };
@@ -149,9 +151,16 @@ export function appendLines(
   }
 
   const next: BufferContent = {
+    ...content,
     committed: [...content.committed, ...lines],
     tail,
   };
+  if (clearTail.includes("reply") && content.tail.reply.length) {
+    const epoch = content.replyEpoch ?? 0;
+    next.replyEpoch = epoch + 1;
+    const seq = lines.find((line) => line.markdown)?.seq;
+    if (seq !== undefined) next.confirmedReply ??= { epoch, seq };
+  }
   return {
     content: next,
     specs: usedSpecs(specs),
@@ -162,9 +171,11 @@ export function appendLines(
 export function setTailLines(content: BufferContent, part: TailPart, lines: LineInfo[]): BufferOp {
   const range = tailPartRange(content, part);
   const next: BufferContent = {
-    committed: content.committed,
+    ...content,
     tail: { ...content.tail, [part]: [...lines] },
   };
+  if (part === "reply" && !lines.length && content.tail.reply.length)
+    next.replyEpoch = (content.replyEpoch ?? 0) + 1;
   const nextRange = tailPartRange(next, part);
   const total = next.committed.length + tailLineCount(next);
   return {
@@ -183,8 +194,8 @@ export function replaceLines(
   const start = Math.max(0, Math.min(from, content.committed.length));
   const end = Math.max(start, Math.min(to, content.committed.length));
   const next: BufferContent = {
+    ...content,
     committed: [...content.committed.slice(0, start), ...lines, ...content.committed.slice(end)],
-    tail: content.tail,
   };
   const total = next.committed.length + tailLineCount(next);
   return {
@@ -198,7 +209,7 @@ export function replaceLines(
 }
 
 export function replaceAllLines(content: BufferContent, lines: LineInfo[]): BufferOp {
-  const next: BufferContent = { committed: [...lines], tail: content.tail };
+  const next: BufferContent = { ...content, committed: [...lines] };
   const total = next.committed.length + tailLineCount(next);
   const before = content.committed.map((line) => line.text);
   const starts = lineStarts(content);

@@ -306,14 +306,23 @@ function imageChunk(doc: Text, from: number, to: number, base: ImageBase | null)
   return { from, to, images };
 }
 
-export type ImageSpan = { from: number; to: number; band?: Band | null };
+export type ImageSpan = {
+  from: number;
+  to: number;
+  band?: Band | null;
+  ranges?: { from: number; to: number }[];
+};
 
 function imageState(state: EditorState, spans: readonly ImageSpan[]): ImageState {
   const base = state.facet(markdownImageBase);
   const ranges: Range<Decoration>[] = [];
   const chunks: ImageChunk[] = [];
-  for (const { from, to, band = null } of spans) {
-    const chunk = imageChunk(state.doc, from, to, base);
+  for (const { from, to, band = null, ranges: parts = [{ from, to }] } of spans) {
+    const chunk = {
+      from,
+      to,
+      images: parts.flatMap((part) => imageChunk(state.doc, part.from, part.to, base).images),
+    };
     if (chunk.images.length === 0) continue;
     chunks.push(chunk);
     const rows = new Map<number, ShownImage[]>();

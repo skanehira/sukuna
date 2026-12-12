@@ -14,7 +14,7 @@ import type { ConversationCompletion } from "../conversation/completion";
 import { relativeFilePath } from "../files/path-at-cursor";
 import { parseRoute, routeUrl } from "../routes";
 import type { StockApi } from "./api";
-import type { StockMark } from "./marks";
+import { strongestSymbol, type StockMark } from "./marks";
 import { conversationSource, designSource, fileSource, makeQuote } from "./quote";
 import { StockSession, type QuoteSources } from "./session";
 
@@ -236,8 +236,12 @@ export function createStockWorkspace({
   }
 
   function markedItem(ctx: ActionContext, stock: StockSession) {
-    const mark = marks(ctx, stock).get(ctx.line);
-    return mark && "item" in mark ? mark.item : undefined;
+    const byLine = marks(ctx, stock);
+    const candidates = (ctx.markLines ?? [ctx.line]).map((line) => byLine.get(line));
+    const symbol = strongestSymbol(candidates.map((mark) => mark?.symbol));
+    return candidates
+      .flatMap((mark) => (mark && "item" in mark && mark.symbol === symbol ? [mark.item] : []))
+      .sort((a, b) => a.id.localeCompare(b.id))[0];
   }
 
   function openList(stock: StockSession, item?: string) {

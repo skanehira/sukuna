@@ -1,3 +1,7 @@
+import { paragraphParts } from "./markdown-paragraphs";
+import { timelineLines } from "../components/timeline-pane";
+import { prLines } from "../pages/issue/pr-lines";
+import { base } from "../pages/issue/pr.test-support";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { BufferHandle } from "../buffer/Buffer";
@@ -264,14 +268,25 @@ describe("部品のウィンドウのメニューの行", () => {
     ...Array.from({ length: 10 }, (_, index) => text(`下${index}`)),
   ];
 
-  it("Ctrl+d で並びの途中のボタンに当たると、並びの最初のボタンに置かれる", () => {
+  it("Ctrl+d は並びを1行と数え、並びに着いたときは最初のボタンに置く", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
     const { window } = setup(tall());
     press(window, "9j");
-
     press(window, "<C-d>");
+    expect(cursorText(window)).toBe("下0");
 
+    press(window, "gg8j");
+    press(window, "<C-d>");
     expect(cursorText(window)).toBe("1  一");
+  });
+
+  it("2番目のボタンから全画面戻るときも並びの位置を起点にする", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(130);
+    const { window } = setup(tall());
+    press(window, "12G");
+    expect(cursorText(window)).toBe("2  二");
+    press(window, "<C-b>");
+    expect(cursorText(window)).toBe("上5");
   });
 
   it("2 番目のボタンで zt を押すと、ボタンの並びがウィンドウの上に出る", () => {
@@ -1969,5 +1984,261 @@ describe("設計と差分の表示の部品のウィンドウ", () => {
       },
       images: { urls: ["https://example.test/a.png"], index: 0 },
     });
+  });
+});
+
+it("（US-077）同じ時刻と文の報告が先頭に加わっても元の開閉を保ち、閉じた画像と図を並べない", async () => {
+  const report = {
+    at: 5,
+    text: "<details>\n![内](https://a.test/in.png)\n\n```mermaid\nA\n```\n</details>\n![外](https://a.test/out.png)",
+  };
+  const rows = (count: number) =>
+    timelineLines(
+      {
+        tasks: [],
+        trees: [],
+        defaultTreeId: null,
+        history: [],
+        reports: Array.from({ length: count }, () => report),
+        comments: [],
+        unresolvedComments: [],
+      },
+      null,
+      false,
+      new Date(5000),
+    );
+  const render = vi.fn(async () => "<svg/>");
+  const { controller, window, handle } = setup(rows(1), { diagrams: render });
+  const headers = () => screen.getAllByRole("button", { name: "詳細" });
+  expect(render).not.toHaveBeenCalled();
+  fireEvent.click(headers()[0]);
+  await flush();
+  act(() => handle().replaceAll(rows(2)));
+  expect(headers().map((el) => el.getAttribute("aria-expanded"))).toEqual(["false", "true"]);
+  expect(render).toHaveBeenCalledWith("A");
+  fireEvent.mouseDown(headers()[1]);
+  fireEvent.click(headers()[1]);
+  press(window, "<CR>");
+  expect(controller.snapshot().imageModal).toEqual({ urls: ["https://a.test/out.png"], index: 0 });
+});
+
+it("直近の質問の行指定は内側の節まで開き、かたまりの Enter は質問への移動に使う", async () => {
+  const open = vi.fn();
+  const { window } = setup(
+    ["質問", "<details>", "<details>", "内側", "</details>", "</details>"].map((text) => ({
+      kind: "text",
+      id: "question:1",
+      seq: 2,
+      text,
+      markdown: true,
+      open,
+    })),
+  );
+  press(window, "4G");
+  expect(screen.getByText("内側")).toBeVisible();
+  fireEvent.click(screen.getAllByRole("button", { name: "詳細" })[0]);
+  press(window, "<CR>");
+  await flush();
+  expect(open).toHaveBeenCalledOnce();
+  expect(screen.queryByText("内側")).toBeNull();
+});
+
+it("（US-033）証跡の開閉で文と画像が元の順に並び、閉じた画像をモーダルから外す", async () => {
+  const images = ["内", "外"].map((alt) => ({
+    alt,
+    url: "https://a.test/" + (alt === "内" ? "in" : "out") + ".png",
+  }));
+  const open = vi.fn();
+  const markdown =
+    "前\n<details>\n中\n![内](https://a.test/in.png)\n</details>\n後\n![外](https://a.test/out.png)";
+  const { window } = setup(
+    prLines(
+      { ...base, evidence: { images, markdown } },
+      {
+        github: true,
+        merged: false,
+        expanded: new Set(),
+        evidenceImages: { open, failed: () => false },
+      },
+    ),
+  );
+  const header = screen.getByRole("button", { name: "詳細" });
+  fireEvent.click(header);
+  expect(
+    itemRows(window)
+      .map((e) => e.textContent)
+      .filter((text) => ["前", "中", "後", ...images.map((i) => i.url)].includes(text!)),
+  ).toEqual(["前", "中", images[0].url, "後", images[1].url]);
+  const show = async () => {
+    fireEvent.mouseDown(screen.getByText(images[1].url));
+    press(window, "<CR>");
+    await flush();
+  };
+  await show();
+  fireEvent.click(header);
+  await show();
+  expect(open.mock.calls).toEqual([
+    [[images[0].url, images[1].url], 1],
+    [[images[1].url], 0],
+  ]);
+});
+
+describe("部品のウィンドウでの節の表示と移動", () => {
+  const question = (rows: string[]): LineInfo[] =>
+    rows.map((value) => ({ ...text(value, "question:1"), markdown: true }));
+  const body = (source: string): LineInfo[] =>
+    paragraphParts(source, "draft").flatMap(({ lines, meta }, block) =>
+      lines.map((value) => ({ ...text(value, "body:" + block), markdown: true, ...meta })),
+    );
+  const search = (window: HTMLElement, query: string) => {
+    press(window, "/");
+    const input = screen.getByRole("textbox", { name: "検索" });
+    fireEvent.change(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  it("リストの間にある節で、開閉の前後も見出しの下にだけ中身が出る", () => {
+    const { window } = setup(
+      question(["- 前", "<details open><summary>題</summary>", "- 中", "</details>", "- 次"]),
+    );
+    expect(cursorText(window)).toBe("前▾題中次");
+    fireEvent.click(screen.getByRole("button", { name: "題" }));
+    expect(cursorText(window)).toBe("前▸題次");
+  });
+
+  it("節の後の画像を拡大すると開いた中身も含めて質問内での順番に合わせる", async () => {
+    const { controller, window } = setup(
+      question([
+        "![前](https://a.test/1.png)",
+        "<details open>",
+        "![中](https://a.test/2.png)",
+        "</details>",
+        "![後](https://a.test/3.png)",
+      ]),
+    );
+    fireEvent.doubleClick(window.querySelector('img[alt="後"]')!);
+    await flush();
+    expect(controller.snapshot().imageModal).toEqual({
+      urls: ["https://a.test/1.png", "https://a.test/2.png", "https://a.test/3.png"],
+      index: 2,
+    });
+  });
+
+  it("長い質問の直後へ移っても、閉じた本文を別の行として描かずに先頭の高さだけ数える", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(156);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(26);
+    const rows = question([
+      "<details>",
+      ...Array.from({ length: 120 }, (_, i) => "本文" + i),
+      "</details>",
+    ]);
+    const { window, handle } = setup([
+      ...rows,
+      ...Array.from({ length: 160 }, (_, i) => text("次" + i)),
+    ]);
+    act(() => handle().jumpTo(rows.length));
+    fireEvent.scroll(window);
+    expect([itemRows(window)[0].textContent, cursorText(window), window.scrollTop]).toEqual([
+      "▸詳細",
+      "次0",
+      0,
+    ]);
+  });
+
+  it("半画面と全画面の移動は閉じた段落を上下どちらの向きでも飛ばす", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(156);
+    const { window } = setup(
+      body(
+        [
+          "<details>",
+          ...Array.from({ length: 9 }, (_, i) => "中" + i),
+          "</details>",
+          ...Array.from({ length: 12 }, (_, i) => "次" + (i + 1)),
+        ].join("\n\n"),
+      ),
+    );
+    const positions = [];
+    for (const key of ["<C-d>", "<C-u>", "<C-f>", "<C-b>"]) {
+      press(window, key);
+      positions.push(cursorText(window));
+    }
+    expect(positions).toEqual(["次3", "▸詳細", "次6", "▸詳細"]);
+  });
+
+  it("同じ質問で n が次の節の一致を開き、その後の行まで進み、N で戻れる", () => {
+    const { window } = setup([
+      ...question(["頭", "<details>", "項1", "</details>", "<details>", "項2", "</details>"]),
+      text("項3"),
+    ]);
+    search(window, "項");
+    expect(cursorText(window)).toBe("頭▾詳細項1▸詳細");
+    press(window, "n");
+    expect(cursorText(window)).toBe("頭▾詳細項1▾詳細項2");
+    press(window, "n");
+    expect(cursorText(window)).toBe("項3");
+    press(window, "N");
+    expect(cursorText(window)).toBe("頭▾詳細項1▾詳細項2");
+  });
+
+  it("同じ報告を再取得して先頭に新着が入っても、次の一致は元の報告の2節目を開く", () => {
+    const rows = (foldScope: string): LineInfo[] =>
+      ["頭", "<details>", "項1", "</details>", "<details>", "項2", "</details>"].map((value) => ({
+        ...text(value),
+        markdown: true,
+        foldScope,
+      }));
+    const { window, handle } = setup([text("前"), ...rows("old"), text("項3")]);
+    search(window, "項");
+    act(() => handle().replaceAll([...rows("new"), text("前"), ...rows("old"), text("項3")]));
+    press(window, "n");
+    expect(cursorText(window)).toBe("頭▾詳細項1▾詳細項2");
+    expect(
+      screen.getAllByRole("button", { name: "詳細" }).map((el) => el.getAttribute("aria-expanded")),
+    ).toEqual(["false", "false", "true", "true"]);
+  });
+
+  it("同じ質問への追記後に逆順で検索すると、直前の節を飛ばさず開く", () => {
+    const { window, handle } = setup([
+      ...question(["頭", "<details>", "項1", "</details>", "<details>", "項2", "</details>"]),
+      text("項3"),
+    ]);
+    press(window, "G");
+    search(window, "項");
+    press(window, "n");
+    act(() => handle().append([text("後")]));
+    press(window, "N");
+    expect(cursorText(window)).toBe("頭▾詳細項1▾詳細項2");
+  });
+
+  it("本文を再取得しても、終了タグの一致から次の段落の一致へ進める", () => {
+    const source = "前\n<details>\n中\n</details>\n次の details";
+    const { window, handle } = setup(body(source));
+    search(window, "details");
+    press(window, "n");
+    act(() => handle().replaceAll(body(source)));
+    press(window, "n");
+    expect(cursorText(window)).toBe("次の details");
+  });
+
+  it("内側の終了タグの検索で親だけを開き、見出しの装飾は検索に含めない", () => {
+    const { window } = setup(
+      body("前\n<details>\n<details>\n<summary>題</summary>\n中\n</details>\n</details>\n後"),
+    );
+    search(window, "</details>");
+    expect(cursorText(window)).toBe("▸題");
+    press(window, "n");
+    expect(cursorText(window)).toBe("▾詳細");
+    press(window, "G");
+    search(window, "**");
+    expect(cursorText(window)).toBe("後");
+  });
+
+  it("yy は見出しのタグを写し、節をまたぐ選択には終了行も含む", () => {
+    const source = "前\n<details>\n<summary>題</summary>\n中\n</details>\n後";
+    const write = vi.fn(async () => {});
+    const { window } = setup(body(source), {
+      clipboard: { secure: true, write, fallback: () => false, notify: () => {} },
+    });
+    press(window, "jyykVjjy");
+    expect(write.mock.calls).toEqual([["<details>\n<summary>題</summary>"], [source]]);
   });
 });

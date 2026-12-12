@@ -4425,3 +4425,55 @@ it.each([
   });
   if ("laterStop" in scenario) expect(fixture.api.resume).toHaveBeenCalledExactlyOnceWith("c1");
 });
+
+it("（US-014）書きかけは末尾まで読み、終了タグで閉じ、開いた後は追記と確定でも表と引用位置を保つ", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "結果")]);
+  await open(fixture);
+  const store = fixture.stores.get("c1")!;
+  const add = (text: string) =>
+    act(() =>
+      store.receive({ topic: "conversation:c1", seq: 0, type: "delta", payload: { text } }),
+    );
+  const first = "<details>\n<summary>  結果表 </summary>\n|列|値|\n|---|---|\n|名前|在庫|";
+  add(first);
+  expect(screen.getByText("|名前|在庫|")).toBeVisible();
+  add("\n</details>");
+  const header = screen.getByRole("button", { name: "結果表" });
+  expect(screen.queryByRole("table")).toBeNull();
+  fireEvent.click(header);
+  add("\n次の文");
+  expect(screen.getByRole("cell", { name: "在庫" })).toBeVisible();
+  await act(async () => store.receiveEvent(assistantText(2, first + "\n</details>\n次の文")));
+  expect(screen.getByRole("table").parentElement).toHaveClass("overflow-x-auto");
+  expect(screen.getByText("結果表")).toHaveAttribute("data-col", "11");
+  expect(screen.getByRole("cell", { name: "在庫" }).closest("tr")).toHaveAttribute(
+    "data-quote-line",
+    "4",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "結果表" }));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("次の文")).toBeVisible();
+});
+
+it("再接続で失った追記を補って確定しても開いた節を保ち、次の書きかけは初期値で出す", async () => {
+  const fixture = conversationFixture(snapshot(), [userMessage(1, "依頼")]);
+  await open(fixture);
+  const store = fixture.stores.get("c1")!;
+  const delta = (text: string) =>
+    store.receive({ topic: "conversation:c1", seq: 1, type: "delta", payload: { text } });
+  const first = "<details>\n回答\n</details>\n";
+  act(() => delta(first));
+  await act(async () => store.connection(false));
+  await act(async () => store.connection(true));
+  act(() => delta("続き"));
+  fireEvent.click(screen.getByRole("button", { name: "詳細" }));
+  await act(async () => {
+    store.receiveEvent(assistantText(2, first + "補った文と続き"));
+    delta(first.replace("回答", "別の発言"));
+  });
+  expect(
+    screen.getAllByRole("button", { name: "詳細" }).map((el) => el.getAttribute("aria-expanded")),
+  ).toEqual(["true", "false"]);
+  expect(screen.getByText("回答")).toBeVisible();
+  expect(screen.getByText("補った文と続き")).toBeVisible();
+});
