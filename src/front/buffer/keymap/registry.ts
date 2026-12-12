@@ -52,6 +52,10 @@ export type KeymapPort = {
   | { save(entry: KeymapEntry): Promise<void>; replace?: never }
 );
 export class ActionRegistry {
+  private readonly resolveName?: (name: string) => ActionInfo | undefined;
+  constructor(resolveName?: (name: string) => ActionInfo | undefined) {
+    this.resolveName = resolveName;
+  }
   private actions = new Map<string, ActionDef>();
   private help = new Map<string, ActionInfo>();
   private current: ActionInfo[] = [];
@@ -77,7 +81,7 @@ export class ActionRegistry {
     };
   }
   describe(name: string): ActionInfo | undefined {
-    return this.help.get(name) ?? this.actions.get(name);
+    return this.help.get(name) ?? this.resolveName?.(name) ?? this.actions.get(name);
   }
   get(name: string): ActionDef | undefined {
     return this.actions.get(name);

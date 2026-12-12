@@ -437,12 +437,19 @@ describe("設定と配信", () => {
 
   it("別表記のプレフィックスは同じキーで保存し、同じ版を返す", async () => {
     const f = await fixture();
-    const alternate = await f.save({ leader: "<S-q>", entries: keymap.entries });
-    const standard = await f.save({ leader: "Q", entries: keymap.entries });
-    expect(await alternate.json()).toEqual({ ...keymap, leader: "Q" });
-    expect(alternate.headers.get("x-keymap-revision")).toBe(
-      standard.headers.get("x-keymap-revision"),
-    );
+    const saveAndReadRevision = async (leader: string) => {
+      const saved = await f.save({ leader, entries: keymap.entries });
+      expect(saved.status).toBe(200);
+      expect(await saved.json()).toEqual({ ...keymap, leader: "Q" });
+      const current = await fetch(f.owner + "/api/settings");
+      expect(current.status).toBe(200);
+      const revision = current.headers.get("X-Keymap-Revision");
+      expect(revision).toBeTruthy();
+      return revision;
+    };
+    const alternate = await saveAndReadRevision("<S-q>");
+    const standard = await saveAndReadRevision("Q");
+    expect(alternate).toBe(standard);
   });
   it.each(["<S-1>", "<C-<>", "<C- >", "", "ab", "<Leader>", "<C-[>", "1", "<C-w>", "<Shift>"])(
     "プレフィックスに %s は保存できない",

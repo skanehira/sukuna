@@ -1,3 +1,5 @@
+import { findConflicts } from "../../buffer/keymap/conflicts";
+import { helpLines } from "../../buffer/help-lines";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { EditorView } from "@codemirror/view";
 import { expect, it, vi } from "vite-plus/test";
@@ -1587,4 +1589,46 @@ it("開始タグと見出しに別の印があると、見出しの Enter は表
   } finally {
     f.close();
   }
+});
+
+it("ストックの質問と指示のヘルプは送信できる表示に限り、拒否する表示でもキーの重なりを検出する", async () => {
+  const f = await fixture();
+  const { controller } = f;
+  const rows = helpLines(controller.entries(), controller.actions, controller.commands).filter(
+    (line) => ["stock.question", "stock.instruct"].includes(line.cols?.[2] ?? ""),
+  );
+  expect(rows.map((line) => [line.cols![2], line.cols![3]])).toEqual(
+    ["stock.question", "stock.instruct"].map((name) => [
+      name,
+      "会話・ファイル・設計・差分・ターミナル",
+    ]),
+  );
+  act(() => {
+    controller.actions.declareHelp([
+      {
+        name: "subagent.only",
+        label: "詳細",
+        group: "そのほか",
+        where: "サブエージェント",
+        views: ["subagent"],
+      },
+      ...["files.diff-question", "files.diff-instruct"].map((name) => ({
+        name,
+        label: name,
+        group: "そのほか" as const,
+        where: "差分",
+        views: ["file-changes"],
+      })),
+    ]);
+  });
+  expect(
+    ["<Space>q", "<Space>c"].map((keys) =>
+      findConflicts(
+        controller.entries(),
+        { keys, context: "normal", to: { action: "subagent.only" } },
+        controller.actions,
+      ).map((entry) => entry.to),
+    ),
+  ).toEqual([[{ action: "stock.question" }], [{ action: "stock.instruct" }]]);
+  f.close();
 });

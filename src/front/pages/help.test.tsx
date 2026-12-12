@@ -257,13 +257,13 @@ describe("ヘルプとキーの設定", () => {
     await act(async () => answer(f.controller, "y"));
     expect(f.put).toHaveBeenCalledTimes(1);
     const argument = f.put.mock.calls[0][0];
-    expect(argument).toContainEqual({ keys: "<Space>sa", context: "normal", to: null });
+    expect(argument).toContainEqual({ keys: "<Leader>sa", context: "normal", to: null });
     if (keys === "<Space>s") {
       expect(argument.slice(0, -1).map((entry) => entry.keys)).toEqual([
-        "<Space>sa",
-        "<Space>sq",
-        "<Space>sc",
-        "<Space>sg",
+        "<Leader>sa",
+        "<Leader>sq",
+        "<Leader>sc",
+        "<Leader>sg",
       ]);
       expect(screen.queryByLabelText("操作の確認")).toBeNull();
     }
@@ -271,6 +271,12 @@ describe("ヘルプとキーの設定", () => {
     expect(
       f.controller.entries().find((x) => x.keys === keys && x.context === "normal")?.to,
     ).toEqual({ action: "timeline.open" });
+    await act(async () => f.remote(argument, "Q"));
+    expect(
+      f.controller
+        .entries()
+        .filter((entry) => entry.context === "normal" && [keys, "Qsa"].includes(entry.keys)),
+    ).toEqual([{ keys, context: "normal", to: { action: "timeline.open" } }]);
     act(() => f.unregister());
   });
 
@@ -324,6 +330,21 @@ describe("ヘルプとキーの設定", () => {
     });
     act(() => f.unregister());
   });
+});
+
+it("番号付きの操作から最後のキーを外してもヘルプに名前と場所が残り、設定の初期化で行が消える", async () => {
+  const f = mountHelp();
+  const rows = () =>
+    itemTexts(itemWindow("ヘルプ")).filter((row) => row.includes("  conversation.diff.1  "));
+  await act(async () => f.controller.command(":map <F1> conversation.diff.1"));
+  expect(rows()).toEqual(["F1  記録 1 の差分を開く  conversation.diff.1  会話"]);
+
+  await act(async () => f.controller.command(":unmap <F1>"));
+  expect(rows()).toEqual(["—  記録 1 の差分を開く  conversation.diff.1  会話"]);
+
+  await act(async () => f.remote([]));
+  expect(rows()).toEqual([]);
+  act(() => f.unregister());
 });
 
 it("配信で開いたヘルプのプレフィックスと場面別のキーを更新し、解除した場面も表示する", async () => {

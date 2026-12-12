@@ -78,7 +78,7 @@ export class TerminalInput {
         this.controller.update({ mode: "NORMAL" });
       } else {
         this.awaitingData = true;
-        this.unsubscribe ??= this.controller.onKeymapChange(this.flush);
+        this.unsubscribe ??= this.controller.onInputReset(this.flush);
       }
       return true;
     };

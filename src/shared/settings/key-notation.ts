@@ -29,7 +29,7 @@ export function parseKeys(keys: string, usage: "new" | "stored" = "new"): string
         (body !== "Leader" &&
           !Object.hasOwn(special, base) &&
           !/^F(?:[1-9]|1[0-2])$/.test(base) &&
-          !(usage === "stored" && /^(?:(?:C|A|S|M)-)+.$/u.test(body)) &&
+          !(usage === "stored" && /^(?:(?:C|A|S|M)-)+.?$/u.test(body)) &&
           (!/^(?:(?:C|A|S|M)-)+[^\s<>]$/u.test(body) ||
             (body.includes("S-") && !/^[a-zA-Z]$/.test(base))))
       )

@@ -122,7 +122,7 @@ export function applyVim(
   const prompt = side === "prompt";
   let prefix = "";
   let attached = true;
-  const stopKeymap = controller.onKeymapChange(() => {
+  const stopReset = controller.onInputReset(() => {
     prefix = "";
     const state = cm.state.vim;
     if (!state) return;
@@ -168,7 +168,7 @@ export function applyVim(
   cm.on("vim-keypress", syncMode);
   const invoke = (entry: KeymapEntry, context: ActionContext, event: KeyboardEvent) => {
     if (!entry.to) return;
-    const mappingKey = entry.keys.startsWith(":") ? "<SukunaDispatch>" : entry.keys;
+    const mappingKey = "<SukunaDispatch>";
     const mode = getCM(view)?.state.vim?.visualMode ? "visual" : "normal";
     if ("keys" in entry.to) {
       if (mappedMotion) return runMappedKeys(cm, entry.to.keys, mappedMotion, event);
@@ -221,6 +221,10 @@ export function applyVim(
     }
     if (event.target !== view.contentDOM && !(event.ctrlKey && event.key === "[")) return;
     if (state?.insertMode || (state?.expectLiteralNext && !prefix)) return;
+    if (!prefix && token === "0" && vimCount(view)) {
+      controller.update({ number: vimCount(view) + token });
+      return;
+    }
     const context = state?.visualMode ? "visual" : prompt ? "prompt" : "normal";
     const full = `${prefix}${token}`;
     const { matches, exact } = controller.matchKeys(
@@ -289,7 +293,7 @@ export function applyVim(
   view.dom.addEventListener("keydown", receive, true);
   return () => {
     attached = false;
-    stopKeymap();
+    stopReset();
     view.dom.removeEventListener("keydown", receive, true);
     cm.off("vim-mode-change", modeChanged);
     cm.off("vim-command-done", beginCommand);

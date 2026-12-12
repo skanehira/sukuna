@@ -1,3 +1,4 @@
+import { numberedConversationAction } from "../lib/conversation/keymap";
 import {
   changedTarget,
   planChange,
@@ -270,7 +271,7 @@ const imeActions: [string, string, string][] = [
 ];
 
 export class BufferController {
-  readonly actions = new ActionRegistry();
+  readonly actions = new ActionRegistry(numberedConversationAction);
   readonly commands = new CommandRegistry();
   readonly positions: PositionStore;
   readonly right: RightWindow;
@@ -289,6 +290,19 @@ export class BufferController {
         context === "visual" && to && "action" in to ? [to.action] : [],
       ),
     );
+  }
+  private inputWindow?: WindowHandle;
+  private inputResets = new Set<() => void>();
+  onInputReset(listener: () => void): () => void {
+    this.inputResets.add(listener);
+    return () => {
+      this.inputResets.delete(listener);
+    };
+  }
+  private resetInput(): void {
+    this.state = { ...this.state, prefix: "", prefixChoices: [], number: "" };
+    this.windows.forEach(({ handle }) => handle.items?.clearPending?.());
+    this.inputResets.forEach((reset) => reset());
   }
   private keymapListeners = new Set<() => void>();
   onKeymapChange(listener: () => void): () => void {
@@ -587,7 +601,8 @@ export class BufferController {
     };
   };
   update(patch: Partial<BufferSnapshot>): void {
-    const before = this.state.command === null ? this.state.active : "command";
+    const previous = this.state;
+    const before = previous.command === null ? previous.active : "command";
     const leavesPromptImages =
       patch.active !== undefined && patch.active !== "prompt" && this.state.promptImage !== null;
     this.state = {
@@ -600,6 +615,24 @@ export class BufferController {
     };
     const after = this.state.command === null ? this.state.active : "command";
     if (before !== after) this.recordInteraction();
+    const handle = this.windowCanTakeFocus() ? this.window(after) : undefined;
+    const prior = this.inputWindow;
+    if (handle || before !== after) this.inputWindow = handle;
+    if (
+      before !== after ||
+      (handle &&
+        prior &&
+        ((handle.identity ?? handle) !== (prior.identity ?? prior) ||
+          handle.view !== prior.view)) ||
+      (previous.field ?? null) !== (this.state.field ?? null) ||
+      previous.confirmation !== this.state.confirmation ||
+      previous.promptImage !== this.state.promptImage ||
+      previous.imageModal !== this.state.imageModal ||
+      previous.modal !== this.state.modal ||
+      (previous.active === "prompt" && previous.prompt !== null && !this.state.prompt)
+    ) {
+      this.resetInput();
+    }
     this.listeners.forEach((listener) => listener());
     this.queueDelivery();
   }
@@ -611,6 +644,9 @@ export class BufferController {
   }
   entries(): KeymapEntry[] {
     return this.bindings;
+  }
+  get savedEntries(): readonly KeymapEntry[] {
+    return this.configured.entries;
   }
   bindingSnapshot = (): KeymapEntry[] => this.bindings;
   completionAction(keys: string): string | undefined {
@@ -666,10 +702,10 @@ export class BufferController {
       JSON.stringify(entries) === JSON.stringify(previous.entries)
     )
       return;
-    this.windows.forEach(({ handle }) => handle.items?.clearPending?.());
+    this.resetInput();
     this.rebuildKeymap();
     this.keymapListeners.forEach((listener) => listener());
-    this.update({ prefix: "", number: "", prefixChoices: [] });
+    this.update({});
   }
   private rebuildKeymap(): void {
     this.visualActions = this.visualActionNames();
@@ -1081,6 +1117,17 @@ export class BufferController {
     }
     return true;
   }
+  focusFromPointer(side: string): void {
+    this.resetInput();
+    this.focus(side);
+  }
+  openFromPointer(side: string, line?: number): void {
+    const handle = this.window(side);
+    if (!handle) return;
+    this.focusFromPointer(side);
+    if (line !== undefined && handle.position().line !== line) handle.moveCursor?.(line);
+    this.open();
+  }
   open(options: { keepCursor?: boolean } = {}): void {
     const side = this.state.active;
     const handle = this.window(side);
@@ -1203,9 +1250,13 @@ export class BufferController {
       false,
       visual ? undefined : this.currentLine(side)?.kind,
     );
-    const normal = inNormal.matches.filter(
-      ({ to }) => !visual || !to || !("action" in to) || !this.visualActions.has(to.action),
-    );
+    const normal = inNormal.matches.filter(({ to }) => {
+      if (!visual || !to || !("action" in to)) return true;
+      if (this.visualActions.has(to.action)) return false;
+      if (to.action !== "open" || number) return true;
+      const line = this.currentLine(side);
+      return !line?.action || !!line.open || !this.visualActions.has(line.action);
+    });
     const exact = this.preferredBinding([...inVisual.matches, ...normal], full);
     if (token === "<Esc>" && (prefix || !exact)) {
       consume();
@@ -1768,6 +1819,10 @@ export class BufferController {
   ): void {
     this.beginNavigation();
     if (url !== this.options.url || entry !== this.options.entry) {
+      if (this.state.active === "main" && this.windowCanTakeFocus()) {
+        this.resetInput();
+        this.update({});
+      }
       this.commandRevision++;
       this.commandRetry = null;
       this.options.resumeField = undefined;

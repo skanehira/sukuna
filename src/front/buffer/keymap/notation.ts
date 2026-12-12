@@ -2,11 +2,14 @@ import { normalizeKeys, parseKeys, special } from "../../../shared/settings/key-
 export { normalizeKeys, parseKeys };
 
 export function displayKeys(keys: string): string {
-  return (parseKeys(keys) ?? [])
+  return (parseKeys(keys, "stored") ?? [])
     .map((key) => {
       if (!key.startsWith("<")) return key;
-      return key
-        .slice(1, -1)
+      const body = key.slice(1, -1);
+      const missingHyphen = /^(?:[CASM]-)+$/.test(body);
+      return (body + (missingHyphen ? "-（旧形式）" : ""))
+        .replace(/- $/, "-Space")
+        .replace(/-\t$/, "-Tab")
         .replace(/C-/g, "Ctrl+")
         .replace(/A-/g, "Alt+")
         .replace(/M-/g, "Command+")

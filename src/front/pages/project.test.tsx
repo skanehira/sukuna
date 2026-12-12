@@ -120,6 +120,17 @@ function columnOf(name: string) {
 }
 beforeEach(() => window.sessionStorage.clear());
 describe("プロジェクトのボード", () => {
+  it("回数を打ちかけてカードをダブルクリックすると、そのカードを開く", async () => {
+    const { boardElement, navigate } = fixture(
+      projectBoard({ prepare: [issueCard("a", 1), issueCard("b", 2)] }),
+    );
+    await screen.findByText("#2 項目 2");
+    press(boardElement(), "9");
+    placeCursor("#2 項目 2");
+    fireEvent.doubleClick(cardOf("#2 項目 2"));
+    expect(navigate.mock.calls).toEqual([["/issues/b"]]);
+  });
+
   it("（US-003）左端に下書きを足した 7 つのカラムを出し、カードにプロジェクト名を出さない", async () => {
     fixture(
       projectBoard({

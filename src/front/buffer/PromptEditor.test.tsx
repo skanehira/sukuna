@@ -9,6 +9,7 @@ import { Buffer } from "./Buffer";
 import { BufferController, type PromptSpec } from "./controller";
 import type { ClipboardPort } from "./clipboard";
 import { createBrowserController } from "../lib/browser";
+import type { KeymapEntry } from "./keymap/registry";
 import type { CompletionAnswer, CompletionItem } from "./completion-window";
 function mount(text: string, extra: Partial<PromptSpec> = {}) {
   const controller = new BufferController();
@@ -36,6 +37,16 @@ function type(view: EditorView, text: string) {
   act(() => {
     const at = view.state.selection.main.head;
     view.dispatch({ changes: { from: at, insert: text }, selection: { anchor: at + text.length } });
+  });
+}
+async function loadKeys(controller: BufferController, entries: KeymapEntry[]) {
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  await act(async () => {
+    onTestFinished(controller.start());
   });
 }
 function commandCompletion(label: string): NonNullable<PromptSpec["completion"]> {
@@ -301,6 +312,61 @@ describe("補完のウィンドウ", () => {
           `${option.getAttribute("aria-selected") === "true" ? ">" : " "}${option.firstElementChild?.textContent}`,
       );
   };
+  it("すぐ送るキーが / ならスキルを案内せず、複数行の送信キー @ は補完の開始文字として残す", async () => {
+    const interrupt = vi.fn();
+    const { controller, view } = mount("本文", {
+      interrupt,
+      interruptVerb: "すぐ送る",
+      completion: skills(() => ({ kind: "items", items: [] })),
+    });
+    await loadKeys(controller, [
+      { context: "prompt", keys: "<C-CR>", to: null },
+      { context: "prompt", keys: "<A-CR>", to: null },
+      { context: "prompt", keys: "/", to: { action: "prompt.interrupt" } },
+      { context: "prompt", keys: "@", to: { action: "prompt.submit" } },
+    ]);
+
+    expect(screen.getByText(/^Esc Normal/).textContent).toBe(
+      "Esc Normal へ　/ すぐ送る　@ ファイル",
+    );
+    await act(async () => key(view, "/"));
+    expect(interrupt.mock.calls).toEqual([["本文"]]);
+  });
+
+  it("項目移動の @ は移動先があって末尾行にいる間だけ、補完の開始文字から外す", async () => {
+    const next = vi.fn();
+    const { controller, view } = mount("", {
+      next,
+      completion: skills(() => ({ kind: "items", items: [] })),
+    });
+    await loadKeys(controller, [
+      { context: "prompt", keys: "/", to: { action: "prompt.prev" } },
+      { context: "prompt", keys: "@", to: { action: "prompt.next" } },
+    ]);
+    type(view, "a\nb");
+    const hint = () => screen.getByText(/^Esc Normal/).textContent;
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　/ スキル");
+    key(view, "@");
+    expect(next.mock.calls).toEqual([["a\nb"]]);
+    act(() => view.dispatch({ selection: { anchor: 0 } }));
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　/ スキル　@ ファイル");
+  });
+
+  it("候補の決定に @ を使う間だけファイルの案内を外す", async () => {
+    const { controller, view } = mount("", {
+      completion: skills(() => ({ kind: "items", items: items("/dev") })),
+    });
+    await loadKeys(controller, [
+      { context: "prompt-completion", keys: "@", to: { action: "prompt.completion.accept" } },
+    ]);
+    const hint = () => screen.getByText(/^Esc Normal/).textContent;
+    type(view, "/");
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　/ スキル");
+    key(view, "@");
+    expect(view.state.doc.toString()).toBe("/dev ");
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　/ スキル　@ ファイル");
+  });
+
   it.each(["Enter", "Tab"])(
     "書き出しの語を打つと先頭の行が選ばれ、Ctrl+n と ↓ で次、Ctrl+p と ↑ で前へ端を回って移り、%s で語を候補と空白 1 つに置き換える",
     (accept) => {
@@ -1354,6 +1420,7 @@ it.each([
   ["<Tab>", ["Tab"]],
   ["x<Tab>", ["x", "Tab"]],
   [":x", [":", "x"]],
+  ["2k", ["2", "k"]],
 ] as const)("Normal の %s を入力欄からの移動に割り当てられる", async (binding, keys) => {
   const { view, run } = await mountWindowBinding(binding);
   for (const token of keys) key(view, token);
@@ -1370,4 +1437,106 @@ it("Normal で移動キーの途中の Tab が一致しなければ直前の x �
   expect(run).toHaveBeenCalledTimes(0);
   key(view, "x");
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+it("Ctrl+v をすぐ送るキーに変えたら貼り付けの案内を外し、送信だけを実行する", async () => {
+  const interrupt = vi.fn();
+  const { view, controller } = mount("本文", {
+    paste: vi.fn(),
+    interrupt,
+    interruptVerb: "すぐ送る",
+  });
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        { context: "prompt", keys: "<C-CR>", to: null },
+        { context: "prompt", keys: "<A-CR>", to: null },
+        { context: "prompt", keys: "<C-v>", to: { action: "prompt.interrupt" } },
+      ],
+    }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  await act(async () => {
+    onTestFinished(controller.start());
+  });
+  expect(screen.getByText(/^Esc Normal へ/).textContent).toBe("Esc Normal へ　Ctrl+v すぐ送る");
+  await act(async () => key(view, "v", true));
+  expect(interrupt.mock.calls).toEqual([["本文"]]);
+});
+
+it("候補の操作と重なるすぐ送るキーや前の項目は次の割り当てを案内し、単一行の別の送信キーは残す", async () => {
+  const { controller, view, submit } = mount("", {
+    singleLine: true,
+    completion: commandCompletion("案内"),
+    interrupt: vi.fn(),
+    interruptVerb: "すぐ送る",
+    prevHint: "前へ",
+    prev: vi.fn(),
+  });
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        {
+          context: "prompt-completion",
+          keys: "<C-CR>",
+          to: { action: "prompt.completion.accept" },
+        },
+        { context: "prompt", keys: "<C-s>", to: { action: "prompt.submit" } },
+        { context: "prompt", keys: "<C-z>", to: { action: "prompt.prev" } },
+      ],
+    }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  await act(async () => {
+    onTestFinished(controller.start());
+  });
+  type(view, "/");
+  expect(screen.getByText(/^Esc Normal へ/).textContent).toBe(
+    "Esc Normal へ　Ctrl+s 送る　Alt+Enter すぐ送る　/ スキル　Ctrl+z 前へ",
+  );
+  await act(async () => key(view, "s", true));
+  expect(submit.mock.calls).toEqual([["/"]]);
+});
+
+it("範囲選択の間は送信と項目移動を案内せず、Esc で Normal に戻る", () => {
+  const { view } = mount("本文", {
+    prev: vi.fn(),
+    prevHint: "前へ",
+    interrupt: vi.fn(),
+    interruptVerb: "すぐ送る",
+  });
+  key(view, "Escape");
+  key(view, "v");
+  expect(screen.getByText(/^Esc Normal へ/).textContent).toBe("Esc Normal へ");
+  key(view, "Escape");
+  expect(screen.getByText(/^Enter 送る/).textContent).toBe(
+    "Enter 送る　Ctrl+Enter すぐ送る　Esc 閉じる (書きかけは残る)　↑ 前へ",
+  );
+});
+
+it("Ctrl+v を前の項目に使うときは先頭行でだけ移動を案内し、ほかの行では貼り付けを案内する", async () => {
+  const { view, controller } = mount("", { paste: vi.fn(), prev: vi.fn(), prevHint: "前へ" });
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        { context: "prompt", keys: "<Up>", to: null },
+        { context: "prompt", keys: "<C-v>", to: { action: "prompt.prev" } },
+      ],
+    }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  await act(async () => {
+    onTestFinished(controller.start());
+  });
+  const hint = () => screen.getByText(/^Esc Normal へ/).textContent;
+  type(view, "a\nb");
+  expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+v 貼り付け");
+  act(() => view.dispatch({ selection: { anchor: 0 } }));
+  expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+v 前へ");
 });

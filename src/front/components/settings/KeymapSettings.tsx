@@ -1,19 +1,17 @@
 import {
-  Fragment,
   useCallback,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
   type KeyboardEvent,
 } from "react";
 import {
   defaultLeader,
   expandKeys,
-  leaderToken,
   normalizeKeys,
-  parseKeys,
   validLeader,
 } from "../../../shared/settings/key-notation";
 import type { BufferController } from "../../buffer/controller";
@@ -22,12 +20,12 @@ import type { KeymapConfig, KeymapEntry } from "../../buffer/keymap/registry";
 import type { SettingsStore } from "../../lib/settings-store";
 import {
   contextNames,
-  fieldKeys,
   keymapFields,
   planChange,
   type KeymapChange,
   type KeymapRow,
 } from "./keymap-fields";
+import { KeyRecorder, Sequence, type KeyDraft } from "./KeyRecorder";
 import "./keymap.css";
 
 type Scene = KeymapEntry["context"];
@@ -35,42 +33,29 @@ const scenes = Object.keys(contextNames) as Scene[];
 const prefixName = "プレフィックス";
 const resetName = "初期化";
 
-function Sequence({ keys, leader }: { keys: string[]; leader: string }) {
-  if (!keys.length) return <span className="km-muted">未割り当て</span>;
-  return (
-    <span className="km-keys">
-      {keys.map((key, i) => (
-        <Fragment key={i}>
-          {i > 0 ? <small>または</small> : null}
-          <span>
-            {(parseKeys(key, "stored") ?? []).map((token, j) => (
-              <Fragment key={j}>
-                {j > 0 ? <small aria-label="次に">→</small> : null}
-                <kbd className={token === leaderToken ? "km-lead" : ""}>
-                  {displayKeys(expandKeys(token, leader)) || token}
-                </kbd>
-              </Fragment>
-            ))}
-          </span>
-        </Fragment>
-      ))}
-    </span>
-  );
-}
-
-type Edit = {
-  name: string;
+type Edit = KeyDraft & {
+  target: KeymapRow | typeof prefixName | typeof resetName;
   base: KeymapConfig;
-  value: string;
   index: number;
   ask?: { message: string; approved: string[] };
-  error?: string;
 };
 
 type Props = { controller: BufferController; store: SettingsStore; back: () => void };
 
 export function KeymapSettings({ controller, store, back }: Props) {
-  const config = useSyncExternalStore(store.subscribe, store.snapshot)!.keymap;
+  const host = useRef<HTMLDivElement>(null);
+  const focusedBeforeRefresh = useRef<HTMLButtonElement | null>(null);
+  const subscribe = useCallback(
+    (notify: () => void) =>
+      store.subscribe(() => {
+        const focused = host.current?.ownerDocument.activeElement;
+        focusedBeforeRefresh.current =
+          focused instanceof HTMLButtonElement && host.current?.contains(focused) ? focused : null;
+        notify();
+      }),
+    [store],
+  );
+  const config = useSyncExternalStore(subscribe, store.snapshot)!.keymap;
   const actions = controller.actions;
   const descriptions = useSyncExternalStore(actions.subscribe, actions.snapshot);
   const { rows, count } = useMemo(
@@ -83,30 +68,29 @@ export function KeymapSettings({ controller, store, back }: Props) {
   const [saving, setSaving] = useState<"loading" | "sent" | null>(null);
   const sent = saving === "sent";
   const [notice, setNotice] = useState("");
-  const host = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const editor = useRef<HTMLInputElement>(null);
   const resume = useRef<string | null>("");
   const pending = useRef<{ sent: boolean } | null>(null);
   const current = config.leader ?? defaultLeader;
-  const leader =
-    editing?.name === prefixName && validLeader(editing.value.trim())
-      ? normalizeKeys(editing.value.trim())
-      : current;
+  const name = typeof editing?.target === "string" ? editing.target : editing?.target.action;
+  const prefix =
+    editing?.target === prefixName ? (editing.recording?.input ?? editing.keys[0]) : "";
+  const leader = validLeader(prefix) ? normalizeKeys(prefix) : normalizeKeys(current);
   const needle = query.trim().toLowerCase();
   const visible = rows.filter(
     (row) =>
       row.context === scene &&
-      [
-        row.label,
-        row.keys.join(" "),
-        ...row.keys.map((key) => displayKeys(expandKeys(key, current))),
-      ].some((text) => text.toLowerCase().includes(needle)),
+      [row.label, ...row.keys.map((key) => displayKeys(expandKeys(key, current)))].some((text) =>
+        text.toLowerCase().includes(needle),
+      ),
   );
-  const row = rows.find((item) => item.context === scene && item.action === editing?.name);
-  if (editing && editing.index >= 0) {
-    const index = row && visible.indexOf(row);
-    if (row && index !== undefined && index !== editing.index) {
+  const row =
+    typeof editing?.target === "object"
+      ? (rows.find((item) => item.context === scene && item.action === name) ?? editing.target)
+      : undefined;
+  if (editing && row) {
+    const index = visible.indexOf(row);
+    if (index !== editing.index) {
       if (index >= 0) visible.splice(index, 1);
       visible.splice(editing.index, 0, row);
     }
@@ -128,7 +112,7 @@ export function KeymapSettings({ controller, store, back }: Props) {
           if (!element.contains(element.ownerDocument.activeElement)) {
             (
               element.querySelector<HTMLElement>(
-                '[role="alertdialog"] button, .km-editor input, .km-entry button:enabled',
+                '[role="alertdialog"] button, .km-record, .km-editor button, .km-entry button:enabled',
               ) ?? search.current
             )?.focus();
           }
@@ -152,7 +136,6 @@ export function KeymapSettings({ controller, store, back }: Props) {
     const items = buttons();
     (items.find((button) => button.dataset.action === name) ?? items[1] ?? search.current)?.focus();
   };
-  const name = editing?.name;
   const question = editing?.ask;
   useLayoutEffect(() => {
     if (controller.snapshot().active !== "main") return;
@@ -160,27 +143,36 @@ export function KeymapSettings({ controller, store, back }: Props) {
     if (controller.snapshot().mode !== mode) controller.update({ mode });
     if (question)
       host.current?.querySelector<HTMLButtonElement>('[role="alertdialog"] button')?.focus();
-    else if (name) {
-      const input = editor.current;
-      input?.focus();
-      input?.setSelectionRange(input.value.length, input.value.length);
-    } else if (resume.current !== null) focusRow(resume.current);
+    else if (!name && resume.current !== null) focusRow(resume.current);
     resume.current = null;
   }, [controller, name, question, scene, query]);
+
+  useLayoutEffect(() => {
+    const focused = focusedBeforeRefresh.current;
+    focusedBeforeRefresh.current = null;
+    if (!focused || name || controller.snapshot().active !== "main") return;
+    const { activeElement, body } = focused.ownerDocument;
+    if (
+      (!focused.isConnected || focused.disabled) &&
+      (activeElement === body || activeElement === focused)
+    )
+      focusRow();
+  }, [config, controller, name]);
 
   const start = (row?: KeymapRow) => {
     setNotice("");
     setEditing({
-      name: row?.action ?? prefixName,
+      target: row ?? prefixName,
       index: row ? visible.indexOf(row) : -1,
-      value: row ? row.keys.join(" ") : current,
+      keys: row?.keys ?? [current],
+      recording: row ? undefined : { index: 0, input: "" },
       base: config,
     });
   };
   const reset = (base: KeymapConfig) => {
     const plan = planChange(base, { kind: "reset" }, actions);
     if (plan.kind === "confirm")
-      setEditing({ name: resetName, index: -1, value: "", base, ask: plan });
+      setEditing({ target: resetName, index: -1, keys: [], base, ask: plan });
   };
   const finish = (restore = true) => {
     resume.current = restore ? (name ?? "") : null;
@@ -192,13 +184,18 @@ export function KeymapSettings({ controller, store, back }: Props) {
     if (!pending.current?.sent) finish(restore);
   };
   const save = async () => {
-    if (!editing || pending.current) return;
+    if (!editing || editing.recording || pending.current) return;
     const change: KeymapChange =
-      editing.name === prefixName
-        ? { kind: "leader", value: editing.value }
-        : editing.name === resetName
+      editing.target === prefixName
+        ? { kind: "leader", value: editing.keys[0] }
+        : editing.target === resetName
           ? { kind: "reset" }
-          : { kind: "action", action: editing.name, value: editing.value, context: scene };
+          : {
+              kind: "action",
+              action: editing.target.action,
+              keys: editing.keys,
+              context: editing.target.context,
+            };
     const attempt = { sent: false };
     pending.current = attempt;
     const active = () => pending.current === attempt;
@@ -254,7 +251,11 @@ export function KeymapSettings({ controller, store, back }: Props) {
       controller.update({ prefix: "", number: "", prefixChoices: [] });
   };
   const keydown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.repeat && (editing || event.key === "Enter")) {
+      event.preventDefault();
+      return;
+    }
     const key = eventKey(event);
     const stop = () => {
       clearKeys();
@@ -271,9 +272,6 @@ export function KeymapSettings({ controller, store, back }: Props) {
           if (key === "y") void save();
           else cancel();
         }
-      } else if (event.target === editor.current && key === "<CR>") {
-        stop();
-        void save();
       }
       return;
     }
@@ -333,14 +331,15 @@ export function KeymapSettings({ controller, store, back }: Props) {
       });
   };
 
+  const editScope = {
+    tabIndex: -1,
+    onBlur: (event: FocusEvent<HTMLDivElement>) => {
+      if (sent || event.currentTarget.contains(event.relatedTarget)) return;
+      if (event.relatedTarget || event.currentTarget.ownerDocument.hasFocus()) cancel(false);
+    },
+  };
   const field = editing ? (
-    <div
-      className="km-editor"
-      onBlur={(event) => {
-        if (sent || event.currentTarget.contains(event.relatedTarget)) return;
-        if (event.relatedTarget || event.currentTarget.ownerDocument.hasFocus()) cancel(false);
-      }}
-    >
+    <div className="km-editor" {...(name === resetName ? editScope : {})}>
       {question ? (
         <div className="km-row" role="alertdialog" aria-label="確認">
           <strong>{question.message}</strong>
@@ -352,39 +351,16 @@ export function KeymapSettings({ controller, store, back }: Props) {
           </button>
         </div>
       ) : (
-        <>
-          <div className="km-row">
-            <input
-              ref={editor}
-              aria-label={`${row?.label ?? prefixName}の設定値`}
-              spellCheck={false}
-              value={editing.value}
-              readOnly={!!saving}
-              aria-invalid={!!editing.error}
-              onChange={(event) =>
-                setEditing({ ...editing, value: event.target.value, error: undefined })
-              }
-            />
-            <button className="km-btn km-apply" aria-disabled={sent} onClick={() => void save()}>
-              保存
-            </button>
-            <button className="km-cancel" aria-disabled={sent} onClick={() => cancel()}>
-              キャンセル
-            </button>
-          </div>
-          {editing.error ? (
-            <p className="km-error" role="alert">
-              {editing.error}
-            </p>
-          ) : null}
-          <p className="km-muted">
-            {name === prefixName
-              ? "1 打を指定します。例　<Space>　,　<C-b>"
-              : (scene === "normal" || scene === "visual"
-                  ? "<Leader> は共通のキー、<Space> は常に Space。 "
-                  : "") + "複数の割り当ては空白で区切り、空欄で解除します。"}
-          </p>
-        </>
+        <KeyRecorder
+          row={row}
+          leader={normalizeKeys(editing.base.leader ?? defaultLeader)}
+          draft={editing}
+          onChange={(draft) => setEditing({ ...editing, ...draft })}
+          busy={!!saving}
+          sent={sent}
+          onSave={() => void save()}
+          onCancel={() => cancel()}
+        />
       )}
     </div>
   ) : null;
@@ -412,10 +388,10 @@ export function KeymapSettings({ controller, store, back }: Props) {
           if (controller.snapshot().active !== "main") controller.focus("main");
         }}
       >
-        <div className="km-prefix">
+        <div className="km-prefix" {...(name === prefixName ? editScope : {})}>
           <div className="km-row">
             <strong>共通のプレフィックス</strong>
-            <Sequence keys={[leaderToken]} leader={leader} />
+            <Sequence keys={["<Leader>"]} leader={leader} preview={name === prefixName} />
             {name !== prefixName ? (
               <button
                 className="km-btn"
@@ -428,9 +404,7 @@ export function KeymapSettings({ controller, store, back }: Props) {
             ) : null}
           </div>
           <div className="km-row km-example">
-            <small>青いキーが連動します</small>
-            <code className="km-code">{"<Leader>n"}</code>＝
-            <Sequence keys={["<Leader>n"]} leader={leader} />
+            <small>青いキーはプレフィックスに連動します</small>
           </div>
           {name === prefixName ? field : null}
         </div>
@@ -488,26 +462,30 @@ export function KeymapSettings({ controller, store, back }: Props) {
         <div className="km-grid km-head">
           <span>操作</span>
           <span>実際に押すキー</span>
-          <span>設定値（Vim 記法）</span>
         </div>
         {visible.map((row) => {
-          const active = editing?.name === row.action;
-          const keys = active ? fieldKeys(editing.value) : row.keys;
+          const active = editing !== null && name === row.action;
+          const keys = active ? editing.keys : row.keys;
           const content = (
             <>
               <span className="km-label">
                 {row.label}
                 {row.changed ? <small>変更済み</small> : null}
               </span>
-              <Sequence keys={keys} leader={leader} />
-              <span className={active ? "km-muted" : "km-code"}>
-                {active ? "保存前のプレビュー" : keys.join(" ") || "—"}
-              </span>
+              <Sequence
+                keys={keys}
+                leader={active ? (editing.base.leader ?? defaultLeader) : leader}
+                preview={active}
+              />
               <span className="km-edit">{active ? "編集中" : "編集"}</span>
             </>
           );
           return (
-            <div key={row.action} className={active ? "km-entry km-active" : "km-entry"}>
+            <div
+              key={row.action}
+              className={active ? "km-entry km-active" : "km-entry"}
+              {...(active ? editScope : {})}
+            >
               {active ? (
                 <>
                   <div className="km-grid">{content}</div>

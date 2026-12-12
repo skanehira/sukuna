@@ -26,7 +26,7 @@ test.prop([fc.constantFrom(",", "<C-b>", "<Space>"), fc.constantFrom("", "<Leade
     const config = { version: 1 as const, entries: [unknown], leader };
     const proposal = planChange(
       config,
-      { kind: "action", context: "normal", action: "stock.question", value },
+      { kind: "action", context: "normal", action: "stock.question", keys: value ? [value] : [] },
       actions,
     );
     if (proposal.kind !== "save") throw new Error(proposal.kind);
@@ -99,5 +99,43 @@ test.prop([fc.constantFrom("back", "future", "vim"), fc.constantFrom("normal", "
       expect(source).toEqual([...defaultKeymap, ...custom]);
       expect(entries).toEqual(expect.arrayContaining(history.filter((item) => item.to)));
     }
+  },
+);
+
+test.prop([fc.constantFrom("stock.question", "files.diff-question"), fc.boolean()])(
+  "固定と連動を同時に解除したらプレフィックスを変えても両方が外れたままになる",
+  (fixed, command) => {
+    const { actions } = new BufferController();
+    const names = ["stock.question", "files.diff-question"];
+    actions.declareHelp(
+      names.map((name) => ({
+        name,
+        label: name,
+        where: name,
+        views: [name],
+        group: "質問と指示",
+      })),
+    );
+    const context = "normal";
+    const before = planChange(
+      { version: 1, entries: [] },
+      { kind: "action", context, action: fixed, keys: ["<Space>q"] },
+      actions,
+    );
+    if (before.kind !== "save") throw new Error(before.kind);
+    const change = command
+      ? ({ kind: "command", entry: { context, keys: "<Space>q", to: { action: "back" } } } as const)
+      : ({ kind: "action", context, action: "back", keys: ["<Leader>q"] } as const);
+    const ask = planChange(before.config, change, actions);
+    if (ask.kind !== "confirm") throw new Error(ask.kind);
+    const saved = planChange(before.config, change, actions, ask.approved);
+    if (saved.kind !== "save") throw new Error(saved.kind);
+    const moved = planChange(saved.config, { kind: "leader", value: "Q" }, actions);
+    if (moved.kind !== "save") throw new Error(moved.kind);
+    expect(
+      keymapFields(moved.config, actions)
+        .rows.filter((row) => row.context === context && names.includes(row.action))
+        .map((row) => row.keys),
+    ).toEqual([[], []]);
   },
 );

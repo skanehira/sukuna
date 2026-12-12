@@ -921,7 +921,7 @@ export function Buffer({
         if (diagrams) controller?.openImageModal(diagrams.urls, diagrams.index, "diagram");
         return;
       }
-      if (!onButton(event)) controller?.open();
+      if (!onButton(event)) controller?.openFromPointer(logicalSide);
     };
     const click = (event: MouseEvent) => {
       if (event.detail >= 2) return;
@@ -953,11 +953,13 @@ export function Buffer({
         return;
       }
       const button = onButton(event);
-      if (!button) return;
+      if (!button) {
+        if (event.target instanceof Node && view.contentDOM.contains(event.target))
+          controller.focusFromPointer(logicalSide);
+        return;
+      }
       const line = view.state.doc.lineAt(view.posAtDOM(button));
-      view.dispatch({ selection: EditorSelection.single(line.from) });
-      controller.focus(logicalSide);
-      controller.open();
+      controller.openFromPointer(logicalSide, line.number - 1);
     };
     const handle: BufferHandle = {
       append(appendLines_, clearTail) {

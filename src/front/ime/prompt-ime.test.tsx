@@ -124,6 +124,56 @@ describe("日本語入力のオンとオフ", () => {
     expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+j 日本語入力を止める");
   });
 
+  it("Esc を日本語入力の切り替えに割り当てると、オフでも Normal へ戻るとは案内しない", async () => {
+    const { press, label } = await mount({
+      keymap: {
+        load: async () => ({
+          version: 1,
+          entries: [
+            { context: "prompt-ime", keys: "<C-j>", to: null },
+            { context: "prompt-ime", keys: "<Esc>", to: { action: "prompt.ime.toggle" } },
+          ],
+        }),
+        save: vi.fn(),
+        subscribe: () => () => {},
+      },
+    });
+    expect(screen.getByText(/Esc 日本語入力/).textContent).toBe("Ctrl+Enter 送る　Esc 日本語入力");
+    await press("Escape");
+    expect(label()).toBe("INSERT あ");
+    expect(screen.getByText(/Esc 日本語入力/).textContent).toBe(
+      "Ctrl+Enter 送る　Esc 日本語入力を止める",
+    );
+  });
+
+  it("日本語入力中は / を補完の開始文字として案内せず、候補選択中は Esc の案内も外す", async () => {
+    const { press, typeKeys, label } = await mount({
+      extra: {
+        completion: {
+          sources: [
+            {
+              char: "/",
+              anywhere: false,
+              name: "スキル",
+              query: () => ({ kind: "items", items: [] }),
+            },
+          ],
+          subscribe: () => () => {},
+        },
+      },
+    });
+    const hint = () => screen.getByText(/Ctrl\+j 日本語入力/).textContent;
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　/ スキル　Ctrl+j 日本語入力");
+    await press("j", { ctrlKey: true });
+    await typeKeys("kanji");
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+j 日本語入力を止める");
+    await press("n", { ctrlKey: true });
+    expect(hint()).toBe("Ctrl+Enter 送る　Ctrl+j 日本語入力を止める");
+    await press("Escape");
+    expect(label()).toBe("INSERT あ");
+    expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+j 日本語入力を止める");
+  });
+
   it("辞書が無ければエラーのお知らせを出してオフに戻し、未確定の文字を読みのまま確定する", async () => {
     const { view, notices, label } = await mount({ dictionary: false });
     await act(async () => {
@@ -421,4 +471,25 @@ it("（US-027）送信を Ctrl+s に替えても Insert は変換と改行、Nor
   expect(submit.mock.calls).toEqual([]);
   await press("s", { ctrlKey: true });
   expect(submit.mock.calls).toEqual([["日本語\n"]]);
+});
+
+it("日本語入力が Ctrl+Enter を確定に使う間だけ、すぐ送れる別のキーを案内する", async () => {
+  const { press, interrupt } = await mount({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        entries: [{ context: "prompt-ime", keys: "<C-CR>", to: { action: "prompt.ime.commit" } }],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const hint = () => screen.getByText(/^Esc Normal へ/).textContent;
+  await press("j", { ctrlKey: true });
+  expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+j 日本語入力を止める");
+  await press("a");
+  expect(hint()).toBe("Esc Normal へ　Alt+Enter 送る　Ctrl+j 日本語入力を止める");
+  await press("Enter", { ctrlKey: true });
+  expect(hint()).toBe("Esc Normal へ　Ctrl+Enter 送る　Ctrl+j 日本語入力を止める");
+  expect(interrupt.mock.calls).toEqual([]);
 });

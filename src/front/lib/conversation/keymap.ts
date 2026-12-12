@@ -1,5 +1,5 @@
 import type { CommandInfo } from "../../buffer/commands";
-import type { ActionInfo } from "../../buffer/keymap/registry";
+import type { ActionInfo, KeymapEntry } from "../../buffer/keymap/registry";
 
 type ScopedAction = ActionInfo & { views: string[] };
 
@@ -9,6 +9,37 @@ export function conversationAction(
   group: ActionInfo["group"] = "会話",
 ): ScopedAction {
   return { name, label, group, where: "会話", views: ["conversation"] };
+}
+
+export function numberedConversationAction(name: string): ActionInfo | undefined {
+  const diff = /^conversation\.diff\.([1-9]\d*)$/.exec(name);
+  if (diff && Number.isSafeInteger(Number(diff[1])))
+    return conversationAction(name, `記録 ${diff[1]} の差分を開く`);
+  const answer = /^conversation\.answer\.(0|[1-9]\d*)$/.exec(name);
+  const choice = /^conversation\.choice\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(name);
+  if (!answer && !choice) return;
+  const index = Number(answer?.[1] ?? choice?.[1]) + 1;
+  const option = Number(choice?.[2] ?? 0) + 1;
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(option)) return;
+  const label = choice ? `質問 ${index} の選択肢 ${option} を選ぶ` : `質問 ${index} に文章で答える`;
+  return {
+    ...conversationAction(name, label),
+    where: "会話・スレッド",
+    views: ["conversation", "stock-thread"],
+  };
+}
+
+export function withNumberedActions(
+  actions: ActionInfo[],
+  entries: readonly KeymapEntry[],
+): ActionInfo[] {
+  const descriptions = new Map(actions.map((action) => [action.name, action]));
+  for (const { to } of entries) {
+    if (!to || !("action" in to)) continue;
+    const info = numberedConversationAction(to.action);
+    if (info) descriptions.set(info.name, info);
+  }
+  return [...descriptions.values()];
 }
 
 export const conversationActions = {

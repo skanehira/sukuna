@@ -309,6 +309,31 @@ describe("メニューと確認", () => {
     ]);
   });
 
+  it("番号入力後にカーソルのあるボタンをクリックすると、そのボタンを実行し、続く Enter にも番号を渡さない", async () => {
+    const controller = new BufferController();
+    const save = register(controller, "save");
+    const remove = register(controller, "delete");
+    const { views, handles } = mount(controller);
+    const view = views[1];
+    act(() => handles[1].jumpTo(2));
+    key(view, "1");
+    fireEvent.click(view.contentDOM.querySelectorAll(".cm-menu-button")[1]);
+    await act(async () => {});
+    key(view, "Enter");
+    await act(async () => {});
+    expect([save.mock.calls.length, remove.mock.calls.length]).toEqual([0, 2]);
+  });
+
+  it("番号入力後に本文をダブルクリックすると本文の行を開く", async () => {
+    const controller = new BufferController();
+    const open = vi.fn();
+    const { views } = mount(controller, [{ ...lines[0], open }, ...lines.slice(1)]);
+    key(views[1], "1");
+    fireEvent.doubleClick(views[1].contentDOM);
+    await act(async () => {});
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
     const controller = new BufferController();
     const save = register(controller, "save");
@@ -2426,4 +2451,146 @@ it("設定を変えると Vim の回数と次の文字待ちだけを消す", as
   await act(() => controller.command("map R back"));
   key(view, " ");
   expect(screen.getByLabelText("続けて押せるキー")).toBeVisible();
+});
+
+it("入力欄の移動と主の戻るが同じ xx でも、ウィンドウを移ると打ちかけを引き継がない", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        entries: [
+          { context: "prompt", keys: "xx", to: { action: "win.up" } },
+          { context: "normal", keys: "xx", to: { action: "back" } },
+        ],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const back = register(controller, "back");
+  const {
+    views: [, main],
+  } = mount(controller);
+  await act(async () => {
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      submit: vi.fn(),
+      close: vi.fn(),
+    });
+  });
+  const prompt = EditorView.findFromDOM(screen.getByRole("textbox", { name: "指示" }))!;
+  key(prompt, "Escape");
+  key(prompt, "x");
+  expect(controller.snapshot().prefix).toBe("x");
+  key(prompt, "Escape");
+  key(main, "x");
+  expect(back).toHaveBeenCalledTimes(0);
+  act(() => controller.focus("main"));
+  key(main, "x");
+  expect(back).toHaveBeenCalledTimes(1);
+});
+
+it("別のウィンドウに移ると Vim の回数と文字待ちを解除し、選択中の範囲は残す", async () => {
+  const controller = new BufferController();
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abcdef" }]);
+  const visitTree = () =>
+    act(() => {
+      controller.focus("tree");
+      controller.focus("main");
+    });
+  key(view, "v");
+  key(view, "3");
+  visitTree();
+  key(view, "l");
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe(
+    "ab",
+  );
+  key(view, "Escape");
+  key(view, "f");
+  visitTree();
+  key(view, " ");
+  await act(async () => {});
+  expect(screen.getByLabelText("続けて押せるキー")).toBeVisible();
+});
+
+it("画面の切り替えを始めたら以前の候補を消し、同じ側の表示が差し替わっても続きを受け付けない", () => {
+  const controller = new BufferController();
+  const {
+    views: [, view],
+  } = mount(controller);
+  key(view, " ");
+  act(() => controller.changeScreen("/settings"));
+  expect(controller.snapshot().prefix).toBe("");
+  const handle = {
+    name: "設定",
+    temporary: true,
+    url: "/settings",
+    posKey: "settings",
+    position: () => ({ line: 0, column: 0, topLine: 0 }),
+    lines: () => [],
+    place() {},
+    scrollCursor() {},
+    focus() {},
+  };
+  key(view, " ");
+  act(() => {
+    controller.registerWindow("main", { ...handle, view: "settings", identity: {} });
+  });
+  key(view, "m");
+  expect(controller.snapshot().treeOpen).toBe(true);
+});
+
+it("0 を先頭に持つ割り当ては通常の動作も選択中の Vim の移動も一度だけ実行する", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: "0",
+        entries: [
+          { context: "normal", keys: "0", to: null },
+          { context: "visual", keys: "0Q", to: { keys: "l" } },
+        ],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abc" }]);
+  await act(async () => {});
+  key(view, "0");
+  key(view, "m");
+  expect(controller.snapshot().treeOpen).toBe(false);
+  key(view, "v");
+  key(view, "0");
+  key(view, "Q");
+  await act(async () => {});
+  expect(view.state.sliceDoc(view.state.selection.main.from, view.state.selection.main.to)).toBe(
+    "ab",
+  );
+});
+
+it("プレフィックスが 0 でも 10 の末尾は回数として読み取る", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({
+        version: 1,
+        leader: "0",
+        entries: [{ context: "normal", keys: "0", to: null }],
+      }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  const {
+    views: [, view],
+  } = mount(controller, [{ kind: "text", text: "abcdefghijk" }]);
+  await act(async () => {});
+  for (const token of "10l") key(view, token);
+  expect(view.state.selection.main.head).toBe(10);
 });

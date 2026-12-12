@@ -301,7 +301,7 @@ function OpenList({
         posKey: VIEW,
         focus: () => {
           element.focus();
-          controller.update({ mode: "NORMAL", number: "" });
+          controller.update({ mode: "NORMAL" });
         },
         lines,
         position: () => ({

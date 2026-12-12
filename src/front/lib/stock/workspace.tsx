@@ -509,7 +509,7 @@ export function createStockWorkspace({
               name,
               label,
               views: [...quoteViews, "terminal-output", "subagent"],
-              where: "会話・ファイル・設計・差分・ターミナル・サブエージェント",
+              where: "会話・ファイル・設計・差分・ターミナル",
               range: true,
               group: "質問と指示",
             },

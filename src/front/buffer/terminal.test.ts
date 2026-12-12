@@ -532,3 +532,26 @@ it("Command を含む列は先頭も保留せず有効なターミナルの戻�
   ).toEqual(["jk"]);
   t.dispose();
 });
+
+it("端末で保留した文字は通知に移ったとき一度だけ送られ、戻った後の打鍵とつながらない", async () => {
+  const controller = new BufferController({
+    keymap: {
+      load: async () => ({ version: 1, entries: [] }),
+      save: vi.fn(),
+      subscribe: () => () => {},
+    },
+  });
+  await controller.command("tmap jk terminal.normal");
+  const send = vi.fn();
+  const terminal = new TerminalInput(controller, send);
+  terminal.enter();
+  terminal.intercept(new KeyboardEvent("keydown", { key: "j" }));
+  terminal.data("j");
+  controller.update({ active: "notifications", mode: "NORMAL" });
+  expect(send.mock.calls).toEqual([["j"]]);
+  controller.update({ active: "main", mode: "TERMINAL" });
+  terminal.receive(new KeyboardEvent("keydown", { key: "k" }));
+  terminal.flush();
+  expect(send.mock.calls).toEqual([["j"], ["k"]]);
+  expect(controller.snapshot().mode).toBe("TERMINAL");
+});

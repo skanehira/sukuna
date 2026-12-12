@@ -1,3 +1,4 @@
+import { withNumberedActions } from "../lib/conversation/keymap";
 import type { ActionInfo, ActionRegistry, HelpGroup, KeymapEntry } from "./keymap/registry";
 import { displayKeys } from "./keymap/notation";
 import { defaultKeymap } from "./keymap/defaults";
@@ -155,6 +156,7 @@ export function helpLines(
   commands: CommandRegistry | CommandInfo[],
   column?: string,
   leader?: string,
+  savedEntries: readonly KeymapEntry[] = entries,
 ): LineInfo[] {
   const lines: LineInfo[] = [
     { kind: "note", text: "Ctrl を使うキーは macOS のブラウザを前提にしています。" },
@@ -168,7 +170,10 @@ export function helpLines(
       kind: "note",
       text: `プレフィックスは「${displayKeys(leader)}」です。:set の「キーの割り当てを開く」で変更できます。`,
     });
-  const allActions = Array.isArray(actions) ? actions : actions.snapshot();
+  const allActions = withNumberedActions(
+    Array.isArray(actions) ? actions : actions.snapshot(),
+    savedEntries,
+  );
   for (const group of helpGroups) {
     lines.push({ kind: "heading", text: group });
     const groupActions = allActions

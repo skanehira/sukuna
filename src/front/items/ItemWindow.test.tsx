@@ -358,6 +358,27 @@ describe("部品のウィンドウのメニューの行", () => {
     }).toEqual({ selected: ["上の行", "1  送る"], cursor: "1  送る", mode: "VISUAL LINE" });
   });
 
+  it("番号を打ちかけてもクリックしたボタンだけを実行し、行を押すと打ちかけの列も消える", async () => {
+    const allow = vi.fn();
+    const deny = vi.fn();
+    const { window } = setup([
+      { kind: "menu", text: "許可する", open: allow },
+      { kind: "menu", text: "拒否する", open: deny },
+      text("本文"),
+    ]);
+    press(window, "1");
+    const second = itemRows(window)[1];
+    fireEvent.mouseDown(second);
+    fireEvent.click(second, { detail: 1 });
+    await flush();
+    expect([allow.mock.calls.length, deny.mock.calls.length]).toEqual([0, 1]);
+
+    press(window, "g");
+    fireEvent.mouseDown(itemRows(window)[2]);
+    press(window, "g");
+    expect(cursorText(window)).toBe("本文");
+  });
+
   it("メニューの行のボタンを 1 回クリックすると、カーソルがそのボタンへ移ってその動作が実行され、ダブルクリックの 2 回目では実行されない", async () => {
     const { window, controller } = setup(buttons());
     const draft = vi.fn();
@@ -1150,6 +1171,41 @@ const fieldLine = (field: FieldDef): LineInfo => ({
 });
 
 describe("値の欄", () => {
+  it("値の欄に入る前の g は閉じた後に続かず、選択肢の中の gg は先頭を選べる", async () => {
+    const save = vi.fn(async () => {});
+    const { window } = setup([text("先頭"), fieldLine(choiceField)], { onFieldSave: save });
+
+    press(window, "jg<CR>Ggg<CR>");
+    await flush();
+    press(window, "g");
+
+    expect(save.mock.calls).toEqual([["project.permission", "bypassPermissions"]]);
+    expect(cursorText(window)).toBe("許可の扱い  確認しない (bypassPermissions)");
+  });
+
+  it("番号で開いた確認を中止すると、確認前の g は次の g に続かない", () => {
+    const { window, controller } = setup([
+      text("先頭"),
+      { kind: "menu", text: "削除する", action: "remove" },
+    ]);
+    act(() => {
+      controller.actions.register({
+        name: "remove",
+        label: "削除する",
+        where: "一覧",
+        group: "そのほか",
+        confirm: "削除しますか?",
+        run: vi.fn(),
+      });
+    });
+
+    press(window, "g1<CR>");
+    expect(screen.getByLabelText("操作の確認").textContent).toBe("削除しますか? (y / n)");
+    press(window, "ng");
+
+    expect(cursorText(window)).toBe("1  削除する");
+  });
+
   it("数の欄で Ctrl+a を 3 回続けて押すと、値が 3 増えて出て、最後に押してから 500 ミリ秒後に保存が 1 回だけ呼ばれる。max の値では増えない", async () => {
     vi.useFakeTimers();
     const save = vi.fn(async () => {});
@@ -2279,5 +2335,74 @@ it("範囲選択中は通常操作の長い列より選択の完全一致を案�
   await act(() => controller.command("map R back"));
   press(window, "g");
   expect(cursorText(window)).toBe("次");
+  stop();
+});
+
+it("同じ一覧への再フォーカスなら回数を保ち、入力欄への移動では g の続きを破棄する", () => {
+  const { controller, window } = setup([text("先頭"), text("中"), text("末尾")]);
+  press(window, "2");
+  act(() => controller.focus("main"));
+  press(window, "j");
+  expect(cursorText(window)).toBe("末尾");
+  press(window, "g");
+  act(() =>
+    controller.openPrompt({
+      label: "編集",
+      target: "一覧",
+      verb: "保存",
+      submit: vi.fn(),
+      close: vi.fn(),
+    }),
+  );
+  act(() => controller.closePrompt());
+  press(window, "g");
+  expect(cursorText(window)).toBe("末尾");
+});
+
+it("範囲選択の取り込みを変更すると旧キーと通常の開くは取り込まず、新キーと番号付き Enter は選択行を渡す", async () => {
+  const action = "github-import.selected";
+  const { controller, window } = setup([
+    { ...text("42"), action },
+    { ...text("43"), action },
+    { kind: "menu", text: "取り込む", action },
+  ]);
+  const run = vi.fn();
+  controller.options.keymap = {
+    load: async () => ({
+      version: 1,
+      entries: [
+        { context: "visual", keys: "<CR>", to: null },
+        { context: "visual", keys: "Q", to: { action } },
+        { context: "normal", keys: "<Leader>Q", to: { action: "open" } },
+      ],
+    }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  let stop!: () => void;
+  await act(async () => {
+    controller.actions.register({
+      name: action,
+      label: "取り込む",
+      where: "一覧",
+      group: "そのほか",
+      range: true,
+      run,
+    });
+    stop = controller.start();
+  });
+  press(window, "Vj<CR>");
+  expect(visualTexts(window)).toEqual(["42", "43"]);
+  press(window, "<Space>");
+  expect(controller.snapshot().prefixChoices.map(({ keys }) => keys)).not.toContain("<Space>Q");
+  press(window, "QQ");
+  await flush();
+  press(window, "Vk1<CR>");
+  await flush();
+  press(window, "<CR>");
+  await flush();
+  expect(
+    run.mock.calls.map(([ctx]) => ctx.selectedLines?.map((line: LineInfo) => line.text)),
+  ).toEqual([["42", "43"], ["42", "43"], undefined]);
   stop();
 });

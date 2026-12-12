@@ -26,7 +26,6 @@ export function proposeChanges(
   additions: KeymapEntry[],
   actions: ActionRegistry,
   leader: string,
-  command = false,
 ) {
   const removing = new Set(removed);
   const before = current.filter((item) => !removing.has(item));
@@ -42,33 +41,39 @@ export function proposeChanges(
         old.keys.startsWith(leader)
       )
         continue;
-      conflicts.add(old);
-      const index = expanded.indexOf(old);
-      if (index >= 0) removing.add(before[index]);
+      const source = before[expanded.indexOf(old)];
+      conflicts.add(source ?? old);
+      if (source) removing.add(source);
     }
   }
   const changes: KeymapEntry[] = [];
   const cleared = new Set<string>();
-  for (const item of [...removing, ...conflicts]) {
-    const actual = expandKeys(item.keys, leader);
-    const id = JSON.stringify([item.context, actual]);
+  const affected = new Set<string>();
+  const actual = (item: KeymapEntry) =>
+    JSON.stringify([item.context, expandKeys(item.keys, leader)]);
+  for (const item of new Set([...removing, ...conflicts])) {
+    const id = JSON.stringify([item.context, sourceKeys(item.keys)]);
     if (cleared.has(id)) continue;
     cleared.add(id);
-    const fixed = command && additions[0]?.keys.startsWith(defaultLeader);
-    changes.push({ keys: fixed ? actual : item.keys, context: item.context, to: null });
-    changes.push(
-      ...current.filter(
-        (old) =>
-          old.context === item.context &&
-          expandKeys(old.keys, leader) === actual &&
-          !removing.has(old),
-      ),
-    );
+    affected.add(actual(item));
+    changes.push({ keys: item.keys, context: item.context, to: null });
+  }
+  const restoring = new Set<string>();
+  for (const item of current) {
+    if (removing.has(item)) continue;
+    const action = item.to && "action" in item.to ? item.to.action : undefined;
+    const field =
+      action && actions.describe(action) ? JSON.stringify([item.context, action]) : undefined;
+    if (affected.has(actual(item))) {
+      if (field) restoring.add(field);
+    } else if (!field || !restoring.has(field)) continue;
+    changes.push(item);
   }
   const warnings = [
     ...new Set(
       [...conflicts].map(
-        (item) => `${displayKeys(item.keys)} は「${conflictLabel(item, actions)}」に使われています`,
+        (item) =>
+          `${displayKeys(expandKeys(item.keys, leader))} は「${conflictLabel(item, actions)}」に使われています`,
       ),
     ),
   ];
@@ -99,5 +104,5 @@ export function proposeKeymapChange(
         )
       : [];
   const existing = current.some((old) => sameMapping(old, entry));
-  return proposeChanges(current, removed, existing ? [] : [entry], actions, leader, true);
+  return proposeChanges(current, removed, existing ? [] : [entry], actions, leader);
 }

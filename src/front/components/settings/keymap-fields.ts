@@ -1,3 +1,4 @@
+import { withNumberedActions } from "../../lib/conversation/keymap";
 import {
   defaultLeader,
   expandKeys,
@@ -32,7 +33,7 @@ type Field = { context: Context; action: string };
 export type KeymapRow = Field & { label: string; keys: string[]; changed: boolean };
 export type KeymapChange =
   | { kind: "leader"; value: string }
-  | ({ kind: "action"; value: string } & Field)
+  | ({ kind: "action"; keys: readonly string[] } & Field)
   | { kind: "reset" }
   | { kind: "command"; entry: KeymapEntry };
 export type KeymapPlan =
@@ -63,10 +64,6 @@ function effective(
   );
 }
 
-export function fieldKeys(value: string): string[] {
-  return value.match(/(?:<(?:(?:C|A|S|M)-)+ >|[^ ])+/g) ?? [];
-}
-
 export function keymapFields(config: KeymapConfig, actions: ActionRegistry) {
   const current = effective(config, actions, "skip");
   const rows: KeymapRow[] = [];
@@ -77,8 +74,7 @@ export function keymapFields(config: KeymapConfig, actions: ActionRegistry) {
   for (const { context, to } of defaultKeymap) {
     if (to && "action" in to) add(context, to.action);
   }
-  for (const name of actions
-    .snapshot()
+  for (const name of withNumberedActions(actions.snapshot(), config.entries)
     .map((info) => info.name)
     .sort())
     add("normal", name);
@@ -344,13 +340,13 @@ export function planChange(
   } else {
     const own = current.filter((item) => matches(item, change));
     const additions: KeymapEntry[] = [];
-    for (const raw of fieldKeys(change.value)) {
+    for (const raw of change.keys) {
       const keys = normalizeKeys(raw);
       const entry = { keys, context: change.context, to: { action: change.action } };
       const existing = own.find((old) => sourceKeys(old.keys) === sourceKeys(raw));
       if (!existing) {
         if (!keys) return unreadable(raw);
-        if (!allowed(entry, leader)) return invalid(raw);
+        if (!allowed(entry, leader)) return invalid(displayKeys(expandKeys(raw, leader)));
       } else entry.keys = existing.keys;
       if (
         additions.some((old) =>

@@ -210,7 +210,7 @@ type RowProps = {
   markImageFailed: (url: string) => void;
   onOpenImages: (urls: string[], index: number, kind?: "diagram") => void;
   onPick: (index: number) => void;
-  onOpen: () => void;
+  onOpen: (index: number) => void;
   onHover: (key: string) => void;
   onLeave: (key: string) => void;
 };
@@ -340,7 +340,7 @@ const Row = memo(function Row({
         }
         onPick(index);
       }}
-      onDoubleClick={onOpen}
+      onDoubleClick={() => onOpen(index)}
       onMouseEnter={clip ? () => onHover(rowKey) : undefined}
       onMouseLeave={clip ? () => onLeave(rowKey) : undefined}
     >
@@ -423,7 +423,7 @@ type ButtonRunProps = {
   hideNumber: boolean;
   numbered: boolean;
   onPick: (index: number) => void;
-  onRun: () => void;
+  onRun: (index: number) => void;
 };
 
 function buttonClass(line: LineInfo, cursor: boolean, selected: boolean): string {
@@ -509,7 +509,7 @@ function ButtonRun({
                 className={buttonClass(line, here, selected)}
                 onMouseDown={() => onPick(index)}
                 onClick={(event) => {
-                  if (event.detail < 2) onRun();
+                  if (event.detail < 2) onRun(index);
                 }}
               >
                 <span className="item-text inline-flex min-w-0 items-center gap-2">
@@ -731,10 +731,11 @@ export function ItemWindow({
     pick: (picked: number) => {
       if (model.edit?.kind === "choice") model.closeEdit();
       if (pickFocus.current) pickFocus.current(model.lines[picked]);
-      else controller?.focus(logicalSide);
+      else controller?.focusFromPointer(logicalSide);
       model.moveCursor(settleLine(model.lines, model.cursor, picked), { select: true });
     },
-    open: () => controller?.open(),
+    open: (picked: number) =>
+      controller?.openFromPointer(logicalSide, settleLine(model.lines, model.cursor, picked)),
     openImages: (urls: string[], index: number, kind?: "diagram") =>
       controller?.openImageModal(urls, index, kind),
     hover: (key: string) => setHovered(key),
@@ -767,7 +768,6 @@ export function ItemWindow({
               : model.anchor === null
                 ? "NORMAL"
                 : "VISUAL LINE",
-          number: "",
         });
       },
       lines: () => model.lines,
@@ -1068,7 +1068,7 @@ export function ItemWindow({
               onMouseEnter={() => pointer.hover(full.key)}
               onMouseLeave={() => pointer.leave(full.key)}
               onMouseDown={() => pointer.pick(full.index)}
-              onDoubleClick={pointer.open}
+              onDoubleClick={() => pointer.open(full.index)}
             >
               {full.markWidth ? (
                 <span

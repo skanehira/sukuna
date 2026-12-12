@@ -1,7 +1,7 @@
 import { diffKeys, firstKeys } from "../../buffer/hints";
 import type { ActionContext, ActionInfo } from "../../buffer/keymap/registry";
 import {
-  conversationAction,
+  numberedConversationAction,
   conversationActions,
   conversationCommands,
   timelineStopAction,
@@ -235,6 +235,11 @@ export class ConversationSession {
   private readonly actions: ConversationActions;
   readonly controller: BufferController;
   private env: ConversationEnvironment;
+  private permissionBinding?: {
+    seq: number;
+    requestId: string;
+    remove(): void;
+  };
   private readonly questionRemovers: (() => void)[] = [];
   private answerPrompt: { questionSeq: number; promptId: number } | undefined;
   private answerConfirmation: { questionSeq: number; dismiss: () => void } | undefined;
@@ -407,6 +412,9 @@ export class ConversationSession {
     this.bindAction(conversationActions.expandDiff, () => this.fold(false));
     this.bindAction(conversationActions.collapseDiff, () => this.fold(true));
     if (this.blocks.length) this.updateKeyHints();
+    for (const { event } of this.blocks)
+      if (event.type === "diff") this.installDiffAction(event.seq);
+    this.syncPermissionActions();
     this.bindAction(conversationActions.sendAnswers, (context) => this.sendAnswers(context));
     this.bindAction(conversationActions.confirmAnswers, (context) => this.sendAnswers(context));
     this.bindAction(conversationActions.answered, () => {
@@ -434,6 +442,7 @@ export class ConversationSession {
       hideCompletion();
       connecting = false;
       this.viewConnection = null;
+      this.syncPermissionActions();
       this.dismissRetiredAnswers(Infinity);
       this.questionRemovers.splice(0).forEach((remove) => remove());
       disconnectRecap?.();
@@ -478,13 +487,38 @@ export class ConversationSession {
     await this.actions.stop(this.id);
     await this.refresh();
   }
-  private action(
-    name: string,
-    label: string,
-    run: () => void | Promise<void>,
-    confirm?: string,
-  ): void {
-    this.bindAction(conversationAction(name, label), run, confirm);
+  private installDiffAction(seq: number): void {
+    if (!this.viewConnection || this.view !== "conversation") return;
+    this.bindAction(numberedConversationAction(`conversation.diff.${seq}`)!, () =>
+      this.expandDiff(seq, true),
+    );
+  }
+  private syncPermissionActions(): void {
+    const connection = this.viewConnection;
+    const permission = connection && this.store.pendingPermission();
+    if (
+      this.permissionBinding?.seq === permission?.seq &&
+      this.permissionBinding?.requestId === permission?.requestId
+    )
+      return;
+    this.permissionBinding?.remove();
+    this.permissionBinding = undefined;
+    if (!permission) return;
+    const { seq, requestId } = permission;
+    const remove = (["allow", "deny"] as const).map((decision) =>
+      this.registerConversationAction(conversationActions[decision], async () => {
+        const pending = this.store.pendingPermission();
+        if (
+          this.viewConnection !== connection ||
+          pending?.seq !== seq ||
+          pending.requestId !== requestId
+        )
+          return;
+        await this.actions.answerPermission(this.id, requestId, decision);
+        await this.refresh();
+      }),
+    );
+    this.permissionBinding = { seq, requestId, remove: () => remove.forEach((unbind) => unbind()) };
   }
   private bindAction(
     info: ActionInfo,
@@ -779,10 +813,7 @@ export class ConversationSession {
         source = { use: use.event, follows };
       } else source = { follows };
     }
-    if (event.type === "diff" && this.view === "conversation")
-      this.action(`conversation.diff.${event.seq}`, "差分を開く", () =>
-        this.expandDiff(event.seq, true),
-      );
+    if (event.type === "diff") this.installDiffAction(event.seq);
     const openingQuestion =
       this.view === "stock-thread" &&
       event.type === "user_message" &&
@@ -868,14 +899,17 @@ export class ConversationSession {
   private installQuestionActions(): void {
     if (!this.viewConnection) return;
     this.questionRemovers.splice(0).forEach((remove) => remove());
-    const register = (name: string, label: string, run: () => void | Promise<void>) =>
+    const register = (name: string, run: () => void | Promise<void>) =>
       this.questionRemovers.push(
-        this.registerConversationAction(conversationAction(name, label), run),
+        this.registerConversationAction(
+          { ...numberedConversationAction(name)!, views: [this.view] },
+          run,
+        ),
       );
     const question = this.question;
     question?.payload.questions.forEach((item, index) => {
       item.options.forEach((option, choice) =>
-        register(`conversation.choice.${index}.${choice}`, "選択肢を選ぶ", async () => {
+        register(`conversation.choice.${index}.${choice}`, async () => {
           const current = this.answersForCurrentQuestion();
           const answer = current[index] ?? { choices: [], text: null };
           const choices = answer.choices.includes(option.label)
@@ -886,7 +920,7 @@ export class ConversationSession {
           await this.saveAnswers(question.seq, { ...current, [index]: { ...answer, choices } });
         }),
       );
-      register(`conversation.answer.${index}`, "文章で答える", () => {
+      register(`conversation.answer.${index}`, () => {
         this.controller.openPrompt({
           label: `Q${index + 1} への回答`,
           target: this.state.data!.conversation.title,
@@ -1012,6 +1046,7 @@ export class ConversationSession {
     const questionLines = this.question
       ? questionDisplayLines(this.question, this.answersForCurrentQuestion(), "pending")
       : [];
+    this.syncPermissionActions();
     const permission = this.store.pendingPermission();
     if (permission) {
       const title = splitLines({
@@ -1023,11 +1058,6 @@ export class ConversationSession {
       const choices = ["allow", "deny"] as const;
       for (const [index, decision] of choices.entries()) {
         const action = conversationActions[decision];
-        this.bindAction(action, async () => {
-          if (this.store.pendingPermission()?.seq !== permission.seq) return;
-          await this.actions.answerPermission(this.id, permission.requestId, decision);
-          await this.refresh();
-        });
         questionLines.push({
           kind: "menu",
           text: action.label,

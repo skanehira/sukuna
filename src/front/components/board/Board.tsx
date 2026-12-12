@@ -321,7 +321,7 @@ export function Board({
       posKey,
       focus: () => {
         element?.focus();
-        controller?.update({ mode: "NORMAL", number: "" });
+        controller?.update({ mode: "NORMAL" });
       },
       lines: () => model.lines(),
       position: () => model.position(),
@@ -413,10 +413,10 @@ export function Board({
                       : "border-line"
                   }`}
                   onMouseDown={() => {
-                    controller?.focus(SIDE);
+                    controller?.focusFromPointer(SIDE);
                     model.move({ column: columnIndex, index });
                   }}
-                  onDoubleClick={() => controller?.open()}
+                  onDoubleClick={() => controller?.openFromPointer(SIDE, at)}
                 >
                   {item.content}
                 </div>

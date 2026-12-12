@@ -45,18 +45,18 @@ it("変更件数にはプレフィックス、別名、実際に働く Vim の�
 });
 
 it.each([
-  ["prompt", "prompt.submit", "dd"],
-  ["prompt", "prompt.interrupt", "<CR>"],
-  ["prompt", "win.up", "<CR>a"],
-  ["prompt-completion", "prompt.completion.accept", "<Esc>"],
-  ["image-modal", "image.next", "<Esc>"],
-  ["prompt-images", "prompt.image.leave", "x<Esc>"],
-  ["terminal", "terminal.normal", "<Leader>x"],
-  ["prompt-ime", "prompt.ime.toggle", "ab"],
-] as const)("$0 で $1 に $2 は指定できない", (context, action, value) => {
-  expect(planChange(config, { kind: "action", context, action, value }, actions)).toEqual({
+  ["prompt", "prompt.submit", "dd", "d d"],
+  ["prompt", "prompt.interrupt", "<CR>", "Enter"],
+  ["prompt", "win.up", "<CR>a", "Enter a"],
+  ["prompt-completion", "prompt.completion.accept", "<Esc>", "Esc"],
+  ["image-modal", "image.next", "<Esc>", "Esc"],
+  ["prompt-images", "prompt.image.leave", "x<Esc>", "x Esc"],
+  ["terminal", "terminal.normal", "<Leader>x", "Space x"],
+  ["prompt-ime", "prompt.ime.toggle", "ab", "a b"],
+] as const)("$0 で $1 に $2 は指定できない", (context, action, value, label) => {
+  expect(planChange(config, { kind: "action", context, action, keys: [value] }, actions)).toEqual({
     kind: "error",
-    message: `この場面では使えないキーです: ${value}`,
+    message: `この場面では使えないキーです: ${label}`,
   });
 });
 
@@ -64,7 +64,7 @@ it("別名の追加時には、同じキーを別の行で使う既定の操作�
   expect(
     planChange(
       config,
-      { kind: "action", context: "normal", action: "menu.next", value: "l U" },
+      { kind: "action", context: "normal", action: "menu.next", keys: ["l", "U"] },
       actions,
     ),
   ).toEqual({
@@ -83,7 +83,7 @@ it("重なりの確認は個別のキーの記法が別の端末で変わった�
     kind: "action",
     context: "normal",
     action: "jump.back",
-    value: "<Leader>U",
+    keys: ["<Leader>U"],
   } as const;
   const initial = planChange({ ...config, entries: [other] }, change, actions);
   if (initial.kind !== "confirm") throw new Error(initial.kind);
@@ -102,7 +102,7 @@ it("同じ欄でキーを並べ直しても、以前の割り当てとの重な�
     kind: "action",
     context: "normal",
     action: "prompt.open",
-    value: "a i",
+    keys: ["a", "i"],
   } as const;
   const plan = planChange(config, change, actions);
   if (plan.kind !== "save") throw new Error(plan.kind);
@@ -190,7 +190,7 @@ it("保存済みのプレフィックスの別表記でも単打への割り当�
   expect(
     planChange(
       { ...config, leader: "<S-q>" },
-      { kind: "action", context: "normal", action: "back", value: "Q" },
+      { kind: "action", context: "normal", action: "back", keys: ["Q"] },
       actions,
     ),
   ).toEqual({ kind: "error", message: "この場面では使えないキーです: Q" });
@@ -282,4 +282,38 @@ it("会話を開く前でも固定名の割り当てが一覧と変更件数に�
     [...names].sort(),
   );
   expect(fields.count).toBe(names.length);
+});
+
+it("固定の :map と途中まで重なる割り当てが連動から固定へ変わったら再確認する", () => {
+  const other = { context: "normal", keys: "<Leader>Pp", to: { action: "open" } } as const;
+  const change = {
+    kind: "command",
+    entry: { context: "normal", keys: "<Space>P", to: { action: "back" } },
+  } as const;
+  const ask = planChange({ ...config, entries: [other] }, change, actions);
+  if (ask.kind !== "confirm") throw new Error(ask.kind);
+  expect(
+    planChange(
+      { ...config, entries: [{ ...other, keys: "<Space>Pp" }] },
+      change,
+      actions,
+      ask.approved,
+    ).kind,
+  ).toBe("confirm");
+});
+
+it("メニューの右移動を解除しても、ボードの先頭キーと変更件数に別の変更が加わらない", () => {
+  const controller = new BufferController();
+  registerBoardActions(controller, ["inbox", "project"]);
+  const result = planChange(
+    config,
+    { kind: "action", context: "normal", action: "menu.next", keys: [] },
+    controller.actions,
+  );
+  if (result.kind !== "save") throw new Error(result.kind);
+  const fields = keymapFields(result.config, controller.actions);
+  expect({
+    keys: fields.rows.find((row) => row.action === "board.right")?.keys,
+    count: fields.count,
+  }).toEqual({ keys: ["l", "<Right>"], count: 1 });
 });

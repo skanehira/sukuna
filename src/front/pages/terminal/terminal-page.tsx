@@ -448,9 +448,10 @@ export function TerminalPage({
     if (mode !== "input") return;
     const focus = () => {
       surface.current?.focus();
-      controller.update({ mode: "TERMINAL", number: "", prefix: "" });
+      controller.update({ mode: "TERMINAL" });
     };
     return controller.registerWindow("main", {
+      identity: surface.current ?? undefined,
       focus,
       lines: () => [],
       position: () => ({ line: 0, column: 0, topLine: 0 }),
@@ -468,6 +469,7 @@ export function TerminalPage({
     const normal = normalState.current;
     if (mode !== "normal" || !normal) return;
     return controller.registerWindow("main", {
+      identity: normal,
       focus() {
         keys.current?.focus();
         controller.update({
@@ -477,7 +479,6 @@ export function TerminalPage({
               : normal.visual === "line"
                 ? "VISUAL LINE"
                 : "NORMAL",
-          number: "",
         });
       },
       lines: () => [],
