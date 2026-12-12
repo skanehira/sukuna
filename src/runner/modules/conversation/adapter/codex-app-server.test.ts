@@ -9,6 +9,7 @@ import {
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
 import { testEnvironment } from "../../../../test/directories";
+import { expectTimelineGuidance } from "../../../../test/timeline-guidance";
 import { createLogger } from "../../../../shared/log";
 import { replayTimeline } from "../../../../shared/progress/timeline-replay";
 import { createTimelineMcp, timelineMcpTokenKey } from "./timeline-mcp";
@@ -1425,6 +1426,24 @@ function expectHistoryInstructions(instructions: string) {
   ]);
 }
 
+async function expectCodexTimeline(
+  app: Hono,
+  headers: Record<string, string>,
+  instructions: string,
+) {
+  const listed = await app.request("/timeline-mcp/tools", { headers });
+  const { tools } = z
+    .object({ tools: z.array(z.object({ name: z.string(), description: z.string() })) })
+    .parse(await listed.json());
+  expectTimelineGuidance("mcp__sukuna_timeline__", instructions, tools);
+  expect(tools.map((entry) => entry.name)).toEqual([
+    "timeline_tasks",
+    "timeline_read",
+    "history_search",
+    "history_read",
+  ]);
+}
+
 async function codexRunner(provider: "claude" | "codex") {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
@@ -1467,7 +1486,7 @@ async function codexRunner(provider: "claude" | "codex") {
   };
 }
 
-it("Codex への切り替え時は 24,000 文字の引用を保ち、今回の指示だけを変換し、履歴を検索できる", async () => {
+it("Codex への切り替えで新規スレッドに目標ごとの計画の書き方が届き、24,000 文字の引用を保って今回の指示だけを変換し、履歴を検索できる", async () => {
   const { app, home, runner, connections, bridge, close } = await codexRunner("claude");
   try {
     const { conversationId: id } = (
@@ -1511,6 +1530,7 @@ it("Codex への切り替え時は 24,000 文字の引用を保ち、今回の�
     expectHistoryInstructions(request.developerInstructions);
     const config = request.config.mcp_servers.sukuna_timeline;
     const headers = { "x-sukuna-timeline-token": config.env[timelineMcpTokenKey]! };
+    await expectCodexTimeline(app, headers, request.developerInstructions);
     const search = await app.request("/timeline-mcp/tools", {
       method: "POST",
       headers,
@@ -1528,7 +1548,7 @@ it("Codex への切り替え時は 24,000 文字の引用を保ち、今回の�
   }
 });
 
-it("保存済みの Codex スレッドを同じ ID で再開し、MCP の成功を同じ計画に保存する", async () => {
+it("保存済みの Codex スレッドを同じ ID で再開し、目標ごとの計画の書き方が届き、MCP の成功を同じ計画に保存する", async () => {
   const { app, home, runner, connections, bridge, close } = await codexRunner("codex");
   try {
     const { conversationId: id } = (
@@ -1561,7 +1581,7 @@ it("保存済みの Codex スレッドを同じ ID で再開し、MCP の成功�
     });
     await expect.poll(() => calls.some(({ method }) => method === "turn/start")).toBe(true);
     const headers = { "x-sukuna-timeline-token": config.env[timelineMcpTokenKey]! };
-    const listed = await app.request("/timeline-mcp/tools", { headers });
+    await expectCodexTimeline(app, headers, request.developerInstructions);
     const history = await app.request("/timeline-mcp/tools", {
       method: "POST",
       headers,
@@ -1609,9 +1629,6 @@ it("保存済みの Codex スレッドを同じ ID で再開し、MCP の成功�
     await expect.poll(() => runner.runtime.store.get(id)?.runState).toBe("idle");
     expect(runner.runtime.store.get(id)?.sessionId).toBe("source");
     expectHistoryInstructions(request.developerInstructions);
-    expect(
-      ((await listed.json()) as { tools: { name: string }[] }).tools.map((entry) => entry.name),
-    ).toEqual(["timeline_tasks", "timeline_read", "history_search", "history_read"]);
     expect(
       runner.runtime.store
         .events(id)

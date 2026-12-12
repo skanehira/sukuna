@@ -1,6 +1,7 @@
 import { expect, it } from "vite-plus/test";
 import { columnWidth } from "../buffer/line";
 import type { Timeline } from "../../shared/progress/schema";
+import { replayTimeline, timelineJournal } from "../../shared/progress/timeline-replay";
 import { nextTree, timelineColumns, timelineLines } from "./timeline-pane";
 
 const data: Timeline = {
@@ -94,6 +95,63 @@ it("木の位置、状態、末端の内訳、深さと状態の印、報告、�
   expect(rows[5].progress).toEqual([0.75, 0, 0, 0.25]);
   expect(rows[8]).toMatchObject({ id: "paid", action: "timeline.task" });
   expect(rows.at(-1)?.kind).toBe("menu");
+});
+it("同じ親の下に後から足した手順も含めて 5 件を並べ、2 件完了後に 3 件目を始めると全体の進みは 40.00% になる", () => {
+  const plan = [
+    { op: "add", id: "csv", title: "注文 CSV の準備" },
+    { op: "add", id: "fields", parent: "csv", title: "項目を決める" },
+    { op: "add", id: "encoding", parent: "csv", title: "文字コードを決める" },
+    { op: "add", id: "export", parent: "csv", title: "書き出す" },
+  ];
+  const additions = [
+    { op: "add", id: "verify", parent: "csv", title: "出力を検証する" },
+    { op: "add", id: "share", parent: "csv", title: "共有する" },
+  ];
+  const update = [
+    { op: "update", id: "fields", status: "completed" },
+    { op: "update", id: "encoding", status: "completed" },
+    { op: "update", id: "export", status: "in_progress" },
+  ];
+  const journal = timelineJournal(
+    [plan, additions, update].flatMap((ops, index) => [
+      {
+        seq: index * 2 + 1,
+        type: "tool_use",
+        payload: {
+          name: "mcp__sukuna__timeline_tasks",
+          tool_use_id: String(index),
+          input: { ops },
+        },
+        createdAt: 1000 + index,
+      },
+      {
+        seq: index * 2 + 2,
+        type: "tool_result",
+        payload: { tool_use_id: String(index), is_error: false },
+        createdAt: 1000 + index,
+      },
+    ]),
+  );
+
+  const rows = timelineLines(replayTimeline({ journal }), null, false, new Date(61000));
+  expect(rows.map((row) => row.text)).toEqual([
+    "木  1 / 1  注文 CSV の準備",
+    "状態  進行中",
+    "進み  40.00%  (末端のタスク 2 / 5)",
+    "内訳  完了 2 · 進行中 1 · 未着手 2",
+    "経過  1分",
+    "",
+    "タスク  状態  進み",
+    "◐ 注文 CSV の準備  進行中  40.00%",
+    "    ● 項目を決める  完了  100.00%",
+    "    ● 文字コードを決める  完了  100.00%",
+    "    ◐ 書き出す  進行中  0.00%",
+    "    ○ 出力を検証する  未着手  0.00%",
+    "    ○ 共有する  未着手  0.00%",
+    "報告 (3 分ごと)",
+    "報告はまだありません",
+    "続きを依頼する",
+  ]);
 });
 it("報告の本文の行にだけ Markdown の印を付け、見出しと時刻の行と報告の無い案内には付けない", () => {
   const now = new Date(61000);
