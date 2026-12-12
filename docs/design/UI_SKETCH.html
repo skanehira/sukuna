@@ -714,6 +714,8 @@ const settingsOf = (paused, conf, ui) => {
     /* ハーネスの 2 行 (features/harness.md「設定の画面」)。版の行は書き換えられない */
     ...row("ハーネス"), harnessVersionRow(conf.ハーネス, ui),
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
+    kv("キーの割り当て", "既定のまま", { of: "field" }),
+    { k: "action", t: "キーの割り当てを既定に戻す", act: "resetKeymap" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
     ...(!conf.名前 ? [{ k: "note", t: "プロジェクトはまだありません" }, { k: "action", t: "プロジェクトを登録する", act: "project" }] : [
     { k: "head", t: "プロジェクト " + conf.名前 },
