@@ -6,6 +6,7 @@ import {
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
 import { testEnvironment } from "../../../../test/directories";
+import type { LogEntry } from "../../../../shared/log";
 import { ManualClock } from "../../../../test/manual-clock";
 import { replayTimeline } from "../../../../shared/progress/timeline-replay";
 import { TimelineReminders } from "../usecase/timeline-reminders";
@@ -22,6 +23,87 @@ import { z } from "zod";
 import type { OpenParams } from "../domain/agent-port";
 
 type Transport = Parameters<McpSdkServerConfigWithInstance["instance"]["connect"]>[0];
+
+it.each([
+  { assistantError: {}, result: "Model unavailable", expected: "Model unavailable" },
+  { assistantError: { error: "server_error" }, result: "", expected: "server_error" },
+])(
+  "ClaudeのHTTPエラーを $expected として警告ログに残す",
+  async ({ assistantError, result, expected }) => {
+    const home = createTempHome();
+    const database = openMigratedDatabase(home);
+    const output = new AsyncQueue<unknown>();
+    const logs: LogEntry[] = [];
+    const agent = new ClaudeAgentSdk({
+      resolveSettings: async () => ({ effective: {} }),
+      query: () => ({
+        [Symbol.asyncIterator]: () => output[Symbol.asyncIterator](),
+        mcpServerStatus: async () => [],
+        interrupt: async () => {},
+        stopTask: async () => {},
+        supportedCommands: async () => [],
+        close: () => output.close(),
+      }),
+      forkSession: async () => ({ sessionId: "fork" }),
+    });
+    const runner = await startRunnerApp({
+      database,
+      agent,
+      titleAgent: new ScriptedAgent({ rules: [] }),
+      environment: testEnvironment(home),
+      log: (entry) => logs.push(entry),
+    });
+    try {
+      const { conversationId } = (
+        await runner.runtime.start({
+          projectId: "p",
+          kind: "chat",
+          title: "会話",
+          cwd: home,
+          message: "開始",
+        })
+      )._unsafeUnwrap();
+      const conversationText = "会話の記録だけに残す本文";
+      output.push({
+        type: "assistant",
+        uuid: "a",
+        ...assistantError,
+        message: { content: [{ type: "text", text: conversationText }] },
+      });
+      output.push({
+        type: "result",
+        subtype: "success",
+        is_error: true,
+        result,
+        api_error_status: 503,
+      });
+
+      const detail = `${expected}\nHTTP 503`;
+      await expect
+        .poll(() =>
+          runner.runtime.store.events(conversationId).some((event) => event.type === "turn_end"),
+        )
+        .toBe(true);
+      expect(runner.runtime.store.get(conversationId)?.runState).toBe("failed");
+      expect(runner.runtime.store.events(conversationId).at(-1)).toMatchObject({
+        type: "stopped",
+        payload: { reason: "api_error", detail },
+      });
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          conversation_id: conversationId,
+          level: "warn",
+          error: detail,
+        }),
+      );
+      expect(JSON.stringify(logs)).not.toContain(conversationText);
+    } finally {
+      await runner.shutdown();
+      database.close();
+      removeTempHome(home);
+    }
+  },
+);
 
 it.each(["success", "startup", "stream", "result", "result-flag", "usage-limit"] as const)(
   "complete の %s をResultで返し作成済み実行を閉じる",

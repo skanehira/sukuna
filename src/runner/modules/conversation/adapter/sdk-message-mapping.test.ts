@@ -25,6 +25,21 @@ const usage = {
 };
 
 describe("SDK の出力の変換", () => {
+  it.each([
+    {
+      result: { subtype: "error_during_execution", errors: ["The server is overloaded"] },
+      detail: { errorDetail: "The server is overloaded" },
+    },
+    {
+      result: { subtype: "success", result: "Model unavailable", api_error_status: 503 },
+      detail: { errorDetail: "Model unavailable", apiErrorStatus: 503 },
+    },
+  ])("APIエラーの結果から原因を取り出す ($result.subtype)", ({ result, detail }) => {
+    expect(
+      mapSdkMessage({ type: "result", is_error: true, terminal_reason: "api_error", ...result }),
+    ).toMatchObject([{ kind: "turn_end", terminalReason: "api_error", ...detail }]);
+  });
+
   it.each(
     [
       "MCP result",

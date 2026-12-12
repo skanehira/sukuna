@@ -173,7 +173,7 @@ export type AgentOutput =
       diff: DiffOutput | null;
       parentToolUseId: string | null;
     }
-  | { kind: "assistant_error"; error: string }
+  | { kind: "assistant_error"; error: string; errorDetail?: string }
   | { kind: "prompt_started"; uuid: string; turnId?: string }
   | {
       kind: "rate_limit";
@@ -226,6 +226,8 @@ export type AgentOutput =
       fast: boolean;
       permissionDenials: number;
       terminalReason: string | null;
+      errorDetail?: string;
+      apiErrorStatus?: number;
     };
 
 export interface CommandCache {

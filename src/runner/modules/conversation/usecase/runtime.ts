@@ -112,7 +112,7 @@ export type RuntimeSignal = { conversationId: string } & (
   | { type: "event"; event: StoredEvent }
   | { type: "turnEnded"; startSeq: number; endSeq: number; subtype: string }
   | { type: "runStateChanged"; previous: RunState; current: RunState }
-  | { type: "stopped"; reason: string; previousRunState?: RunState }
+  | { type: "stopped"; reason: string; previousRunState?: RunState; detail?: string }
   | { type: "inputRecorded"; seq: number; eventType: string }
   | { type: "backgroundTasksChanged"; previous: number; current: number }
   | { type: "delta"; text: string }
@@ -249,7 +249,7 @@ type Execution = Pick<OpenParams, "model" | "permissionMode" | "provider"> & {
   end: () => void;
   intent: StopIntent | null;
   rate: RateLimit | null;
-  assistantError: string | null;
+  assistantError: Extract<AgentOutput, { kind: "assistant_error" }> | null;
   startSeq: number;
   question?: {
     request: QuestionRequest;
@@ -424,6 +424,7 @@ export class ConversationRuntime {
           type: "stopped",
           conversationId: id,
           reason: event.payload.reason,
+          ...(event.payload.detail === undefined ? {} : { detail: event.payload.detail }),
           ...(event.payload.previous_run_state
             ? { previousRunState: event.payload.previous_run_state }
             : {}),
@@ -1662,7 +1663,7 @@ export class ConversationRuntime {
       return;
     }
     if (output.kind === "assistant_error") {
-      execution.assistantError = output.error;
+      execution.assistantError = output;
       return;
     }
     if (output.kind === "context_usage") {
@@ -1686,6 +1687,8 @@ export class ConversationRuntime {
       return;
     }
     if (output.kind === "turn_end") {
+      const assistantError = execution.assistantError;
+      execution.assistantError = null;
       if (this.closing) {
         execution.end();
         return;
@@ -1706,7 +1709,25 @@ export class ConversationRuntime {
         execution.end();
         return;
       }
-      const stop = classifyStop(output, execution.rate, execution.assistantError, execution.intent);
+      const stop = classifyStop(
+        output,
+        execution.rate,
+        assistantError?.error ?? null,
+        execution.intent,
+      );
+      if (stop.stopped?.reason === "api_error") {
+        const message = output.errorDetail || assistantError?.errorDetail || assistantError?.error;
+        const status = output.apiErrorStatus == null ? undefined : `HTTP ${output.apiErrorStatus}`;
+        const detail = [message, status].filter(Boolean).join("\n");
+        if (detail)
+          stop.stopped.detail = detail
+            .replace(/\b(Bearer\s+)[\w.~/+=*-]+/gi, "$1[REDACTED]")
+            .replace(
+              /\b((?:x-api-key|api[_-]key|access[_-]token)"?\s*[:=]\s*"?)[^\s",&]+/gi,
+              "$1[REDACTED]",
+            )
+            .replace(/\bsk-[\w*-]+/g, "[REDACTED]");
+      }
       const autoClosed: { value: AutoClosed | null } = { value: null };
       const records = this.record(
         id,

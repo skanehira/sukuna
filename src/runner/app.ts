@@ -348,6 +348,7 @@ export async function startRunnerApp(options: {
             ? { issue_id: runtime.store.get(signal.conversationId)?.issueId ?? undefined }
             : {}),
           message: `会話が止まりました: ${signal.reason}`,
+          ...(signal.reason === "api_error" && signal.detail ? { error: signal.detail } : {}),
         });
     });
     const gh = createGhRunner(env.ghScript);

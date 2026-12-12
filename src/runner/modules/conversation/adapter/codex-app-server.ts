@@ -940,7 +940,12 @@ class CodexSession implements AgentSession {
         return;
       }
     }
-    for (const output of mapper.map(event, this.outputTurnId)) this.queue.push(output);
+    for (const output of mapper.map(event, this.outputTurnId))
+      this.queue.push(
+        "errorDetail" in output && output.errorDetail
+          ? { ...output, errorDetail: this.errorMessage(output.errorDetail) }
+          : output,
+      );
     if (event.method === "turn/completed" && this.outputTurnId === event.params.turn.id) {
       this.outputTurnId = undefined;
       this.turnId = undefined;
