@@ -168,6 +168,74 @@ input, textarea, select { color:var(--ink); }
    中央に置くと、英字の小文字の見た目の中心より上にずれて見える */
 .tr-psq { display:inline-block; width:8px; height:8px; border-radius:2px; background:var(--pc); vertical-align:-1px; }
 .bd:focus-within .bd-card.bd-cur { outline:2px solid var(--accent); outline-offset:1px; border-color:var(--line); }
+/* キーの割り当て。青いキートップはプレフィックスと一緒に変わる。 */
+.km { flex:1; min-height:0; overflow:auto; padding:0 16px 12px; font-size:14px; line-height:1.5; }
+.km :is(button,input) { font:inherit; color:inherit; }
+.km :is(button,input):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.km :is(button,input):disabled { opacity:.8; cursor:default; }
+.km :is(.km-code,input:not([type=search])), .km-keys kbd { font-family:"JetBrains Mono",ui-monospace,monospace; font-size:13px; }
+.km-row, .km-keys, .km-keys span { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.km-keys { gap:4px 12px; }
+.km-keys span { gap:5px; }
+.km-keys small { color:var(--muted); font-size:12px; }
+.km-keys kbd { display:inline-flex; align-items:center; justify-content:center; min-width:26px; height:25px; padding:0 7px; background:var(--surface); border:1px solid #cdd2dc; border-bottom-width:2px; border-radius:5px; color:var(--ink); font-weight:600; }
+.km-keys kbd.km-lead { border-color:#a4adf5; color:#3540b7; background:#eef0ff; }
+.km :is(.km-muted,small) { color:var(--muted); font-size:12px; font-weight:500; }
+.km .km-btn { display:inline-flex; align-items:center; justify-content:center; font-size:13px; font-weight:500; border:1px solid var(--line); border-radius:6px; padding:4px 12px; min-height:30px; background:var(--surface); gap:6px; }
+.km .km-btn:hover { background:var(--ground); border-color:var(--accent); }
+.km .km-apply, .km .km-apply:hover { color:white; background:var(--accent); border-color:var(--accent); }
+.km .km-cancel { font-size:13px; padding:4px 8px; }
+.km .km-cancel:hover { text-decoration:underline; }
+.km-prefix { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; background:var(--ground); border-radius:8px; margin:8px 0 16px; }
+.km-prefix .km-row>strong { font-size:15px; }
+.km-prefix .km-row>small { font-size:13px; }
+.km-prefix .km-keys kbd { height:30px; min-width:32px; padding:0 12px; font-size:14px; }
+.km-prefix .km-example { gap:8px; font-size:13px; color:var(--muted); }
+.km .km-tabs { display:flex; gap:4px 16px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+.km .km-tabs button { font-size:14px; line-height:26px; padding:0 4px 8px; color:var(--muted); font-weight:500; border-bottom:2px solid transparent; margin-bottom:-1px; }
+.km .km-tabs button:is([aria-selected=true],:hover) { color:var(--accent); border-color:var(--accent); font-weight:700; }
+.km-tools { padding:12px 0; gap:12px; }
+.km-search { display:flex; flex:1; min-width:min(100%,12rem); max-width:26rem; gap:8px; align-items:center; padding:4px 8px; color:var(--muted); border:1px solid #cdd2dc; border-radius:6px; }
+.km .km-search input { outline:none; width:100%; min-width:0; font-size:13px; height:24px; color:var(--ink); background:transparent; }
+.km-search input::placeholder { color:var(--muted); }
+.km-search:focus-within { outline:2px solid var(--accent); }
+.km-search kbd { padding:0 5px; font-size:12px; background:var(--ground); border:1px solid var(--line); border-radius:4px; }
+.km-grid { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1.05fr) 60px; align-items:center; gap:4px 16px; text-align:left; padding:8px 12px; overflow-wrap:anywhere; }
+.km-head { background:var(--ground); font-size:12px; font-weight:500; color:var(--muted); position:sticky; top:0; z-index:1; }
+.km-entry { border-bottom:1px solid var(--line); }
+.km-entry .km-grid { width:100%; min-height:44px; }
+.km-entry .km-grid:hover { background:var(--ground); }
+.km-entry .km-grid:focus-visible { outline-offset:-2px; }
+.km-entry.km-active { background:#f6f7ff; border-left:3px solid var(--accent); }
+.km-entry .km-label { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; font-weight:500; }
+.km-entry .km-label small { color:var(--accent); }
+.km .km-code { color:#50586c; white-space:pre-wrap; }
+.km .km-edit { justify-self:end; color:var(--muted); font-size:13px; font-weight:500; }
+.km :is(.km-active,button:hover,button:focus-visible) .km-edit { color:var(--accent); }
+.km-entry .km-grid:disabled { opacity:1; }
+.km-entry .km-grid:disabled .km-edit { visibility:hidden; }
+.km .km-editor { padding:4px 12px 12px; flex:1 1 100%; }
+.km .km-editor input { flex:1; min-width:9rem; border-radius:6px; padding:6px 8px; background:white; border:1px solid var(--accent); }
+.km .km-editor p { margin:8px 0 0; font-size:13px; }
+.km .km-error { color:var(--wait); font-weight:600; }
+.km .km-empty { padding:24px 0; color:var(--muted); text-align:center; }
+@container (width < 44rem) {
+  .km { padding:0 12px 12px; }
+  .km .km-tabs { gap:4px 12px; }
+  .km .km-tabs button { padding:4px 0; font-size:13px; }
+  .km-grid { grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; }
+  .km-grid .km-keys { grid-row:2; }
+  .km-grid .km-code { grid-row:3; font-size:12px; }
+  .km .km-edit { grid-column:2; grid-row:1/3; }
+  .km-head { display:none; }
+  .km-prefix { padding:12px; margin-bottom:8px; }
+  .km .km-editor input { flex-basis:100%; }
+}
+@container (width < 34rem) {
+  .km-shortcuts { display:none; }
+  .km .km-search { flex-basis:100%; }
+  .km .km-tools small { margin-left:0; margin-right:auto; }
+}
 </style>
 <script>
 tailwind.config = { theme: { extend: {
@@ -706,6 +774,164 @@ function harnessVersionRow(repository, { harness, refreshHarness, edit }) {
     </span>,
   });
 }
+/* キーの割り当て。スケッチでは場面ごとに代表的な操作を抜粋する。 */
+const KEY_EXAMPLES = {
+  通常操作: { 会話を始める: "<Leader>n", 会話とスレッドの一覧: "<Leader>b", 一覧を開く: "<Leader>h", 左のツリーを開閉する: "<Leader>m", ワークスペースを選ぶ: "<Leader>w", 入力欄を開く: "i a", タイムラインを開く: "<Leader>t", ターミナルを開く: "<Leader>g", 質問をすべて送る: "<Leader>sq", 右のウィンドウを閉じる: "q" },
+  範囲選択: { 選んだ箇所に質問する: "<Leader>q", 選んだ箇所に指示する: "<Leader>c", "GitHub に投稿する": "<Leader>sg" },
+  入力欄: { 送る: "<CR>", すぐ送る: "<C-CR> <A-CR>", 前の項目: "<Up>", 次の項目: "<Down>" },
+  添付画像: { 前の画像: "h", 次の画像: "l", 画像を外す: "d", 画像を開く: "<CR>" },
+  補完: { 候補を入れる: "<CR> <Tab>", 次の候補: "<C-n> <Down>", 前の候補: "<C-p> <Up>" },
+  日本語入力: { 日本語入力を切り替える: "<C-j>", 変換する: "<Space>", 確定する: "<CR>" },
+  画像表示: { 次の画像か図を出す: "L", 前の画像か図を出す: "H", 画像を閉じる: "<Esc> q" },
+  ターミナル入力: { "Normal モードに戻る": "<C-]>" },
+};
+const KM_PREFIX = "プレフィックス";
+const KEY_DEFAULTS = { [KM_PREFIX]: "<Space>", ...Object.assign({}, ...Object.values(KEY_EXAMPLES)) };
+const kmCount = (conf) => Object.keys(KEY_DEFAULTS).filter((name) => conf[name] !== KEY_DEFAULTS[name]).length;
+const kmTokens = (s) => s.match(/<[^<>\s]+>|[^\s]/gu) || [];
+const kmKey = (k) => k.replace(/^<(.+)>$/, "$1").replace(/^C-/, "Ctrl+").replace(/^A-/, "Alt+").replace(/\bCR$/, "Enter").replace(/^Up$/, "↑").replace(/^Down$/, "↓");
+const prefixLabel = (conf) => kmKey(conf[KM_PREFIX] ?? "<Space>");
+const kmLabel = (raw, prefix) => kmTokens(raw).map((k) => k === "<Leader>" ? prefix : kmKey(k)).join(" ");
+function KeySequence({ raw, prefix, lead = false }) {
+  if (!raw) return <span className="km-muted">未割り当て</span>;
+  return <span className="km-keys">{raw.split(/\s+/).map((seq, i) =>
+    <React.Fragment key={i}>{i > 0 && <small>または</small>}
+      <span>{kmTokens(seq).map((k, j) => <React.Fragment key={j}>{j > 0 && <small aria-label="次に">→</small>}
+        <kbd className={lead || k === "<Leader>" ? "km-lead" : ""}>{k === "<Leader>" ? prefix : kmKey(k)}</kbd>
+      </React.Fragment>)}</span>
+    </React.Fragment>)}</span>;
+}
+const kmConfirm = "「,」は Vim の逆方向の繰り返しに使われています。プレフィックスにしますか?";
+const kmError = "プレフィックスは 1 打で指定してください";
+function KeymapSettings({ conf, setConf, demo, back, setMode, onFocus }) {
+  const [group, setGroup] = useState(demo?.group ?? "通常操作");
+  const [query, setQuery] = useState(demo?.query ?? "");
+  const [editing, setEditing] = useState(demo?.editing);
+  const [draft, setDraft] = useState(demo?.draft ?? "");
+  const [error, setError] = useState(demo?.error);
+  const [ask, setAsk] = useState(demo?.ask);
+  const host = useRef(null), search = useRef(null), edit = useRef(null);
+  const current = prefixLabel(conf);
+  const value = draft.trim().replace(/\s+/g, " ");
+  const validPrefix = editing === KM_PREFIX && kmTokens(value).length === 1 && !error;
+  const prefix = validPrefix ? kmKey(value) : current;
+  const names = Object.keys(KEY_EXAMPLES);
+  const rows = Object.keys(KEY_EXAMPLES[group]).filter((n) =>
+    [n, conf[n], kmLabel(conf[n], current)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const lastEdit = useRef(null);
+  const refocus = (name) => {
+    const items = [...(host.current?.querySelectorAll("[data-km]") ?? [])];
+    (items.find((item) => item.dataset.km === name) || items[1] || search.current)?.focus();
+  };
+  useLayoutEffect(() => {
+    setMode(editing && !ask ? "INSERT" : "NORMAL");
+    if (ask) host.current?.querySelector('[aria-label="確認"] .km-apply')?.focus();
+    else if (editing) edit.current?.focus();
+    else { if (lastEdit.current !== false) refocus(lastEdit.current); lastEdit.current = null; }
+  }, [editing, ask, group]);
+  const start = (name) => { setError(""); setEditing(name); setDraft(conf[name]); };
+  const finish = () => { setEditing(null); setAsk(null); setError(""); lastEdit.current = editing; };
+  const leave = (e) => {
+    if ((!editing && !ask) || !e.relatedTarget || e.currentTarget.contains(e.relatedTarget)) return;
+    finish(); lastEdit.current = false;
+  };
+  const save = (yes = false) => {
+    if (editing === KM_PREFIX) {
+      if (kmTokens(value).length !== 1) return setError(kmError);
+      if (/^(?:[1-9]|<Esc>|<C-\[>|<C-w>|<Leader>)$/.test(value)) return setError(`この場面では使えないキーです: ${value}`);
+      if (value === "," && conf[editing] !== value && !yes) return setAsk(kmConfirm);
+    } else if (value && new Set(value.split(" ")).size !== value.split(" ").length) return setError("同じ欄でキーが重なっています");
+    setConf((c) => ({ ...c, [editing]: value })); finish();
+  };
+  const answer = (yes) => {
+    if (!yes) return finish();
+    if (editing) return save(true);
+    setConf((c) => ({ ...c, ...KEY_DEFAULTS })); finish();
+  };
+  const choose = (name) => { setGroup(name); setQuery(""); setEditing(null); setError(""); };
+  const keydown = (e) => {
+    if (e.nativeEvent.isComposing || e.metaKey || e.altKey) return;
+    const stop = () => { e.preventDefault(); e.stopPropagation(); };
+    if (ask) { if (!["Tab", "Enter", " "].includes(e.key)) { stop(); answer(e.key === "y"); } return; }
+    if (editing) {
+      if (isEsc(e)) { stop(); finish(); }
+      else if (e.key === "Enter" && e.target === edit.current) { stop(); save(); }
+      return;
+    }
+    if (e.target === search.current) {
+      if (isEsc(e) || e.key === "Enter" || e.key === "ArrowDown") { stop(); if (isEsc(e)) setQuery(""); if (!isEsc(e) && rows.length) refocus(rows[0]); else if (isEsc(e)) requestAnimationFrame(() => refocus()); }
+      return;
+    }
+    if (e.ctrlKey) return;
+    if (e.key === "-") { stop(); back(); }
+    if (e.key === "/") { stop(); search.current.focus(); }
+    const dir = {h:-1, l:1, ArrowLeft:-1, ArrowRight:1}[e.key];
+    if (dir) { stop(); const next = names[(names.indexOf(group) + dir + names.length) % names.length]; choose(next); }
+    const items = [...host.current.querySelectorAll("[data-km]")], i = items.indexOf(e.target);
+    const step = {j:1, k:-1, ArrowUp:-1, ArrowDown:1}[e.key];
+    if (step) { stop(); items[Math.min(items.length - 1, Math.max(0, i < 0 ? 1 : i + step))]?.focus(); }
+    if ((e.key === "i" || e.key === "a") && i >= 0) { stop(); start(e.target.dataset.km); }
+  };
+  const prompt = <div className="km-row" role="alertdialog" aria-label="確認">
+    <strong>{ask}</strong><button className="km-btn km-apply" onClick={() => answer(true)}>はい (y)</button>
+    <button className="km-btn" onClick={() => answer(false)}>いいえ (n)</button>
+  </div>;
+  const editor = <div className="km-editor" data-sketch-change="keys-edit:割り当てを編集">
+    {ask ? prompt : <>
+      <div className="km-row">
+        <input ref={edit} aria-label={editing + "の設定値"} aria-invalid={!!error} value={draft} spellCheck={false}
+          onChange={(e) => { setDraft(e.target.value); setError(""); }} />
+        <button className="km-btn km-apply" onClick={() => save()}>保存</button>
+        <button className="km-cancel" onClick={finish}>キャンセル</button>
+      </div>
+      {error && <p className="km-error" role="alert">{error}</p>}
+      <p className="km-muted">{editing === KM_PREFIX ? "1 打を指定します。例　<Space>　,　<C-b>" :
+        ((group === "通常操作" || group === "範囲選択") ? "<Leader> は共通のキー、<Space> は常に Space。 " : "") + "複数の割り当ては空白で区切り、空欄で解除します。"}</p>
+    </>}
+  </div>;
+  const busy = !!(editing || ask);
+  return <div className="km" ref={host} onBlur={leave} onKeyDown={keydown} onFocus={onFocus} data-sketch-change="keys:キーの割り当て">
+    <div className="km-prefix">
+      <div className="km-row"><strong>共通のプレフィックス</strong>
+        <KeySequence raw={validPrefix ? value : conf[KM_PREFIX]} lead />
+        {editing !== KM_PREFIX && <button className="km-btn" data-km={KM_PREFIX} disabled={busy} onClick={() => start(KM_PREFIX)}>変更</button>}
+      </div>
+      <div className="km-row km-example"><small>青いキーが連動します</small>
+        <code className="km-code">{"<Leader>n"}</code>＝<KeySequence raw="<Leader>n" prefix={prefix} />
+      </div>
+      {editing === KM_PREFIX && editor}
+    </div>
+    <div className="km-tabs" role="tablist" aria-label="使う場面">
+      {names.map((n) => <button role="tab" key={n} disabled={busy} aria-selected={n === group} onClick={() => choose(n)}>{n}</button>)}
+    </div>
+    <div className="km-row km-tools">
+      <label className="km-search">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+        <input ref={search} type="search" aria-label="操作名かキーで検索" placeholder="操作名かキーで検索" disabled={busy} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <kbd>/</kbd>
+      </label>
+      <small className="ml-auto" role="status">変更した項目　{kmCount(conf)} 件</small>
+      <button className="km-btn" disabled={busy || !kmCount(conf)} onClick={() => setAsk("プレフィックスとすべてのキーの割り当てを既定に戻しますか?")}>すべて既定に戻す</button>
+    </div>
+    {ask && !editing && <div className="km-prefix">{prompt}</div>}
+    <div className="km-grid km-head"><span>操作</span><span>実際に押すキー</span><span>設定値（Vim 記法）</span></div>
+    {rows.map((name) => {
+      const active = editing === name, raw = active ? value : conf[name];
+      const content = <>
+        <span className="km-label">{name}{conf[name] !== KEY_DEFAULTS[name] && <small>変更済み</small>}</span>
+        <KeySequence raw={raw} prefix={prefix} />
+        <span className={active ? "km-muted" : "km-code"}>{active ? "保存前のプレビュー" : raw || "—"}</span>
+        <span className="km-edit">{active ? "編集中" : "編集"}</span>
+      </>;
+      return <div key={name} className={"km-entry" + (active ? " km-active" : "")}>
+        {active ? <><div className="km-grid">{content}</div>{editor}</> :
+          <button disabled={busy} className="km-grid" data-km={name} onClick={() => start(name)}>{content}</button>}
+      </div>;
+    })}
+    {!rows.length && <p className="km-empty">「{group}」に一致する操作がありません。検索する文字を変えてください。</p>}
+  </div>;
+}
+
 const settingsOf = (paused, conf, ui) => {
   const row = (name) => fieldLines(name, conf[name], "conf", ui);
   return [
@@ -714,9 +940,11 @@ const settingsOf = (paused, conf, ui) => {
     /* ハーネスの 2 行 (features/harness.md「設定の画面」)。版の行は書き換えられない */
     ...row("ハーネス"), harnessVersionRow(conf.ハーネス, ui),
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
-    kv("キーの割り当て", "既定のまま", { of: "field" }),
-    { k: "action", t: "キーの割り当てを既定に戻す", act: "resetKeymap" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
+    { k: "head", t: "キーの割り当て", change: "keymap:設定から開く" },
+    kv("プレフィックス", prefixLabel(conf), { of: "field" }),
+    kv("変更した項目", `${kmCount(conf)} 件`, { of: "field" }),
+    { k: "action", t: "キーの割り当てを開く", act: "keymap" },
     ...(!conf.名前 ? [{ k: "note", t: "プロジェクトはまだありません" }, { k: "action", t: "プロジェクトを登録する", act: "project" }] : [
     { k: "head", t: "プロジェクト " + conf.名前 },
     ...row("ワークスペース").map((l) => ({ ...l, change: "ws:所属先の変更" })),
@@ -768,7 +996,12 @@ function linesOf(v, ctx) {
       ...ctx.threads.filter(() => ctx.inSpace("shop-api")).map((t) => ({ k: "row", cols: [`スレッド: ${t.text}`, t.done ? "終了" : "進行中", "shop-api", "いま"], thread: t.id })),
       { k: "note", t: "閉じた会話は、開くと読めます。続きを書いて送ると再開し、一覧に戻ります。" },
     ];
-    case "help": return HELP;
+    case "help": {
+      const prefix = prefixLabel(ctx.conf);
+      const rows = HELP.map((l) => l.k !== "key" ? l : { ...l, cols: [l.cols[0].replaceAll("Space ", prefix + " "), ...l.cols.slice(1)] });
+      rows.splice(2, 0, { k: "note", t: `プレフィックスは「${prefix}」です。:set の「キーの割り当てを開く」で変更できます。`, change: "keymap:現在のプレフィックス" });
+      return rows;
+    }
     case "settings": return settingsOf(ctx.paused, ctx.conf, ctx.fieldUi);
     case "issueForm": return [
       ...fieldLines("プロジェクト", ctx.project, null, ctx.fieldUi),
@@ -1929,7 +2162,7 @@ function WorkspaceName({ name, index }) {
   </span>;
 }
 
-function WorkspacePicker({ names, selected, menu, show, choose, cancel, register = false, initialFocus = false }) {
+function WorkspacePicker({ alias, names, selected, menu, show, choose, cancel, register = false, initialFocus = false }) {
   const [text, setText] = useState(""), [error, setError] = useState("");
   const host = useRef(null);
   useLayoutEffect(() => {
@@ -1960,7 +2193,7 @@ function WorkspacePicker({ names, selected, menu, show, choose, cancel, register
   return <div ref={host} className="relative text-[13px]" onKeyDown={keys} data-sketch-change="ws:表示先の選択">
     <div className="flex justify-between mb-1.5 text-[12px] text-muted">
       <span className={register ? "font-bold text-ink" : ""}>{register ? "登録先のワークスペース" : "ワークスペース"}</span>
-      {!register && <span className="font-mono">Space w</span>}
+      {!register && <span className="font-mono">{alias}</span>}
     </div>
     <button className={`w-full h-9 flex items-center justify-between px-2 rounded-md border bg-surface font-bold ${menu || initialFocus ? "border-accent" : "border-line"}`}
       aria-expanded={!!menu} onClick={() => menu ? cancel() : show("list")}>
@@ -2072,7 +2305,10 @@ function PC() {
   /* 会話を閉じる前の確認のモーダル ({ go, title, from, items, working })。from は dd を押したウィンドウで、会話で Space z を押したときは null (conversation-lifecycle.md「閉じる前の確認」) */
   const [closeAsk, setCloseAsk] = useState(() => once("pc.closeAsk"));
   const hidden = [...closed, ...gone];
-  const [conf, setConf] = useKept("pc.conf2", CONF0);
+  const [savedConf, setConf] = useKept("pc.conf2", CONF0);
+  const conf = { ...KEY_DEFAULTS, ...savedConf };
+  const [keyDemo] = useState(() => once("pc.keyDemo"));
+  const keymap = v.s === "settings" && v.keys;
   const [form, setForm] = useKept("pc.form2", FORM0);
   /* 値の欄。fieldEdit はその場の文字の欄で書いている欄 ({ field, text })、fieldOpen は選択肢を開いている欄の名前、fieldAt は最初にカーソルを置く欄 */
   const [fieldEdit, setFieldEdit] = useState(() => once("pc.fieldEdit"));
@@ -2148,7 +2384,7 @@ function PC() {
     setRegistration({ target: name }); setPathText(registration?.path ?? "");
     ask("パス", { text: registration?.path ?? "" });
   };
-  const workspacePicker = <WorkspacePicker names={spaces} selected={space} menu={spaceMenu} show={setSpaceMenu}
+  const workspacePicker = <WorkspacePicker alias={kmLabel(conf["ワークスペースを選ぶ"], prefixLabel(conf))} names={spaces} selected={space} menu={spaceMenu} show={setSpaceMenu}
     choose={changeSpace} cancel={() => { setSpaceMenu(null); views.current[focus]?.focus(); }} />;
   const waitingShown = Boolean(waiting) && isWorking(v);
   const chat = isChat(v), working = (isWorking(v) && !waitingShown) || (chatWorking && v.s === "conv");
@@ -2384,6 +2620,7 @@ function PC() {
     else if (name === "halt") { /* 何もしない (プロトタイプ) */ }
     else if (name === "reopen") { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: false } : x))); }
     else if (a === "pause") { setPaused((p) => !p); }
+    else if (a === "keymap") open({ s: "settings", keys: true });
     else if (a === "refreshHarness") refreshHarness();
     else if (name === "newconv") { open({ s: "conv", project: arg || project, conv: 0 }); if (!a.endsWith(":main")) setRight(null); }
     else if (name === "worktree") setWt(arg);
@@ -2675,8 +2912,8 @@ function PC() {
     }
     if (viewer) { e.preventDefault(); e.stopPropagation(); if (e.nativeEvent?.isComposing) return; if (e.ctrlKey && e.key === "n") setViewer((x) => ({ ...x, k: Math.min(x.k + 1, x.n) })); else if (e.ctrlKey && e.key === "p") setViewer((x) => ({ ...x, k: Math.max(x.k - 1, 1) })); else if (isEsc(e) || e.key === "q") setViewer(null); return; }
   };
-  /* Space に続くキーの候補を出すために、押されたキーを見る */
-  const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === " " && idle ? " " : "") : lead.current === " " && k === "s" ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
+  const leadKey = prefixLabel(conf) === "Space" ? " " : prefixLabel(conf);
+  const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === leadKey && idle ? " " : "") : lead.current === " " && k === "s" ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
   /* 入力欄とコマンド欄は自分でフォーカスを取る。それ以外は、操作中のウィンドウへ戻す */
   useEffect(() => {
     if (mode === "COMMAND" || resumePicker || spaceMenu || (registration && !pathEntry)) return;
@@ -2753,12 +2990,15 @@ function PC() {
           <div className="shrink-0 p-3 border-b border-line z-20">{workspacePicker}</div>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
         </section>}
-        <Frame edge={treeOpen ? true : "bare"} change={treeOpen ? undefined : "tree-toggle:ツリーの幅まで広がる"} dark={v.s === "terminal"} title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0 flex items-center gap-3">
+        <Frame edge={treeOpen ? true : "bare"} change={treeOpen ? undefined : "tree-toggle:ツリーの幅まで広がる"} dark={v.s === "terminal"} title={mainTitle} focused={focus === "main"} sub={keymap ? null : sub}
+          heading={keymap ? <span className="inline-flex items-center gap-3 text-[14px]"><button onClick={back} className="text-muted font-medium hover:underline">‹ 設定</button><span className="text-muted font-normal">/</span>キーの割り当て</span> : null}
+          right={keymap ? <span className="km-shortcuts text-[12px] font-medium text-muted pr-2">h / l　場面の切り替え　　j / k　移動　　Enter　編集</span> : v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0 flex items-center gap-3">
           {wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}
           <button data-sketch-change="conversation-provider:設定を開く" onClick={() => setProviderMenu({})} className="rounded px-2 py-1 hover:bg-raised text-ink">会話の設定</button>
         </span> : null}>
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
-            {v.s === "terminal"
+            {keymap ? <KeymapSettings conf={conf} setConf={setConf} demo={keyDemo} back={back} setMode={setMode} onFocus={() => setFocus("main")} />
+              : v.s === "terminal"
               ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
               : v.s === "home" && !projectsHere.length ? <div data-sketch-change="ws:空の一覧" className="text-center mt-24 text-sm">
                 <b>{space}</b><p className="text-muted my-3">プロジェクトはまだありません</p>
@@ -2822,8 +3062,8 @@ function PC() {
       )}
       {leader && (
         <div className="border-t border-line bg-raised px-3 py-1 text-[12px] grid gap-x-4 gap-y-0.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(11rem, 1fr))" }} role="status">
-          <span className="col-span-full font-mono font-bold text-accent">{leader === " " ? "Space" : "Space " + leader.trim()}</span>
-          {WHICH[leader].map(([k, d, c]) => <span key={k} {...(c ? { "data-sketch-change": c } : {})}><span className="font-mono text-ink">{k}</span><span className="text-muted ml-1">{d}</span></span>)}
+          <span className="col-span-full font-mono font-bold text-accent" data-sketch-change="keymap:押したキー">{prefixLabel(conf)}{leader.trim() && " " + leader.trim()}</span>
+          {(WHICH[leader] || []).filter(([k]) => v.s !== "home" || ["f", "n", "b", "o", "g", "h", "u", "w", "m"].includes(k)).map(([k, d, c]) => <span key={k} {...(c ? { "data-sketch-change": c } : {})}><span className="font-mono text-ink">{k}</span><span className="text-muted ml-1">{d}</span></span>)}
         </div>
       )}
       {viewer && (
@@ -3448,7 +3688,7 @@ const POLICY = [
   ["スマホ", "一覧を起点にし、全幅の行 (56px) を区切り線で分ける。タップ領域は 44px 以上。自分の発言は選択色の吹き出し、AI の発言は左に帯。選択肢は選んでから「答える」で送る。承認と merge の許可はすぐに実行し、AI の停止と送った返事は 5 秒のあいだ取り消せる"],
 ];
 const PAGES = {
-  "PC": () => <><p className="text-[12px] text-muted mb-2">会話と文書は Vim のバッファ、ほかは部品のウィンドウ。Space で続けて押せるキー、:h でキーの一覧。:404 :offline :loading :crash でエラー・接続切れ・読み込みの表示を確かめられる。</p><PC /></>,
+  "PC": () => <><p className="text-[12px] text-muted mb-2">会話と文書は Vim のバッファ、ほかは部品のウィンドウ。プレフィックス（既定は Space）で続けて押せるキー、:h でキーの一覧。:404 :offline :loading :crash でエラー・接続切れ・読み込みの表示を確かめられる。</p><PC /></>,
   "スマホ": () => <Phone />,
   "画面一覧": () => <Table head={["端末", "画面", "内容", "関連 US / UC"]} rows={SCREENS} />,
   "ユーザーフロー": () => <div className="space-y-8">{FLOWS.map((f) => <div key={f.t}><h3 className="font-bold text-lg">{f.t}</h3><p className="my-1">{f.d}</p><p className="text-[12px] text-muted mb-3">関連: {f.us}</p><div className="flex flex-wrap items-center gap-2 text-sm">{f.s.map((x, n) => <React.Fragment key={n}><span className="border border-line px-3 py-2">{x}</span>{n < f.s.length - 1 && <span aria-hidden="true">→</span>}</React.Fragment>)}</div></div>)}</div>,
@@ -3483,6 +3723,10 @@ const MSG_LOG_DEMO = [
   { at: "15:55:48", kind: "error", t: "コマンド :mesages はありません。:h で一覧を見られます" },
 ];
 const QUEUE_DEMO = [{ id: 1, text: "BOM 付きのときも確かめて" }, { id: 2, text: "終わったらテストの件数を教えて" }];
+const keysScreen = (demo = {}, values = {}) => pc({ s: "settings", keys: true }, null, {
+  hist: [{ s: "home" }, { s: "settings" }, { s: "settings", keys: true }],
+  once: { "pc.keyDemo": demo }, keep: { "pc.conf2": { ...CONF0, ...values } },
+});
 const SKETCH_VIEWS = {
   "pc-home": pc({ s: "home" }),
   "pc-home--workspaces": pc({ s: "home" }, null, { keep: { "pc.members": { "notes-cli": "個人開発" } }, once: { "pc.spaceMenu": "list" } }),
@@ -3568,7 +3812,15 @@ const SKETCH_VIEWS = {
   "pc-terminal--normal": pc({ s: "terminal", tab: 0 }, null, { keep: { "pc.termDemo": true } }),
   "pc-terminal--visual": pc({ s: "terminal", tab: 0 }, null, { keep: { "pc.termDemo": "visual" } }),
   "pc-help": pc({ s: "help", tab: 0 }),
+  "pc-help--prefix": pc({ s: "help", tab: 0 }, null, { keep: { "pc.conf2": { ...CONF0, プレフィックス: "," } } }),
+  "pc-home--prefix": pc({ s: "home" }, null, { keep: { "pc.conf2": { ...CONF0, プレフィックス: "," } }, once: { "pc.leader": " " } }),
   "pc-settings": pc({ s: "settings", tab: 0 }),
+  "pc-settings--keys": keysScreen(),
+  "pc-settings--keys-search": keysScreen({ group: "入力欄", query: "送る" }),
+  "pc-settings--keys-changed": keysScreen({}, { "会話を始める": "<Leader>N <Space>T" }),
+  "pc-settings--keys-edit": keysScreen({ editing: "会話を始める", draft: "<Leader>N <Space>T" }, { プレフィックス: "," }),
+  "pc-settings--prefix-confirm": keysScreen({ editing: KM_PREFIX, draft: ",", ask: kmConfirm }),
+  "pc-settings--prefix-error": keysScreen({ editing: KM_PREFIX, draft: "jk", error: kmError }),
   "pc-settings--harness-updating": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { result: "pending" } } }),
   "pc-settings--harness-updated": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { updated: true, result: "updated" } } }),
   "pc-settings--harness-latest": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { result: "latest" } } }),
