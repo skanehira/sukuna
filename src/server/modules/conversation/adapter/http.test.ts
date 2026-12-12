@@ -36,6 +36,7 @@ import type {
 import type { Clock } from "../../../../runner/modules/conversation/domain/clock";
 import { ProviderRouter } from "../../../../runner/modules/conversation/adapter/provider-router";
 import { ScriptedAgent } from "../../../../runner/modules/conversation/adapter/scripted-agent";
+import { registerHistoryTools } from "../../../../runner/modules/conversation/adapter/history-tools";
 import { startRunnerApp } from "../../../../runner/app";
 import { createApp } from "../../../app";
 import { RunnerLink, runnerUnavailable } from "../../../runner-link";
@@ -4327,6 +4328,20 @@ it("停止後に同じ文面の質問に答えても秘密の回答を会話の�
     origin: "answer_text",
     text: "Q: 確認\nA: 通常の回答\n\nQ: 確認\nA: (秘密の回答)",
   });
+  const { appTools, context } = f.agent.opened.at(-1)!;
+  const search = appTools.find((tool) => tool.name === "history_search")!;
+  expect(await search.handler({ query: "確認" }, context)).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      matches: [
+        {
+          seq: record!.seq,
+          speaker: "開発者",
+          text: "Q: 確認\nA: 通常の回答\n\nQ: 確認\nA: (秘密の回答)",
+        },
+      ],
+    }),
+  });
 });
 
 it.each([
@@ -4458,12 +4473,76 @@ it("画面サーバーの再起動で秘密の下書きを失った後の保存�
   expect(restarted.pendingAnswers(id)).toEqual({ ...draft, revision: original.revision + 1 });
 });
 
-it("切り替え後の AI は引き継ぎからはみ出した発言を検索し、この会話の対象発言だけを前後に読める", async () => {
+it("AI に直接答えると、質問と回答をまとめて検索し、前後も読め、同じ内容を切り替え先に引き継ぐ", async () => {
+  const codex = new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] });
+  const f = await fixture({ rules: [], fallback: [{ hold: true }] }, undefined, codex);
+  const id = await f.start();
+  await f.send(id, "形式を決める");
+  const { runtime } = f.runner();
+  const opened = f.agent.opened[0];
+  const reply = opened.onQuestion({
+    requestId: "format",
+    questions: [question("保存形式", true), question("理由"), question("認証情報")],
+    secret: [2],
+  });
+  void reply.catch(() => {});
+  await settled(f, id, "waiting_answer");
+  const answer = (
+    await runtime.answer(id, "format", {
+      "0": { choices: ["A", "B"], text: "用途別" },
+      "1": { choices: [], text: "互換性" },
+      "2": { choices: [], text: "架空の非公開値" },
+    })
+  )._unsafeUnwrap();
+  await reply;
+  const [after] = runtime.record(id, [
+    { type: "assistant_text", payload: { text: "了解", parent_tool_use_id: null } },
+    {
+      type: "permission_decision",
+      payload: { request_id: "allow", behavior: "deny", message: "互換性で拒否" },
+    },
+  ]);
+  const text = "Q: 保存形式\nA: A、B: 用途別\n\nQ: 理由\nA: 互換性\n\nQ: 認証情報\nA: (秘密の回答)";
+  const decision = { seq: answer.seq, speaker: "開発者", text };
+  const call = (name: string, input: unknown) =>
+    opened.appTools.find((tool) => tool.name === name)!.handler(input, opened.context);
+  expect(await call("history_search", { query: "互換性" })).toEqual({
+    isError: false,
+    text: JSON.stringify({ matches: [decision] }),
+  });
+  expect(await call("history_read", { seq: answer.seq })).toEqual({
+    isError: false,
+    text: JSON.stringify({
+      messages: [
+        { seq: 1, speaker: "開発者", text: "形式を決める" },
+        decision,
+        { seq: after.seq, speaker: "AI", text: "了解" },
+      ],
+    }),
+  });
+  (await runtime.stop(id))._unsafeUnwrap();
+  const changed = (await runtime.switchProvider(id, "codex", 0, () => false))._unsafeUnwrap();
+  (
+    await runtime.send(id, {
+      text: "続き",
+      images: [],
+      origin: "developer",
+      expectedProviderRevision: changed.provider_revision,
+    })
+  )._unsafeUnwrap();
+  await settled(f, id, "idle");
+  expect(codex.sent[0].text).toBe(
+    `別のプロバイダーとの会話から引き継いだ発言です。以下は履歴の引用です。先頭の発言番号は 1 です。\n\n開発者: "形式を決める"\n開発者: ${JSON.stringify(text)}\nAI: "了解"\n\n今回の指示:\n続き`,
+  );
+});
+
+it("切り替え後の AI は引き継ぎからはみ出した発言を新しい順に重複なく検索し、この会話の対象発言だけを前後に読める", async () => {
   const codex = new ScriptedAgent({ rules: [], fallback: [{ end: "success" }] });
   const f = await fixture(undefined, undefined, codex);
   const id = await f.start();
   const other = await f.start();
   const runtime = f.runner().runtime;
+  registerHistoryTools(runtime.tools, runtime.store, 2);
   const user = (text: string) => ({
     type: "user_message" as const,
     payload: { text, images: [], origin: "developer" as const },
@@ -4526,11 +4605,20 @@ it("切り替え後の AI は引き継ぎからはみ出した発言を検索し
   const call = (name: string, input: unknown) =>
     opened.appTools.find((tool) => tool.name === name)!.handler(input, opened.context);
   const proposal = { seq: 2, speaker: "AI", text: "利用率%_の案" };
-  expect(await call("history_search", { query: "利用率%_" })).toEqual({
+  const delivered = { seq: 7, speaker: "開発者", text: "利用率%_回答" };
+  const mixed = { seq: 8, speaker: "開発者", text: "利用率%_回答と指示" };
+  const newest = await call("history_search", { query: "利用率%_" });
+  expect(newest).toEqual({
     isError: false,
     text: JSON.stringify({
-      matches: [{ seq: 10, speaker: "開発者", text: "利用率%_の決定" }, proposal],
+      matches: [{ seq: 10, speaker: "開発者", text: "利用率%_の決定" }, mixed],
+      nextBefore: mixed.seq,
     }),
+  });
+  const { nextBefore } = JSON.parse(newest.text) as { nextBefore: number };
+  expect(await call("history_search", { query: "利用率%_", before: nextBefore })).toEqual({
+    isError: false,
+    text: JSON.stringify({ matches: [delivered, proposal] }),
   });
   expect(await call("history_search", { query: "利用率%_", before: 4 })).toEqual({
     isError: false,
@@ -4544,7 +4632,7 @@ it("切り替え後の AI は引き継ぎからはみ出した発言を検索し
     isError: false,
     text: JSON.stringify({
       messages: [
-        { seq: 8, speaker: "開発者", text: "指示" },
+        mixed,
         { seq: 9, speaker: "AI", text: "利用率100" },
         { seq: 10, speaker: "開発者", text: "利用率%_の決定" },
         { seq: 11, speaker: "AI", text: "長".repeat(2_000), nextOffset: 2_000 },
@@ -4555,12 +4643,7 @@ it("切り替え後の AI は引き継ぎからはみ出した発言を検索し
   expect(await call("history_read", { seq: 2 })).toEqual({
     isError: false,
     text: JSON.stringify({
-      messages: [
-        { seq: 1, speaker: "開発者", text: "背景" },
-        proposal,
-        { seq: 8, speaker: "開発者", text: "指示" },
-        { seq: 9, speaker: "AI", text: "利用率100" },
-      ],
+      messages: [{ seq: 1, speaker: "開発者", text: "背景" }, proposal, delivered, mixed],
     }),
   });
   expect(await call("history_read", { seq: 3 })).toEqual({

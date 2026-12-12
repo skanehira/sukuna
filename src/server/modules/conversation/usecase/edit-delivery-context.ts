@@ -1,3 +1,4 @@
+import { deliveryRanges } from "../../../../shared/conversation/delivery-ranges";
 import type {
   ConversationContent,
   ConversationQueueItem,
@@ -51,28 +52,23 @@ export function editDeliveryContext(
   const context = previous.deliveryContext;
   if (!context) return {};
   if (context.answerDerived) return { context };
-  const originalText = context.original?.text ?? "";
-  const source =
-    context.originalRanges ??
-    (originalText && previous.text.endsWith(originalText)
-      ? [{ from: previous.text.length - originalText.length, to: previous.text.length }]
-      : []);
-  if (!source.length && originalText) return null;
+  const source = deliveryRanges(previous.text, context.original, context.originalRanges);
+  if (!source) {
+    if (input.text !== previous.text || !context.original) return null;
+    if (
+      input.timeline_anchors !== undefined &&
+      JSON.stringify(input.timeline_anchors) !==
+        JSON.stringify(queueDraftContent(previous).timeline_anchors)
+    )
+      return null;
+    return { context: { ...context, original: { ...context.original, images: input.images } } };
+  }
   const ranges =
     input.text === previous.text ? source : restoreRanges(previous.text, input.text, source);
   if (!ranges) return null;
   const anchors =
     input.timeline_anchors ??
     (input.text === previous.text ? queueDraftContent(previous).timeline_anchors : undefined);
-  if (context.handoffSource === "originalRanges" && originalText === previous.text) {
-    return {
-      context: {
-        ...context,
-        original: { ...input, timeline_anchors: anchors },
-        originalRanges: ranges,
-      },
-    };
-  }
   const authored = ranges.reduce<ConversationContent>(
     (content, { from, to }) => {
       const local = anchors

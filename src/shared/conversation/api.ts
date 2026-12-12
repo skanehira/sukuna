@@ -17,7 +17,6 @@ export const draftReceiptSchema = z
   .refine(validTimelineAnchors);
 export const restoreConversationDraftSchema = z
   .strictObject({
-    queuedId: z.string().min(1).optional(),
     expected: draftReceiptSchema.nullable(),
     replacement: draftReceiptSchema,
   })
@@ -191,7 +190,6 @@ export type ConversationEventsPage = {
 
 export const queueDeliveryContextSchema = z.object({
   answerDerived: z.boolean().optional(),
-  handoffSource: z.enum(["none", "originalRanges"]).optional(),
   stockIds: z.array(z.string()).optional(),
   original: z
     .object({

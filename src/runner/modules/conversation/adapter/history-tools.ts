@@ -50,6 +50,7 @@ function take(messages: Iterable<HandoffMessage>, count: number) {
 export function registerHistoryTools(
   registry: AppToolRegistry,
   store: Pick<ConversationStore, "historyMessages">,
+  searchLimit?: number,
 ) {
   registry.register({
     name: "history_search",
@@ -63,7 +64,9 @@ export function registerHistoryTools(
       if (!parsed.success) return invalid(parsed.error.issues[0]!.message);
       try {
         const { query, before } = parsed.data;
-        return success(searchHistory(store.historyMessages(conversationId, before), query));
+        return success(
+          searchHistory(store.historyMessages(conversationId, before), query, searchLimit),
+        );
       } catch {
         return failed;
       }

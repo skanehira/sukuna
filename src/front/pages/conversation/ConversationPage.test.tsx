@@ -1230,7 +1230,6 @@ describe("会話の画面", () => {
           clientMessageId: "message-id",
           preserveDraft: true,
           restoreDraft: {
-            queuedId: queued.id,
             expected: {
               text: `書きかけ\n\n後の指示${extra}`,
               images: ["draft-image", "queued-image"],
@@ -2463,7 +2462,6 @@ describe("会話の画面", () => {
           clientMessageId: "message-id",
           preserveDraft: true,
           restoreDraft: {
-            queuedId: queued.id,
             expected: { text: "後の指示", images: [], updatedAt: 1000, updatedBy: "other" },
             replacement: { text: "", images: [], updatedAt: 1001, updatedBy: "tab" },
           },

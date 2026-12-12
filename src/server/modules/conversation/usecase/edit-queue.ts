@@ -74,7 +74,6 @@ export function cancelQueue(id: string, itemId: string, deps: ConversationDepend
     const addition = queuedDraftContent(removed);
     if (addition) {
       const draft = deps.repository.draft(id);
-      deps.repository.recordCancelledInstruction(id, removed, addition);
       deps.repository.writeDraft(id, {
         ...joinDraftContent(draft ?? { text: "", images: [] }, addition),
         updatedAt: deps.now(),

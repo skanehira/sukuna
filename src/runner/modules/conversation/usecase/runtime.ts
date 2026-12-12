@@ -850,40 +850,7 @@ export class ConversationRuntime {
           "画像が見つからないため、指示を届けられませんでした。画像を添付し直して、もう一度送ってください。",
       });
     const message = [options.prefix, text, options.suffix].filter(Boolean).join("\n\n");
-    const deliveryQueue = queued.map((entry) => ({
-      ...entry,
-      deliveryContext: this.store.queuedAnswerContext(id, entry),
-    }));
-    const deliveryInputs = [...deliveryQueue, input];
-    const containsAnswers =
-      input.deliveryContext?.handoffSource ||
-      deliveryQueue.some(
-        ({ deliveryContext }) => deliveryContext?.answerDerived || deliveryContext?.handoffSource,
-      );
-    const handoffText = containsAnswers
-      ? deliveryInputs
-          .flatMap(({ text, deliveryContext }) => {
-            if (deliveryContext?.answerDerived || deliveryContext?.handoffSource === "none")
-              return [];
-            if (deliveryContext?.handoffSource === "originalRanges")
-              return (deliveryContext.originalRanges ?? []).map(({ from, to }) =>
-                text.slice(from, to),
-              );
-            return [text];
-          })
-          .filter(Boolean)
-          .join("\n\n")
-      : undefined;
-    return ok({
-      includeQueued,
-      queued,
-      deliveryQueue,
-      inputs,
-      text: message,
-      images,
-      missingImages,
-      handoffText,
-    });
+    return ok({ includeQueued, queued, inputs, text: message, images, missingImages });
   }
   private async deliverWithProjectRun(
     id: string,
@@ -992,16 +959,7 @@ export class ConversationRuntime {
           return opened;
         const prepared = prepare();
         if (prepared.isErr()) return err(prepared.error);
-        const {
-          includeQueued,
-          queued,
-          deliveryQueue,
-          inputs,
-          text,
-          images,
-          missingImages,
-          handoffText,
-        } = prepared.value;
+        const { includeQueued, queued, inputs, text, images, missingImages } = prepared.value;
         const prompt = providerPrompt(this, id, text);
         if (prompt.isErr()) return err(prompt.error);
         const hasStructuredComments = inputs.some((entry) => entry.timelineComments !== undefined);
@@ -1014,8 +972,7 @@ export class ConversationRuntime {
               conversationId: id,
               createdAt: this.options.clock.now(),
               input,
-              queue: deliveryQueue,
-              containsAnswers: handoffText !== undefined,
+              queue: queued,
               prefix: options.prefix,
               stockIds: options.acceptedStockIds,
               original: options.acceptedOriginal,
@@ -1027,7 +984,6 @@ export class ConversationRuntime {
             text,
             images: images.map(({ path, mediaType }) => ({ path, media_type: mediaType })),
             origin: input.origin,
-            ...(handoffText === undefined ? {} : { handoff_text: handoffText }),
             ...(hasStructuredComments
               ? {
                   timeline_comments: inputs.flatMap((entry) => entry.timelineComments ?? []),

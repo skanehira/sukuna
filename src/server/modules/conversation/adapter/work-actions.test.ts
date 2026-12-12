@@ -602,7 +602,7 @@ it.each([
   { state: "停止中", edited: false },
   { state: "作業中", edited: true },
 ])(
-  "取り消した回答を $state に u で戻すと回答は届き、履歴と切り替え先には通常の指示だけを残す",
+  "取り消した回答を $state に u で戻すと、届けた本文だけを一度検索し、切り替え先に引き継ぐ",
   async ({ state, edited }) => {
     const { api, id, client, runtime, agent } = await fixture();
     await api.send(id, { text: "開始", images: [], mode: "send", clientMessageId: "start" });
@@ -619,6 +619,12 @@ it.each([
     (
       await runtime.answer(id, "previous", { "0": { choices: ["以前の回答"], text: null } })
     )._unsafeUnwrap();
+    const { appTools: waitingTools, context: waitingContext } = agent.opened[0];
+    const pendingSearch = waitingTools.find(({ name }) => name === "history_search")!;
+    expect(await pendingSearch.handler({ query: "以前の回答" }, waitingContext)).toEqual({
+      isError: false,
+      text: '{"matches":[]}',
+    });
     const [item] = (await api.get(id)).queue;
     const text = edited ? "以前の回答・修正" : "Q: 方針\nA: 以前の回答";
     if (edited) await api.editQueue(id, item.id, { text, images: [] });
@@ -639,9 +645,10 @@ it.each([
     await api.stop(id);
     const { appTools, context } = agent.opened.at(-1)!;
     const search = appTools.find(({ name }) => name === "history_search")!;
+    const sent = (await api.events(id, 0)).events.findLast(({ type }) => type === "user_message")!;
     expect(await search.handler({ query: "以前の回答" }, context)).toEqual({
       isError: false,
-      text: '{"matches":[]}',
+      text: JSON.stringify({ matches: [{ seq: sent.seq, speaker: "開発者", text }] }),
     });
     const { providerRevision } = await api.switchProvider(id, "codex", 0);
     await api.send(id, {
@@ -656,84 +663,9 @@ it.each([
       .at(-1)!
       .text.split("\n")
       .filter((line) => line.startsWith("開発者: "));
-    expect(quotes).toEqual(['開発者: "開始"']);
+    expect(quotes).toEqual(['開発者: "開始"', `開発者: ${JSON.stringify(text)}`]);
   },
 );
-
-it("回答と通常指示を u で預け直し、編集後にもう一度取り消して戻しても、同文の通常指示だけを履歴に残す", async () => {
-  const { api, id, client, runtime, agent } = await fixture();
-  await api.send(id, { text: "開始", images: [], mode: "send", clientMessageId: "start" });
-  await expect.poll(() => agent.sent.length).toBe(1);
-  const answer = "Q: 方針\nA: 以前の回答";
-  const text = answer + "\n\n通常指示";
-  runtime.store.enqueue({
-    conversationId: id,
-    id: "mixed",
-    text,
-    images: [],
-    clientId: "previous",
-    position: 1,
-    createdAt: 10,
-    deliveryContext: {
-      original: { text, images: [] },
-      handoffSource: "originalRanges",
-      originalRanges: [{ from: answer.length + 2, to: text.length }],
-    },
-  });
-  const tab = await client();
-  queueLine(tab.controller, "mixed");
-  await tab.controller.run("item.delete");
-  await tab.controller.run("item.undo");
-  const [item] = (await api.get(id)).queue;
-  const edited = answer + "\n\n" + answer;
-  await api.editQueue(id, item.id, { text: edited, images: [] });
-  const { controller } = await client();
-  queueLine(controller, item.id);
-  await controller.run("item.delete");
-  expect((await api.get(id)).draft?.text).toBe(edited);
-  await controller.run("item.undo");
-  await api.stop(id);
-  (await runtime.deliverQueue(id))._unsafeUnwrap();
-  await expect.poll(() => agent.sent.map(({ text }) => text)).toEqual(["開始", edited]);
-  const { appTools, context } = agent.opened.at(-1)!;
-  const search = appTools.find(({ name }) => name === "history_search")!;
-  const sent = (await api.events(id, 0)).events.findLast(({ type }) => type === "user_message")!;
-  expect(await search.handler({ query: "以前の回答" }, context)).toEqual({
-    isError: false,
-    text: JSON.stringify({ matches: [{ seq: sent.seq, speaker: "開発者", text: answer }] }),
-  });
-});
-
-it("復帰する指示の取り消し元か本文が違えば書きかけを残し、受付済みの再送は同じ結果を返す", async () => {
-  const { api, id, cancelled, queuedId } = await cancelledInstruction("", "通常指示");
-  const restoreDraft = {
-    queuedId,
-    expected: cancelled,
-    replacement: { ...cancelled, text: "", updatedAt: cancelled.updatedAt + 1 },
-  };
-  const body = {
-    text: cancelled.text,
-    images: [],
-    mode: "send" as const,
-    clientMessageId: "undo",
-    preserveDraft: true as const,
-    restoreDraft,
-  };
-  await expect(
-    api.send(id, { ...body, restoreDraft: { ...restoreDraft, queuedId: "別の会話のキュー" } }),
-  ).rejects.toMatchObject({ status: 409 });
-  await expect(api.send(id, { ...body, text: "置き換えた文" })).rejects.toMatchObject({
-    status: 409,
-  });
-  expect((await api.get(id)).draft).toEqual(cancelled);
-  const result = await api.send(id, body);
-  expect(await api.send(id, body)).toEqual(result);
-  const restored = await api.get(id);
-  expect({ draft: restored.draft, queue: restored.queue.map(({ text }) => text) }).toEqual({
-    draft: null,
-    queue: ["通常指示"],
-  });
-});
 
 async function cancelledInstruction(
   initial: string,
@@ -751,7 +683,7 @@ async function cancelledInstruction(
   await tab.controller.run("item.delete");
   const cancelled = (await api.get(id)).draft!;
   expect(cancelled.text).toBe([initial, queued].filter(Boolean).join("\n\n"));
-  return { api, id, agent, cancelled, database, queuedId: item.id, ...tab };
+  return { api, id, agent, cancelled, database, ...tab };
 }
 
 async function editOnTab(

@@ -505,21 +505,6 @@ it("通知を先に取り下げて会話と子のデータと画像を消し、�
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "image.png"), "example");
   }
-  for (const id of ["chat", "thread"]) {
-    f.sqlite
-      .prepare(
-        "INSERT INTO queued_instructions(id,conversation_id,text,position,created_at) VALUES (?, ?, '取り消す指示', 2, ?)",
-      )
-      .run("undo-" + id, id, startedAt);
-    expect((await f.request("DELETE", "/conversations/" + id + "/queue/undo-" + id)).status).toBe(
-      204,
-    );
-  }
-  f.sqlite
-    .prepare(
-      "INSERT INTO settings(key,value) VALUES ('conversation-queue-undo:issue-conversation','{}')",
-    )
-    .run();
   expect(await f.request("DELETE", "/conversations/issue-conversation")).toMatchObject({
     status: 409,
     body: { error: { code: "conflict" } },
@@ -542,9 +527,6 @@ it("通知を先に取り下げて会話と子のデータと画像を消し、�
     "questions",
   ])
     expect(f.sqlite.prepare(`SELECT count(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
-  expect(
-    f.sqlite.prepare("SELECT key FROM settings WHERE key GLOB 'conversation-queue-undo:*'").all(),
-  ).toEqual([{ key: "conversation-queue-undo:issue-conversation" }]);
   expect(f.sqlite.prepare("SELECT id FROM conversations").all()).toEqual([
     { id: "issue-conversation" },
   ]);

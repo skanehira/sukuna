@@ -1,6 +1,6 @@
 import { fc, test } from "@fast-check/vitest";
 import { expect } from "vite-plus/test";
-import { capHandoff, draftHandoffRanges, type HandoffMessage } from "./provider-handoff";
+import { capHandoff, type HandoffMessage } from "./provider-handoff";
 
 const message = fc.record({
   speaker: fc.constantFrom<HandoffMessage["speaker"]>("開発者", "AI"),
@@ -41,38 +41,5 @@ test.prop([fc.array(message, { minLength: 1, maxLength: 5 })])(
       previous = index;
     }
     expect(capHandoff(messages.toReversed())).toEqual(expected);
-  },
-);
-
-const sentence = fc
-  .array(fc.constantFrom("文字", "𠮷", "😀", "\n", "Q: ", "A: "), { minLength: 1, maxLength: 8 })
-  .map((parts) => parts.join(""));
-
-test.prop([sentence, sentence, sentence, sentence])(
-  "前置きを外して取り消すと、回答の前後の通常指示は書きかけの位置で切り出せる",
-  (prefix, before, answer, after) => {
-    const draft = [before, answer, after].join("\n\n");
-    const text = prefix + "\n\n" + draft;
-    const from = prefix.length + 2;
-    const originalRanges = [
-      { from, to: from + before.length },
-      { from: text.length - after.length, to: text.length },
-    ];
-    const context = { handoffSource: "originalRanges" as const, originalRanges };
-    expect(draftHandoffRanges(text, draft, context)).toEqual([
-      { from: 0, to: before.length },
-      { from: draft.length - after.length, to: draft.length },
-    ]);
-  },
-);
-
-test.prop([sentence, sentence])(
-  "編集して通常指示だけが書きかけに戻る場合と、対応が不明な場合を区別する",
-  (answer, normal) => {
-    const text = normal + "\n\n" + answer;
-    const originalRanges = [{ from: 0, to: normal.length }];
-    const context = { handoffSource: "originalRanges" as const, originalRanges };
-    expect(draftHandoffRanges(text, normal, context)).toEqual(originalRanges);
-    expect(draftHandoffRanges(text, "?" + normal, context)).toEqual([]);
   },
 );

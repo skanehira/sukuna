@@ -1,10 +1,6 @@
 import { backgroundWaitSchema } from "../../../../shared/activity/background-wait";
 import { publicAnswers, sameAnswers } from "../../../../shared/conversation/answers";
-import {
-  readDraft,
-  writeDraft,
-  writeCancelledInstruction,
-} from "../../../../shared/conversation/sqlite-draft";
+import { readDraft, writeDraft } from "../../../../shared/conversation/sqlite-draft";
 import type Database from "better-sqlite3";
 import {
   readProviderRevision,
@@ -105,8 +101,6 @@ export function createConversationRepository(sqlite: Database.Database): Convers
       writeWorkspaceSwitchReceipt(sqlite, attempt, { conversationId: id, conversation: null }, now),
     draft: (id) => readDraft(sqlite, id),
     writeDraft: (id, draft) => writeDraft(sqlite, id, draft),
-    recordCancelledInstruction: (id, item, addition) =>
-      writeCancelledInstruction(sqlite, id, item, addition),
     queue,
     editQueue: (id, itemId, input, context) => {
       const anchors = input.timeline_anchors;

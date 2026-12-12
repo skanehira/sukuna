@@ -1,4 +1,8 @@
 import {
+  deliveryRanges,
+  mergeDeliveryRanges,
+} from "../../../../shared/conversation/delivery-ranges";
+import {
   queuedStockIds,
   queuedDraftContent,
   type ConversationContent,
@@ -47,39 +51,44 @@ export function deliveryQueueIds(queued: readonly QueuedInstruction[]) {
   ];
 }
 
-function originalRanges(
+function originalContent(
   queue: readonly QueuedInstruction[],
   input: SendInput,
   prefix: string,
   original?: ConversationContent,
 ) {
   const ranges: { from: number; to: number }[] = [];
+  let raw = emptyContent();
+  let unresolved = false;
   let text = prefix;
   for (const entry of [...queue, input]) {
     const separator = text && entry.text ? "\n\n" : "";
     const start = text.length + separator.length;
     text += separator + entry.text;
-    if (entry.deliveryContext?.answerDerived || entry.deliveryContext?.handoffSource === "none")
-      continue;
     const authored =
       "position" in entry
-        ? (entry.deliveryContext?.original ??
-          (entry.stockItemId || entry.deliveryContext ? undefined : entry))
+        ? queuedDraftContent({
+            ...entry,
+            stockItemId: entry.stockItemId ?? null,
+            timeline_anchors: entry.timelineAnchors,
+            timeline_comments: entry.timelineComments,
+          })
         : original;
-    const fragments =
+    if (authored) raw = joinDraftContent(raw, authored);
+    const known =
       entry.deliveryContext?.originalRanges ??
-      (authored && (authored.text || authored.images.length) && entry.text.endsWith(authored.text)
+      (!("position" in entry) && authored?.text && entry.text.endsWith(authored.text)
         ? [{ from: entry.text.length - authored.text.length, to: entry.text.length }]
-        : []);
-    for (const fragment of fragments) {
-      const from = start + fragment.from;
-      const to = start + fragment.to;
-      const prior = ranges.at(-1);
-      if (prior && (from === prior.to || text.slice(prior.to, from) === "\n\n")) prior.to = to;
-      else ranges.push({ from, to });
+        : undefined);
+    const fragments = deliveryRanges(entry.text, authored, known);
+    if (!fragments) {
+      unresolved = true;
+      continue;
     }
+    for (const { from, to } of fragments) ranges.push({ from: start + from, to: start + to });
   }
-  return ranges;
+  if (unresolved) return { raw, ranges: [] };
+  return { raw, ranges: ranges.length ? mergeDeliveryRanges(text, ranges) : undefined };
 }
 
 export function legacyDeliveryTexts(inputs: readonly (SendInput | QueuedInstruction)[]) {
@@ -96,7 +105,6 @@ export function deferredInstruction({
   createdAt,
   input,
   queue,
-  containsAnswers,
   prefix,
   stockIds,
   original,
@@ -106,7 +114,6 @@ export function deferredInstruction({
   createdAt: number;
   input: SendInput;
   queue: QueuedInstruction[];
-  containsAnswers: boolean;
   prefix?: string;
   stockIds?: readonly string[];
   original?: ConversationContent;
@@ -116,30 +123,19 @@ export function deferredInstruction({
     (content, entry) => joinDraftContent(content, inputContent(entry)),
     { text: prefix ?? "", images: [] } as ConversationContent,
   );
-  const sources = queue.reduce((content, item) => {
-    const draft = queuedDraftContent({
-      ...item,
-      stockItemId: item.stockItemId ?? null,
-      timeline_anchors: item.timelineAnchors,
-      timeline_comments: item.timelineComments,
-    });
-    return draft ? joinDraftContent(content, draft) : content;
-  }, emptyContent());
-  const raw = original ? joinDraftContent(sources, original) : sources;
+  const { raw, ranges } = originalContent(queue, input, prefix ?? "", original);
   const allStock = [
     ...new Set([...queue.flatMap((item) => [...queuedStockIds(item)]), ...(stockIds ?? [])]),
   ];
   const receipts = queueReceipts(queue);
   const queuedIds = deliveryQueueIds(queue);
-  const ranges = originalRanges(queue, input, prefix ?? "", original);
   const structured = inputs.some((entry) => entry.timelineComments !== undefined);
   const context: QueueDeliveryContext = {
-    ...(containsAnswers ? { handoffSource: ranges.length ? "originalRanges" : "none" } : {}),
     ...(allStock.length ? { stockIds: allStock } : {}),
     ...(raw.text || raw.images.length ? { original: raw } : {}),
     ...(receipts.length ? { receipts } : {}),
     ...(queuedIds.length ? { queuedIds } : {}),
-    ...(ranges.length ? { originalRanges: ranges } : {}),
+    ...(ranges ? { originalRanges: ranges } : {}),
     ...(structured ? { legacyTexts: legacyDeliveryTexts(inputs) } : {}),
   };
   return {

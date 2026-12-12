@@ -2140,7 +2140,6 @@ export class ConversationSession {
         ...(anchors === undefined ? {} : { timeline_anchors: anchors }),
         preserveDraft: true,
         restoreDraft: {
-          queuedId: item.id,
           expected: latest,
           replacement: {
             ...remaining,
