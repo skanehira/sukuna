@@ -13,7 +13,9 @@ import type { ProjectsResponse } from "../../../shared/inbox/schema";
 import type { Settings } from "../../../shared/settings/settings-schema";
 import type { ServerMessage } from "../../../shared/ws";
 import { EditorView } from "@codemirror/view";
+import { App } from "../../App";
 import { Layout } from "../../buffer/Layout";
+import { createNavigation, type NavigationPort } from "../../shell/navigation";
 import { BufferController } from "../../buffer/controller";
 import { InboxStore } from "../../lib/inbox-store";
 import { createConversationApi } from "../../lib/conversation/api";
@@ -97,6 +99,7 @@ async function setup(
   responseError?: string,
   options: {
     strictMode?: boolean;
+    navigation?: NavigationPort;
     models?: (provider: ProjectSettings["provider"]) => Promise<Response>;
     saveProvider?: (updated: ProjectSettings) => Promise<Response>;
     saveModel?: (updated: ProjectSettings) => Promise<Response>;
@@ -178,11 +181,16 @@ async function setup(
       return Response.json({ error: { message: "プロジェクトが見つかりません" } }, { status: 404 });
     throw new Error(`${method} ${path}`);
   });
-  const store = createSettingsStore({
-    load,
-    replace: async (entries) => ({ version: 1, entries }),
-    saveHarness: async () => {},
-  });
+  const notify = vi.fn();
+  const store = createSettingsStore(
+    {
+      load,
+      replace: async (entries) => ({ version: 1, entries }),
+      saveHarness: async () => {},
+      refreshHarness: async () => settingsSeed.harness,
+    },
+    (error) => notify(error instanceof Error ? error.message : error, "error"),
+  );
   const projectIndex = async (): Promise<ProjectsResponse> => ({
     homeTerminals: [],
     urgent: [],
@@ -202,7 +210,6 @@ async function setup(
     { now: Date.now, schedule: () => () => {}, storage: window.sessionStorage },
   );
   const navigate = vi.fn();
-  const notify = vi.fn();
   const controller = new BufferController({ keymap: store.keymap, url, navigate, notify });
   const socket: RealtimeSocket = {
     onopen: null,
@@ -217,7 +224,7 @@ async function setup(
     controller,
     { id: () => "fixture-id", clientId: "fixture", now: Date.now, schedule: () => () => {} },
     () => socket,
-    { inbox, settingsChanged: () => void store.refresh() },
+    { inbox, settingsChanged: store.refreshInBackground },
   );
   const projects = {
     api: createProjectSettingsApi(fetcher),
@@ -229,15 +236,29 @@ async function setup(
   const stopRealtime = conversation.start();
   socket.onopen?.();
   disposals.push(stopRealtime, stopCommands);
-  const rendered = await loadSettingsScreen(parseRoute(url), controller, store, () => "", projects);
-  if (rendered?.kind !== "ready") throw new Error("設定の画面を開けない");
+  let page;
+  if (options.navigation) {
+    page = (
+      <App
+        controller={controller}
+        navigation={options.navigation}
+        loadScreen={(route) => loadSettingsScreen(route, controller, store, () => "", projects)!}
+      />
+    );
+  } else {
+    const rendered = await loadSettingsScreen(
+      parseRoute(url),
+      controller,
+      store,
+      () => "",
+      projects,
+    );
+    if (rendered?.kind !== "ready") throw new Error("設定の画面を開けない");
+    page = <Layout controller={controller} main={rendered.content} />;
+  }
   const swrConfig = { provider: () => new Map(), dedupingInterval: 0 };
   const view = (shown: boolean) => {
-    const content = (
-      <SWRConfig value={swrConfig}>
-        {shown ? <Layout controller={controller} main={rendered.content} /> : null}
-      </SWRConfig>
-    );
+    const content = <SWRConfig value={swrConfig}>{shown ? page : null}</SWRConfig>;
     return options.strictMode ? <StrictMode>{content}</StrictMode> : content;
   };
   let rerender!: ReturnType<typeof render>["rerender"];
@@ -304,6 +325,7 @@ async function setup(
   };
   return {
     controller,
+    load,
     async reopen() {
       await act(async () => rerender(view(false)));
       await act(async () => rerender(view(true)));
@@ -576,6 +598,25 @@ it("全体の一時停止と再開をコマンドで保存し、設定を読み�
   ]);
 });
 
+it("全体の一時停止後の読み直しを配信が引き継いだら、最新の失敗だけを一度知らせる", async () => {
+  const app = await setup();
+  let failSaveRead!: (error: Error) => void;
+  app.load
+    .mockReturnValueOnce(new Promise<Settings>((_, reject) => (failSaveRead = reject)))
+    .mockRejectedValueOnce(new Error("最新の設定を取得できません"));
+
+  await act(async () => {
+    void app.controller.command(":pause");
+  });
+  await act(async () => app.externalFlowChange(true));
+  await act(async () => failSaveRead(new Error("古い読み直しの失敗")));
+
+  expect(app.writes()).toEqual([
+    { path: "/api/settings/flow-paused", method: "PUT", body: { paused: true } },
+  ]);
+  expect(app.notify).toHaveBeenCalledExactlyOnceWith("最新の設定を取得できません", "error");
+});
+
 it("プロジェクトの操作で一時停止し、そのプロジェクトの配信だけで設定を読み直す", async () => {
   const app = await setup();
   await app.select("このプロジェクトの自動フローを一時停止する");
@@ -811,6 +852,71 @@ it.each([
     );
   },
 );
+
+it("切断中に設定を開き直すと、選んだプロジェクトの最後の設定だけを表示する", async () => {
+  const url = "/settings?project=p1";
+  const navigation = createNavigation(parseRoute(url), () => {});
+  const readProject = vi.fn(async (project: ProjectSettings) => Response.json(project));
+  const app = await setup([first, second], url, undefined, { navigation, readProject });
+  expect(await screen.findByText("プロジェクト shop-api", { exact: true })).toBeVisible();
+  await act(async () => navigation.navigate("/settings?project=p2"));
+  expect(await screen.findByText("プロジェクト web", { exact: true })).toBeVisible();
+
+  app.load.mockRejectedValueOnce(new Error("設定を取得できません"));
+  readProject.mockRejectedValueOnce(new Error("プロジェクトを取得できません"));
+  await act(async () => navigation.navigate(url));
+
+  expect(screen.getByRole("alert").textContent).toBe("設定を取得できません");
+  expect(screen.getByText("プロジェクト shop-api", { exact: true })).toBeVisible();
+  expect(screen.queryByText("プロジェクト web", { exact: true })).toBeNull();
+});
+
+it("設定を離れてから一時停止の保存が完了しても、切断中に開き直すと停止中のプロジェクトを再開できる", async () => {
+  const url = "/settings?project=p1";
+  const navigation = createNavigation(parseRoute(url), () => {});
+  const saved = deferredResponse();
+  const readProject = vi.fn(async (project: ProjectSettings) => Response.json(project));
+  const app = await setup([first], url, undefined, {
+    navigation,
+    readProject,
+    saveSettings: () => saved.promise,
+  });
+  await app.select("このプロジェクトの自動フローを一時停止する");
+  await app.press("Enter");
+  await act(async () => navigation.navigate("/help"));
+  readProject.mockRejectedValue(new Error("プロジェクトを取得できません"));
+  await act(async () => saved.resolve(Response.json(app.details.get(first.id))));
+  app.load.mockRejectedValueOnce(new Error("設定を取得できません"));
+  await act(async () => navigation.navigate(url));
+
+  expect(app.notify.mock.calls).toEqual([]);
+  expect(screen.getByRole("alert").textContent).toBe("設定を取得できません");
+  expect(app.rows().map((row) => row.textContent)).toEqual(
+    expect.arrayContaining(["このプロジェクトの自動フロー  停止中"]),
+  );
+  expect(screen.getByText("このプロジェクトの自動フローを再開する")).toBeVisible();
+});
+
+it("別画面で配信の取得結果を受け取ってから切断したら、開き直した設定には新しい許可の扱いが残る", async () => {
+  const url = "/settings?project=p1";
+  const navigation = createNavigation(parseRoute(url), () => {});
+  const broadcast = deferredResponse();
+  const readProject = vi.fn(async (project: ProjectSettings) => Response.json(project));
+  const app = await setup([first], url, undefined, { navigation, readProject });
+  await app.select("許可の扱い");
+  readProject.mockReturnValueOnce(broadcast.promise);
+  await act(async () => app.inboxChanged([first.id]));
+  await act(async () => navigation.navigate("/help"));
+  await act(async () =>
+    broadcast.resolve(Response.json({ ...first, permissionMode: "default", settingsRevision: 1 })),
+  );
+  app.load.mockRejectedValueOnce(new Error("設定を取得できません"));
+  readProject.mockRejectedValueOnce(new Error("プロジェクトを取得できません"));
+  await act(async () => navigation.navigate(url));
+
+  expect(screen.getByRole("alert").textContent).toBe("設定を取得できません");
+  expect(screen.getByText("毎回確認する (default)")).toBeVisible();
+});
 
 it("設定を開き直すと Codex のモデル一覧の過去の失敗を消し、新しい失敗は表示する", async () => {
   const fresh = deferredResponse();

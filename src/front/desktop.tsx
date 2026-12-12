@@ -193,9 +193,7 @@ export function mountDesktop(): void {
       lifecycle: { api: createLifecycleApi(request) },
       resumeApi: createResumeApi(request),
       notifications: center,
-      settingsChanged: () => {
-        void settings.refresh().catch(reportSettingsError);
-      },
+      settingsChanged: settings.refreshInBackground,
     },
   );
   const rowActions = {

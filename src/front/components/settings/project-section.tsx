@@ -132,7 +132,7 @@ export async function setGlobalFlowPaused(
   paused: boolean,
 ) {
   await api.pause(paused);
-  await store.refresh();
+  await store.refreshAfterSave();
 }
 
 function selectedProjectId(

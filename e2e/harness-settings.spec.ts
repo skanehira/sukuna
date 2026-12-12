@@ -7,7 +7,7 @@ import { capture } from "./evidence";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
-function harnessRepository(path: string): string {
+function harnessRepository(path: string) {
   const git = (...args: string[]) =>
     execFileSync(
       "git",
@@ -22,14 +22,22 @@ function harnessRepository(path: string): string {
   git("init", "-q", "-b", "main");
   git("add", "-A");
   git("commit", "-qm", "harness");
-  return git("rev-parse", "HEAD");
+  return {
+    commit: git("rev-parse", "HEAD"),
+    addCommit: () => {
+      writeFileSync(join(path, "README.md"), "updated");
+      git("add", "README.md");
+      git("commit", "-qm", "update");
+      return git("rev-parse", "HEAD");
+    },
+  };
 }
 
 test("（US-086）設定の画面のハーネスの行にリポジトリを書いて Enter を押すと、ハーネスの版の行に取得した版とコミットが出る", async ({
   page,
 }) => {
   const path = mkdtempSync(join(tmpdir(), "sukuna-harness-"));
-  const commit = harnessRepository(path);
+  const { commit, addCommit } = harnessRepository(path);
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
@@ -60,6 +68,14 @@ test("（US-086）設定の画面のハーネスの行にリポジトリを書�
 
     await expect(version).toContainText(commit.slice(0, 7));
     await capture(page, "ハーネスの版の行に取得した版とコミットが出た");
+    const next = addCommit();
+    await version.getByRole("button", { name: "ハーネスを更新する" }).click();
+    await expect(version).toContainText(next.slice(0, 7));
+    await expect(version.getByRole("status")).toBeVisible();
+    await capture(
+      page,
+      "版番号を変えずに取得元へコミットを追加し、更新すると新しいコミットと結果が出た",
+    );
     expect(errors).toEqual([]);
   } finally {
     await page.request.put("/api/settings/harness", { data: { repository: null } });

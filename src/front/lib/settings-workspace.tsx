@@ -1,5 +1,5 @@
 import { SWRConfig } from "swr";
-import type { ScreenContent } from "../App";
+import type { ReadyScreen, ScreenContent } from "../App";
 import type { BufferController } from "../buffer/controller";
 import {
   projectSettingsUrl,
@@ -157,30 +157,39 @@ export function loadSettingsScreen(
       content: <HelpPage controller={controller} />,
     });
   if (route.kind === "settings") {
-    return store.refresh().then(
-      () => ({
-        kind: "ready",
-        title: "設定",
-        fullWindow: true,
-        content: projects ? (
-          <SettingsWithProjectSection
-            controller={controller}
-            store={store}
-            formatTime={formatTime}
-            projects={projects}
-            selectedProject={new URLSearchParams(route.query).get("project")}
-          />
-        ) : (
-          <SettingsPage store={store} formatTime={formatTime} />
-        ),
-      }),
-      (error: unknown) => ({
-        kind: "error",
-        error: {
-          code: "network_error",
-          message: error instanceof Error ? error.message : "設定を読み込めませんでした。",
-        },
-      }),
+    const screen: ReadyScreen = {
+      kind: "ready",
+      title: "設定",
+      fullWindow: true,
+      content: projects ? (
+        <SettingsWithProjectSection
+          controller={controller}
+          store={store}
+          formatTime={formatTime}
+          projects={projects}
+          selectedProject={new URLSearchParams(route.query).get("project")}
+        />
+      ) : (
+        <SettingsPage store={store} formatTime={formatTime} />
+      ),
+    };
+    return store.open().then(
+      () => screen,
+      (error: unknown) => {
+        const revision = store.readRevision();
+        return {
+          kind: "error",
+          error: {
+            code: "network_error",
+            message: error instanceof Error ? error.message : "設定を読み込めませんでした。",
+          },
+          cached: store.snapshot() ? screen : undefined,
+          recovery: {
+            subscribe: store.subscribe,
+            snapshot: () => (store.readRevision() === revision ? undefined : screen),
+          },
+        };
+      },
     );
   }
 }

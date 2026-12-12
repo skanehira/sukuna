@@ -34,11 +34,17 @@ function fixture(storage?: Storage, initialResult: RestoreLookup | null = { stat
     push: { vapidPublicKey: null },
     harness: { repository: null, status: "none", current: null, error: null },
   };
-  const store = createSettingsStore({
-    load: async () => current,
-    replace: async () => current.keymap,
-    saveHarness: async () => {},
-  });
+  const notice = vi.fn();
+  const load = vi.fn(async () => current);
+  const store = createSettingsStore(
+    {
+      load,
+      replace: async () => current.keymap,
+      saveHarness: async () => {},
+      refreshHarness: async () => current.harness,
+    },
+    (error) => notice(error instanceof Error ? error.message : error, "error"),
+  );
   const post = vi.fn(async (_id: string) => requestId);
   let result = initialResult;
   const getResult = vi.fn(async (_id: string) => result);
@@ -49,7 +55,6 @@ function fixture(storage?: Storage, initialResult: RestoreLookup | null = { stat
       timer = undefined;
     };
   };
-  const notice = vi.fn();
   const controller = new BufferController({ keymap: store.keymap, notify: notice });
   const formatTime = (at: number) => (at === 20 ? "11/26 03:00" : "11/25 10:15");
   const restore = createRestoreWorkspace({
@@ -73,6 +78,7 @@ function fixture(storage?: Storage, initialResult: RestoreLookup | null = { stat
   return {
     restore,
     store,
+    load,
     controller,
     notice,
     post,
@@ -135,6 +141,45 @@ it("直前の稼働件数で確認し、取り消した場合は送らない", a
   );
   await act(async () => f.controller.answer(new KeyboardEvent("keydown", { key: "n" })));
   expect(f.post).not.toHaveBeenCalled();
+  act(() => f.dispose());
+});
+
+it("復元前の取得を配信が引き継いだら、最後に取得した稼働件数で確認する", async () => {
+  const f = fixture();
+  await openMenu(f);
+  await act(async () => {
+    const selecting = f.controller.run("settings.restore-select", {
+      window: "right",
+      view: "backups",
+      line: 0,
+    });
+    f.set({ runningAiCount: 8 });
+    f.store.refreshInBackground();
+    await selecting;
+  });
+  expect(f.controller.snapshot().confirmation?.text).toBe(
+    "11/26 03:00 の内容に戻します。動いている AI 8 件を止めます。",
+  );
+  act(() => f.dispose());
+});
+
+it("復元前の設定の読み直しと配信が失敗したら、最新の失敗を一度だけ知らせて確認を中止する", async () => {
+  const f = fixture();
+  await openMenu(f);
+  f.load
+    .mockRejectedValueOnce(new Error("古い取得の失敗"))
+    .mockRejectedValueOnce(new Error("稼働件数を取得できません"));
+  await act(async () => {
+    const selecting = f.controller.run("settings.restore-select", {
+      window: "right",
+      view: "backups",
+      line: 0,
+    });
+    f.store.refreshInBackground();
+    await selecting;
+  });
+  expect(f.notice).toHaveBeenCalledExactlyOnceWith("稼働件数を取得できません", "error");
+  expect(f.controller.snapshot().confirmation).toBeNull();
   act(() => f.dispose());
 });
 
