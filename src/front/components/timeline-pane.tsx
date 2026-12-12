@@ -1,3 +1,4 @@
+import { timelineActions } from "../lib/work-actions";
 import { LifecycleBuffer } from "./lifecycle/LifecycleBuffer";
 import { Frame } from "../buffer/Frame";
 import type { ColumnDef, LineInfo } from "../buffer/line";
@@ -135,7 +136,10 @@ export function timelineLines(
         })),
       );
   }
-  if (tree) rows.push({ kind: "menu", text: "続きを依頼する", action: "timeline.continue" });
+  if (tree) {
+    const { name, label } = timelineActions.continue;
+    rows.push({ kind: "menu", text: label, action: name, menuTarget: name });
+  }
   return rows;
 }
 

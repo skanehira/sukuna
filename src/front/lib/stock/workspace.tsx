@@ -537,13 +537,12 @@ export function createStockWorkspace({
             const value = context();
             if (!value) return;
             const right = controller.right.current;
-            if (right?.view === stockView && right.target === value.stock.id) {
-              const rendered = controller
-                .windowLines("right")
-                .find((line) => line.id === `stock.send.${kind}`);
-              if (rendered?.open) return rendered.open();
-            }
-            return value.stock.send(kind);
+            const send = () => value.stock.send(kind);
+            if (right?.view !== stockView || right.target !== value.stock.id) return send();
+            const sendFromList = controller
+              .windowLines("right")
+              .find((line) => line.id === `stock.send.${kind}`)?.open;
+            return controller.runMenu("right", async () => (sendFromList ?? send)());
           },
         ),
       ),

@@ -2441,6 +2441,34 @@ it("範囲選択の取り込みを変更すると旧キーと通常の開くは�
   stop();
 });
 
+it("処理中に番号と複数打で開こうとしたら、その番号だけを捨てて次の移動回数を使う", async () => {
+  const wait = deferred<void>();
+  const save = vi.fn(() => wait.promise);
+  const remove = vi.fn();
+  const { window, controller } = setup([
+    { kind: "menu", text: "保存", open: save },
+    { kind: "menu", text: "削除", open: remove },
+    text("先頭"),
+    text("中央"),
+    text("末尾"),
+  ]);
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries: [] }),
+    save: vi.fn(),
+    subscribe: () => () => {},
+  };
+  await act(() => controller.command("map <Leader><F5> open"));
+  press(window, "1<Space><F5>");
+  await flush();
+  press(window, "2<Space><F5>2j");
+  await act(async () => wait.resolve());
+  expect([save.mock.calls.length, remove.mock.calls.length, cursorText(window)]).toEqual([
+    1,
+    0,
+    "中央",
+  ]);
+});
+
 it("処理中に押したメニューは、完了後に離しても番号とカーソルを保ち、新しく押したときだけ実行する", async () => {
   const user = userEvent.setup();
   const wait = deferred<void>();

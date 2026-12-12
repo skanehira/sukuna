@@ -1437,10 +1437,13 @@ export class BufferController {
       ]);
       return;
     }
+    if (inNormal.stale || inVisual.stale) {
+      consume();
+      this.discardStaleKeys(side);
+      return;
+    }
     this.update({ prefix: "" });
     if (
-      inNormal.stale ||
-      inVisual.stale ||
       prefix.startsWith(this.leader) ||
       prefix.startsWith(defaultLeader) ||
       prefix.startsWith("<C-w>")

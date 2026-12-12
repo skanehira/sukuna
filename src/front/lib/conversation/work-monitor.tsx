@@ -136,9 +136,13 @@ export class WorkMonitor {
           controller.openRight({ view: "timeline-task", target: this.target.id });
         }
       }),
-      register(timelineActions.continue, async () => {
-        const tree = selectedTree(this.state.data?.timeline ?? null, this.treeId);
-        if (tree) await this.conversation.continueTimeline(tree.title);
+      controller.actions.register({
+        ...timelineActions.continue,
+        menuTarget: timelineActions.continue.name,
+        run: async () => {
+          const tree = selectedTree(this.state.data?.timeline ?? null, this.treeId);
+          if (tree) await this.conversation.continueTimeline(tree.title);
+        },
       }),
       register(timelineActions.consult, async () => {
         const selected = this.selectedTask();
