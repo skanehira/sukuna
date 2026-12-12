@@ -11,9 +11,9 @@ import {
 import { databasePath } from "./database-path";
 
 const projectId = "e2e-pr-review";
-const issueId = "e2e-pr-review-issue";
+const issueId = "00000000000000000000000110";
 const worktreeId = "e2e-pr-review-worktree";
-const conversationId = "e2e-pr-review-implementation";
+const conversationId = "00000000000000000000000111";
 const number = 7001;
 const issueTitle = "予約カレンダーに祝日を表示する";
 const imageUrl = "https://evidence.example.test/calendar.svg";
@@ -189,7 +189,7 @@ test("キーボードで PR の差分に指摘を送り、直しを確認して 
   await keys("Control+l");
   const conversation = page.getByRole("region", { name: /\/ 会話$/ });
   await expect(conversation.getByText("完了", { exact: true })).toBeVisible();
-  await expect(page).toHaveURL(/\/issues\/e2e-pr-review-issue\/conversation$/);
+  await expect(page).toHaveURL(/\/issues\/00000000000000000000000110\/conversation$/);
   expect(await page.evaluate(() => window.history.length)).toBe(historyLength);
   await expect(
     conversation.getByText("予約カレンダーの祝日の色を直しました。", { exact: true }),

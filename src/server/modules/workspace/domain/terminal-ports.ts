@@ -28,6 +28,7 @@ export interface TerminalSessionsPort {
     input: Pick<OpenTerminalInput, "cols" | "rows" | "conversationId">,
   ): Result<TerminalOpened, TerminalError>;
   has(id: string): boolean;
+  projectId(id: string): string | null | undefined;
   runningId(path: string): string | null;
   endAt(path: string): Promise<void>;
   end(id: string): Promise<Result<void, TerminalError>>;

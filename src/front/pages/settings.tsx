@@ -145,6 +145,7 @@ function settingsLines(
       text: "ハーネス",
       field: {
         name: harnessField,
+        resumeSave: () => projectSection?.saves?.resume(harnessField),
         label: "ハーネス",
         type: "text",
         value: settings.harness.repository ?? "",
@@ -224,9 +225,14 @@ export function SettingsPage({
     return settingsLines(settings, formatTime, version, projectSection);
   }, [settings, formatTime, displayColumns, refresh, editing, saving, store, projectSection]);
   const saveField: SaveField = async (name, value, editScope) => {
-    if (name === harnessField) return store.saveHarness(String(value).trim() || null);
-    if (!projectSection?.saveField) throw new Error("この欄は書き換えられません");
-    return projectSection.saveField(name, value, editScope);
+    const send = async () => {
+      if (name === harnessField) return store.saveHarness(String(value).trim() || null);
+      if (!projectSection?.saveField) throw new Error("この欄は書き換えられません");
+      return projectSection.saveField(name, value, editScope);
+    };
+    if (projectSection?.saves && !name.startsWith("workspace:"))
+      return projectSection.saves.write(name, value, editScope, send);
+    await send();
   };
   const startLine = projectSection?.startAtProject
     ? lines.findIndex((line) => line.id === "settings.project")

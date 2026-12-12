@@ -1,8 +1,9 @@
+import { ulid } from "ulid";
 import { expect, test as base } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { capture } from "./evidence";
 import { databasePath } from "./database-path";
 
@@ -12,12 +13,13 @@ const syntaxLine = "const enabled = true";
 const matchLine = "export const reserve = () => reservationTimeout;";
 
 const test = base.extend<{ fileConversation: string }>({
-  fileConversation: async ({ browserName }, use) => {
+  fileConversation: async ({ browserName: _browserName }, use) => {
     const home = process.env.SUKUNA_E2E_HOME;
     if (!home) throw new Error("E2E のデータディレクトリがありません。");
 
-    const cwd = mkdtempSync(join(home, `file-navigation-${browserName}-`));
-    const id = basename(cwd);
+    const id = ulid();
+    const cwd = join(home, id);
+    mkdirSync(cwd);
     const db = new Database(databasePath(home), { fileMustExist: true });
     db.pragma("foreign_keys = ON");
     try {

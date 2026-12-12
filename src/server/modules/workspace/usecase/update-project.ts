@@ -1,4 +1,6 @@
 import { err, ok, type Result } from "neverthrow";
+import type { ProjectWorkspaceMove } from "../../../../shared/api/workspaces";
+import { workspaceNotFound } from "./workspaces";
 import { claudeModels } from "../../../../shared/provider";
 import type { ProjectPatchRequest, ProjectSettings } from "../../../../shared/api/project";
 import {
@@ -104,7 +106,25 @@ export async function updateProject(
       continue;
     }
     if (result.isErr()) return err(result.error);
-    if (hasUpdate) await deps.changed(id);
+    if (hasUpdate) await deps.changed(id, false);
     return result;
   }
+}
+
+export async function moveProject(
+  id: string,
+  { workspaceId, expectedWorkspaceId }: ProjectWorkspaceMove,
+  deps: ProjectDependencies,
+) {
+  const result = deps.transaction((): Result<ProjectSettings, ProjectError> => {
+    const current = deps.repository.find(id);
+    if (current?.removedAt !== null) return err(projectNotFound);
+    if (!deps.workspaces.exists(workspaceId)) return err(workspaceNotFound);
+    if (current.workspaceId !== expectedWorkspaceId)
+      return err({ code: "conflict", message: "所属が変更されました。選び直してください。" });
+    return ok(deps.repository.settings(deps.repository.update(id, { workspaceId })));
+  });
+  if (result.isOk())
+    await deps.changed(id, workspaceId === expectedWorkspaceId ? false : undefined);
+  return result;
 }

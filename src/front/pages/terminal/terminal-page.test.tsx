@@ -1039,6 +1039,15 @@ const homeOpened = {
 };
 const homeInput = { projectId: null, worktreeId: null, conversationId: null, cols: 120, rows: 40 };
 
+async function loadTerminalScreen(workspace: ReturnType<typeof createWorktreeWorkspace>) {
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  try {
+    return await workspace.loadScreen(parseRoute("/terminals/term"));
+  } finally {
+    canvas.mockRestore();
+  }
+}
+
 it("（US-068）プロジェクトを開いていない一覧で Space g を押すと、プロジェクトも worktree も会話も渡さずに開き、ターミナルの画面へ移る", async () => {
   const controller = new BufferController({ url: "/" });
   const requests: unknown[] = [];
@@ -1066,7 +1075,7 @@ it("（US-068）プロジェクトを開いていない一覧で Space g を押�
       url: controller.options.url,
       notice: controller.snapshot().notice,
       project: workspace.screenProject(parseRoute("/terminals/term")),
-      screen: (await workspace.loadScreen(parseRoute("/terminals/term")))?.kind,
+      screen: (await loadTerminalScreen(workspace))?.kind,
     }).toEqual({
       requests: [homeInput],
       url: "/terminals/term",
@@ -1136,7 +1145,10 @@ it("プロジェクトが決まらない一覧で worktree の一覧を開こう
   }
 });
 
-function treeWorkspace(terminalResponse: () => Promise<Response>) {
+function treeWorkspace(
+  terminalResponse: () => Promise<Response>,
+  space?: { id: string; projectIds: string[] },
+) {
   const controller = new BufferController({ url: "/projects/p" });
   const requests: unknown[] = [];
   const fetcher = vi.fn<typeof fetch>(async (path, init) => {
@@ -1147,6 +1159,7 @@ function treeWorkspace(terminalResponse: () => Promise<Response>) {
     return terminalResponse();
   });
   const workspace = createWorktreeWorkspace({
+    space,
     browser: window,
     controller,
     api: createWorktreeApi(fetcher),
@@ -1215,4 +1228,40 @@ it("（US-068）ターミナルを終える口は DELETE /api/terminals/:id を�
     result,
     requests: fetcher.mock.calls.map(([path, init]) => [path, init?.method]),
   }).toEqual({ result: undefined, requests: [["/api/terminals/t1", "DELETE"]] });
+});
+
+it("同じシェルでもプロジェクトの記録をホームの表示先や移動後の表示先に引き継がない", async () => {
+  window.sessionStorage.clear();
+  const open = (id: string, projectIds: string[]) =>
+    treeWorkspace(async () => Response.json(homeOpened), { id, projectIds }).workspace;
+  const first = open("A", ["p"]);
+  const route = parseRoute("/terminals/term");
+  try {
+    await first.openFromTree({ projectId: null, projectName: null, worktreeId: null }, () => {});
+    await first.openFromTree({ projectId: "p", projectName: "仕事", worktreeId: null }, () => {});
+    const second = open("B", []);
+    const moved = open("A", []);
+    expect([
+      first.screenProject(route),
+      second.screenProject(route),
+      moved.screenProject(route),
+      (await loadTerminalScreen(second))?.kind,
+    ]).toEqual([{ id: "p", name: "仕事" }, null, null, "ready"]);
+    await first.openFromTree({ projectId: null, projectName: null, worktreeId: null }, () => {});
+    expect(first.screenProject(route)).toBeNull();
+  } finally {
+    window.sessionStorage.clear();
+  }
+});
+it("シェルを開き直したら新しい識別子で所属を確認する画面へ履歴を置き換える", async () => {
+  const ui = mount();
+  const next = { ...record, opened: { ...record.opened, id: "new" } };
+  ui.restart.mockResolvedValue(next);
+  const navigate = vi.fn();
+  ui.controller.options.navigate = navigate;
+  await ui.frame({ type: "snapshot", cols: 20, rows: 4, data: "" });
+  await ui.frame({ type: "exit", code: 0, signal: null });
+  await ui.press({ key: "i" });
+  await waitFor(() => expect(ui.remember).toHaveBeenCalledWith(next));
+  expect(navigate.mock.calls).toEqual([["/terminals/new", undefined, true]]);
 });

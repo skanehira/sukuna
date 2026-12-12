@@ -2,6 +2,7 @@ import { expect, test, type Locator } from "@playwright/test";
 import type { Event, Snapshot } from "../src/front/lib/conversation/types";
 import type { StockItem } from "../src/shared/stock";
 import { capture } from "./evidence";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
@@ -91,13 +92,23 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
     stocked("s1", "question", "定期処理で足りる?"),
     stocked("s2", "instruction", "次の処理で戻す"),
   ];
-  await page.routeWebSocket("**/ws", () => {});
+  await page.routeWebSocket("**/ws", forwardInboxSubscription);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === "/api/conversations/c1/stock") return route.fulfill({ json: { items: stock } });
       if (path === "/api/conversations/c1/threads") return route.fulfill({ json: { threads: [] } });
+      if (path === "/api/workspaces")
+        return route.fulfill({
+          json: {
+            workspaces: [
+              { id: "00000000000000000000000000", name: "デフォルト", projectIds: ["p1"] },
+            ],
+          },
+        });
+      if (path === "/api/workspaces/00000000000000000000000000/contains")
+        return route.fulfill({ json: { included: true } });
       if (
         path === "/api/me" ||
         path === "/api/health" ||

@@ -16,7 +16,7 @@ export function createInboxRoutes(deps: InboxDependencies) {
   );
   app.get("/inbox", async (c) => {
     const projectId = c.req.query("project");
-    const snapshot = deps.repository.load(projectId);
+    const snapshot = deps.repository.load(projectId, { workspaceId: c.req.query("workspaceId") });
     if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
     if (projectId !== undefined && !snapshot.value.projects.some((p) => p.id === projectId))
       return c.json(
@@ -36,14 +36,19 @@ export function createInboxRoutes(deps: InboxDependencies) {
     );
   });
   app.get("/projects", (c) => {
-    const snapshot = deps.repository.load(undefined, { includeClosedStandaloneChats: false });
+    const snapshot = deps.repository.load(undefined, {
+      includeClosedStandaloneChats: false,
+      workspaceId: c.req.query("workspaceId"),
+    });
     if (snapshot.isErr()) return c.json({ error: snapshot.error }, 500);
     return c.json(buildTree(snapshot.value, deps));
   });
   const notifications = deps.notifications;
   if (notifications) {
     app.get("/notifications", (c) =>
-      c.json({ notifications: notifications.list(NOTIFICATION_LIST_LIMIT) }),
+      c.json({
+        notifications: notifications.list(NOTIFICATION_LIST_LIMIT, c.req.query("workspaceId")),
+      }),
     );
     app.post("/notifications/dismiss", async (c) => {
       const parsed = dismissNotificationsRequestSchema.safeParse(

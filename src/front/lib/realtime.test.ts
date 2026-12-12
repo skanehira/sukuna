@@ -411,3 +411,57 @@ it("最初のソケットが失敗しても次の成立時に確認し、閉じ�
     vi.useRealTimers();
   }
 });
+
+it("表示先を接続中に切り替えたら、接続が開き次第、購読せずに閉じる", () => {
+  const { realtime, sockets } = setup();
+  realtime.subscribe("inbox");
+  realtime.start();
+  const socket = Object.assign(sockets[0]!, { readyState: 0 });
+  const states: number[] = [];
+  socket.close = () => {
+    states.push(socket.readyState);
+  };
+  realtime.stop();
+  socket.readyState = 1;
+  socket.open();
+  expect({ states, sent: socket.sent }).toEqual({ states: [1], sent: [] });
+});
+
+it("接続し直したら前の購読受付や変更通知では再開せず、今の受付で一度だけ再開する", async () => {
+  vi.useFakeTimers();
+  const s = setup((signal): Promise<boolean> =>
+    s.realtime.subscribeInboxDuringCheck(signal, (message) => s.received.push(message)),
+  );
+  const accepted = { topic: "inbox", seq: 1, type: "subscribed", payload: {} };
+  const changed = { topic: "inbox", seq: 2, type: "changed", payload: { project_ids: ["p"] } };
+  try {
+    s.realtime.subscribe("inbox");
+    s.realtime.start();
+    const old = s.sockets[0]!;
+    old.open();
+    old.close();
+    await vi.advanceTimersByTimeAsync(500);
+    const current = s.sockets[1]!;
+    current.open();
+    old.message(accepted);
+    current.message(changed);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([s.states, s.received]).toEqual([[], []]);
+    current.message(accepted);
+    current.message(changed);
+    await vi.advanceTimersByTimeAsync(0);
+    current.message(accepted);
+    expect([s.states, s.received, current.sent]).toEqual([
+      [false],
+      [changed],
+      [
+        { op: "subscribe", topic: "inbox", ack: true },
+        { op: "visibility", visible: true },
+        { op: "shown", topics: [] },
+      ],
+    ]);
+  } finally {
+    s.realtime.stop();
+    vi.useRealTimers();
+  }
+});

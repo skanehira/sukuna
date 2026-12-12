@@ -1,3 +1,4 @@
+import { ulid } from "ulid";
 import { expect, test as base } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
@@ -15,7 +16,7 @@ const test = base.extend<{ confirmedIssue: { id: string; socketPath: string } }>
     if (!home) throw new Error("E2E のデータディレクトリがありません。");
     const cwd = mkdtempSync(join(home, `flow-chain-${browserName}-`));
     const projectId = basename(cwd);
-    const issueId = `${projectId}-issue`;
+    const issueId = ulid();
     const db = new Database(databasePath(home), { fileMustExist: true });
     db.pragma("foreign_keys = ON");
     try {

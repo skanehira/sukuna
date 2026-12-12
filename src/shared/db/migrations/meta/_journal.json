@@ -134,6 +134,13 @@
       "when": 1797013104820,
       "tag": "0018_cli_conversation_resume",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "6",
+      "when": 1797047515178,
+      "tag": "0019_workspaces",
+      "breakpoints": true
     }
   ]
 }

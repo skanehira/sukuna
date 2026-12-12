@@ -91,6 +91,7 @@ function treeLines(
   route: Route,
   openTerminal: (target: TerminalTarget) => void,
   motion: TreeMotion,
+  register?: () => void,
 ): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
   const row = (
@@ -246,6 +247,22 @@ function treeLines(
           ),
         ]
       : []),
+    ...(register
+      ? [
+          {
+            kind: "tree" as const,
+            id: "register",
+            text: "プロジェクトを登録する",
+            open: register,
+            node: (mark: PartMarker) => (
+              <span className="font-bold text-accent">
+                <span aria-hidden="true">＋ </span>
+                {mark("プロジェクトを登録する", 0)}
+              </span>
+            ),
+          },
+        ]
+      : []),
     { kind: "heading", text: "アプリ" },
     row("settings", "設定", "/settings"),
     row("help", "ヘルプ", "/help"),
@@ -303,7 +320,13 @@ export function Tree({
         side="tree"
         viewName="tree"
         posKey="tree"
-        lines={treeLines(state.data, route, openTerminal, { motion, schedule })}
+        lines={treeLines(
+          state.data,
+          route,
+          openTerminal,
+          { motion, schedule },
+          controller?.options.workspace?.register,
+        )}
       />
       {state.error ? (
         <div role="alert" className="px-3 py-2 text-xs text-wait">
@@ -367,7 +390,9 @@ export function registerTreeActions(
       const urgent = data?.urgent.find((value) => `urgent:${value.key}` === line);
       const id = urgent?.key ?? line;
       const conversation = data?.projects
-        .flatMap((project) => project.conversations)
+        .flatMap((project) =>
+          project.conversations.map((value) => ({ ...value, projectId: project.id })),
+        )
         .find((value) => `conversation:${value.id}` === id);
       const issue = data?.projects
         .flatMap((project) => project.issues)
@@ -379,7 +404,11 @@ export function registerTreeActions(
       if (urgent?.issue && (urgent.issue.state === "done" || urgent.issue.state === "withdrawn"))
         controller.notify(closedIssueNotice(urgent.issue.number), "error");
       else if (conversation)
-        rows.closeConversation(conversation.id, conversation.title || "(題名なし)");
+        rows.closeConversation(
+          conversation.id,
+          conversation.title || "(題名なし)",
+          conversation.projectId,
+        );
       else if (issue)
         confirmWithdraw(
           controller,

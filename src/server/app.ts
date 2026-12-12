@@ -4,6 +4,8 @@ import {
 } from "./modules/issue/adapter/github-import-routes";
 import { createUsageRoutes } from "./modules/conversation/adapter/usage-routes";
 import type { UsageDependencies } from "./modules/conversation/usecase/get-usage";
+import { workspaceIdSchema } from "../shared/api/workspaces";
+import { workspaceNotFound } from "./modules/workspace/usecase/workspaces";
 import { createProjectRoutes } from "./modules/workspace/adapter/project-routes";
 import type { ProjectDependencies } from "./modules/workspace/domain/project-settings";
 import { createDesignRoutes } from "./modules/flow/adapter/design-routes";
@@ -119,6 +121,33 @@ export function createApp(options: AppOptions): Hono {
       409,
     );
   });
+  for (const path of ["projects", "inbox", "search", "usage", "notifications"]) {
+    app.get("/api/" + path, async (c, next) => {
+      const id = c.req.query("workspaceId");
+      if (id !== undefined) {
+        if (!workspaceIdSchema.safeParse(id).success)
+          return c.json(
+            { error: { code: "invalid_input", message: "ワークスペースを選び直してください。" } },
+            400,
+          );
+        try {
+          if (!options.projects?.workspaces.exists(id))
+            return c.json({ error: workspaceNotFound }, 404);
+        } catch {
+          return c.json(
+            {
+              error: {
+                code: "internal",
+                message: "ワークスペースを確認できませんでした。もう一度試してください。",
+              },
+            },
+            500,
+          );
+        }
+      }
+      await next();
+    });
+  }
   const compressJson = compress({ contentTypeFilter: /^application\/json\b/i });
   app.use("/api/conversations/:id/events", compressJson);
   app.use("/api/inbox", compressJson);

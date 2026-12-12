@@ -9,6 +9,7 @@ export const clientMessageSchema = z.discriminatedUnion("op", [
     op: z.literal("subscribe"),
     topic: topicSchema,
     after: z.number().int().nonnegative().optional(),
+    ack: z.literal(true).optional(),
   }),
   z.object({ op: z.literal("unsubscribe"), topic: topicSchema }),
   z.object({ op: z.literal("shown"), topics: z.array(topicSchema) }),
@@ -76,6 +77,7 @@ export const serverMessageSchema = z
           conversation_ids: z.array(z.string()).optional(),
           issue_ids: z.array(z.string()).optional(),
           project_ids: z.array(z.string()).optional(),
+          membership_changed: z.boolean().optional(),
         }),
       }),
       z.object({
@@ -87,6 +89,7 @@ export const serverMessageSchema = z
         type: z.literal("notification_dismissed"),
         payload: z.object({ ids: z.array(z.string()) }),
       }),
+      z.object({ type: z.literal("subscribed"), topic: z.literal("inbox"), payload: z.object({}) }),
       z.object({ type: z.literal("ping"), payload: z.object({}) }),
       z.object({ type: z.literal("runner"), payload: z.object({ connected: z.boolean() }) }),
       z.object({ type: z.literal("settings_changed"), payload: z.record(z.string(), z.unknown()) }),

@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { FieldDef } from "../buffer/line";
 import { highlighted } from "./highlighted";
 import type { FieldEdit, ItemModel } from "./item-model";
@@ -11,18 +12,24 @@ function TextInput({
   edit: FieldEdit & { kind: "text" };
   field: FieldDef;
 }) {
+  const opened = useRef(false);
   return (
     <span className="inline-flex items-baseline gap-1">
       <input
+        name={field.name}
         aria-label={field.label}
         className="min-w-[4rem] rounded-md border border-line bg-surface px-1 text-ink outline-2 outline-offset-2 outline-accent"
         size={Math.max(4, edit.draft.length + 2)}
         value={edit.draft}
         readOnly={edit.saving}
         ref={(input) => {
-          if (input && document.activeElement !== input) {
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
+          if (input && !opened.current && !input.closest("[inert]")) {
+            opened.current = true;
+            if (!edit.background) input.focus();
+            input.setSelectionRange(
+              edit.selection?.start ?? input.value.length,
+              edit.selection?.end ?? input.value.length,
+            );
           }
         }}
         onChange={(event) => model.setDraft(event.target.value)}
@@ -37,7 +44,8 @@ function TextInput({
             model.closeEdit();
           }
         }}
-        onBlur={() => {
+        onBlur={(event) => {
+          if (event.currentTarget.closest("[inert]")) return;
           if (model.edit === edit && !edit.saving) model.closeEdit();
         }}
       />

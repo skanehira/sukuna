@@ -85,6 +85,7 @@ const actionOrder = new Map(
     "win.down",
     "win.up",
     "right.close",
+    "workspace.select",
     "tree.toggle",
     "prompt.open",
     "prompt.submit",

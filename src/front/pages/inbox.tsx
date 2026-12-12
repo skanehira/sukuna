@@ -77,17 +77,26 @@ export function InboxPage({
     <Frame title="一覧" side="list" active>
       {state.loading && !state.data ? (
         <Skeleton side="main" />
-      ) : noProjects ? (
-        <p className="px-4 py-2 text-[13px] text-muted">
-          プロジェクトがありません。:set からプロジェクトを登録します。
-        </p>
       ) : (
         <Board
           label="一覧のボード"
+          empty={
+            noProjects ? (
+              <div className="flex h-full flex-col items-center justify-center gap-4">
+                <p className="font-bold text-ink">プロジェクトはまだありません</p>
+                <button
+                  className="rounded-md bg-accent px-4 py-2 text-sm font-bold text-white"
+                  onClick={() => controller.options.workspace?.register()}
+                >
+                  プロジェクトを登録する
+                </button>
+              </div>
+            ) : null
+          }
           viewName="inbox"
           posKey="/:main:inbox"
           columns={
-            state.data
+            state.data && !noProjects
               ? boardColumns(state.data, {
                   now: state.now,
                   showProject: true,

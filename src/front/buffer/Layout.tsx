@@ -164,6 +164,15 @@ export function Layout({
     stopDrag.current = stop;
     setDragging(true);
   };
+  const editor = state.prompt ? (
+    <PromptEditor
+      key={state.promptId}
+      controller={controller}
+      spec={state.prompt}
+      active={state.active === "prompt"}
+      selectedImage={state.promptImage}
+    />
+  ) : null;
   const rightNode = controller.rightClosed
     ? null
     : controller.right.current && renderRight
@@ -191,11 +200,17 @@ export function Layout({
         }}
       >
         <div ref={observeRow} className="relative flex min-h-0 flex-1 overflow-hidden">
+          {!treeShown && state.workspaceMenu ? (
+            <div className="absolute top-0 left-0 w-60 z-40">
+              {controller.options.workspace?.picker}
+            </div>
+          ) : null}
           {treeShown ? (
             <div
               className="flex min-h-0 shrink-0 flex-col bg-ground"
               style={{ width: `${TREE_WIDTH}rem` }}
             >
+              {controller.options.workspace?.picker}
               {tree}
             </div>
           ) : null}
@@ -232,20 +247,18 @@ export function Layout({
           )}
           {notifications}
         </div>
-        {state.prompt ? (
-          <PromptEditor
-            key={state.promptId}
-            controller={controller}
-            spec={state.prompt}
-            active={state.active === "prompt"}
-            selectedImage={state.promptImage}
-          />
-        ) : null}
+        {state.prompt?.registration ? state.prompt.registration(editor) : editor}
         {state.prefix ? <WhichKey controller={controller} prefix={state.prefix} /> : null}
         <MessageLine controller={controller} state={state} />
         {state.imageModal ? <ImageModal controller={controller} modal={state.imageModal} /> : null}
         {state.modal?.content ?? null}
-        <StatusLine state={state} disconnected={disconnected} text={statusText} working={working} />
+        <StatusLine
+          state={state}
+          workspaceName={controller.options.workspace?.name}
+          disconnected={disconnected}
+          text={statusText}
+          working={working}
+        />
       </div>
     </BufferControllerContext>
   );

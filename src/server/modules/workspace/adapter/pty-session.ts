@@ -333,6 +333,9 @@ export function createPtySessions(
     has(id) {
       return ids.has(id);
     },
+    projectId(id) {
+      return ids.get(id)?.projectId;
+    },
     runningId(path) {
       const session = byPath(path);
       return session?.running ? session.id : null;

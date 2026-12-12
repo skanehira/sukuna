@@ -65,6 +65,10 @@ export function createNotificationRepository(sqlite: Database.Database): Notific
     LEFT JOIN conversations c ON n.target_kind = 'conversation' AND c.id = n.target_id
     LEFT JOIN issues i ON n.target_kind = 'issue' AND i.id = n.target_id
     WHERE n.dismissed_at IS NULL AND (c.id IS NOT NULL OR i.id IS NOT NULL)
+      AND (@workspaceId IS NULL OR EXISTS (
+        SELECT 1 FROM projects p WHERE p.id=COALESCE(c.project_id,i.project_id)
+          AND p.removed_at IS NULL AND p.workspace_id=@workspaceId
+      ))
       AND (@ids IS NULL OR n.id IN (SELECT value FROM json_each(@ids)))
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT @limit
@@ -128,8 +132,12 @@ export function createNotificationRepository(sqlite: Database.Database): Notific
       return groups;
     },
     dismissIds: (ids, at) => returnedIds(dismissIds.all(at, JSON.stringify(ids))),
-    list: (limit, ids) =>
-      list.all({ limit, ids: ids === undefined ? null : JSON.stringify(ids) }) as NotificationRow[],
+    list: (limit, ids, workspaceId) =>
+      list.all({
+        limit,
+        workspaceId: workspaceId ?? null,
+        ids: ids === undefined ? null : JSON.stringify(ids),
+      }) as NotificationRow[],
     insertAlert(record, since) {
       if (recentAlert.get({ ...record, since })) return false;
       insert.run({ ...record, since: null });

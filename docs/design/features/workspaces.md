@@ -86,6 +86,8 @@
 | 登録に成功する | 登録先に切り替え、ツリーに追加してそのプロジェクトの設定を開く | pc-settings--registered |
 | 設定で「ワークスペース」の値を選び直す | 成功後に移動先の設定を開く。元の所属から外し、会話、issue、設定、作業場所、実行を保つ | pc-settings--workspace-move |
 
+所属を確認し直して同じ画面に戻るときは、表示先と登録先のどちらのメニューでも、直前に操作していた候補や作成欄の項目にフォーカスを戻す。候補は識別子で照合する。移動しただけの候補は確定しない。操作先が消えた場合や、保存中で無効な場合はその項目に戻さない。
+
 ### 登録先を先に選ぶ
 
 登録先は表示中の名前を初期候補にする。確定するまでパスの補完も登録も始めない。
@@ -123,12 +125,16 @@ PC ではタブごとに選んだワークスペースの所属で表示を決�
 3. タブ内の画面履歴、右の履歴、コマンド履歴、直近のプロジェクト、画面キャッシュを所属先で分ける。書きかけは DESIGN.md「挙動の方針」の P1 とその例外に従う。別の所属で表示も送信もしない。検索語や登録中の入力、メッセージは表示先の変更で消す
 4. 選択先の一覧を開く。登録・移動の成功時はそのプロジェクトの設定を開く。同じタブで再読み込みしたときは所属が一致する画面だけを復元する
 5. URL の直接指定、ブラウザの戻る・進む、Ctrl+o、コマンド、スレッドへのリンクでも、描画や既読の更新より先に所属を確認する。対象外の場合は選択を変えず、名前やパスを出さずに今の一覧へ戻す。表示先の記録がない検索結果の URL は検索語を表示せず一覧に置き換える
-6. 移動や解除の知らせが届いたら、該当する表示と候補を外して所属を読み直す。他タブの操作でこのタブの選択を移さない。戻る操作で移動前の履歴やメッセージを復活させない
+6. 移動や解除の知らせが届いたら、該当する表示と候補を外して所属を読み直す。他タブの操作でこのタブの選択を移さない。所属からプロジェクトが外れたら、その所属の検索とコマンドの履歴を無効にする。戻る操作で移動前の履歴やメッセージを復活させない
 
 ### 読み込みと配信の順
 
-1. PC はワークスペース一覧を読み、選択先を確かめてから一覧、ツリー、通知を取得する。作成や所属変更の保存後はサーバーが `inbox` の `changed` を配信する。作成だけなら `project_ids: []`、所属が変わるときは対象 ID を入れる
-2. PC は所属の変更、再接続、復元時に一覧と表示対象を再確認する。復元世代が変わればタブの選択も再検証する。空の配列でも候補を再取得する
+初回接続と再接続では、PC は表示中の所属と対象を確かめてから `inbox` の購読を要求する。同じ画面を再開するときは、購読の受付を確かめるために `ack: true` を付ける。`inbox` は購読前の変更を再送しないため、同じ接続で `subscribed` を受け取ってから所属と対象を読み直す。配信の形式は runtime.md「配信」に従う。
+
+再確認が済むまで画面を隠し、操作を保留する。途中で所属の変更が届いたら古い結果を捨てて確かめ直す。確認中に接続が切れた場合や、購読の要求から 45 秒以内に受付の応答が届かない場合は、名前の選択と再試行を案内する。
+
+1. PC はワークスペース一覧を読み、選択先を確かめてから一覧、ツリー、通知を取得する。作成や所属変更の保存後はサーバーが `inbox` の `changed` を配信する。作成だけなら `project_ids: []`、所属が変わるときは対象 ID を入れる。所属を変えない設定や端末の更新には `membership_changed: false` を添える。PC はこの印があるときと、会話や issue の ID があるときは所属を読み直さない
+2. PC は所属の変更、再接続、復元時に一覧と表示対象を再確認する。復元世代が変わればタブの選択も再検証する。作成の配信では `project_ids` が空でも候補を再取得する。未選択のタブも候補の更新を受け取る
 3. PC はサーバーからの新着通知を直接描画せず、選択先の通知を取り直す。配信された ID がその応答に含まれる場合だけバナーの対象にする。再取得だけで過去のバナーを再生しない
 4. 非同期の応答はタブの選択先と要求の番号が両方一致するときだけ反映する。A → B → A の順に選び直しても最初の A の応答は使わない。切り替え後に届いた保存結果は再取得に使い、元の画面へ移動しない。通知の消去に失敗したときも、対象外のカードを戻さない
 5. 登録・移動の保存には画面の読み込みと独立した操作番号を付ける。配信による再取得では保存の操作番号を変えない。保存したタブでは、配信と成功応答のどちらが先でも、保存後の所属を確認してから設定を開く
@@ -144,7 +150,7 @@ PC ではタブごとに選んだワークスペースの所属で表示を決�
 | POST `/api/workspaces` に `{ name }` | 201 `{ id, name, projectIds: [] }` | 名前の形式違反は 400、同名は 409 |
 | GET `/api/workspaces/:id/contains?kind=issue&target=...` | 200 `{ included: boolean }`。`kind` は `issue`、`conversation`、`terminal` で、`target` は対象の ID。対象のプロジェクトが登録中かつ指定先に所属するときだけ真 | 形式違反は 400。対象がないときは偽。所属先がないときは 404 |
 
-一覧は所属と名前を同じ時点で読む。プロジェクト自体は `projectIds` で、閉じた会話、スレッド、issue、プロジェクトのターミナルは `contains` で確認できる。ホームのターミナルはツリーの共通の行で確認する。
+一覧は所属と名前を同じ時点で読む。プロジェクト自体は `projectIds` で、閉じた会話、スレッド、issue、終了後も出力が残るプロジェクトのターミナルは `contains` で確認できる。ホームのターミナルはツリーの共通の行で確認する。同じ場所のシェルをプロジェクトから先に開いた場合は、タブでホームから開いた記録と端末の存在で確認する。
 
 ### 表示範囲を指定する読み取り
 
@@ -162,15 +168,18 @@ PC は次の GET に `workspaceId` クエリを付ける。サーバーは登録
 | テーブル定義と移行 → workspaces、projects | DB | `src/shared/db/schema.ts` | 足す |
 | 作成と所属確認 → workspaces、projects、issues、conversations | ユースケース | `src/server/modules/workspace/usecase/workspaces.ts` | 作る |
 | 一覧と名前の保存 → workspaces、projects | インフラ | `src/server/modules/workspace/adapter/workspace-repository.ts` | 作る |
-| 作成・取得の経路と配信 | API | `src/server/dev.ts`、`src/server/main.ts`、`src/server/ws-hub.ts`、`src/server/modules/workspace/adapter/project-routes.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts` | 足す |
+| 作成・取得の経路と配信、表示範囲の検査 | API | `src/server/app.ts`、`src/server/dev.ts`、`src/server/main.ts`、`src/server/ws-hub.ts`、`src/server/runtime.ts`、`src/shared/ws.ts`、`src/server/modules/workspace/adapter/project-routes.ts`、`src/server/modules/workspace/adapter/project-dependencies.ts` | 足す |
 | 登録、復元、移動 → projects、workspaces | 共有・サーバー | `src/shared/api/project.ts`、`src/server/modules/workspace/domain/project-settings.ts`、`src/server/modules/workspace/usecase/register-project.ts`、`src/server/modules/workspace/usecase/update-project.ts`、`src/server/modules/workspace/adapter/project-repository.ts` | 足す |
-| ツリー、ボード、通知 → projects、notifications | サーバー | `src/server/modules/inbox/domain/ports.ts`、`src/server/modules/inbox/usecase/notify.ts`、`src/server/modules/inbox/adapter/routes.ts`、`src/server/modules/inbox/adapter/inbox-repository.ts`、`src/server/modules/inbox/adapter/notification-repository.ts`、`src/server/modules/inbox/usecase/build-inbox.ts`、`src/server/modules/inbox/usecase/build-tree.ts` | 足す |
-| 検索、利用量 → projects、conversations、issues | サーバー | `src/server/modules/conversation/adapter/lifecycle-http.ts`、`src/server/modules/conversation/adapter/lifecycle-repository.ts`、`src/server/modules/conversation/usecase/search.ts`、`src/server/modules/conversation/adapter/usage-routes.ts`、`src/server/modules/conversation/usecase/get-usage.ts` | 足す |
+| ツリー、ボード、通知 → projects、notifications | サーバー | `src/server/modules/inbox/domain/ports.ts`、`src/server/modules/inbox/usecase/notify.ts`、`src/server/modules/inbox/adapter/routes.ts`、`src/server/modules/inbox/adapter/inbox-repository.ts`、`src/server/modules/inbox/adapter/notification-repository.ts`、`src/server/modules/inbox/domain/notification.ts` | 足す |
+| 検索、利用量 → projects、conversations、issues | サーバー | `src/server/modules/conversation/domain/lifecycle.ts`、`src/server/modules/conversation/adapter/lifecycle-http.ts`、`src/server/modules/conversation/adapter/lifecycle-repository.ts`、`src/server/modules/conversation/usecase/search.ts`、`src/server/modules/conversation/adapter/usage-routes.ts`、`src/server/modules/conversation/usecase/get-usage.ts` | 足す |
+| シェル終了後の所属の確認 | サーバー | `src/server/modules/workspace/domain/terminal-ports.ts`、`src/server/modules/workspace/adapter/pty-session.ts` | 足す |
+| 空の一覧、端末の表示と復元、タブ共通の復元結果 | UI | `src/front/lib/worktree-workspace.tsx`、`src/front/pages/terminal/terminal-page.tsx`、`src/front/lib/settings-restore.tsx`、`src/front/shell/MessagesWindow.tsx`、`src/front/components/board/Board.tsx` | 足す |
 | タブの表示範囲の遷移 | ドメイン | `src/front/lib/workspaces/transition.ts` | 作る |
-| 選択、所属の確認と復元 | UI | `src/front/lib/workspaces/store.ts`、`src/front/components/WorkspacePicker.tsx` | 作る |
-| 表示の切り替えと操作履歴 | UI | `src/front/desktop.tsx`、`src/front/App.tsx`、`src/front/lib/browser.ts`、`src/front/shell/navigation.ts`、`src/front/buffer/position-store.ts`、`src/front/buffer/controller.ts`、`src/front/buffer/help-lines.ts`、`src/front/buffer/keymap/defaults.ts` | 足す |
-| ツリーと登録先の入力、所属の変更 | UI | `src/front/components/tree.tsx`、`src/front/buffer/StatusLine.tsx`、`src/front/components/settings/project-section.tsx`、`src/front/lib/project-settings-api.ts`、`src/front/buffer/PromptEditor.tsx` | 足す |
-| 一覧、通知、検索と候補 | UI | `src/front/pages/inbox.tsx`、`src/front/lib/inbox-store.ts`、`src/front/lib/notifications.ts`、`src/front/lib/lifecycle/api.ts`、`src/front/lib/project-usage-api.ts`、`src/front/pages/issue/issue-workspace.tsx`、`src/front/lib/settings-workspace.tsx`、`src/front/components/conversation/ConversationStart.tsx`、`src/front/components/conversation/ConversationResume.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/lifecycle/SearchResults.tsx` | 足す |
+| 選択、所属の確認と復元、表示範囲を指定した読み取り | UI | `src/front/lib/workspaces/api.ts`、`src/front/lib/workspaces/store.ts`、`src/front/components/WorkspacePicker.tsx` | 作る |
+| 表示の切り替えと操作履歴 | UI | `src/front/desktop.tsx`、`src/front/lib/browser.ts`、`src/front/lib/realtime.ts`、`src/front/buffer/position-store.ts`、`src/front/buffer/controller.ts`、`src/front/buffer/help-lines.ts`、`src/front/buffer/keymap/defaults.ts` | 足す |
+| ツリーと登録先の入力、所属の変更 | UI | `src/front/buffer/Layout.tsx`、`src/front/components/tree.tsx`、`src/front/components/settings/project-details.ts`、`src/front/buffer/StatusLine.tsx`、`src/front/components/settings/project-section.tsx`、`src/front/lib/project-settings-api.ts`、`src/front/buffer/PromptEditor.tsx` | 足す |
+| 所属を確認し直しても同じ設定欄を表示する場合に、保存中の値と応答を引き継ぐ | UI | `src/front/components/settings/field-saves.ts` | 作る |
+| 一覧、通知、直近のプロジェクト | UI | `src/front/pages/inbox.tsx`、`src/front/lib/notifications.ts`、`src/front/pages/issue/issue-workspace.tsx` | 足す |
 | 登録の順と補完 | E2E | `e2e/project-registration.spec.ts` | 足す |
 | 共有前の切り替え | E2E | `e2e/workspaces.spec.ts` | 作る |
 

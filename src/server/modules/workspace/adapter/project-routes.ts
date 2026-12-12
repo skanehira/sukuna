@@ -12,7 +12,14 @@ import { getProject } from "../usecase/get-project";
 import { listPathCandidates } from "../usecase/list-path-candidates";
 import { registerProject } from "../usecase/register-project";
 import { unregisterProject } from "../usecase/unregister-project";
-import { updateProject } from "../usecase/update-project";
+import {
+  createWorkspaceSchema,
+  moveProjectSchema,
+  workspaceIdSchema,
+  workspaceTargetSchema,
+} from "../../../../shared/api/workspaces";
+import { containsTarget, createWorkspace } from "../usecase/workspaces";
+import { moveProject, updateProject } from "../usecase/update-project";
 
 const status = {
   invalid_input: 400,
@@ -23,6 +30,7 @@ const status = {
   runner_unavailable: 503,
 } as const;
 const fieldReasons = new Map<string, string>([
+  ["workspaceId", "ワークスペースを選び直してください。"],
   ["path", "登録するパスは文字列で指定してください。"],
   ["name", "プロジェクト名は文字列で指定してください。"],
   ["provider", "プロバイダーは claude か codex を指定してください。"],
@@ -78,6 +86,36 @@ export function createProjectRoutes(deps: ProjectDependencies) {
       500,
     ),
   );
+  app.get("/workspaces", (c) => c.json({ workspaces: deps.workspaces.list() }));
+  app.post("/workspaces", async (c) => {
+    const parsed = createWorkspaceSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success)
+      return c.json(
+        {
+          error: {
+            code: "invalid_input",
+            message: "制御文字を含めず、1〜40 文字で名前を入力してください。",
+          },
+        },
+        400,
+      );
+    return respond(c, createWorkspace(parsed.data.name, deps), 201);
+  });
+  app.get("/workspaces/:id/contains", (c) => {
+    const id = workspaceIdSchema.safeParse(c.req.param("id"));
+    const target = workspaceTargetSchema.safeParse(c.req.query());
+    if (!id.success || !target.success)
+      return c.json(
+        {
+          error: {
+            code: "invalid_input",
+            message: "確認するワークスペースと対象を指定してください。",
+          },
+        },
+        400,
+      );
+    return respond(c, containsTarget(id.data, target.data, deps));
+  });
   app.post("/projects", async (c) => {
     const parsed = projectRegistrationSchema.safeParse(await c.req.json().catch(() => undefined));
     const result = parsed.success
@@ -106,7 +144,10 @@ export function createProjectRoutes(deps: ProjectDependencies) {
     return respond(c, err(error));
   });
   app.patch("/projects/:id", async (c) => {
-    const parsed = projectPatchSchema.safeParse(await c.req.json().catch(() => undefined));
+    const body: unknown = await c.req.json().catch(() => undefined);
+    const move = moveProjectSchema.safeParse(body);
+    if (move.success) return respond(c, await moveProject(c.req.param("id"), move.data, deps));
+    const parsed = projectPatchSchema.safeParse(body);
     return respond(
       c,
       parsed.success

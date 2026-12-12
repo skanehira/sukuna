@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { capture } from "./evidence";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表示し、再読み込みでも直近を開いたまま戻す", async ({
@@ -43,7 +44,7 @@ test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表�
       },
     },
   ];
-  await page.routeWebSocket("**/ws", () => {});
+  await page.routeWebSocket("**/ws", forwardInboxSubscription);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -53,6 +54,16 @@ test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表�
         return route.fulfill({ json: { items: [] } });
       if (path === "/api/conversations/recap-ui/threads")
         return route.fulfill({ json: { threads: [] } });
+      if (path === "/api/workspaces")
+        return route.fulfill({
+          json: {
+            workspaces: [
+              { id: "00000000000000000000000000", name: "デフォルト", projectIds: ["p1"] },
+            ],
+          },
+        });
+      if (path === "/api/workspaces/00000000000000000000000000/contains")
+        return route.fulfill({ json: { included: true } });
       if (
         path === "/api/me" ||
         path === "/api/health" ||

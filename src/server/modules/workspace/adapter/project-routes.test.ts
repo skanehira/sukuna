@@ -1,3 +1,9 @@
+import {
+  createWorkspaceStore,
+  type WorkspaceDisplay,
+} from "../../../../front/lib/workspaces/store";
+import { createWorkspaceApi } from "../../../../front/lib/workspaces/api";
+import { createProjectSettingsApi } from "../../../../front/lib/project-settings-api";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -19,6 +25,8 @@ import {
 import { providerModelsPath } from "../../../../shared/ipc";
 import type { ServerMessage } from "../../../../shared/ws";
 import { notifications } from "../../../../shared/db/schema";
+import { createLifecycleDependencies } from "../../conversation/adapter/lifecycle-dependencies";
+import { createUsageDependencies } from "../../conversation/adapter/usage-routes";
 import { createInboxRepository } from "../../inbox/adapter/inbox-repository";
 import { ScriptedGh } from "../../../../shared/gh/scripted-gh";
 import { createApp } from "../../../app";
@@ -63,6 +71,7 @@ async function fixture(
     providerSupportResponse?: () => Promise<Response | undefined>;
     legacyRunner?: boolean;
     codexModelLookupFails?: boolean;
+    running?: () => { id: string; projectId: string | null; name: string; worktreeId: null }[];
   } = {},
 ) {
   const home = realpathSync(createTempHome());
@@ -176,11 +185,41 @@ async function fixture(
   hub.receive(client, { op: "subscribe", topic: "inbox" });
   let projectNumber = 0;
   const git = fake.projectPort();
+  const worktrees = createWorktreeDependencies(() => database, {
+    git: fake.worktreePort(),
+    now: clock.now,
+    inboxChanged: () => {},
+  });
   const app = createApp({
     build: "test",
+    usage: createUsageDependencies(() => database, clock.now),
+    lifecycle: createLifecycleDependencies({
+      database: () => database,
+      home,
+      runner: { forward },
+      worktrees,
+      now: clock.now,
+      changed: () => {},
+      withdraw: async () => {},
+      log: () => {},
+    }),
+    inbox: {
+      terminals: options.running,
+      repository: createInboxRepository(() => database.db),
+      resetTime: () => "",
+      notifications: {
+        list: (limit, scope) => hub.listNotifications(limit, scope),
+        dismiss: (ids) => hub.dismissNotifications(ids),
+      },
+    },
     projects: createProjectDependencies(() => database, {
       runner: () => ({ forward }),
-      changed: (id) => hub.notice({ kind: "project", project_id: id }),
+      workspaceCreated: () => hub.inbox(),
+      terminals: options.running
+        ? () => ({ projectId: (id) => options.running?.().find((t) => t.id === id)?.projectId })
+        : undefined,
+      changed: (id, membershipChanged) =>
+        hub.notice({ kind: "project", project_id: id }, membershipChanged),
       notifications: {
         dismissProject: (id, at) => hub.projectRemoved(id, at),
         restoreProject: (id) => hub.projectRestored(id),
@@ -204,11 +243,7 @@ async function fixture(
       now: clock.now,
       id: () => `p${++projectNumber}`,
     }),
-    worktrees: createWorktreeDependencies(() => database, {
-      git: fake.worktreePort(),
-      now: clock.now,
-      inboxChanged: () => {},
-    }),
+    worktrees,
   });
   const fetchApi = (path: string, method = "GET", body?: unknown) =>
     app.request(
@@ -403,7 +438,7 @@ it("設定を全項目で検査し、一部が不正な間は書き込みも配�
       type: "usage_windows",
       payload: { windows: { claude: null, codex: null }, providers: ["claude"] },
     },
-    changed(3),
+    { ...changed(3), payload: { ...changed(3).payload, membership_changed: false } },
   ]);
 });
 
@@ -1606,4 +1641,347 @@ it("プロバイダーのモデルの一覧をランナーから読み、未知�
     status: 404,
     body: { error: { code: "not_found", message: "プロバイダーが見つかりません。" } },
   });
+});
+
+const initialId = "00000000000000000000000000";
+const secondId = "00000000000000000000000001";
+it("名前をコードポイントで数え、空・改行・制御文字・41 文字・重複を断り、空の所属先も作成順で返す", async () => {
+  const { request, messages } = await fixture();
+  const create = (name: string) => request("/api/workspaces", "POST", { name });
+  const max = "🎨".repeat(40);
+  for (const invalid of ["   ", "a\nb", "a\u007fb", "\ud800", "\udfff", max + "x"])
+    expect((await create(invalid)).status).toBe(400);
+  const first = await create("  A  ");
+  expect(first).toEqual({
+    status: 201,
+    body: { id: expect.any(String), name: "A", projectIds: [] },
+  });
+  expect(messages).toEqual([
+    {
+      topic: "inbox",
+      seq: expect.any(Number),
+      type: "changed",
+      payload: { conversation_ids: [], issue_ids: [], project_ids: [] },
+    },
+  ]);
+  expect(await create("A")).toEqual({
+    status: 409,
+    body: { error: { code: "conflict", message: "この名前は使用中です。" } },
+  });
+  const next = await create(max);
+  expect(next).toEqual({
+    status: 201,
+    body: { id: expect.any(String), name: max, projectIds: [] },
+  });
+  expect(await request("/api/workspaces")).toEqual({
+    status: 200,
+    body: {
+      workspaces: [{ id: initialId, name: "デフォルト", projectIds: [] }, first.body, next.body],
+    },
+  });
+});
+
+it("所属だけを移し、元の所属を前提にした更新と重複登録を拒み、実行中の会話を保つ", async () => {
+  const { request, repository, database, start, runner } = await fixture();
+  database.sqlite.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+  const path = repository;
+  expect((await request("/api/projects", "POST", { path, workspaceId: secondId })).status).toBe(
+    201,
+  );
+  const conversation = await start("作業", "working");
+  const contains = (id: string) =>
+    request("/api/workspaces/" + id + "/contains?kind=conversation&target=" + conversation);
+  expect(await contains(secondId)).toEqual({ status: 200, body: { included: true } });
+  expect((await request("/api/projects", "POST", { path, workspaceId: initialId })).status).toBe(
+    409,
+  );
+  const move = { workspaceId: initialId, expectedWorkspaceId: secondId };
+  const previous = await request("/api/projects/p1");
+  expect(await request("/api/projects/p1", "PATCH", move)).toEqual({
+    status: 200,
+    body: { ...previous.body, settingsRevision: 1 },
+  });
+  expect((await request("/api/projects/p1", "PATCH", move)).status).toBe(409);
+  expect(await contains(secondId)).toEqual({ status: 200, body: { included: false } });
+  expect(await contains(initialId)).toEqual({ status: 200, body: { included: true } });
+  expect(runner.runtime.store.get(conversation)?.runState).toBe("working");
+  expect(await request("/api/workspaces")).toEqual({
+    status: 200,
+    body: {
+      workspaces: [
+        { id: initialId, name: "デフォルト", projectIds: ["p1"] },
+        { id: secondId, name: "個人", projectIds: [] },
+      ],
+    },
+  });
+});
+it("移動は両方の所属先のみ指定でき、存在しない所属先での登録や移動を断る", async () => {
+  const { request, repository, register } = await fixture();
+  expect(
+    (await request("/api/projects", "POST", { path: repository, workspaceId: secondId })).status,
+  ).toBe(404);
+  await register();
+  const move = { workspaceId: secondId, expectedWorkspaceId: initialId };
+  for (const [body, status] of [
+    [move, 404],
+    [{ ...move, name: "a" }, 400],
+    [{ workspaceId: secondId }, 400],
+    [{ ...move, workspaceId: "?" }, 400],
+  ] as const)
+    expect((await request("/api/projects/p1", "PATCH", body)).status).toBe(status);
+});
+it("解除後に指定した所属先に同じプロジェクトと会話を戻し、省略時はその所属先を使う", async () => {
+  const { request, repository, register, database, start } = await fixture();
+  database.sqlite.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+  await register();
+  const conversation = await start("done", "idle");
+  const contains = () =>
+    request("/api/workspaces/" + secondId + "/contains?kind=conversation&target=" + conversation);
+  for (const extra of [{ workspaceId: secondId }, {}]) {
+    await request("/api/projects/p1", "DELETE");
+    expect(await contains()).toEqual({ status: 200, body: { included: false } });
+    expect((await request("/api/projects", "POST", { path: repository, ...extra })).status).toBe(
+      200,
+    );
+    expect(await contains()).toEqual({ status: 200, body: { included: true } });
+  }
+});
+
+it("ツリー、未読の要対応、検索、通知、利用量は所属が一致するものを集計し、指定なしなら両方を返す", async () => {
+  const { request, database, clock } = await fixture();
+  const db = database.sqlite;
+  db.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+  for (const [id, scope] of [
+    ["work", initialId],
+    ["private", secondId],
+  ] as const) {
+    db.prepare(
+      "INSERT INTO projects(id,name,path,default_branch,workspace_id) VALUES(?,?,?,'main',?)",
+    ).run(id, id, "/" + id, scope);
+    db.prepare(
+      "INSERT INTO conversations(id,project_id,title,cwd,kind,last_seq) VALUES(?,?,?,'/','chat',1)",
+    ).run(id, id, "test " + id);
+    db.prepare(
+      "INSERT INTO conversation_events(conversation_id,seq,type,created_at,payload) VALUES(?,1,'turn_end',?,?)",
+    ).run(
+      id,
+      clock.now(),
+      JSON.stringify({
+        subtype: "success",
+        usage: {
+          input_tokens: 1,
+          output_tokens: 2,
+          cache_read_input_tokens: 3,
+          cache_creation_input_tokens: 4,
+        },
+        cost_usd: 1,
+        duration_ms: 10,
+        permission_denials: 0,
+      }),
+    );
+    db.prepare(
+      "INSERT INTO notifications(id,target_kind,target_id,reason,title,body,created_at) VALUES(?,'conversation',?,'alert_info','title','body',1)",
+    ).run(id, id);
+  }
+  for (const [query, ids] of [
+    ["workspaceId=" + secondId, ["private"]],
+    ["", ["private", "work"]],
+  ] as const) {
+    const tree = (await request("/api/projects?" + query)).body;
+    expect(tree.projects.map((p: { id: string }) => p.id).sort()).toEqual(ids);
+    expect(
+      tree.urgent.map((row: { id: string; unread: boolean }) => [row.id, row.unread]).sort(),
+    ).toEqual(ids.map((id) => [id, true]));
+    const board = (await request("/api/inbox?" + query)).body;
+    expect(
+      board.columns
+        .flatMap((column: { cards: { id: string }[] }) => column.cards.map((card) => card.id))
+        .sort(),
+    ).toEqual(ids);
+    const search = (await request("/api/search?q=test&" + query)).body;
+    expect(search.results.map((p: { id: string }) => p.id).sort()).toEqual(ids);
+    const notices = (await request("/api/notifications?" + query)).body;
+    expect(notices.notifications.map((p: { id: string }) => p.id).sort()).toEqual(ids);
+    const usage = (await request("/api/usage?" + query)).body;
+    expect(usage.projects.map((p: { projectId: string }) => p.projectId).sort()).toEqual(ids);
+  }
+  expect((await request("/api/inbox?project=work&workspaceId=" + secondId)).status).toBe(404);
+});
+it("表示先の形式違反と見つからない表示先を区別する", async () => {
+  const { request } = await fixture();
+  expect((await request("/api/projects?workspaceId=invalid")).status).toBe(400);
+  expect((await request("/api/inbox?workspaceId=" + secondId)).status).toBe(404);
+});
+
+it("別の表示先を読んでもターミナルと下書きが残り、所属する issue とターミナルだけを開ける", async () => {
+  const terminal = {
+    id: "00000000000000000000000003",
+    name: "main",
+    worktreeId: null,
+    projectId: "p1",
+  };
+  const { request, database, register, start } = await fixture({ running: () => [terminal] });
+  await register();
+  const conversation = await start("done", "idle");
+  database.sqlite.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+  database.sqlite
+    .prepare(
+      "INSERT INTO drafts(conversation_id,text,updated_at,updated_by) VALUES (?,'下書き',1,'pc')",
+    )
+    .run(conversation);
+  database.sqlite
+    .prepare(
+      "INSERT INTO issues(id,project_id,number,title,state,created_at,updated_at) VALUES ('00000000000000000000000004','p1',1,'未完了','draft',1,1)",
+    )
+    .run();
+  for (const [id, included] of [
+    [secondId, false],
+    [initialId, true],
+  ] as const) {
+    const tree = await request("/api/projects?workspaceId=" + id);
+    expect(
+      tree.body.projects.flatMap((project: { terminals: unknown[] }) => project.terminals),
+    ).toEqual(included ? [{ id: terminal.id, name: "main", worktreeId: null }] : []);
+    for (const query of [
+      "kind=issue&target=00000000000000000000000004",
+      "kind=terminal&target=" + terminal.id,
+    ]) {
+      expect(await request("/api/workspaces/" + id + "/contains?" + query)).toEqual({
+        status: 200,
+        body: { included },
+      });
+    }
+  }
+  expect(
+    database.sqlite.prepare("SELECT text FROM drafts WHERE conversation_id=?").get(conversation),
+  ).toEqual({ text: "下書き" });
+});
+
+it("登録先が無ければ存在しないパスの解決より先に登録先のエラーを返す", async () => {
+  const { request } = await fixture();
+  expect(
+    await request("/api/projects", "POST", {
+      workspaceId: secondId,
+      path: "/missing/subdirectory",
+    }),
+  ).toEqual({
+    status: 404,
+    body: {
+      error: { code: "not_found", message: "ワークスペースが見つかりません。選び直してください。" },
+    },
+  });
+});
+it("所属確認は対象の形式違反を未登録の識別子と区別する", async () => {
+  const { request } = await fixture();
+  const check = (target: string) =>
+    request("/api/workspaces/" + initialId + "/contains?kind=conversation&target=" + target);
+  expect(await check(secondId)).toEqual({ status: 200, body: { included: false } });
+  expect(await check("c1")).toEqual({
+    status: 400,
+    body: {
+      error: { code: "invalid_input", message: "確認するワークスペースと対象を指定してください。" },
+    },
+  });
+});
+it("所属先の検査で読み取りが失敗したら、共通のエラーと再試行の案内を返す", async () => {
+  const { request, database } = await fixture();
+  database.sqlite.exec("ALTER TABLE workspaces RENAME TO unavailable");
+  for (const path of ["projects", "inbox", "notifications", "usage", "search"]) {
+    expect(await request("/api/" + path + "?workspaceId=" + initialId)).toEqual({
+      status: 500,
+      body: {
+        error: {
+          code: "internal",
+          message: "ワークスペースを確認できませんでした。もう一度試してください。",
+        },
+      },
+    });
+  }
+});
+
+it.each(["登録", "移動"])(
+  "%s の配信を成功応答の前に受けたとき、操作したタブだけが移動先の設定を開く",
+  async (operation) => {
+    const { repository, database, register, fetchApi, messages } = await fixture();
+    database.sqlite.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+    if (operation === "移動") await register();
+    messages.length = 0;
+    const request: typeof fetch = async (path, init) => {
+      if (typeof path !== "string") throw new Error("URL が必要です");
+      return fetchApi(
+        path,
+        init?.method,
+        typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+      );
+    };
+    const openTab = async () => {
+      const screens: (WorkspaceDisplay | null)[] = [];
+      const storage = new Map([["sukuna:workspace", initialId]]);
+      const tab = createWorkspaceStore({
+        api: createWorkspaceApi(request),
+        storage: {
+          getItem: (key) => storage.get(key) ?? null,
+          setItem: (key, value) => {
+            storage.set(key, value);
+          },
+        },
+        display: (next) => screens.push(next),
+      });
+      await tab.open(operation === "移動" ? "/projects/p1" : "/");
+      return { tab, screen: () => screens.at(-1) };
+    };
+    const first = await openTab();
+    const second = await openTab();
+    const settings = createProjectSettingsApi(async (path, init) => {
+      const response = await request(path, init);
+      const message = messages.find((m) => m.topic === "inbox" && m.type === "changed");
+      if (!message) throw new Error("所属変更の配信がありません");
+      await Promise.all([first.tab.receive(message), second.tab.receive(message)]);
+      expect([first.screen()?.url, second.screen()?.url]).toEqual(["/", "/"]);
+      return response;
+    });
+    await first.tab.save(secondId, async () =>
+      operation === "登録"
+        ? (await settings.register(repository, secondId)).project.id
+        : (await settings.update("p1", { workspaceId: secondId, expectedWorkspaceId: initialId }))
+            .id,
+    );
+    expect([first, second].map(({ screen }) => [screen()?.space.id, screen()?.url])).toEqual([
+      [secondId, "/settings?project=p1"],
+      [initialId, "/"],
+    ]);
+  },
+);
+
+it("同じ所属を保存すると所属は変わらず、移動したときだけ受信側に再確認を求める", async () => {
+  const { request, register, database, messages } = await fixture();
+  await register();
+  database.sqlite.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+  messages.length = 0;
+  for (const workspaceId of [initialId, secondId])
+    expect(
+      (await request("/api/projects/p1", "PATCH", { workspaceId, expectedWorkspaceId: initialId }))
+        .status,
+    ).toBe(200);
+  const payload = { conversation_ids: [], issue_ids: [], project_ids: ["p1"] };
+  expect(messages.filter((m) => m.type === "changed").map((m) => m.payload)).toEqual([
+    { ...payload, membership_changed: false },
+    payload,
+  ]);
+});
+
+it("所属の確認後に利用量の読み取りが失敗すると再試行の案内を返す", async () => {
+  const { request, database } = await fixture();
+  database.sqlite.exec("ALTER TABLE projects RENAME TO unavailable");
+  for (const path of ["/api/usage?workspaceId=" + initialId, "/api/usage/windows"]) {
+    expect(await request(path)).toEqual({
+      status: 500,
+      body: {
+        error: {
+          code: "internal",
+          message: "利用量を読み込めませんでした。もう一度試してください。",
+        },
+      },
+    });
+  }
 });

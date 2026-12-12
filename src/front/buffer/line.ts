@@ -39,6 +39,7 @@ export type FieldDef = {
   options?: { value: string; label: string }[];
   onOpen?: () => void;
   canEdit?: () => boolean;
+  resumeSave?: () => { value: FieldValue; scope?: string; result: Promise<void> } | undefined;
   editScope?: string;
   valueFromServer?: boolean;
   min?: number;

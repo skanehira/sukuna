@@ -54,7 +54,7 @@ export type InboxError = { code: "not_found" | "internal"; message: string };
 export interface InboxRepositoryPort {
   load(
     projectId?: string,
-    options?: { includeClosedStandaloneChats?: boolean },
+    options?: { workspaceId?: string; includeClosedStandaloneChats?: boolean },
   ): Result<InboxSnapshot, InboxError>;
 }
 export type InboxTerminal = {
@@ -71,7 +71,7 @@ export type InboxDependencies = {
   progress?: (conversationIds: readonly string[]) => ReadonlyMap<string, CardProgress>;
   closedShown?: number;
   notifications?: {
-    list(limit: number): NotificationItem[];
+    list(limit: number, workspaceId?: string): NotificationItem[];
     dismiss(ids: string[]): string[];
   };
 };

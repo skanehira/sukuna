@@ -1,12 +1,17 @@
 import { serverMessageSchema, type ClientMessage, type ServerMessage } from "../../shared/ws";
 
 export type RealtimeSocket = {
+  readonly readyState?: number;
   onopen: (() => void) | null;
   onclose: (() => void) | null;
   onerror: (() => void) | null;
   onmessage: ((event: { data: string }) => void) | null;
   send(data: string): void;
   close(): void;
+};
+type Verification = {
+  controller: AbortController;
+  inbox?: (message: ServerMessage) => void;
 };
 type Options = {
   connect: () => RealtimeSocket;
@@ -28,10 +33,39 @@ export class Realtime {
   private retry: (() => void) | undefined;
   private offline: (() => void) | undefined;
   private watchdog: (() => void) | undefined;
-  private verifying: AbortController | undefined;
+  private verifying: Verification | undefined;
   private options: Options;
   constructor(options: Options) {
     this.options = options;
+  }
+  async subscribeInboxDuringCheck(
+    signal: AbortSignal,
+    receive: (message: ServerMessage) => void,
+  ): Promise<boolean> {
+    const verification = this.verifying;
+    const socket = this.socket;
+    if (!socket || verification?.controller.signal !== signal || signal.aborted) return false;
+    let finish!: (accepted: boolean) => void;
+    const accepted = new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+    const interrupt = () => finish(false);
+    const cancel = this.options.setTimeout(interrupt, 45000);
+    signal.addEventListener("abort", interrupt);
+    verification.inbox = (message) => {
+      if (message.type !== "subscribed") return;
+      verification.inbox = receive;
+      finish(true);
+    };
+    try {
+      socket.send(
+        JSON.stringify({ op: "subscribe", topic: "inbox", ack: true } satisfies ClientMessage),
+      );
+      return await accepted;
+    } finally {
+      cancel();
+      signal.removeEventListener("abort", interrupt);
+    }
   }
   subscribe(topic: string, after = 0): () => void {
     const existing = this.topics.get(topic);
@@ -70,9 +104,11 @@ export class Realtime {
     this.offline?.();
     this.offline = undefined;
     this.watchdog?.();
-    this.verifying?.abort();
+    this.verifying?.controller.abort();
     this.verifying = undefined;
-    this.socket?.close();
+    const socket = this.socket;
+    if (socket?.readyState === 0) socket.onopen = () => socket.close();
+    else socket?.close();
     this.socket = undefined;
     this.opened = false;
   }
@@ -90,7 +126,7 @@ export class Realtime {
     if (this.stopped) return;
     const socket = this.options.connect();
     this.socket = socket;
-    const activate = () => {
+    const activate = (subscribedInbox = false) => {
       if (this.socket !== socket || this.stopped) return;
       this.opened = true;
       this.delay = 500;
@@ -99,11 +135,12 @@ export class Realtime {
       this.options.unavailable(false);
       this.touch();
       for (const [topic, subscription] of this.topics) {
-        this.send({
-          op: "subscribe",
-          topic,
-          ...(this.persistent(topic) ? { after: subscription.after } : {}),
-        });
+        if (topic !== "inbox" || !subscribedInbox)
+          this.send({
+            op: "subscribe",
+            topic,
+            ...(this.persistent(topic) ? { after: subscription.after } : {}),
+          });
         this.options.reload(topic);
       }
       this.send({ op: "visibility", visible: this.visible });
@@ -116,19 +153,20 @@ export class Realtime {
         activate();
         return;
       }
-      const verification = new AbortController();
+      const verification: Verification = { controller: new AbortController() };
       this.verifying = verification;
       const finish = (verified: boolean) => {
         if (this.verifying !== verification) return;
         this.verifying = undefined;
-        if (verified) activate();
+        if (verified) activate(!!verification.inbox);
         else socket.close();
       };
       this.touch();
-      void verify(verification.signal).then(finish, () => finish(false));
+      void verify(verification.controller.signal).then(finish, () => finish(false));
     };
     socket.onmessage = (event) => {
-      if (this.socket !== socket || this.stopped || !this.opened) return;
+      if (this.socket !== socket || this.stopped || (!this.opened && !this.verifying?.inbox))
+        return;
       this.touch();
       let value: unknown;
       try {
@@ -140,6 +178,11 @@ export class Realtime {
       if (!parsed.success) return;
       const message = parsed.data;
       if (message.type === "ping") return;
+      if (!this.opened) {
+        if (message.topic === "inbox") this.verifying?.inbox?.(message);
+        return;
+      }
+      if (message.type === "subscribed") return;
       const subscription = this.topics.get(message.topic);
       if (!subscription) return;
       if (message.type === "event") {
@@ -159,8 +202,9 @@ export class Realtime {
       this.socket = undefined;
       this.opened = false;
       this.watchdog?.();
-      this.verifying?.abort();
+      this.verifying?.controller.abort();
       this.verifying = undefined;
+      if (this.stopped) return;
       if (!this.offline)
         this.offline = this.options.setTimeout(() => this.options.unavailable(true), 3000);
       this.retry = this.options.setTimeout(() => this.connect(), this.delay);

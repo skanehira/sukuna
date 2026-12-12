@@ -8,16 +8,19 @@ test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), hei
 test("キーだけで作業中の会話を見て、タイムラインを開き、AI を止める", async ({ page }) => {
   const home = process.env.SUKUNA_E2E_HOME!;
   writeFileSync(join(home, "shop-api", "monitor-notes.md"), "CSV の検証手順");
-  const started = await page.request.post("/api/conversations/e2e-work-monitor/messages", {
-    data: {
-      text: "タイムラインの作業を始める",
-      images: [],
-      mode: "send",
-      clientMessageId: "e2e-timeline-start",
+  const started = await page.request.post(
+    "/api/conversations/00000000000000000000000101/messages",
+    {
+      data: {
+        text: "タイムラインの作業を始める",
+        images: [],
+        mode: "send",
+        clientMessageId: "e2e-timeline-start",
+      },
     },
-  });
+  );
   expect(started.ok()).toBe(true);
-  await page.goto("/conversations/e2e-work-monitor");
+  await page.goto("/conversations/00000000000000000000000101");
   const conversation = page.getByRole("region", { name: /^会話: / });
   const working = page.getByRole("status").getByLabel("作業中の状況");
   await expect(working).toBeVisible();
@@ -107,7 +110,7 @@ test("キーだけで作業中の会話を見て、タイムラインを開き�
 
   const stopped = page.waitForResponse(
     (response) =>
-      response.url().endsWith("/conversations/e2e-work-monitor/stop") &&
+      response.url().endsWith("/conversations/00000000000000000000000101/stop") &&
       response.request().method() === "POST",
   );
   await page.keyboard.press("Space");

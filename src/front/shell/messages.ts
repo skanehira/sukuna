@@ -1,5 +1,6 @@
 export type MessageKind = "info" | "error";
-export type MessageEntry = { at: number; text: string; kind: MessageKind };
+export type MessageOwner = { projectId: string } | "registration";
+export type MessageEntry = { at: number; text: string; kind: MessageKind; owner?: MessageOwner };
 
 export const MESSAGE_HISTORY_LIMIT = 100;
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
@@ -8,13 +9,15 @@ export function clearsMessage(event: Pick<KeyboardEvent, "key" | "isComposing">)
   return !MODIFIERS.has(event.key) && !event.isComposing && event.key !== "Process";
 }
 
-export function createMessages(now: () => number) {
-  let entries: MessageEntry[] = [];
+export function createMessages(now: () => number, initial: MessageEntry[] = []) {
+  let entries = initial;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((listener) => listener());
   return {
-    record: (text: string, kind: MessageKind) => {
-      entries = [...entries, { at: now(), text, kind }].slice(-MESSAGE_HISTORY_LIMIT);
+    record: (text: string, kind: MessageKind, owner?: MessageOwner) => {
+      entries = [...entries, { at: now(), text, kind, ...(owner ? { owner } : {}) }].slice(
+        -MESSAGE_HISTORY_LIMIT,
+      );
       emit();
     },
     clear: () => {

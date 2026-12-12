@@ -1,3 +1,4 @@
+import { ulid } from "ulid";
 import { expect, test as base } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
@@ -34,8 +35,8 @@ export const test = base.extend<{ issue: string }>({
     if (!home) throw new Error("E2E のデータディレクトリがありません。");
     const repository = realpathSync(mkdtempSync(join(home, `design-review-${browserName}-`)));
     const project = basename(repository);
-    const issue = `${project}-issue`;
-    const conversation = `${project}-conversation`;
+    const issue = ulid();
+    const conversation = ulid();
     const worktree = `${project}-worktree`;
     const path = join(repository, ".claude/worktrees", `design-${number}`);
     const branch = `sukuna/design-${number}`;

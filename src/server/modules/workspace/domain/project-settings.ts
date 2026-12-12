@@ -1,3 +1,4 @@
+import type { Workspace, WorkspaceTarget } from "../../../../shared/api/workspaces";
 import type { Provider } from "../../../../shared/provider";
 import type { Result } from "neverthrow";
 import type { ProjectPatch, ProjectSettings } from "../../../../shared/api/project";
@@ -36,6 +37,7 @@ export function validProjectName(name: string): boolean {
 }
 
 export type ProjectRecord = Omit<ProjectSettings, "stopTargetCount" | "globalFlowPaused"> & {
+  workspaceId: string;
   removedAt: number | null;
 };
 export type ProjectIdentity = Pick<
@@ -52,11 +54,22 @@ export type ProjectRepository = {
   find(id: string): ProjectRecord | undefined;
   findPath(path: string): ProjectRecord | undefined;
   nameTaken(name: string, exceptId?: string): boolean;
-  create(project: ProjectIdentity): void;
-  update(id: string, patch: ProjectPatch & { removedAt?: number | null }): ProjectRecord;
+  create(project: ProjectIdentity & { workspaceId: string }): void;
+  update(
+    id: string,
+    patch: ProjectPatch & { workspaceId?: string; removedAt?: number | null },
+  ): ProjectRecord;
   settings(project: ProjectRecord): ProjectSettings;
 };
+export type WorkspaceRepository = {
+  list(): Workspace[];
+  exists(id: string): boolean;
+  create(id: string, name: string, createdAt: number): boolean;
+  contains(workspaceId: string, target: WorkspaceTarget): boolean;
+};
 export type ProjectDependencies = {
+  workspaces: WorkspaceRepository;
+  workspaceCreated(): void;
   repository: ProjectRepository;
   transaction<T>(operation: () => T): T;
   resolvePath(input: string): Promise<Result<string, ProjectError>>;
@@ -69,7 +82,7 @@ export type ProjectDependencies = {
   id(): string;
   stop(projectId: string): Promise<Result<string[], ProjectError>>;
   reserve(projectId: string): Result<{ release(): void }, ProjectError>;
-  changed(projectId: string): Promise<void>;
+  changed(projectId: string, membershipChanged?: boolean): Promise<void>;
   verifyProviderSupport(): Promise<Result<void, ProjectError>>;
   models(provider: Provider): Promise<Response>;
   notifications?: {

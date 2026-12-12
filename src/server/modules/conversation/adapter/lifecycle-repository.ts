@@ -101,8 +101,8 @@ export function createLifecycleRepository(database: () => OpenedDatabase): Lifec
         issues: db.select(issueFields).from(issues).where(eq(issues.projectId, id)).all(),
       };
     },
-    search(query, limit) {
-      return search(database().sqlite, query, limit);
+    search(query, limit, workspaceId) {
+      return search(database().sqlite, query, limit, workspaceId);
     },
     transaction,
     activeReservations(reservations) {
@@ -220,7 +220,12 @@ type SqlSearchRow = {
     }
 );
 
-function search(sqlite: OpenedDatabase["sqlite"], query: string, limit: number): SearchResult[] {
+function search(
+  sqlite: OpenedDatabase["sqlite"],
+  query: string,
+  limit: number,
+  workspaceId?: string,
+): SearchResult[] {
   const words = query.trim().split(/\s+/);
   const patterns = words.map((word) => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
   const issueParameters: (string | number)[] = [];
@@ -240,12 +245,12 @@ function search(sqlite: OpenedDatabase["sqlite"], query: string, limit: number):
     SELECT 'issue' AS type, i.id AS id, i.project_id AS projectId, i.title, i.updated_at AS lastActivityAt,
       i.number, i.state, NULL AS kind, NULL AS parentId, NULL AS runState, NULL AS closedAt
     FROM issues i INNER JOIN projects p ON p.id=i.project_id AND p.removed_at IS NULL
-    WHERE ${issueTerms.join(" AND ")}
+    WHERE (? IS NULL OR p.workspace_id=?) AND ${issueTerms.join(" AND ")}
     UNION ALL
     SELECT 'conversation', c.id, c.project_id, COALESCE(c.title,''), COALESCE(c.last_activity_at,0),
       NULL, NULL, c.kind, c.parent_conversation_id, c.run_state, c.closed_at
     FROM conversations c INNER JOIN projects p ON p.id=c.project_id AND p.removed_at IS NULL
-    WHERE (c.kind='chat' OR (c.kind='thread' AND EXISTS (
+    WHERE (? IS NULL OR p.workspace_id=?) AND (c.kind='chat' OR (c.kind='thread' AND EXISTS (
       SELECT 1 FROM conversations parent
       WHERE parent.id=c.parent_conversation_id AND parent.project_id=c.project_id
     ))) AND ${conversationTerms.join(" AND ")}
@@ -253,7 +258,15 @@ function search(sqlite: OpenedDatabase["sqlite"], query: string, limit: number):
     ORDER BY lastActivityAt DESC, id DESC, type
     LIMIT ?
   `)
-    .all(...issueParameters, ...patterns, limit) as SqlSearchRow[];
+    .all(
+      workspaceId ?? null,
+      workspaceId ?? null,
+      ...issueParameters,
+      workspaceId ?? null,
+      workspaceId ?? null,
+      ...patterns,
+      limit,
+    ) as SqlSearchRow[];
   return rows.map((row) => {
     const common = {
       id: row.id,

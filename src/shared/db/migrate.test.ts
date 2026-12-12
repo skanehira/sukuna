@@ -13,6 +13,30 @@ function countMigrations(sqlite: Database.Database): number {
 }
 
 describe("マイグレーション", () => {
+  it("登録済みと解除済みの両方を、解除時刻とパスを保ってデフォルトへ移す", () => {
+    const home = createTempHome();
+    const opened = openDatabase(directoriesIn(home));
+    const { sqlite } = opened;
+    try {
+      const at = migrations.findIndex(({ tag }) => tag.startsWith("0019_"));
+      applyMigrations(sqlite, migrations.slice(0, at))._unsafeUnwrap();
+      sqlite.exec(
+        "INSERT INTO projects (id,name,path,default_branch,removed_at) VALUES ('a','a','/a','main',NULL), ('b','b','/b','main',1)",
+      );
+      applyMigrations(sqlite, migrations)._unsafeUnwrap();
+      const workspace = { id: "00000000000000000000000000", name: "デフォルト" };
+      expect(sqlite.prepare("SELECT id,name FROM workspaces").all()).toEqual([workspace]);
+      expect(
+        sqlite.prepare("SELECT id,path,removed_at,workspace_id FROM projects ORDER BY id").all(),
+      ).toEqual([
+        { id: "a", path: "/a", removed_at: null, workspace_id: workspace.id },
+        { id: "b", path: "/b", removed_at: 1, workspace_id: workspace.id },
+      ]);
+    } finally {
+      opened.close();
+      removeTempHome(home);
+    }
+  });
   it("SQLiteが解析できない深さのツール入力があっても索引を追加し、その入力を保存できる", () => {
     const home = createTempHome();
     const opened = openDatabase(directoriesIn(home));

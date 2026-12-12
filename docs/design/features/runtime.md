@@ -836,7 +836,7 @@ type BackgroundTasksRecord = {
 
 ```ts
 type ClientMessage =
-  | { op: "subscribe"; topic: string; after?: number } // after は最後に受け取った seq
+  | { op: "subscribe"; topic: string; after?: number; ack?: true } // after は最後に受け取った seq
   | { op: "unsubscribe"; topic: string }
   | { op: "shown"; topics: string[] } // 主のウィンドウか右のウィンドウに出している対象の topic をすべて
   | { op: "visibility"; visible: boolean }; // ページが見えているか (document.visibilityState)
@@ -846,7 +846,7 @@ type ClientMessage =
 
 | `topic` | 配信する `type` | `seq` の意味 | つなぎ直したとき |
 | --- | --- | --- | --- |
-| `inbox` | `changed` (`conversation_ids`、`issue_ids`、`project_ids`) | 画面のサーバーの中の通し番号 | 画面が API で読み直す |
+| `inbox` | `subscribed` (購読の受付)、`changed` (`conversation_ids`、`issue_ids`、`project_ids`) | 画面のサーバーの中の通し番号 | 画面が API で読み直す |
 | `conversation:<id>` | `event` (記録の 1 行)、`delta`、`output_tokens` (`tokens`)、`state` (`run_state`、`stop_reason`、`resets_at`)、`changed` (`parts`)、`resync` (`last_seq`) | `event` は記録の `seq`。ほかはその時点の `last_seq` | `after` より後の `event` を順に再送する。`state` と `changed` の分は画面が API で読み直す |
 | `issue:<id>` | `event` (`issue_events` の 1 行)、`changed` | `event` は `issue_events.seq` | `after` より後の `event` を再送する。ほかは画面が API で読み直す |
 | `app` | `notification` (通知)、`notification_dismissed` (消した通知)、`runner` (`connected`)、`settings_changed`、`usage_windows` (payload は [GET `/api/usage/windows`](status-line.md#get-apiusagewindows) と同じ)、`ping` (死活確認) | 画面のサーバーの中の通し番号 | 画面が API で読み直す |
@@ -869,7 +869,8 @@ type ClientMessage =
 
 `app` の `notification` と `notification_dismissed` の `payload` の形は `features/notices.md`「配信」が正本である。
 
-- 一覧、ツリー、プロジェクトの画面は `inbox` を購読する。ワークスペースの作成と所属変更は `features/workspaces.md`「読み込みと配信の順」に従う。`changed` を受けたら、表示している一覧を API で読み直す
+- 一覧、ツリー、プロジェクトの画面は `inbox` を購読する。`changed` を受けたら、表示している一覧を API で読み直す
+- `inbox` の購読要求に `ack: true` があれば、サーバーは購読を登録してから、要求した接続だけに `subscribed` を返す。`payload` は `{}` とする。受付の確認と所属変更の扱いは `features/workspaces.md`「読み込みと配信の順」に従う
 - 画面のサーバーは、ランナーの `conversation`・`conversation_parts`・`issue`・`project` の知らせを受けるたびに、`inbox` へ `changed` を出す。`run_state` が変わらない記録の保存でも出す。作業中の行の「最後にしたこと」が変わるためである (`features/work-monitor.md`)
 - 画面のサーバーが自分で一覧の行を変える書き込み (既読の位置、閉じる・開き直す・削除、プロジェクトの設定、worktree の削除、質問を判断済みにする) をしたときも、`inbox` へ `changed` を出す。プロジェクトの設定を書いたときと worktree を消したときは `project_ids` を付ける
 - 画面のサーバーは、ターミナルの新しいシェルを開いたときと、シェルが終わったときも、`inbox` へ `project_ids` 付きの `changed` を出す。ツリーのターミナルの行が変わるためである (`features/worktree-terminal.md`「ターミナルの持ち方」)

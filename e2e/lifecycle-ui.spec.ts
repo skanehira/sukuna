@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/front/lib/conversation/types";
 import type { ClosingSummary } from "../src/shared/lifecycle";
 import { capture } from "./evidence";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
@@ -68,7 +69,7 @@ test("残りのある会話で閉じる前の確認を n でやめて指示を�
       runningThreads: [],
     },
   };
-  await page.routeWebSocket("**/ws", () => {});
+  await page.routeWebSocket("**/ws", forwardInboxSubscription);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {
@@ -76,6 +77,16 @@ test("残りのある会話で閉じる前の確認を n でやめて指示を�
       const path = url.pathname;
       if (path === "/api/conversations/c1/stock") return route.fulfill({ json: { items: [] } });
       if (path === "/api/conversations/c1/threads") return route.fulfill({ json: { threads: [] } });
+      if (path === "/api/workspaces")
+        return route.fulfill({
+          json: {
+            workspaces: [
+              { id: "00000000000000000000000000", name: "デフォルト", projectIds: ["p1"] },
+            ],
+          },
+        });
+      if (path === "/api/workspaces/00000000000000000000000000/contains")
+        return route.fulfill({ json: { included: true } });
       if (
         path === "/api/me" ||
         path === "/api/health" ||

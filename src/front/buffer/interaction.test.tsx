@@ -128,6 +128,22 @@ it("Vim検索の入力欄はフォーカスを保ち、検索のEnterでは行�
   expect(navigate.mock.calls).toEqual([["/b"]]);
 });
 
+it("所属を確認中に右が消え、主へフォーカスを移せなくても確認後に主へ戻る", () => {
+  const controller = new BufferController();
+  const { views } = mount(controller, lines, { right: true });
+  act(() => controller.focus("right"));
+  const blocked = vi.spyOn(views[1], "focus").mockImplementation(() => {});
+  const release = controller.subscribe(() => controller.focusMainFromRight());
+  try {
+    act(() => controller.focusMainFromRight());
+  } finally {
+    release();
+    blocked.mockRestore();
+  }
+  act(() => controller.restoreWindowFocus());
+  expect(views[1].contentDOM).toHaveFocus();
+});
+
 it("表示できなくなった右から開いたコマンド行は、文と入力フォーカスを保ってから主へ戻る", () => {
   const controller = new BufferController();
   const { views } = mount(controller, lines, { right: true });
@@ -338,6 +354,26 @@ describe("メニューと確認", () => {
 });
 
 describe("キーとコマンド", () => {
+  it("Space の直後に同じ割り当てを再取得しても w でワークスペースを選べる", async () => {
+    let refresh = () => {};
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({ version: 1, entries: [] }),
+        subscribe: (callback) => {
+          refresh = callback;
+          return () => {};
+        },
+        save: vi.fn(),
+      },
+    });
+    const choose = register(controller, "workspace.select");
+    const { views } = mount(controller);
+    await act(async () => {});
+    key(views[1], " ");
+    await act(async () => refresh());
+    key(views[1], "w");
+    expect(choose).toHaveBeenCalledTimes(1);
+  });
   it("Space と Space s で候補が変わり、Ctrl+[ と Esc で元のウィンドウに戻る", () => {
     const controller = new BufferController();
     register(controller, "stock.send.all");

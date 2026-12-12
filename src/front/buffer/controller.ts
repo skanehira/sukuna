@@ -21,7 +21,7 @@ import type { ClipboardPort } from "./clipboard";
 import type { CompletionSpec } from "./completion-window";
 import { eventKey, parseKeys } from "./keymap/notation";
 import type { ImeEngine } from "../ime/engine";
-import { clearsMessage } from "../shell/messages";
+import { clearsMessage, type MessageOwner } from "../shell/messages";
 import type { LocalNotification } from "../lib/notifications";
 
 export const NOTIFICATIONS_SIDE = "notifications";
@@ -32,6 +32,9 @@ export function windowId(side: string): string {
 export type PastedImage = { id: string; url: string };
 export type PromptSpec = {
   label: string;
+  registration?: (editor: ReactNode) => ReactNode;
+  focusEditorOnOpen?: () => boolean;
+  tab?(backwards: boolean): void;
   target: string;
   verb: string;
   initialText?: string;
@@ -139,6 +142,8 @@ export type BufferSnapshot = {
   modalInsert: boolean;
   ime: "off" | "on" | "ascii";
   treeOpen: boolean;
+  workspaceMenu?: boolean;
+  workspaceMode?: "NORMAL" | "INSERT";
 };
 export type ImageModal = { urls: readonly string[]; index: number; kind?: "diagram" };
 export type FeatureModal = {
@@ -146,7 +151,16 @@ export type FeatureModal = {
   receiveKey(this: void, event: KeyboardEvent): void;
 };
 export type ReturnPoint = { side: string; position?: SavedPosition; line?: LineInfo };
+export type FieldDraft = {
+  name: string;
+  text: string;
+  start: number;
+  end: number;
+  background?: boolean;
+};
 export type ControllerOptions = {
+  resumeField?: FieldDraft & { interaction: number };
+  workspace?: { name: string; picker: ReactNode; register: () => void };
   positions?: PositionStore;
   rightViews?: ReadonlySet<string>;
   keymap?: KeymapPort;
@@ -162,12 +176,14 @@ export type ControllerOptions = {
   clipboard?: ClipboardPort;
   openMarked?(this: void, context: ActionContext): boolean;
   notify?(message: string, kind: "error" | "info"): void;
+  notifyScoped?(message: string, kind: "error" | "info", owner: MessageOwner): void;
   ime?: ImeEngine;
   notifyTab?(local: LocalNotification, content: TabNotification): void;
   now?(): number;
 };
 export type HeldKey = Pick<KeyboardEventInit, "key" | "code" | "ctrlKey" | "shiftKey" | "altKey">;
-export type KeyHold = { end(deliver: boolean): void };
+export type KeyHold = { end(deliver: boolean): void; take(): HeldKey[]; waiting(): boolean };
+type KeyOrigin = { point: ReturnPoint; ready: () => void };
 export type KeyDelivery = {
   deliver(key: HeldKey): void;
   focusInField(): boolean;
@@ -273,6 +289,7 @@ export class BufferController {
   private rightUnavailable = false;
   private promptDraft = "";
   private opening = 0;
+  private readonly leaving = new Set<() => void>();
   private interaction = 0;
   private restoration: PendingJump | null = null;
   private imageReturn: ReturnPoint | null = null;
@@ -281,9 +298,10 @@ export class BufferController {
   private treeResize: ((change: () => void) => void) | null = null;
   private switching: Switching | null = null;
   private held: HeldKey[] = [];
+  private heldOrigin: KeyOrigin | null = null;
   private deliveringKeys = false;
   private waiting: KeyWait | null = null;
-  private featureHold: { escape: () => void } | null = null;
+  private readonly keyHolds = new Set<{ escape?: () => void }>();
   private operations: Promise<void>[] = [];
   private keyDelivery: KeyDelivery | null = null;
   constructor(options: ControllerOptions = {}) {
@@ -593,7 +611,8 @@ export class BufferController {
     return { matches, exact: exact.find((entry) => lines(entry)) ?? exact[0] };
   }
   private adoptKeymap(entries: KeymapEntry[]): void {
-    if (entries === this.configured) return;
+    if (entries === this.configured || JSON.stringify(entries) === JSON.stringify(this.configured))
+      return;
     this.configured = entries;
     this.rebuildKeymap();
     this.update({ prefix: "" });
@@ -641,8 +660,9 @@ export class BufferController {
       this.positions.flush();
     };
   }
-  notify = (message: string, kind: "error" | "info" = "info"): void => {
-    this.options.notify?.(message, kind);
+  notify = (message: string, kind: "error" | "info" = "info", owner?: MessageOwner): void => {
+    if (owner && this.options.notifyScoped) this.options.notifyScoped(message, kind, owner);
+    else this.options.notify?.(message, kind);
     this.update({ notice: { message, kind } });
   };
   private undoSequence = 0;
@@ -669,7 +689,32 @@ export class BufferController {
   }
   private windowCanTakeFocus(): boolean {
     const { active, command, modal, imageModal } = this.state;
-    return active !== "prompt" && command === null && !modal && !imageModal;
+    return (
+      !this.state.workspaceMenu &&
+      !this.state.workspaceMode &&
+      active !== "prompt" &&
+      command === null &&
+      !modal &&
+      !imageModal
+    );
+  }
+  restoreWindowFocus(): void {
+    if (this.windowCanTakeFocus()) this.focus(this.state.active);
+  }
+  flushSettings(): void {
+    const main = this.window("main");
+    if (main?.view === "settings") main.flush?.();
+  }
+  resumableField(): FieldDraft | undefined {
+    const draft = this.options.resumeField;
+    if (!draft) return;
+    if (
+      draft.interaction === this.interaction &&
+      this.state.active === "main" &&
+      this.windowCanTakeFocus()
+    )
+      return draft;
+    return { ...draft, background: true };
   }
   registerWindow(side: string, handle: WindowHandle, initialize?: () => void): () => void {
     const registration = { handle, initialized: false };
@@ -924,6 +969,12 @@ export class BufferController {
     run: () => void | Promise<void>,
     choicesInText?: boolean,
   ): () => void {
+    if (
+      this.state.workspaceMenu ||
+      this.state.workspaceMode ||
+      (this.state.active === "prompt" && this.state.prompt?.registration)
+    )
+      return () => {};
     const confirmation = { text, context, choicesInText };
     this.origin = context.window;
     this.confirmed = run;
@@ -932,7 +983,7 @@ export class BufferController {
       if (this.state.confirmation === confirmation) this.dismissConfirmation();
     };
   }
-  private dismissConfirmation(): void {
+  dismissConfirmation(): void {
     if (!this.state.confirmation) return;
     this.confirmed = undefined;
     this.update({ confirmation: null });
@@ -1429,8 +1480,10 @@ export class BufferController {
   }
   setPromptDraft(text: string): void {
     this.promptDraft = text;
+    if (this.state.prompt?.registration) this.update({});
   }
   openPrompt(spec: PromptSpec): void {
+    if (spec.registration) this.dismissConfirmation();
     this.promptFlush?.();
     const origin = this.state.active === "prompt" ? this.promptOrigin : this.state.active;
     this.closePrompt();
@@ -1459,7 +1512,7 @@ export class BufferController {
     const before = this.promptDraft;
     this.flushPrompt();
     const text = given === undefined || this.promptDraft !== before ? this.promptDraft : given;
-    this.update({ prompt: null, promptImage: null, mode: "NORMAL" });
+    this.update({ prompt: null, promptImage: null, mode: "NORMAL", workspaceMode: undefined });
     spec.close(text);
     this.restoreInputFocus(this.promptOrigin);
   }
@@ -1477,7 +1530,7 @@ export class BufferController {
       if (close === false || !this.state.prompt || this.state.promptId !== promptId) return true;
       this.flushPrompt();
       if (this.promptDraft !== text) return true;
-      this.update({ prompt: null, promptImage: null, mode: "NORMAL" });
+      this.update({ prompt: null, promptImage: null, mode: "NORMAL", workspaceMode: undefined });
       this.restoreInputFocus(this.promptOrigin);
       return true;
     } catch (error) {
@@ -1530,7 +1583,10 @@ export class BufferController {
   focusMainFromRight(): void {
     this.rightUnavailable = true;
     this.cancelWindowRestoration("right");
-    if (this.state.active === "right") this.focusMain();
+    if (this.state.active !== "right") return;
+    this.positions.setActive("main");
+    this.update({ active: "main" });
+    this.restoreWindowFocus();
   }
   private restoreInputFocus(origin: string): void {
     if (this.closedTree(origin) || (origin === "right" && this.rightClosed)) {
@@ -1573,15 +1629,28 @@ export class BufferController {
   screenOpening(): number {
     return this.opening;
   }
+  onLeave(listener: () => void): () => void {
+    this.leaving.add(listener);
+    return () => {
+      this.leaving.delete(listener);
+    };
+  }
+  beginNavigation(): void {
+    if (this.heldOrigin) this.discardHeldKeys();
+    this.leaving.forEach((listener) => listener());
+  }
   changeScreen(
     url: string,
     entry?: string,
     restoringPosition = false,
     jump: Jump | null = null,
   ): void {
+    this.beginNavigation();
     if (url !== this.options.url || entry !== this.options.entry) {
       this.commandRevision++;
       this.commandRetry = null;
+      this.options.resumeField = undefined;
+      if (this.state.workspaceMenu) this.update({ workspaceMenu: false, workspaceMode: undefined });
       this.closePrompt();
       this.dismissConfirmation();
       if (this.state.imageModal) {
@@ -1630,6 +1699,15 @@ export class BufferController {
       ...(info?.id ? { id: info.id } : {}),
       ...(info?.seq === undefined ? {} : { seq: info.seq }),
       ...(info?.seqLine === undefined ? {} : { seqLine: info.seqLine }),
+    });
+  }
+  restoreRowOnOpen(side: "main" | "tree", id: string): void {
+    this.restoration = this.pendingJump({
+      window: side,
+      url: this.options.url ?? "/",
+      entry: this.options.entry,
+      id,
+      line: 0,
     });
   }
   private pendingJump(jump: Jump): PendingJump | null {
@@ -1683,27 +1761,41 @@ export class BufferController {
   }
   registerKeyDelivery(delivery: KeyDelivery): () => void {
     this.keyDelivery = delivery;
+    if (this.heldOrigin) this.queueDelivery();
     return () => {
       if (this.keyDelivery === delivery) this.keyDelivery = null;
     };
   }
-  holdKeys(escape: () => void): KeyHold {
+  holdKeys(escape?: () => void, restored?: KeyOrigin & { keys: HeldKey[] }): KeyHold {
+    if (restored) {
+      this.held = restored.keys;
+      this.heldOrigin = restored;
+    }
     const hold = { escape };
-    this.featureHold = hold;
+    this.keyHolds.add(hold);
     return {
+      waiting: () => !this.originReady(),
+      take: () => {
+        if (!this.keyHolds.delete(hold)) return [];
+        const keys = this.held;
+        this.discardHeldKeys();
+        return keys;
+      },
       end: (deliver) => {
-        if (this.featureHold !== hold) return;
-        this.featureHold = null;
+        if (!this.keyHolds.delete(hold)) return;
         if (deliver) this.queueDelivery();
-        else this.held = [];
+        else this.discardHeldKeys();
       },
     };
   }
   holdKey(event: KeyboardEvent, focusNowhere: boolean): boolean {
     if (this.deliveringKeys || passesThrough(event)) return false;
-    if (this.featureHold) {
-      if (event.key === "Escape" || (event.ctrlKey && event.key === "[")) this.featureHold.escape();
-      else this.held.push(heldKey(event));
+    if (this.keyHolds.size) {
+      if (event.key === "Escape" || (event.ctrlKey && event.key === "[")) {
+        const cancel = [...this.keyHolds].find((hold) => hold.escape)?.escape;
+        if (cancel) cancel();
+        else this.discardHeldKeys();
+      } else this.held.push(heldKey(event));
       return true;
     }
     this.expireWaiting();
@@ -1715,6 +1807,8 @@ export class BufferController {
   }
   discardHeldKeys(): void {
     this.held = [];
+    if (this.heldOrigin) queueMicrotask(this.heldOrigin.ready);
+    this.heldOrigin = null;
   }
   private now(): number {
     return this.options.now?.() ?? 0;
@@ -1754,12 +1848,46 @@ export class BufferController {
       (!this.rebuilt(side) || hasLines(registration.handle))
     );
   }
+  private originReady(): boolean {
+    if (!this.heldOrigin || !this.held.length) return true;
+    const { side } = this.heldOrigin.point;
+    if (side !== "main" && side !== "tree") return true;
+    const handle = this.window(side);
+    return !!this.keyDelivery && !!handle && !handle.temporary && hasLines(handle);
+  }
+  private restoreHeldOrigin(): boolean {
+    if (!this.heldOrigin) return true;
+    const { side, line, position } = this.heldOrigin.point;
+    this.heldOrigin = null;
+    const handle = this.window(side);
+    if (!handle || !position || !this.windowCanTakeFocus()) {
+      this.discardHeldKeys();
+      return false;
+    }
+    const lines = handle.lines();
+    const index = line?.id
+      ? lines.findIndex((item) => item.id === line.id)
+      : line?.seq !== undefined
+        ? findSeqLine(lines, line.seq, line.seqLine)
+        : -1;
+    if (index === null || index < 0) {
+      this.discardHeldKeys();
+      return false;
+    }
+    this.focus(side);
+    handle.place({ ...position, line: index, topLine: position.topLine + index - position.line });
+    return true;
+  }
   private deliverHeld(): void {
-    if (this.featureHold) return;
+    if (!this.originReady()) return;
+    this.heldOrigin?.ready();
+    if (this.keyHolds.size) return;
     this.expireSwitching();
     if (this.switching && !this.atDeliveryPoint()) return;
     this.switching = null;
     if (this.receivesTyping()) this.held = [];
+    if (!this.held.length) this.heldOrigin = null;
+    if (!this.restoreHeldOrigin()) return;
     const key = this.held.shift();
     if (key === undefined) return;
     const wait = { delivered: this.now() };
@@ -1783,6 +1911,8 @@ export class BufferController {
   private receivesTyping(): boolean {
     const { mode, confirmation, modal, imageModal } = this.state;
     return (
+      !!this.state.workspaceMenu ||
+      !!this.state.workspaceMode ||
       TYPING_MODES.includes(mode) ||
       this.keyDelivery?.focusInField() === true ||
       confirmation !== null ||

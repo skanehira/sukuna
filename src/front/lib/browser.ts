@@ -1,3 +1,4 @@
+import type { WorkspaceDisplay, WorkspaceStore } from "./workspaces/store";
 import { BufferController } from "../buffer/controller";
 import { browserClipboard } from "../buffer/clipboard";
 import { isThreadRight } from "../buffer/right-window";
@@ -6,55 +7,111 @@ import { openRoute, parseRoute, type Route } from "./routes";
 import { z } from "zod";
 import { rightViews } from "./right-views";
 const historyState = z.object({
+  workspaceId: z.string().optional(),
+  revision: z.number().optional(),
   sukunaDepth: z.number().int().nonnegative(),
   sukunaEntry: z.string().optional(),
 });
+export function watchWorkspaceHistory(
+  browser: Window,
+  store: WorkspaceStore,
+  waiting: () => boolean,
+) {
+  const open = () =>
+    store.open(
+      browser.location.pathname + browser.location.search,
+      historyState.safeParse(browser.history.state).data ?? {},
+    );
+  const pop = () => {
+    if (waiting()) void open();
+  };
+  browser.addEventListener("popstate", pop);
+  return { open, stop: () => browser.removeEventListener("popstate", pop) };
+}
 export function createBrowserController(
   browser: Window,
   open: (route: Route) => void,
+  workspace?: {
+    id: string;
+    reset: boolean;
+    revision?: number;
+    initial?: Pick<WorkspaceDisplay, "url" | "history" | "pushHistory">;
+    navigate: WorkspaceStore["navigate"];
+    rememberView?: WorkspaceStore["rememberView"];
+  },
 ): { controller: BufferController; dispose: () => void } {
-  const positions = new PositionStore(browser.sessionStorage, {
-    schedule: (fn, ms) => {
-      const id = browser.setTimeout(fn, ms);
-      return () => browser.clearTimeout(id);
+  const positions = new PositionStore(
+    browser.sessionStorage,
+    {
+      schedule: (fn, ms) => {
+        const id = browser.setTimeout(fn, ms);
+        return () => browser.clearTimeout(id);
+      },
     },
-  });
-  const initial = historyState.safeParse(browser.history.state).data;
+    workspace,
+  );
+  let active = true;
+  const initial = workspace?.initial
+    ? workspace.initial.history
+    : historyState.safeParse(browser.history.state).data;
   let depth = initial?.sukunaDepth ?? 0;
-  const stateFor = (entry?: string) => ({
-    sukunaDepth: depth,
+  const stateFor = (entry?: string, sukunaDepth = depth) => ({
+    sukunaDepth,
+    ...(workspace ? { workspaceId: workspace.id } : {}),
+    ...(workspace?.revision ? { revision: workspace.revision } : {}),
     ...(entry === undefined ? {} : { sukunaEntry: entry }),
   });
-  browser.history.replaceState(stateFor(initial?.sukunaEntry), "");
+  const writeHistory = (
+    url: string | undefined,
+    state: ReturnType<typeof stateFor>,
+    push: boolean,
+  ) => {
+    if (push) browser.history.pushState(state, "", url);
+    else browser.history.replaceState(state, "", url);
+  };
+  writeHistory(
+    workspace?.initial?.url,
+    stateFor(initial?.sukunaEntry),
+    !!workspace?.initial?.pushHistory,
+  );
   const controller = new BufferController({
     positions,
     rightViews,
     url: `${browser.location.pathname}${browser.location.search}`,
     entry: initial?.sukunaEntry,
     now: () => browser.performance.now(),
-    navigate(url, entry, replace) {
-      const current = parseRoute(`${browser.location.pathname}${browser.location.search}`);
-      const next = parseRoute(url);
-      if (
-        replace ||
-        (current.kind === "issue" &&
-          next.kind === "issue" &&
-          current.id === next.id &&
-          current.view !== "edit" &&
-          next.view !== "edit")
-      )
-        browser.history.replaceState(stateFor(entry), "", url);
-      else {
-        depth += 1;
-        browser.history.pushState(stateFor(entry), "", url);
-      }
-      display(url, entry);
+    navigate(destination, entry, replace) {
+      if (!active) return;
+      const current = parseRoute(browser.location.pathname + browser.location.search);
+      const next = parseRoute(destination);
+      const sameIssue =
+        current.kind === "issue" &&
+        next.kind === "issue" &&
+        current.id === next.id &&
+        current.view !== "edit" &&
+        next.view !== "edit";
+      const push = !replace && !sameIssue;
+      const state = stateFor(entry, depth + Number(push));
+      const show = (url: string) => {
+        if (!active) return;
+        const permitted = destination === url;
+        if (!permitted) controller.changeScreen(url);
+        const history = permitted ? state : stateFor();
+        depth = history.sukunaDepth;
+        writeHistory(url, history, permitted && push);
+        workspace?.rememberView?.(url, history);
+        display(url, history.sukunaEntry);
+      };
+      if (workspace) return workspace.navigate(destination, show, undefined, { push, state });
+      show(destination);
     },
     replaceViewUrl(url, entry) {
+      if (!active || workspace?.rememberView?.(url, stateFor(entry)) === false) return;
       browser.history.replaceState(stateFor(entry), "", url);
     },
     back() {
-      if (depth === 0) return false;
+      if (!active || depth === 0) return false;
+      controller.beginNavigation();
       browser.history.back();
       return true;
     },
@@ -105,11 +162,20 @@ export function createBrowserController(
     openRoute(url, open, entry);
   };
   const pop = () => {
+    controller.beginNavigation();
     const state = historyState.safeParse(browser.history.state).data;
     depth = state?.sukunaDepth ?? 0;
     const url = `${browser.location.pathname}${browser.location.search}`;
-    controller.changeScreen(url, state?.sukunaEntry, true);
-    display(url, state?.sukunaEntry);
+    const show = (next: string) => {
+      if (!active) return;
+      const entry = next === url ? state?.sukunaEntry : undefined;
+      browser.history.replaceState(stateFor(entry), "", next);
+      workspace?.rememberView?.(next, stateFor(entry));
+      controller.changeScreen(next, entry, true);
+      display(next, entry);
+    };
+    if (workspace) void workspace.navigate(url, show, state ?? {});
+    else show(url);
   };
   browser.addEventListener("pagehide", positions.flush);
   browser.addEventListener("popstate", pop);
@@ -117,6 +183,7 @@ export function createBrowserController(
   return {
     controller,
     dispose() {
+      active = false;
       browser.removeEventListener("pagehide", positions.flush);
       browser.removeEventListener("popstate", pop);
       positions.flush();

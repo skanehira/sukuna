@@ -79,9 +79,7 @@ export async function getRestoreResult(
   return restoreLookupSchema.parse(await response.json());
 }
 
-export function createRestoreWorkspace({
-  controller,
-  store,
+export function createRestoreMonitor({
   formatTime,
   post,
   getResult,
@@ -89,8 +87,6 @@ export function createRestoreWorkspace({
   finish,
   storage,
 }: {
-  controller: BufferController;
-  store: SettingsStore;
   formatTime: (at: number) => string;
   post: (backupId: string) => Promise<string>;
   getResult: (id: string) => Promise<RestoreLookup | null>;
@@ -101,7 +97,9 @@ export function createRestoreWorkspace({
   let pending: PendingRestore | null = null;
   let lastRequest: PendingRestore | null = null;
   let cancel: (() => void) | undefined;
-  let active = false;
+  let notify: ((message: string) => void) | undefined;
+  let started = false;
+  let submitting = false;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((listener) => listener());
   const restarting = {
@@ -143,13 +141,13 @@ export function createRestoreWorkspace({
   };
   const resumePolling = (request: PendingRestore) => {
     pending = lastRequest = request;
-    controller.notify(restorePendingNotice);
+    notify?.(restorePendingNotice);
     emit();
     void poll();
   };
   return {
     restarting,
-    prepareReload(requestId: string | null) {
+    prepareReload(this: void, requestId: string | null) {
       const request = pending ?? (lastRequest?.id === requestId ? lastRequest : null);
       if (!request) return;
       try {
@@ -158,11 +156,30 @@ export function createRestoreWorkspace({
         return;
       }
     },
-    right(view: RightView) {
-      return view.view === "backups" ? <RestoreList store={store} formatTime={formatTime} /> : null;
+    async request(id: string, createdAt: number, close: () => void) {
+      if (submitting || pending) return;
+      submitting = true;
+      let requestId: string;
+      try {
+        requestId = await post(id);
+      } catch (error) {
+        finish(error instanceof Error ? error.message : "復元を依頼できませんでした。", "error");
+        return;
+      } finally {
+        submitting = false;
+      }
+      close();
+      resumePolling({ id: requestId, createdAt });
     },
-    start() {
-      active = true;
+    stop() {
+      pending = null;
+      cancel?.();
+      notify = undefined;
+    },
+    attach(report: (message: string) => void) {
+      notify = report;
+      if (started) return;
+      started = true;
       let resumed: PendingRestore | undefined;
       try {
         const saved = storage?.getItem(pendingRestoreKey);
@@ -174,6 +191,32 @@ export function createRestoreWorkspace({
         resumed = undefined;
       }
       if (resumed) resumePolling(resumed);
+    },
+    detach() {
+      notify = undefined;
+    },
+  };
+}
+export function createRestoreWorkspace({
+  controller,
+  store,
+  formatTime,
+  monitor,
+}: {
+  controller: BufferController;
+  store: SettingsStore;
+  formatTime: (at: number) => string;
+  monitor: ReturnType<typeof createRestoreMonitor>;
+}) {
+  return {
+    restarting: monitor.restarting,
+    prepareReload: monitor.prepareReload,
+    right(view: RightView) {
+      return view.view === "backups" ? <RestoreList store={store} formatTime={formatTime} /> : null;
+    },
+    start() {
+      let active = true;
+      monitor.attach(controller.notify);
       const dispose = [
         controller.actions.register({
           name: restoreAction,
@@ -190,13 +233,14 @@ export function createRestoreWorkspace({
           where: "設定",
           views: ["backups"],
           run: async (context) => {
-            if (pending !== null) return;
+            if (monitor.restarting.snapshot()) return;
             const id = controller.currentLine("right")?.id;
             if (!id) return;
             const revision = controller.right.openingRevision();
             const current = await store.readForRestore().catch(() => null);
             if (
               !current ||
+              !active ||
               controller.right.openingRevision() !== revision ||
               controller.currentLine("right")?.id !== id
             )
@@ -206,21 +250,17 @@ export function createRestoreWorkspace({
             controller.confirm(
               `${formatTime(item.createdAt)} の内容に戻します。動いている AI ${current.runningAiCount} 件を止めます。`,
               context,
-              async () => {
-                const requestId = await post(id);
-                if (!active) return;
-                controller.closeRight();
-                resumePolling({ id: requestId, createdAt: item.createdAt });
-              },
+              () =>
+                monitor.request(id, item.createdAt, () => {
+                  if (active) controller.closeRight();
+                }),
             );
           },
         }),
       ];
       return () => {
         active = false;
-        pending = null;
-        lastRequest = null;
-        cancel?.();
+        monitor.detach();
         dispose.forEach((unregister) => unregister());
       };
     },

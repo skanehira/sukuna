@@ -59,7 +59,7 @@ export interface LifecycleRepository {
   threads(id: string): ConversationRecord[];
   summary(id: string): ClosingSource | undefined;
   project(id: string): { conversations: ConversationRecord[]; issues: ClosingIssue[] } | undefined;
-  search(query: string, limit: number): SearchResult[];
+  search(query: string, limit: number, workspaceId?: string): SearchResult[];
   transaction<T>(run: () => T): T;
   activeReservations(reservations: Reservation[]): boolean;
   close(id: string, at: number, conversationIds: string[]): void;

@@ -798,3 +798,14 @@ it("機能が始めた溜めるあいだにポインターで押すと、溜め�
   await act(async () => hold.end(true));
   await waitFor(() => expect(app.cursor("画面 a")).toBe("a5"));
 });
+
+it("会話の確認が先に済んでも、所属の確認が済むまでキーを渡さない", async () => {
+  const app = await mount(tail("a"));
+  const closing = app.controller.holdKeys(() => {});
+  const membership = app.controller.holdKeys();
+  app.press(lastLine);
+  await act(async () => closing.end(true));
+  expect(app.cursor("画面 a")).toBe("a1");
+  await act(async () => membership.end(true));
+  await waitFor(() => expect(app.cursor("画面 a")).toBe("a5"));
+});

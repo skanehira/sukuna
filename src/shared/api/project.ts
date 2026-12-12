@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { providerSchema } from "../provider";
 
+import { workspaceIdSchema } from "./workspaces";
+
 const model = z.string().nullable();
 const permissionMode = z.enum(["bypassPermissions", "acceptEdits", "default"]);
 const autoStage = z.enum(["triage", "design", "impl"]);
 
 export const projectRegistrationSchema = z.strictObject({
   path: z.string(),
+  workspaceId: workspaceIdSchema.optional(),
   name: z.string().optional(),
 });
 
