@@ -550,39 +550,334 @@ describe("部品のウィンドウの印の桁", () => {
 });
 
 describe("部品のウィンドウの描く範囲", () => {
-  it("行の高さを保つ一覧で初期位置が後から決まると、選択行全体が見え、更新しても位置が変わらない", () => {
-    const height = 58;
-    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(322);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
-    const lines = Array.from({ length: 500 }, (_, index) => text(`作業 ${index}`, String(index)));
-    const view = (rows: LineInfo[]) => (
-      <ItemWindow
-        side="right"
-        keepRowHeights
-        lines={rows}
-        initialPosition={rows.length ? { line: 150 } : undefined}
-        onReady={() => {}}
+  function mountChangingList(viewport = 322) {
+    let height = 58;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(viewport);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => height);
+    const controller = new BufferController();
+    const view = (rows: LineInfo[], line: number, pending: boolean) => (
+      <Layout
+        controller={controller}
+        main={null}
+        right={
+          <ItemWindow
+            side="right"
+            preserveRowPosition
+            lines={rows}
+            initialPosition={rows.length ? { line, pending } : undefined}
+            onReady={() => {}}
+          />
+        }
       />
     );
-    const { rerender } = render(view([]));
+    const { rerender } = render(view([], 0, true));
+    act(() => controller.focus("right"));
     const list = itemWindow();
-
-    rerender(view(lines));
-
-    const selectedTop = () => {
-      const rows = itemRows(list);
+    const bounds = (row: HTMLElement) => {
       const spacer = list.firstElementChild!.firstElementChild as HTMLElement;
-      const selected = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
-      return parseFloat(spacer.style.height) + selected * height - list.scrollTop;
+      const first = spacer.nextElementSibling as HTMLElement;
+      const index = Number(row.dataset.line) - Number(first.dataset.line);
+      const top = parseFloat(spacer.style.height) + index * height - list.scrollTop;
+      return new DOMRect(0, top, 368, height);
     };
-    const top = selectedTop();
-    expect(cursorText(list)).toBe("作業 150");
-    expect(top).toBeGreaterThanOrEqual(0);
-    expect(top + height).toBeLessThanOrEqual(list.clientHeight);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this === list ? new DOMRect(0, 0, 368, list.clientHeight) : bounds(this);
+    });
+    return {
+      controller,
+      list,
+      show: (rows: LineInfo[], line: number, pending: boolean) =>
+        rerender(view(rows, line, pending)),
+      widen: () =>
+        act(() => {
+          const restore = controller.holdScroll(["right"]);
+          height = 34;
+          restore();
+        }),
+      visibleTop: (name: string) => {
+        expect(cursorText(list)).toBe(name);
+        const row = list.querySelector<HTMLElement>('[aria-selected="true"]')!;
+        const { top, bottom } = bounds(row);
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(list.clientHeight);
+        return top;
+      },
+    };
+  }
 
-    rerender(view([...lines.map((line) => ({ ...line })), text("次の作業", "500")]));
-    expect(cursorText(list)).toBe("作業 150");
-    expect(selectedTop()).toBe(top);
+  const tasks = [text("親", "parent"), text("決済", "payment"), text("在庫", "stock")];
+
+  function preview(list: HTMLElement, query: string) {
+    press(list, "/");
+    const input = screen.getByRole("textbox", { name: "検索" });
+    fireEvent.change(input, { target: { value: query } });
+    return input;
+  }
+
+  it("受信中に :2 で選んだ作業の前に子が入っても、その作業を選んだままにする", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, ":");
+    const command = screen.getByRole("textbox", { name: "コマンド" });
+    fireEvent.change(command, { target: { value: "2" } });
+    press(command, "<CR>");
+    expect(cursorText(list)).toBe("決済");
+
+    show([tasks[0], text("子", "child"), ...tasks.slice(1)], 3, false);
+    expect(cursorText(list)).toBe("決済");
+  });
+
+  it.each(["2G", "2gg"])("受信中に %s で同じ行を指定しても、完了時にその作業を保つ", (keys) => {
+    const { show, list } = mountChangingList();
+    show(tasks, 1, true);
+    press(list, keys);
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("決済");
+  });
+
+  it("受信中に保存位置を復元しただけなら、受信完了時に動作中の作業を選び直す", () => {
+    const { show, list, controller } = mountChangingList();
+    show(tasks, 0, true);
+    act(() => controller.place("right", 1, 0));
+    expect(cursorText(list)).toBe("決済");
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("在庫");
+  });
+
+  it("検索結果の前に同じ語を含む子が届いても、Enter で表示中の作業を選べる", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    const input = preview(list, "決済");
+    show([tasks[0], text("決済の子", "child"), ...tasks.slice(1)], 3, false);
+    expect(cursorText(list)).toBe("決済");
+
+    press(input, "<CR>");
+    expect(cursorText(list)).toBe("決済");
+  });
+
+  it("受信で検索中の一致が消えて確定すると、子が増えても検索前に選んだ作業に戻る", () => {
+    const { show, list } = mountChangingList();
+    show([tasks[0], tasks[1], text("在庫 動作中", "stock")], 0, true);
+    press(list, "j");
+    const input = preview(list, "動作中");
+    expect(cursorText(list)).toBe("在庫 動作中");
+
+    show([tasks[0], text("子", "child"), ...tasks.slice(1)], 3, false);
+    press(input, "<CR>");
+    expect(cursorText(list)).toBe("決済");
+    expect(screen.getByText("見つかりません: 動作中")).toBeVisible();
+  });
+
+  it("受信中に一致しない検索を確定しても、受信完了時に動作中の作業を選び直す", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(preview(list, "配送"), "<CR>");
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("在庫");
+  });
+
+  it("検索結果を表示中に受信が終わると、取消時に動作中の作業へ戻る", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    const input = preview(list, "決済");
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("決済");
+    press(input, "<Esc>");
+    expect(cursorText(list)).toBe("在庫");
+  });
+
+  it("受信中に自分で選んだ行の前に子が入っても、検索を取り消すと選んだ作業に戻る", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, "j");
+    const input = preview(list, "在庫");
+    show([tasks[0], text("子", "child"), ...tasks.slice(1)], 3, false);
+    press(input, "<Esc>");
+    expect(cursorText(list)).toBe("決済");
+  });
+
+  it("受信中に移動先の見出しがなければ、受信完了時に動作中の作業を選び直す", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, "}");
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("在庫");
+  });
+
+  it("受信中に表示した検索結果を確定すると、受信が終わってもその作業を選んだままにする", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(preview(list, "決済"), "<CR>");
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("決済");
+  });
+
+  it("受信中に同じ行をクリックすると、受信が終わってもその作業を選んだままにする", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    fireEvent.mouseDown(itemRows(list)[0]);
+    show(tasks, 2, false);
+    expect(cursorText(list)).toBe("親");
+  });
+
+  it("受信途中で初めて届いた一覧の選択行を表示し、未操作なら完了時に選び直した行を表示する", () => {
+    const { show, visibleTop } = mountChangingList();
+    const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
+
+    show(rows.slice(0, 12), 10, true);
+    visibleTop("作業 10");
+    show(rows.slice(0, 15), 14, true);
+    visibleTop("作業 10");
+    show(rows, 15, false);
+    visibleTop("作業 15");
+  });
+
+  it("受信途中に選んだ行の前に子が入ると、行が画面外に出たときだけ同じ作業までスクロールする", () => {
+    const { list, show, visibleTop } = mountChangingList();
+    const parent = text("親", "parent");
+    const selected = text("選んだ作業", "chosen");
+    const children = Array.from({ length: 120 }, (_, index) => text(`子 ${index}`, String(index)));
+    show([parent, selected], 0, true);
+    fireEvent.mouseDown(itemRows(list)[1]);
+
+    show([parent, ...children.slice(0, 3), selected], 0, true);
+    visibleTop("選んだ作業");
+    expect(list.scrollTop).toBe(0);
+    show([parent, ...children, selected], 0, false);
+    visibleTop("選んだ作業");
+
+    show([parent, ...children, text("次の子", "new-child"), selected], 0, false);
+    visibleTop("選んだ作業");
+  });
+
+  it("受信中のスクロールで選択行を画面外に出すと、子が入って受信が終わっても位置を戻さない", () => {
+    const { list, show, visibleTop } = mountChangingList();
+    const rows = Array.from({ length: 12 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 10, true);
+    visibleTop("作業 10");
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+
+    show([rows[0], text("子", "child"), ...rows.slice(1)], 11, false);
+
+    expect([cursorText(list), list.scrollTop]).toEqual(["作業 10", 0]);
+  });
+
+  it("手でスクロールして先頭行の下端だけが見えているとき、その直後に子が入っても先頭行を保つ", () => {
+    const style = document.createElement("style");
+    style.textContent = '[role="listbox"] { padding-top: 4px }';
+    document.head.append(style);
+    try {
+      const { show, list } = mountChangingList();
+      const rows = Array.from({ length: 12 }, (_, index) => text(`作業 ${index}`, String(index)));
+      show(rows, 10, true);
+      fireEvent.scroll(list, { target: { scrollTop: 58 } });
+      show([rows[0], text("子", "child"), ...rows.slice(1)], 11, false);
+      expect(list.scrollTop).toBe(58);
+    } finally {
+      style.remove();
+    }
+  });
+
+  it("長い一覧を手でスクロールした後に先頭より前に子が入っても、読んでいた行の途中を保つ", () => {
+    const { show, list } = mountChangingList();
+    const rows = Array.from({ length: 400 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 0, true);
+    Object.defineProperty(itemRows(list)[4], "offsetHeight", { value: 100 });
+    show(
+      rows.map((row) => ({ ...row })),
+      0,
+      true,
+    );
+    fireEvent.scroll(list, { target: { scrollTop: 200 * 58 + 42 + 7 } });
+    const first = () => itemRows(list).find((item) => item.textContent === "作業 200");
+    expect(first()?.getBoundingClientRect().top).toBe(-7);
+
+    const updated = [rows[0], text("子", "child"), ...rows.slice(1)];
+    show(updated, 0, false);
+    expect(first()?.getBoundingClientRect().top).toBe(-7);
+    expect(list.scrollTop).toBe(201 * 58 + 42 + 7);
+    show([...updated], 0, false);
+    expect(first()?.getBoundingClientRect().top).toBe(-7);
+  });
+
+  it("長い一覧を広げた後は、前に子が入っても広げた幅で測り直した先頭行と行内の位置を保つ", () => {
+    const { show, list, widen } = mountChangingList();
+    const rows = Array.from({ length: 400 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 162, true);
+    fireEvent.scroll(list, { target: { scrollTop: 130 * 58 + 7 } });
+    widen();
+    show([rows[0], text("子", "child"), ...rows.slice(1)], 163, false);
+
+    const first = itemRows(list).find((item) => item.textContent === "作業 130");
+    expect(first?.getBoundingClientRect().top).toBe(-7);
+    expect(list.scrollTop).toBe(131 * 34 + 7);
+  });
+
+  it("半画面と全画面の移動で、2 段と 4 列のそれぞれで収まる行数だけ上下に動き、同じ分スクロールする", () => {
+    const { show, list, widen } = mountChangingList();
+    const rows = Array.from({ length: 60 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 22, false);
+    const move = (key: string) => {
+      const before = list.scrollTop;
+      press(list, key);
+      return [cursorText(list), list.scrollTop - before];
+    };
+
+    press(list, "zz");
+    expect(move("<C-d>")).toEqual(["作業 24", 116]);
+    expect(move("<C-b>")).toEqual(["作業 19", -290]);
+    widen();
+    press(list, "zz");
+    expect(move("<C-f>")).toEqual(["作業 28", 306]);
+    expect(move("<C-u>")).toEqual(["作業 24", -136]);
+  });
+
+  it("全画面移動では折り返した行の高さも数えて、画面に収まる分だけスクロールする", () => {
+    const { show, list } = mountChangingList();
+    const rows = Array.from({ length: 40 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 10, false);
+    Object.defineProperty(itemRows(list)[12], "offsetHeight", { value: 100 });
+    show(
+      rows.map((row) => ({ ...row })),
+      10,
+      false,
+    );
+    press(list, "zz");
+    const before = list.scrollTop;
+
+    press(list, "<C-f>");
+
+    expect([cursorText(list), list.scrollTop - before]).toEqual(["作業 14", 274]);
+  });
+
+  it("1 行しか入らない画面では半画面を移動すると、上下の余白を縮めて次の行全体が見える", () => {
+    const { show, list, visibleTop } = mountChangingList(74);
+    show(tasks, 0, false);
+    press(list, "<C-d>");
+    visibleTop("決済");
+  });
+
+  it("2 段表示の上下の余白には、移動した先の前後 2 行が収まる", () => {
+    const { show, list, visibleTop } = mountChangingList();
+    const rows = Array.from({ length: 20 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 0, false);
+    press(list, "10G");
+    expect(visibleTop("作業 9")).toBe(322 - 3 * 58);
+    press(list, "5G");
+    expect(visibleTop("作業 4")).toBe(2 * 58);
+  });
+
+  it("行の高さを保つ一覧で初期位置が後から決まると、選択行全体が見え、更新しても位置が変わらない", () => {
+    const { list, show, visibleTop } = mountChangingList();
+    const lines = Array.from({ length: 500 }, (_, index) => text(`作業 ${index}`, String(index)));
+
+    show(lines, 150, false);
+    const top = visibleTop("作業 150");
+
+    show([...lines.map((line) => ({ ...line })), text("次の作業", "500")], 150, false);
+    expect(visibleTop("作業 150")).toBe(top);
 
     fireEvent.scroll(list, { target: { scrollTop: 0 } });
     expect(itemRows(list)[0].textContent).toBe("作業 0");

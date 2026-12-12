@@ -121,7 +121,8 @@ test("（US-082）幅を変えても状態・回数・開始時刻が揃い、�
       await page.mouse.move(0, 0);
       await expect.poll(async () => (await pane.boundingBox())!.width).toBe(width);
     };
-    const status = list.getByRole("option", { name: /在庫の引き当て/ }).locator(".subagent-status");
+    const stock = list.getByRole("option", { name: /在庫の引き当て/ });
+    const status = stock.locator(".subagent-status");
     const iconWidth = (await status.locator("svg").boundingBox())!.width;
     await page.keyboard.press("/");
     await page.getByRole("textbox", { name: "検索" }).fill("ま");
@@ -131,7 +132,8 @@ test("（US-082）幅を変えても状態・回数・開始時刻が揃い、�
     for (const key of ["z", "t", "j", "j"]) await page.keyboard.press(key);
     const chosen = list.getByRole("option", { selected: true, name: /設定値の読み込み/ });
     await list.hover();
-    await page.mouse.wheel(0, 44);
+    const offset = (await stock.boundingBox())!.y - (await list.boundingBox())!.y;
+    await page.mouse.wheel(0, offset + 40);
     const expected = { first: 2, aligned: true, columns: 1 };
     await expect
       .poll(() => rowGeometry(list))

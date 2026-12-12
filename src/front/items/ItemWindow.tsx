@@ -25,7 +25,6 @@ import { FrameContext } from "../buffer/Frame";
 import { eventKey } from "../buffer/keymap/notation";
 import { columnWidth, type ColumnDef, type LineInfo, type SaveField } from "../buffer/line";
 import type { BufferMarks } from "../buffer/marks";
-import type { SavedPosition } from "../buffer/position-store";
 import { findSeqLine } from "../buffer/seq-index";
 import type { BufferSide } from "../buffer/theme";
 import { FieldRow } from "./FieldRow";
@@ -46,7 +45,7 @@ export type ItemWindowProps = {
   lines: LineInfo[];
   columns?: ColumnDef[];
   widthContainer?: "items" | "frame";
-  keepRowHeights?: boolean;
+  preserveRowPosition?: boolean;
   startLine?: number;
   marks?: BufferMarks;
   followTail?: boolean;
@@ -604,7 +603,7 @@ export function ItemWindow({
   lines,
   columns,
   widthContainer = "items",
-  keepRowHeights = false,
+  preserveRowPosition = false,
   startLine,
   marks,
   followTail = false,
@@ -670,7 +669,7 @@ export function ItemWindow({
           side: logicalSide,
           view,
           rowHeight: METRICS[side].lineHeight,
-          keepRowHeights,
+          preserveRowPosition,
           temporary,
           followTail,
           posKey: () => windowKey.current,
@@ -678,6 +677,14 @@ export function ItemWindow({
             saveRef.current?.(...args) ?? Promise.reject(new Error("この欄は書き換えられません")),
           changed: () => rerender(),
           focus: () => scrollerRef.current?.focus(),
+          cursorVisible: () => {
+            const scroller = scrollerRef.current;
+            const row = scroller?.querySelector('[aria-selected="true"]');
+            if (!scroller || !row) return false;
+            const bounds = scroller.getBoundingClientRect();
+            const rect = row.getBoundingClientRect();
+            return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+          },
         },
         lines,
         ready,
@@ -713,7 +720,7 @@ export function ItemWindow({
     pick: (picked: number) => {
       if (model.edit?.kind === "choice") model.closeEdit();
       controller?.focus(logicalSide);
-      model.moveCursor(settleLine(model.lines, model.cursor, picked));
+      model.moveCursor(settleLine(model.lines, model.cursor, picked), { select: true });
     },
     open: () => controller?.open(),
     openImages: (urls: string[], index: number, kind?: "diagram") =>
@@ -769,14 +776,15 @@ export function ItemWindow({
       flush: () => {},
       position: () => model.position(),
       selectionLines: () => model.selection(),
-      place: (position: SavedPosition) => model.place(position),
+      place: (position, options) => model.place(position, options),
       moveCursor: (line) => model.moveCursor(line),
       scrollCursor: () => model.scrollCursor(),
       holdScroll: () => {
         if (!scroller) return () => {};
         const top = scroller.getBoundingClientRect().top;
         const visibleThreshold = 1;
-        const row = [...scroller.querySelectorAll<HTMLElement>("[data-line]")].find(
+        const rows = [...scroller.querySelectorAll<HTMLElement>("[data-line]")];
+        const row = rows.find(
           (element) => element.getBoundingClientRect().bottom > top + visibleThreshold,
         );
         const line = row?.dataset.line;
@@ -786,7 +794,9 @@ export function ItemWindow({
           if (!same) return;
           const rect = same.getBoundingClientRect();
           const visibleOffset = rect.height + offset > visibleThreshold ? offset : 0;
-          scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - visibleOffset;
+          if (preserveRowPosition) model.resizeRows(rows, Number(line), visibleOffset);
+          else
+            scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - visibleOffset;
         };
       },
       items: target,
@@ -815,7 +825,9 @@ export function ItemWindow({
     const initialize = () => onReady(handle);
     const unregister = controller?.registerWindow(logicalSide, window, initialize);
     if (!controller) initialize();
-    model.register();
+    model.register(
+      preserveRowPosition && scroller ? parseFloat(getComputedStyle(scroller).paddingTop) || 0 : 0,
+    );
     if (model.flushOutside()) controller?.windowChanged(logicalSide, window);
     return () => {
       model.flushField();
@@ -828,7 +840,7 @@ export function ItemWindow({
   useLayoutEffect(() => {
     if (model.flushOutside() && windowRef.current)
       controller?.windowChanged(logicalSide, windowRef.current);
-    if (model.finishInitialPlacement() || model.settleScroll()) rerender();
+    if (model.finishPlacement() || model.settleScroll()) rerender();
   });
 
   const active = snapshot ? snapshot.active === logicalSide : true;
@@ -950,6 +962,7 @@ export function ItemWindow({
         tabIndex={0}
         className="min-h-0 flex-1 overflow-y-auto pt-1 pb-6 text-ink outline-none"
         style={{
+          overflowAnchor: preserveRowPosition ? "none" : undefined,
           fontSize: `${METRICS[side].fontSize}px`,
           lineHeight: `${METRICS[side].lineHeight}px`,
         }}

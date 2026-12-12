@@ -72,7 +72,7 @@ export type WindowHandle = {
   position(): SavedPosition;
   selectionLines?(): [number, number] | undefined;
   selectedQuote?(): SelectedQuote | undefined;
-  place(position: SavedPosition): void;
+  place(position: SavedPosition, options?: { select: boolean }): void;
   moveCursor?(line: number): void;
   view: string;
   name: string;
@@ -1271,7 +1271,11 @@ export class BufferController {
         commands: this.commands,
         notify: this.notify,
         quit: () => (this.right.current ? this.closeRight() : this.back()),
-        jump: (line) => this.window(this.state.active)?.place({ line, column: 0, topLine: line }),
+        jump: (line) =>
+          this.window(this.state.active)?.place(
+            { line, column: 0, topLine: line },
+            { select: true },
+          ),
         save: (entry) => this.proposeKeymap(entry, this.context(this.origin)),
       });
     } catch (error) {

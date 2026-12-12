@@ -10,6 +10,7 @@ import {
   canPlace,
   edgeLine,
   gotoLine,
+  matchesQuery,
   offsetLine,
   paragraphLine,
   searchLine,
@@ -21,6 +22,13 @@ import {
 
 export const FIELD_SAVE_DELAY = 500;
 export const RENDER_MARGIN = 100;
+
+type SearchPosition = { line: number; id?: string };
+type ItemSearchState = {
+  start: SearchPosition;
+  restore: SearchPosition;
+  match?: { id: string; wrapped: boolean };
+};
 
 type Override = {
   value: FieldValue;
@@ -51,13 +59,14 @@ export type ItemEnv = {
   side: string;
   view: string;
   rowHeight: number;
-  keepRowHeights: boolean;
+  preserveRowPosition: boolean;
   temporary: boolean;
   followTail: boolean;
   posKey: () => string;
   onFieldSave?: SaveField;
   changed: () => void;
   focus: () => void;
+  cursorVisible: () => boolean;
 };
 
 const COPY_FAILURE = "クリップボードに書けませんでした";
@@ -73,16 +82,20 @@ export class ItemModel {
   edit: FieldEdit | null = null;
   scroller: HTMLElement | null = null;
   private pending = "";
-  private searchOrigin: number | null = null;
+  private searchState: ItemSearchState | null = null;
   private overrides = new Map<string, Override>();
   private timer: { name: string; handle: ReturnType<typeof setTimeout> } | null = null;
-  private heights = new Map<number, number>();
+  private heights = new Map<string | number, number>();
+  private estimatedHeight: number | undefined;
+  private paddingTop = 0;
+  private viewportAnchor: { line: number; offset: number } | null = null;
   private cursorRevision = 0;
   private settling: number | null = null;
   private linesVersion = 0;
   private source: { lines: LineInfo[]; ready: boolean };
   private placed: { id: string } | undefined;
-  private initialPlacement: "waiting" | "measuring" | "done" = "waiting";
+  private initialPlacement: "waiting" | "provisional" | "done" = "waiting";
+  private measuring: "initial" | "shift" | null = null;
   private registered = false;
   private latest: ItemSource | null = null;
   private outside: (() => void)[] | null = null;
@@ -145,16 +158,37 @@ export class ItemModel {
     };
   }
 
+  private heightKey(index: number): number | string {
+    return this.env.preserveRowPosition ? (this.lines[index]?.id ?? index) : index;
+  }
+
   rowHeight(index: number): number {
-    return this.heights.get(index) ?? this.env.rowHeight;
+    return this.heights.get(this.heightKey(index)) ?? this.estimatedHeight ?? this.env.rowHeight;
   }
 
   measure(index: number, height: number): void {
-    if (height > 0) this.heights.set(index, height);
+    if (height <= 0) return;
+    const key = this.heightKey(index);
+    this.heights.set(key, height);
+    if (typeof key === "string")
+      this.estimatedHeight = Math.min(this.estimatedHeight ?? height, height);
+  }
+
+  resizeRows(rows: HTMLElement[], line: number, offset: number): void {
+    this.heights.clear();
+    this.estimatedHeight = undefined;
+    for (const row of rows) this.measure(Number(row.dataset.line), row.offsetHeight);
+    this.viewportAnchor = { line, offset: this.paddingTop - offset };
+    this.env.changed();
+  }
+
+  private scrollTop(): number {
+    const anchor = this.viewportAnchor;
+    return anchor ? this.offsetOf(anchor.line) + anchor.offset : (this.scroller?.scrollTop ?? 0);
   }
 
   collapse(index: number): void {
-    this.heights.set(index, 0);
+    this.heights.set(this.heightKey(index), 0);
   }
 
   offsetOf(index: number): number {
@@ -173,19 +207,34 @@ export class ItemModel {
   }
 
   topLine(): number {
-    return this.indexAt(this.scroller?.scrollTop ?? 0);
+    return this.indexAt(this.scrollTop() - this.paddingTop);
   }
 
-  viewportRows(): number {
-    const height = this.scroller?.clientHeight ?? 0;
-    return Math.max(1, Math.floor(height / this.env.rowHeight));
+  private movePage(direction: 1 | -1, half: boolean): void {
+    const pixels = (this.scroller?.clientHeight ?? 0) / (half ? 2 : 1);
+    if (!this.env.preserveRowPosition) {
+      const delta = direction * Math.max(1, Math.floor(pixels / this.env.rowHeight));
+      this.scrollTo(this.scrollTop() + delta * this.env.rowHeight);
+      this.moveCursor(offsetLine(this.lines, this.cursor, delta));
+      return;
+    }
+    let next = this.cursor;
+    let distance = 0;
+    while (next + direction >= 0 && next + direction < this.lines.length) {
+      const height = this.rowHeight(direction === 1 ? next : next - 1);
+      if (distance > 0 && distance + height > pixels) break;
+      distance += height;
+      next += direction;
+    }
+    this.scrollTo(this.scrollTop() + direction * distance);
+    this.moveCursor(next);
   }
 
   renderRange(): [number, number] {
-    const top = this.scroller?.scrollTop ?? 0;
+    const top = this.scrollTop() - this.paddingTop;
     const height = this.scroller?.clientHeight ?? 0;
     const [start, end] =
-      height === 0 || this.initialPlacement === "measuring"
+      height === 0 || this.measuring !== null
         ? [this.cursor - RENDER_MARGIN, this.cursor + RENDER_MARGIN + 1]
         : [this.indexAt(top) - RENDER_MARGIN, this.indexAt(top + height - 1) + RENDER_MARGIN + 1];
     const from = Math.max(0, start);
@@ -204,10 +253,15 @@ export class ItemModel {
     });
   }
 
-  finishInitialPlacement(): boolean {
-    if (this.initialPlacement !== "measuring") return false;
-    this.initialPlacement = "done";
-    this.scrollCursor();
+  finishPlacement(): boolean {
+    if (this.viewportAnchor) {
+      this.scrollTo(this.scrollTop());
+      this.viewportAnchor = null;
+    }
+    if (!this.measuring) return false;
+    const reveal = this.measuring === "initial" || !this.env.cursorVisible();
+    this.measuring = null;
+    if (reveal) this.scrollCursor();
     return true;
   }
 
@@ -228,16 +282,24 @@ export class ItemModel {
   private revealCursor(): void {
     const scroller = this.scroller;
     if (!scroller) return;
-    const margin = 2 * this.env.rowHeight;
     const row = this.cursorRow();
-    const top = this.offsetOf(row);
-    const bottom = top + this.rowHeight(row);
-    if (top - margin < scroller.scrollTop) this.scrollTo(top - margin);
+    const height = this.rowHeight(row);
+    const measured = this.env.preserveRowPosition;
+    const top = this.offsetOf(row) + this.paddingTop;
+    const bottom = top + height;
+    const room = Math.max(0, (scroller.clientHeight - height) / 2);
+    const above = measured
+      ? Math.min(room, this.rowHeight(row - 1) + this.rowHeight(row - 2))
+      : 2 * this.env.rowHeight;
+    const below = measured
+      ? Math.min(room, this.rowHeight(row + 1) + this.rowHeight(row + 2))
+      : 2 * this.env.rowHeight;
+    if (top - above < scroller.scrollTop) this.scrollTo(top - above);
     else if (
       scroller.clientHeight > 0 &&
-      bottom + margin > scroller.scrollTop + scroller.clientHeight
+      bottom + below > scroller.scrollTop + scroller.clientHeight
     )
-      this.scrollTo(bottom + margin - scroller.clientHeight);
+      this.scrollTo(bottom + below - scroller.clientHeight);
   }
 
   scrollCursorTo(where: "top" | "center" | "bottom"): void {
@@ -256,22 +318,24 @@ export class ItemModel {
     });
   }
 
-  moveCursor(next: number, scroll = true): void {
-    if (this.latest?.initialPosition?.pending) this.initialPlacement = "done";
+  moveCursor(next: number, options: { scroll?: boolean; select?: boolean } = {}): void {
     const target = Math.max(0, Math.min(next, Math.max(0, this.lines.length - 1)));
-    if (target !== this.cursor) {
+    const moved = target !== this.cursor;
+    if (this.initialPlacement === "provisional" && (options.select ?? moved))
+      this.initialPlacement = "done";
+    if (moved) {
       this.cursorRevision += 1;
       const field = this.lines[this.cursor]?.field;
       if (this.timer && field?.name === this.timer.name) this.flushField();
     }
     this.cursor = target;
-    if (scroll) this.scrollCursor();
+    if (options.scroll !== false) this.scrollCursor();
     this.remember();
     this.env.controller?.update({});
     this.env.changed();
   }
 
-  place(position: SavedPosition): void {
+  place(position: SavedPosition, { select = false } = {}): void {
     const byId = position.id ? this.lines.findIndex((line) => line.id === position.id) : -1;
     const bySeq =
       byId < 0 && position.seq !== undefined
@@ -279,25 +343,29 @@ export class ItemModel {
         : null;
     const requested = byId >= 0 ? byId : (bySeq ?? position.line);
     const clamped = Math.max(0, Math.min(requested, this.lines.length - 1));
-    this.moveCursor(settleLine(this.lines, this.cursor, clamped), false);
+    this.moveCursor(settleLine(this.lines, this.cursor, clamped), { scroll: false, select });
     this.scrollTo(this.offsetOf(Math.max(0, position.topLine + requested - position.line)));
     this.remember();
   }
 
   jumpTo(line: number, topLine?: number): void {
     const clamped = Math.max(0, Math.min(line, this.lines.length - 1));
-    this.moveCursor(settleLine(this.lines, clamped, clamped), topLine === undefined);
+    this.moveCursor(settleLine(this.lines, clamped, clamped), { scroll: topLine === undefined });
     if (topLine !== undefined) this.scrollTo(this.offsetOf(topLine));
   }
 
   private setLines(next: LineInfo[]): void {
     this.linesVersion += 1;
-    if (this.env.keepRowHeights) {
-      for (const index of this.heights.keys()) {
-        const id = next[index]?.id;
-        if (!id || this.lines[index]?.id !== id) this.heights.delete(index);
+    if (!this.env.preserveRowPosition) this.heights.clear();
+    else if (this.measuring !== "initial" && this.scroller) {
+      const previous = this.topLine();
+      const id = this.lines[previous]?.id;
+      if (id) {
+        const line = next.findIndex((row) => row.id === id);
+        if (line >= 0)
+          this.viewportAnchor = { line, offset: this.scrollTop() - this.offsetOf(previous) };
       }
-    } else this.heights.clear();
+    }
     this.lines = numberMenus(next);
   }
 
@@ -336,7 +404,11 @@ export class ItemModel {
 
   replaceAll(
     next: LineInfo[],
-    options: { missingCursorTarget?: string; ready?: boolean; position?: { line: number } } = {},
+    options: {
+      missingCursorTarget?: string;
+      ready?: boolean;
+      position?: { line: number; scroll?: boolean };
+    } = {},
   ): void {
     const previous = this.lines;
     const cursorId = previous[this.cursor]?.id;
@@ -402,7 +474,7 @@ export class ItemModel {
       }
     }
     this.cursor = this.lines.length ? settleLine(this.lines, cursor, cursor) : 0;
-    if (options.position && this.initialPlacement !== "measuring") this.scrollCursor();
+    if (options.position && options.position.scroll !== false) this.scrollCursor();
     this.remember();
     this.reach(() => this.env.changed());
   }
@@ -414,28 +486,44 @@ export class ItemModel {
       this.registered && placement && placement !== this.placed
         ? next.lines.findIndex((line) => line.id === placement.id)
         : -1;
+    const first = this.initialPlacement === "waiting";
+    const completing = this.initialPlacement === "provisional" && !next.initialPosition?.pending;
     const initial =
-      this.registered &&
-      this.initialPlacement === "waiting" &&
-      next.initialPosition &&
-      !next.initialPosition.pending &&
-      next.lines.length
+      this.registered && (first || completing) && next.initialPosition && next.lines.length
         ? Math.min(next.initialPosition.line, next.lines.length - 1)
         : -1;
-    if (initial >= 0) this.initialPlacement = "measuring";
-    const target = placed >= 0 ? placed : initial;
+    if (initial >= 0) {
+      this.initialPlacement = next.initialPosition?.pending ? "provisional" : "done";
+      if (first) this.measuring = "initial";
+      if (this.searchState && this.env.preserveRowPosition) {
+        const position = { line: initial, id: next.lines[initial].id };
+        if (first) this.searchState.start = position;
+        this.searchState.restore = position;
+      }
+    }
+    const target = placed >= 0 ? placed : completing && this.searchState ? -1 : initial;
     if (next.lines === this.source.lines && next.ready === this.source.ready && target < 0) return;
     this.source = { lines: next.lines, ready: next.ready };
     if (placed >= 0) this.placed = placement;
+    const previousCursor = this.cursor;
     this.outside ??= [];
     this.replaceAll(next.lines, {
       ready: next.ready,
       missingCursorTarget: next.missingCursorTarget,
-      ...(target >= 0 ? { position: { line: target } } : {}),
+      ...(target >= 0 ? { position: { line: target, scroll: placed >= 0 } } : {}),
     });
+    if (
+      this.env.preserveRowPosition &&
+      !first &&
+      this.cursor !== previousCursor &&
+      this.env.cursorVisible()
+    ) {
+      this.measuring = "shift";
+    }
   }
 
-  register(): void {
+  register(paddingTop = 0): void {
+    this.paddingTop = paddingTop;
     this.registered = true;
     if (this.latest) this.sync(this.latest);
   }
@@ -502,22 +590,50 @@ export class ItemModel {
     return this.lines.map((line) => this.lineText(line));
   }
 
+  private searchIndex({ id, line }: SearchPosition): number {
+    const index = id === undefined ? -1 : this.lines.findIndex((row) => row.id === id);
+    return index < 0 ? line : index;
+  }
+
+  private searchResult(state: ItemSearchState, query: string, direction: 1 | -1, preview: boolean) {
+    if (!query) return null;
+    if (!preview && state.match && query === this.highlight) {
+      const current = this.lines[this.cursor];
+      if (current?.id === state.match.id && matchesQuery(this.lineText(current), query))
+        return { index: this.cursor, wrapped: state.match.wrapped };
+    }
+    return searchLine(this.searchTexts(), this.searchIndex(state.start), query, direction);
+  }
+
   search(query: string, direction: 1 | -1, preview: boolean): boolean {
-    this.searchOrigin ??= this.cursor;
-    const origin = this.searchOrigin;
-    if (!preview) this.searchOrigin = null;
+    if (!this.searchState) {
+      const position = {
+        line: this.cursor,
+        id: this.env.preserveRowPosition ? this.lines[this.cursor]?.id : undefined,
+      };
+      this.searchState = { start: position, restore: position };
+    }
+    const found = this.searchResult(this.searchState, query, direction, preview);
     this.highlight = query || null;
-    const found = query ? searchLine(this.searchTexts(), origin, query, direction) : null;
-    if (found) this.moveCursor(unitStart(this.lines, found.index));
-    else if (preview) this.moveCursor(origin);
+    if (preview && this.env.preserveRowPosition) {
+      const id = found && this.lines[found.index].id;
+      this.searchState.match = id && found ? { id, wrapped: found.wrapped } : undefined;
+    }
+    if (found) this.moveCursor(unitStart(this.lines, found.index), { select: !preview });
+    else if (preview || this.searchState.restore.id !== undefined)
+      this.moveCursor(this.searchIndex(this.searchState.restore), { select: false });
     else this.env.changed();
-    if (!preview) this.notifySearch(query, direction, found);
+    if (!preview) {
+      this.searchState = null;
+      this.notifySearch(query, direction, found);
+    }
     return found !== null;
   }
 
   endSearch(): void {
-    if (this.searchOrigin !== null) this.moveCursor(this.searchOrigin);
-    this.searchOrigin = null;
+    if (this.searchState)
+      this.moveCursor(this.searchIndex(this.searchState.restore), { select: false });
+    this.searchState = null;
     this.highlight = null;
     this.env.changed();
   }
@@ -539,7 +655,7 @@ export class ItemModel {
     const direction = (reverse ? -last.direction : last.direction) as 1 | -1;
     this.highlight = last.query;
     const found = searchLine(this.searchTexts(), this.cursor, last.query, direction);
-    if (found) this.moveCursor(unitStart(this.lines, found.index));
+    if (found) this.moveCursor(unitStart(this.lines, found.index), { select: true });
     else this.env.changed();
     this.notifySearch(last.query, direction, found);
   }
@@ -565,6 +681,7 @@ export class ItemModel {
       if (combo === "gg") {
         this.moveCursor(
           count ? gotoLine(this.lines, this.cursor, count) : edgeLine(this.lines, "first"),
+          { select: true },
         );
         return done();
       }
@@ -579,7 +696,6 @@ export class ItemModel {
       }
       done();
     }
-    const rows = this.viewportRows();
     switch (key) {
       case "j":
       case "<Down>":
@@ -592,18 +708,18 @@ export class ItemModel {
       case "G":
         this.moveCursor(
           count ? gotoLine(this.lines, this.cursor, count) : edgeLine(this.lines, "last"),
+          { select: true },
         );
         return done();
       case "<C-d>":
       case "<C-u>":
       case "<C-f>":
-      case "<C-b>": {
-        const size = key === "<C-d>" || key === "<C-u>" ? Math.max(1, Math.floor(rows / 2)) : rows;
-        const delta = key === "<C-d>" || key === "<C-f>" ? size : -size;
-        this.scrollTo((this.scroller?.scrollTop ?? 0) + delta * this.env.rowHeight);
-        this.moveCursor(offsetLine(this.lines, this.cursor, delta));
+      case "<C-b>":
+        this.movePage(
+          key === "<C-d>" || key === "<C-f>" ? 1 : -1,
+          key === "<C-d>" || key === "<C-u>",
+        );
         return done();
-      }
       case "{":
       case "}":
         this.moveCursor(paragraphLine(this.lines, this.cursor, key === "}" ? 1 : -1));

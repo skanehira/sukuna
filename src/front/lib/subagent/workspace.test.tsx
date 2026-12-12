@@ -220,6 +220,22 @@ it("記録の受信中に一覧で選んだ作業は、受信が終わっても�
   await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
 });
 
+it("0 件の案内で始めた検索を取り消すと、最初に届いた作業のうち動作中の作業を開ける", async () => {
+  const recorded = [...events, ended, stockStarted];
+  const { controller, session } = await mount("c", [], recorded, "snapshot");
+  await act(() => controller.run("subagent.list"));
+  const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+  fireEvent.keyDown(list, { key: "?" });
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: "配送" } });
+
+  act(() => recorded.forEach((event) => session.receiveEvent(event)));
+  fireEvent.keyDown(search, { key: "Escape" });
+  fireEvent.keyDown(list, { key: "Enter" });
+
+  await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+});
+
 it("一覧を読み込み中に開くと、全記録が届いたときに動作中の作業を選び、その後の更新では選び直さない", async () => {
   const { controller, session } = await mount("c", [ended, stockStarted], events, "snapshot");
   await act(() => controller.run("subagent.list"));

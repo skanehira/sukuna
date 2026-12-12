@@ -158,7 +158,7 @@ export function SubagentList({
         side="right"
         viewName={subagentListView}
         widthContainer="frame"
-        keepRowHeights
+        preserveRowPosition
         lines={lines}
         startLine={start}
         initialPosition={count > 0 ? { line: start, pending: !loaded } : undefined}
