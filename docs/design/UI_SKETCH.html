@@ -3752,6 +3752,12 @@ const SKETCH_VIEWS = {
   "pc-conv--tree-closed": pc({ s: "conv", project: "shop-api", conv: 1, tab: 0 }, null, { keep: { "pc.treeOpen": false } }),
   "pc-conv--tool-images-open": pc(CONV_V, null, { once: { "pc.bufferDemo": "normal", "pc.openResults": { convtools: true, screenshot: true } } }),
   "pc-conv--tool-results": pc(CONV_V, null, { once: { "pc.toolResults": true } }),
+  "pc-conv--md-fold-closed": { width: 720, fold: { expanded: false } },
+  "pc-conv--md-fold-open": { width: 720, fold: { expanded: true } },
+  "pc-issue--md-fold-closed": { width: 720, fold: { issue: true, expanded: false } },
+  "pc-issue--md-fold-open": { width: 720, fold: { issue: true, expanded: true } },
+  "phone-chat--md-fold-closed": { width: 390, fold: { mobile: true, expanded: false } },
+  "phone-chat--md-fold-open": { width: 390, fold: { mobile: true, expanded: true } },
   "pc-conv--markdown-image": pc(CONV_V, null, { once: { "pc.mdImages": true } }),
   "pc-conv--mermaid": pc(CONV_V, null, { once: { "pc.mermaid": true } }),
   "pc-conv--mermaid-modal": pc(CONV_V, null, { once: { "pc.mermaid": true, "pc.viewer": { k: 1, n: 1, diagram: true } } }),
@@ -3884,7 +3890,7 @@ const V_KEYS = { project: ["project"], conv: ["project", "conv"], issue: ["proje
 const sigOf = (page, v, right, top) => (page === "PC" ? ["PC", v.s, ...(V_KEYS[v.s] || []).map((k) => v[k] ?? 0), right || ""].join("|") : page === "スマホ" ? ["SP", top.p, top.id || "", top.kind || "", top.x?.title || ""].join("|") : page);
 const defSig = (d) => sigOf(d.page, d.hist?.[d.hist.length - 1], d.right, d.stack?.[d.stack.length - 1]);
 const curSig = () => sigOf(load("page", "PC"), load("pc.hist", [{ s: "home" }]).slice(-1)[0], load("pc.right", null), load("phone.stack", [{ p: "inbox" }]).slice(-1)[0]);
-const idOf = (sig) => Object.keys(SKETCH_VIEWS).find((id) => !SKETCH_VIEWS[id].once && defSig(SKETCH_VIEWS[id]) === sig) || "custom";
+const idOf = (sig) => Object.keys(SKETCH_VIEWS).find((id) => !SKETCH_VIEWS[id].fold && !SKETCH_VIEWS[id].once && defSig(SKETCH_VIEWS[id]) === sig) || "custom";
 function applyScreen(id) {
   const d = SKETCH_VIEWS[id];
   try { Object.keys(sessionStorage).filter((k) => k.startsWith("sketch:")).forEach((k) => sessionStorage.removeItem(k)); } catch { /* 保存できない環境では何もしない */ }
@@ -3897,9 +3903,10 @@ function applyScreen(id) {
 }
 /* 同じ画面 ID のまま再読み込みしたときは、覚えている状態 (カーソルやストック) をそのまま使う */
 const wanted = new URLSearchParams(location.hash.slice(1)).get("screen");
-if (wanted && SKETCH_VIEWS[wanted] && load("screen", null) !== wanted) applyScreen(wanted);
+const foldSample = SKETCH_VIEWS[wanted]?.fold;
+if (wanted && SKETCH_VIEWS[wanted] && !foldSample && load("screen", null) !== wanted) applyScreen(wanted);
 let lastSig = curSig();
-let shownId = wanted && SKETCH_VIEWS[wanted] && load("screen", null) === wanted ? wanted : idOf(lastSig);
+let shownId = foldSample ? wanted : wanted && SKETCH_VIEWS[wanted] && load("screen", null) === wanted ? wanted : idOf(lastSig);
 window.SKETCH_SCREENS = Object.keys(SKETCH_VIEWS).map((id) => (SKETCH_VIEWS[id].width ? { id, width: SKETCH_VIEWS[id].width } : id));
 function syncScreen() {
   const sig = curSig();
@@ -3908,6 +3915,41 @@ function syncScreen() {
   save("screen", shownId === "custom" ? null : shownId);
   history.replaceState(null, "", shownId === "custom" ? location.pathname + location.search : "#screen=" + shownId);
   document.querySelector("[data-sketch-screen]")?.setAttribute("data-sketch-screen", shownId);
+}
+/* 見出しで開閉できる Markdown の本文。前後の文と、折りたたむ部分だけを見せる。 */
+function MarkdownFoldSample({ issue, mobile, expanded }) {
+  const table = {
+    head: ["状態", "出来事", "結果"],
+    rows: [
+      ["通常", "更新を押す", "更新を始める"],
+      ["更新中", "もう一度押す", "要求を重ねて送らない"],
+      ["更新中", "成功する", "取得した版を表示する"],
+      ["更新中", "失敗する", "理由を表示し、再試行できるようにする"],
+    ],
+  };
+  return (
+    <main data-sketch-screen={shownId} className="bg-surface text-[15px] leading-6 p-4">
+      <div className={issue ? "" : mobile ? "border-l-2 border-line pl-3" : "pl-4"} style={issue || mobile ? {} : { boxShadow: "inset 3px 0 0 color-mix(in srgb, var(--ink) 28%, transparent)" }}>
+        <div className="text-muted font-bold text-[13px] mb-1">{issue ? "本文" : "AI"}</div>
+        {issue ? <><b>ゴール</b><p>設定画面からハーネスを手動で更新できるようにする。</p></> : <p>「ハーネスの版」に更新ボタンを置きます。</p>}
+        <details className="my-1" open={expanded} data-sketch-change="md-fold:見出しで開閉">
+          <summary className="font-bold cursor-pointer marker:text-accent rounded hover:bg-raised focus-visible:outline-accent" style={{ paddingBlock: mobile ? 10 : 4 }}
+            onClick={(e) => { if (!mobile && e.detail > 1) e.preventDefault(); }}>
+            {issue ? "実装用 (AI が読む。上のゴールだけで内容は分かる)" : "ハーネスの手動更新で、画面の状態ごとに決めた動き"}
+          </summary>
+          {issue ? <div className="space-y-1">
+            <b>設計</b><p>更新中はボタンを無効にし、同じ要求を重ねて送らない。</p>
+            <b>完了条件</b><p>更新後に、取得した版と結果が表示される。</p>
+          </div> : mobile ? <PTable table={table} code={false} /> :
+            <table className="my-2 w-full text-left">
+              <thead><tr>{table.head.map(t => <th className="border-y border-line px-2 py-1" key={t}>{t}</th>)}</tr></thead>
+              <tbody>{table.rows.map(row => <tr key={row[1]}>{row.map(t => <td className="border-b border-line px-2 align-top" key={t}>{t}</td>)}</tr>)}</tbody>
+            </table>}
+        </details>
+        {!issue && <p>更新に失敗した場合は、同じボタンからやり直せます。</p>}
+      </div>
+    </main>
+  );
 }
 function App() {
   const [p, setP] = useKept("page", "PC");
@@ -3920,7 +3962,7 @@ function App() {
     </main>
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(foldSample ? <MarkdownFoldSample {...foldSample} /> : <App />);
 </script>
 </body>
 </html>
