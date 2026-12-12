@@ -20,3 +20,6 @@ peerDependencyRules:
     - vite
   allowedVersions:
     vite: "*"
+
+minimumReleaseAgeExclude:
+  - "@openai/codex@0.177.1-darwin-arm64 || 0.177.1-darwin-x64 || 0.177.1-linux-arm64 || 0.177.1-linux-x64 || 0.177.1-win32-arm64 || 0.177.1-win32-x64 || 0.177.1"
