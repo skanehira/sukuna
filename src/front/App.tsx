@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
-import useSWR, { SWRConfig } from "swr";
+import useSWR, { SWRConfig, useSWRConfig, type Cache } from "swr";
 import {
   BufferController,
   BufferControllerContext,
@@ -21,7 +21,7 @@ import { useStatusLine, type StatusLineSource } from "./lib/status-line/use-stat
 const empty: LineInfo[] = [];
 const initial: LineInfo[] = [{ kind: "note", text: "表示する項目はありません。" }];
 const online: StorePort<boolean> = { snapshot: () => true, subscribe: () => () => undefined };
-const fileVisit = {
+const isolatedVisit = {
   provider: () => new Map(),
   revalidateOnFocus: false,
   revalidateOnReconnect: false,
@@ -37,19 +37,24 @@ export type ReadyScreen = {
   content: ReactNode;
   fullWindow?: boolean;
 };
-export type ScreenContent =
-  | ReadyScreen
-  | { kind: "error"; error: { code: string; message: string }; cached?: ReadyScreen };
+type ScreenFailure = {
+  kind: "error";
+  error: { code: string; message: string };
+  cached?: ReadyScreen;
+  recovery?: StorePort<ReadyScreen | undefined>;
+};
+export type ScreenContent = ReadyScreen | ScreenFailure;
 export type ScreenLoader = (route: Route) => Promise<ScreenContent>;
 
+const noRecovery: StorePort<undefined> = { snapshot: () => undefined, subscribe: online.subscribe };
 const openingCache = { provider: () => new Map() };
 const opensFile = (route: Route) =>
   route.view === "file" && (route.kind === "conversation" || route.kind === "project");
 class ScreenNetworkError extends Error {
-  readonly cached: ReadyScreen | undefined;
-  constructor(message: string, cached?: ReadyScreen) {
-    super(message);
-    this.cached = cached;
+  readonly failure: ScreenFailure;
+  constructor(failure: ScreenFailure) {
+    super(failure.error.message);
+    this.failure = failure;
   }
 }
 
@@ -90,14 +95,16 @@ export function App({
   const opening = controller.screenOpening();
   const connected = useSyncExternalStore(connection.subscribe, connection.snapshot);
   const statusText = useStatusLine(statusLine);
+  const { cache: appCache } = useSWRConfig();
   const cache = requestsConversationTail(route)
     ? openingCache
-    : opensFile(route)
-      ? fileVisit
+    : opensFile(route) || route.kind === "settings"
+      ? isolatedVisit
       : undefined;
   const screen = (
     <MainWindow
       route={route}
+      contentCache={route.kind === "settings" ? appCache : undefined}
       connected={connected}
       loadScreen={loadScreen}
       serverRecovery={serverRecovery}
@@ -153,6 +160,7 @@ export function App({
 
 function MainWindow({
   route,
+  contentCache,
   connected,
   loadScreen,
   serverRecovery,
@@ -161,6 +169,7 @@ function MainWindow({
   onReload,
 }: {
   route: Route;
+  contentCache?: Cache;
   connected: boolean;
   serverRecovery?: ServerRecovery;
   loadScreen?: ScreenLoader;
@@ -178,21 +187,25 @@ function MainWindow({
     async () => {
       const result = await loadScreen!(route);
       if (result.kind === "error" && result.error.code === "network_error")
-        throw new ScreenNetworkError(result.error.message, result.cached);
+        throw new ScreenNetworkError(result);
       return result;
     },
     { shouldRetryOnError: false },
   );
-  const data = loaded ?? (error instanceof ScreenNetworkError ? error.cached : undefined);
-  const networkFailure = error
-    ? {
-        code: "network_error",
-        message:
-          error instanceof ScreenNetworkError
-            ? error.message
-            : "取得できませんでした。再読み込みしてください。",
-      }
-    : undefined;
+  const failed = error instanceof ScreenNetworkError ? error.failure : undefined;
+  const retry = failed?.recovery ?? noRecovery;
+  const recovered = useSyncExternalStore(retry.subscribe, retry.snapshot);
+  const data = recovered ?? loaded ?? failed?.cached;
+  const networkFailure =
+    error && !recovered
+      ? {
+          code: "network_error",
+          message:
+            error instanceof ScreenNetworkError
+              ? error.message
+              : "取得できませんでした。再読み込みしてください。",
+        }
+      : undefined;
   const failure =
     networkFailure && data?.kind !== "ready"
       ? networkFailure
@@ -231,7 +244,11 @@ function MainWindow({
   if (!failure && data?.kind === "ready" && data.fullWindow)
     return (
       <>
-        {data.content}
+        {contentCache ? (
+          <SWRConfig value={{ provider: () => contentCache }}>{data.content}</SWRConfig>
+        ) : (
+          data.content
+        )}
         {recoveryNode}
       </>
     );

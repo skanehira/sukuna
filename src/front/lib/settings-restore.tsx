@@ -194,8 +194,9 @@ export function createRestoreWorkspace({
             const id = controller.currentLine("right")?.id;
             if (!id) return;
             const revision = controller.right.openingRevision();
-            const current = await store.refresh();
+            const current = await store.readForRestore().catch(() => null);
             if (
+              !current ||
               controller.right.openingRevision() !== revision ||
               controller.currentLine("right")?.id !== id
             )

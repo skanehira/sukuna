@@ -5,7 +5,8 @@ import { err, ok, type Result } from "neverthrow";
 import { runCommand, type CommandResult } from "../../../../shared/command";
 import type { HarnessGit, HarnessGitError } from "../domain/harness-git";
 
-const commandTimeoutMs = 120_000;
+import { harnessTimeoutMs } from "../../../../shared/settings/harness";
+
 const gitEnv = { GIT_TERMINAL_PROMPT: "0" };
 
 function firstLine(result: Pick<CommandResult, "stdout" | "stderr">, fallback: string): string {
@@ -77,7 +78,7 @@ function extractArchive(
 
 export function createHarnessGit(
   stop: AbortSignal = new AbortController().signal,
-  timeoutMs = commandTimeoutMs,
+  timeoutMs = harnessTimeoutMs,
 ): HarnessGit {
   const signal = () => AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]);
   const run = (cwd: string, args: string[]) =>

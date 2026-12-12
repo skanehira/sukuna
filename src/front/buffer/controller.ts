@@ -1296,6 +1296,7 @@ export class BufferController {
     return this.enqueueKeymapWrite(async () => {
       const port = this.options.keymap;
       if (!port) throw new Error("キーの設定はまだ保存できません");
+      if (port.replace && port.loadLatest) this.keymapVersion++;
       for (;;) {
         const latest = port.replace ? await port.loadLatest?.() : undefined;
         const current =

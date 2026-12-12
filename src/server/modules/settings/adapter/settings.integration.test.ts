@@ -20,6 +20,7 @@ import {
   restoreRequestHeader,
   type RestoreGeneration,
 } from "../../../../shared/settings/restore-schema";
+import type { RunnerLink } from "../../../runner-link";
 import { createApp } from "../../../app";
 import { attachUpgradeHandler } from "../../../runtime";
 import { restrictNetworkAccess } from "../../../network-access";
@@ -50,8 +51,7 @@ describe("設定と配信", () => {
 
   async function fixture(
     restoreGeneration?: RestoreGeneration,
-    runner: (method: string, path: string) => Promise<Response> = () =>
-      Promise.resolve(new Response(null, { status: 204 })),
+    runner: RunnerLink["forward"] = () => Promise.resolve(new Response(null, { status: 204 })),
   ) {
     const home = createTempHome();
     const database = openMigratedDatabase(home);
@@ -112,7 +112,25 @@ describe("設定と配信", () => {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
-    return { home, database, hub, owner, peer, lan, connect, read, save, saveHarness };
+    const refreshHarness = (repository: unknown) =>
+      fetch(peer + "/api/settings/harness/refresh", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ repository }),
+      });
+    return {
+      home,
+      database,
+      hub,
+      owner,
+      peer,
+      lan,
+      connect,
+      read,
+      save,
+      saveHarness,
+      refreshHarness,
+    };
   }
 
   it("初期値と、保存済み設定・稼働中の件数・新しい順のバックアップ・公開鍵を返す", async () => {
@@ -283,6 +301,111 @@ describe("設定と配信", () => {
         },
       });
       expect((await f.read()).harness.repository).toBe("me/harness");
+    },
+  );
+
+  const repository = "me/harness";
+  const result = {
+    harness: {
+      repository,
+      status: "ready",
+      current: { name: "harness", version: null, commit: "a".repeat(40), preparedAt: 1 },
+      error: null,
+    },
+  };
+  const conflict = {
+    error: {
+      code: "conflict",
+      message: "ハーネスの設定が変わりました。取得元を確認してください。",
+    },
+  };
+  const unavailable =
+    "AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。";
+  const unsupported = "ランナーを更新してから、ハーネスを更新してください。";
+  const unreadable = "ハーネスの更新結果を確認できませんでした。設定を開き直してください。";
+
+  it.each([null, "  ", "./local"])("手動更新の取得元が %j なら 400 で拒否する", async (input) => {
+    const f = await fixture();
+    const response = await f.refreshHarness(input);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: { code: "invalid_input", message: "更新するハーネスの設定を確認してください。" },
+    });
+  });
+
+  it("別の端末からの古い要求はランナーに送らず 409 とし、保存済みの設定を残す", async () => {
+    const requests: string[] = [];
+    const f = await fixture(undefined, async (_method, path) => {
+      requests.push(path);
+      return Response.json(result);
+    });
+    await f.saveHarness({ repository: "/other" });
+    const response = await f.refreshHarness(repository);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(conflict);
+    expect(requests).toEqual(["/harness/refresh"]);
+    expect((await f.read()).harness.repository).toBe("/other");
+  });
+
+  it("手動更新には 120 秒の期限を渡し、ランナーから返るまでに設定が変われば 409 にする", async () => {
+    const calls: unknown[] = [];
+    const f = await fixture(undefined, async (...args) => {
+      calls.push(args);
+      f.database.sqlite.prepare("DELETE FROM settings WHERE key = 'harness_repository'").run();
+      return Response.json(result);
+    });
+    f.database.db.insert(settings).values({ key: "harness_repository", value: repository }).run();
+    const response = await f.refreshHarness(repository);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(conflict);
+    expect(calls).toEqual([
+      [
+        "POST",
+        "/harness/refresh-and-wait",
+        { repository },
+        { timeoutMs: 120_000, missingRouteMessage: unsupported },
+      ],
+    ]);
+    expect(await f.read()).toEqual(initial);
+  });
+
+  it.each([
+    ["未対応", 404, null, 503, "runner_unavailable", unsupported],
+    [
+      "旧版の案内",
+      503,
+      { error: { code: "runner_unavailable", message: unsupported } },
+      503,
+      "runner_unavailable",
+      unsupported,
+    ],
+    ["切断", 503, null, 503, "runner_unavailable", unavailable],
+    ["取得元の不一致", 409, null, 409, "conflict", conflict.error.message],
+    [
+      "版なしの成功",
+      200,
+      { harness: { ...result.harness, current: null } },
+      500,
+      "internal",
+      unreadable,
+    ],
+    [
+      "別の取得元",
+      200,
+      { harness: { ...result.harness, repository: "/other" } },
+      500,
+      "internal",
+      unreadable,
+    ],
+    ["応答の読み取り失敗", 500, null, 500, "internal", unreadable],
+  ] as const)(
+    "ランナーの %s を手動更新の失敗として返す",
+    async (_name, status, body, expected, code, message) => {
+      const f = await fixture(undefined, async () => Response.json(body, { status }));
+      f.database.db.insert(settings).values({ key: "harness_repository", value: repository }).run();
+      const response = await f.refreshHarness(repository);
+      expect(response.status).toBe(expected);
+      expect(await response.json()).toEqual({ error: { code, message } });
     },
   );
 

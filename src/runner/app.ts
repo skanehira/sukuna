@@ -506,7 +506,8 @@ export async function startRunnerApp(options: {
           ),
         cliImports,
         sendStock: createStockSender(database.db, runtime),
-        refreshHarness: () => harness.refresh(),
+        refreshHarness: harness.refresh,
+        refreshHarnessAndWait: harness.refreshAndWait,
         ...options.ipc,
         flow: createIssueOpsHandler(
           issueOps,

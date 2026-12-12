@@ -14,7 +14,10 @@ import { settings } from "../../../../shared/db/schema";
 import type { StoredEvent } from "../../../../shared/events";
 import type { RunnerNotice } from "../../../../shared/ipc";
 import { AsyncQueue } from "../../../../shared/async-queue";
-import { testEnvironment } from "../../../../test/directories";
+import { createSettingsRoutes } from "../../../../server/modules/settings/adapter/routes";
+import { createSettingsDependencies } from "../../../../server/modules/settings/adapter/dependencies";
+import { RunnerLink } from "../../../../server/runner-link";
+import { directoriesIn, testEnvironment } from "../../../../test/directories";
 import { startRunnerApp } from "../../../app";
 import {
   initOutput,
@@ -289,4 +292,85 @@ it("Codex は実行を開いたときに読み込んだハーネスの版を次�
   await expect.poll(() => t.turnEnds(id).length).toBe(2);
 
   expect(t.turnEnds(id)).toEqual([ended(true), ended(true)]);
+});
+
+it("（US-086）手動更新は同一版の使用開始日時を保ち、失敗しても前の版で取り直せる", async () => {
+  const t = await startWithHarness();
+  let signal!: () => void;
+  const connected = new Promise<void>((resolve) => {
+    signal = resolve;
+  });
+  const link = new RunnerLink({
+    socket: join(home, "runner.sock"),
+    log: () => {},
+    notice: () => {},
+    connection: (active) => {
+      if (active) signal();
+    },
+  });
+  const api = createSettingsRoutes(
+    createSettingsDependencies(
+      () => database.db,
+      directoriesIn(home),
+      () => {},
+      undefined,
+      { runner: () => link, inboxChanged: () => {} },
+    ),
+  );
+  const repository = "me/harness";
+  const refresh = async () => {
+    const response = await api.request("/settings/harness/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repository }),
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  link.start();
+  try {
+    await connected;
+    const lease = t.app.harness.borrow()!;
+    const { preparedAt } = lease.current;
+    lease.release();
+    const ready = {
+      repository,
+      status: "ready",
+      current: { name: "harness", version: "0.1.0", commit: commitA, preparedAt },
+      error: null,
+    };
+    expect(await refresh()).toEqual({ harness: ready });
+    t.git.plugin(source, "c".repeat(64), { name: "harness", version: "0.2.0" });
+    expect(await refresh()).toEqual({
+      harness: {
+        ...ready,
+        status: "failed",
+        error: {
+          at: expect.any(Number),
+          message: "このコミットの形式には対応していません。SHA-1 のリポジトリを指定してください。",
+        },
+      },
+    });
+    expect(readdirSync(t.versions)).toEqual([commitA]);
+    const retained = t.app.harness.borrow()!;
+    expect(retained.current).toEqual({ ...ready.current, path: join(t.versions, commitA) });
+    retained.release();
+    t.git.sources.get(source)!.failure = "offline";
+    expect(await refresh()).toEqual({
+      harness: {
+        ...ready,
+        status: "failed",
+        error: { at: expect.any(Number), message: "offline" },
+      },
+    });
+    t.git.plugin(source, commitB, { name: "harness", version: "0.1.0" });
+    expect(await refresh()).toEqual({
+      harness: {
+        ...ready,
+        current: { ...ready.current, commit: commitB, preparedAt: expect.any(Number) },
+      },
+    });
+  } finally {
+    link.stop();
+  }
 });

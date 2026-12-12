@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { harnessRefreshInput, harnessRefreshErrors } from "../../../../shared/ipc";
+import { refreshHarness } from "../usecase/refresh-harness";
 import { restoreBackupIdSchema, restoreIdSchema } from "../../../../shared/settings/restore-schema";
 import { flowPausedSchema, harnessInputSchema } from "../../../../shared/settings/settings-schema";
 import { keymapInputSchema } from "../../../../shared/settings/keymap-schema";
@@ -80,6 +82,23 @@ export function createSettingsRoutes(deps: SettingsDependencies) {
         { error: { code: "internal", message: "ハーネスの設定を保存できませんでした。" } },
         500,
       );
+    }
+  });
+  app.post("/settings/harness/refresh", async (c) => {
+    const input = harnessRefreshInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: harnessRefreshErrors.invalid_input }, 400);
+    try {
+      const result = await refreshHarness(input.data.repository, deps);
+      if (result.isOk()) return c.json({ harness: result.value });
+      const status = {
+        conflict: 409,
+        runner_unavailable: 503,
+        unsupported: 503,
+        internal: 500,
+      } as const;
+      return c.json({ error: harnessRefreshErrors[result.error] }, status[result.error]);
+    } catch {
+      return c.json({ error: harnessRefreshErrors.internal }, 500);
     }
   });
   app.post("/backup/restore", async (c) => {

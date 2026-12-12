@@ -15,6 +15,8 @@ import type { Result } from "neverthrow";
 import { z } from "zod";
 import {
   allowMergeIpcSchema,
+  harnessRefreshInput,
+  harnessRefreshErrors,
   answerSchema,
   switchProviderIpcSchema,
   checkedAnswerSchema,
@@ -35,6 +37,7 @@ import {
 } from "../../stock/usecase/propose-thread-finish";
 import type { StockSendResponse } from "../../../../shared/stock";
 import { stopProject } from "../../flow/usecase/stop-project";
+import type { Harness } from "../../settings/usecase/harness";
 import type { Logger } from "../../../../shared/log";
 import type { ConversationRuntime, DeliveryError, OperationError } from "../usecase/runtime";
 
@@ -51,6 +54,7 @@ export type IpcExtensions = {
   cliImports?: Pick<CliSessionImports, "list" | "messages" | "open">;
   flow?: Hono;
   refreshHarness?: () => void;
+  refreshHarnessAndWait?: Harness["refreshAndWait"];
   sendStock?: (
     id: string,
     input: StockSendIpcInput,
@@ -329,6 +333,16 @@ export function createIpcRoutes(
     app.post("/harness/refresh", (c) => {
       refreshHarness();
       return c.body(null, 204);
+    });
+  const refreshAndWait = extensions.refreshHarnessAndWait;
+  if (refreshAndWait)
+    app.post("/harness/refresh-and-wait", async (c) => {
+      const input = harnessRefreshInput.safeParse(await c.req.json().catch(() => null));
+      if (!input.success) return c.json({ error: harnessRefreshErrors.invalid_input }, 400);
+      const result = await refreshAndWait(input.data.repository);
+      if (result.isOk()) return c.json({ harness: result.value });
+      const status = { conflict: 409, runner_unavailable: 503, internal: 500 } as const;
+      return c.json({ error: harnessRefreshErrors[result.error] }, status[result.error]);
     });
   app.get("/health", (c) => c.json(health));
   return app;
