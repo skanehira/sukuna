@@ -66,8 +66,7 @@ import {
 } from "../../../../shared/status-line";
 import {
   readProviderRevision,
-  readProviderHandoff,
-  readLegacyQueuedAnswers,
+  readHistoryMessages,
   hasProviderTurn,
 } from "../../../../shared/conversation/sqlite-provider-switch";
 import type { Provider } from "../../../../shared/provider";
@@ -755,11 +754,8 @@ export class SqliteConversationStore implements ConversationStore {
   hasProviderTurn(id: string, revision: number): boolean {
     return hasProviderTurn(this.sqlite, id, revision);
   }
-  hasLegacyQueuedAnswers(id: string, before: number) {
-    return readLegacyQueuedAnswers(this.sqlite, id, before).length > 0;
-  }
-  providerHandoff(id: string, revision: number): ReturnType<typeof readProviderHandoff> {
-    return readProviderHandoff(this.sqlite, id, revision);
+  historyMessages(id: string, boundary?: number, direction?: "before" | "from") {
+    return readHistoryMessages(this.sqlite, id, boundary, direction);
   }
   resetForProvider(id: string, provider: Provider): void {
     this.sqlite

@@ -61,6 +61,7 @@ it.each(["menu", "stock"] as const)(
     await expect.poll(() => agent.sent.length).toBe(2);
     const sent = f.messages().at(-1)!;
     expect(sent.payload).toMatchObject({ text: queued!.text });
+    expect([...f.runner.runtime.store.historyMessages("design")]).toEqual([]);
     expect([state("instruction1"), state("instruction2")]).toEqual([
       { state: "sent", seq: sent.seq },
       { state: "sent", seq: sent.seq },
@@ -116,6 +117,94 @@ it("設計レビューから届く前の指示だけを送ると差し戻す", a
     state: "design",
     rejection: { via: "message" },
     sent: prefix + "\n\n見直してください",
+  });
+});
+
+it("差し戻し前の指示を編集しても復元用の本文に回答が残り、再送後は届けた一通を読める", async () => {
+  const agent = new ScriptedAgent({ rules: [], fallback: [{ hold: true }] });
+  await start(agent);
+  const { runtime } = f.runner;
+  runtime.record("design", [
+    {
+      type: "question",
+      payload: {
+        request_id: "previous",
+        questions: [{ question: "方針", header: "方針", options: [], multi_select: false }],
+      },
+    },
+  ]);
+  expect(
+    (
+      await runtime.answer("design", "previous", {
+        "0": { choices: ["預けた回答"], text: null },
+      })
+    )._unsafeUnwrap().result,
+  ).toBe("queued");
+  (
+    await runtime.send("design", {
+      text: "通常指示",
+      images: [],
+      origin: "developer",
+      clientId: "normal",
+    })
+  )._unsafeUnwrap();
+  (await f.submit())._unsafeUnwrap();
+  vi.spyOn(runtime.executions.get("design")!.session, "interrupt").mockRejectedValue(
+    new Error("割り込み失敗"),
+  );
+  expect((await message("")).status).toBe(202);
+  await f.runner.design.drain();
+  const [restored] = runtime.store.queue("design");
+  const original = "Q: 方針\nA: 預けた回答\n\n再送前に修正した指示";
+  const text = prefix + "\n\n" + original;
+  const edit = await f.request(`/api/conversations/design/queue/${restored.id}`, "PATCH", {
+    text,
+    images: [],
+  });
+  expect(edit.status).toBe(200);
+  const result = (await edit.json()) as { queueItem: ConversationSnapshot["queue"][number] };
+  expect(result.queueItem.deliveryContext?.original).toEqual({ text: original, images: [] });
+  (await runtime.send("design", { text: "", images: [], origin: "developer" }))._unsafeUnwrap();
+  const sent = f.messages().at(-1)!;
+  expect(sent.payload.text).toBe(text);
+  const { appTools, context } = agent.opened.at(-1)!;
+  const read = appTools.find(({ name }) => name === "history_read")!;
+  expect(await read.handler({}, context)).toEqual({
+    isError: false,
+    text: JSON.stringify({ messages: [{ seq: sent.seq, speaker: "開発者", text }] }),
+  });
+});
+
+it("更新前の差し戻しで指示を直して取り消すと、範囲の記録がない回答も書きかけに戻る", async () => {
+  await f.prepare();
+  const answer = "Q: 方針\nA: 預けた回答";
+  const normal = "通常指示";
+  const head = [prefix, answer, ""].join("\n\n");
+  const { store } = f.runner.runtime;
+  store.enqueue({
+    id: "old",
+    conversationId: "design",
+    position: 1,
+    clientId: null,
+    text: head + normal,
+    images: [],
+    createdAt: 15,
+    deliveryContext: {
+      original: { text: answer + "\n\n" + normal, images: [] },
+      originalRanges: [{ from: head.length, to: head.length + normal.length }],
+    },
+  });
+
+  const path = "/api/conversations/design/queue/old";
+  const latest = "再送前に修正した指示";
+  const edit = await f.request(path, "PATCH", { text: head + latest, images: ["new-image"] });
+  expect(edit.status).toBe(200);
+  expect((await f.request(path, "DELETE")).status).toBe(204);
+  expect(store.draft("design")).toEqual({
+    text: answer + "\n\n" + latest,
+    images: ["new-image"],
+    updatedBy: "",
+    updatedAt: expect.any(Number),
   });
 });
 

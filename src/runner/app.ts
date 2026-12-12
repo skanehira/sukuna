@@ -1,6 +1,8 @@
 import { createTimelineMcp } from "./modules/conversation/adapter/timeline-mcp";
 import { registerTimelineTools } from "./modules/conversation/adapter/timeline-tools";
+import { registerHistoryTools } from "./modules/conversation/adapter/history-tools";
 import { timelineInstructions } from "./modules/conversation/domain/timeline-instructions";
+import { historyInstructions } from "./modules/conversation/domain/history-instructions";
 import { endsPartialReply } from "../shared/events";
 import { createStockSender } from "./modules/stock/adapter/dependencies";
 import { createRunnerGitPorts, type RunnerGitPorts } from "./modules/flow/adapter/runner-git";
@@ -276,6 +278,7 @@ export async function startRunnerApp(options: {
     runtime.runOptions.registerInstructions(questionGuidance);
     runtime.runOptions.registerInstructions(stageInstructions);
     runtime.runOptions.registerInstructions(({ provider }) => timelineInstructions(provider));
+    runtime.runOptions.registerInstructions(() => historyInstructions);
     runtime.runOptions.registerInstructions((_conversation, current) =>
       harnessInstructions(current),
     );
@@ -454,6 +457,7 @@ export async function startRunnerApp(options: {
     });
     registerAskTool(runtime.tools);
     registerTimelineTools(runtime.tools, store);
+    registerHistoryTools(runtime.tools, store);
     harness.start();
     await flow.recoverBeforeConversations();
     recover(runtime);

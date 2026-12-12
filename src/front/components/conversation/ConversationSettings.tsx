@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { providerNames, providerSchema, type Provider } from "../../../shared/provider";
+import { providerHandoffLimit } from "../../../shared/conversation/provider-handoff";
 import { providerFirstPromptMessage } from "../../../shared/conversation/provider-switch";
 import type { ConversationStore } from "../../lib/conversation/conversation-store";
 import type { BufferController, FeatureModal } from "../../buffer/controller";
@@ -35,7 +36,7 @@ export function openConversationSettings(store: ConversationStore, controller: B
   const modal: FeatureModal = {
     content: (
       <div
-        className="absolute inset-0 z-20 flex items-start justify-center bg-ink/60 px-4 pt-[15vh]"
+        className="absolute inset-0 z-20 flex items-start justify-center overflow-y-auto bg-ink/60 px-4 pt-[15vh]"
         onClick={(event) => {
           if (event.target === event.currentTarget) close();
         }}
@@ -144,9 +145,11 @@ export function ConversationSettings({ store }: { store: ConversationStore }) {
         <>
           {different ? (
             <div className="space-y-2 leading-relaxed text-muted">
+              <p>次の指示から、選んだプロバイダーを使います。会話の履歴と作業場所は残ります。</p>
               <p>
-                次の指示から、選んだプロバイダーを使います。会話の履歴と作業場所は残ります。新しい
-                AI に渡すのは直近のテキストの発言です。
+                あなたと AI の直近の発言を、テキストで合計{" "}
+                {providerHandoffLimit.toLocaleString("ja-JP")} 文字まで自動で引き継ぎます。新しい AI
+                は必要に応じて、この会話の古い発言も検索できます。
               </p>
               {data.providerSwitchPreview?.handoff ? <p>{providerFirstPromptMessage}</p> : null}
               {data.providerSwitchPreview?.discardsAnswers ? (

@@ -1,3 +1,4 @@
+import { historyInstructions } from "../../conversation/domain/history-instructions";
 import { timelineInstructions } from "../../conversation/domain/timeline-instructions";
 import { expect, it } from "vite-plus/test";
 import { harnessInstructions } from "../../settings/domain/harness-instructions";
@@ -46,7 +47,7 @@ it.each(scenarios)(
         cwd: current.cwd,
         model: "haiku",
         permissionMode: "default",
-        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "impl" })}\n\n${timelineInstructions("claude")}\n\n${harnessInstructions(null)}`,
+        appendSystemPrompt: `${issueInstructions(null)}\n\n${questionGuidance({ kind: "impl" })}\n\n${timelineInstructions("claude")}\n\n${historyInstructions}\n\n${harnessInstructions(null)}`,
         context: { conversationId: "c", projectId: "p", issueId: "i" },
         tools: [
           "issue_get",
@@ -62,6 +63,8 @@ it.each(scenarios)(
           "report_needs_human",
           "timeline_tasks",
           "timeline_read",
+          "history_search",
+          "history_read",
         ].sort(),
       });
       expect({

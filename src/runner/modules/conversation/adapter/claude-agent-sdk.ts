@@ -11,6 +11,7 @@ import {
   type HookCallback,
   type HookJSONOutput,
   type McpServerStatus,
+  type McpSdkServerConfigWithInstance,
   type ModelInfo,
   type Options,
   type SDKControlGetUsageResponse,
@@ -41,6 +42,8 @@ import {
   type CliHistoryPort,
 } from "../usecase/cli-history-port";
 import { isTimelineTool } from "./timeline-tools";
+import { historyInstructions } from "../domain/history-instructions";
+import { historyToolSchema } from "./history-tools";
 
 export interface QueryLike extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>;
@@ -103,6 +106,30 @@ const questions = z.array(
     multiSelect: z.boolean().default(false),
   }),
 );
+
+function validateHistoryCalls({ instance }: McpSdkServerConfigWithInstance) {
+  const connect = instance.connect.bind(instance);
+  instance.connect = async (transport) => {
+    await connect(transport);
+    const receive = transport.onmessage!;
+    transport.onmessage = (message, extra) => {
+      if (!("method" in message) || message.method !== "tools/call" || !("id" in message))
+        return receive(message, extra);
+      const params = message.params;
+      const schema = typeof params?.name === "string" && historyToolSchema(params.name);
+      if (!schema) return receive(message, extra);
+      const parsed = schema.safeParse(params.arguments === undefined ? {} : params.arguments);
+      if (parsed.success)
+        return receive({ ...message, params: { ...params, arguments: parsed.data } }, extra);
+      const text = parsed.error.issues[0]!.message;
+      const result = { isError: true, content: [{ type: "text", text }] };
+      void transport
+        .send({ jsonrpc: "2.0", id: message.id, result })
+        .catch((error) => transport.onerror?.(error));
+    };
+  };
+}
+
 const cliPageSize = 100;
 const historyMessage = z.object({ content: z.union([z.string(), z.array(z.unknown())]) });
 const historyText = z.object({ type: z.literal("text"), text: z.string() });
@@ -213,12 +240,17 @@ export class ClaudeAgentSdk implements AgentPort {
           ...tool(appTool.name, appTool.description, appTool.input, handler, {
             alwaysLoad: appTool.alwaysLoad,
           }),
-          inputSchema: z.strictObject(appTool.input),
+          inputSchema: historyToolSchema(appTool.name) ?? z.strictObject(appTool.input),
           handler,
         };
       }),
     });
+    validateHistoryCalls(server);
     const harness = harnessOptions(params.harness);
+    let resumeHistory =
+      params.resume && params.appTools.some(({ name }) => name === "history_read")
+        ? historyInstructions
+        : undefined;
     const timeline = params.appTools.some(({ name }) => isTimelineTool(name));
     const hook: HookCallback = async (event) => {
       if (
@@ -285,7 +317,10 @@ export class ClaudeAgentSdk implements AgentPort {
                     )
                       return {};
                     const prompt = event.prompt.trim();
-                    const additionalContext = additionalContexts.get(prompt);
+                    const additionalContext = [additionalContexts.get(prompt), resumeHistory]
+                      .filter(Boolean)
+                      .join("\n\n");
+                    resumeHistory = undefined;
                     additionalContexts.delete(prompt);
                     return additionalContext
                       ? {

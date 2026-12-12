@@ -308,7 +308,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 
 | `type` | いつ書くか | 主な `payload` |
 | --- | --- | --- |
-| `user_message` | ランナーが AI に指示を送る直前 | `text`、`images`、`origin`、`client_ids?`、`queued_ids?`、`client_receipts?`、`question_ids?`、`handoff_text?` |
+| `user_message` | ランナーが AI に指示を送る直前 | `text`、`images`、`origin`、`client_ids?`、`queued_ids?`、`client_receipts?`、`question_ids?`、`handoff_text?` (保存済みの記録だけが持つ) |
 | `assistant_text` | AI の発言が 1 つ終わったとき | `text`、`parent_tool_use_id` |
 | `tool_use` | AI がツールを呼んだとき | `tool_use_id`、`name`、`input`、`parent_tool_use_id` |
 | `tool_result` | ツールの結果が届いたとき | `tool_use_id`、`is_error`、`content`、`truncated`、`bytes`、`images?`、`omitted_images?`、`parent_tool_use_id?` |
@@ -316,7 +316,7 @@ Git のロックは、公開先にリンクする前に物理識別子を記録�
 | `subagent_started` | サブエージェントの 1 回が始まったとき (本書「サブエージェントの記録」) | `task_id`、`run_id`、`agent_tool_use_id`、`tool_use_id`、`background`、`description`、`subagent_type`、`prompt`、`prompt_truncated` |
 | `subagent_ended` | サブエージェントの 1 回が終わったとき | `task_id`、`run_id`、`agent_tool_use_id`、`status` (`completed` / `failed` / `stopped`)、`summary`、`truncated`、`usage` |
 | `question` | AI が選択式の質問を出したとき | `request_id`、`questions`、`secret?` (秘密の質問があるときだけ、0 始まりの位置の配列) |
-| `answer` | 開発者の回答を AI に渡したとき | `request_id`、`answers`、`as_message`、`queued_id?`。秘密の回答は `features/provider.md`「質問と許可の確認」に従う |
+| `answer` | 開発者の回答を受け付けたとき | `request_id`、`answers`、`as_message`、`queued_id?`。秘密の回答は `features/provider.md`「質問と許可の確認」に従う |
 | `permission_request` | AI がツールの実行の許可を求めたとき | `request_id`、`tool_name`、`input`、`title?`、`reason?`、`blocked_path?` |
 | `permission_decision` | 開発者が許可か拒否をしたとき | `request_id`、`behavior`、`message?` |
 | `turn_end` | AI の番が終わったとき | `subtype`、`usage`、`cost_usd`、`duration_ms`、`permission_denials`、`terminal_reason?`、`input_seq?`、`harness?` (その番に渡したハーネスの版。`features/harness.md`「使った版の記録」) |
@@ -1340,7 +1340,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 - 自動フローの会話 (`triage`、`design`、`impl`) の続きの指示は、`flow` が送る。`flow` は `stopped` の記録の `previous_run_state` で、前に何をしていたかを知る (`features/issue-flow.md`「ランナーの再起動のあと」)
 - 開発者が始めた会話 (`chat`、`thread`) の扱いは `features/conversation.md`「停止・割り込み・再開」に従う
-- 再起動と停止で、保留していた質問の待ちは消える。待ちの消えた質問に回答が届いたら、ランナーは回答を指示の文にして送る。記録には `answer` (`as_message: true`) と `user_message` (`origin: "answer_text"`) を書く
+- 再起動と停止で、保留していた質問の待ちは消える。待ちの消えた質問に回答が届いたら、ランナーは回答を指示の文にして送る。受付時に `answer` (`as_message: true`) を記録する。その場で届けるときは `user_message` (`origin: "answer_text"`) も書く。預かったときは、ほかの指示と同じく配達時に `user_message` を書く
 - 指示の文は、質問ごとに「Q: <質問の文>」と「A: <回答>」を並べ、質問の間に空行を入れる。秘密の回答の伏せ字は `features/provider.md`「質問と許可の確認」に従う
 - 待ちの消えた許可の確認に答えると、409 を返す。`message` は「AI を動かすプロセスが再起動したため、この確認は無効になりました。指示を送って続けてください。」とする
 - 再開は、保存した `session_id` と `cwd` で `open` し、「再開」の文を送る (「再開と利用枠の戻り」)

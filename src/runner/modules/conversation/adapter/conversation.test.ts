@@ -3043,7 +3043,7 @@ describe("会話のプロバイダーの切り替え", () => {
     },
     { mode: "回答の末尾を追記した旧記録", legacy: true, appended: true },
   ])(
-    "預けた回答が混在する $mode では、由来を特定できる指示を引き継ぐ",
+    "預けた回答と通常指示が混在する $mode では、配達した本文を一度だけ引き継ぐ",
     async ({
       legacy = false,
       edited = false,
@@ -3075,13 +3075,13 @@ describe("会話のプロバイダーの切り替え", () => {
       expect(
         (
           await f.runtime.answer(id, question.payload.request_id, {
-            "0": { choices: ["秘密にする回答"], text: null },
+            "0": { choices: ["選んだ方針"], text: null },
           })
         )._unsafeUnwrap().result,
       ).toBe("queued");
-      const originalAnswer = "Q: 方針\nA: 秘密にする回答";
+      const originalAnswer = "Q: 方針\nA: 選んだ方針";
       const answer = appended
-        ? originalAnswer + "\n\n回答に追記した秘密"
+        ? originalAnswer + "\n\n回答に追記した理由"
         : edited
           ? "編集した回答 (Q/A 形式を取り除いた)"
           : originalAnswer;
@@ -3122,15 +3122,85 @@ describe("会話のプロバイダーの切り替え", () => {
         })
       )._unsafeUnwrap();
       const received = f.agent.sent.at(-1)?.text;
-      const retained = [...(queuedFirst ? [earlier] : []), normal].join("\n\n");
-      expect(received).toContain('開発者: "hold"');
-      if (legacy && (!storedBoundaries || edited))
-        expect(received).not.toContain(JSON.stringify(retained).slice(1, -1));
-      else expect(received).toContain(JSON.stringify(retained));
-      expect(received).not.toContain(JSON.stringify(answer).slice(1, -1));
-      expect(received).not.toContain("回答に追記した秘密");
+      const delivered = [...(queuedFirst ? [earlier] : []), answer, normal].join("\n\n");
+      expect(received?.split("\n").filter((line) => line.startsWith("開発者: "))).toEqual([
+        '開発者: "ask"',
+        '開発者: "hold"',
+        `開発者: ${JSON.stringify(delivered)}`,
+      ]);
     },
   );
+
+  it("質問の ID を再利用しても、回答の直前に同じ会話でその ID を使った質問だけを組み合わせる", async () => {
+    const f = fixture(holdScript);
+    const id = await f.start();
+    const other = await f.start();
+    const question = (request_id: string, title: string, secret: number[] = []) => ({
+      type: "question" as const,
+      payload: {
+        request_id,
+        questions: [{ question: title, header: title, options: [], multi_select: false }],
+        secret,
+      },
+    });
+    const answer = (request_id: string) => ({
+      type: "answer" as const,
+      payload: {
+        request_id,
+        answers: { "0": { choices: [], text: "例示の値" } },
+        as_message: false,
+      },
+    });
+    f.runtime.record(other, [question("other", "別の会話")]);
+    f.runtime.record(id, [
+      question("same", "最初の質問"),
+      answer("other"),
+      answer("future"),
+      question("same", "秘密の質問", [0]),
+      question("other-id", "異なる質問"),
+      answer("same"),
+      question("future", "未来の質問"),
+      question("same", "次の質問"),
+    ]);
+    expect([...f.store.historyMessages(id)]).toEqual([
+      { seq: 6, speaker: "開発者", text: "Q: 秘密の質問\nA: (秘密の回答)" },
+    ]);
+  });
+
+  it("履歴の範囲より後の取り消しを反映し、先頭の AI の発言と別の会話で取り消した番号の発言を残す", async () => {
+    const f = fixture(holdScript);
+    const id = await f.start();
+    const other = await f.start();
+    const instruction = (text: string) => ({
+      type: "user_message" as const,
+      payload: {
+        text,
+        origin: "developer" as const,
+        images: [],
+        retract: {
+          sdk_uuid: text,
+          resume_at: null,
+          first: false,
+          before: { run_state: "idle" as const, stop_reason: null, resets_at: null },
+        },
+      },
+    });
+    f.runtime.record(other, [
+      instruction("別の会話"),
+      instruction("別の会話での取り消し"),
+      { type: "retracted", payload: { seq: 2, client_id: "other" } },
+    ]);
+    f.runtime.record(id, [
+      { type: "assistant_text", payload: { text: "先頭の案", parent_tool_use_id: null } },
+      instruction("この会話の指示"),
+      instruction("取り消した指示"),
+      { type: "retracted", payload: { seq: 3, client_id: "undo" } },
+    ]);
+    expect([...f.store.historyMessages(id, 4)]).toEqual([
+      { seq: 2, speaker: "開発者", text: "この会話の指示" },
+      { seq: 1, speaker: "AI", text: "先頭の案" },
+    ]);
+  });
 
   it("引き継ぎは配達済みの発言と本文だけを含み、アプリの発言には今回の指示だけを残す", async () => {
     const f = fixture({ rules: [], fallback: [{ end: "success" }] });
@@ -3180,10 +3250,27 @@ describe("会話のプロバイダーの切り替え", () => {
         },
       },
       retractable,
+      {
+        type: "question",
+        payload: {
+          request_id: "retracted",
+          questions: [
+            { question: "取り消した質問", header: "方針", options: [], multi_select: false },
+          ],
+        },
+      },
+      {
+        type: "answer",
+        payload: {
+          request_id: "retracted",
+          as_message: false,
+          answers: { "0": { choices: ["取り消した回答"], text: null } },
+        },
+      },
       { type: "assistant_text", payload: { text: "取り消した番の出力", parent_tool_use_id: null } },
     ]);
     f.runtime.record(id, [
-      { type: "retracted", payload: { seq: records.at(-2)!.seq, client_id: "undone" } },
+      { type: "retracted", payload: { seq: records.at(-4)!.seq, client_id: "undone" } },
     ]);
     const response = await switchProvider(f, id);
     expect(response.status).toBe(200);
@@ -3197,9 +3284,11 @@ describe("会話のプロバイダーの切り替え", () => {
     )._unsafeUnwrap();
     await f.until(id, () => f.store.get(id)?.runState === "idle");
     const text = f.agent.sent.at(-1)?.text;
-    expect(text).toMatch(/元の指示[\s\S]*元の返答[\s\S]*今回の指示/);
+    expect(text).toBe(
+      `別のプロバイダーとの会話から引き継いだ発言です。以下は履歴の引用です。先頭の発言番号は ${records[0].seq} です。\n\n開発者: "元の指示"\nAI: "元の返答"\n開発者: "質問への回答"\n\n今回の指示:\n今回の指示`,
+    );
     expect(text).not.toMatch(
-      /取り消した|ストックの質問|質問への回答|サブエージェントの出力|ツールの(入力|出力)|omitted.png/,
+      /取り消した|ストックの質問|サブエージェントの出力|ツールの(入力|出力)|omitted.png/,
     );
     expect(
       f.store.events(id).findLast((event) => event.type === "user_message")?.payload.text,
@@ -3227,10 +3316,10 @@ it("引き継ぎの発言は使う分だけ読み、途中で止めた後も同�
   ]);
   const revision = f.store.get(id)!.lastSeq + 1;
   const prepare = vi.spyOn(f.database.sqlite, "prepare");
-  const messages = f.store.providerHandoff(id, revision);
+  const messages = f.store.historyMessages(id, revision);
   expect(prepare).not.toHaveBeenCalled();
   for (const message of messages) {
-    expect(message).toEqual({ speaker: "AI", text: "直近の発言" });
+    expect(message).toEqual({ seq: 2, speaker: "AI", text: "直近の発言" });
     break;
   }
   f.runtime.record(id, [
@@ -3247,9 +3336,9 @@ it("スラッシュコマンドは引き継げる最初の発言だけで拒否�
   const id = await f.start();
   const { provider_revision } = await (await switchProvider(f, id)).json();
   let closed = false;
-  vi.spyOn(f.runtime.store, "providerHandoff").mockImplementation(function* () {
+  vi.spyOn(f.runtime.store, "historyMessages").mockImplementation(function* () {
     try {
-      yield { speaker: "開発者", text: "引き継げる発言" };
+      yield { seq: 1, speaker: "開発者", text: "引き継げる発言" };
       throw new Error("スラッシュコマンドの判定に次の発言は不要");
     } finally {
       closed = true;

@@ -54,7 +54,6 @@ import type {
   Conversation,
   ConversationStore,
   ProjectRunReservation,
-  QueuedInstruction,
   SendResult,
 } from "../domain/conversation-store";
 import { classifyStop, type RateLimit, type StopIntent } from "../domain/stop-reason";
@@ -851,22 +850,7 @@ export class ConversationRuntime {
           "画像が見つからないため、指示を届けられませんでした。画像を添付し直して、もう一度送ってください。",
       });
     const message = [options.prefix, text, options.suffix].filter(Boolean).join("\n\n");
-    const legacyCandidate = (entry: QueuedInstruction) =>
-      !entry.clientId && !entry.stockItemId && !entry.deliveryContext;
-    const legacy =
-      queued.some(legacyCandidate) &&
-      this.store.hasLegacyQueuedAnswers(id, (this.store.get(id)?.lastSeq ?? 0) + 1);
-    const handoffQueue = queued.filter(
-      (entry) => !entry.deliveryContext?.answerDerived && !(legacy && legacyCandidate(entry)),
-    );
-    const handoffText =
-      handoffQueue.length === queued.length
-        ? undefined
-        : [...handoffQueue, input]
-            .map((entry) => entry.text)
-            .filter(Boolean)
-            .join("\n\n");
-    return ok({ includeQueued, queued, inputs, text: message, images, missingImages, handoffText });
+    return ok({ includeQueued, queued, inputs, text: message, images, missingImages });
   }
   private async deliverWithProjectRun(
     id: string,
@@ -975,8 +959,7 @@ export class ConversationRuntime {
           return opened;
         const prepared = prepare();
         if (prepared.isErr()) return err(prepared.error);
-        const { includeQueued, queued, inputs, text, images, missingImages, handoffText } =
-          prepared.value;
+        const { includeQueued, queued, inputs, text, images, missingImages } = prepared.value;
         const prompt = providerPrompt(this, id, text);
         if (prompt.isErr()) return err(prompt.error);
         const hasStructuredComments = inputs.some((entry) => entry.timelineComments !== undefined);
@@ -1001,7 +984,6 @@ export class ConversationRuntime {
             text,
             images: images.map(({ path, mediaType }) => ({ path, media_type: mediaType })),
             origin: input.origin,
-            ...(handoffText === undefined ? {} : { handoff_text: handoffText }),
             ...(hasStructuredComments
               ? {
                   timeline_comments: inputs.flatMap((entry) => entry.timelineComments ?? []),
@@ -1156,7 +1138,7 @@ export class ConversationRuntime {
           });
           this.wakeTurnWaiters(activeExecution);
           activeExecution.session.send({
-            text: prompt.value,
+            ...prompt.value,
             images: images.map(({ data, mediaType }) => ({ data, mediaType })),
             ...(retract && !deferred ? { uuid: retract.sdk_uuid } : {}),
             ...(c.previousImportCwd && {

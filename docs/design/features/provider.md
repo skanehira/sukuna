@@ -17,7 +17,7 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 
 **主な決まり**:
 
-- プロバイダーを切り替えても、画面で読める履歴と作業場所を保つ。新しい AI には直近の発言を渡す。AI は必要に応じて同じ会話の過去の発言を検索し、その前後を読める (BR-129、BR-131)
+- プロバイダーを切り替えても、画面で読める履歴と作業場所を保つ。新しい AI には直近の発言を渡す。AI は同じ会話の過去の発言を検索し、その前後を読める。質問に答えて決めた内容も対象になる (BR-129、BR-131)
 - issue の自動フローは作成時のプロジェクト設定で動く。ストックから分岐するスレッドは、分岐時の元の会話のプロバイダーを継ぐ (BR-129)
 - 質問や許可の確認など、普段の会話の操作はどちらのプロバイダーでも使える (BR-130)
 - タイムラインには、Claude Code と Codex のどちらでも、会話に記録した計画と定期レポートが出る。プロバイダーを切り替えたときも、同じ会話の計画と報告を読み直す
@@ -130,9 +130,11 @@ Claude Code と Codex から、プロジェクトの既定と、開発者が始�
 
 ランナーは、引き継ぎと履歴ツール (`features/issue.md`「AI に渡すツール」) に使う発言を、同じ規則で会話の記録から選ぶ。
 
-- 届けた開発者の発言と会話本文に出る AI の発言のうち、本文があるものを対象にする。開発者の発言は `origin` が `developer`、`queued`、`interrupt` の発言とする。ストックから送った指示は `stock_items.sent_seq` で識別する。ストックと入力欄をまとめて送った発言も、引用を含むため発言全体を対象から外す。取り消した発言とその番の出力は除く。画像、ツールの入出力、質問や許可の答え、サブエージェントの発言は渡さない。
-- ランナーは預けた回答の出どころをキューの行と回答の記録に保存する。回答と通常の指示をまとめて届けたときは、引き継げる本文を配達した発言に記録する。
-- 出どころの記録が無い場合は、元の質問と回答から復元した本文を、配達済みの発言の区切りと照合して除く。回答と指示の境目を特定できない発言は対象から外す。
+- 開発者の指示と会話本文に出る AI の発言のうち、本文があるものを対象にする。指示は `origin` が `developer`、`queued`、`interrupt`、`answer_text` の配達済みの発言とする。
+- AI の質問に直接答えた場合は、質問と回答を開発者の 1 発言として扱う。発言番号には回答の記録 (`as_message` が偽の `answer`) の番号を使う。同じ会話で回答より前に出た質問のうち、`request_id` が一致する最後の質問と組み合わせる。対応する質問がなければ、その回答は使わない。
+- 質問と回答は `features/runtime.md`「ランナーの再起動」の「Q: … / A: …」の形で並べる。選んだ項目と自由記入の両方があれば「A、B: 補足」のようにまとめる。秘密の回答は「質問と許可の確認」に従って伏せる。
+- 停止後などに回答を指示として送る場合 (`as_message` が真) は、配達済みの発言の本文だけを使う。別の指示とまとめたときも、編集や再送をしたときも、実際に届けた文を 1 回だけ含める。預けたままの回答や、届ける前に取り消した回答は含めない。
+- 取り消した発言とその番の出力や回答、画像、ツールの入出力、許可への返答、サブエージェントの発言は対象から外す。ストックから送った指示は `stock_items.sent_seq` で識別する。ストックと入力欄をまとめて送った発言も、引用を含むため発言全体を対象から外す。
 
 履歴ツールでは、切り替えの有無にかかわらず、会話の最初から最新の発言までを対象にする。切り替えの区切りと次の文字数の上限は、自動で添える引き継ぎにだけ適用する。履歴を取得するたびに対象の発言を選び直すため、取り消し後はその発言番号を指定しても読めない。
 
@@ -412,7 +414,7 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | 会話の `provider` の読み書き → conversations | アダプター | `src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/runner/modules/conversation/domain/conversation-store.ts` | 足す |
 | 会話の設定の API、入力の検査、画面とランナー間の中継 | 共有・API ハンドラ | `src/shared/conversation/api.ts`、`src/shared/ipc.ts`、`src/server/modules/conversation/adapter/http.ts`、`src/runner/modules/conversation/adapter/ipc-routes.ts` | 足す |
 | プロバイダー変更の直列処理と履歴から作る引き継ぎ | ユースケース | `src/runner/modules/conversation/usecase/switch-provider.ts` | 作る |
-| 引き継ぎと履歴ツールで共通の発言の抽出、引き継ぐ本文の文字数の制限 | 共有 | `src/shared/conversation/sqlite-provider-switch.ts`、`src/shared/conversation/provider-handoff.ts` | 足す |
+| 引き継ぎと履歴ツールに使う発言の抽出、質問と回答の整形、引き継ぐ本文の文字数の制限 | 共有 | `src/shared/conversation/sqlite-provider-switch.ts`、`src/shared/conversation/answers.ts`、`src/shared/conversation/provider-handoff.ts` | 足す |
 | 引き継ぐ引用と今回の指示を区別し、Codex に渡す指示だけのツール名を変換する | ユースケース・アダプター | `src/runner/modules/conversation/usecase/switch-provider.ts`、`src/runner/modules/conversation/usecase/runtime.ts`、`src/runner/modules/conversation/adapter/codex-app-server.ts` | 足す |
 | 変更の番号の読み出し、会話と区切りの保存、公開する変更条件 | インフラ | `src/runner/modules/conversation/domain/conversation-store.ts`、`src/runner/modules/conversation/adapter/sqlite-conversation-store.ts`、`src/shared/conversation/sqlite-public-conversation.ts`、`src/shared/events.ts` | 足す |
 | 変更前の未回答の質問と許可の確認を閉じる。古い要求は断る | 共有・API ハンドラ・ユースケース | `src/shared/conversation/sqlite-question.ts`、`src/server/modules/conversation/adapter/message-routes.ts`、`src/runner/modules/conversation/usecase/answers.ts` | 足す |
@@ -482,13 +484,15 @@ app-server の知らせを、`features/runtime.md`「Agent SDK を包む Port」
 | （US-088）スマホの「この会話」から「会話の設定」を開いてプロバイダーを変更でき、PC にも変更が届く | E2E |
 | （US-088）利用枠切れの会話を切り替えると、前の利用枠が戻っても自動再開せず、次の指示を新しいプロバイダーへ届ける | 結合 |
 | （US-088）AI が作業中、回答待ち、または届く前の指示があるときは、会話の設定からプロバイダーを変更できない | 結合 |
-| （US-088）切り替え先に直近の発言を引き継ぎ、取り消した発言、画像、ツールの入出力、質問や許可への回答は渡さない | 結合 |
+| （US-088）切り替え先に直近の発言を引き継ぎ、取り消した発言、画像、ツールの入出力は渡さない | 結合 |
 | （US-088）「会話の設定」で切り替え先を選ぶと、直近の発言を合計 24,000 文字まで自動で渡すことと、同じ会話の古い発言も検索できることが分かる | 単体 |
 | （US-088）切り替え前の対象発言が合計 24,000 文字を超えると、自動で渡す本文は最新の 24,000 文字だけになり、先頭の発言が途中からなら省略を示す | 結合 |
 | （US-088）Codex に切り替えたとき、今回の指示にあるツール名は Codex 用に変換し、引用した発言の中の同じ名前は原文のまま渡す | 結合 |
 | （US-088）プロバイダーを切り替えると、自動で渡す引用の先頭に発言番号が付き、新しい AI はその番号から引用より前の発言も読める | 結合 |
 | （US-088）Claude Code と Codex のどちらでも、会話の開始・再開時に履歴ツールと、過去の決定が分からなければ推測や再確認の前に履歴を調べる指示が届く | 結合 |
 | （US-088）AI が履歴を検索すると、切り替えの有無にかかわらず、同じ会話で引き継ぎの対象になる発言だけが見つかる | 結合 |
+| （US-088）同じ会話で AI の質問に答えると、質問と回答を一緒に検索し、前後の発言とともに読める。切り替え先にも同じ内容を引き継ぐ | 結合 |
+| （US-088）停止後に指示として送った回答も、実際に届けた本文が一度だけ対象になる。預けたままの回答や取り消した発言、秘密の回答の原文、許可への返答は検索にも自動引き継ぎにも含めない | 結合 |
 | （US-088）検索結果が 10 件を超えると、AI は新しい順に重複なく続きを取得できる | 結合 |
 | （US-088）AI は指定した発言と前後各 2 件までを発言順に読める。発言番号を省くと直近の 5 件までを読める | 結合 |
 | （US-088）長い発言の検索結果から続きをたどると、絵文字を含む本文も抜粋の開始位置から末尾まで欠けずに読める | 単体 |

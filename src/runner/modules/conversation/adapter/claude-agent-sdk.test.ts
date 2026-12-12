@@ -1,3 +1,4 @@
+import { historyInstructions } from "../domain/history-instructions";
 import { ScriptedAgent } from "./scripted-agent";
 import { startRunnerApp } from "../../../app";
 import {
@@ -1156,7 +1157,7 @@ it("計画の催促は空の番に一度、計画がある番は主の要求 8 �
   ]);
 });
 
-it("端末用プラグインのある Claude の自動開始の番にも催促が届き、応答なしでアプリの計画を書ける", async () => {
+async function claudeRunner() {
   const home = createTempHome();
   const database = openMigratedDatabase(home);
   const messages = new AsyncQueue<unknown>();
@@ -1188,7 +1189,203 @@ it("端末用プラグインのある Claude の自動開始の番にも催促�
     clock: new ManualClock(1000),
     log: () => {},
   });
-  let server: McpSdkServerConfigWithInstance | undefined;
+  return {
+    home,
+    runner,
+    messages,
+    options: () => options,
+    close: async () => {
+      messages.close();
+      const server = options?.mcpServers?.sukuna;
+      if (server?.type === "sdk") await server.instance.close();
+      await runner.shutdown();
+      database.close();
+      removeTempHome(home);
+    },
+  };
+}
+
+function expectHistoryTools(options?: Options) {
+  const prompt = options?.systemPrompt;
+  const guidance =
+    typeof prompt === "object" && "append" in prompt
+      ? prompt.append?.split("\n\n").filter((text) => text.includes("history_search"))
+      : [];
+  expect(guidance).toEqual([historyInstructions]);
+  expect(options?.allowedTools?.filter((tool) => tool.startsWith("mcp__sukuna__history_"))).toEqual(
+    ["mcp__sukuna__history_search", "mcp__sukuna__history_read"],
+  );
+}
+
+async function connectTools(server: McpSdkServerConfigWithInstance) {
+  const responses = new AsyncQueue<{
+    id?: unknown;
+    result?: { isError?: boolean; content?: unknown };
+  }>();
+  const transport: Transport = {
+    start: async () => {},
+    send: async (message) => {
+      responses.push(message as { id?: unknown });
+    },
+    close: async () => {
+      responses.close();
+    },
+  };
+  await server.instance.connect(transport);
+  let id = 0;
+  transport.onmessage?.({ jsonrpc: "2.0", id: ++id, method: "tools/list" });
+  const list = (await responses[Symbol.asyncIterator]().next()).value?.result;
+  const { tools } = z
+    .object({
+      tools: z.array(
+        z.object({
+          name: z.string(),
+          inputSchema: z.object({ properties: z.record(z.string(), z.unknown()) }),
+          _meta: z.object({ "anthropic/alwaysLoad": z.boolean() }).optional(),
+        }),
+      ),
+    })
+    .parse(list);
+  expect(
+    tools
+      .filter(({ name }) => name.startsWith("history_"))
+      .map(({ name, inputSchema, _meta }) => ({
+        name,
+        keys: Object.keys(inputSchema.properties),
+        alwaysLoad: _meta?.["anthropic/alwaysLoad"],
+      })),
+  ).toEqual([
+    { name: "history_search", keys: ["query", "before"], alwaysLoad: true },
+    { name: "history_read", keys: ["seq", "offset"], alwaysLoad: true },
+  ]);
+  return async (name: string, args?: unknown) => {
+    transport.onmessage?.({
+      jsonrpc: "2.0",
+      id: ++id,
+      method: "tools/call",
+      params: args === undefined ? { name } : { name, arguments: args },
+    });
+    return (await responses[Symbol.asyncIterator]().next()).value?.result;
+  };
+}
+
+it("Claude の会話の開始時に履歴を検索でき、他の会話を指定すると条件の直し方が届く", async () => {
+  const f = await claudeRunner();
+  try {
+    (
+      await f.runner.runtime.start({
+        projectId: "p",
+        kind: "chat",
+        title: "検索",
+        cwd: f.home,
+        message: "作業を始める",
+      })
+    )._unsafeUnwrap();
+    const options = f.options();
+    expectHistoryTools(options);
+    const server = options?.mcpServers?.sukuna;
+    if (server?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
+    const call = await connectTools(server);
+    expect(await call("history_search", { query: "作業を始める" })).toEqual({
+      content: [
+        { type: "text", text: '{"matches":[{"seq":1,"speaker":"開発者","text":"作業を始める"}]}' },
+      ],
+      isError: false,
+    });
+    const invalidRead = {
+      content: [
+        {
+          type: "text",
+          text: "seq と offset 以外の引数を取り除いてください。取得対象はこの会話に限ります。",
+        },
+      ],
+      isError: true,
+    };
+    expect(await call("history_read", { seq: 1, conversationId: "other" })).toEqual(invalidRead);
+    expect(await call("history_read", null)).toEqual(invalidRead);
+    expect(await call("history_search")).toEqual({
+      content: [
+        {
+          type: "text",
+          text: "query には空白だけでない検索語を UTF-16 で 200 コード単位以内にして指定してください。",
+        },
+      ],
+      isError: true,
+    });
+    expect(
+      await call("history_search", { query: "作業", before: -1, conversationId: "other" }),
+    ).toEqual({
+      content: [
+        {
+          type: "text",
+          text: "before には検索結果の nextBefore を指定するか、指定を省いてください。",
+        },
+      ],
+      isError: true,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("Claude の再開時に履歴を読め、追加の指示が届かない場合も最初の送信で履歴の調べ方を伝える", async () => {
+  const f = await claudeRunner();
+  try {
+    const { conversationId: id } = (
+      await f.runner.runtime.start({
+        projectId: "p",
+        kind: "chat",
+        title: "再開",
+        cwd: f.home,
+        sessionId: "previous",
+      })
+    )._unsafeUnwrap();
+    (
+      await f.runner.runtime.send(id, { text: "/context", images: [], origin: "developer" })
+    )._unsafeUnwrap();
+    const options = f.options();
+    expect(options?.resume).toBe("previous");
+    expectHistoryTools(options);
+    const server = options?.mcpServers?.sukuna;
+    if (server?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
+    const call = await connectTools(server);
+    const latest = {
+      content: [
+        { type: "text", text: '{"messages":[{"seq":1,"speaker":"開発者","text":"/context"}]}' },
+      ],
+      isError: false,
+    };
+    expect(await call("history_read")).toEqual(latest);
+    expect(await call("history_read", {})).toEqual(latest);
+
+    const submit = options?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+    const prompt = () =>
+      submit?.(
+        {
+          hook_event_name: "UserPromptSubmit",
+          session_id: "previous",
+          transcript_path: "/transcript",
+          cwd: f.home,
+          prompt: "/context",
+        },
+        undefined,
+        { signal: new AbortController().signal },
+      );
+    expect(await prompt()).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "UserPromptSubmit",
+        additionalContext: historyInstructions,
+      },
+    });
+    expect(await prompt()).toEqual({});
+  } finally {
+    await f.close();
+  }
+});
+
+it("端末用プラグインのある Claude の自動開始の番にも催促が届き、応答なしでアプリの計画を書ける", async () => {
+  const f = await claudeRunner();
+  const { home, runner, messages } = f;
   try {
     const { conversationId: id } = (
       await runner.runtime.start({
@@ -1201,9 +1398,9 @@ it("端末用プラグインのある Claude の自動開始の番にも催促�
     (
       await runner.runtime.send(id, { text: "作業を始める", images: [], origin: "developer" })
     )._unsafeUnwrap();
-    const sdk = options?.mcpServers?.sukuna;
-    if (sdk?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
-    server = sdk;
+    const options = f.options();
+    const server = options?.mcpServers?.sukuna;
+    if (server?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
     expect(options?.settings).toMatchObject({ enabledPlugins: { "timeline@local": false } });
     const hook = options?.hooks?.PostToolUse?.[0]?.hooks[0];
     if (!hook) throw new Error("PostToolUse が登録されていません。");
@@ -1304,28 +1501,9 @@ it("端末用プラグインのある Claude の自動開始の番にも催促�
     expect(await finishedRead()).toEqual(reminder);
     expect(await finishedRead()).toEqual({});
 
-    const responses = new AsyncQueue<{
-      id?: unknown;
-      result?: { isError?: boolean; content?: unknown };
-    }>();
-    const transport: Transport = {
-      start: async () => {},
-      send: async (message) => {
-        responses.push(message as { id?: unknown });
-      },
-      close: async () => {
-        responses.close();
-      },
-    };
-    await server.instance.connect(transport);
     const input = { ops: [{ op: "add", id: "plan", title: "Claude の計画" }] };
-    transport.onmessage?.({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "timeline_tasks", arguments: input },
-    });
-    const toolResult = (await responses[Symbol.asyncIterator]().next()).value?.result;
+    const call = await connectTools(server);
+    const toolResult = await call("timeline_tasks", input);
     expect(toolResult).toMatchObject({ isError: false });
     messages.push({
       type: "assistant",
@@ -1361,11 +1539,7 @@ it("端末用プラグインのある Claude の自動開始の番にも催促�
     await expect.poll(() => runner.runtime.activeTurnSeq(id)).toBeUndefined();
     expect(await finishedRead()).toEqual({});
   } finally {
-    messages.close();
-    await server?.instance.close();
-    await runner.shutdown();
-    database.close();
-    removeTempHome(home);
+    await f.close();
   }
 });
 

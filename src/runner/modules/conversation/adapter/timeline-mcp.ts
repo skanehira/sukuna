@@ -2,11 +2,14 @@ import { z } from "zod";
 import type { Hono } from "hono";
 import type { OpenParams } from "../domain/agent-port";
 import { isTimelineTool } from "./timeline-tools";
+import { historyToolSchema } from "./history-tools";
 
 export const timelineMcpName = "sukuna_timeline";
 export const importMcpName = "sukuna_import";
 type RelayName = typeof timelineMcpName | typeof importMcpName;
 export const timelineMcpTokenKey = "SUKUNA_TIMELINE_TOKEN";
+export const isSessionMcpTool = (name: string) =>
+  isTimelineTool(name) || historyToolSchema(name) !== undefined;
 
 type RelayConfig = {
   command: string;
@@ -34,7 +37,7 @@ export function createTimelineMcp(
       sessions.set(token, {
         context,
         appTools: appTools.filter(
-          (tool) => isTimelineTool(tool.name) === (server === timelineMcpName),
+          (tool) => isSessionMcpTool(tool.name) === (server === timelineMcpName),
         ),
       });
       return {
@@ -74,14 +77,21 @@ export function createTimelineMcp(
       const tool = call.success
         ? run.appTools.find(({ name }) => name === call.data.name)
         : undefined;
-      const input =
-        tool && call.success
-          ? z.strictObject(tool.input).safeParse(call.data.arguments ?? {})
-          : null;
+      const history = tool && historyToolSchema(tool.name);
+      const args = call.success ? call.data.arguments : undefined;
+      const input = history
+        ? history.safeParse(args === undefined ? {} : args)
+        : tool && z.strictObject(tool.input).safeParse(args ?? {});
       const result =
         tool && input?.success
           ? await tool.handler(input.data, run.context)
-          : { text: "このツールは使えません。", isError: true };
+          : {
+              text:
+                history && input?.success === false
+                  ? input.error.issues[0]!.message
+                  : "このツールは使えません。",
+              isError: true,
+            };
       return c.json({
         isError: result.isError,
         content: [{ type: "text", text: result.text }],

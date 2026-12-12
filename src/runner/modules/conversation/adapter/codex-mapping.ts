@@ -1,6 +1,5 @@
 import { objectOf } from "../../../../shared/activity/stage";
-import { importMcpName, timelineMcpName } from "./timeline-mcp";
-import { isTimelineTool } from "./timeline-tools";
+import { importMcpName, isSessionMcpTool, timelineMcpName } from "./timeline-mcp";
 import type { UsageWindow, UsageWindows } from "../../../../shared/status-line";
 import type {
   AgentOutput,
@@ -199,7 +198,7 @@ function mapItem(
     }
     case "mcpToolCall": {
       const appMcp =
-        (item.server === timelineMcpName && isTimelineTool(item.tool)) ||
+        (item.server === timelineMcpName && isSessionMcpTool(item.tool)) ||
         (item.server === importMcpName && importTool(item.tool));
       const name = appMcp ? `${appToolPrefix}${item.tool}` : `mcp__${item.server}__${item.tool}`;
       if (started) return [used(item.id, name, item.arguments)];

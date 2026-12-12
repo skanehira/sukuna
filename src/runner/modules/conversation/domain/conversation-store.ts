@@ -117,10 +117,10 @@ export interface ConversationStore extends WorktreeRestoreStore {
   providerRevision(id: string): number;
   providerSwitchBlocked(id: string, liveWork: boolean): string | null;
   hasProviderTurn(id: string, revision: number): boolean;
-  hasLegacyQueuedAnswers(id: string, before: number): boolean;
-  providerHandoff(
+  historyMessages(
     id: string,
-    revision: number,
+    boundary?: number,
+    direction?: "before" | "from",
   ): Iterable<import("../../../../shared/conversation/provider-handoff").HandoffMessage>;
   resetForProvider(id: string, provider: Provider): void;
   projectOptions(id: string): {
