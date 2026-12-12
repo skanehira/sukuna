@@ -46,6 +46,7 @@ export type ItemWindowProps = {
   columns?: ColumnDef[];
   widthContainer?: "items" | "frame";
   preserveRowPosition?: boolean;
+  focusOnPick?: (line: LineInfo) => void;
   startLine?: number;
   marks?: BufferMarks;
   followTail?: boolean;
@@ -604,6 +605,7 @@ export function ItemWindow({
   columns,
   widthContainer = "items",
   preserveRowPosition = false,
+  focusOnPick,
   startLine,
   marks,
   followTail = false,
@@ -716,10 +718,13 @@ export function ItemWindow({
     search: (query, direction, preview) => model.search(query, direction, preview),
     endSearch: () => model.endSearch(),
   }));
+  const pickFocus = useRef(focusOnPick);
+  pickFocus.current = focusOnPick;
   const [pointer] = useState(() => ({
     pick: (picked: number) => {
       if (model.edit?.kind === "choice") model.closeEdit();
-      controller?.focus(logicalSide);
+      if (pickFocus.current) pickFocus.current(model.lines[picked]);
+      else controller?.focus(logicalSide);
       model.moveCursor(settleLine(model.lines, model.cursor, picked), { select: true });
     },
     open: () => controller?.open(),
@@ -944,6 +949,7 @@ export function ItemWindow({
     );
     if (!sameFullLines(measured, fullLines)) setFullLines(measured);
   });
+  const heldScrollTop = preserveRowPosition ? model.scrollTop() : 0;
   const topSpace = model.offsetOf(start);
   const bottomSpace = model.offsetOf(model.lines.length) - model.offsetOf(end);
   return (
@@ -1014,6 +1020,7 @@ export function ItemWindow({
         <div
           style={{
             containerType: widthContainer === "items" ? "inline-size" : undefined,
+            minHeight: heldScrollTop > 0 ? `calc(100% + ${heldScrollTop}px)` : undefined,
             maxWidth: side === "list" || side === "table" ? "64rem" : undefined,
           }}
         >

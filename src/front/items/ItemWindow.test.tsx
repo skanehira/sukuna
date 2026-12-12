@@ -432,6 +432,37 @@ describe("部品のウィンドウの検索", () => {
     expect(visited).toEqual(["Beta one", "beta two", "Beta one", "Beta one", "beta two"]);
   });
 
+  it("検索中に同じ側の表示が入れ替わっても、入力と確定で新しい一覧の選択を動かさない", () => {
+    const controller = new BufferController();
+    const view = (name: string) => (
+      <Layout
+        controller={controller}
+        main={
+          <ItemWindow
+            key={name}
+            side="main"
+            posKey={name}
+            lines={[text(name), text("在庫")]}
+            onReady={() => {}}
+          />
+        }
+      />
+    );
+    const { rerender } = render(view("注文"));
+    press(itemWindow(), "/");
+    const search = screen.getByRole("textbox", { name: "検索" });
+    fireEvent.change(search, { target: { value: "在" } });
+    expect(cursorText(itemWindow())).toBe("在庫");
+
+    rerender(view("決済"));
+    expect(cursorText(itemWindow())).toBe("決済");
+    fireEvent.change(search, { target: { value: "在庫" } });
+    const preview = cursorText(itemWindow());
+    press(search, "<CR>");
+
+    expect([preview, cursorText(itemWindow())]).toEqual(["決済", "決済"]);
+  });
+
   it("/ で打った語に一致した文字は、値の欄の行と Markdown のかたまりでも sel の地で示される", () => {
     const { window } = setup([
       text("zzz"),
@@ -712,6 +743,72 @@ describe("部品のウィンドウの描く範囲", () => {
     press(preview(list, "決済"), "<CR>");
     show(tasks, 2, false);
     expect(cursorText(list)).toBe("決済");
+  });
+
+  it("行単位で選んで検索中に受信が終わっても、取り消すと元の 1 行だけが選ばれる", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, "V");
+    const input = preview(list, "決済");
+    expect(visualTexts(list)).toEqual(["親", "決済"]);
+
+    show([text("親 完了", "parent"), ...tasks.slice(1)], 2, false);
+    press(input, "<Esc>");
+
+    expect(visualTexts(list)).toEqual(["親 完了"]);
+  });
+
+  it("検索中に仮の範囲だけに子が入っても、取り消すと元の選択範囲に戻る", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 1, true);
+    press(list, "Vj");
+    const input = preview(list, "親");
+
+    show([tasks[0], text("子", "child"), ...tasks.slice(1)], 0, false);
+    expect(cursorText(list)).toBe("親");
+    press(input, "<Esc>");
+
+    expect(visualTexts(list)).toEqual(["決済", "在庫"]);
+  });
+
+  it("検索前に選んだ範囲に子が入ったら、検索を続けたまま行単位の選択を抜ける", () => {
+    const { show, list, controller } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, "Vj");
+    const input = preview(list, "親");
+
+    show([tasks[0], text("子", "child"), ...tasks.slice(1)], 3, false);
+    expect(controller.snapshot().mode).toBe("COMMAND");
+    press(input, "<Esc>");
+
+    expect(cursorText(list)).toBe("決済");
+    expect(visualTexts(list)).toEqual([]);
+  });
+
+  it("検索語を入力する前に選択範囲へ子が入っても、検索欄を閉じるまで COMMAND を保つ", () => {
+    const { show, list, controller } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, "Vj/");
+
+    show([tasks[0], text("子", "child"), ...tasks.slice(1)], 3, false);
+
+    expect(controller.snapshot().mode).toBe("COMMAND");
+    expect(visualTexts(list)).toEqual([]);
+    press(screen.getByRole("textbox", { name: "検索" }), "<Esc>");
+    expect(controller.snapshot().mode).toBe("NORMAL");
+  });
+
+  it("行単位の選択を抜けても、受信完了後に一致しない検索を確定すると選んだ行に戻る", () => {
+    const { show, list } = mountChangingList();
+    show(tasks, 0, true);
+    press(list, "V<Esc>");
+    const input = preview(list, "配送");
+
+    show(tasks, 2, false);
+    press(input, "<CR>");
+
+    expect(cursorText(list)).toBe("親");
+    expect(screen.getByText("見つかりません: 配送")).toBeVisible();
   });
 
   it("受信中に同じ行をクリックすると、受信が終わってもその作業を選んだままにする", () => {

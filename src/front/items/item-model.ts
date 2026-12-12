@@ -139,10 +139,10 @@ export class ItemModel {
     return line.field ? fieldText(line.field, this.fieldValue(line.field)) : line.text;
   }
 
-  selection(): [number, number] | undefined {
+  selection(head = this.cursor): [number, number] | undefined {
     if (this.anchor === null) return undefined;
-    const from = Math.min(this.anchor, this.cursor);
-    const to = Math.max(this.anchor, this.cursor);
+    const from = Math.min(this.anchor, head);
+    const to = Math.max(this.anchor, head);
     return [from, unitEnd(this.lines, unitStart(this.lines, to)) - 1];
   }
 
@@ -182,7 +182,7 @@ export class ItemModel {
     this.env.changed();
   }
 
-  private scrollTop(): number {
+  scrollTop(): number {
     const anchor = this.viewportAnchor;
     return anchor ? this.offsetOf(anchor.line) + anchor.offset : (this.scroller?.scrollTop ?? 0);
   }
@@ -318,11 +318,14 @@ export class ItemModel {
     });
   }
 
+  private confirmSelection(): void {
+    if (this.initialPlacement === "provisional") this.initialPlacement = "done";
+  }
+
   moveCursor(next: number, options: { scroll?: boolean; select?: boolean } = {}): void {
     const target = Math.max(0, Math.min(next, Math.max(0, this.lines.length - 1)));
     const moved = target !== this.cursor;
-    if (this.initialPlacement === "provisional" && (options.select ?? moved))
-      this.initialPlacement = "done";
+    if (options.select ?? moved) this.confirmSelection();
     if (moved) {
       this.cursorRevision += 1;
       const field = this.lines[this.cursor]?.field;
@@ -413,7 +416,12 @@ export class ItemModel {
     const previous = this.lines;
     const cursorId = previous[this.cursor]?.id;
     const anchorId = this.anchor === null ? undefined : previous[this.anchor]?.id;
-    const range = this.selection();
+    const searching =
+      this.anchor !== null &&
+      this.env.preserveRowPosition &&
+      this.env.controller?.searchingItems(this.env.side);
+    const beforeSearch = searching ? this.searchState?.restore : undefined;
+    const range = this.selection(beforeSearch ? this.searchIndex(beforeSearch) : this.cursor);
     const selectedKeys = range ? previous.slice(range[0], range[1] + 1).map(lineKey) : [];
     for (const [name, override] of this.overrides) {
       if (
@@ -456,8 +464,8 @@ export class ItemModel {
     if (this.anchor !== null) {
       const anchor =
         anchorId === undefined ? -1 : this.lines.findIndex((line) => line.id === anchorId);
-      const head =
-        cursorId === undefined ? -1 : this.lines.findIndex((line) => line.id === cursorId);
+      const headId = beforeSearch?.id ?? cursorId;
+      const head = headId === undefined ? -1 : this.lines.findIndex((line) => line.id === headId);
       const from = Math.min(anchor, head);
       const to = Math.max(anchor, head);
       const same =
@@ -467,7 +475,8 @@ export class ItemModel {
           .slice(from, to + 1)
           .map(lineKey)
           .join("\n") === selectedKeys.join("\n");
-      if (!same) this.exitVisual();
+      if (searching) this.anchor = same ? anchor : null;
+      else if (!same) this.exitVisual();
       else {
         this.anchor = anchor;
         cursor = head;
@@ -558,6 +567,7 @@ export class ItemModel {
   }
 
   enterVisual(): void {
+    this.confirmSelection();
     this.anchor = this.cursor;
     this.env.controller?.update({ mode: "VISUAL LINE" });
     this.env.changed();

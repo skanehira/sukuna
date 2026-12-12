@@ -121,6 +121,17 @@ test("（US-082）幅を変えても状態・回数・開始時刻が揃い、�
       await page.mouse.move(0, 0);
       await expect.poll(async () => (await pane.boundingBox())!.width).toBe(width);
     };
+    await page.keyboard.press("G");
+    const last = list.getByRole("option", { selected: true, name: /決済履歴/ });
+    await expect(last).toBeInViewport({ ratio: 1 });
+    const tail = await rowGeometry(list);
+    await capture(page, "2 段の一覧で最後の作業を選択");
+    for (const width of [504, 368]) {
+      await resize(width);
+      await expect.poll(async () => (await rowGeometry(list)).first).toBe(tail.first);
+      await expect(last).toBeInViewport();
+      if (width === 504) await capture(page, "4 列に広げても同じ行から始まる一覧の末尾");
+    }
     const stock = list.getByRole("option", { name: /在庫の引き当て/ });
     const status = stock.locator(".subagent-status");
     const iconWidth = (await status.locator("svg").boundingBox())!.width;

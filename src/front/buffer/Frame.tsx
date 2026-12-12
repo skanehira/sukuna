@@ -14,6 +14,7 @@ export type FrameProps = {
   active?: boolean;
   columns?: ColumnDef[];
   aside?: ReactNode;
+  preserveCommandFocus?: boolean;
   children: ReactNode;
 };
 
@@ -25,6 +26,7 @@ export function Frame({
   active = false,
   columns,
   aside,
+  preserveCommandFocus = false,
   children,
 }: FrameProps) {
   const controller = useContext(BufferControllerContext);
@@ -33,12 +35,17 @@ export function Frame({
     controller?.snapshot ?? (() => null),
   );
   const selected = state ? state.active === windowId(side) : active;
+  const keepInput = preserveCommandFocus && state?.command != null;
   return (
     <section
       className="flex min-h-0 min-w-0 flex-1 flex-col"
       style={{ containerType: "inline-size" }}
       aria-label={title}
-      onMouseDown={() => controller?.focus(windowId(side))}
+      onMouseDown={(event) => {
+        if (preserveCommandFocus) event.preventDefault();
+        if (!keepInput) controller?.focus(windowId(side));
+      }}
+      onDoubleClickCapture={keepInput ? (event) => event.stopPropagation() : undefined}
     >
       <div
         className={`relative flex h-9 shrink-0 items-center justify-between gap-3 pl-4 pr-2 text-[13px] ${

@@ -109,14 +109,21 @@ export function SubagentList({
   const loaded =
     snapshot.data !== null && session.receivedThrough() >= snapshot.data.conversation.lastSeq;
   const { controller } = session;
-  const button = (action: string, label: string) => {
+  const finishSearch = () => {
+    if (controller.searchingItems("right")) controller.closeCommand();
+  };
+  const button = (action: "view.prev" | "right.close", label: string) => {
     const hint = resolveHints([[action, label]], controller.entries(), controller.actions)[0];
     return (
       <button
         type="button"
         tabIndex={-1}
         className="rounded px-1.5 py-0.5 hover:bg-raised"
-        onClick={() => void controller.run(action)}
+        onClick={() => {
+          finishSearch();
+          if (action === "view.prev") controller.previousRight();
+          else controller.closeRight();
+        }}
       >
         {hint ? <span className="mr-1 font-mono text-ink">{hint[0]}</span> : null}
         {label}
@@ -127,6 +134,7 @@ export function SubagentList({
     <Frame
       title={`サブエージェント: ${title}`}
       side="right"
+      preserveCommandFocus
       heading={
         <span className="subagent-title">
           <span>サブエージェント</span>
@@ -159,6 +167,9 @@ export function SubagentList({
         viewName={subagentListView}
         widthContainer="frame"
         preserveRowPosition
+        focusOnPick={(line) => {
+          if (line.kind === "row") finishSearch();
+        }}
         lines={lines}
         startLine={start}
         initialPosition={count > 0 ? { line: start, pending: !loaded } : undefined}
