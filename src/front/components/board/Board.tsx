@@ -266,7 +266,9 @@ export function Board({
   viewName,
   posKey,
   columns,
+  empty,
 }: {
+  empty?: ReactNode;
   label: string;
   viewName: string;
   posKey: string;
@@ -355,7 +357,7 @@ export function Board({
   return (
     <div
       ref={host}
-      role="listbox"
+      role={empty ? "group" : "listbox"}
       aria-label={label}
       tabIndex={0}
       className="relative min-h-0 flex-1 overflow-auto px-3 pb-6 outline-none"
@@ -369,6 +371,7 @@ export function Board({
         controller?.receiveItemKey(event.nativeEvent, SIDE, viewName, target);
       }}
     >
+      {empty}
       <div className="flex items-start gap-[10px] pt-2">
         {columns.map((column, columnIndex) => (
           <section

@@ -4,7 +4,7 @@ import type { RestoreLookup } from "../../shared/settings/restore-schema";
 import type { Settings } from "../../shared/settings/settings-schema";
 import { BufferController } from "../buffer/controller";
 import { Layout } from "../buffer/Layout";
-import { createRestoreWorkspace } from "../lib/settings-restore";
+import { createRestoreWorkspace, createRestoreMonitor } from "../lib/settings-restore";
 import { createSettingsStore } from "../lib/settings-store";
 import { SettingsPage } from "./settings";
 
@@ -61,11 +61,14 @@ function fixture(storage?: Storage, initialResult: RestoreLookup | null = { stat
     controller,
     store,
     formatTime,
-    post,
-    getResult,
-    schedule,
-    finish: notice,
-    storage,
+    monitor: createRestoreMonitor({
+      formatTime,
+      post,
+      getResult,
+      schedule,
+      finish: notice,
+      storage,
+    }),
   });
   const dispose = restore.start();
   render(
@@ -296,4 +299,53 @@ it("復元で再読込する前後で受付番号を保ち、すでに届いた�
   await act(async () => {});
   expect(later.getResult).not.toHaveBeenCalled();
   act(() => later.dispose());
+});
+
+it("表示先を替えても復元の問い合わせを一度だけ続け、受付番号を再読み込みに残す", async () => {
+  const storage = window.sessionStorage;
+  storage.clear();
+  const f = fixture(storage);
+  await openMenu(f);
+  await act(async () =>
+    f.controller.run("settings.restore-select", { window: "right", view: "backups", line: 0 }),
+  );
+  await act(async () => f.controller.answer(new KeyboardEvent("keydown", { key: "y" })));
+  await waitFor(() => expect(f.restore.restarting.snapshot()).toBe(true));
+  act(() => f.dispose());
+  f.next({ status: "failed", message: "失敗しました。", backupId: "test", at: 10, requestId });
+  await f.tick();
+  f.restore.prepareReload(requestId);
+  expect([
+    f.getResult.mock.calls,
+    f.notice.mock.calls.at(-1),
+    JSON.parse(storage.getItem("sukuna:restore:pending") ?? "null"),
+  ]).toEqual([
+    [[requestId], [requestId]],
+    ["失敗しました。", "error"],
+    { id: requestId, createdAt: 20 },
+  ]);
+  storage.clear();
+});
+
+it("復元の送信中に画面を閉じても、受付前の失敗はタブだけに一度知らせて結果を照会しない", async () => {
+  const f = fixture();
+  await openMenu(f);
+  let reject!: (error: Error) => void;
+  f.post.mockReturnValueOnce(
+    new Promise<string>((_, fail) => {
+      reject = fail;
+    }),
+  );
+  await act(async () =>
+    f.controller.run("settings.restore-select", { window: "right", view: "backups", line: 0 }),
+  );
+  await act(async () => f.controller.answer(new KeyboardEvent("keydown", { key: "y" })));
+  act(() => f.dispose());
+  await act(async () => reject(new Error("バックアップを開けませんでした。")));
+  expect([
+    f.post.mock.calls,
+    f.getResult.mock.calls,
+    f.controller.snapshot().notice,
+    f.notice.mock.calls,
+  ]).toEqual([[["2026-11-26"]], [], null, [["バックアップを開けませんでした。", "error"]]]);
 });

@@ -140,9 +140,12 @@ const progress = {
 async function openApp(
   fetched: (UsageWindows | null)[] = [windows],
   options: Parameters<typeof createConversationWorkspace>[4] = {},
+  workspaceName?: string,
 ) {
   const navigation = createNavigation({ kind: "home" }, () => {});
   const controller = new BufferController({ navigate: navigation.navigate });
+  if (workspaceName)
+    controller.options.workspace = { name: workspaceName, register: () => {}, picker: null };
   const realtime = realtimeStub();
   const workspace = createConversationWorkspace(api, controller, env, () => realtime, options);
   stops.push(workspace.start());
@@ -205,11 +208,11 @@ describe("ステータス行", () => {
 
   it("（US-078）AI が作業中の会話を開くと、作業中の表示がステータスラインの文字列のすぐ右に出て会話のウィンドウの下端には出ず、一覧へ移ると消える", async () => {
     served = { ...snapshot, conversation: { ...snapshot.conversation, runState: "working" } };
-    const { controller } = await openApp([windows], { progress });
+    const { controller } = await openApp([windows], { progress }, "個人開発");
     await act(async () => controller.navigate("/conversations/c"));
     await waitFor(() =>
       expect(status()).toBe(
-        "NORMAL6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8· 考え中…",
+        "NORMAL個人開発6m37s | $3.57 | ctx:15% | 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8· 考え中…",
       ),
     );
     const conversation = screen.getByRole("region", { name: "会話: 決済" });
@@ -220,7 +223,7 @@ describe("ステータス行", () => {
 
     await act(async () => controller.navigate("/"));
 
-    await waitFor(() => expect(status()).toBe("NORMAL7d:78% →12/6 16:00"));
+    await waitFor(() => expect(status()).toBe("NORMAL個人開発7d:78% →12/6 16:00"));
     expect(shown).toEqual({ statusLine: "· 考え中…", conversation: null });
   });
 

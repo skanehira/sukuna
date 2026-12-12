@@ -76,6 +76,7 @@ export const serverMessageSchema = z
           conversation_ids: z.array(z.string()).optional(),
           issue_ids: z.array(z.string()).optional(),
           project_ids: z.array(z.string()).optional(),
+          membership_changed: z.boolean().optional(),
         }),
       }),
       z.object({

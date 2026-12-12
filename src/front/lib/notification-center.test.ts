@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import type { NotificationItem } from "../../shared/inbox/notification";
 import { ManualClock } from "../../test/manual-clock";
-import { createNotificationCenter, formatNotificationTime } from "./notifications";
+import { createNotificationCenter, formatNotificationTime, type CenterItem } from "./notifications";
 
 const item = (id: string, minute: number, url: string | null = `/conversations/${id}`) =>
   ({
@@ -357,4 +357,129 @@ it.each([
   { label: "去年以前", at: new Date(2025, 11, 4, 15, 56).getTime(), text: "2025/12/04 15:56" },
 ])("$label に作った通知の時刻は $text と書く", ({ at, text }) => {
   expect(formatNotificationTime(at, new Date(2026, 11, 6, 16, 0).getTime())).toBe(text);
+});
+
+it("PC では新着の ID が表示先の一覧にもある場合だけ、その一覧の本文を一度バナーに出す", async () => {
+  let list = [item("old", 0)];
+  const center = createNotificationCenter({
+    api: { list: async () => list, dismiss: async () => {} },
+    scoped: true,
+    report: () => {},
+    schedule: () => () => {},
+    now: () => 0,
+    id: () => "id",
+  });
+  const receive = async (id: string) => {
+    const updated = new Promise<void>((resolve) => {
+      const stop = center.subscribe(() => {
+        stop();
+        resolve();
+      });
+    });
+    center.receive({
+      topic: "app",
+      seq: 1,
+      type: "notification",
+      payload: { ...item(id, 2), body: "配信の本文" },
+    });
+    await updated;
+  };
+  await receive("hidden");
+  expect([center.snapshot().items, center.snapshot().banner]).toEqual([list, null]);
+  list = [item("new", 1), ...list];
+  await receive("new");
+  expect(center.snapshot().banner).toEqual(item("new", 1));
+  center.collapse();
+  await receive("new");
+  expect(center.snapshot().mode).toBe("hidden");
+});
+
+it("タブの更新通知は共通で、確定事項の案は元の所属だけに残し、戻ってもバナーを再生しない", () => {
+  const locals = new Map<string, CenterItem>();
+  let count = 0;
+  function open(id: string) {
+    return createNotificationCenter({
+      locals,
+      workspaceId: id,
+      api: { list: async () => [], dismiss: async () => {} },
+      schedule: () => () => {},
+      now: () => 0,
+      report: () => {},
+      id: () => String(++count),
+    });
+  }
+  const first = open("a");
+  const content = { title: "案", body: "本文", level: "info", url: null } as const;
+  first.addLocal("proposal", content);
+  first.addLocal("update", { ...content, title: "更新" });
+  const other = open("b");
+  expect(other.snapshot().items.map((i) => i.title)).toEqual(["更新"]);
+  other.dismiss(other.snapshot().items[0]!.id);
+  const back = open("a");
+  expect([back.snapshot().items.map((i) => i.title), back.snapshot().mode]).toEqual([
+    ["案"],
+    "hidden",
+  ]);
+});
+
+it("別タブでプロジェクトが移ったら、確定事項の案は移動先だけで復元する", async () => {
+  const locals = new Map<string, CenterItem>();
+  function open(workspaceId: string, projectIds: string[]) {
+    return createNotificationCenter({
+      locals,
+      workspaceId,
+      projectIds,
+      api: { list: async () => [], dismiss: async () => {} },
+      schedule: () => () => {},
+      now: () => 0,
+      report: () => {},
+      id: () => "n",
+    });
+  }
+  const first = open("a", ["p"]);
+  first.addLocal("proposal", { title: "案", body: "本文", level: "info", url: null }, "p");
+  const previous = open("a", []);
+  const next = open("b", ["p"]);
+  expect([previous.snapshot().items, next.snapshot().items]).toEqual([[], first.snapshot().items]);
+  const projects: string[] = [];
+  const waiting = open("b", projects);
+  projects.push("p");
+  await waiting.reload();
+  expect([waiting.snapshot().items, waiting.snapshot().banner]).toEqual([
+    first.snapshot().items,
+    null,
+  ]);
+});
+
+it("PC で通知の消去に失敗したら所属を再確認し、別端末で消したカードを戻さない", async () => {
+  const list = vi.fn(async () => [item("moved", 1), item("removed", 2), item("kept", 3)]);
+  let fail!: (reason: Error) => void;
+  const dismiss = new Promise<void>((_, reject) => {
+    fail = reject;
+  });
+  const report = vi.fn();
+  const center = createNotificationCenter({
+    scoped: true,
+    api: { list, dismiss: () => dismiss },
+    report,
+    now: () => 0,
+    schedule: () => () => {},
+    id: () => "id",
+  });
+  await center.reload();
+  const pending = center.dismissAll();
+  center.receive({
+    topic: "app",
+    seq: 1,
+    type: "notification_dismissed",
+    payload: { ids: ["removed"] },
+  });
+  list.mockResolvedValue([item("removed", 2), item("kept", 3)]);
+  fail(new Error("保存失敗"));
+  await pending;
+  expect([center.snapshot().items, center.snapshot().banner, report.mock.calls]).toEqual([
+    [item("kept", 3)],
+    null,
+    [["保存失敗"]],
+  ]);
 });

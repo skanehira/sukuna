@@ -3,16 +3,16 @@ import { afterEach, expect, it } from "vite-plus/test";
 import { App } from "../App";
 import { BufferController } from "../buffer/controller";
 import { ItemWindow } from "../items/ItemWindow";
+import { createWorkspaceStore } from "../lib/workspaces/store";
 import { createMessages } from "./messages";
-import { registerMessagesCommand, renderMessagesRight } from "./MessagesWindow";
+import { attachScreenMessages, renderMessagesRight } from "./MessagesWindow";
 
 afterEach(() => cleanup());
 
-function mount() {
+function mount(note?: string) {
   let now = new Date(2026, 11, 6, 15, 56, 7).getTime();
-  const messages = createMessages(() => now);
-  const controller = new BufferController({ notify: messages.record });
-  const stop = registerMessagesCommand(controller, messages);
+  const controller = new BufferController();
+  const { messages, stop } = attachScreenMessages(controller, () => now, note);
   render(
     <App
       controller={controller}
@@ -137,4 +137,63 @@ it.each([
   for (let index = 1; index <= count; index += 1) messages.record(`メッセージ ${index}`, "info");
   const texts = messages.snapshot().map(({ text }) => text);
   expect([texts.length, texts[0]]).toEqual([100, first]);
+});
+
+it("表示先を切り替えた後の :messages は現在の画面で出したメッセージだけを並べる", async () => {
+  const a = { id: "A", name: "仕事", projectIds: [] };
+  let current: ReturnType<typeof mount>;
+  const store = createWorkspaceStore({
+    storage: { getItem: () => "A", setItem: () => {} },
+    api: {
+      list: async () => [a, { id: "B", name: "個人", projectIds: [] }],
+      create: async () => a,
+      contains: async () => false,
+      homeTerminal: async () => false,
+    },
+    display: (next) => {
+      if (next) current = mount(next.note);
+      else {
+        current.stop();
+        cleanup();
+      }
+    },
+  });
+  await store.open("/");
+  act(() => current.controller.notify("仕事のメッセージ"));
+  await store.select("B");
+  act(() => current.controller.notify("個人のメッセージ"));
+  await act(async () => current.controller.command("messages"));
+  expect(
+    within(screen.getByRole("region", { name: "メッセージ" })).getByRole("listbox").textContent,
+  ).toBe("15:56:07  個人のメッセージ");
+});
+
+it("登録後に所属の配信を受けても注意の文は次の操作まで残り、その後は履歴だけに一度残る", async () => {
+  const space = { id: "A", name: "仕事", projectIds: ["p"] };
+  const note = "リポジトリの最上位のパスで登録しました";
+  let current: ReturnType<typeof mount>;
+  const store = createWorkspaceStore({
+    storage: { getItem: () => "A", setItem: () => {} },
+    api: {
+      list: async () => [space],
+      create: async () => space,
+      contains: async () => false,
+      homeTerminal: async () => false,
+    },
+    display: (next) => {
+      current?.stop();
+      cleanup();
+      if (next) current = mount(next.note);
+    },
+  });
+  await store.open("/");
+  await store.save("A", async () => ({ project: "p", note }));
+  await store.receive({ topic: "inbox", seq: 1, type: "changed", payload: { project_ids: ["p"] } });
+  expect(current!.line()?.textContent).toBe(note);
+  current!.press("j");
+  await store.refresh();
+  expect([current!.line(), current!.messages.snapshot().map(({ text }) => text)]).toEqual([
+    null,
+    [note],
+  ]);
 });

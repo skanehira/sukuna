@@ -40,6 +40,7 @@ export function useProjectDetails(api: ProjectSettingsApi, id: string | undefine
   );
   const apply = useCallback(
     async (id: string, incoming: ProjectDetailsResult, confirmsProvider = false) => {
+      if (!api.active()) return;
       const before = modelSelectionScope(currentDetails(id));
       await mutate<ProjectDetails>(
         projectKey(id),
@@ -68,11 +69,12 @@ export function useProjectDetails(api: ProjectSettingsApi, id: string | undefine
         previous.release();
       }
     },
-    [cache, currentDetails, mutate],
+    [api, cache, currentDetails, mutate],
   );
 
   const refresh = useCallback(
     async (id: string, purpose: "confirm-provider" | "display-settings" = "confirm-provider") => {
+      if (!api.active()) return;
       const byProject = confirmations.get(cache) ?? new Map<string, PendingConfirmation>();
       confirmations.set(cache, byProject);
       let pending: PendingConfirmation | undefined;
@@ -112,16 +114,23 @@ export function useProjectDetails(api: ProjectSettingsApi, id: string | undefine
     async (id: string, request: ProjectPatchRequest, editScope?: string) => {
       if (request.model !== undefined && request.provider === undefined) {
         const selected = currentDetails(id);
-        if (!selected?.project || editScope !== modelSelectionScope(selected)) return;
+        if (!api.active() || !selected?.project || editScope !== modelSelectionScope(selected))
+          return;
         if (!confirmations.get(cache)?.has(id) && selected.modelConfirmationFailed)
           void refresh(id);
         const byProject = confirmations.get(cache);
         for (let pending = byProject?.get(id); pending; pending = byProject?.get(id)) {
           await pending.change.wait;
-          if (editScope !== modelSelectionScope(currentDetails(id))) return;
+          if (!api.active() || editScope !== modelSelectionScope(currentDetails(id))) return;
         }
         const confirmed = currentDetails(id);
-        if (!confirmed?.project || editScope !== modelSelectionScope(confirmed)) return;
+        if (
+          !api.active() ||
+          !confirmed?.project ||
+          confirmed.modelConfirmationFailed ||
+          editScope !== modelSelectionScope(confirmed)
+        )
+          return;
         request = { ...request, expectedProvider: selected.project.provider };
       }
       let saved: ProjectSettings;

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore, useState } from "react";
 // oxlint-disable-next-line no-restricted-imports -- バッファの操作と配信の購読を画面の表示期間に登録する
 import { useEffect } from "react";
 import useSWR from "swr";
@@ -11,7 +11,7 @@ import type { LineInfo, SaveField } from "../../buffer/line";
 import type { InboxStore } from "../../lib/inbox-store";
 import type { ProjectSettingsApi } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
-import { createPathCompletion } from "./path-completion";
+import type { WorkspaceStore } from "../../lib/workspaces/store";
 import { useInitialProjectDetails, useProjectDetails } from "./project-details";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
@@ -27,6 +27,7 @@ const importTitle = "GitHub の issue を下書きとして取り込む";
 const usageTitle = "利用量を見る";
 
 export type ProjectSectionOptions = {
+  workspaces: WorkspaceStore;
   api: ProjectSettingsApi;
   projects: InboxStore["projects"];
   subscribeInbox: (receive: (message?: ServerMessage) => void) => () => void;
@@ -109,9 +110,30 @@ function fieldLines(project: ProjectSettings, models: ModelChoices): LineInfo[] 
   });
 }
 
-function projectLines(project: ProjectSettings, models: ModelChoices): LineInfo[] {
+function projectLines(
+  project: ProjectSettings,
+  models: ModelChoices,
+  workspaces: ReturnType<WorkspaceStore["snapshot"]>,
+  store: WorkspaceStore,
+): LineInfo[] {
   return [
     { kind: "heading", id: "settings.project", text: `プロジェクト ${project.name}` },
+    {
+      kind: "field",
+      id: "settings.project.workspace",
+      text: "ワークスペース",
+      colDef: "settings",
+      field: {
+        label: "ワークスペース",
+        name: "workspace:" + project.id,
+        canEdit: () => !store.saving(),
+        type: "choice",
+        value: workspaces.selected?.id ?? "",
+        valueFromServer: true,
+        options: workspaces.spaces.map((space) => ({ value: space.id, label: space.name })),
+        editable: true,
+      },
+    },
     ...fieldLines(project, models),
     menu(
       forProject(projectFlowAction, project.id),
@@ -254,7 +276,9 @@ export function useProjectSection(
   selectedId: string | null,
   { id, index, details }: ReturnType<typeof useProjectSelection>,
 ): ProjectSection {
-  const { api, projects, subscribeInbox } = options;
+  const { api, projects, subscribeInbox, workspaces } = options;
+  const membership = useSyncExternalStore(workspaces.subscribe, workspaces.snapshot);
+  const [operation] = useState(() => workspaces.operation());
   const settings = useSyncExternalStore(store.subscribe, store.snapshot);
   const { data, error, modelEditScope, refresh: refreshProject, update: updateProject } = details;
   useInitialProjectDetails(id, refreshProject);
@@ -306,35 +330,11 @@ export function useProjectSection(
         views: ["settings"],
         run,
       });
-    const opening = controller.screenOpening();
     const remove = [
       act(flowAction, flowLabel(settings.flowPaused), () =>
         setGlobalFlowPaused(api, store, !settings.flowPaused),
       ),
-      act(registerAction, registerTitle, () =>
-        controller.openPrompt({
-          label: "プロジェクトのパス",
-          target: "Git リポジトリ",
-          verb: "登録する",
-          singleLine: true,
-          completion: createPathCompletion(api.pathCandidates),
-          async submit(path) {
-            const promptId = controller.snapshot().promptId;
-            const result = await api.register(path);
-            if (result.notes.length) controller.notify(result.notes.join(" / "));
-            await projects.refresh();
-            const current = controller.snapshot();
-            if (
-              controller.screenOpening() === opening &&
-              current.prompt &&
-              current.promptId === promptId &&
-              controller.promptText() === path
-            )
-              await controller.navigate(projectSettingsUrl(result.project.id));
-          },
-          close() {},
-        }),
-      ),
+      act(registerAction, registerTitle, () => controller.options.workspace?.register()),
     ];
     if (project) {
       const { id } = project;
@@ -372,6 +372,22 @@ export function useProjectSection(
 
   const saveField = useCallback<SaveField>(
     async (name, value, editScope) => {
+      if (name.startsWith("workspace:")) {
+        const id = name.slice("workspace:".length);
+        const current = membership.selected;
+        if (typeof value !== "string" || !current?.projectIds.includes(id) || value === current.id)
+          return;
+        const sent = await workspaces.save(
+          value,
+          async () => {
+            await api.update(id, { workspaceId: value, expectedWorkspaceId: current.id });
+            return id;
+          },
+          operation,
+        );
+        if (!sent) throw new Error("登録か移動の保存中です。保存後にもう一度お試しください。");
+        return;
+      }
       const target = projectPatch(name, value);
       if (!target) return;
       const { id, patch } = target;
@@ -391,7 +407,7 @@ export function useProjectSection(
         saving.delete(id);
       }
     },
-    [api, projects, selectedId, updateProject],
+    [api, projects, selectedId, updateProject, workspaces, operation, membership.selected],
   );
 
   const listingError = index.error?.message;
@@ -413,14 +429,19 @@ export function useProjectSection(
         ]
       : undefined,
     projectLines: project
-      ? projectLines(project, {
-          entries: modelError ? undefined : models?.models,
-          confirmationFailed: data?.modelConfirmationFailed ?? false,
-          editScope: modelEditScope,
-          error: modelListError,
-          refresh: () => void refreshModels().catch(() => undefined),
-          canEdit: () => !savingModelSettings.get(api)?.has(project.id),
-        })
+      ? projectLines(
+          project,
+          {
+            entries: modelError ? undefined : models?.models,
+            confirmationFailed: data?.modelConfirmationFailed ?? false,
+            editScope: modelEditScope,
+            error: modelListError,
+            refresh: () => void refreshModels().catch(() => undefined),
+            canEdit: () => !savingModelSettings.get(api)?.has(project.id),
+          },
+          membership,
+          workspaces,
+        )
       : waiting
         ? [{ kind: "skeleton", text: "プロジェクトを読み込み中" }]
         : [

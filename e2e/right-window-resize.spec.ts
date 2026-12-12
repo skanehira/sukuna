@@ -60,7 +60,7 @@ test.describe("末尾の近くまで読んだ右のウィンドウ", () => {
   test.use({ viewport: { width: 1440, height: 210 } });
 
   test("境目をドラッグして広げると、先頭に見えていた行が同じ位置に残る", async ({ page }) => {
-    await page.goto("/conversations/e2e-work-monitor");
+    await page.goto("/conversations/00000000000000000000000101");
     await expect(page.getByRole("region", { name: /^会話: / }).getByRole("textbox")).toBeFocused();
     await page.keyboard.press(" ");
     await page.keyboard.press("t");

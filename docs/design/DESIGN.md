@@ -563,6 +563,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - 利用枠の状態を知らせるイベントは、使用率が閾値を超えたときにしか届かない。ステータス行に使用率を常に出すため、Agent SDK の実験的な利用量の問い合わせを使う。予告なく変わる関数なので、失敗しても値の更新が止まるだけで済むように作る (`features/status-line.md`「利用枠の取り方」、PoC `status-line-sources`)
 - ブラウザと Node.js の `setTimeout` は、2^31-1 ms (約 24.8 日) を超える待ちを渡すと、すぐに起きる。遠い時刻を待つタイマーは、待ちを 2^31-1 ms で切り、起きたら残りの待ちで仕掛け直す ([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout#maximum_delay_value)、[Node.js](https://nodejs.org/api/timers.html#settimeoutcallback-delay-args))
 - React の StrictMode は、開発時に Effect の生成と破棄を追加で繰り返す。入力欄を閉じて本文を返す処理は、終了操作・画面移動・欄の差し替えで行う。エディターの破棄は、入力欄の終了として扱わない ([React 公式ドキュメント](https://react.dev/reference/react/StrictMode#fixing-bugs-found-by-re-running-effects-in-development))
+- SWR では、キャッシュを提供する部品を外した後に、そのキャッシュの `mutate` を呼ぶと例外が起きる。ワークスペースを切り替えた後に元の設定の応答が届いたら、キャッシュを更新せずに捨てる
 - SWR は同じキーへの再訪で、前に取得した画面を先に出してから読み直す。既定では、2 秒以内の再訪で読み直しも省く。開いた時点の状態で会話の位置を決める画面は、開くたびに再取得し、その初回取得の成功後に一度だけ位置を決める。開き直しで初めの形に戻す表示の状態 (ツールの結果の開閉など) は、画面を読み込む関数でも、その状態を表示する部品の描画の中でも戻さない。画面を離れるとき (右のウィンドウでは、表示がほかに替わったとき) に戻す ([SWR 公式ドキュメント](https://swr.vercel.app/docs/api#options))
 - SWR 2.5.1 は、キャッシュプロバイダーを作った `SWRConfig` が外れると、更新に必要な管理情報を破棄する。設定画面を離れたあとに届く保存や配信の結果を反映するため、プロジェクトの設定にはアプリ全体のキャッシュプロバイダーを使う。設定画面の読み込みとモデル一覧のキャッシュは、開くたびに作る ([SWR の公式ドキュメント](https://swr.vercel.app/ja/docs/advanced/cache))
 - CodeMirror のエディターの状態は、開くときに 1 度だけ作る。追記と行の書き換えは transaction の dispatch で行い、状態を作り直さない。読み取り専用は、追記用の印が付いた transaction だけを通す形で作る (PoC `codemirror-vim-buffer`)
@@ -593,6 +594,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - `vp dev` では、Hono の WebSocket の部品が使えない。WebSocket は `ws` の受け口を 1 つ作り、開発と本番の両方から同じものを呼ぶ (PoC `vite-plus-node-stack`)
 - `vp dev` のデータベースの接続・配信・WebSocket の受け口は、プロセスに 1 つのモジュールで持つ。HTTP ハンドラだけの HMR では、既存の接続と端末を保つ。`src/server/runtime.ts` やその依存を変更したときは、開発サーバーを再起動する。モジュールの再評価で接続の状態が失われるためである
 - Vite+ は SSR のモジュールローダーを閉じたあとに `closeServer` を呼ぶ。起動時に WebSocket の受け口と共有した端末の管理先を閉じ、ジョブの終了を待つ。`SIGINT` でも開発サーバーの終了処理を呼ぶ
+- Chromium では、接続中の WebSocket を閉じると警告が出る。表示先を切り替えた時点で接続中なら、接続した直後に購読せずに閉じる
 - ブラウザの WebSocket API は、制御フレームの Ping/Pong を公開しない。死活確認は `app` の `ping` メッセージで行う。形と間隔は `features/runtime.md`「配信」に従う (WHATWG WebSockets「Ping and Pong frames」)
 - SQLite の `PRAGMA journal_mode = WAL` はファイルに残るが、`busy_timeout` と `foreign_keys` は接続ごとの設定である。`journal_mode` と `foreign_keys` はトランザクションの中では変えられない。接続を開いた直後に 3 つとも設定する
 - ロックファイルの PID を読んでから削除する間には、別のプロセスが同じパスを取得できる。読み直すだけではこの競合を防げない。ファイルの作成・確認・削除を OS の排他の中で行う手順は `features/operations.md`「データベースのロック」に従う

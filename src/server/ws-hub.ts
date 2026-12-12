@@ -93,8 +93,8 @@ export class WsHub {
   async withdrawNotifications(target: NotificationWithdrawal): Promise<void> {
     await this.notifications?.withdraw(target);
   }
-  listNotifications(limit: number): NotificationItem[] {
-    return this.notifications?.list(limit) ?? [];
+  listNotifications(limit: number, workspaceId?: string): NotificationItem[] {
+    return this.notifications?.list(limit, workspaceId) ?? [];
   }
   dismissNotifications(ids: string[]): string[] {
     return this.notifications?.dismiss(ids) ?? [];
@@ -220,12 +220,22 @@ export class WsHub {
       subscription.after = record.seq;
     }
   }
-  inbox(conversationIds: string[] = [], issueIds: string[] = [], projectIds: string[] = []): void {
+  inbox(
+    conversationIds: string[] = [],
+    issueIds: string[] = [],
+    projectIds: string[] = [],
+    membershipChanged?: boolean,
+  ): void {
     this.publish({
       topic: "inbox",
       seq: ++this.seq,
       type: "changed",
-      payload: { conversation_ids: conversationIds, issue_ids: issueIds, project_ids: projectIds },
+      payload: {
+        conversation_ids: conversationIds,
+        issue_ids: issueIds,
+        project_ids: projectIds,
+        ...(membershipChanged === undefined ? {} : { membership_changed: membershipChanged }),
+      },
     });
     this.updateNotifications(() => {
       if (projectIds.length === 0) {
@@ -292,7 +302,7 @@ export class WsHub {
       });
     return row;
   }
-  notice(notice: RunnerNotice): void {
+  notice(notice: RunnerNotice, membershipChanged?: boolean): void {
     if (notice.kind === "conversation") {
       const topic = `conversation:${notice.conversation_id}`;
       for (const [client, c] of this.clients) {
@@ -333,7 +343,7 @@ export class WsHub {
       this.publish({ topic, seq: notice.seq, type: "changed", payload: {} });
       this.inbox([], [notice.issue_id], [notice.project_id]);
     } else if (notice.kind === "project") {
-      this.inbox([], [], [notice.project_id]);
+      this.inbox([], [], [notice.project_id], membershipChanged);
       if (this.providersKey !== readUsageProviders(this.database).join())
         this.usageWindowsChanged();
     } else if (notice.kind === "conversation_auto_closed")

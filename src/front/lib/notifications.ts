@@ -17,7 +17,7 @@ export function createBrowserNotifications(deps: { title(value: string): void })
 }
 
 export type LocalNotification = "update" | "proposal" | "restore";
-export type CenterItem = NotificationItem & { local?: LocalNotification };
+export type CenterItem = NotificationItem & { local?: LocalNotification; projectId?: string };
 export type HeaderButton = "collapse" | "dismiss-all";
 export type CenterMode = "hidden" | "banner" | "open";
 export type CenterSnapshot = {
@@ -64,14 +64,25 @@ const newestFirst = (a: CenterItem, b: CenterItem) =>
   b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id);
 
 export function createNotificationCenter(deps: {
+  scoped?: boolean;
+  locals?: Map<string, CenterItem>;
+  workspaceId?: string;
+  projectIds?: string[];
   api: { list(): Promise<NotificationItem[]>; dismiss(ids: string[]): Promise<void> };
   report(message: string): void;
   schedule(callback: () => void, ms: number): () => void;
   now(): number;
   id(): string;
 }) {
+  const localKey = (type: LocalNotification, projectId?: string) =>
+    type === "proposal" ? "proposal:" + (projectId ?? deps.workspaceId) : type;
+  const restored = () =>
+    [...(deps.locals ?? [])].flatMap(([key, item]) => {
+      if (item.projectId) return deps.projectIds?.includes(item.projectId) ? [item] : [];
+      return item.local && key === localKey(item.local) ? [item] : [];
+    });
   let state: CenterSnapshot = {
-    items: [],
+    items: restored().sort(newestFirst),
     mode: "hidden",
     banner: null,
     cursor: "collapse",
@@ -84,6 +95,9 @@ export function createNotificationCenter(deps: {
   let hovered = false;
   let visible = true;
   let loads = 0;
+  const incoming = new Set<string>();
+  const dismissing = new Set<string>();
+  const dismissed = new Set<string>();
   const reloading = new Set<{ added: Set<string>; removed: Set<string> }>();
 
   const update = (patch: Partial<CenterSnapshot>) => {
@@ -146,6 +160,9 @@ export function createNotificationCenter(deps: {
     if (state.mode !== "open") showBanner(item);
   };
   const remove = (ids: readonly string[]) => {
+    deps.locals?.forEach((item, key) => {
+      if (ids.includes(item.id)) deps.locals?.delete(key);
+    });
     reloading.forEach(({ removed }) => ids.forEach((id) => removed.add(id)));
     setItems(state.items.filter(({ id }) => !ids.includes(id)));
   };
@@ -160,10 +177,18 @@ export function createNotificationCenter(deps: {
     const server = items.filter(({ local }) => local === undefined);
     remove(items.map(({ id }) => id));
     if (server.length === 0) return Promise.resolve(true);
-    return deps.api.dismiss(server.map(({ id }) => id)).then(
-      () => true,
-      (error: unknown) => {
-        restore(server);
+    const ids = server.map(({ id }) => id);
+    ids.forEach((id) => dismissing.add(id));
+    return deps.api.dismiss(ids).then(
+      () => {
+        ids.forEach((id) => dismissing.delete(id));
+        if (deps.scoped) remove(ids);
+        return true;
+      },
+      async (error: unknown) => {
+        ids.forEach((id) => dismissing.delete(id));
+        if (deps.scoped) await reload();
+        else restore(server);
         deps.report(error instanceof Error ? error.message : "通知を消せませんでした。");
         return false;
       },
@@ -171,22 +196,35 @@ export function createNotificationCenter(deps: {
   };
   const reload = async () => {
     const load = ++loads;
+    const existing = new Set(state.items.map((item) => item.id));
     const changes = { added: new Set<string>(), removed: new Set<string>() };
     reloading.add(changes);
     try {
       const items = await deps.api.list();
       if (load !== loads) return;
+      const listed = new Set(items.map((item) => item.id));
+      for (const id of dismissed) if (!listed.has(id)) dismissed.delete(id);
       const kept = state.items.filter(
         ({ id, local }) => local !== undefined || changes.added.has(id),
       );
       setItems([
         ...items.filter(
-          ({ id }) => !changes.removed.has(id) && !kept.some((item) => item.id === id),
+          ({ id }) =>
+            (!deps.scoped || (!dismissing.has(id) && !dismissed.has(id))) &&
+            !changes.removed.has(id) &&
+            !kept.some((item) => item.id === id),
         ),
         ...kept,
+        ...restored().filter((local) => !kept.some((item) => item.id === local.id)),
       ]);
+      const fresh = state.items.find((item) => incoming.has(item.id) && !existing.has(item.id));
+      incoming.clear();
+      if (fresh && state.mode !== "open") showBanner(fresh);
     } catch {
-      if (load === loads) deps.report(LOAD_FAILURE);
+      if (load === loads) {
+        incoming.clear();
+        deps.report(LOAD_FAILURE);
+      }
     } finally {
       reloading.delete(changes);
     }
@@ -210,27 +248,45 @@ export function createNotificationCenter(deps: {
       return () => {
         stop();
         stopCounting();
+        loads++;
+        incoming.clear();
       };
     },
     reload,
     receive: (message: ServerMessage) => {
       if (message.topic !== "app") return;
-      if (message.type === "notification") add(message.payload);
-      else if (message.type === "notification_dismissed") remove(message.payload.ids);
+      if (message.type === "notification") {
+        if (deps.scoped) {
+          incoming.add(message.payload.id);
+          void reload();
+          return;
+        }
+        add(message.payload);
+      } else if (message.type === "notification_dismissed") {
+        if (deps.scoped)
+          message.payload.ids.forEach((id) => {
+            if (dismissing.has(id)) dismissed.add(id);
+          });
+        remove(message.payload.ids);
+      }
     },
     addLocal: (
       local: LocalNotification,
       content: Pick<NotificationItem, "title" | "body" | "level" | "url">,
+      projectId?: string,
     ) => {
       const previous = state.items.filter((item) => item.local === local).map(({ id }) => id);
       if (previous.length) remove(previous);
-      add({
+      const item: CenterItem = {
         id: "local-" + deps.id(),
         kind: "alert",
         created_at: new Date(deps.now()).toISOString(),
         local,
         ...content,
-      });
+        ...(projectId ? { projectId } : {}),
+      };
+      deps.locals?.set(localKey(local, projectId), item);
+      add(item);
     },
     open: () => {
       stopCounting();

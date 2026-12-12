@@ -7,8 +7,8 @@ import { databasePath } from "./database-path";
 test.use({ viewport: { width: 1440, height: 900 } });
 const project = "history-e2e-project";
 const otherProject = "history-e2e-other-project";
-const first = "history-e2e-first";
-const target = "history-e2e-target";
+const first = "00000000000000000000000105";
+const target = "00000000000000000000000106";
 const otherFile = "AGENTS.md";
 const fileName = "README.md";
 test.beforeAll(() => {
@@ -104,7 +104,7 @@ for (const { side, scenario } of cases) {
         drafts.set(url.pathname.split("/")[3], draft);
         return route.fulfill({ json: { draft, applied: true } });
       }
-      if (/^\/api\/conversations\/history-e2e-(first|target)\/commands$/.test(url.pathname))
+      if ([first, target].some((id) => url.pathname === "/api/conversations/" + id + "/commands"))
         return route.fulfill({ json: { commands: [], loading: false } });
       if (url.pathname === `/api/conversations/${first}/files`)
         return route.fulfill({
@@ -117,7 +117,7 @@ for (const { side, scenario } of cases) {
           json: { path: url.searchParams.get("path"), kind: "text", size: 6, content: "# 説明" },
         });
       const match = url.pathname.match(
-        /^\/api\/conversations\/(history-e2e-first|history-e2e-target)(\/events)?$/,
+        new RegExp("^/api/conversations/(" + first + "|" + target + ")(/events)?$"),
       );
       if (!match) return route.continue();
       if (match[2])
@@ -215,7 +215,9 @@ for (const { side, scenario } of cases) {
     });
     let recovered = scenario !== "failed";
     await page.route(
-      side === "tree" ? "**/api/projects" : `**/api/conversations/${first}/files`,
+      side === "tree"
+        ? (url) => url.pathname === "/api/projects"
+        : `**/api/conversations/${first}/files`,
       async (route) => {
         requested();
         await gate;

@@ -30,7 +30,7 @@ export function createProjectRepository(database: () => OpenedDatabase): Project
         .where(eq(projects.id, id))
         .returning()
         .get(),
-    settings({ removedAt: _removedAt, ...project }) {
+    settings({ removedAt: _removedAt, workspaceId: _workspaceId, ...project }) {
       const { db, sqlite } = database();
       return {
         ...project,

@@ -71,7 +71,7 @@ export interface NotificationRepository {
   dismissProject(id: string, at: number): string[];
   withdrawalGroups(target: NotificationWithdrawal): ReadonlyMap<string, string[]>;
   dismissIds(ids: string[], at: number): string[];
-  list(limit: number, ids?: readonly string[]): NotificationRow[];
+  list(limit: number, ids?: readonly string[], workspaceId?: string): NotificationRow[];
   insertAlert(record: AlertRecord, since: number): boolean;
   subject(target: NotificationTarget): NotificationSubject | undefined;
 }

@@ -57,7 +57,7 @@ function createDevApp({
       repository: createInboxRepository(() => getDatabase().db),
       resetTime: formatResetTime,
       notifications: {
-        list: (limit) => getWsHub().listNotifications(limit),
+        list: (limit, workspaceId) => getWsHub().listNotifications(limit, workspaceId),
         dismiss: (ids) => getWsHub().dismissNotifications(ids),
       },
     },
@@ -97,7 +97,10 @@ function createDevApp({
     ),
     projects: createProjectDependencies(getDatabase, {
       runner: getRunnerLink,
-      changed: (id) => getWsHub().notice({ kind: "project", project_id: id }),
+      changed: (id, membershipChanged) =>
+        getWsHub().notice({ kind: "project", project_id: id }, membershipChanged),
+      workspaceCreated: () => getWsHub().inbox(),
+      terminals: getPtySessions,
       notifications: {
         dismissProject: (id, at) => getWsHub().projectRemoved(id, at),
         restoreProject: (id) => getWsHub().projectRestored(id),
@@ -105,7 +108,7 @@ function createDevApp({
     }),
     worktrees: createWorktreeDependencies(getDatabase, {
       terminals: getPtySessions(),
-      inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds),
+      inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds, false),
     }),
     recap: createRecapDependencies(
       () => getDatabase().db,

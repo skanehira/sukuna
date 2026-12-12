@@ -476,8 +476,9 @@ export function PromptEditor({
           consumed = true;
           void controller.movePrompt(token === "<Up>" ? "prev" : "next", view.state.doc.toString());
         }
-      } else if (token === "<Tab>") {
+      } else if (token === "<Tab>" || (spec.tab && event.key === "Tab")) {
         consumed = true;
+        spec.tab?.(event.shiftKey);
       } else if (token === "<C-v>" && state?.insertMode && controller.options.clipboard?.mac) {
         consumed = true;
         void pasteClipboard(controller.options.clipboard, {

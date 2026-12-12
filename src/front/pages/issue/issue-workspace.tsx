@@ -14,7 +14,6 @@ import { IssuePage } from "./issue-page";
 import type { IssueDesign } from "./design-view";
 import type { PrReviewServices } from "./pr-view";
 
-const lastProjectKey = "sukuna:issue:last-project";
 const newIssueView = "issue-new";
 
 export function createIssueWorkspace({
@@ -22,6 +21,7 @@ export function createIssueWorkspace({
   api,
   design,
   storage,
+  workspaceId,
   id,
   subscribe,
   schedule,
@@ -37,6 +37,7 @@ export function createIssueWorkspace({
   api: IssueApi;
   design?: IssueDesign;
   storage: IssueTabStorage;
+  workspaceId?: string;
   id: () => string;
   subscribe: LifecycleFeed;
   schedule: (run: () => void, ms: number) => () => void;
@@ -48,6 +49,7 @@ export function createIssueWorkspace({
   refreshListings: (projectId: string) => void;
   prReview?: PrReviewServices;
 }) {
+  const lastProjectKey = "sukuna:issue:last-project" + (workspaceId ? ":" + workspaceId : "");
   const drafts = new Map<string, IssueDraft>();
   const draftFor = (projectId: string, positionKey: string): IssueDraft => {
     const key = JSON.stringify([projectId, positionKey]);

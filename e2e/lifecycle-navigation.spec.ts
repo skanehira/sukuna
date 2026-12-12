@@ -3,7 +3,7 @@ import Database from "better-sqlite3";
 import { capture } from "./evidence";
 import { databasePath } from "./database-path";
 
-const id = "lifecycle-e2e-chat";
+const id = "00000000000000000000000102";
 const title = "締めくくりを試す在庫の相談";
 const reply = "在庫の相談を再開してください";
 

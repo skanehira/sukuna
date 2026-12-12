@@ -1,6 +1,7 @@
 import { serverMessageSchema, type ClientMessage, type ServerMessage } from "../../shared/ws";
 
 export type RealtimeSocket = {
+  readonly readyState?: number;
   onopen: (() => void) | null;
   onclose: (() => void) | null;
   onerror: (() => void) | null;
@@ -72,7 +73,9 @@ export class Realtime {
     this.watchdog?.();
     this.verifying?.abort();
     this.verifying = undefined;
-    this.socket?.close();
+    const socket = this.socket;
+    if (socket?.readyState === 0) socket.onopen = () => socket.close();
+    else socket?.close();
     this.socket = undefined;
     this.opened = false;
   }

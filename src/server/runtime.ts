@@ -109,7 +109,7 @@ export function createUpgradeHandler(options: {
 }
 
 const terminalSessions = createPtySessions({
-  changed: (projectId) => hub?.inbox([], [], projectId === null ? [] : [projectId]),
+  changed: (projectId) => hub?.inbox([], [], projectId === null ? [] : [projectId], false),
 });
 export function getPtySessions(): PtySessions {
   return terminalSessions;
@@ -227,7 +227,7 @@ export async function initializeRuntime(
       notice: (notice) => {
         if (notice.kind === "conversation")
           conversationDependencies?.repository.reconcileSecretAnswers(notice.conversation_id);
-        hub?.notice(notice);
+        hub?.notice(notice, false);
       },
       terminalCleanup: (request) =>
         prepareWorktreeTerminalCleanup(getDatabase().db, terminalSessions, request),
@@ -328,7 +328,7 @@ export function getLifecycleDependencies(): LifecycleDependencies {
     worktrees: createWorktreeDependencies(getDatabase, {
       ...(worktreeGit && { git: worktreeGit }),
       terminals: terminalSessions,
-      inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds),
+      inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds, false),
     }),
     log: writeRuntimeLog,
     now,

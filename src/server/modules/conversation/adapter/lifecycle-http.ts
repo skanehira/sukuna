@@ -48,7 +48,7 @@ export function createLifecycleRoutes(deps: LifecycleDependencies) {
   app.get("/search", (c) => {
     const query = searchLifecycleQuerySchema.safeParse(c.req.query("q"));
     return query.success
-      ? c.json(searchLifecycle(query.data, deps.repository))
+      ? c.json(searchLifecycle(query.data, deps.repository, c.req.query("workspaceId")))
       : c.json(invalid, 400);
   });
   return app;

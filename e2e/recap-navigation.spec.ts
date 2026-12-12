@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { capture } from "./evidence";
 import { databasePath } from "./database-path";
 
-const conversationId = "recap-navigation-conversation";
+const conversationId = "00000000000000000000000104";
 const projectId = "recap-navigation-project";
 const title = "予約 API の設計相談";
 const plan = "次に在庫の引き当てを検討します。";

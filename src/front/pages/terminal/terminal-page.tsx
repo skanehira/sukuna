@@ -507,6 +507,10 @@ export function TerminalPage({
           const next = await terminal.restart(record);
           if (controller.screenOpening() !== opening) return true;
           remember(next);
+          if (next.opened.id !== record.opened.id) {
+            await controller.replace("/terminals/" + encodeURIComponent(next.opened.id));
+            return true;
+          }
           setRecord(next);
         } catch (error) {
           controller.notify(messageOf(error), "error");

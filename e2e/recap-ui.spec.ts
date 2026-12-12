@@ -53,6 +53,16 @@ test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表�
         return route.fulfill({ json: { items: [] } });
       if (path === "/api/conversations/recap-ui/threads")
         return route.fulfill({ json: { threads: [] } });
+      if (path === "/api/workspaces")
+        return route.fulfill({
+          json: {
+            workspaces: [
+              { id: "00000000000000000000000000", name: "デフォルト", projectIds: ["p1"] },
+            ],
+          },
+        });
+      if (path === "/api/workspaces/00000000000000000000000000/contains")
+        return route.fulfill({ json: { included: true } });
       if (
         path === "/api/me" ||
         path === "/api/health" ||

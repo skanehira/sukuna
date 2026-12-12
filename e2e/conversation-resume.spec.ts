@@ -8,11 +8,11 @@ import { capture } from "./evidence";
 
 const projectId = "e2e-resume-project";
 const ids = {
-  initial: "resume-current-chat",
-  local: "resume-local-chat",
-  closed: "resume-closed-chat",
-  stillClosed: "resume-still-closed-chat",
-  other: "resume-unrelated-chat",
+  initial: "00000000000000000000000112",
+  local: "00000000000000000000000113",
+  closed: "00000000000000000000000114",
+  stillClosed: "00000000000000000000000115",
+  other: "00000000000000000000000116",
 };
 const titles = {
   initial: "いまの作業",

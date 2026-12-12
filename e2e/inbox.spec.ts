@@ -6,10 +6,10 @@ import { databasePath } from "./database-path";
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 const projectId = "inbox-e2e-project";
 const projectName = "inbox";
-const targetId = "inbox-e2e-target";
+const targetId = "00000000000000000000000127";
 const conversations = [
-  ["inbox-e2e-first", "開発の方針"],
-  ["inbox-e2e-second", "ボード検索の期限"],
+  ["00000000000000000000000108", "開発の方針"],
+  ["00000000000000000000000109", "ボード検索の期限"],
   [targetId, "ボード検索の壁打ち"],
 ] as const;
 test.beforeAll(() => {

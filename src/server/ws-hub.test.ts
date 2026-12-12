@@ -246,3 +246,24 @@ it("ランナーの利用枠の知らせを、購読によらず全部の接続�
     other: [usage],
   });
 });
+
+it("所属が変わらない端末や設定の変更を inbox に明示する", () => {
+  const hub = new WsHub(database.sqlite);
+  const c = client();
+  hub.add(c.socket);
+  hub.receive(c.socket, { op: "subscribe", topic: "inbox" });
+  hub.notice({ kind: "project", project_id: "p" }, false);
+  expect(c.sent).toEqual([
+    {
+      topic: "inbox",
+      seq: 1,
+      type: "changed",
+      payload: {
+        conversation_ids: [],
+        issue_ids: [],
+        project_ids: ["p"],
+        membership_changed: false,
+      },
+    },
+  ]);
+});

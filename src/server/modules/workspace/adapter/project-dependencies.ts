@@ -15,6 +15,7 @@ import type { DirectoryEntry, DirectoryListing } from "../domain/path-candidates
 import type { ProjectDependencies } from "../domain/project-settings";
 import { createGitCli, createProjectGit } from "./git-cli";
 import type { ProjectGit } from "../domain/project-settings";
+import { createWorkspaceRepository } from "./workspace-repository";
 import { createProjectRepository } from "./project-repository";
 import {
   expandHome,
@@ -51,7 +52,9 @@ async function listDirectories(reader: DirectoryReader, path: string): Promise<D
 
 type Options = {
   runner(): Pick<RunnerLink, "forward">;
-  changed(projectId: string): void;
+  changed(projectId: string, membershipChanged?: boolean): void;
+  workspaceCreated?(): void;
+  terminals?: Parameters<typeof createWorkspaceRepository>[1];
   notifications?: ProjectDependencies["notifications"];
   git?: ProjectGit;
   gh?: GhRunner;
@@ -70,6 +73,8 @@ export function createProjectDependencies(
   const wait = options.wait ?? nodeWait;
   return {
     repository: createProjectRepository(database),
+    workspaces: createWorkspaceRepository(database, options.terminals),
+    workspaceCreated: () => options.workspaceCreated?.(),
     transaction: (operation) => database().sqlite.transaction(operation).immediate(),
     resolvePath: async (input) => {
       if (
@@ -125,8 +130,8 @@ export function createProjectDependencies(
         return err(runnerError.safeParse(body).data?.error ?? runnerUnavailable);
       return err({ code: "runner_unavailable", message: updateRunnerMessage });
     },
-    async changed(id) {
-      options.changed(id);
+    async changed(id, membershipChanged) {
+      options.changed(id, membershipChanged);
       await options
         .runner()
         .forward("POST", "/flow/notify", { project_id: id })

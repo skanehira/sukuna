@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { projectFileTreeView } from "../buffer/right-window";
-import { createBrowserController } from "./browser";
+import { createWorkspaceStore } from "./workspaces/store";
+import { createBrowserController, watchWorkspaceHistory } from "./browser";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -131,4 +132,153 @@ describe("issue の画面内の履歴", () => {
     window.history.replaceState(null, "", "/");
     window.sessionStorage.clear();
   });
+});
+
+it("表示先の違う履歴を戻しても対象を開かず、ツリーの開閉だけ引き継ぎ右とコマンドを分ける", async () => {
+  window.sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  const open = vi.fn();
+  const guard = {
+    navigate: async (
+      url: string,
+      show: (url: string) => void,
+      history?: { workspaceId?: string },
+    ) => show(!history || history.workspaceId === "a" ? url : "/"),
+  };
+  const first = createBrowserController(window, open, { ...guard, id: "a", reset: true });
+  first.controller.toggleTree();
+  first.controller.positions.addCommand("project work");
+  first.controller.openRight({ view: "recent", target: "a-chat" });
+  await first.controller.navigate("/search?q=work");
+  expect(window.history.state.workspaceId).toBe("a");
+  first.dispose();
+  window.history.replaceState(null, "", "/");
+  const other = createBrowserController(window, open, { ...guard, id: "b", reset: true });
+  expect([
+    other.controller.positions.commands(),
+    other.controller.right.current,
+    other.controller.snapshot().treeOpen,
+  ]).toEqual([[], null, false]);
+  window.history.replaceState({ workspaceId: "b", sukunaDepth: 1 }, "", "/search?q=other");
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  expect([open.mock.calls.at(-1), window.location.href.endsWith("/")]).toEqual([
+    [{ kind: "home" }],
+    true,
+  ]);
+  other.dispose();
+  window.sessionStorage.clear();
+});
+
+it("所属からプロジェクトが外れると検索・ジャンプ履歴を消し、通常の再読み込みでは残す", () => {
+  window.sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  const guard = { id: "a", reset: false, navigate: async () => {} };
+  const first = createBrowserController(window, vi.fn(), guard);
+  first.controller.positions.addCommand("find secret");
+  first.controller.positions.setJumps([{ url: "/search?q=secret", window: "main", line: 2 }]);
+  first.controller.toggleTree();
+  first.dispose();
+  const same = createBrowserController(window, vi.fn(), guard);
+  expect(same.controller.positions.commands()).toEqual(["find secret"]);
+  same.dispose();
+  const changed = createBrowserController(window, vi.fn(), { ...guard, revision: 1, reset: true });
+  expect([
+    changed.controller.positions.commands(),
+    changed.controller.positions.jumps(),
+    changed.controller.snapshot().treeOpen,
+  ]).toEqual([[], [], false]);
+  changed.dispose();
+  window.sessionStorage.clear();
+});
+
+it("初回の確認中に別の所属の履歴に戻ったら、最新の URL を確かめて一覧に戻す", async () => {
+  window.sessionStorage.clear();
+  window.history.replaceState({ workspaceId: "A", sukunaDepth: 1 }, "", "/");
+  const spaces = [
+    { id: "A", name: "仕事", projectIds: [] },
+    { id: "B", name: "個人", projectIds: [] },
+  ];
+  let release!: (rows: typeof spaces) => void;
+  const pending = new Promise<typeof spaces>((resolve) => {
+    release = resolve;
+  });
+  const list = vi.fn(async () => spaces).mockReturnValueOnce(pending);
+  const display = vi.fn();
+  window.sessionStorage.setItem("sukuna:workspace", "A");
+  const workspace = createWorkspaceStore({
+    storage: window.sessionStorage,
+    display,
+    api: {
+      list,
+      contains: async () => false,
+      homeTerminal: async () => false,
+      create: async () => spaces[0]!,
+    },
+  });
+  const history = watchWorkspaceHistory(window, workspace, () => true);
+  try {
+    const first = history.open();
+    window.history.replaceState({ workspaceId: "B", sukunaDepth: 0 }, "", "/search?q=secret");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    release(spaces);
+    await first;
+    expect(display.mock.calls).toEqual([[{ space: spaces[0], url: "/", reset: true }]]);
+  } finally {
+    history.stop();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
+  }
+});
+
+it("issue の表示を替えた後に同じ所属の別プロジェクトが外れても、今の表示と戻る位置を保つ", async () => {
+  window.sessionStorage.clear();
+  window.sessionStorage.setItem("sukuna:workspace", "A");
+  window.history.replaceState(null, "", "/");
+  const previous = { id: "A", name: "仕事", projectIds: ["p", "q"] };
+  let space = previous;
+  let current: ReturnType<typeof createBrowserController> | undefined;
+  const store = createWorkspaceStore({
+    storage: window.sessionStorage,
+    api: {
+      list: async () => [space],
+      contains: async (id, kind, target) => id === "A" && kind === "issue" && target === "i",
+      create: async () => space,
+      homeTerminal: async () => false,
+    },
+    display(next) {
+      current?.dispose();
+      if (!next) return;
+      window.history.replaceState(next.history ?? null, "", next.url);
+      current = createBrowserController(window, vi.fn(), {
+        id: next.space.id,
+        reset: next.reset,
+        revision: next.revision,
+        navigate: store.navigate,
+        rememberView: store.rememberView,
+      });
+    },
+  });
+  const back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+  try {
+    await store.open("/");
+    await current!.controller.navigate("/issues/i/conversation", "f2");
+    current!.controller.replaceViewUrl("/issues/i/design");
+    space = { ...previous, projectIds: ["p"] };
+    await store.refresh();
+    expect([
+      window.location.pathname,
+      window.history.state,
+      current!.controller.options.back?.(),
+      back.mock.calls,
+    ]).toEqual([
+      "/issues/i/design",
+      { workspaceId: "A", revision: 1, sukunaDepth: 1, sukunaEntry: "f2" },
+      true,
+      [[]],
+    ]);
+  } finally {
+    current?.dispose();
+    window.sessionStorage.clear();
+    window.history.replaceState(null, "", "/");
+  }
 });

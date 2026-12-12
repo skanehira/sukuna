@@ -1,3 +1,5 @@
+import { registerWorkspaceControls } from "../WorkspacePicker";
+import { createWorkspaceStore } from "../../lib/workspaces/store";
 import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
@@ -10,6 +12,7 @@ import {
   type ProjectSettings,
 } from "../../../shared/api/project";
 import type { ProjectsResponse } from "../../../shared/inbox/schema";
+import { attachScreenMessages } from "../../shell/MessagesWindow";
 import type { Settings } from "../../../shared/settings/settings-schema";
 import type { ServerMessage } from "../../../shared/ws";
 import { EditorView } from "@codemirror/view";
@@ -100,6 +103,7 @@ async function setup(
   options: {
     strictMode?: boolean;
     navigation?: NavigationPort;
+    active?: () => boolean;
     models?: (provider: ProjectSettings["provider"]) => Promise<Response>;
     saveProvider?: (updated: ProjectSettings) => Promise<Response>;
     saveModel?: (updated: ProjectSettings) => Promise<Response>;
@@ -161,6 +165,11 @@ async function setup(
     if (detail && method === "PATCH") {
       if (responseError)
         return Response.json({ error: { message: responseError } }, { status: 400 });
+      if (readBody(init).workspaceId) {
+        initial.projectIds = initial.projectIds.filter((key) => key !== id);
+        other.projectIds.push(id);
+        return Response.json(detail);
+      }
       const { expectedProvider: _, ...patch } = projectPatchSchema.parse(readBody(init));
       const pending = options.beforeSaveSettings?.(patch);
       if (pending) await pending;
@@ -210,6 +219,7 @@ async function setup(
     { now: Date.now, schedule: () => () => {}, storage: window.sessionStorage },
   );
   const navigate = vi.fn();
+  let destinationMessages: ReturnType<typeof attachScreenMessages> | undefined;
   const controller = new BufferController({ keymap: store.keymap, url, navigate, notify });
   const socket: RealtimeSocket = {
     onopen: null,
@@ -226,12 +236,39 @@ async function setup(
     () => socket,
     { inbox, settingsChanged: store.refreshInBackground },
   );
+  const initial = {
+    id: "00000000000000000000000000",
+    name: "デフォルト",
+    projectIds: [...details.keys(), "p3"],
+  };
+  const other = {
+    id: "00000000000000000000000001",
+    name: "個人開発",
+    projectIds: new Array<string>(),
+  };
+  const workspaces = createWorkspaceStore({
+    api: {
+      list: async () => [initial, other],
+      create: async () => other,
+      contains: async () => true,
+      homeTerminal: async () => false,
+    },
+    storage: { getItem: () => initial.id, setItem: () => {} },
+    display: (next) => {
+      if (next?.reset) navigate(next.url);
+      if (next?.reset)
+        destinationMessages = attachScreenMessages(new BufferController(), () => 0, next.note);
+    },
+  });
+  await workspaces.open(url);
   const projects = {
-    api: createProjectSettingsApi(fetcher),
+    workspaces,
+    api: createProjectSettingsApi(fetcher, options.active),
     projects: inbox.projects,
     subscribeInbox: (receive: (message?: ServerMessage) => void) =>
       conversation.subscribeChanges("inbox", receive),
   };
+  disposals.push(registerWorkspaceControls(controller, workspaces, projects.api));
   const stopCommands = registerSettingsCommands(controller, projects, store);
   const stopRealtime = conversation.start();
   socket.onopen?.();
@@ -334,6 +371,9 @@ async function setup(
     choose,
     navigate,
     notify,
+    destinationNotice: () =>
+      destinationMessages?.messages.snapshot().map(({ text, kind }) => [text, kind]),
+    workspaces,
     details,
     fetcher,
     refreshProjects: inbox.projects.refresh.bind(inbox.projects),
@@ -412,6 +452,7 @@ it("設計順に値と操作を並べ、パスとフローの状態行を編集�
   const projectRows = app.rows().map((row) => row.textContent ?? "");
   const expected = [
     "プロジェクト shop-api",
+    "ワークスペース",
     "プロバイダー",
     "モデル",
     "許可の扱い",
@@ -467,6 +508,11 @@ it("登録がなければ空の案内と登録の操作を出す", async () => {
   await app.select("プロジェクトはまだありません");
   await app.select("プロジェクトを登録する");
   await app.press("Enter");
+  await act(async () => {
+    fireEvent.keyDown(screen.getByRole("button", { name: "登録先のワークスペース" }), {
+      key: "Enter",
+    });
+  });
   const input = await screen.findByRole("textbox", { name: "プロジェクトのパス" });
   await app.typeAndSave("/tmp/already-registered");
   expect(app.notify).toHaveBeenLastCalledWith("すでに登録されています", "error");
@@ -486,16 +532,27 @@ it.each([
     const app = await setup([]);
     await app.select("プロジェクトを登録する");
     await app.press("Enter");
+    await act(async () => {
+      fireEvent.keyDown(screen.getByRole("button", { name: "登録先のワークスペース" }), {
+        key: "Enter",
+      });
+    });
     await screen.findByRole("textbox", { name: "プロジェクトのパス" });
     await app.typeAndSave(path);
     await waitFor(() => expect(app.navigate).toHaveBeenCalledWith("/settings?project=p3"));
-    expect(app.notify.mock.calls).toEqual(notices);
+    expect(app.destinationNotice()).toEqual(notices);
+    expect(app.notify.mock.calls).toEqual([]);
   },
 );
 
 async function openRegistration(app: Awaited<ReturnType<typeof setup>>) {
   await app.select("プロジェクトを登録する");
   await app.press("Enter");
+  await act(async () => {
+    fireEvent.keyDown(screen.getByRole("button", { name: "登録先のワークスペース" }), {
+      key: "Enter",
+    });
+  });
   const input = await screen.findByRole("textbox", { name: "プロジェクトのパス" });
   const view = EditorView.findFromDOM(input)!;
   const key = (key: string, ctrlKey = false) =>
@@ -576,7 +633,13 @@ it("（US-001）登録の入力欄で Git のリポジトリの候補を ↓ で
   await waitFor(() => expect(app.navigate).toHaveBeenCalledWith("/settings?project=p3"));
   expect({ accepted, writes: app.writes() }).toEqual({
     accepted: { text: "~/src/Shop-web/", window: null },
-    writes: [{ method: "POST", path: "/api/projects", body: { path: "~/src/Shop-web/" } }],
+    writes: [
+      {
+        method: "POST",
+        path: "/api/projects",
+        body: { path: "~/src/Shop-web/", workspaceId: "00000000000000000000000000" },
+      },
+    ],
   });
 });
 
@@ -663,6 +726,11 @@ it("値の欄の行から、番号を受け付けてメニューの操作を実�
   expect(menuNumber).toBeDefined();
   for (const digit of menuNumber ?? "") await app.press(digit);
   await app.press("Enter");
+  await act(async () => {
+    fireEvent.keyDown(screen.getByRole("button", { name: "登録先のワークスペース" }), {
+      key: "Enter",
+    });
+  });
   expect(await screen.findByRole("textbox", { name: "プロジェクトのパス" })).toBeVisible();
 });
 
@@ -1699,4 +1767,38 @@ it("モデルの保存待ちに設定を開き直しても、応答までは同�
     method: "PATCH",
     body: { provider: "codex", model: null },
   });
+});
+
+it("表示先を移った後にプロバイダーの確認に失敗しても、保留したモデルを送らず再取得しない", async () => {
+  let active = true;
+  const app = await setup([first], "/settings", undefined, { active: () => active });
+  const read = deferredResponse();
+  app.fetcher.mockReturnValueOnce(read.promise);
+  await act(async () => app.inboxChanged([first.id]));
+  await app.select("モデル");
+  await app.press("Enter");
+  await act(async () => fireEvent.mouseDown(screen.getByRole("menuitemradio", { name: "2opus" })));
+  const count = app.fetcher.mock.calls.length;
+  active = false;
+  await act(async () => read.resolve(new Response(null, { status: 503 })));
+  expect([app.writes(), app.fetcher.mock.calls.length]).toEqual([[], count]);
+});
+
+it("所属の Ctrl+a の確定前に他の画面へ移ったら保存後もその画面に残る", async () => {
+  const app = await setup();
+  await app.select("ワークスペース");
+  await app.press("<C-a>");
+  await act(async () => app.workspaces.navigate("/help", app.navigate));
+  await app.press("j");
+  expect(app.writes()).toEqual([
+    {
+      path: "/api/projects/p1",
+      method: "PATCH",
+      body: {
+        workspaceId: "00000000000000000000000001",
+        expectedWorkspaceId: "00000000000000000000000000",
+      },
+    },
+  ]);
+  expect(app.navigate.mock.calls.at(-1)).toEqual(["/help"]);
 });

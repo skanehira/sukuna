@@ -41,6 +41,16 @@ type PermissionMode = "bypassPermissions" | "acceptEdits" | "default";
 
 type DesignMergeMode = "direct" | "pr";
 
+export const workspaces = sqliteTable(
+  "workspaces",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [uniqueIndex("workspaces_name_unique").on(table.name)],
+);
+
 export const projects = sqliteTable(
   "projects",
   {
@@ -65,6 +75,7 @@ export const projects = sqliteTable(
       .notNull()
       .default(false),
     flowPaused: integer("flow_paused", { mode: "boolean" }).notNull().default(false),
+    workspaceId: text("workspace_id").notNull().default("00000000000000000000000000"),
     settingsRevision: integer("settings_revision").notNull().default(0),
     removedAt: integer("removed_at"),
   },

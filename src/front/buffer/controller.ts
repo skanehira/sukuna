@@ -32,6 +32,8 @@ export function windowId(side: string): string {
 export type PastedImage = { id: string; url: string };
 export type PromptSpec = {
   label: string;
+  registration?: (editor: ReactNode) => ReactNode;
+  tab?(backwards: boolean): void;
   target: string;
   verb: string;
   initialText?: string;
@@ -139,6 +141,8 @@ export type BufferSnapshot = {
   modalInsert: boolean;
   ime: "off" | "on" | "ascii";
   treeOpen: boolean;
+  workspaceMenu?: boolean;
+  workspaceMode?: "NORMAL" | "INSERT";
 };
 export type ImageModal = { urls: readonly string[]; index: number; kind?: "diagram" };
 export type FeatureModal = {
@@ -147,6 +151,7 @@ export type FeatureModal = {
 };
 export type ReturnPoint = { side: string; position?: SavedPosition; line?: LineInfo };
 export type ControllerOptions = {
+  workspace?: { name: string; picker: ReactNode; register: () => void };
   positions?: PositionStore;
   rightViews?: ReadonlySet<string>;
   keymap?: KeymapPort;
@@ -593,7 +598,8 @@ export class BufferController {
     return { matches, exact: exact.find((entry) => lines(entry)) ?? exact[0] };
   }
   private adoptKeymap(entries: KeymapEntry[]): void {
-    if (entries === this.configured) return;
+    if (entries === this.configured || JSON.stringify(entries) === JSON.stringify(this.configured))
+      return;
     this.configured = entries;
     this.rebuildKeymap();
     this.update({ prefix: "" });
@@ -924,6 +930,7 @@ export class BufferController {
     run: () => void | Promise<void>,
     choicesInText?: boolean,
   ): () => void {
+    if (this.state.workspaceMenu || this.state.prompt?.registration) return () => {};
     const confirmation = { text, context, choicesInText };
     this.origin = context.window;
     this.confirmed = run;
@@ -932,7 +939,7 @@ export class BufferController {
       if (this.state.confirmation === confirmation) this.dismissConfirmation();
     };
   }
-  private dismissConfirmation(): void {
+  dismissConfirmation(): void {
     if (!this.state.confirmation) return;
     this.confirmed = undefined;
     this.update({ confirmation: null });
@@ -1429,8 +1436,10 @@ export class BufferController {
   }
   setPromptDraft(text: string): void {
     this.promptDraft = text;
+    if (this.state.prompt?.registration) this.update({});
   }
   openPrompt(spec: PromptSpec): void {
+    if (spec.registration) this.dismissConfirmation();
     this.promptFlush?.();
     const origin = this.state.active === "prompt" ? this.promptOrigin : this.state.active;
     this.closePrompt();
@@ -1459,7 +1468,7 @@ export class BufferController {
     const before = this.promptDraft;
     this.flushPrompt();
     const text = given === undefined || this.promptDraft !== before ? this.promptDraft : given;
-    this.update({ prompt: null, promptImage: null, mode: "NORMAL" });
+    this.update({ prompt: null, promptImage: null, mode: "NORMAL", workspaceMode: undefined });
     spec.close(text);
     this.restoreInputFocus(this.promptOrigin);
   }
@@ -1477,7 +1486,7 @@ export class BufferController {
       if (close === false || !this.state.prompt || this.state.promptId !== promptId) return true;
       this.flushPrompt();
       if (this.promptDraft !== text) return true;
-      this.update({ prompt: null, promptImage: null, mode: "NORMAL" });
+      this.update({ prompt: null, promptImage: null, mode: "NORMAL", workspaceMode: undefined });
       this.restoreInputFocus(this.promptOrigin);
       return true;
     } catch (error) {
@@ -1582,6 +1591,7 @@ export class BufferController {
     if (url !== this.options.url || entry !== this.options.entry) {
       this.commandRevision++;
       this.commandRetry = null;
+      if (this.state.workspaceMenu) this.update({ workspaceMenu: false, workspaceMode: undefined });
       this.closePrompt();
       this.dismissConfirmation();
       if (this.state.imageModal) {

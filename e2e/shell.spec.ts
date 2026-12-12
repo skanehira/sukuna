@@ -2,7 +2,10 @@ import { expect, test } from "@playwright/test";
 import { capture } from "./evidence";
 
 test("存在しない会話とissueから一覧へ戻る", async ({ page }) => {
-  for (const path of ["/conversations/missing-conversation", "/issues/missing-issue"]) {
+  for (const path of [
+    "/conversations/00000000000000000000000117",
+    "/issues/00000000000000000000000118",
+  ]) {
     await page.goto(path);
     const main = page.getByRole("region", { name: "見つかりません" });
     await expect(main.getByRole("alert")).toBeVisible();

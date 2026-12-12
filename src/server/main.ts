@@ -113,7 +113,7 @@ const server = serve(
         repository: createInboxRepository(() => getDatabase().db),
         resetTime: formatResetTime,
         notifications: {
-          list: (limit) => getWsHub().listNotifications(limit),
+          list: (limit, workspaceId) => getWsHub().listNotifications(limit, workspaceId),
           dismiss: (ids) => getWsHub().dismissNotifications(ids),
         },
       },
@@ -153,7 +153,10 @@ const server = serve(
       ),
       projects: createProjectDependencies(getDatabase, {
         runner: getRunnerLink,
-        changed: (id) => getWsHub().notice({ kind: "project", project_id: id }),
+        changed: (id, membershipChanged) =>
+          getWsHub().notice({ kind: "project", project_id: id }, membershipChanged),
+        workspaceCreated: () => getWsHub().inbox(),
+        terminals: getPtySessions,
         notifications: {
           dismissProject: (id, at) => getWsHub().projectRemoved(id, at),
           restoreProject: (id) => getWsHub().projectRestored(id),
@@ -161,7 +164,7 @@ const server = serve(
       }),
       worktrees: createWorktreeDependencies(getDatabase, {
         terminals: getPtySessions(),
-        inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds),
+        inboxChanged: (projectIds) => getWsHub().inbox([], [], projectIds, false),
       }),
       recap: createRecapDependencies(
         () => getDatabase().db,

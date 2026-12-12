@@ -1,3 +1,5 @@
+import { createWorkspaceRepository } from "./workspace-repository";
+import { defaultWorkspaceId } from "../../../../shared/api/workspaces";
 import { once } from "node:events";
 import { accessSync, chmodSync, constants, mkdirSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -33,6 +35,17 @@ describe("ターミナル API と WebSocket", () => {
     expect(ended.headers.get("cache-control")).toBe("no-store");
     expect(await ended.text()).toBe("");
     expect(f.sessions.runningId(f.worktree)).toBe(null);
+    const repo = createWorkspaceRepository(
+      () => f.database,
+      () => f.sessions,
+    );
+    const contains = (target: string) =>
+      repo.contains(defaultWorkspaceId, { kind: "terminal", target });
+    expect([contains(id), f.sessions.running()]).toEqual([true, []]);
+    const restarted = await f.openId();
+    expect([contains(id), contains(restarted)]).toEqual([false, true]);
+    f.database.sqlite.exec("UPDATE projects SET removed_at=1");
+    expect(contains(restarted)).toBe(false);
   });
 
   it("シェルを作業場所と環境を渡して起動し、出力を開いている画面すべてへ配信する", async () => {

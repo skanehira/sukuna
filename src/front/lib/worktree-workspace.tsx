@@ -36,8 +36,27 @@ const recordSchema = z.object({
 });
 const missing = "ターミナルを開いたタブから操作してください。";
 
+const homeKey = (id: string) => "sukuna:terminal:home:" + id;
+export function homeTerminalRecord(storage: Pick<Storage, "getItem">, id: string) {
+  const text = storage.getItem(homeKey(id));
+  if (!text) return;
+  try {
+    const record = recordSchema.safeParse(JSON.parse(text)).data;
+    if (
+      record?.opened.id === id &&
+      record.input.projectId === null &&
+      record.projectName === null &&
+      record.opened.conversationId === null
+    )
+      return record;
+  } catch {
+    return;
+  }
+}
+
 export function createWorktreeWorkspace({
   browser,
+  space,
   controller,
   api,
   conversations,
@@ -46,6 +65,7 @@ export function createWorktreeWorkspace({
   id,
 }: {
   browser: Window;
+  space?: { id: string; projectIds: string[] };
   controller: BufferController;
   api: WorktreeApi;
   conversations: Pick<ConversationApi, "get" | "projects">;
@@ -61,18 +81,28 @@ export function createWorktreeWorkspace({
     issue: api.issue,
     selection,
   });
-  const key = (id: string) => `sukuna:terminal:${id}`;
-  const read = (id: string) => {
-    const text = storage.getItem(key(id));
-    if (!text) return undefined;
+  const key = (id: string, home: boolean) =>
+    space && home ? homeKey(id) : "sukuna:terminal:" + (space ? space.id + ":" : "") + id;
+  function readStored(id: string) {
+    const text = storage.getItem(key(id, false));
+    if (!text) return;
     try {
-      return recordSchema.safeParse(JSON.parse(text)).data;
+      const record = recordSchema.safeParse(JSON.parse(text)).data;
+      if (!record || record.opened.id !== id) return;
+      if (!space) return record;
+      if (record.input.projectId && space.projectIds.includes(record.input.projectId))
+        return record;
     } catch {
-      return undefined;
+      return;
     }
-  };
-  const remember = (id: string, record: TerminalRecord) =>
-    storage.setItem(key(id), JSON.stringify(record));
+  }
+  const read = (id: string) => readStored(id) ?? homeTerminalRecord(storage, id);
+  function remember(record: TerminalRecord) {
+    const { id } = record.opened;
+    const home = record.input.projectId === null;
+    if (space && home) storage.removeItem(key(id, false));
+    storage.setItem(key(id, home), JSON.stringify(record));
+  }
 
   const findDestination = (id: string) =>
     conversations.get(id).then(
@@ -128,7 +158,7 @@ export function createWorktreeWorkspace({
     return destination === null ? { ...opened, conversationId: null } : opened;
   };
   const showTerminal = (record: TerminalRecord) => {
-    remember(record.opened.id, record);
+    remember(record);
     return controller.navigate(`/terminals/${encodeURIComponent(record.opened.id)}`);
   };
 
@@ -193,7 +223,7 @@ export function createWorktreeWorkspace({
       const record = read(id);
       if (!record)
         return Promise.resolve({ kind: "error", error: { code: "not_found", message: missing } });
-      const modeKey = key(id) + ":mode";
+      const modeKey = key(id, record.input.projectId === null) + ":mode";
       const initialMode: TerminalMode = storage.getItem(modeKey) === "normal" ? "normal" : "input";
       return import("../pages/terminal/terminal-surface").then(
         ({ createTerminalSurface }): ScreenContent => ({
@@ -207,7 +237,7 @@ export function createWorktreeWorkspace({
               initialMode={initialMode}
               terminal={{ ...terminal, createSurface: createTerminalSurface }}
               controller={controller}
-              remember={(next) => remember(id, next)}
+              remember={remember}
               rememberMode={(mode) => storage.setItem(modeKey, mode)}
               compose={compose}
             />

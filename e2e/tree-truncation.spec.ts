@@ -5,11 +5,11 @@ import { databasePath } from "./database-path";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 const projectId = "tree-truncation-e2e-project";
-const longId = "tree-truncation-e2e-long";
+const longId = "00000000000000000000000120";
 const longTitle = "Webhook の二重受信で注文が 2 回確定する不具合の調査";
 const conversations = [
   [longId, longTitle],
-  ["tree-truncation-e2e-short", "短い題名"],
+  ["00000000000000000000000121", "短い題名"],
 ] as const;
 test.beforeAll(() => {
   const home = process.env.SUKUNA_E2E_HOME;

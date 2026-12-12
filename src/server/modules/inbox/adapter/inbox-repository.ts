@@ -18,13 +18,19 @@ import { groupBy } from "../domain/project-relations";
 import { awaitingDecision } from "../../../../shared/conversation/sqlite-question";
 
 export function createInboxRepository(database: () => OpenedDatabase["db"]): InboxRepositoryPort {
-  function loadSnapshot(db: InboxQueries, projectId?: string, includeClosedStandaloneChats = true) {
+  function loadSnapshot(
+    db: InboxQueries,
+    projectId?: string,
+    includeClosedStandaloneChats = true,
+    workspaceId?: string,
+  ) {
     const projectRows = db
       .select()
       .from(projects)
       .where(
         and(
           isNull(projects.removedAt),
+          workspaceId === undefined ? undefined : eq(projects.workspaceId, workspaceId),
           projectId === undefined ? undefined : eq(projects.id, projectId),
         ),
       )
@@ -162,11 +168,11 @@ export function createInboxRepository(database: () => OpenedDatabase["db"]): Inb
     });
   }
   return {
-    load(projectId, { includeClosedStandaloneChats = true } = {}) {
+    load(projectId, { workspaceId, includeClosedStandaloneChats = true } = {}) {
       const db = database();
       return includeClosedStandaloneChats
-        ? loadSnapshot(db, projectId)
-        : db.transaction((tx) => loadSnapshot(tx, projectId, false));
+        ? loadSnapshot(db, projectId, true, workspaceId)
+        : db.transaction((tx) => loadSnapshot(tx, projectId, false, workspaceId));
     },
   };
 }

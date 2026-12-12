@@ -4,9 +4,25 @@ import { Frame } from "../buffer/Frame";
 import type { LineInfo } from "../buffer/line";
 import type { RightView } from "../buffer/right-window";
 import { ItemWindow } from "../items/ItemWindow";
-import { formatMessageTime, type MessageEntry, type MessagesPort } from "./messages";
+import {
+  createMessages,
+  formatMessageTime,
+  type MessageEntry,
+  type MessagesPort,
+} from "./messages";
 
 export const messagesView = "messages";
+
+export function attachScreenMessages(
+  controller: BufferController,
+  now: () => number,
+  note?: string,
+) {
+  const messages = createMessages(now);
+  controller.options.notify = messages.record;
+  if (note) controller.notify(note);
+  return { messages, stop: registerMessagesCommand(controller, messages) };
+}
 
 export function registerMessagesCommand(controller: BufferController, messages: MessagesPort) {
   return controller.commands.register({

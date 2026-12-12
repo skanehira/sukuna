@@ -1,0 +1,343 @@
+import { z } from "zod";
+import type { ServerMessage } from "../../../shared/ws";
+import type { Workspace, WorkspaceTarget } from "../../../shared/api/workspaces";
+import { parseRoute } from "../routes";
+import { transition, type TabState, type TabEvent } from "./transition";
+
+type WorkspaceApi = {
+  list(): Promise<Workspace[]>;
+  create(name: string): Promise<Workspace>;
+  contains(id: string, kind: WorkspaceTarget["kind"], target: string): Promise<boolean>;
+  homeTerminal(id: string, workspaceId: string): Promise<boolean>;
+};
+export type WorkspaceDisplay = {
+  space: Workspace;
+  url: string;
+  reset: boolean;
+  revision?: number;
+  history?: HistoryEntry;
+  note?: string;
+};
+type SavedProject = { project: string; note?: string };
+type Destination = {
+  id: string | null;
+  url: string;
+  reset: boolean;
+  history?: HistoryEntry;
+  saved?: SavedProject & { workspaceId: string };
+};
+type Snapshot = { spaces: Workspace[]; selected: Workspace | null; failed: boolean };
+export type HistoryEntry = {
+  workspaceId?: string;
+  revision?: number;
+  sukunaDepth?: number;
+  sukunaEntry?: string;
+};
+const selectionKey = "sukuna:workspace";
+const membershipSchema = z.object({
+  projectIds: z.array(z.string()),
+  revision: z.number().int().nonnegative(),
+});
+async function allowed(
+  api: WorkspaceApi,
+  space: Workspace,
+  url: string,
+  revision: number,
+  history?: HistoryEntry,
+) {
+  if (history?.workspaceId && history.workspaceId !== space.id) return false;
+  const { kind, id, query, thread } = parseRoute(url);
+  if (kind === "search")
+    return !history || (history.workspaceId === space.id && (history.revision ?? 0) === revision);
+  if (kind === "settings") {
+    const project = new URLSearchParams(query).get("project");
+    return project === null || space.projectIds.includes(project);
+  }
+  if (kind === "project") return id !== undefined && space.projectIds.includes(id);
+  if (id && (kind === "issue" || kind === "conversation" || kind === "terminal")) {
+    if (!(await api.contains(space.id, kind, id)))
+      return kind === "terminal" && api.homeTerminal(id, space.id);
+    if (thread) return api.contains(space.id, "conversation", thread);
+  }
+  return true;
+}
+
+function sameMembers(left: Workspace, right: Workspace | undefined): right is Workspace {
+  return (
+    !!right &&
+    left.id === right.id &&
+    left.projectIds.length === right.projectIds.length &&
+    left.projectIds.every((id, index) => id === right.projectIds[index])
+  );
+}
+
+export function createWorkspaceStore({
+  api,
+  storage,
+  display,
+  suspend,
+}: {
+  api: WorkspaceApi;
+  storage: Pick<Storage, "getItem" | "setItem">;
+  display: (value: WorkspaceDisplay | null) => void;
+  suspend?: () => (() => void) | undefined;
+}) {
+  let state: TabState = { phase: "unselected", request: 0, failed: false };
+  let snapshot: Snapshot = { spaces: [], selected: null, failed: false };
+  let operation = 0;
+  let destination: Destination = { id: null, url: "/", reset: false };
+  let confirmed: Destination | undefined;
+  let resume: (() => void) | undefined;
+  let candidates = 0;
+  const memberships = new Map<string, { projectIds: string[]; revision: number }>();
+  function rememberMembers(spaces: Workspace[]) {
+    for (const space of spaces) {
+      const key = "sukuna:members:" + space.id;
+      let previous = memberships.get(space.id);
+      if (!previous) {
+        const raw = storage.getItem(key);
+        if (raw) {
+          try {
+            previous = membershipSchema.safeParse(JSON.parse(raw)).data;
+          } catch {
+            previous = undefined;
+          }
+        }
+      }
+      const lost = previous?.projectIds.some((id) => !space.projectIds.includes(id)) ?? false;
+      const revision = (previous?.revision ?? 0) + Number(lost);
+      if (previous && sameMembers(space, { ...space, projectIds: previous.projectIds })) {
+        memberships.set(space.id, previous);
+        continue;
+      }
+      const next = { projectIds: space.projectIds, revision };
+      memberships.set(space.id, next);
+      storage.setItem(key, JSON.stringify(next));
+    }
+  }
+  const reconnects = new Set<() => void>();
+  function finishChecks() {
+    resume?.();
+    resume = undefined;
+    reconnects.forEach((done) => done());
+    reconnects.clear();
+  }
+  let saving = false;
+  const listeners = new Set<() => void>();
+  function send(event: TabEvent) {
+    const result = transition(state, event);
+    state = result.state;
+    return result.effect;
+  }
+  function publish(spaces: Workspace[], selected: Workspace | null) {
+    snapshot = { spaces, selected, failed: state.failed };
+    listeners.forEach((listener) => listener());
+  }
+  function fail(request: number) {
+    if (send({ type: "failure", request }) !== "retry") return;
+    confirmed = undefined;
+    publish(snapshot.spaces, null);
+    display(null);
+  }
+  async function verify(event: TabEvent, target: Destination, show?: (url: string) => void) {
+    if (send(event) !== "verify") return;
+    destination = target;
+    const request = state.request;
+    candidates++;
+    const resuming = target === confirmed;
+    if (resuming) resume ??= suspend?.();
+    else if (!show && snapshot.selected) {
+      publish([], null);
+      display(null);
+    }
+    try {
+      const spaces = await api.list();
+      if (request !== state.request) return;
+      rememberMembers(spaces);
+      const saved = target.saved;
+      const moved =
+        saved &&
+        spaces.find((s) => s.id === saved.workspaceId && s.projectIds.includes(saved.project));
+      const space =
+        moved ??
+        spaces.find((s) => s.id === target.id) ??
+        (spaces.length === 1 ? spaces[0] : undefined);
+      const revision = space ? memberships.get(space.id)!.revision : 0;
+      const next =
+        moved && saved ? "/settings?project=" + encodeURIComponent(saved.project) : target.url;
+      const permitted = !!space && (await allowed(api, space, next, revision, target.history));
+      const effect = send({ type: "response", request, selected: !!space });
+      if (effect === "none") return;
+      if (!space) {
+        confirmed = undefined;
+        publish(spaces, null);
+        display(null);
+        return;
+      }
+      const route = parseRoute(next);
+      const missing =
+        event.type === "open" &&
+        spaces.length === 1 &&
+        !target.history?.workspaceId &&
+        !route.thread &&
+        (route.kind === "issue" || route.kind === "conversation");
+      const url = permitted ? next : missing ? "/not-found" : "/";
+      const changed =
+        !!confirmed && (confirmed.id !== space.id || confirmed.history?.revision !== revision);
+      const reset = target.reset || !permitted || changed;
+      const history = {
+        ...(permitted && !target.reset ? target.history : {}),
+        workspaceId: space.id,
+        revision,
+      };
+      destination = confirmed = { id: space.id, url, reset: false, history };
+      storage.setItem(selectionKey, space.id);
+      publish(spaces, space);
+      if (resuming && !reset) return;
+      if (show && !changed) show(url);
+      else
+        display({
+          space,
+          url,
+          reset,
+          ...(revision ? { revision } : {}),
+          ...(history.sukunaDepth !== undefined ? { history } : {}),
+          ...(moved && saved?.note ? { note: saved.note } : {}),
+        });
+    } catch {
+      fail(request);
+    } finally {
+      if (request === state.request) finishChecks();
+    }
+  }
+  function refresh() {
+    return verify({ type: "changed", membership: true }, destination);
+  }
+  async function refreshCandidates(recheck = true) {
+    if (state.phase === "checking") return recheck ? refresh() : undefined;
+    const id = ++candidates;
+    try {
+      const spaces = await api.list();
+      if (id !== candidates) return;
+      const current = spaces.find((s) => s.id === snapshot.selected?.id);
+      if (snapshot.selected && !sameMembers(snapshot.selected, current)) return refresh();
+      publish(spaces, current ?? null);
+    } catch {
+      if (id === candidates && !snapshot.selected) await refresh();
+    }
+  }
+  return {
+    snapshot: () => snapshot,
+    operation: () => operation,
+    saving: () => saving,
+    subscribe(this: void, listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    open(next: string, history: HistoryEntry = {}) {
+      operation++;
+      return verify(
+        { type: "open" },
+        { id: storage.getItem(selectionKey), url: next, reset: false, history },
+      );
+    },
+    select(id: string) {
+      if (snapshot.selected?.id === id && state.phase === "visible") return;
+      operation++;
+      storage.setItem(selectionKey, id);
+      return verify({ type: "switch" }, { id, url: "/", reset: true });
+    },
+    navigate(this: void, next: string, show: (url: string) => void, history?: HistoryEntry) {
+      operation++;
+      return verify(
+        { type: history ? "history" : "navigate" },
+        { id: destination.id, url: next, reset: false, history },
+        show,
+      );
+    },
+    rememberView(this: void, url: string, history: HistoryEntry) {
+      if (state.phase !== "visible" || history.workspaceId !== destination.id) return false;
+      if (url !== destination.url) {
+        const previous = parseRoute(destination.url);
+        const next = parseRoute(url);
+        if (previous.kind !== "issue" || next.kind !== "issue" || previous.id !== next.id)
+          return false;
+      }
+      destination = confirmed = {
+        ...destination,
+        url,
+        history: { ...history, revision: history.revision ?? 0 },
+      };
+      return true;
+    },
+    refresh,
+    async reconnect(verifyServer?: () => Promise<boolean>) {
+      const request = state.request;
+      if (verifyServer) {
+        resume ??= suspend?.();
+        let ready = false;
+        try {
+          ready = await verifyServer();
+        } finally {
+          if (!ready && request === state.request && state.phase !== "checking") finishChecks();
+        }
+        if (!ready) return false;
+      }
+      if (request === state.request) void refresh();
+      if (state.phase === "checking") await new Promise<void>((done) => reconnects.add(done));
+      return state.phase === "visible";
+    },
+    refreshCandidates: () => refreshCandidates(false),
+    receive(this: void, message?: ServerMessage) {
+      if (!message) return refresh();
+      if (message.topic !== "inbox" || message.type !== "changed") return;
+      const { project_ids, conversation_ids, issue_ids } = message.payload;
+      if (
+        !project_ids ||
+        conversation_ids?.length ||
+        issue_ids?.length ||
+        message.payload.membership_changed === false
+      )
+        return;
+      return project_ids.length ? refresh() : refreshCandidates();
+    },
+    async create(name: string) {
+      const space = await api.create(name);
+      await refreshCandidates();
+      return space;
+    },
+    async save(id: string, write: () => Promise<string | SavedProject>, token = operation) {
+      if (saving) return false;
+      saving = true;
+      try {
+        const result = await write();
+        if (token !== operation) {
+          if (state.phase === "visible") await refreshCandidates();
+          return true;
+        }
+        const saved = typeof result === "string" ? { project: result } : result;
+        await verify(
+          { type: "request" },
+          { id: destination.id, url: "/", reset: true, saved: { ...saved, workspaceId: id } },
+        );
+        return true;
+      } catch (error) {
+        if (state.phase === "visible") await refreshCandidates();
+        throw error;
+      } finally {
+        saving = false;
+      }
+    },
+    close() {
+      operation++;
+      candidates++;
+      confirmed = undefined;
+      send({ type: "close" });
+      display(null);
+      finishChecks();
+    },
+  };
+}
+export type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;

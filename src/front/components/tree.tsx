@@ -91,6 +91,7 @@ function treeLines(
   route: Route,
   openTerminal: (target: TerminalTarget) => void,
   motion: TreeMotion,
+  register?: () => void,
 ): LineInfo[] {
   const current = routeUrl({ kind: route.kind, id: route.id });
   const row = (
@@ -246,6 +247,22 @@ function treeLines(
           ),
         ]
       : []),
+    ...(register
+      ? [
+          {
+            kind: "tree" as const,
+            id: "register",
+            text: "プロジェクトを登録する",
+            open: register,
+            node: (mark: PartMarker) => (
+              <span className="font-bold text-accent">
+                <span aria-hidden="true">＋ </span>
+                {mark("プロジェクトを登録する", 0)}
+              </span>
+            ),
+          },
+        ]
+      : []),
     { kind: "heading", text: "アプリ" },
     row("settings", "設定", "/settings"),
     row("help", "ヘルプ", "/help"),
@@ -303,7 +320,13 @@ export function Tree({
         side="tree"
         viewName="tree"
         posKey="tree"
-        lines={treeLines(state.data, route, openTerminal, { motion, schedule })}
+        lines={treeLines(
+          state.data,
+          route,
+          openTerminal,
+          { motion, schedule },
+          controller?.options.workspace?.register,
+        )}
       />
       {state.error ? (
         <div role="alert" className="px-3 py-2 text-xs text-wait">

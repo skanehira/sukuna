@@ -411,3 +411,18 @@ it("最初のソケットが失敗しても次の成立時に確認し、閉じ�
     vi.useRealTimers();
   }
 });
+
+it("表示先を接続中に切り替えたら、接続が開き次第、購読せずに閉じる", () => {
+  const { realtime, sockets } = setup();
+  realtime.subscribe("inbox");
+  realtime.start();
+  const socket = Object.assign(sockets[0]!, { readyState: 0 });
+  const states: number[] = [];
+  socket.close = () => {
+    states.push(socket.readyState);
+  };
+  realtime.stop();
+  socket.readyState = 1;
+  socket.open();
+  expect({ states, sent: socket.sent }).toEqual({ states: [1], sent: [] });
+});

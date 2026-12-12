@@ -1,3 +1,4 @@
+import { ulid } from "ulid";
 import { expect, test as base, type Page } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
@@ -140,7 +141,7 @@ test("担当会話を切り替えると同じ issue のタスク詳細が新し�
   project,
 }) => {
   const home = process.env.SUKUNA_E2E_HOME!;
-  const id = `${project}-monitor`;
+  const id = ulid();
   const stages = [
     { kind: "impl", title: "実装の作業記録", task: "予約の実装を確かめる" },
     { kind: "triage", title: "精査の作業記録", task: "予約の条件を洗い出す" },

@@ -9,6 +9,9 @@ import { fullMotion } from "../components/working-line";
 import { board, card, inboxFixture } from "../lib/inbox.test-support";
 import { worktreeSelection } from "../lib/worktree-location";
 import { press } from "../items/item-window.test-support";
+import { registerWorkspaceControls } from "../components/WorkspacePicker";
+import { createProjectSettingsApi } from "../lib/project-settings-api";
+import { createWorkspaceStore } from "../lib/workspaces/store";
 import { InboxPage } from "./inbox";
 
 const disposals: (() => void)[] = [];
@@ -31,6 +34,7 @@ function mount(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <Layout
         controller={controller}
+        tree={controller.options.workspace ? <div>ツリー</div> : undefined}
         main={
           <InboxPage
             store={fixture.store}
@@ -321,9 +325,10 @@ describe("一覧のボード", () => {
     await screen.findByText("会話: 予約 API の壁打ち", { exact: true });
     api.projects.mockResolvedValue({ urgent: [], projects: [], homeTerminals: [] });
     await act(() => store.reload());
-    await screen.findByText("プロジェクトがありません。:set からプロジェクトを登録します。", {
+    await screen.findByText("プロジェクトはまだありません", {
       exact: true,
     });
+    expect(screen.getByRole("button", { name: "プロジェクトを登録する" })).toBeEnabled();
     expect(screen.queryByRole("listbox", { name: "一覧のボード" })).toBeNull();
   });
 });
@@ -432,4 +437,47 @@ describe("一覧のボードの dd", () => {
     await screen.findByText("#11 項目 11", { exact: true });
     expect(api.inbox.mock.calls.at(-1)).toEqual([{ closed: true }]);
   });
+});
+
+it("空の一覧でツリーを閉じて Space w を押し、選択を取り消してから改めて切り替える", async () => {
+  const empty = { id: "a", name: "個人", projectIds: [] };
+  const workspaces = createWorkspaceStore({
+    storage: { getItem: () => "a", setItem: () => {} },
+    display: () => {},
+    api: {
+      list: async () => [empty, { id: "b", name: "本", projectIds: ["p"] }],
+      create: async () => empty,
+      contains: async () => false,
+      homeTerminal: async () => false,
+    },
+  });
+  await workspaces.open("/");
+  const controller = new BufferController();
+  disposals.push(
+    registerWorkspaceControls(controller, workspaces, createProjectSettingsApi(vi.fn())),
+  );
+  const fixture = inboxFixture();
+  fixture.api.projects.mockResolvedValue({ projects: [], urgent: [], homeTerminals: [] });
+  disposals.push(() => fixture.store.dispose());
+  mount(fixture, undefined, controller);
+  await screen.findByText("プロジェクトはまだありません");
+  const key = async (key: string) =>
+    act(async () => fireEvent.keyDown(document.activeElement!, { key }));
+  await key(" ");
+  await key("m");
+  expect(controller.snapshot().treeOpen).toBe(false);
+  await key(" ");
+  await key("w");
+  expect(screen.getByRole("button", { name: "個人" })).toHaveFocus();
+  await key("Escape");
+  await key(" ");
+  await key("w");
+  await key("j");
+  const next = screen.getByRole("button", { name: "本" });
+  expect(next).toHaveFocus();
+  await act(async () => next.click());
+  expect([workspaces.snapshot().selected?.id, controller.snapshot().treeOpen]).toEqual([
+    "b",
+    false,
+  ]);
 });

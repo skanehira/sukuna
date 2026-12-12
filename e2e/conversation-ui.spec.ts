@@ -98,6 +98,16 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
       const path = new URL(route.request().url()).pathname;
       if (path === "/api/conversations/c1/stock") return route.fulfill({ json: { items: stock } });
       if (path === "/api/conversations/c1/threads") return route.fulfill({ json: { threads: [] } });
+      if (path === "/api/workspaces")
+        return route.fulfill({
+          json: {
+            workspaces: [
+              { id: "00000000000000000000000000", name: "デフォルト", projectIds: ["p1"] },
+            ],
+          },
+        });
+      if (path === "/api/workspaces/00000000000000000000000000/contains")
+        return route.fulfill({ json: { included: true } });
       if (
         path === "/api/me" ||
         path === "/api/health" ||

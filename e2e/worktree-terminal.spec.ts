@@ -1,3 +1,4 @@
+import { ulid } from "ulid";
 import { expect, test as base } from "@playwright/test";
 import Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
@@ -11,7 +12,7 @@ const test = base.extend<{ worktreeProject: string; terminalConversation: string
     const home = process.env.SUKUNA_E2E_HOME;
     if (!home) throw new Error("E2E のデータディレクトリがありません。");
     const cwd = realpathSync(mkdtempSync(join(home, `terminal-normal-${browserName}-`)));
-    const id = basename(cwd);
+    const id = ulid();
     const db = new Database(databasePath(home), { fileMustExist: true });
     db.pragma("foreign_keys = ON");
     try {

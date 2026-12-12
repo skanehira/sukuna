@@ -14,6 +14,7 @@ import {
 } from "./test-helpers";
 
 const expectedColumns: Record<string, string[]> = {
+  workspaces: ["id", "name", "created_at"],
   projects: [
     "id",
     "name",
@@ -30,6 +31,7 @@ const expectedColumns: Record<string, string[]> = {
     "removed_at",
     "provider",
     "settings_revision",
+    "workspace_id",
   ],
   conversations: [
     "id",

@@ -55,14 +55,28 @@ export class PositionStore {
   private cancelTimer: (() => void) | null = null;
   private storage?: StoragePort;
   private timers?: TimerPort;
-  constructor(storage?: StoragePort, timers?: TimerPort) {
+  private key: string;
+  constructor(
+    storage?: StoragePort,
+    timers?: TimerPort,
+    workspace?: { id: string; reset: boolean; revision?: number },
+  ) {
+    this.key = workspace ? "sukuna:positions:v1:" + workspace.id : "sukuna:positions:v1";
+    if (workspace?.revision) this.key += ":" + workspace.revision;
     this.storage = storage;
     this.timers = timers;
     try {
-      const raw = storage?.getItem("sukuna:positions:v1");
+      const raw = storage?.getItem(this.key);
       if (raw) {
         const result = schema.safeParse(JSON.parse(raw));
         if (result.success) this.data = result.data;
+      }
+      if (workspace) {
+        this.data.treeOpen = storage?.getItem("sukuna:tree-open") !== "false";
+        if (workspace.reset) {
+          this.data.right = { current: null, stack: [] };
+          this.data.active = "main";
+        }
       }
     } catch {
       this.data = {
@@ -137,7 +151,9 @@ export class PositionStore {
     this.cancelTimer?.();
     this.cancelTimer = null;
     try {
-      this.storage?.setItem("sukuna:positions:v1", JSON.stringify(this.data));
+      this.storage?.setItem(this.key, JSON.stringify(this.data));
+      if (this.key !== "sukuna:positions:v1")
+        this.storage?.setItem("sukuna:tree-open", String(this.data.treeOpen));
     } catch {
       return;
     }

@@ -338,6 +338,26 @@ describe("メニューと確認", () => {
 });
 
 describe("キーとコマンド", () => {
+  it("Space の直後に同じ割り当てを再取得しても w でワークスペースを選べる", async () => {
+    let refresh = () => {};
+    const controller = new BufferController({
+      keymap: {
+        load: async () => ({ version: 1, entries: [] }),
+        subscribe: (callback) => {
+          refresh = callback;
+          return () => {};
+        },
+        save: vi.fn(),
+      },
+    });
+    const choose = register(controller, "workspace.select");
+    const { views } = mount(controller);
+    await act(async () => {});
+    key(views[1], " ");
+    await act(async () => refresh());
+    key(views[1], "w");
+    expect(choose).toHaveBeenCalledTimes(1);
+  });
   it("Space と Space s で候補が変わり、Ctrl+[ と Esc で元のウィンドウに戻る", () => {
     const controller = new BufferController();
     register(controller, "stock.send.all");

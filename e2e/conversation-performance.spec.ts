@@ -1,3 +1,4 @@
+import { ulid } from "ulid";
 import { expect, test as base } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,7 +13,7 @@ const test = base.extend<{ workload: { ids: string[]; counts: () => number[] } }
     const home = process.env.SUKUNA_E2E_HOME;
     if (!home) throw new Error("E2E のデータの置き場所がありません");
     const project = randomUUID();
-    const ids = Array.from({ length: 12 }, () => randomUUID());
+    const ids = Array.from({ length: 12 }, () => ulid());
     const directory = mkdtempSync(join(home, "key-performance-"));
     const db = new Database(databasePath(home), { fileMustExist: true });
     db.pragma("foreign_keys = ON");

@@ -212,7 +212,8 @@ export function createNotifications(deps: {
   return {
     refresh,
     recordAlert,
-    list: (limit: number) => deps.repository.list(limit).map(toItem),
+    list: (limit: number, workspaceId?: string) =>
+      deps.repository.list(limit, undefined, workspaceId).map(toItem),
     dismiss: (ids: string[]) => announceDismissed(deps.repository.dismissIds(ids, deps.now())),
     async withdraw(target: NotificationWithdrawal) {
       for (const [targetId, ids] of deps.repository.withdrawalGroups(target)) {

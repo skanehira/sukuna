@@ -1,4 +1,4 @@
-import { asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { OpenedDatabase } from "../../../../shared/db/open";
 import {
@@ -18,12 +18,17 @@ export function createUsageDependencies(
   return {
     now,
     windows: () => readUsageWindows(database().sqlite),
-    read(from, until, consume) {
+    read(from, until, consume, workspaceId) {
       return database().db.transaction((db) => {
         const active = db
           .select({ id: projects.id, name: projects.name })
           .from(projects)
-          .where(isNull(projects.removedAt))
+          .where(
+            and(
+              isNull(projects.removedAt),
+              workspaceId === undefined ? undefined : eq(projects.workspaceId, workspaceId),
+            ),
+          )
           .all();
         const threads = db
           .select({
@@ -86,6 +91,6 @@ export function createUsageDependencies(
 
 export function createUsageRoutes(deps: UsageDependencies) {
   return new Hono()
-    .get("/usage", (c) => c.json(getUsage(deps)))
+    .get("/usage", (c) => c.json(getUsage(deps, c.req.query("workspaceId"))))
     .get("/usage/windows", (c) => c.json(deps.windows()));
 }
