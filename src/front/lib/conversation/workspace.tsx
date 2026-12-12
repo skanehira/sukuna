@@ -80,7 +80,7 @@ export function createConversationWorkspace(
   const completion = new ConversationCompletion(api, env);
   const sessions = new Map<string, ConversationSession>();
   const loadedSessions = new WeakSet<ConversationSession>();
-  const active = new Set<ConversationSession>();
+  const active = new Map<ConversationSession, () => void>();
   const reviewDrafts = new Set<ConversationSession>();
   let stopReviewDraftFeed: (() => void) | undefined;
   const rightTimelines = new Set<ConversationSession>();
@@ -114,33 +114,31 @@ export function createConversationWorkspace(
     }
     if (topic === "inbox") void inbox?.reload();
     fileRealtime?.reload(topic);
-    for (const session of active)
-      if (topic === `conversation:${session.id}`)
-        void session
-          .load()
-          .catch((error: unknown) =>
-            controller.notify(
-              error instanceof Error ? error.message : "会話を取得できませんでした",
-              "error",
-            ),
-          );
+    for (const [session, refresh] of active) if (topic === `conversation:${session.id}`) refresh();
   };
+  let socketOpened = false;
+  let runnerOffline = false;
   const routing = createRealtimeRouting({
     connect: socket,
     verifyConnection,
     schedule: (callback, ms) => env.schedule(callback, ms),
     unavailable: (value) => {
       if (!value) fileRealtime?.connected();
-      for (const session of new Set([...active, ...rightTimelines, ...reviewDrafts]))
+      for (const session of new Set([...active.keys(), ...rightTimelines, ...reviewDrafts]))
         session.connection(!value);
-      if (!value) for (const session of active) session.expectReplay();
+      if (!value) {
+        for (const session of active.keys()) session.expectReplay(socketOpened);
+        socketOpened = true;
+      }
     },
     reload,
     message: (message) => {
+      if (message.topic === "app" && message.type === "runner")
+        runnerOffline = !message.payload.connected;
       inbox?.receive(message);
       notifications?.receive(message);
       if (message.topic === "app" && message.type === "settings_changed") settingsChanged?.();
-      active.forEach((session) => session.receive(message));
+      for (const session of active.keys()) session.receive(message);
       fileRealtime?.receive(message);
     },
     receivedThrough: (topic) =>
@@ -162,7 +160,7 @@ export function createConversationWorkspace(
       env,
       completion,
       subscribe: subscribeChanges,
-      showConversation,
+      subscribeThread: subscribe,
       lookup: (id) => storedConversation(id),
       syncProvider: async (id, error) => {
         const session = sessions.get(id);
@@ -246,7 +244,7 @@ export function createConversationWorkspace(
       getConversation,
       (id, after) => api.events(id, after),
       (message) => controller.notify(message, "error"),
-      (id) => [...active].find((session) => session.id === id)?.receivedThrough(),
+      (id) => [...active.keys()].find((session) => session.id === id)?.receivedThrough(),
     );
   const files =
     filesApi &&
@@ -278,10 +276,20 @@ export function createConversationWorkspace(
     });
   openStockFile = files?.openFile;
   const connection = routing.connection;
-  const subscribe = (session: ConversationSession) => {
-    active.add(session);
+  const reloadConversation = (session: ConversationSession) => {
+    void session
+      .load()
+      .catch((error: unknown) =>
+        controller.notify(
+          error instanceof Error ? error.message : "会話を取得できませんでした",
+          "error",
+        ),
+      );
+  };
+  function subscribe(session: ConversationSession, refresh = () => reloadConversation(session)) {
+    active.set(session, refresh);
     session.connection(connected());
-    session.expectReplay();
+    session.expectReplay(runnerOffline);
     const unsubscribe = realtime.subscribe(`conversation:${session.id}`, session.receivedThrough());
     void session.settleReplay().catch(() => {});
     const unshow = showConversation(session.id);
@@ -290,7 +298,7 @@ export function createConversationWorkspace(
       unsubscribe();
       unshow();
     };
-  };
+  }
   const subscribeConversation = (session: ConversationSession) => {
     const stop = subscribe(session);
     return () => {
@@ -744,8 +752,7 @@ export function createConversationWorkspace(
       const removeCommandHelp = controller.commands.declareHelp(
         Object.values(conversationCommands),
       );
-      const unsubscribeApp =
-        settingsChanged || notifications ? realtime.subscribe("app") : undefined;
+      const unsubscribeApp = realtime.subscribe("app");
       const unsubscribeInbox = inbox ? realtime.subscribe("inbox") : undefined;
       const stopFiles = files?.start();
       const stopStock = stock?.start();
@@ -759,7 +766,7 @@ export function createConversationWorkspace(
         unsubscribeFileFocus?.();
         removeActionHelp();
         removeCommandHelp();
-        unsubscribeApp?.();
+        unsubscribeApp();
         unsubscribeInbox?.();
         stopFiles?.();
         stopStock?.();

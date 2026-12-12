@@ -347,6 +347,10 @@ export function splitLines(line: LineInfo): LineInfo[] {
     })),
   ];
 }
+export function questionPrefix(line: LineInfo): number {
+  return line.kind === "ask" ? (/^Q\d+\. /.exec(line.text)?.[0].length ?? 0) : 0;
+}
+
 function withoutLeadingQuestionNumber(question: string): string {
   return question.replace(/^\s*Q\d+(?:\s*[.:：．)）]\s*|\s+)/i, "");
 }

@@ -21,6 +21,15 @@
   },
   "rules": [
     {
+      "match": "^更新の結果を表にまとめて$",
+      "steps": [
+        {
+          "text": "更新時の動作を確認しました。\n<details>\n<summary>更新の結果</summary>\n\n| 状態 | 結果 |\n| --- | --- |\n| 更新中 | 要求を重ねて送らない |\n\n</details>\n次の文では、失敗した場合の動作を説明します。"
+        },
+        { "end": "success" }
+      ]
+    },
+    {
       "provider": "claude",
       "match": "会話の切り替えを試す$",
       "steps": [{ "text": "Claude Code で会話の前提を整理しました。" }, { "end": "success" }]

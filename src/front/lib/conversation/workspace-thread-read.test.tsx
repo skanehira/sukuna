@@ -1,8 +1,9 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { App } from "../../App";
 import { BufferController } from "../../buffer/controller";
+import { lineView } from "../../items/item-window.test-support";
 import { tabStorage } from "../../pages/issue/issue.test-support";
 import { createNavigation } from "../../shell/navigation";
 import type { RealtimeSocket } from "../realtime";
@@ -177,7 +178,7 @@ async function openConversation() {
         timer.run();
       });
     });
-  return { controller, workspace, threadReads, openThread, receive, runTimers };
+  return { controller, workspace, threadReads, openThread, receive, runTimers, realtime, timers };
 }
 
 it("右のウィンドウにスレッドを開くと、スレッドの最後の記録まで既読を送る", async () => {
@@ -221,3 +222,74 @@ it("右のウィンドウからスレッドを外したあとに届いた回答�
 
   expect(threadReads()).toEqual([{ readSeq: 2 }]);
 });
+
+it.each([
+  { connection: "初回の購読", expanded: ["true", "false"], copied: "one\n" },
+  { connection: "ランナーの再接続", expanded: ["false", "true"], copied: "one plus\n" },
+  { connection: "画面の再接続", expanded: ["false", "true"], copied: "one plus\n" },
+])(
+  "右のスレッドで回答を検索して行を選ぶと、同じ節が並んで確定しても元の節が開き、続きまでコピーできる ($connection)",
+  async ({ connection, expanded, copied }) => {
+    const { controller, openThread, receive, realtime, timers } = await openConversation();
+    const write = vi.fn(async (_text: string) => {});
+    controller.options.clipboard = { secure: true, write, fallback: vi.fn(), notify: vi.fn() };
+    await openThread();
+    const pane = screen.getByRole("region", { name: "スレッド: 前提のスレッド" });
+    const view = lineView(pane);
+    const partial = "<details>\n<summary>Results</summary>\none";
+    const runner = (connected: boolean) =>
+      realtime.onmessage?.({
+        data: JSON.stringify({ topic: "app", type: "runner", seq: 1, payload: { connected } }),
+      });
+    await act(async () => {
+      runner(true);
+      if (connection === "ランナーの再接続") {
+        runner(false);
+        runner(true);
+      } else if (connection === "画面の再接続") {
+        realtime.onclose?.();
+        const retry = [...timers].find(({ ms }) => ms === 500)!;
+        timers.delete(retry);
+        retry.run();
+        realtime.onopen?.();
+      }
+    });
+    act(() => {
+      realtime.onmessage?.({
+        data: JSON.stringify({
+          topic: "conversation:t1",
+          type: "delta",
+          seq: 2,
+          payload: { text: partial },
+        }),
+      });
+    });
+    await waitFor(() =>
+      expect(
+        controller
+          .windowLines("right")
+          .filter((line) => line.markdown)
+          .map((line) => line.text),
+      ).toEqual(["前提の答え", ...partial.split("\n")]),
+    );
+    fireEvent.keyDown(view.contentDOM, { key: "/" });
+    const input = view.dom.querySelector(".cm-vim-panel input")!;
+    fireEvent.input(input, { target: { value: "one" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+    fireEvent.keyDown(view.contentDOM, { key: "V" });
+
+    await receive(
+      said(3, "assistant_text", partial + "\n</details>\n\n" + partial + " plus\n</details>\nmore"),
+    );
+    await waitFor(() => expect(pane.querySelectorAll("button[data-md-fold]")).toHaveLength(2));
+    expect(
+      [...pane.querySelectorAll("button[data-md-fold]")].map((button) =>
+        button.getAttribute("aria-expanded"),
+      ),
+    ).toEqual(expanded);
+    await act(async () => {
+      fireEvent.keyDown(view.contentDOM, { key: "y" });
+    });
+    expect(write.mock.calls).toEqual([[copied]]);
+  },
+);

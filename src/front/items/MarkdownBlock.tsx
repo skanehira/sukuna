@@ -1,3 +1,4 @@
+import { foldOpen, type FoldStates, type MarkdownFold } from "../lib/files/markdown-fold";
 import {
   createContext,
   Fragment,
@@ -66,6 +67,7 @@ const noImages: MarkdownImages = {
   failed: () => false,
   markFailed: () => {},
 };
+const BlockOffset = createContext(0);
 const ImagesOfBlock = createContext<ImagesContext>({ ...noImages, source: "", diagrams: [] });
 export const DiagramRenderer = createContext<MermaidRender>(renderWithMermaid);
 
@@ -94,6 +96,7 @@ function BlockImage({
   framed: boolean;
 }) {
   const context = useContext(ImagesOfBlock);
+  const offset = useContext(BlockOffset);
   const { onSettled, failed, markFailed } = context;
   const [state, setState] = useState<"loading" | "loaded" | "missing">(() =>
     failed(url) ? "missing" : "loading",
@@ -115,7 +118,7 @@ function BlockImage({
       onError={() => settle(null)}
       onDoubleClick={(event) => {
         event.stopPropagation();
-        openFrom(context, from);
+        openFrom(context, offset + from);
       }}
       className={
         framed
@@ -201,7 +204,8 @@ function MermaidFigure({ from, code }: { from: number; code: ReactNode }) {
   const render = useContext(DiagramRenderer);
   const context = useContext(ImagesOfBlock);
   const { onSettled, windowHeight = 0 } = context;
-  const block = context.diagrams.find((item) => item.from === from);
+  const position = useContext(BlockOffset) + from;
+  const block = context.diagrams.find((item) => item.from === position);
   const { data, error } = useSWR(
     block ? ["mermaid", block.code, render] : null,
     ([, source, renderer]) => renderOnce(renderer, source),
@@ -229,7 +233,11 @@ function MermaidFigure({ from, code }: { from: number; code: ReactNode }) {
       }}
       onDoubleClick={(event) => {
         event.stopPropagation();
-        const diagrams = diagramsInSource(context.source, render, (block) => block.from === from);
+        const diagrams = diagramsInSource(
+          context.source,
+          render,
+          (block) => block.from === position,
+        );
         if (diagrams) context.onOpen(diagrams.urls, diagrams.index, "diagram");
       }}
     />
@@ -410,12 +418,68 @@ function element(node: SyntaxNode, source: string, query: string | null): ReactN
   }
 }
 
-function blocks(source: string, query: string | null): ReactNode[] {
-  const tree = markdown.parse(source);
-  const top = tree.topNode;
+type FoldOptions = {
+  headings?: Map<number, MarkdownFold>;
+  states?: FoldStates;
+  toggle?: (fold: MarkdownFold) => void;
+};
+
+function blocks(
+  source: string,
+  query: string | null,
+  { headings, states, toggle }: FoldOptions,
+): ReactNode[] {
   const parts: ReactNode[] = [];
-  for (let child = top.firstChild; child; child = child.nextSibling)
-    parts.push(element(child, source, query));
+  let first = 0;
+  const through = (to: number) => {
+    const section = source.slice(first, to);
+    if (section.trim()) {
+      const body: ReactNode[] = [];
+      const tree = markdown.parse(section);
+      for (let child = tree.topNode.firstChild; child; child = child.nextSibling)
+        body.push(element(child, section, query));
+      parts.push(
+        <BlockOffset key={first} value={first}>
+          {marked(body, query)}
+        </BlockOffset>,
+      );
+    }
+    first = to;
+  };
+  if (headings && states) {
+    let at = 0;
+    const ends = new Set([...headings.values()].map((fold) => fold.end));
+    const lines = source.split("\n");
+    for (const [index, line] of lines.entries()) {
+      if (ends.has(index)) through(at);
+      const fold = headings.get(index);
+      if (fold) {
+        through(at);
+        const open = foldOpen(states, fold);
+        parts.push(
+          <button
+            key={fold.key}
+            type="button"
+            aria-expanded={open}
+            className="flex w-full cursor-pointer items-baseline gap-2 rounded py-1 text-left font-bold [overflow-wrap:anywhere] hover:bg-raised focus-visible:outline-accent"
+            onMouseDown={(event) => event.preventDefault()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (event.detail <= 1) toggle?.(fold);
+            }}
+          >
+            <span aria-hidden="true" className="shrink-0 select-none text-accent">
+              {open ? "▾" : "▸"}
+            </span>
+            <strong>{highlighted(fold.label, query)}</strong>
+          </button>,
+        );
+      }
+      at += line.length + 1;
+    }
+  }
+  through(source.length);
   return marked(parts, query);
 }
 
@@ -445,7 +509,8 @@ export function MarkdownBlock({
   source,
   query = null,
   images,
-}: {
+  ...folds
+}: FoldOptions & {
   source: string;
   query?: string | null;
   images?: MarkdownImages;
@@ -464,7 +529,7 @@ export function MarkdownBlock({
   );
   return (
     <ImagesOfBlock value={context}>
-      <div className="flex flex-col gap-1 py-0.5">{blocks(source, query)}</div>
+      <div className="flex flex-col gap-1 py-0.5">{blocks(source, query, folds)}</div>
     </ImagesOfBlock>
   );
 }

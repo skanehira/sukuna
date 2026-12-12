@@ -64,7 +64,7 @@ export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose" | "escHi
     spec.escHint ?? (spec.discardOnClose ? "閉じる (書きかけは捨てる)" : "閉じる (書きかけは残る)")
   );
 }
-export type PlaceOptions = { select?: boolean; returnToId?: string };
+export type PlaceOptions = { select?: boolean; returnToId?: string; restore?: boolean };
 export type WindowHandle = {
   focus(): void;
   cancelVimSearch?(): void;
@@ -75,6 +75,8 @@ export type WindowHandle = {
   selectionLines?(): [number, number] | undefined;
   selectedQuote?(): SelectedQuote | undefined;
   place(position: SavedPosition, options?: PlaceOptions): void;
+  toggleFold?(): boolean;
+  markLines?(line: number): number[];
   moveCursor?(line: number): void;
   view: string;
   name: string;
@@ -678,7 +680,7 @@ export class BufferController {
         ? null
         : this.positions.position(handle.posKey);
     initialize?.();
-    if (stored) handle.place(stored);
+    if (stored) handle.place(stored, { restore: true });
     registration.initialized = true;
     this.restoreWindow(side);
     if (this.state.active === side && this.windowCanTakeFocus()) this.focus(side);
@@ -980,7 +982,12 @@ export class BufferController {
       return;
     }
     const source = this.context(side);
-    if (!number && this.options.openMarked?.(source)) return;
+    if (
+      !number &&
+      this.options.openMarked?.({ ...source, markLines: handle.markLines?.(source.line) })
+    )
+      return;
+    if (!number && handle.toggleFold?.()) return;
     if (number && !options.keepCursor)
       handle.place({ line: chosen.index, column: 0, topLine: chosen.index });
     const { line } = chosen;

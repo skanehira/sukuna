@@ -58,6 +58,7 @@ export function numberMenuOperation(base: BufferContent, op: BufferOp): BufferOp
     return result;
   };
   const content: BufferContent = {
+    ...op.content,
     committed: numbered(op.content.committed),
     tail: { reply: [], question: [], queue: [], "issue-footer": [] },
   };

@@ -1,3 +1,5 @@
+import { matchReceivedText } from "../lib/files/received-text";
+import { foldField } from "../lib/files/markdown-decorations";
 import { useContext, useRef, useSyncExternalStore } from "react";
 // oxlint-disable-next-line no-restricted-imports -- CodeMirror の EditorView は要素の寿命に合わせて 1 度だけ作り、追記は dispatch で当てるため effect が要る
 import { useEffect } from "react";
@@ -35,6 +37,9 @@ import { canPlaceCursor, initialLine, placeCursor } from "./no-cursor";
 import { findGroupLine, findSeqLine } from "./seq-index";
 import {
   bufferChangeFilter,
+  restoreFoldPosition,
+  tagPosition,
+  type SearchMatch,
   bufferColumns,
   bufferCursorFilter,
   bufferField,
@@ -58,7 +63,7 @@ import {
   type TailPart,
 } from "./tail";
 import { bufferGutters } from "./gutters";
-import { messageMarkdown } from "./markdown";
+import { messageMarkdown, toggleHeading, foldKeys, foldButton, foldMotion } from "./markdown";
 import { imageResized } from "./image-item";
 import { imagesAtCursor, imagesAtElement, isMarkdownImage } from "../lib/files/markdown-images";
 import {
@@ -66,7 +71,7 @@ import {
   diagramsAtElement,
   isMermaidDiagram,
 } from "../lib/files/markdown-mermaid";
-import { refreshMarks, type BufferMarks } from "./marks";
+import { headingLines, refreshMarks, type BufferMarks } from "./marks";
 import {
   bufferTheme,
   MENU_BUTTON,
@@ -80,6 +85,23 @@ import {
 
 const selectedCharacters = Decoration.mark({ class: VISUAL_SELECTION });
 const lineEndCursorMark = Decoration.mark({ class: VISUAL_LINE_END_CURSOR });
+
+function alignVisualCharacters(view: EditorView) {
+  const vim = getCM(view)?.state.vim;
+  const { doc, selection } = view.state;
+  const { from, to, head } = selection.main;
+  if (!vim || from >= to) return;
+  const first = doc.lineAt(from);
+  const last = doc.lineAt(to);
+  const start = { line: first.number - 1, ch: from - first.from };
+  const right = head === to ? vim.sel.head : vim.sel.anchor;
+  const atBreak = right.line === last.number - 1 && right.ch === last.length && to === last.to;
+  const end = {
+    line: last.number - 1,
+    ch: atBreak ? last.length : findClusterBreak(last.text, to - last.from, false),
+  };
+  vim.sel = head === to ? { anchor: start, head: end } : { anchor: end, head: start };
+}
 
 function visualLineEndCursor(view: EditorView) {
   const head = getCM(view)?.state.vim?.sel.head;
@@ -100,8 +122,9 @@ const characterSelection = ViewPlugin.define(
         this.decorations = Decoration.none;
         return;
       }
+      alignVisualCharacters(update.view);
       const ranges = update.state.selection.ranges.flatMap(({ from, to }) =>
-        from === to ? [] : [selectedCharacters.range(from, to)],
+        from < to ? [selectedCharacters.range(from, to)] : [],
       );
       const cursor = visualLineEndCursor(update.view);
       if (cursor) ranges.push(cursor);
@@ -143,7 +166,7 @@ type LinePositionOptions = { remember?: boolean; topLine?: number; column?: numb
 export type BufferHandle = {
   append(lines: LineInfo[], clearTail?: TailPart[]): void;
   replace(from: number, to: number, lines: LineInfo[]): void;
-  setTail(part: TailPart, lines: LineInfo[]): void;
+  setTail(part: TailPart, lines: LineInfo[], breaks?: readonly number[]): void;
   replaceAll(
     lines: LineInfo[],
     options?: { missingCursorTarget?: string; ready?: boolean; position?: LinePosition },
@@ -206,12 +229,20 @@ const tailFollowing = Facet.define<boolean, boolean>({
   combine: (values) => values.some(Boolean),
 });
 
+function lastVisibleLine(state: EditorState) {
+  const { hidden } = state.field(foldField);
+  const { lines } = state.field(bufferField);
+  let line = state.doc.lines - 1;
+  while (line > 0 && (hidden.has(line) || !canPlaceCursor(lines[line]))) line--;
+  return line;
+}
+
 export function revealTailAfterResize(view: EditorView): void {
   const { state } = view;
   if (
     !state.facet(tailFollowing) ||
     isBusy(view) ||
-    state.doc.lineAt(state.selection.main.head).number !== state.doc.lines
+    state.doc.lineAt(state.selection.main.head).number - 1 !== lastVisibleLine(state)
   )
     return;
   view.requestMeasure({
@@ -252,8 +283,7 @@ function cursorSelection(
   const nextLines = contentLines(content);
 
   if (intent.kind === "append" || intent.kind === "setTail") {
-    const onLastLine = lines.length === 0 || cursorLine === lines.length - 1;
-    if (followTail && onLastLine && nextLines.length > 0) {
+    if (followTail && nextLines.length > 0) {
       return EditorSelection.single(lineStart(nextLines, nextLines.length - 1));
     }
     if (intent.kind === "append") return undefined;
@@ -279,10 +309,22 @@ function cursorSelection(
     );
   }
 
-  const id = lines[cursorLine]?.id;
+  const previous = lines[cursorLine];
+  const id = previous?.id;
+  const position = (index: number) => {
+    const next = nextLines[index];
+    const same =
+      previous &&
+      previous.id === next.id &&
+      previous.seq === next.seq &&
+      previous.text === next.text;
+    return EditorSelection.single(
+      lineStart(nextLines, index) + (same ? head - doc.line(cursorLine + 1).from : 0),
+    );
+  };
   if (id !== undefined) {
     const index = nextLines.findIndex((line) => line.id === id);
-    if (index >= 0) return EditorSelection.single(lineStart(nextLines, index));
+    if (index >= 0) return position(index);
   }
   if (nextLines.length === 0) return EditorSelection.single(0);
   const target = Math.max(0, Math.min(cursorLine, nextLines.length - 1));
@@ -295,15 +337,24 @@ function cursorSelection(
     const fallback = nextLines.findIndex((line) => line.id === intent.missingCursorTarget);
     if (fallback >= 0) return EditorSelection.single(lineStart(nextLines, fallback));
   }
-  return EditorSelection.single(lineStart(nextLines, target));
+  return position(target);
 }
 
-function carryVisualSelection(
+type ReplyMap = {
+  first: number;
+  last: number;
+  target: number;
+  doc: Text;
+  locate: (from: number, to?: number) => number | undefined;
+};
+
+function carrySelection(
   doc: Text,
   selection: EditorSelection,
   previous: LineInfo[],
   next: LineInfo[],
   linewise: boolean,
+  reply?: ReplyMap,
 ): EditorSelection | undefined {
   const starts: number[] = [];
   const ids = new Map<string, number>();
@@ -313,8 +364,13 @@ function carryVisualSelection(
     offset += line.text.length + 1;
     if (line.id !== undefined) ids.set(line.id, index);
   }
+  const inReply = (index: number) => reply && index >= reply.first && index <= reply.last;
   const findNextLine = (index: number) => {
     const old = previous[index];
+    if (reply && inReply(index)) {
+      const position = reply.locate(doc.line(index + 1).from);
+      return position === undefined ? undefined : reply.doc.lineAt(position).number - 1;
+    }
     return old?.id !== undefined
       ? ids.get(old.id)
       : old?.text === next[index]?.text
@@ -333,6 +389,13 @@ function carryVisualSelection(
   for (const range of selection.ranges) {
     const first = doc.lineAt(range.from).number - 1;
     const last = doc.lineAt(range.to).number - 1;
+    if (reply && !linewise && inReply(first) && inReply(last)) {
+      const from = reply.locate(range.from, range.to);
+      if (from === undefined) return;
+      const shift = from - range.from;
+      ranges.push(EditorSelection.range(range.anchor + shift, range.head + shift));
+      continue;
+    }
     const firstNext = findNextLine(first);
     if (firstNext === undefined) return;
     for (let index = first + 1; index <= last; index++)
@@ -340,20 +403,127 @@ function carryVisualSelection(
     const anchor = mapPosition(range.anchor);
     const head = mapPosition(range.head);
     if (anchor === undefined || head === undefined) return;
+    if (
+      reply &&
+      !linewise &&
+      doc.sliceString(range.from, range.to) !==
+        reply.doc.sliceString(Math.min(anchor, head), Math.max(anchor, head))
+    )
+      return;
     ranges.push(EditorSelection.range(anchor, head));
   }
   return EditorSelection.create(ranges, selection.mainIndex);
 }
 
-type BlockColumns = { anchor: number; head: number };
+function replyMap(state: EditorState, content: BufferContent, nextDoc: Text): ReplyMap | undefined {
+  const partial = state.field(foldField).sources.find((source) => source.partial !== undefined);
+  if (!partial) return;
+  const { first, last } = partial;
+  const origin = state.doc.line(first + 1).from;
+  const { confirmedReply, committed, tail } = content;
+  let target: number;
+  let end: number;
+  let received = partial.text;
+  let breaks: readonly number[] = [];
+  if (confirmedReply && confirmedReply.epoch === partial.partial) {
+    target = committed.findIndex((line) => line.markdown && line.seq === confirmedReply.seq);
+    if (target < 0) return;
+    breaks = confirmedReply.breaks ?? [];
+    if (breaks.length)
+      received = confirmedReply.received
+        .filter((line) => line.markdown)
+        .map((line) => line.text)
+        .join(BUFFER_LINE_SEPARATOR);
+    end = target;
+    while (
+      committed[end + 1]?.markdown &&
+      committed[end + 1].seq === confirmedReply.seq &&
+      committed[end + 1].kind !== "ask"
+    )
+      end++;
+  } else {
+    const start = tail.reply.findIndex((line) => line.markdown);
+    if ((content.replyEpoch ?? 0) !== partial.partial || start < 0) return;
+    target = committed.length + start;
+    end = committed.length + tail.reply.length - 1;
+  }
+  const offset = nextDoc.line(target + 1).from;
+  const locate = matchReceivedText(
+    { from: origin, text: received, breaks, folds: partial.folds },
+    { from: offset, text: nextDoc.sliceString(offset, nextDoc.line(end + 1).to) },
+  );
+  if (locate) return { first, last, target, doc: nextDoc, locate };
+}
 
-function restoreVisualBlock(view: EditorView, columns: BlockColumns): void {
-  if (!getCM(view)?.state.vim?.visualBlock) return;
+function replySelection(
+  state: EditorState,
+  reply: ReplyMap | undefined,
+  lines: LineInfo[],
+  linewise: boolean,
+  fallback: EditorSelection,
+  search?: SearchMatch,
+  columns?: VisualColumns,
+): BufferTransactionOptions | undefined {
+  const partial = state.field(foldField).sources.find((source) => source.partial !== undefined);
+  if (!partial) return;
+  const { doc } = state;
+  const selection = search ? EditorSelection.single(search.position) : state.selection;
+  const { first, last } = partial;
+  if (
+    selection.ranges[0].from > doc.line(last + 1).to ||
+    selection.ranges.at(-1)!.to < doc.line(first + 1).from
+  )
+    return;
+  const cursor = { selection: EditorSelection.single(fallback.main.head) };
+  if (!reply) return cursor;
+  const { doc: nextDoc, target } = reply;
+  const previous = state.field(bufferField).lines;
+  const mapped = carrySelection(doc, selection, previous, lines, linewise, reply);
+  if (!mapped) return cursor;
+  if (columns) {
+    const opposite = selection.mainIndex === 0 ? selection.ranges.length - 1 : 0;
+    const column = (position: number, ch: number) => {
+      const line = doc.lineAt(position);
+      if (line.number - 1 < first || line.number - 1 > last || ch >= line.length) return ch;
+      const destination = reply.locate(line.from + ch);
+      if (destination === undefined) return ch;
+      return destination - nextDoc.lineAt(destination).from;
+    };
+    columns.anchor = column(selection.ranges[opposite].anchor, columns.anchor);
+    columns.head = column(selection.main.head, columns.head);
+    if (!linewise) {
+      const top = nextDoc.lineAt(mapped.ranges[0].from).number;
+      const left = Math.min(columns.anchor, columns.head);
+      const right = Math.max(columns.anchor, columns.head) + 1;
+      for (const [index, range] of mapped.ranges.entries()) {
+        const line = nextDoc.lineAt(range.from);
+        if (
+          line.number !== top + index ||
+          range.from !== line.from + Math.min(line.length, left) ||
+          range.to !== line.from + Math.min(line.length, right)
+        )
+          return cursor;
+      }
+    }
+  }
+  return {
+    selection: mapped,
+    search: search && { ...search, position: mapped.main.head },
+    revealReply: search || !mapped.main.empty || mapped.ranges.length > 1 ? target : undefined,
+  };
+}
+
+type VisualColumns = { anchor: number; head: number };
+
+function restoreVisualColumns(view: EditorView, columns: VisualColumns): void {
+  const vim = getCM(view)?.state.vim;
+  if (!vim?.visualMode) return;
   const { doc, selection } = view.state;
-  const { ranges, mainIndex } = selection;
-  const row = (index: number) => doc.lineAt(ranges[index].from).number - 1;
-  const anchor = { line: row(mainIndex === 0 ? ranges.length - 1 : 0), ch: columns.anchor };
-  const head = { line: row(mainIndex), ch: columns.head };
+  const { ranges, main, mainIndex } = selection;
+  const opposite = mainIndex === 0 ? ranges.length - 1 : 0;
+  const origin = vim.visualBlock ? ranges[opposite].anchor : main.anchor;
+  const anchor = { line: doc.lineAt(origin).number - 1, ch: columns.anchor };
+  const head = { line: doc.lineAt(main.head).number - 1, ch: columns.head };
   runVisualMotion(view, () => [anchor, head], { scroll: false });
 }
 
@@ -409,6 +579,7 @@ export function Buffer({
     const display = new Compartment();
     let rememberSelection = () => {};
     let cursorRevision = 0;
+    let searchKey: KeyboardEvent | undefined;
     const extensions: Extension[] = [
       EditorView.updateListener.of((update) => {
         if (
@@ -433,7 +604,13 @@ export function Buffer({
       EditorState.readOnly.of(true),
       EditorView.editable.of(false),
       bufferChangeFilter,
-      bufferCursorFilter,
+      EditorState.transactionFilter.of((tr) =>
+        bufferCursorFilter(
+          tr,
+          viewRef.current ? getCM(viewRef.current)?.state.vim : undefined,
+          !!searchKey?.eventPhase,
+        ),
+      ),
       bufferColumns.of(config.columns),
       bufferField.init((state) => initialBufferView(state, content, config.columns)),
       gutters.of(bufferGutters()),
@@ -470,6 +647,7 @@ export function Buffer({
     updateCursorMode();
     updateMenuCursor();
     viewRef.current = view;
+    if (view.state.field(foldField).all.length) view.dispatch({ selection: view.state.selection });
     if (config.startLine !== undefined)
       view.dispatch({
         effects: EditorView.scrollIntoView(view.state.selection.main.head),
@@ -484,19 +662,28 @@ export function Buffer({
       let doc = view.state.doc;
       let selection = view.state.selection;
       let currentLines = view.state.field(bufferField).lines;
-      const follow = config.followTail && !isBusy(view);
       const vimState = getCM(view)?.state.vim;
+      const match = view.state.field(tagPosition);
+      const search =
+        match && match.query === vimState?.searchState_?.getQuery() ? match : undefined;
+      const mayFollow = config.followTail && !isBusy(view) && selection.main.empty && !search;
+      let follow =
+        mayFollow && doc.lineAt(selection.main.head).number - 1 === lastVisibleLine(view.state);
+      let followed = false;
+      let explicit = false;
       const number = Number(vimCount(view));
-      const blockColumns: BlockColumns | undefined = vimState?.visualBlock
-        ? { anchor: vimState.sel.anchor.ch, head: vimState.sel.head.ch }
-        : undefined;
+      const columns: VisualColumns | undefined =
+        vimState?.visualBlock || vimState?.visualLine
+          ? { anchor: vimState.sel.anchor.ch, head: vimState.sel.head.ch }
+          : undefined;
       let menuChanged = false;
       for (const { intent, op, changes } of batch.operations) {
         const nextLines = contentLines(op.content);
         const visual =
           intent.kind === "replaceAll" && intent.position === undefined && vimState?.visualMode
-            ? carryVisualSelection(doc, selection, currentLines, nextLines, vimState.visualLine)
+            ? carrySelection(doc, selection, currentLines, nextLines, vimState.visualLine)
             : undefined;
+        if (follow && (intent.kind === "append" || intent.kind === "setTail")) followed = true;
         let resolved =
           visual ?? cursorSelection(doc, selection, currentLines, intent, op.content, follow);
         if (!menuChanged && number && intent.kind === "replaceAll" && intent.missingCursorTarget) {
@@ -523,9 +710,43 @@ export function Buffer({
         }
         doc = changes.apply(doc);
         currentLines = nextLines;
+        if (intent.kind === "replaceAll") {
+          explicit ||= intent.position !== undefined;
+          if (explicit || !changes.empty) {
+            follow = mayFollow && !explicit && doc.lineAt(selection.main.head).number === doc.lines;
+            followed = false;
+          }
+        }
+      }
+      const mapping = replyMap(view.state, batch.content, doc);
+      options.locateReply = mapping?.locate;
+      if (!followed && !explicit && !menuChanged) {
+        const reply = replySelection(
+          view.state,
+          mapping,
+          currentLines,
+          !!vimState?.visualLine,
+          selection,
+          search,
+          columns,
+        );
+        if (reply) Object.assign(options, reply);
       }
       view.dispatch(bufferTransaction(batch.changes, batch.content, batch.rebuild, options));
-      if (options.selection !== undefined && blockColumns) restoreVisualBlock(view, blockColumns);
+      const layout = view.state.field(foldField);
+      if (layout.all.length && view.state.selection.main.empty) {
+        const line = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
+        if (followed || layout.hidden.has(line) || layout.headings.has(line)) {
+          view.dispatch({
+            selection: followed
+              ? EditorSelection.single(view.state.doc.line(lastVisibleLine(view.state) + 1).from)
+              : view.state.selection,
+            scrollIntoView: followed,
+            annotations: restoreFoldPosition.of(!explicit),
+          });
+        }
+      }
+      if (options.selection !== undefined && columns) restoreVisualColumns(view, columns);
       if (menuChanged) {
         const cm = getCM(view);
         if (cm) Vim.handleKey(cm, "<Esc>", "mapping");
@@ -622,7 +843,9 @@ export function Buffer({
           view.state.doc.lineAt(selection.to - 1).number - 1,
         ];
       },
-      place: (position) => {
+      markLines: (line) => headingLines(view.state, line),
+      toggleFold: () => toggleHeading(view),
+      place: (position, { restore = false } = {}) => {
         const lines = view.state.field(bufferField).lines;
         const byId = position.id ? lines.findIndex((line) => line.id === position.id) : -1;
         const bySeq =
@@ -634,6 +857,7 @@ export function Buffer({
         const target = Math.max(0, Math.min(requested, view.state.doc.lines - 1));
         const line = view.state.doc.line(target + 1);
         view.dispatch({
+          annotations: restoreFoldPosition.of(restore),
           selection: EditorSelection.single(Math.min(line.to, line.from + position.column)),
           effects: EditorView.scrollIntoView(
             view.state.doc.line(
@@ -668,7 +892,25 @@ export function Buffer({
     };
     const onButton = (event: Event) =>
       event.target instanceof Element ? event.target.closest(`.${MENU_BUTTON}`) : null;
+    const pressFold = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(foldButton))
+        event.preventDefault();
+    };
+    const keyFold = (event: KeyboardEvent) => {
+      searchKey =
+        (event.key === "Enter" && event.target instanceof HTMLInputElement) ||
+        (event.target === view.contentDOM &&
+          /^[nN*#]$/.test(event.key) &&
+          !cm?.state.vim?.expectLiteralNext)
+          ? event
+          : undefined;
+      if (!controller?.snapshot().prefix) foldKeys(view, event);
+    };
     const doubleClick = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest(foldButton)) {
+        event.stopPropagation();
+        return;
+      }
       if (event.target instanceof Element && isMarkdownImage(event.target)) {
         const images = imagesAtElement(view, event.target);
         if (images) controller?.openImageModal(images.urls, images.index);
@@ -683,6 +925,20 @@ export function Buffer({
     };
     const click = (event: MouseEvent) => {
       if (event.detail >= 2) return;
+      const heading =
+        event.target instanceof Element ? event.target.closest<HTMLElement>(foldButton) : null;
+      if (heading) {
+        event.stopPropagation();
+        const index = Number(heading.dataset.mdFold);
+        const focused = heading === view.dom.ownerDocument.activeElement;
+        if (!focused) view.focus();
+        toggleHeading(view, index);
+        if (focused)
+          view.contentDOM.querySelectorAll<HTMLElement>(foldButton).forEach((button) => {
+            if (Number(button.dataset.mdFold) === index) button.focus({ preventScroll: true });
+          });
+        return;
+      }
       if (!controller) {
         if (!(event.target instanceof Element)) return;
         const button = event.target.closest<HTMLElement>(bufferDisclosure);
@@ -712,10 +968,10 @@ export function Buffer({
           replaceLines(base, from, to, replaceLines_),
         );
       },
-      setTail(part, tailLines) {
+      setTail(part, tailLines, breaks) {
         enqueue(
           (base) => ({ kind: "setTail", ...tailPartRange(base, part), count: tailLines.length }),
-          (base) => setTailLines(base, part, tailLines),
+          (base) => setTailLines(base, part, tailLines, breaks),
         );
       },
       replaceAll(allLines, { ready = true, missingCursorTarget, position } = {}) {
@@ -761,17 +1017,23 @@ export function Buffer({
     const initialize = () => {
       config.onReady(handle);
       flushNow();
-      if (previousAttachment.current) window.place(previousAttachment.current);
+      if (previousAttachment.current) window.place(previousAttachment.current, { restore: true });
     };
     const unregister = controller?.registerWindow(logicalSide, window, initialize);
     if (!controller) initialize();
     const unmap = controller
-      ? applyVim(view, controller, logicalSide, viewName ?? side)
+      ? applyVim(view, controller, logicalSide, viewName ?? side, (key, event) => {
+          searchKey =
+            /^[nN*#/?]$/.test(key) && !cm?.state.vim?.expectLiteralNext ? event : undefined;
+          return foldMotion(view, key, "mapping");
+        })
       : undefined;
     rememberSelection = () => {
       remember();
       controller?.update({});
     };
+    view.dom.addEventListener("mousedown", pressFold, true);
+    view.dom.addEventListener("keydown", keyFold, true);
     view.dom.addEventListener("focusin", focus);
     view.dom.addEventListener("dblclick", doubleClick);
     view.dom.addEventListener("click", click);
@@ -784,6 +1046,8 @@ export function Buffer({
       unmap?.();
       cm?.off("vim-mode-change", updateCursorMode);
       view.dom.removeEventListener("focusin", focus);
+      view.dom.removeEventListener("mousedown", pressFold, true);
+      view.dom.removeEventListener("keydown", keyFold, true);
       view.dom.removeEventListener("dblclick", doubleClick);
       view.dom.removeEventListener("click", click);
       view.dom.removeEventListener("keyup", remember);

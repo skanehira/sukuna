@@ -1,3 +1,5 @@
+import { foldOpen, retainFolds, setFold, type FoldStates } from "../../lib/files/markdown-fold";
+import { endsPartialReply } from "../../../shared/events";
 import { messageRetractionWindowMs } from "../../../shared/conversation/api";
 import { staleProviderMessage } from "../../../shared/conversation/provider-switch";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
@@ -47,7 +49,7 @@ import { stockMarks, type StockMark } from "../../lib/stock/marks";
 import { completedProposal } from "../../lib/stock/proposal";
 import type { StockSession } from "../../lib/stock/session";
 import { AttachedImages, ImageStrip, useViewerScope } from "../images";
-import { Markdown, type OpenImages } from "../Markdown";
+import { Markdown, MarkdownContent, useMarkdownDocument, type OpenImages } from "../Markdown";
 import { quoteLineAttribute, type QuoteLines } from "../quote";
 import {
   openThreads,
@@ -1185,6 +1187,7 @@ function eventItems(events: readonly Event[]): Item[] {
 }
 
 function EventView({
+  initialFolds,
   prepared,
   quoting,
   conversation,
@@ -1194,6 +1197,7 @@ function EventView({
   firstUnread,
   onOpenImages,
 }: {
+  initialFolds?: FoldStates;
   prepared: EventPrepared;
   quoting: Quoting;
   conversation: PhoneConversation;
@@ -1229,6 +1233,7 @@ function EventView({
           {...(firstUnread ? { hint: "文字を長押しで選ぶと質問・指示を書けます" } : {})}
         />
         <Markdown
+          initialFolds={initialFolds}
           text={event.payload.text}
           imageConversation={id}
           onOpenImages={onOpenImages}
@@ -1598,6 +1603,12 @@ function Timeline({
   const scrollTo = opening.tail ? null : opening.recent ? "unread" : lastUser;
   const queue = [...data.queue].sort((a, b) => a.position - b.position);
   const items = eventItems(store.events);
+  const reply = useMarkdownDocument(store.reply);
+  const after = store.events.findLast(endsPartialReply)?.seq ?? 0;
+  const [partial, setPartial] = useState<{ after: number; states: FoldStates }>();
+  const completed =
+    partial && store.events.find((event) => event.seq > partial.after && endsPartialReply(event));
+  const confirmed = completed?.type === "assistant_text" ? completed.seq : null;
   const retiredPermissions = retiredPermissionRequests(store.events);
   const permission = store.pendingPermission();
   const texts: string[] = [];
@@ -1668,6 +1679,7 @@ function Timeline({
                 />
               ) : (
                 <EventView
+                  initialFolds={seq !== null && seq === confirmed ? partial?.states : undefined}
                   prepared={entry as EventPrepared}
                   quoting={quoting}
                   conversation={conversation}
@@ -1685,7 +1697,22 @@ function Timeline({
       {store.reply ? (
         <div className="mx-4 my-2 border-l-2 border-doing pl-3">
           <p className="text-xs text-muted">AI · 書いています</p>
-          <Markdown text={store.reply} imageConversation={store.id} onOpenImages={onOpenImages} />
+          <MarkdownContent
+            key={after}
+            document={reply}
+            imageConversation={store.id}
+            onOpenImages={onOpenImages}
+            states={partial?.after === after ? partial.states : new Map()}
+            toggle={(fold) =>
+              setPartial((current) => {
+                const states = retainFolds(
+                  current?.after === after ? current.states : new Map(),
+                  reply.folds,
+                );
+                return { after, states: setFold(states, fold, !foldOpen(states, fold)) };
+              })
+            }
+          />
         </div>
       ) : null}
       {permission ? (

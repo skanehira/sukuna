@@ -112,12 +112,29 @@ export function timelineLines(
   }
   rows.push(timelineHeading("報告 (3 分ごと)"));
   if (!data?.reports.length) rows.push(timelineNote("報告はまだありません"));
-  else
-    for (const report of data.reports)
+  else {
+    const counts = new Map<string, number>();
+    const ids = data.reports
+      .slice()
+      .reverse()
+      .map(({ at, text }) => {
+        if (!/<details/i.test(text)) return undefined;
+        const key = JSON.stringify([at, text]);
+        const index = counts.get(key) ?? 0;
+        counts.set(key, index + 1);
+        return `report:${index}:${key}`;
+      })
+      .reverse();
+    for (const [index, report] of data.reports.entries())
       rows.push(
         timelineNote(reportTime(report.at, now)),
-        ...textLines(report.text).map((line): LineInfo => ({ ...line, markdown: true })),
+        ...textLines(report.text).map((line): LineInfo => ({
+          ...line,
+          markdown: true,
+          ...(ids[index] ? { foldScope: ids[index] } : {}),
+        })),
       );
+  }
   if (tree) rows.push({ kind: "menu", text: "続きを依頼する", action: "timeline.continue" });
   return rows;
 }
@@ -127,6 +144,7 @@ export function TimelinePane({ posKey, lines }: { posKey: string; lines: LineInf
     <Frame title="タイムライン" side="right">
       {lines ? (
         <LifecycleBuffer
+          key={posKey}
           side="right"
           viewName="timeline"
           posKey={posKey}

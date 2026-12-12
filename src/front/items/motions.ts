@@ -30,6 +30,7 @@ export function unitStarts(lines: readonly LineInfo[]): number[] {
 }
 
 function placeable(lines: readonly LineInfo[], start: number): boolean {
+  if (lines[start]?.hiddenBy !== undefined) return false;
   if (!lines[start]?.markdown) return lines[start] !== undefined && canPlaceCursor(lines[start]);
   const end = unitEnd(lines, start);
   for (let index = start; index < end; index += 1) if (canPlaceCursor(lines[index])) return true;
@@ -47,7 +48,7 @@ export function canPlace(lines: readonly LineInfo[], index: number): boolean {
 export function settleLine(lines: readonly LineInfo[], previous: number, next: number): number {
   const starts = placeableStarts(lines);
   if (starts.length === 0) return 0;
-  const target = unitStart(lines, next);
+  const target = unitStart(lines, lines[next]?.hiddenBy ?? next);
   if (starts.includes(target)) return target;
   const forward = next >= previous;
   const ahead = forward
@@ -82,7 +83,11 @@ export function gotoLine(lines: readonly LineInfo[], cursor: number, number: num
 }
 
 export function offsetLine(lines: readonly LineInfo[], cursor: number, offset: number): number {
-  const target = Math.max(0, Math.min(cursor + offset, lines.length - 1));
+  const shown = unitStarts(lines).filter(
+    (index) => lines[index].hiddenBy === undefined && runStart(lines, index) === index,
+  );
+  const at = shown.indexOf(runStart(lines, unitStart(lines, cursor)));
+  const target = shown[Math.max(0, Math.min(at + offset, shown.length - 1))] ?? 0;
   const settled = settleLine(lines, cursor, target);
   const run = menuRun(lines, settled);
   if (!run) return settled;

@@ -6,6 +6,7 @@ import type { Quote } from "../../../shared/stock";
 import { isThreadRight } from "../../buffer/right-window";
 import type { BufferController } from "../../buffer/controller";
 import { ConversationSettingsButton } from "../conversation/ConversationSettings";
+import { Buffer } from "../../buffer/Buffer";
 import { Frame } from "../../buffer/Frame";
 import type { LineInfo } from "../../buffer/line";
 import { ConversationApiError } from "../../lib/conversation/api";
@@ -41,7 +42,7 @@ export function ThreadWindow({
   controller,
   conversations,
   subscribe,
-  showConversation,
+  subscribeThread,
   jump,
   finished,
   missing,
@@ -53,7 +54,7 @@ export function ThreadWindow({
   controller: BufferController;
   conversations: ConversationApi;
   subscribe: LifecycleFeed;
-  showConversation(this: void, id: string): () => void;
+  subscribeThread(this: void, session: ConversationSession, reload: () => void): () => void;
   jump(this: void, quote: Quote): void | Promise<void>;
   finished(this: void): void;
   missing(this: void, id: string, parent: string): void;
@@ -199,35 +200,28 @@ export function ThreadWindow({
     if (!ready) return;
     active.current = true;
     const stop = session.connect();
-    const unshow = showConversation(id);
-    const watch = subscribe(
-      `conversation:${id}`,
-      (message) => {
-        if (!message || message.type === "resync") void mutate().catch(() => undefined);
-        else session.receive(message);
-      },
-      session.receivedThrough(),
-    );
+    const watch = subscribeThread(session, () => void mutate().catch(() => undefined));
     const next = session.subscribe(() => processUpdate());
     return () => {
       active.current = false;
       pending.current = undefined;
       next();
       watch();
-      unshow();
       stop();
+      if (!focused()) session.collapseResults();
     };
-  }, [ready, session, showConversation, subscribe, id, mutate]);
+  }, [ready, session, subscribeThread, mutate]);
 
-  const lines = useMemo((): LineInfo[] => {
-    if (error && !ready)
-      return [
-        {
-          kind: "note",
-          text: error instanceof Error ? singleLine(error.message) : "スレッドを読めませんでした",
-        },
-      ];
-    if (!ready || !snapshot.data) return [{ kind: "skeleton", text: "読み込み中" }];
+  const { head, footer } = useMemo((): { head: LineInfo[]; footer: LineInfo[] } => {
+    const failure =
+      error instanceof Error ? singleLine(error.message) : "スレッドを読めませんでした";
+    if (!ready || !snapshot.data)
+      return {
+        head: error
+          ? [{ kind: "note", text: failure }]
+          : [{ kind: "skeleton", text: "読み込み中" }],
+        footer: [],
+      };
     const conversation = snapshot.data.conversation;
     const input = session
       .eventRecords()
@@ -312,14 +306,8 @@ export function ThreadWindow({
               : []),
           ]
         : [{ kind: "menu", text: "再開する", action: "prompt.open" }];
-    const failure =
-      error instanceof Error ? singleLine(error.message) : "スレッドを読めませんでした";
-    return [
-      ...head,
-      ...session.bodyLines(),
-      ...(error ? [{ kind: "note" as const, text: failure }] : []),
-      ...footer,
-    ];
+    if (error) footer.unshift({ kind: "note", text: failure });
+    return { head, footer };
   }, [
     snapshot,
     ready,
@@ -334,6 +322,9 @@ export function ThreadWindow({
     session,
     stock,
   ]);
+  useEffect(() => {
+    if (ready) session.surround(head, footer);
+  }, [ready, session, head, footer]);
   const title = snapshot.data?.conversation.title;
   return (
     <Frame
@@ -349,13 +340,25 @@ export function ThreadWindow({
         ) : undefined
       }
     >
-      <FileBuffer
-        side="right"
-        viewName={stockThreadView}
-        lines={lines}
-        display={conversationDisplay(id)}
-        ready={ready || error !== undefined}
-      />
+      {ready ? (
+        <Buffer
+          side="right"
+          viewName={stockThreadView}
+          lines={head}
+          display={conversationDisplay(id)}
+          onReady={(handle) => {
+            session.surround(head, footer);
+            session.bind(handle);
+          }}
+        />
+      ) : (
+        <FileBuffer
+          side="right"
+          viewName={stockThreadView}
+          lines={head}
+          ready={error !== undefined}
+        />
+      )}
     </Frame>
   );
 }

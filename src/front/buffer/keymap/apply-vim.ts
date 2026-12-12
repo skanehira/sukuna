@@ -1,4 +1,4 @@
-import { getCM, Vim } from "@replit/codemirror-vim";
+import { getCM, type Operation, Vim } from "@replit/codemirror-vim";
 import type { EditorView } from "@codemirror/view";
 import type { BufferController, Mode } from "../controller";
 import { copyText } from "../clipboard";
@@ -71,15 +71,50 @@ function bufferSelection(view: EditorView): BufferSelection | undefined {
   return Number.isFinite(to) ? { mode, ranges, block: { from, to } } : { mode, ranges };
 }
 
+type MappedMotion = (key: string, event: KeyboardEvent) => boolean | undefined;
+
+function runMappedKeys(
+  cm: NonNullable<ReturnType<typeof getCM>>,
+  keys: string,
+  motion: MappedMotion,
+  event: KeyboardEvent,
+) {
+  const tokens = parseKeys(keys) ?? [];
+  for (let i = 0; i < tokens.length; i++) {
+    const key = tokens[i];
+    if (motion(key, event)) continue;
+    const state = cm.state.vim;
+    if (!/^[/:?]$/.test(key) || state?.expectLiteralNext) {
+      Vim.handleKey(cm, key === "<lt>" ? "<" : key, "mapping");
+      continue;
+    }
+    const start = i;
+    while (i + 1 < tokens.length && tokens[i] !== "<CR>" && tokens[i] !== "<Esc>") i++;
+    const binding = "<SukunaPrompt>";
+    const mode = state?.inputState.operator
+      ? "operatorPending"
+      : state?.visualMode
+        ? "visual"
+        : "normal";
+    Vim.noremap(binding, tokens.slice(start, i + 1).join(""), mode);
+    try {
+      Vim.handleKey(cm, binding, "mapping");
+    } finally {
+      Vim.unmap(binding, mode);
+    }
+  }
+}
+
 export function applyVim(
   view: EditorView,
   controller: BufferController,
   side: string,
   viewName: string,
-  prompt = false,
+  mappedMotion?: MappedMotion,
 ): () => void {
   const cm = getCM(view);
   if (!cm) return () => {};
+  const prompt = side === "prompt";
   let prefix = "";
   let attached = true;
   const syncMode = () => {
@@ -95,20 +130,34 @@ export function applyVim(
         });
       };
   cm.on("vim-mode-change", modeChanged);
-  const copied = (key: string) => {
-    syncMode();
-    if (key === "y" && controller.options.clipboard) {
-      const register = Vim.getVimGlobalState_().registerController.getRegister('"');
-      void copyText(register.toString(), controller.options.clipboard);
-    }
+  let yank: { operation: Operation; before: string[] } | undefined;
+  const register = () => Vim.getVimGlobalState_().registerController.getRegister('"');
+  const beginCommand = () => {
+    const command = cm.state.vim?.lastEditInputState;
+    yank =
+      cm.curOp && command?.operator === "yank" && command.registerName !== "+"
+        ? { operation: cm.curOp, before: register().keyBuffer }
+        : undefined;
   };
-  cm.on("vim-keypress", copied);
-  const invoke = (entry: KeymapEntry, context: ActionContext) => {
+  const copyChangedRegister = (before: string[]) => {
+    const result = register();
+    if (result.keyBuffer !== before && controller.options.clipboard)
+      void copyText(result.toString(), controller.options.clipboard);
+  };
+  const copyYank = () => {
+    const current = yank;
+    yank = undefined;
+    if (current && current.operation === cm.curOp) copyChangedRegister(current.before);
+  };
+  cm.on("vim-command-done", beginCommand);
+  cm.on("cursorActivity", copyYank);
+  cm.on("vim-keypress", syncMode);
+  const invoke = (entry: KeymapEntry, context: ActionContext, event: KeyboardEvent) => {
     if (!entry.to) return;
     const mode = getCM(view)?.state.vim?.visualMode ? "visual" : "normal";
     if ("keys" in entry.to) {
-      const keys = entry.to.keys;
-      Vim.noremap(entry.keys, keys, mode);
+      if (mappedMotion) return runMappedKeys(cm, entry.to.keys, mappedMotion, event);
+      Vim.noremap(entry.keys, entry.to.keys, mode);
     } else {
       const name = entry.to.action;
       Vim.defineAction("sukunaDispatch", () => {
@@ -142,8 +191,19 @@ export function applyVim(
       );
       return;
     }
-    if (event.target !== view.contentDOM && !(event.ctrlKey && event.key === "[")) return;
     const state = cm.state.vim;
+    if (
+      !prompt &&
+      token === "<CR>" &&
+      event.target instanceof HTMLInputElement &&
+      state?.inputState.operator === "yank" &&
+      state.inputState.registerName !== "+"
+    ) {
+      const before = register().keyBuffer;
+      event.target.addEventListener("keydown", () => copyChangedRegister(before), { once: true });
+      return;
+    }
+    if (event.target !== view.contentDOM && !(event.ctrlKey && event.key === "[")) return;
     if (state?.insertMode || (state?.expectLiteralNext && !prefix)) return;
     const context = state?.visualMode ? "visual" : prompt ? "prompt" : "normal";
     const full = `${prefix}${token}`;
@@ -175,12 +235,16 @@ export function applyVim(
       prefix = "";
       controller.update({ prefix: "" });
       const selection = bufferSelection(view);
-      invoke(exact, {
-        ...controller.context(side),
-        view: viewName,
-        text: cm.getSelection(),
-        selection,
-      });
+      invoke(
+        exact,
+        {
+          ...controller.context(side),
+          view: viewName,
+          text: cm.getSelection(),
+          selection,
+        },
+        event,
+      );
       return;
     }
     if (matches.length > 0 || full === "<Space>" || full === "<C-w>") {
@@ -207,6 +271,8 @@ export function applyVim(
     attached = false;
     view.dom.removeEventListener("keydown", receive, true);
     cm.off("vim-mode-change", modeChanged);
-    cm.off("vim-keypress", copied);
+    cm.off("vim-command-done", beginCommand);
+    cm.off("cursorActivity", copyYank);
+    cm.off("vim-keypress", syncMode);
   };
 }

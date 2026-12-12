@@ -1,3 +1,4 @@
+import { conversationDisplay } from "../pages/conversation/tool-images";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { act, fireEvent, render } from "@testing-library/react";
 import { ChangeSet, EditorState } from "@codemirror/state";
@@ -1043,5 +1044,885 @@ describe("AI の発言の Markdown の表示", () => {
     await nextFrame();
 
     expect(texts(view, ".cm-file-strong")).toEqual(["届いた"]);
+  });
+});
+
+it("発言の追記で成立した節の開閉は、書きかけの確定でも残り、次の発言とは共有しない", async () => {
+  const { handle, view } = mount({ lines: [text("最初")] });
+  const partial = ["<details>", "<summary>更新</summary>", "内側"];
+  const lines = (values: string[], seq?: number) =>
+    values.map((value) => text(value, { markdown: true, seq }));
+  const shown = () =>
+    [...view.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent);
+  handle.setTail("reply", lines(partial));
+  await nextFrame();
+  expect(shown()).toEqual(["最初", ...partial]);
+  const complete = [...partial, "</details>"];
+  handle.setTail("reply", lines(complete));
+  await nextFrame();
+  expect(shown()).toEqual(["最初", "更新"]);
+  fireEvent.click(view.contentDOM.querySelector("button")!);
+  handle.setTail("reply", lines([...complete, "追記"]));
+  await nextFrame();
+  expect(shown()).toEqual(["最初", "更新", "内側", "追記"]);
+  handle.append([...lines([...complete, "追記"], 1), ...lines(complete, 2)], ["reply"]);
+  await nextFrame();
+  expect(shown()).toEqual(["最初", "更新", "内側", "追記", "更新"]);
+});
+
+it("選択式の質問は自動番号の後から折りたたみ、選択肢と次の発言を隠さない", () => {
+  const { view } = mount({
+    lines: [
+      { kind: "ask", text: "Q1. <details>", markdown: true, seq: 4 },
+      text("<summary>質問</summary>", { markdown: true, seq: 4 }),
+      text("中身", { markdown: true, seq: 4 }),
+      text("</details>", { markdown: true, seq: 4 }),
+      { kind: "menu", text: "はい", seq: 4 },
+      text("<details>", { seq: 5, markdown: true }),
+      text("</details>", { seq: 6, markdown: true }),
+    ],
+  });
+  expect([...view.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent)).toEqual(
+    ["Q1. 質問", "1  はい", "<details>", "</details>"],
+  );
+});
+
+it("読んでいる行が追記で閉じた節の中に入ると見出しへ戻り、行の指定で開き直せる", async () => {
+  const source = ["<details>", "<summary>場所</summary>", "読む行"];
+  const { view, handle } = mount({
+    lines: source.map((value) => text(value, { markdown: true, seq: 1 })),
+  });
+  handle.jumpTo(2);
+  handle.append([text("</details>", { markdown: true, seq: 1 })]);
+  await nextFrame();
+  expect([cursorLine(view), view.contentDOM.textContent]).toEqual([1, "場所"]);
+  handle.jumpTo(2);
+  expect([cursorLine(view), view.contentDOM.textContent]).toEqual([2, "場所読む行"]);
+});
+
+describe("折りたたみを含む発言の操作", () => {
+  const message = (values: string[], seq?: number) =>
+    values.map((value) => text(value, { markdown: true, seq }));
+  const folded = ["<details>", "<summary>Results</summary>", "one", "</details>"];
+  const move = (view: EditorView, ...keys: string[]) => {
+    for (const key of keys)
+      fireEvent.keyDown(view.contentDOM, key === "Ctrl-v" ? { key: "v", ctrlKey: true } : { key });
+  };
+
+  it.each([
+    ["v", "2j", "abc\n<details>\n<summary>Results</summary>\none\n</details>\nd"],
+    ["V", "2k", "abc\n<details>\n<summary>Results</summary>\none\n</details>\ndef"],
+    ["Ctrl-v", "2j", "a\n<\n<\no\n<\nd"],
+  ])("%s で %s を押すと見出しを1行に数え、閉じた範囲の原文も選ぶ", (mode, keys, expected) => {
+    const { view, handle } = mount({ lines: message(["abc", ...folded, "def", "end"]) });
+    view.focus();
+    handle.jumpTo(keys === "2k" ? 5 : 0);
+    move(view, mode, keys[0], keys[1]);
+    const cm = getCM(view)!;
+    expect([cm.state.vim?.visualMode, cm.getSelection()]).toEqual([true, expected]);
+  });
+
+  it("選択中の上下移動では隠れた行だけを飛ばし、発言者や空行にも止まる", () => {
+    const { view, handle } = mount({
+      lines: [
+        text("前"),
+        ...message(folded, 1),
+        { kind: "speaker", text: "AI" },
+        text(""),
+        text("後"),
+      ],
+    });
+    view.focus();
+    move(view, "2", "j");
+    expect(cursorLine(view)).toBe(7);
+    move(view, "v", "ArrowUp");
+    expect(cursorLine(view)).toBe(6);
+    move(view, "Escape");
+    handle.jumpTo(0);
+    move(view, "V", "2", "j");
+    expect(cursorLine(view)).toBe(5);
+    move(view, "Escape");
+    handle.jumpTo(7);
+    move(view, "Ctrl-v", "2", "k");
+    expect(cursorLine(view)).toBe(5);
+  });
+
+  it("矩形の選択端が空行のときも、前の行の選択を保つ", () => {
+    const { view } = mount({ lines: [text("前"), text(""), text("次"), ...message(folded, 1)] });
+    view.focus();
+    move(view, "Ctrl-v", "j");
+    expect([cursorLine(view), getCM(view)?.getSelection()]).toEqual([1, "前\n"]);
+  });
+
+  it("文字選択では短い行を経ても、選択端の元の桁を保つ", () => {
+    const { view } = mount({ lines: message(["abcde", "a", "abcde", ...folded]) });
+    view.focus();
+    move(view, "l", "l", "v", "j", "j");
+    expect(getCM(view)?.getSelection()).toBe("cde\na\nabc");
+  });
+
+  it.each(["menu", "image"] as const)(
+    "閉じた節に隣り合う %s の段を上下移動では1行に数える",
+    (kind) => {
+      const row = ["A", "B"].map((value) =>
+        kind === "menu"
+          ? { kind, text: value, group: "actions" }
+          : { kind, text: value, seq: 1, image: { url: "/" + value + ".png", alt: value } },
+      );
+      const { view, handle } = mount({
+        lines: [text("前"), ...row, ...message(folded, 2), text("後")],
+        display: conversationDisplay("c"),
+      });
+      view.focus();
+      handle.jumpTo(1);
+      move(view, "ArrowDown");
+      expect(cursorLine(view)).toBe(4);
+      move(view, "k");
+      expect(cursorLine(view)).toBe(1);
+      handle.jumpTo(2);
+      move(view, "k");
+      expect(cursorLine(view)).toBe(0);
+    },
+  );
+
+  const searchDetails = (view: EditorView, query = "details") => {
+    view.focus();
+    move(view, "/");
+    const input = view.dom.querySelector<HTMLInputElement>(".cm-vim-panel input")!;
+    fireEvent.input(input, { target: { value: query } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  };
+
+  it("追記で最終行が伸びて同じ語の行も増えたら、検索した行が見え、n で新しい行へ進む", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    handle.setTail("reply", message(folded.slice(0, 3)));
+    await nextFrame();
+    handle.jumpTo(0);
+    searchDetails(view, "one");
+    handle.setTail(
+      "reply",
+      message([...folded.slice(0, 2), "one plus", "</details>", "one", "next one"]),
+    );
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getCursor()).toEqual({ line: 3, ch: 0 });
+    expect(view.contentDOM.querySelector("button")).toHaveAttribute("aria-expanded", "true");
+    move(view, "n");
+    expect(cm.getCursor()).toEqual({ line: 5, ch: 0 });
+  });
+
+  it("補われた行の中に同じ語があっても元の行を選び、解除すると元の桁へ戻る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message([...folded, "後"]));
+    await nextFrame();
+    searchDetails(view, "one");
+    move(view, "l", "V");
+    handle.append(
+      message([...folded.slice(0, 2), "someone else", "one", "one more", "</details>", "後"], 2),
+      ["reply"],
+    );
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getSelection()).toBe("one");
+    move(view, "Escape");
+    expect(cm.getCursor()).toEqual({ line: 4, ch: 1 });
+  });
+
+  it("同じ開始タグの別の節を前に補っても開閉は元の見出しに残る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(["start", ...folded]));
+    await nextFrame();
+    fireEvent.click(view.contentDOM.querySelector("button")!);
+    const other = ["<details>", "<summary>Other</summary>", "two", "</details>"];
+    handle.append(message(["start", ...other, ...folded, "後"], 1), ["reply"]);
+    await nextFrame();
+    expect(
+      [...view.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent),
+    ).toEqual(["前", "start", "Other", "Results", "one", "後"]);
+  });
+
+  it("末尾で検索した本文に閉じタグが追記されたら親だけを開き、次の一致へ進める", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    const prefix = ["<details><summary>Outer</summary>", ...folded.slice(0, 3)];
+    handle.setTail("reply", message(prefix));
+    await nextFrame();
+    handle.jumpTo(0);
+    searchDetails(view, "one");
+    const complete = [
+      ...prefix,
+      "</details>",
+      "</details>",
+      "<details>",
+      "hidden",
+      "</details>",
+      "next one",
+      "last",
+    ];
+    handle.setTail("reply", message(complete));
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(
+      [...view.contentDOM.querySelectorAll(".cm-line")].map((line) => line.textContent),
+    ).toEqual(["前", "Outer", "Results", "one", "詳細", "next one", "last"]);
+    expect(cm.getCursor()).toEqual({ line: 4, ch: 0 });
+    move(view, "n");
+    expect(cm.getCursor()).toEqual({ line: 10, ch: 5 });
+    move(view, "N");
+    expect(cm.getCursor()).toEqual({ line: 4, ch: 0 });
+  });
+
+  it("書きかけの見出しの終了タグに一致して節が成立した後も原文の桁から検索する", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(folded.slice(0, 3)));
+    await nextFrame();
+    searchDetails(view, "summary");
+    move(view, "n");
+    handle.append(message(["補完", ...folded, "next summary"], 2), ["reply"]);
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getCursor()).toEqual({ line: 3, ch: 9 });
+    expect(view.contentDOM.querySelector("button")).toHaveAttribute("aria-expanded", "false");
+    move(view, "n");
+    expect(cm.getCursor()).toEqual({ line: 6, ch: 5 });
+  });
+
+  it("確定時に閉じタグが届くと検索していない逆向きの選択も同じ文字と色で残る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(folded.slice(0, 3)));
+    await nextFrame();
+    handle.jumpTo(3, { column: 2 });
+    view.focus();
+    move(view, "v", "h");
+    handle.append(message(["補完", ...folded.slice(0, 2), "oneplus", "one", "</details>"], 2), [
+      "reply",
+    ]);
+    await nextFrame();
+    expect(view.contentDOM.querySelector(".cm-buffer-visual-selection")?.textContent).toBe("ne");
+    move(view, "h");
+    expect(getCM(view)?.getSelection()).toBe("one");
+  });
+
+  it("検索後に別の行へ移った場合は閉じタグが届くと通常どおり見出しに戻る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const body = [...folded.slice(0, 3), "one more"];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    searchDetails(view, "one");
+    move(view, "j");
+    handle.setTail("reply", message([...body, "</details>"]));
+    await nextFrame();
+    expect([cursorLine(view), view.contentDOM.textContent]).toEqual([2, "前Results"]);
+  });
+
+  it("補完で同じ見出しの節が前に増えても開始タグの検索は元の節から続く", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const introduction = "前置き".repeat(25);
+    handle.setTail("reply", message([introduction, ...folded, "next details"]));
+    await nextFrame();
+    searchDetails(view);
+    const other = [...folded.slice(0, 2), "other", "</details>"];
+    handle.append(message([introduction, ...other, ...folded, "next details", "補完"], 1), [
+      "reply",
+    ]);
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getCursor()).toEqual({ line: 7, ch: 9 });
+    move(view, "n", "n");
+    expect(cm.getCursor()).toEqual({ line: 10, ch: 5 });
+  });
+
+  it("補完で行頭に文字も増えたときは、続く行とつながる一致を矩形の両端にする", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const prefix = ["<details open><summary>Results</summary>"];
+    handle.setTail("reply", message([...prefix, "one", "two", "</details>"]));
+    await nextFrame();
+    handle.jumpTo(3);
+    view.focus();
+    move(view, "Ctrl-v", "l", "k");
+    const cm = getCM(view)!;
+    expect(cm.getSelection()).toBe("on\ntw");
+    handle.append(message([...prefix, "someone else", "xxone", "xxtwo", "</details>", "後"], 2), [
+      "reply",
+    ]);
+    await nextFrame();
+    expect(cm.getSelection()).toBe("on\ntw");
+    move(view, "l");
+    expect(cm.getSelection()).toBe("one\ntwo");
+  });
+
+  it("節を明示的に閉じてから外側の閉じタグが届いても内側を開き直さない", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const body = ["<details open><summary>Outer</summary>", ...folded];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    searchDetails(view, "one");
+    fireEvent.click(view.contentDOM.querySelector("button")!);
+    handle.append(message(["先頭", ...body, "</details>", "後"], 1), ["reply"]);
+    await nextFrame();
+    expect(view.contentDOM.textContent).toBe("前先頭OuterResults後");
+  });
+
+  it("選択の途中で成立した節だけを開き、前から閉じていた内側の節は閉じたままにする", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const body = [
+      "start",
+      "<details><summary>Outer</summary>",
+      "選んだ行",
+      ...folded,
+      "</detail",
+      "last",
+    ];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    const heading = () => view.contentDOM.querySelector("button")!;
+    fireEvent.click(heading());
+    fireEvent.click(heading());
+    handle.jumpTo(1);
+    view.focus();
+    move(view, "V", "5", "j");
+    expect(getCM(view)?.getSelection()).toBe(body.join("\n"));
+    const complete = [...body.slice(0, -2), "</details>", "last"];
+    handle.append(message(complete, 1), ["reply"]);
+    await nextFrame();
+    expect(
+      [...view.contentDOM.querySelectorAll("button")].map((button) => [
+        button.textContent,
+        button.getAttribute("aria-expanded"),
+      ]),
+    ).toEqual([
+      ["Outer", "true"],
+      ["Results", "false"],
+    ]);
+    expect(getCM(view)?.getSelection()).toBe(complete.join("\n"));
+    expect(view.contentDOM.textContent).toBe("前startOuter選んだ行Resultslast");
+  });
+
+  it("タグ内の一致は見出しを指し、n と N で後続の一致との間を往復できる", () => {
+    const { view } = mount({ lines: message(["before", ...folded, "next details"]) });
+    searchDetails(view);
+    const positions = [cursorLine(view)];
+    for (const key of ["n", "n", "N", "N", "N"]) {
+      move(view, key);
+      positions.push(cursorLine(view));
+    }
+    expect(positions).toEqual([2, 2, 5, 2, 2, 5]);
+  });
+
+  it("更新を挟んでも同じ見出しにあるタグの検索位置から次と前の一致へ進む", async () => {
+    const lines = message(["before", ...folded, "next details"], 1);
+    const { view, handle } = mount({ lines });
+    searchDetails(view);
+    const positions = [cursorLine(view)];
+    handle.setTail("reply", message(["続き"]));
+    await nextFrame();
+    move(view, "n");
+    positions.push(cursorLine(view));
+    handle.replace(0, 0, [text("前の発言")]);
+    await nextFrame();
+    move(view, "n");
+    positions.push(cursorLine(view));
+    move(view, "N");
+    handle.replaceAll([text("前の発言"), ...lines]);
+    await nextFrame();
+    move(view, "N");
+    positions.push(cursorLine(view));
+    handle.append(message(["新着"], 2));
+    await nextFrame();
+    move(view, "N");
+    positions.push(cursorLine(view));
+    expect(positions).toEqual([2, 2, 6, 3, 6]);
+  });
+
+  it("タグの次の本文で再取得を挟んでも同じ桁の一致を繰り返さない", async () => {
+    const lines = message(["前", ...folded, "next details", "last details"], 1);
+    const { view, handle } = mount({ lines });
+    searchDetails(view);
+    move(view, "n", "n");
+    expect(cursorLine(view)).toBe(5);
+    handle.replaceAll([...lines]);
+    await nextFrame();
+    move(view, "n");
+    expect(cursorLine(view)).toBe(6);
+  });
+
+  it("書きかけの終了タグに一致した後で発言が確定しても、nで次の本文に進める", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const reply = (seq?: number): LineInfo[] => [
+      { kind: "speaker", text: "AI", seq },
+      ...message([...folded, "next details"], seq),
+    ];
+    handle.setTail("reply", reply());
+    await nextFrame();
+    searchDetails(view);
+    move(view, "n");
+    expect(cursorLine(view)).toBe(3);
+    handle.append(reply(1), ["reply"]);
+    handle.setTail("reply", reply());
+    await nextFrame();
+    move(view, "n");
+    expect(cursorLine(view)).toBe(6);
+  });
+
+  it("発言の先頭と末尾近くに行が補われても、検索した終了タグから次の一致に進む", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const body = [...folded, "続き", "next details"];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    searchDetails(view);
+    move(view, "n");
+    handle.append(message(["補完", ...folded, "続き", "追加", "next details"], 2), ["reply"]);
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getCursor()).toEqual({ line: 3, ch: 9 });
+    move(view, "n");
+    expect(cm.getCursor()).toEqual({ line: 8, ch: 5 });
+  });
+
+  it("見出しの途中に文字が補われても検索した summary の終了タグを繰り返さない", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const body = [...folded, "next summary"];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    searchDetails(view, "summary");
+    move(view, "n");
+    handle.append(
+      message(
+        body.map((row) => row.replace("Results", "New Results")),
+        2,
+      ),
+      ["reply"],
+    );
+    await nextFrame();
+    move(view, "n");
+    expect(getCM(view)?.getCursor()).toEqual({ line: 5, ch: 5 });
+  });
+
+  it("検索した本文より前の行と文字が補われても同じ発言の同じ一致を指す", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message([...folded, "next one"]));
+    await nextFrame();
+    searchDetails(view, "one");
+    const [start, heading, body, end] = folded;
+    handle.append(message(["one", start, heading, "追記" + body, end, "next one"], 2), ["reply"]);
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getCursor()).toEqual({ line: 4, ch: 2 });
+    expect(view.contentDOM.querySelector("button")).toHaveAttribute("aria-expanded", "true");
+    move(view, "n");
+    expect(cm.getCursor()).toEqual({ line: 6, ch: 5 });
+  });
+
+  it("同じ語が繰り返されても確定した見出しの逆向きの選択を同じ文字に置く", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const reply = (title: string, seq?: number) =>
+      message(["<details>", `<summary>${title}</summary>`, "one", "</details>"], seq);
+    handle.setTail("reply", reply("one two one"));
+    await nextFrame();
+    searchDetails(view, "one");
+    move(view, "n", "l", "l", "v", "h");
+    handle.append(reply("one two extra one", 2), ["reply"]);
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect([cm.getCursor(), cm.getSelection()]).toEqual([{ line: 2, ch: 24 }, "ne"]);
+    expect(view.contentDOM.querySelector(".cm-buffer-visual-selection")?.textContent).toBe("ne");
+    move(view, "h");
+    expect(cm.getSelection()).toBe("one");
+  });
+
+  it("確定時に選んだ文字の間に別の文字が入ると、その文字を含めず選択を解く", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(["abc", "def"]));
+    await nextFrame();
+    handle.jumpTo(1);
+    view.focus();
+    move(view, "v", "j");
+    const cm = getCM(view)!;
+    expect(cm.getSelection()).toBe("abc\nd");
+    handle.append(message(["abc追加", "def"], 2), ["reply"]);
+    await nextFrame();
+    expect([cm.state.vim?.visualMode, cm.getSelection()]).toEqual([false, ""]);
+  });
+
+  it("矩形より前の桁と行が補われても同じ文字を保ち、上端から伸ばせる", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message([...folded, "abc", "def", "ghi"]));
+    await nextFrame();
+    handle.jumpTo(7);
+    view.focus();
+    move(view, "Ctrl-v", "l", "k");
+    const cm = getCM(view)!;
+    expect(cm.getSelection()).toBe("de\ngh");
+    handle.append(message([...folded, "補完", "00abc", "00def", "00ghi"], 2), ["reply"]);
+    await nextFrame();
+    expect(cm.getSelection()).toBe("de\ngh");
+    move(view, "k");
+    expect(cm.getSelection()).toBe("ab\nde\ngh");
+  });
+
+  it("行選択の手前で本文を補っても、解除すると選んでいた文字に戻る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(["abc", "def"]));
+    await nextFrame();
+    handle.jumpTo(1, { column: 1 });
+    view.focus();
+    move(view, "V");
+    handle.append(message(["補完", "追加abc", "def"], 2), ["reply"]);
+    await nextFrame();
+    const cm = getCM(view)!;
+    expect(cm.getSelection()).toBe("追加abc");
+    move(view, "Escape");
+    expect(cm.getCursor()).toEqual({ line: 2, ch: 3 });
+  });
+
+  it("書きかけの見出しの検索位置は札が消えても同じ発言に残り、次と前の一致に進める", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    const body = [...folded, "next Results", "end"];
+    handle.setTail("reply", [{ kind: "speaker", text: "AI" }, ...message(body)]);
+    await nextFrame();
+    handle.jumpTo(0);
+    searchDetails(view, "sult");
+    const cm = getCM(view)!;
+    expect(cm.getCursor()).toEqual({ line: 3, ch: 11 });
+    handle.replace(0, 0, [text("追加1"), text("追加2")]);
+    handle.append(message(body, 2), ["reply"]);
+    handle.setTail("reply", message(body));
+    handle.append(message(body, 3), ["reply"]);
+    await nextFrame();
+    expect(cm.getCursor()).toEqual({ line: 4, ch: 11 });
+    move(view, "n");
+    expect(cm.getCursor()).toEqual({ line: 7, ch: 7 });
+    move(view, "N");
+    expect(cm.getCursor()).toEqual({ line: 4, ch: 11 });
+  });
+
+  it("本文の逆向きの文字選択と選択色は追記と確定をまたいで残り、別の行も選び直せる", async () => {
+    const { view, handle } = mount({ lines: [text("依頼")], followTail: true });
+    const body = [...folded, "続き"];
+    handle.setTail("reply", [{ kind: "speaker", text: "AI" }, ...message(body)]);
+    await nextFrame();
+    handle.jumpTo(0);
+    searchDetails(view, "one");
+    const cm = getCM(view)!;
+    const selected = () => [
+      cm.getSelection(),
+      view.contentDOM.querySelector(".cm-buffer-visual-selection")?.textContent,
+    ];
+    move(view, "l", "l", "v", "h");
+    handle.setTail("reply", [{ kind: "speaker", text: "AI" }, ...message([...body, "追加"])]);
+    await nextFrame();
+    expect(selected()).toEqual(["ne", "ne"]);
+    handle.append(message([...body, "追加"], 2), ["reply"]);
+    await nextFrame();
+    expect(selected()).toEqual(["ne", "ne"]);
+    move(view, "h");
+    expect(selected()).toEqual(["one", "one"]);
+    move(view, "Escape", "g", "g", "v", "l");
+    expect(selected()).toEqual(["依頼", "依頼"]);
+  });
+
+  it("書きかけの末尾で選んだ行は同じ行への追記も含めて確定後まで残る", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    handle.setTail("reply", message([...folded, "続き"]));
+    await nextFrame();
+    view.focus();
+    move(view, "V");
+    const body = [...folded, "続きです", "最後"];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    expect(getCM(view)?.getSelection()).toBe("続きです");
+    handle.append(message(body, 2), ["reply"]);
+    await nextFrame();
+    move(view, "j");
+    expect(getCM(view)?.getSelection()).toBe("続きです\n最後");
+  });
+
+  it("確定前に選んだ矩形は全行が移り、そのまま選択を伸ばせる", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    const body = [...folded, "abc", "def", "ghi"];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    view.focus();
+    move(view, "Ctrl-v", "l", "k");
+    handle.append([{ kind: "speaker", text: "AI" }, ...message(body, 2)], ["reply"]);
+    await nextFrame();
+    expect(getCM(view)?.getSelection()).toBe("de\ngh");
+    move(view, "k");
+    expect(getCM(view)?.getSelection()).toBe("ab\nde\ngh");
+  });
+
+  it("見出しの行を逆向きに選んで確定しても、選択を解くと元の桁に戻る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    const body = [...folded, "after"];
+    handle.setTail("reply", message(body));
+    await nextFrame();
+    handle.jumpTo(5, { column: 2 });
+    view.focus();
+    move(view, "V", "k");
+    handle.append(message(body, 2), ["reply"]);
+    await nextFrame();
+    move(view, "Escape");
+    expect(getCM(view)?.getCursor()).toEqual({ line: 2, ch: 11 });
+  });
+
+  it("書きかけが取り消されると、同じ内容の次の発言には選択を移さない", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(folded));
+    await nextFrame();
+    handle.jumpTo(1);
+    view.focus();
+    move(view, "v", "l");
+    expect(getCM(view)?.getSelection()).toBe("Re");
+    handle.append([], ["reply"]);
+    handle.setTail("reply", message(folded));
+    await nextFrame();
+    expect([getCM(view)?.state.vim?.visualMode, getCM(view)?.getSelection()]).toEqual([false, ""]);
+  });
+
+  it("単語はタグを飛ばし、見出しの右端で行頭に戻らない", () => {
+    const { view } = mount({ lines: message(["before", ...folded, "after"]) });
+    view.focus();
+    const pos = () => getCM(view)!.getCursor();
+    move(view, "w", "$", "l");
+    expect(pos()).toEqual({ line: 2, ch: 15 });
+    move(view, "w");
+    expect(pos()).toEqual({ line: 5, ch: 0 });
+    move(view, "b");
+    expect(pos()).toEqual({ line: 2, ch: 9 });
+  });
+
+  it("見出しの先頭で左へ移動しても文字選択に開始タグが入らない", () => {
+    const { view, handle } = mount({ lines: message(["before", ...folded, "after"]) });
+    view.focus();
+    handle.jumpTo(1);
+    move(view, "v");
+    const selections = ["h", "ArrowLeft", "0", "^"].map((key) => {
+      move(view, key);
+      return getCM(view)?.getSelection();
+    });
+    expect(selections).toEqual(["R", "R", "R", "R"]);
+  });
+
+  it.each(["c", "😀"])(
+    "通常の行末の %s から改行へ伸ばした選択は左へ1文字戻っても末尾の文字を含む",
+    (last) => {
+      const { view } = mount({ lines: [text("ab" + last), text("次")] });
+      view.focus();
+      move(view, "$", "v", "h", "o", "l", "h");
+      expect(getCM(view)?.getSelection()).toBe("b" + last);
+    },
+  );
+
+  it("e で見出しの絵文字に進み、もう一度押すと閉じた本文を飛ばして次の単語末に進む", () => {
+    const { view } = mount({
+      lines: message(["<details><summary>ab😀</summary>", "hidden", "</details>", "next"]),
+    });
+    view.focus();
+    const cm = getCM(view)!;
+    move(view, "e", "e");
+    expect(cm.getCursor()).toEqual({ line: 0, ch: 20 });
+    move(view, "e");
+    expect(cm.getCursor()).toEqual({ line: 3, ch: 3 });
+    move(view, "g", "g", "0", "3", "e");
+    expect(cm.getCursor()).toEqual({ line: 3, ch: 3 });
+  });
+
+  it("w は結合濁点に止まらず、記号の先頭と次の単語の先頭に順に進む", () => {
+    const { view } = mount({ lines: [text("abが! next")] });
+    view.focus();
+    const cm = getCM(view)!;
+    move(view, "l", "l", "w");
+    expect(cm.getCursor()).toEqual({ line: 0, ch: 4 });
+    move(view, "w");
+    expect(cm.getCursor()).toEqual({ line: 0, ch: 6 });
+  });
+
+  it("絵文字で終わる単語まで選んでも、続く空白は含めない", () => {
+    const { view } = mount({ lines: [text("ab😀 more")] });
+    view.focus();
+    move(view, "v", "E");
+    expect(getCM(view)?.getSelection()).toBe("ab😀");
+  });
+
+  it("通常行で単語の末尾の絵文字まで選んでから Esc と v で同じ文字を選べる", () => {
+    const { view } = mount({ lines: [text("ab😀"), text("次")] });
+    view.focus();
+    move(view, "l", "v", "e", "Escape", "v");
+    expect(getCM(view)?.getSelection()).toBe("😀");
+  });
+
+  it("通常行の末尾の結合文字に移り、左へ1文字戻ると直前の文字を選べる", () => {
+    const { view } = mount({ lines: [text("abが"), text("次")] });
+    view.focus();
+    move(view, "$", "h", "v");
+    expect(getCM(view)?.getSelection()).toBe("b");
+  });
+
+  it("同じ行の見出しで最後の絵文字に止まり、選択には絵文字の両方の単位が入る", () => {
+    const { view } = mount({
+      lines: message(["<details><summary>a😀b🧸</summary>", "中", "</details>"]),
+    });
+    view.focus();
+    const cm = getCM(view)!;
+    move(view, "$");
+    expect(cm.getCursor()).toEqual({ line: 0, ch: 22 });
+    move(view, "l", "v", "0");
+    expect(cm.getSelection()).toBe("a😀b🧸");
+    move(view, "Escape", "0", "v", "l");
+    expect(cm.getSelection()).toBe("a😀");
+    move(view, "E");
+    expect(cm.getSelection()).toBe("a😀b🧸");
+  });
+
+  it("同じ行の見出しで E を使うと、末尾の結合文字の先頭に止まる", () => {
+    const { view } = mount({
+      lines: message(["<details><summary>abが</summary>", "中", "</details>"]),
+    });
+    view.focus();
+    move(view, "E");
+    expect(getCM(view)?.getCursor()).toEqual({ line: 0, ch: 20 });
+  });
+
+  it("長い行から上下に選択を伸ばすと、見出し末尾の絵文字を含み両端の間の原文を保つ", () => {
+    const { view, handle } = mount({
+      lines: message([
+        "abcdef",
+        "<details>",
+        "<summary>ab😀</summary>",
+        "本文",
+        "</details>",
+        "abcdef",
+      ]),
+    });
+    view.focus();
+    move(view, "4", "l", "v", "j");
+    expect(getCM(view)?.getSelection()).toBe("ef\n<details>\n<summary>ab😀");
+    move(view, "Escape");
+    handle.jumpTo(5, { column: 4 });
+    move(view, "v", "k");
+    expect(getCM(view)?.getSelection()).toBe("😀</summary>\n本文\n</details>\nabcde");
+  });
+
+  it("回数付きの $ は閉じた節の見出しを1行と数えて次の表示行の末尾に進む", () => {
+    const { view } = mount({ lines: message(["前", ...folded, "after"]) });
+    view.focus();
+    move(view, "2", "$");
+    expect(getCM(view)?.getCursor()).toEqual({ line: 2, ch: 15 });
+    move(view, "0", "v", "2", "$");
+    expect(getCM(view)?.getSelection()).toBe("Results</summary>\none\n</details>\nafter");
+  });
+
+  it("別行の見出しに付けた印は開閉後も残り、閉じた本文の印だけが隠れる", () => {
+    const { view } = mount({
+      lines: message(["前", ...folded, "後"]),
+      marks: {
+        read: () =>
+          new Map([
+            [2, "?"],
+            [3, "!"],
+          ]),
+        subscribe: () => () => {},
+      },
+    });
+    const marks = () =>
+      [...view.dom.querySelectorAll(".cm-gutters .cm-gutterElement span")].map(
+        (el) => el.textContent,
+      );
+    expect(marks()).toEqual(["?"]);
+    fireEvent.click(view.contentDOM.querySelector("button")!);
+    expect(marks()).toEqual(["?", "!"]);
+  });
+
+  it.each([
+    ["append", false, 2],
+    ["setTail", true, 3],
+  ] as const)("%s は末尾の節の最後の表示行から次の追記に追従する", async (kind, open, last) => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    const body = message([open ? "<details open>" : "<details>", ...folded.slice(1)], 2);
+    if (kind === "append") handle.append(body);
+    else handle.setTail("reply", body);
+    await nextFrame();
+    expect(cursorLine(view)).toBe(last);
+    if (kind === "append") handle.append([text("次")]);
+    else handle.setTail("reply", [...body, text("次")]);
+    await nextFrame();
+    expect(cursorLine(view)).toBe(5);
+  });
+
+  it("開いた節の末尾で空行と終了タグを飛ばし、次の書きかけにも追従する", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    handle.append(message(["<details open>", "本文", "", "</details>", "  "], 1));
+    await nextFrame();
+    expect(cursorLine(view)).toBe(2);
+    handle.setTail("reply", message([...folded, ""]));
+    await nextFrame();
+    expect(cursorLine(view)).toBe(7);
+    handle.setTail("reply", message([...folded, "", "続き"]));
+    await nextFrame();
+    expect(cursorLine(view)).toBe(11);
+  });
+
+  it("同じ発言の再取得と追記が重なっても、閉じた節の後の空行で追従が止まらない", async () => {
+    const rows = message([...folded, ""], 1);
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    handle.append(rows);
+    await nextFrame();
+    handle.replaceAll([text("前"), ...rows]);
+    handle.append([text("次")]);
+    await nextFrame();
+    expect(cursorLine(view)).toBe(6);
+  });
+
+  it("前方の行の置換と新着が同じ描画に入っても、閉じた末尾から追従する", async () => {
+    const { view, handle } = mount({ lines: [text("前")], followTail: true });
+    handle.append(message(folded, 1));
+    await nextFrame();
+    handle.replace(0, 1, [text("変更")]);
+    handle.append([text("続き")]);
+    await nextFrame();
+    expect(cursorLine(view)).toBe(5);
+  });
+
+  it("書きかけを別の本文で置き換えたときは、同じ見出しでも初期値に戻す", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(folded));
+    await nextFrame();
+    fireEvent.click(view.contentDOM.querySelector("button")!);
+    handle.append(
+      message(
+        folded.map((line) => (line === "one" ? "別の回答" : line)),
+        1,
+      ),
+      ["reply"],
+    );
+    await nextFrame();
+    expect(view.contentDOM.querySelector("button")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("同じ描画までに連続して確定しても開閉は操作した発言だけに残る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(folded));
+    await nextFrame();
+    fireEvent.click(view.contentDOM.querySelector("button")!);
+    handle.append(message(folded, 2), ["reply"]);
+    handle.setTail("reply", message(folded));
+    handle.append(message(folded, 3), ["reply"]);
+    await nextFrame();
+    expect(
+      [...view.contentDOM.querySelectorAll("button")].map((el) => el.getAttribute("aria-expanded")),
+    ).toEqual(["true", "false"]);
+  });
+
+  it("確定と前方の行の追加と次の発言が重なっても、開いた節は確定した発言だけに残る", async () => {
+    const { view, handle } = mount({ lines: [text("前")] });
+    handle.setTail("reply", message(folded));
+    await nextFrame();
+    fireEvent.click(view.contentDOM.querySelector("button")!);
+    handle.replace(0, 0, [text("追加")]);
+    handle.append(message(folded, 2), ["reply"]);
+    handle.setTail("reply", message(folded));
+    await nextFrame();
+    expect(
+      [...view.contentDOM.querySelectorAll("button")].map((el) => el.getAttribute("aria-expanded")),
+    ).toEqual(["true", "false"]);
   });
 });

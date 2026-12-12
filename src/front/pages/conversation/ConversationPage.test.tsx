@@ -1708,6 +1708,101 @@ describe("会話の画面", () => {
       screen.getByText("未送信: ランナーにつながりません", { exact: true }),
     ).toBeInTheDocument();
   });
+  it.each([
+    { connection: "初回の購読", later: false, expected: "one\n" },
+    { connection: "最初の文字が届く前の再購読", later: true, expected: "one plus\n" },
+    { connection: "ランナーだけが切断", later: true, expected: "one plus\n" },
+    { connection: "切断中に前の発言が確定", later: false, expected: "one\n" },
+  ])(
+    "同じ節が並んで確定しても、検索して選んだ行の続きまでコピーする ($connection)",
+    async ({ connection, later, expected }) => {
+      const { session, controller } = await mount();
+      const write = vi.fn(async (_text: string) => {});
+      controller.options.clipboard = { secure: true, write, fallback: vi.fn(), notify: vi.fn() };
+      const partial = "<details>\n<summary>Results</summary>\none";
+      await act(async () => {
+        session.expectReplay();
+        await session.settleReplay();
+        const runner = (connected: boolean) =>
+          session.receive({ topic: "app", type: "runner", seq: 1, payload: { connected } });
+        runner(true);
+        if (connection === "ランナーだけが切断" || connection === "切断中に前の発言が確定") {
+          runner(false);
+          if (!later)
+            session.receiveEvent({
+              seq: 1,
+              createdAt: 0,
+              type: "assistant_text",
+              payload: { text: "前の発言", parent_tool_use_id: null },
+            });
+          runner(true);
+        } else if (later) {
+          session.connection(true);
+          session.expectReplay();
+        }
+        session.delta(partial);
+      });
+      await flush();
+      const view = main();
+      key(view, "/");
+      const input = view.dom.querySelector(".cm-vim-panel input")!;
+      fireEvent.input(input, { target: { value: "one" } });
+      fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+      key(view, "V");
+      act(() =>
+        session.receiveEvent({
+          seq: session.receivedThrough() + 1,
+          createdAt: 0,
+          type: "assistant_text",
+          payload: {
+            text: partial + "\n</details>\n\n" + partial + " plus\n</details>\nmore",
+            parent_tool_use_id: null,
+          },
+        }),
+      );
+      await flush();
+      const expanded = [...view.contentDOM.querySelectorAll("button[data-md-fold]")].map((button) =>
+        button.getAttribute("aria-expanded"),
+      );
+      await act(async () => key(view, "y"));
+      expect(expanded).toEqual(later ? ["false", "true"] : ["true", "false"]);
+      expect(write.mock.calls).toEqual([[expected]]);
+    },
+  );
+
+  it.each(["切断の表示後", "切断が表示される前"])(
+    "%sに復帰し、開いた節の前に見出しも本文も同じ節が補われても、元の節だけが開く",
+    async (timing) => {
+      const { session } = await mount();
+      const intro = "Intro\n".repeat(9);
+      const section = "<details>\n<summary>Results</summary>\none\n</details>\n";
+      act(() => {
+        session.delta(intro);
+        if (timing === "切断の表示後") session.connection(false);
+        session.connection(true);
+        if (timing === "切断が表示される前") session.expectReplay();
+        session.delta(section);
+      });
+      await flush();
+      fireEvent.click(main().contentDOM.querySelector("button[data-md-fold]")!);
+      act(() =>
+        session.receiveEvent({
+          seq: 1,
+          createdAt: 0,
+          type: "assistant_text",
+          payload: { text: intro + section + section, parent_tool_use_id: null },
+        }),
+      );
+      await flush();
+      expect(
+        [...main().contentDOM.querySelectorAll("button[data-md-fold]")].map((button) =>
+          button.getAttribute("aria-expanded"),
+        ),
+      ).toEqual(["false", "true"]);
+      expect(getCM(main())?.getCursor()).toEqual({ line: 15, ch: 9 });
+    },
+  );
+
   it("（US-014）delta を末尾へ逐次追加し、保存した発言が届くと一度だけ表示し、番の終わりでも消す", async () => {
     const { session } = await mount();
     act(() => {

@@ -12,6 +12,7 @@ export type HelpGroup =
   | "そのほか";
 export type SelectedQuote = { mode: "char" | "line"; text: string };
 export type ActionContext = {
+  markLines?: number[];
   view: string;
   window: string;
   line: number;

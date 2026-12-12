@@ -565,7 +565,11 @@ export class ConversationSession {
   }
   private setTail(part: "reply" | "question" | "queue", lines: LineInfo[]): void {
     this.tailLines[part] = part === "question" ? this.withUnread(lines) : lines;
-    this.handle?.setTail(part, this.tailLines[part]);
+    this.handle?.setTail(
+      part,
+      this.tailLines[part],
+      part === "reply" ? this.store.replyBreaks : undefined,
+    );
   }
   hasQuestion = (): boolean => this.question !== null;
   surround(head: LineInfo[], footer: LineInfo[]): void {
@@ -585,7 +589,10 @@ export class ConversationSession {
     );
     this.restyle();
     const body: LineInfo[] =
-      this.blocks.length || this.question || this.state.data?.queue.length
+      this.view === "stock-thread" ||
+      this.blocks.length ||
+      this.question ||
+      this.state.data?.queue.length
         ? this.blocks.flatMap((block) => block.shown)
         : [{ kind: "note", text: "i で指示を書いて送ると、AI が作業を始めます。" }];
     handle.replaceAll([...this.head, ...body]);
@@ -827,7 +834,6 @@ export class ConversationSession {
   private showReply(): void {
     if (!this.blocks.length) this.handle?.replaceAll(this.head);
     this.refreshTail();
-    if (this.view === "stock-thread") this.emit();
   }
   private installQuestionActions(): void {
     if (!this.viewConnection) return;
@@ -2255,6 +2261,8 @@ export class ConversationSession {
     this.restyle();
   }
   receive(message: ServerMessage): void {
+    if (message.topic === "app" && message.type === "runner" && !message.payload.connected)
+      this.store.markReplyBreak();
     if (message.topic !== `conversation:${this.id}`) return;
     (this.activeMonitor ?? this.monitor)?.receive(message);
     if (
@@ -2266,8 +2274,8 @@ export class ConversationSession {
     if (message.type === "changed" || message.type === "state") this.recap?.changed();
     this.store.receive(message);
   }
-  expectReplay(): void {
-    this.store.expectReplay();
+  expectReplay(reconnected?: boolean): void {
+    this.store.expectReplay(reconnected);
   }
   settleReplay(): Promise<void> {
     return this.store.settleReplay();

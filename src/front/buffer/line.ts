@@ -1,3 +1,4 @@
+import type { MarkdownFold, FoldStates } from "../lib/files/markdown-fold";
 import type { ReactNode } from "react";
 
 export type LineKind =
@@ -82,6 +83,12 @@ export type LineInfo = {
   designDiff?: { path: string; newNo?: number; row?: { side: "old" | "new"; line: number } };
   noQuote?: true;
   markdown?: true;
+  foldScope?: string;
+  fold?: MarkdownFold;
+  foldSource?: readonly string[];
+  foldParents?: readonly MarkdownFold[];
+  hiddenBy?: number;
+  openEvidence?: (states: FoldStates) => void;
   field?: FieldDef;
 };
 

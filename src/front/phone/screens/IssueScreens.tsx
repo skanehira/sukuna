@@ -1,4 +1,5 @@
-import { useState, useSyncExternalStore } from "react";
+import { foldOpen } from "../../lib/files/markdown-fold";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import type { DesignResponse } from "../../../shared/api/design";
 import type { PrCheck, PrFile, PrResponse } from "../../../shared/api/pr";
@@ -8,11 +9,11 @@ import { cardStatus } from "../../components/board/inbox-board";
 import { stockMarks, type StockMark } from "../../lib/stock/marks";
 import { designSource, type PrPosition } from "../../lib/stock/quote";
 import type { StockSession } from "../../lib/stock/session";
-import { designLines } from "../../pages/issue/design-lines";
+import { designLines, designSubmission } from "../../pages/issue/design-lines";
 import { assignedIssueConversation } from "../../pages/issue/issue-head-lines";
 import { IssueApiError } from "../../pages/issue/issue-api";
 import { useViewerScope } from "../images";
-import { Markdown, type OpenImages } from "../Markdown";
+import { Markdown, FoldHeading, useFoldStates, type OpenImages } from "../Markdown";
 import {
   Footer,
   Loading,
@@ -129,14 +130,31 @@ function TextSheet({
   );
 }
 
-function proseBlocks(lines: LineInfo[]): { id: string; text: string }[] {
-  const blocks: { id: string; text: string }[] = [];
+function proseBlocks(lines: LineInfo[]) {
+  const blocks: { id: string; text: string; line: LineInfo }[] = [];
   for (const line of lines) {
     const last = blocks.at(-1);
     if (last && last.id === line.id) last.text += `\n${line.text}`;
-    else blocks.push({ id: line.id ?? "", text: line.text });
+    else blocks.push({ id: line.id ?? "", text: line.text, line });
   }
   return blocks;
+}
+
+function DesignPolicy({ lines, onOpenImages }: { lines: LineInfo[]; onOpenImages: OpenImages }) {
+  const folds = useMemo(() => lines.flatMap((line) => (line.fold ? [line.fold] : [])), [lines]);
+  const { states, toggle } = useFoldStates(folds);
+  return proseBlocks(lines).map(({ line, id, text }) => {
+    if (line.foldParents?.some((fold) => !foldOpen(states, fold))) return null;
+    return (
+      <div key={id} className="px-4 py-1">
+        {line.fold ? (
+          <FoldHeading fold={line.fold} states={states} toggle={toggle} />
+        ) : (
+          <Markdown text={text} imageConversation={null} onOpenImages={onOpenImages} />
+        )}
+      </div>
+    );
+  });
 }
 
 function DesignLines({
@@ -174,11 +192,24 @@ function DesignLines({
       last.lines.push([line, index]);
     else parts.push({ kind, lines: [[line, index]] });
   });
+  const submission = designSubmission(design);
   return parts.map((part) => {
     const [first, firstIndex] = part.lines[0];
+    if (
+      part.kind === "prose" &&
+      first.id?.startsWith("design-policy:") &&
+      part.lines.some(([line]) => line.fold)
+    )
+      return (
+        <DesignPolicy
+          key={submission}
+          lines={part.lines.map(([line]) => line)}
+          onOpenImages={onOpenImages}
+        />
+      );
     if (part.kind === "prose")
-      return proseBlocks(part.lines.map(([line]) => line)).map((block, index) => (
-        <div key={`${firstIndex}:${index}`} className="px-4 py-1">
+      return proseBlocks(part.lines.map(([line]) => line)).map((block) => (
+        <div key={submission + block.id} className="px-4 py-1">
           <Markdown text={block.text} imageConversation={null} onOpenImages={onOpenImages} />
         </div>
       ));
@@ -546,23 +577,23 @@ function PrReviewView({
               type="button"
               aria-expanded={body}
               className="min-h-11 px-4 text-[14px] font-bold text-accent"
-              onClick={() => setBody(!body)}
+              onClick={() => setBody((current) => !current)}
             >
               PR の本文を開く
             </button>
-            {body ? (
-              <div className="px-4">
-                {pr.evidence.markdown ? (
-                  <Markdown
-                    text={pr.evidence.markdown}
-                    imageConversation={null}
-                    onOpenImages={navigation.openViewer}
-                  />
-                ) : (
-                  <p className="text-[14px] text-muted">動作確認の証跡はありません</p>
-                )}
-              </div>
-            ) : null}
+            <div className="px-4">
+              {pr.evidence.markdown ? (
+                <Markdown
+                  hidden={!body}
+                  key={pr.pr?.url}
+                  text={pr.evidence.markdown}
+                  imageConversation={null}
+                  onOpenImages={navigation.openViewer}
+                />
+              ) : body ? (
+                <p className="text-[14px] text-muted">動作確認の証跡はありません</p>
+              ) : null}
+            </div>
           </>
         ) : null}
         {heading && pr.diffTooLarge ? (
@@ -741,6 +772,7 @@ function IssueSummary({ issue, services }: { issue: IssueView; services: PhoneSe
           {status ? ` · ${status}` : ""}
         </p>
         <Markdown
+          key={issue.id}
           text={issue.body}
           imageConversation={null}
           onOpenImages={services.navigation.openViewer}
