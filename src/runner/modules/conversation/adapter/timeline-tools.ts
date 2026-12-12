@@ -3,6 +3,7 @@ import { taskOpSchema } from "../../../../shared/progress/schema";
 import { replayTimeline } from "../../../../shared/progress/timeline-replay";
 import { formatTimelinePlan } from "../../../../shared/progress/timeline-format";
 import type { ConversationStore } from "../domain/conversation-store";
+import { timelineTaskGuidance } from "../domain/timeline-instructions";
 import type { AppToolRegistry } from "../usecase/app-tool-registry";
 
 const bytes = (text: string) => Buffer.byteLength(text, "utf8");
@@ -29,8 +30,7 @@ const rejected = (text: string) => ({ text, isError: true });
 export function registerTimelineTools(registry: AppToolRegistry, store: ConversationStore): void {
   registry.register({
     name: "timeline_tasks",
-    description:
-      "この会話の計画にタスクを足す (add)、変更する (update)、消す (remove)。子を足すには parent に親タスクの ID を指定する。",
+    description: `この会話の計画にタスクを足す (add)、変更する (update)、消す (remove)。\n${timelineTaskGuidance}`,
     input: writeInput,
     alwaysLoad: true,
     autoAllow: true,

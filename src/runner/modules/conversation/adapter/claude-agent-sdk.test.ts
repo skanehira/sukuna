@@ -7,6 +7,7 @@ import {
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
 import { testEnvironment } from "../../../../test/directories";
+import { expectTimelineGuidance } from "../../../../test/timeline-guidance";
 import type { LogEntry } from "../../../../shared/log";
 import { ManualClock } from "../../../../test/manual-clock";
 import { replayTimeline } from "../../../../shared/progress/timeline-replay";
@@ -1205,12 +1206,15 @@ async function claudeRunner() {
   };
 }
 
-function expectHistoryTools(options?: Options) {
+function appendedInstructions(options?: Options) {
   const prompt = options?.systemPrompt;
-  const guidance =
-    typeof prompt === "object" && "append" in prompt
-      ? prompt.append?.split("\n\n").filter((text) => text.includes("history_search"))
-      : [];
+  return typeof prompt === "object" && "append" in prompt ? prompt.append : undefined;
+}
+
+function expectHistoryTools(options?: Options) {
+  const guidance = appendedInstructions(options)
+    ?.split("\n\n")
+    .filter((text) => text.includes("history_search"));
   expect(guidance).toEqual([historyInstructions]);
   expect(options?.allowedTools?.filter((tool) => tool.startsWith("mcp__sukuna__history_"))).toEqual(
     ["mcp__sukuna__history_search", "mcp__sukuna__history_read"],
@@ -1240,6 +1244,7 @@ async function connectTools(server: McpSdkServerConfigWithInstance) {
       tools: z.array(
         z.object({
           name: z.string(),
+          description: z.string(),
           inputSchema: z.object({ properties: z.record(z.string(), z.unknown()) }),
           _meta: z.object({ "anthropic/alwaysLoad": z.boolean() }).optional(),
         }),
@@ -1258,7 +1263,7 @@ async function connectTools(server: McpSdkServerConfigWithInstance) {
     { name: "history_search", keys: ["query", "before"], alwaysLoad: true },
     { name: "history_read", keys: ["seq", "offset"], alwaysLoad: true },
   ]);
-  return async (name: string, args?: unknown) => {
+  const call = async (name: string, args?: unknown) => {
     transport.onmessage?.({
       jsonrpc: "2.0",
       id: ++id,
@@ -1267,9 +1272,10 @@ async function connectTools(server: McpSdkServerConfigWithInstance) {
     });
     return (await responses[Symbol.asyncIterator]().next()).value?.result;
   };
+  return { call, tools };
 }
 
-it("Claude の会話の開始時に履歴を検索でき、他の会話を指定すると条件の直し方が届く", async () => {
+it("Claude の会話の開始時に目標ごとの計画の書き方が届き、履歴の検索と条件の修正ができる", async () => {
   const f = await claudeRunner();
   try {
     (
@@ -1285,7 +1291,8 @@ it("Claude の会話の開始時に履歴を検索でき、他の会話を指定
     expectHistoryTools(options);
     const server = options?.mcpServers?.sukuna;
     if (server?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
-    const call = await connectTools(server);
+    const { call, tools } = await connectTools(server);
+    expectTimelineGuidance("mcp__sukuna__", appendedInstructions(options), tools);
     expect(await call("history_search", { query: "作業を始める" })).toEqual({
       content: [
         { type: "text", text: '{"matches":[{"seq":1,"speaker":"開発者","text":"作業を始める"}]}' },
@@ -1328,7 +1335,7 @@ it("Claude の会話の開始時に履歴を検索でき、他の会話を指定
   }
 });
 
-it("Claude の再開時に履歴を読め、追加の指示が届かない場合も最初の送信で履歴の調べ方を伝える", async () => {
+it("Claude の再開時に目標ごとの計画の書き方が届き、最初の送信でも履歴の調べ方を伝える", async () => {
   const f = await claudeRunner();
   try {
     const { conversationId: id } = (
@@ -1348,7 +1355,8 @@ it("Claude の再開時に履歴を読め、追加の指示が届かない場合
     expectHistoryTools(options);
     const server = options?.mcpServers?.sukuna;
     if (server?.type !== "sdk") throw new Error("アプリの MCP サーバーがありません。");
-    const call = await connectTools(server);
+    const { call, tools } = await connectTools(server);
+    expectTimelineGuidance("mcp__sukuna__", appendedInstructions(options), tools);
     const latest = {
       content: [
         { type: "text", text: '{"messages":[{"seq":1,"speaker":"開発者","text":"/context"}]}' },
@@ -1502,7 +1510,7 @@ it("端末用プラグインのある Claude の自動開始の番にも催促�
     expect(await finishedRead()).toEqual({});
 
     const input = { ops: [{ op: "add", id: "plan", title: "Claude の計画" }] };
-    const call = await connectTools(server);
+    const { call } = await connectTools(server);
     const toolResult = await call("timeline_tasks", input);
     expect(toolResult).toMatchObject({ isError: false });
     messages.push({
