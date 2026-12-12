@@ -1,3 +1,4 @@
+import { deferred } from "../../deferred.test-support";
 import userEvent from "@testing-library/user-event";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, onTestFinished, vi } from "vite-plus/test";
@@ -701,4 +702,199 @@ it("別の端末で既定に戻すと初期化ボタンから先頭へ戻り、�
   });
   await remote({ version: 1, entries: [] });
   expect(back).toHaveFocus();
+});
+
+it("プロジェクト設定を離れても対象ごとにコマンドの割り当てを数え、選んだ一つを解除できる", async () => {
+  const entries = [
+    "settings.project-flow.toggle:p1",
+    "settings.project.remove:p1",
+    "settings.project.github-import:p1",
+    "settings.project.remove:p2",
+    "settings.project.unknown:p1",
+    "settings.project.remove:",
+  ].map((action, index) => ({
+    context: "normal" as const,
+    keys: `<F${index + 1}>`,
+    to: { action },
+  }));
+  const { controller } = await setup(entries);
+  expect(screen.getByText("変更した項目 4 件")).toBeVisible();
+  click("プロジェクトの登録を解除する（p1）を編集");
+  click("解除");
+  await save();
+  expect(screen.getByText("変更した項目 3 件")).toBeVisible();
+  expect(
+    controller
+      .entries()
+      .filter(({ context, keys }) => context === "normal" && keys.startsWith("<F")),
+  ).toEqual([entries[0], entries[2], entries[3]]);
+});
+
+it("キー一覧では選んだ場所で最後まで押せる割り当てだけを候補に出す", async () => {
+  const { controller } = await setup(
+    [
+      "-",
+      "/",
+      "h",
+      "l",
+      "<Left>",
+      "<Right>",
+      "j",
+      "k",
+      "<Down>",
+      "<Up>",
+      "<CR>",
+      "<Tab>",
+      "<S-Tab>",
+      "<Space>",
+      "i",
+      "a",
+      "Zh",
+      "W",
+    ].map((key) => ({
+      context: "normal",
+      keys: "<Leader>" + key,
+      to: { action: "back" },
+    })),
+    ",",
+  );
+  const candidates = () => screen.getByLabelText("続けて押せるキー").textContent;
+  fireEvent.keyDown(document.activeElement!, { key: "," });
+  expect(candidates()).toBe(",m ツリーを開く・閉じるW 戻る");
+  fireEvent.keyDown(document.activeElement!, { key: "h" });
+  expect(screen.getByRole("tab", { name: "ターミナル入力", selected: true })).toBeVisible();
+  const tab = screen.getByRole("tab", { name: "通常操作" });
+  act(() => tab.focus());
+  press(tab, ",");
+  expect(candidates()).toBe(",m ツリーを開く・閉じるi 戻るa 戻るW 戻る");
+  press(tab, "m");
+  expect(controller.snapshot().treeOpen).toBe(false);
+});
+
+it("キー一覧でプレフィックスの直後の PageDown を消費し、次の単打は続きにしない", async () => {
+  const { controller } = await setup([], ",");
+  const input = document.activeElement!;
+  fireEvent.keyDown(input, { key: "," });
+  expect(fireEvent.keyDown(input, { key: "PageDown" })).toBe(false);
+  fireEvent.keyDown(input, { key: "m" });
+  expect(controller.snapshot().treeOpen).toBe(true);
+  fireEvent.keyDown(input, { key: "," });
+  fireEvent.keyDown(input, { key: "Shift" });
+  fireEvent.keyDown(input, { key: "m" });
+  expect(controller.snapshot().treeOpen).toBe(false);
+});
+
+async function pendingMap(controller: BufferController) {
+  const read = deferred<KeymapConfig>();
+  const port = controller.options.keymap!;
+  if (!port.replace || !port.loadLatest) throw new Error("設定がありません");
+  const loading = vi.spyOn(port, "loadLatest").mockReturnValueOnce(read.promise);
+  let result: Promise<void>;
+  await act(async () => {
+    result = controller.command("map j back");
+  });
+  expect(loading).toHaveBeenCalledOnce();
+  return () =>
+    act(async () => {
+      read.resolve({ version: 1, leader: "<Space>", entries: [] });
+      await result;
+    });
+}
+
+it("コマンドの確認待ちに記録を開始したら遅れて届いた確認で y を奪わない", async () => {
+  const { controller, replace } = await setup();
+  const finish = await pendingMap(controller);
+  await userEvent.click(screen.getByRole("button", { name: "変更" }));
+  await finish();
+  await userEvent.keyboard("y");
+  expect(recorder().textContent).toBe("記録中yEsc で終了ボタンへ");
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("コマンドの確認が表示されている間はクリックで編集を始めず、同じ一覧に再フォーカスしても y で保存できる", async () => {
+  const { controller, replace } = await setup();
+  await act(() => controller.command("map j back"));
+  await userEvent.click(screen.getByRole("button", { name: "変更" }));
+  expect(screen.getByRole("button", { name: "変更" })).toBeEnabled();
+  act(() => controller.focus("main"));
+  expect(screen.getByLabelText("操作の確認")).toBeVisible();
+  await userEvent.keyboard("y");
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it("コマンドの確認を表示してからフォーカスが検索欄に移ると、y は検索語になる", async () => {
+  const { controller, replace } = await setup();
+  await act(() => controller.command("map j back"));
+  const search = screen.getByRole("searchbox");
+  act(() => search.focus());
+  await userEvent.keyboard("y");
+  expect(search).toHaveValue("y");
+  expect(screen.queryByLabelText("操作の確認")).toBeNull();
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("確認を承認した後の再取得中に別のコマンドを始めると、未送信の変更を捨てる", async () => {
+  const { controller, replace } = await setup();
+  await act(() => controller.command("map j back"));
+  const read = deferred<KeymapConfig>();
+  const port = controller.options.keymap!;
+  if (!port.replace || !port.loadLatest) throw new Error("設定がありません");
+  const loading = vi.spyOn(port, "loadLatest").mockReturnValueOnce(read.promise);
+  await userEvent.keyboard("y");
+  expect(loading).toHaveBeenCalledOnce();
+  act(() => controller.openCommand());
+  await act(async () => read.resolve({ version: 1, leader: "<Space>", entries: [] }));
+  await userEvent.keyboard("y");
+  expect(screen.getByRole("textbox", { name: "コマンド" })).toHaveValue("y");
+  expect(replace).not.toHaveBeenCalled();
+});
+
+it("キー変更の読み直し中に検索を始めて閉じても、元の一覧に古い確認は戻らない", async () => {
+  const { controller, replace } = await setup();
+  const finish = await pendingMap(controller);
+  act(() => {
+    controller.openItemSearch("main", 1);
+    controller.closeCommand();
+  });
+  await finish();
+  await userEvent.keyboard("y");
+  expect(replace).not.toHaveBeenCalled();
+  await act(() => controller.command("map j back"));
+  await userEvent.keyboard("y");
+  expect(replace).toHaveBeenCalledOnce();
+});
+
+it("別の確認を取り消した後にキー変更の読み直しが終わっても古い確認は開かない", async () => {
+  const { controller, replace } = await setup();
+  const finish = await pendingMap(controller);
+  const submit = vi.fn();
+  act(() => {
+    controller.confirm("送りますか?", controller.context(), submit);
+  });
+  expect(screen.getByLabelText("操作の確認").textContent).toBe("送りますか? (y / n)");
+  await userEvent.keyboard("n");
+  await finish();
+  expect(screen.queryByLabelText("操作の確認")).toBeNull();
+  await userEvent.keyboard("y");
+  expect(submit.mock.calls).toEqual([]);
+  expect(replace.mock.calls).toEqual([]);
+});
+
+it("初期化の承認後に別の確認が開いたら、読み直しで更新を見つけても初期化の再確認を出さない", async () => {
+  const { controller, replace } = await setup([], ",");
+  const port = controller.options.keymap!;
+  if (!port.replace || !port.loadLatest) throw new Error("設定がありません");
+  const read = deferred<KeymapConfig>();
+  const load = vi.spyOn(port, "loadLatest").mockReturnValueOnce(read.promise);
+  act(() => controller.confirmKeymapReset(controller.context()));
+  await userEvent.keyboard("y");
+  expect(load).toHaveBeenCalledOnce();
+  const send = vi.fn();
+  act(() => {
+    controller.confirm("送りますか?", controller.context(), send);
+  });
+  await act(async () => read.resolve({ version: 1, entries: [], leader: "<F6>" }));
+  await userEvent.keyboard("y");
+  expect(send).toHaveBeenCalledOnce();
+  expect(replace.mock.calls).toEqual([]);
 });

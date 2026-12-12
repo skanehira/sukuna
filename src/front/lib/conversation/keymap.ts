@@ -1,5 +1,5 @@
 import type { CommandInfo } from "../../buffer/commands";
-import type { ActionInfo, KeymapEntry } from "../../buffer/keymap/registry";
+import type { ActionInfo } from "../../buffer/keymap/registry";
 
 type ScopedAction = ActionInfo & { views: string[] };
 
@@ -27,19 +27,6 @@ export function numberedConversationAction(name: string): ActionInfo | undefined
     where: "会話・スレッド",
     views: ["conversation", "stock-thread"],
   };
-}
-
-export function withNumberedActions(
-  actions: ActionInfo[],
-  entries: readonly KeymapEntry[],
-): ActionInfo[] {
-  const descriptions = new Map(actions.map((action) => [action.name, action]));
-  for (const { to } of entries) {
-    if (!to || !("action" in to)) continue;
-    const info = numberedConversationAction(to.action);
-    if (info) descriptions.set(info.name, info);
-  }
-  return [...descriptions.values()];
 }
 
 export const conversationActions = {

@@ -2,7 +2,9 @@ import { paragraphParts } from "./markdown-paragraphs";
 import { timelineLines } from "../components/timeline-pane";
 import { prLines } from "../pages/issue/pr-lines";
 import { base } from "../pages/issue/pr.test-support";
+import { deferred } from "../deferred.test-support";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import type { BufferHandle } from "../buffer/Buffer";
 import { BufferController } from "../buffer/controller";
@@ -356,6 +358,24 @@ describe("部品のウィンドウのメニューの行", () => {
       cursor: cursorText(window),
       mode: controller.snapshot().mode,
     }).toEqual({ selected: ["上の行", "1  送る"], cursor: "1  送る", mode: "VISUAL LINE" });
+  });
+
+  it("開く先のない見出しをダブルクリックしても隣のボタンを実行せず、開く先のある見出しはその行を開く", async () => {
+    const user = userEvent.setup();
+    const opened = vi.fn();
+    const confirmed = vi.fn();
+    setup([
+      { kind: "menu", text: "戻る", open: confirmed },
+      { kind: "heading", text: "操作" },
+      { kind: "menu", text: "確定する", open: confirmed },
+      { kind: "heading", text: "詳細", target: { url: "/detail" }, open: opened },
+    ]);
+
+    await user.dblClick(screen.getByText("操作"));
+    expect(confirmed).not.toHaveBeenCalled();
+    await user.dblClick(screen.getByText("詳細"));
+
+    expect(opened).toHaveBeenCalledOnce();
   });
 
   it("番号を打ちかけてもクリックしたボタンだけを実行し、行を押すと打ちかけの列も消える", async () => {
@@ -1171,6 +1191,20 @@ const fieldLine = (field: FieldDef): LineInfo => ({
 });
 
 describe("値の欄", () => {
+  it("値をダブルクリックして編集し、欄内で単語をダブルクリックしても書きかけの値を保存できる", async () => {
+    const user = userEvent.setup();
+    const save = vi.fn(async () => {});
+    setup([fieldLine(textField)], { onFieldSave: save });
+
+    await user.dblClick(screen.getByText("shop"));
+    const input = screen.getByRole("textbox", { name: "名前" });
+    await user.type(input, " api");
+    await user.dblClick(input);
+    await user.keyboard("{Enter}");
+
+    expect(save.mock.calls).toEqual([["project.name", "shop api"]]);
+  });
+
   it("値の欄に入る前の g は閉じた後に続かず、選択肢の中の gg は先頭を選べる", async () => {
     const save = vi.fn(async () => {});
     const { window } = setup([text("先頭"), fieldLine(choiceField)], { onFieldSave: save });
@@ -2405,4 +2439,51 @@ it("範囲選択の取り込みを変更すると旧キーと通常の開くは�
     run.mock.calls.map(([ctx]) => ctx.selectedLines?.map((line: LineInfo) => line.text)),
   ).toEqual([["42", "43"], ["42", "43"], undefined]);
   stop();
+});
+
+it("処理中に押したメニューは、完了後に離しても番号とカーソルを保ち、新しく押したときだけ実行する", async () => {
+  const user = userEvent.setup();
+  const wait = deferred<void>();
+  const save = vi.fn(() => wait.promise);
+  const remove = vi.fn();
+  const { window, controller } = setup([
+    { kind: "menu", text: "保存", open: save },
+    { kind: "menu", text: "削除", open: remove },
+  ]);
+  press(window, "<CR>1");
+  await user.pointer({ target: itemRows(window)[1], keys: "[MouseLeft>]" });
+  await act(async () => wait.resolve());
+  await user.pointer("[/MouseLeft]");
+  expect([cursorText(window), controller.snapshot().number, remove.mock.calls.length]).toEqual([
+    "1  保存",
+    "1",
+    0,
+  ]);
+  press(window, "<CR>");
+  await flush();
+  expect(save).toHaveBeenCalledTimes(2);
+  await user.click(itemRows(window)[1]);
+  expect(remove).toHaveBeenCalledOnce();
+});
+
+it("キー変更コマンドの確認中に別ボタンを押してもカーソルを移さず、確認後に離しても実行しない", async () => {
+  const user = userEvent.setup();
+  const remove = vi.fn();
+  const { controller, window } = setup([
+    { kind: "menu", text: "保存", open: vi.fn() },
+    { kind: "menu", text: "削除", open: remove },
+  ]);
+  controller.options.keymap = {
+    load: async () => ({ version: 1, entries: [] }),
+    save: async () => {},
+    subscribe: () => () => {},
+  };
+  await act(() => controller.command("map j back"));
+  await user.pointer({ target: itemRows(window)[1], keys: "[MouseLeft>]" });
+  press(window, "n");
+  await user.pointer("[/MouseLeft]");
+  expect(cursorText(window)).toBe("1  保存");
+  expect(remove).not.toHaveBeenCalled();
+  await user.click(itemRows(window)[1]);
+  expect(remove).toHaveBeenCalledOnce();
 });

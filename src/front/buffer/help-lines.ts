@@ -1,4 +1,4 @@
-import { withNumberedActions } from "../lib/conversation/keymap";
+import { withSavedActions } from "../lib/keymap-actions";
 import type { ActionInfo, ActionRegistry, HelpGroup, KeymapEntry } from "./keymap/registry";
 import { displayKeys } from "./keymap/notation";
 import { defaultKeymap } from "./keymap/defaults";
@@ -170,7 +170,7 @@ export function helpLines(
       kind: "note",
       text: `プレフィックスは「${displayKeys(leader)}」です。:set の「キーの割り当てを開く」で変更できます。`,
     });
-  const allActions = withNumberedActions(
+  const allActions = withSavedActions(
     Array.isArray(actions) ? actions : actions.snapshot(),
     savedEntries,
   );

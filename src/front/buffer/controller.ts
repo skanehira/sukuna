@@ -1,4 +1,4 @@
-import { numberedConversationAction } from "../lib/conversation/keymap";
+import { describeDynamicAction } from "../lib/keymap-actions";
 import {
   changedTarget,
   planChange,
@@ -114,6 +114,7 @@ export type WindowHandle = {
   items?: ItemKeyTarget;
 };
 export type ItemKeyTarget = {
+  acceptsKey?(this: void, token: string): boolean;
   clearPending?(): void;
   visual(): boolean;
   builtin(key: string, count: number | undefined): boolean;
@@ -229,6 +230,7 @@ export type TabNotification = {
   url: string | null;
 };
 type ActionInterceptor = {
+  menuTarget?: string;
   views: readonly string[];
   run(context: ActionContext): boolean | Promise<boolean>;
 };
@@ -271,7 +273,7 @@ const imeActions: [string, string, string][] = [
 ];
 
 export class BufferController {
-  readonly actions = new ActionRegistry(numberedConversationAction);
+  readonly actions = new ActionRegistry(describeDynamicAction);
   readonly commands = new CommandRegistry();
   readonly positions: PositionStore;
   readonly right: RightWindow;
@@ -300,6 +302,7 @@ export class BufferController {
     };
   }
   private resetInput(): void {
+    this.numberedLines = undefined;
     this.state = { ...this.state, prefix: "", prefixChoices: [], number: "" };
     this.windows.forEach(({ handle }) => handle.items?.clearPending?.());
     this.inputResets.forEach((reset) => reset());
@@ -323,13 +326,15 @@ export class BufferController {
   private windowPrompts = new Map<string, () => PromptSpec | undefined>();
   private recordOpeners = new Map<string, RecordOpener>();
   private unfoldedLineSources = new Map<string, () => readonly LineInfo[]>();
-  private pending = new Set<string>();
+  private pending = new Map<string, number>();
   private promptUpdate: ((text: string, cursorToEnd?: boolean) => void) | null = null;
   private promptFocus: ((insert: boolean) => void) | null = null;
   private promptImagesFocus: (() => void) | null = null;
   private promptLabel: (() => void) | null = null;
   private promptFlush: (() => void) | null = null;
   private commandRevision = 0;
+  private keymapInputRevision = 0;
+  private keymapConfirmation?: () => void;
   private commandRetry: { input: string; run: () => Promise<void> } | null = null;
   private itemSearch: { side: string; direction: 1 | -1; owner?: ItemKeyTarget } | null = null;
   lastSearch: ItemSearch | null = null;
@@ -614,24 +619,32 @@ export class BufferController {
       version: this.state.version + 1,
     };
     const after = this.state.command === null ? this.state.active : "command";
+    if (!previous.number && this.state.number)
+      this.numberedLines = this.busy(after) ? [] : this.window(after)?.lines();
+    if (!this.state.number) this.numberedLines = undefined;
     if (before !== after) this.recordInteraction();
     const handle = this.windowCanTakeFocus() ? this.window(after) : undefined;
     const prior = this.inputWindow;
     if (handle || before !== after) this.inputWindow = handle;
+    const replaced =
+      handle &&
+      prior &&
+      ((handle.identity ?? handle) !== (prior.identity ?? prior) || handle.view !== prior.view);
     if (
       before !== after ||
-      (handle &&
-        prior &&
-        ((handle.identity ?? handle) !== (prior.identity ?? prior) ||
-          handle.view !== prior.view)) ||
       (previous.field ?? null) !== (this.state.field ?? null) ||
-      previous.confirmation !== this.state.confirmation ||
       previous.promptImage !== this.state.promptImage ||
       previous.imageModal !== this.state.imageModal ||
       previous.modal !== this.state.modal ||
       (previous.active === "prompt" && previous.prompt !== null && !this.state.prompt)
     ) {
+      this.changeKeymapInput();
       this.resetInput();
+    } else if (replaced || previous.confirmation !== this.state.confirmation) {
+      if (replaced && !this.keymapConfirmation) this.changeKeymapInput();
+      this.resetInput();
+    } else if (previous.mode !== this.state.mode || previous.promptId !== this.state.promptId) {
+      this.changeKeymapInput();
     }
     this.listeners.forEach((listener) => listener());
     this.queueDelivery();
@@ -661,6 +674,90 @@ export class BufferController {
     );
     return entry?.to && "action" in entry.to ? entry.to.action : undefined;
   }
+  private menuTarget(name: string, view: string): string | undefined {
+    const interceptor = [...(this.interceptors.get(name) ?? [])].find((item) =>
+      item.views.includes(view),
+    );
+    if (interceptor) return interceptor.menuTarget;
+    const action = this.actions.get(name);
+    if (!action?.views || action.views.includes(view)) return action?.menuTarget;
+  }
+  private numberedLines?: LineInfo[];
+  private prefixTargets = new Set<string>();
+  private prefixView = "";
+  private currentMenu(line: LineInfo | undefined, view: string): boolean {
+    const target = line?.menuTarget;
+    if (target && (!line.action || target !== this.menuTarget(line.action, view))) return false;
+    return (
+      !this.numberedLines ||
+      menuAt(this.numberedLines, Number(this.state.number))?.line.menuTarget === target
+    );
+  }
+  private bindingTarget(view: string, entry: KeymapEntry): string | undefined {
+    const { to } = entry;
+    let target: string | undefined;
+    if (to && "action" in to) {
+      if (to.action === "open") {
+        if (this.busy(this.state.active)) return;
+        const handle = this.window(this.state.active);
+        const line =
+          handle && this.state.number
+            ? menuAt(handle.lines(), Number(this.state.number))?.line
+            : this.currentLine();
+        if (!this.currentMenu(line, view)) return;
+        target = line?.menuTarget;
+      } else {
+        target = this.menuTarget(to.action, view);
+        if (
+          target &&
+          (this.busy(this.state.active) ||
+            !this.windowLines().some((line) => line.menuTarget === target))
+        )
+          return;
+      }
+    }
+    return JSON.stringify([view, entry.context, entry.keys, to, target]);
+  }
+  private matchesTarget(view: string, item: KeymapEntry): boolean {
+    const target = this.bindingTarget(view, item);
+    return target !== undefined && (!this.state.prefix || this.prefixTargets.has(target));
+  }
+  prefixChoices(): KeymapEntry[] {
+    return this.state.prefixChoices.filter((item) => {
+      const { context, to } = item;
+      return (
+        (context === "normal" || context === "visual") &&
+        to &&
+        ("keys" in to || this.canRun(to.action, this.prefixView)) &&
+        this.matchesTarget(this.prefixView, item)
+      );
+    });
+  }
+  waitForKey(view: string, prefix: string, prefixChoices: KeymapEntry[]): void {
+    this.prefixView = view;
+    this.prefixTargets = new Set(
+      prefixChoices.flatMap((item) => this.bindingTarget(view, item) ?? []),
+    );
+    this.update({ prefix, prefixChoices });
+  }
+  matchInputKeys(
+    context: KeymapEntry["context"],
+    view: string,
+    keys: string,
+    prompt = false,
+    lineKind?: LineKind,
+  ) {
+    const current = this.matchKeys(context, view, keys, prompt, lineKind);
+    const matches = current.matches.filter((item) => this.matchesTarget(view, item));
+    const stale =
+      !matches.length &&
+      (current.matches.length > 0 ||
+        (!!this.state.prefix &&
+          this.state.prefixChoices.some(
+            (item) => item.context === context && item.keys.startsWith(keys),
+          )));
+    return { matches, exact: this.preferredBinding(matches, keys), stale };
+  }
   matchKeys(
     context: KeymapEntry["context"],
     view: string,
@@ -680,7 +777,7 @@ export class BufferController {
     });
     return { matches, exact: this.preferredBinding(matches, keys) };
   }
-  preferredBinding(matches: readonly KeymapEntry[], keys: string) {
+  preferredBinding(matches: readonly KeymapEntry[], keys: string): KeymapEntry | undefined {
     const visual = matches.some(
       (entry) => entry.context === "visual" && entry.keys.startsWith(keys),
     );
@@ -842,6 +939,10 @@ export class BufferController {
       if (this.windows.get(side) === registration) this.windows.delete(side);
     };
   }
+  discardStaleKeys(side: string): void {
+    this.update({ prefix: "", number: "" });
+    this.window(side)?.flush?.();
+  }
   windowChanged(side: string, handle: WindowHandle): void {
     if (this.window(side) !== handle) return;
     this.restoreWindow(side);
@@ -910,10 +1011,20 @@ export class BufferController {
     if (notice && !closed && !replaced && clearsMessage(event)) this.update({ notice: null });
     return true;
   };
+  bindingKey(event: KeyboardEvent): string | null {
+    const token = eventKey(event);
+    if (token === "" && this.state.prefix) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      this.resetInput();
+      this.update({});
+    }
+    return token || null;
+  }
   private receiveContextKey(context: KeymapEntry["context"], event: KeyboardEvent): void {
     event.preventDefault();
     if (event.isComposing) return;
-    const token = eventKey(event);
+    const token = this.bindingKey(event);
     if (!token) return;
     const keys = token === "<Esc>" ? token : `${this.state.prefix}${token}`;
     const entries = this.bindings.filter(
@@ -1040,7 +1151,27 @@ export class BufferController {
     );
   }
   run(name: string, context = this.context()): Promise<void> {
-    return this.track(this.runAction(name, context));
+    const invoke = () => this.runAction(name, context);
+    return this.track(
+      this.menuTarget(name, context.view) === undefined
+        ? invoke()
+        : this.runMenu(context.window, invoke),
+    );
+  }
+  runMenu(side: string, run: () => Promise<void>): Promise<void> {
+    return this.busy(side) ? Promise.resolve() : this.withPending(side, run);
+  }
+  private async withPending(side: string, run: () => Promise<void>): Promise<void> {
+    this.pending.set(side, (this.pending.get(side) ?? 0) + 1);
+    this.update({});
+    try {
+      await run();
+    } finally {
+      const remaining = this.pending.get(side)! - 1;
+      if (remaining) this.pending.set(side, remaining);
+      else this.pending.delete(side);
+      this.update({});
+    }
   }
   private track(operation: Promise<void>): Promise<void> {
     if (this.deliveringKeys) this.operations.push(operation);
@@ -1079,6 +1210,7 @@ export class BufferController {
       (this.state.active === "prompt" && this.state.prompt?.registration)
     )
       return () => {};
+    this.changeKeymapInput();
     const confirmation = { text, context, choicesInText };
     this.origin = context.window;
     this.confirmed = run;
@@ -1090,6 +1222,7 @@ export class BufferController {
   dismissConfirmation(): void {
     if (!this.state.confirmation) return;
     this.confirmed = undefined;
+    this.keymapConfirmation = undefined;
     this.update({ confirmation: null });
   }
   answer(
@@ -1108,12 +1241,7 @@ export class BufferController {
       !event.altKey &&
       !event.metaKey
     ) {
-      this.pending.add(confirmation.context.window);
-      this.update({});
-      void this.perform(run).finally(() => {
-        this.pending.delete(confirmation.context.window);
-        this.update({});
-      });
+      void this.withPending(confirmation.context.window, () => this.perform(run));
     }
     return true;
   }
@@ -1121,23 +1249,25 @@ export class BufferController {
     this.resetInput();
     this.focus(side);
   }
-  openFromPointer(side: string, line?: number): void {
+  openFromPointer(side: string, line: number): void {
     const handle = this.window(side);
-    if (!handle) return;
+    if (!handle || this.busy(side) || this.state.confirmation) return;
     this.focusFromPointer(side);
-    if (line !== undefined && handle.position().line !== line) handle.moveCursor?.(line);
+    if (handle.position().line !== line) handle.moveCursor?.(line);
     this.open();
   }
   open(options: { keepCursor?: boolean } = {}): void {
     const side = this.state.active;
     const handle = this.window(side);
-    if (!handle || this.pending.has(side)) return;
+    if (!handle || this.busy(side)) return;
     const lines = handle.lines();
     const number = this.state.number;
-    this.update({ number: "" });
     const chosen = number
       ? menuAt(lines, Number(number))
       : { line: lines[handle.position().line], index: handle.position().line };
+    const current = this.currentMenu(chosen?.line, handle.view);
+    this.update({ number: "" });
+    if (!current) return;
     if (number && !chosen) {
       this.notify(`${number} 番の操作は、この画面にありません`, "error");
       return;
@@ -1158,33 +1288,23 @@ export class BufferController {
       handle.place({ line: chosen.index, column: 0, topLine: chosen.index });
     const { line } = chosen;
     if (line.open) {
-      this.pending.add(side);
-      this.update({});
+      const open = line.open;
       void this.track(
-        Promise.resolve()
-          .then(line.open)
-          .catch((error: unknown) => {
-            this.notify(error instanceof Error ? error.message : "開けませんでした", "error");
-          })
-          .finally(() => {
-            this.pending.delete(side);
-            this.update({});
-          }),
+        this.runMenu(side, () =>
+          Promise.resolve()
+            .then(open)
+            .catch((error: unknown) => {
+              this.notify(error instanceof Error ? error.message : "開けませんでした", "error");
+            }),
+        ),
       );
     } else if (line.action) {
+      const name = line.action;
       const context = this.context(side);
       if (number)
         context.selectedLines = source.selectedLines ?? lines.slice(source.line, source.line + 1);
-      if (this.actions.get(line.action)?.confirm) {
-        void this.run(line.action, context);
-        return;
-      }
-      this.pending.add(side);
-      this.update({});
-      void this.run(line.action, context).finally(() => {
-        this.pending.delete(side);
-        this.update({});
-      });
+      if (this.actions.get(name)?.confirm) void this.run(name, context);
+      else void this.track(this.runMenu(side, () => this.runAction(name, context)));
     } else if (line.target) {
       if (this.options.openTarget?.(line.target, this.context(side))) return;
       this.pushJump(side, handle.position().line);
@@ -1230,7 +1350,7 @@ export class BufferController {
       return;
     }
     if (event.isComposing || event.defaultPrevented) return;
-    const token = eventKey(event);
+    const token = this.bindingKey(event);
     if (!token) return;
     const { prefix, number } = this.state;
     if (!prefix && /^\d$/.test(token) && (number !== "" || token !== "0")) {
@@ -1240,17 +1360,18 @@ export class BufferController {
     }
     const full = `${prefix}${token}`;
     const visual = target.visual();
-    const inVisual = visual
-      ? this.matchKeys("visual", view, full)
-      : { matches: [], exact: undefined };
-    const inNormal = this.matchKeys(
+    const inVisual: ReturnType<typeof this.matchInputKeys> = visual
+      ? this.matchInputKeys("visual", view, full)
+      : { matches: [], exact: undefined, stale: false };
+    const inNormal = this.matchInputKeys(
       "normal",
       view,
       full,
       false,
       visual ? undefined : this.currentLine(side)?.kind,
     );
-    const normal = inNormal.matches.filter(({ to }) => {
+    const normal = inNormal.matches.filter(({ to, keys }) => {
+      if (target.acceptsKey && !parseKeys(keys)?.every(target.acceptsKey)) return false;
       if (!visual || !to || !("action" in to)) return true;
       if (this.visualActions.has(to.action)) return false;
       if (to.action !== "open" || number) return true;
@@ -1292,35 +1413,34 @@ export class BufferController {
     }
     if (inVisual.matches.length + normal.length > 0 || full === this.leader || full === "<C-w>") {
       consume();
-      this.update({
-        prefix: full,
-        prefixChoices: [
-          ...new Set(
-            this.bindings.flatMap((entry) => {
-              if (
-                normal.includes(entry) &&
-                !inVisual.matches.some((other) => other.keys.startsWith(entry.keys))
-              )
-                return [entry];
-              const selected = inVisual.matches.find(
-                (other) =>
-                  other.keys === entry.keys &&
-                  other.to &&
-                  "action" in other.to &&
-                  entry.to &&
-                  "action" in entry.to &&
-                  entry.to.action === other.to.action,
-              );
-              if (selected) return [selected];
-              return inVisual.matches.includes(entry) ? [entry] : [];
-            }),
-          ),
-        ],
-      });
+      this.waitForKey(view, full, [
+        ...new Set(
+          this.bindings.flatMap((entry) => {
+            if (
+              normal.includes(entry) &&
+              !inVisual.matches.some((other) => other.keys.startsWith(entry.keys))
+            )
+              return [entry];
+            const selected = inVisual.matches.find(
+              (other) =>
+                other.keys === entry.keys &&
+                other.to &&
+                "action" in other.to &&
+                entry.to &&
+                "action" in entry.to &&
+                entry.to.action === other.to.action,
+            );
+            if (selected) return [selected];
+            return inVisual.matches.includes(entry) ? [entry] : [];
+          }),
+        ),
+      ]);
       return;
     }
     this.update({ prefix: "" });
     if (
+      inNormal.stale ||
+      inVisual.stale ||
       prefix.startsWith(this.leader) ||
       prefix.startsWith(defaultLeader) ||
       prefix.startsWith("<C-w>")
@@ -1505,21 +1625,32 @@ export class BufferController {
       this.notify(error instanceof Error ? error.message : "コマンドの実行に失敗しました", "error");
     }
   }
+  changeKeymapInput(): void {
+    this.keymapInputRevision++;
+    this.keymapConfirmation?.();
+  }
+  private keymapOrigin() {
+    const opening = this.screenOpening();
+    const input = this.keymapInputRevision;
+    return () =>
+      this.screenOpening() === opening &&
+      this.keymapInputRevision === input &&
+      this.state.command === null;
+  }
   private async proposeKeymap(
     entry: KeymapEntry,
     context: ActionContext,
     base = this.keymapLoaded ? this.configured : undefined,
     approved: string[] = [],
-    opening = this.screenOpening(),
   ): Promise<void> {
-    const active = () => this.screenOpening() === opening;
+    const active = this.keymapOrigin();
     const result = await this.saveKeymap({ kind: "command", entry }, base, approved, active);
     if (!active()) return;
     if (result.kind === "confirm") {
-      this.confirm(
+      this.keymapConfirmation = this.confirm(
         result.message + " (y: 新しい割り当て / n: 今のまま)",
         context,
-        () => this.proposeKeymap(entry, context, result.base, result.approved, opening),
+        () => this.proposeKeymap(entry, context, result.base, result.approved),
         true,
       );
     } else if (result.kind === "saved") this.notify("キーの割り当てを保存しました");
@@ -1527,15 +1658,19 @@ export class BufferController {
   }
   confirmKeymapReset(context: ActionContext): void {
     const base = this.configured;
-    const opening = this.screenOpening();
-    const active = () => opening === this.screenOpening();
     const plan = planChange(base, { kind: "reset" }, this.actions);
     if (plan.kind !== "confirm") return;
-    this.confirm("キーの割り当てを既定に戻しますか?", context, async () => {
-      const result = await this.saveKeymap({ kind: "reset" }, base, plan.approved, active);
-      if (result.kind === "stale") this.confirmKeymapReset(context);
-      if (result.kind === "error") this.notify(result.message, "error");
-    });
+    this.keymapConfirmation = this.confirm(
+      "キーの割り当てを既定に戻しますか?",
+      context,
+      async () => {
+        const active = this.keymapOrigin();
+        const result = await this.saveKeymap({ kind: "reset" }, base, plan.approved, active);
+        if (!active()) return;
+        if (result.kind === "stale") this.confirmKeymapReset(context);
+        if (result.kind === "error") this.notify(result.message, "error");
+      },
+    );
   }
   saveKeymap(
     change: KeymapChange,
@@ -1718,6 +1853,7 @@ export class BufferController {
     }
   }
   openRight(view: RightView, { focus = true }: { focus?: boolean } = {}): void {
+    if (focus) this.changeKeymapInput();
     this.cancelWindowRestoration("right");
     this.rightClosed = false;
     this.right.open(view);

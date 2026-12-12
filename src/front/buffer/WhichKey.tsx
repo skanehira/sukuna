@@ -1,14 +1,9 @@
 import type { BufferController } from "./controller";
 import { displayKeys, parseKeys } from "./keymap/notation";
 export function WhichKey({ controller, prefix }: { controller: BufferController; prefix: string }) {
-  if (
-    !prefix.startsWith(controller.leader) ||
-    !controller
-      .snapshot()
-      .prefixChoices.some(({ context }) => context === "normal" || context === "visual")
-  )
-    return null;
-  const { prefixChoices } = controller.snapshot();
+  if (!prefix.startsWith(controller.leader)) return null;
+  const prefixChoices = controller.prefixChoices();
+  if (!prefixChoices.length) return null;
   const choices = new Map<string, string>();
   for (const entry of prefixChoices) {
     if (!entry.keys.startsWith(prefix)) continue;

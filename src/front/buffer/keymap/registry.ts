@@ -33,6 +33,7 @@ export type ActionInfo = {
   range?: boolean;
 };
 export type ActionDef = ActionInfo & {
+  menuTarget?: string;
   confirm?: string;
   run(ctx: ActionContext): void | Promise<void>;
 };

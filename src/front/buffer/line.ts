@@ -64,6 +64,7 @@ export type LineInfo = {
   disclosure?: boolean;
   cursor?: true;
   action?: string;
+  menuTarget?: string;
   editLabel?: string;
   main?: boolean;
   danger?: boolean;

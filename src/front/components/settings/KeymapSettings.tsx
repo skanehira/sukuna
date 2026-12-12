@@ -33,6 +33,17 @@ const scenes = Object.keys(contextNames) as Scene[];
 const prefixName = "プレフィックス";
 const resetName = "初期化";
 
+function listAction(key: string, editable: boolean) {
+  if (key === "-") return "back";
+  if (key === "/") return "search";
+  if (key === "h" || key === "<Left>") return "previousScene";
+  if (key === "l" || key === "<Right>") return "nextScene";
+  if (key === "j" || key === "<Down>") return "nextRow";
+  if (key === "k" || key === "<Up>") return "previousRow";
+  if (editable && (key === "i" || key === "a" || key === "<CR>")) return "edit";
+  if (key === "<Tab>" || key === "<S-Tab>" || key === "<CR>" || key === "<Space>") return "native";
+}
+
 type Edit = KeyDraft & {
   target: KeymapRow | typeof prefixName | typeof resetName;
   base: KeymapConfig;
@@ -160,6 +171,7 @@ export function KeymapSettings({ controller, store, back }: Props) {
   }, [config, controller, name]);
 
   const start = (row?: KeymapRow) => {
+    controller.changeKeymapInput();
     setNotice("");
     setEditing({
       target: row ?? prefixName,
@@ -170,6 +182,7 @@ export function KeymapSettings({ controller, store, back }: Props) {
     });
   };
   const reset = (base: KeymapConfig) => {
+    controller.changeKeymapInput();
     const plan = planChange(base, { kind: "reset" }, actions);
     if (plan.kind === "confirm")
       setEditing({ target: resetName, index: -1, keys: [], base, ask: plan });
@@ -289,36 +302,24 @@ export function KeymapSettings({ controller, store, back }: Props) {
       }
       return;
     }
-    if (key === "-") {
-      stop();
-      back();
-      return;
-    }
-    if (key === "/") {
-      stop();
-      search.current?.focus();
-      return;
-    }
-    if (key === "h" || key === "<Left>" || key === "l" || key === "<Right>") {
-      stop();
-      const step = key === "h" || key === "<Left>" ? -1 : 1;
-      choose(scenes[(scenes.indexOf(scene) + step + scenes.length) % scenes.length]);
-      return;
-    }
+    if (key === null) return;
     const items = buttons();
     const index = items.findIndex((item) => item === event.target);
-    if (key === "j" || key === "<Down>" || key === "k" || key === "<Up>") {
-      stop();
-      const step = key === "j" || key === "<Down>" ? 1 : -1;
+    const action = listAction(key, index >= 0);
+    if (action && action !== "native") stop();
+    if (action === "back") back();
+    else if (action === "search") search.current?.focus();
+    else if (action === "previousScene" || action === "nextScene") {
+      const step = action === "previousScene" ? -1 : 1;
+      choose(scenes[(scenes.indexOf(scene) + step + scenes.length) % scenes.length]);
+    } else if (action === "nextRow" || action === "previousRow") {
+      const step = action === "nextRow" ? 1 : -1;
       items[Math.max(0, Math.min(items.length - 1, index < 0 ? 1 : index + step))]?.focus();
-    } else if (index >= 0 && (key === "i" || key === "a" || key === "<CR>")) {
-      stop();
-      start(visible[index - 1]);
-    } else if (!key) return;
-    else if (key === "<Tab>" || key === "<S-Tab>" || key === "<CR>" || key === "<Space>")
-      clearKeys();
+    } else if (action === "edit") start(visible[index - 1]);
+    else if (action === "native") clearKeys();
     else
       controller.receiveItemKey(event.nativeEvent, "main", "keymap", {
+        acceptsKey: (token) => !listAction(token, index >= 0),
         visual: () => false,
         exitVisual() {},
         escape() {},

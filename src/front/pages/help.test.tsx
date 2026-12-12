@@ -419,3 +419,18 @@ it("先行する保存が412後に取り込んだ別端末のキーを待機中�
   expect(controller.contextAction("normal", "Q")).toBe("open");
   stop();
 });
+
+it("設定のプロジェクト固有の操作は別端末から届いたらヘルプと競合確認に出し、設定の外では呼ばない", async () => {
+  const f = mountHelp();
+  const action = "settings.project.remove:p1";
+  await act(async () => f.remote([{ context: "normal", keys: "Q", to: { action } }]));
+  expect(itemTexts(itemWindow("ヘルプ")).filter((row) => row.includes(action))).toEqual([
+    "Q  プロジェクトの登録を解除する（p1）  settings.project.remove:p1  設定",
+  ]);
+  expect(f.controller.matchKeys("normal", "help", "Q").matches).toEqual([]);
+  await act(async () => f.controller.command(":map Q back"));
+  expect(f.controller.snapshot().confirmation?.text).toBe(
+    "Q は「プロジェクトの登録を解除する（p1）」に使われています。新しい割り当てを使いますか? (y: 新しい割り当て / n: 今のまま)",
+  );
+  act(() => f.unregister());
+});

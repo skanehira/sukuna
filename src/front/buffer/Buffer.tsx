@@ -527,6 +527,20 @@ function restoreVisualColumns(view: EditorView, columns: VisualColumns): void {
   runVisualMotion(view, () => [anchor, head], { scroll: false });
 }
 
+function sameMenuButton(pressed: LineInfo, current: LineInfo | undefined): boolean {
+  return (
+    current?.kind === "menu" &&
+    current.id === pressed.id &&
+    current.seq === pressed.seq &&
+    current.seqLine === pressed.seqLine &&
+    current.text === pressed.text &&
+    current.action === pressed.action &&
+    current.menuTarget === pressed.menuTarget &&
+    current.open === pressed.open &&
+    current.target?.url === pressed.target?.url
+  );
+}
+
 export function Buffer({
   side,
   posKey,
@@ -890,8 +904,6 @@ export function Buffer({
       controller?.positions.setActive(logicalSide);
       controller?.update({ active: logicalSide, mode: vimMode(view), number: vimCount(view) });
     };
-    const onButton = (event: Event) =>
-      event.target instanceof Element ? event.target.closest(`.${MENU_BUTTON}`) : null;
     const pressFold = (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest(foldButton))
         event.preventDefault();
@@ -905,6 +917,33 @@ export function Buffer({
           ? event
           : undefined;
       if (!controller?.snapshot().prefix) foldKeys(view, event);
+    };
+    const onButton = ({ target }: Event) => {
+      const element =
+        target instanceof Node && target.nodeType === Node.TEXT_NODE
+          ? target.parentElement
+          : target;
+      return element instanceof Element ? element.closest(`.${MENU_BUTTON}`) : null;
+    };
+    const preventButtonSelection = (event: Event) => {
+      if (controller && onButton(event)) event.preventDefault();
+    };
+    const lineAt = (element: Element) => view.state.doc.lineAt(view.posAtDOM(element)).number - 1;
+    let pressed: { button: Element; line: LineInfo } | "cancelled" | undefined;
+    const pressButton = (event: MouseEvent) => {
+      pressed = undefined;
+      const button = onButton(event);
+      if (!controller || !button) return;
+      event.preventDefault();
+      const line = window.lines()[lineAt(button)];
+      pressed =
+        event.button === 0 && !controller.busy(logicalSide) && line?.kind === "menu"
+          ? { button, line }
+          : "cancelled";
+    };
+    const leaveButton = (event: MouseEvent) => {
+      if (pressed && pressed !== "cancelled" && event.target === pressed.button)
+        pressed = "cancelled";
     };
     const doubleClick = (event: MouseEvent) => {
       if (event.target instanceof Element && event.target.closest(foldButton)) {
@@ -921,10 +960,16 @@ export function Buffer({
         if (diagrams) controller?.openImageModal(diagrams.urls, diagrams.index, "diagram");
         return;
       }
-      if (!onButton(event)) controller?.openFromPointer(logicalSide);
+      if (!(event.target instanceof Element) || !event.target.closest(".cm-line")) return;
+      const index = lineAt(event.target);
+      const line = window.lines()[index];
+      if (line && line.kind !== "menu" && canPlaceCursor(line))
+        controller?.openFromPointer(logicalSide, index);
     };
     const click = (event: MouseEvent) => {
-      if (event.detail >= 2) return;
+      const press = pressed;
+      pressed = undefined;
+      if (event.detail >= 2 || event.button !== 0 || press === "cancelled") return;
       const heading =
         event.target instanceof Element ? event.target.closest<HTMLElement>(foldButton) : null;
       if (heading) {
@@ -953,13 +998,19 @@ export function Buffer({
         return;
       }
       const button = onButton(event);
+      if (press && press.button !== button) return;
       if (!button) {
         if (event.target instanceof Node && view.contentDOM.contains(event.target))
           controller.focusFromPointer(logicalSide);
         return;
       }
-      const line = view.state.doc.lineAt(view.posAtDOM(button));
-      controller.openFromPointer(logicalSide, line.number - 1);
+      const index = lineAt(button);
+      flushNow();
+      if (press && !sameMenuButton(press.line, window.lines()[index])) {
+        controller.focusFromPointer(logicalSide);
+        return;
+      }
+      if (!controller.busy(logicalSide)) controller.openFromPointer(logicalSide, index);
     };
     const handle: BufferHandle = {
       append(appendLines_, clearTail) {
@@ -1037,6 +1088,9 @@ export function Buffer({
     view.dom.addEventListener("mousedown", pressFold, true);
     view.dom.addEventListener("keydown", keyFold, true);
     view.dom.addEventListener("focusin", focus);
+    view.dom.addEventListener("selectstart", preventButtonSelection);
+    view.dom.addEventListener("mousedown", pressButton, true);
+    view.dom.addEventListener("mouseleave", leaveButton, true);
     view.dom.addEventListener("dblclick", doubleClick);
     view.dom.addEventListener("click", click);
     view.dom.addEventListener("keyup", remember);
@@ -1050,6 +1104,9 @@ export function Buffer({
       view.dom.removeEventListener("focusin", focus);
       view.dom.removeEventListener("mousedown", pressFold, true);
       view.dom.removeEventListener("keydown", keyFold, true);
+      view.dom.removeEventListener("selectstart", preventButtonSelection);
+      view.dom.removeEventListener("mousedown", pressButton, true);
+      view.dom.removeEventListener("mouseleave", leaveButton, true);
       view.dom.removeEventListener("dblclick", doubleClick);
       view.dom.removeEventListener("click", click);
       view.dom.removeEventListener("keyup", remember);

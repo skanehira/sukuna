@@ -660,15 +660,17 @@ const TASK_DETAIL = [
 /* ヘルプの名前の桁 (buffer-ui.md「ヘルプの中身」)。:map <キー> <名前> で使う動作の名前。組み込みのキーとコマンドは — */
 const HELP_NAME_BY_DESC = { "開く・選ぶ": "open", "その番号の操作を実行する (例: 2 Enter)": "open", "送る": "prompt.submit", "その選択肢で答える": "open" };
 const HELP_NAME_BY_KEY = { "-": "back", "Ctrl+l / Ctrl+h": "view.next / view.prev", "Ctrl+o": "jump.back", "Ctrl+h": "view.prev", "Space h": "home", "Space n": "conversation.new", "Space b": "conversation.list", "Space z": "conversation.close",
-  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "Space w": "workspace.select", "Space m": "tree.toggle", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Space x": "agent.stop",
-  "Space q": "stock.question", "Space c": "stock.instruct", "Space l": "stock.list", "cc / dd": "item.edit / item.delete", "u": "item.undo", "]c / [c": "mark.next / mark.prev", "Space s a": "stock.send.all", "Space s q / Space s c": "stock.send.questions / stock.send.instructions",
+  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "Space w": "workspace.select", "Space m": "tree.toggle", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "Space x": "agent.stop",
+  "Space q": "stock.question", "Space c": "stock.instruct", "Space l": "stock.list", "cc / dd": "item.edit / item.delete", "u": "item.undo", "]c / [c": "mark.next / mark.prev", "Space s a": "stock.send.all",
   "Space r": "thread.list", "Space a": "subagent.list", "Space i": "recap.recent", "Space o": "issue.new", "Space t": "timeline.open", "Space e": "files.tree", "Space /": "files.grep", "Space f": "search.open",
   "Space k": "worktree.list", "Space g": "terminal.open", "Ctrl+]": "terminal.normal" };
 /* ステータスライン (features/status-line.md)。会話を出している画面は全要素、ほかの画面は利用枠だけ */
 /* Claude Code と Codex のプロジェクトがどちらもあるときの見本 (features/status-line.md「出す要素と書式」)。会話の画面はその会話のプロバイダーの値に名前を付ける */
 const providerWindowDemo = (name) => name === "Codex" ? "codex 7d:12% →12/9 9:00" : "claude 7d:78% →12/6 16:00";
 const STATUSLINE_DEMO = { conv: "6m37s | $3.57 | ctx:15% | claude 7d:78% →12/6 16:00 | Opus 5.5, high, think | sid:a02857f8", usage: "claude 7d:78% →12/6 16:00 | codex 7d:12% →12/9 9:00" };
-const hk = (a, b, c) => ({ k: "key", cols: [a, b, HELP_NAME_BY_DESC[b] || HELP_NAME_BY_KEY[a] || "—", c || "どこでも"] });
+const hk = (a, b, c, action) => ({
+  k: "key", cols: [a, b, action || HELP_NAME_BY_DESC[b] || HELP_NAME_BY_KEY[a] || "—", c || "どこでも"],
+});
 const HELP = [
   { k: "note", t: "Ctrl を使うキーは macOS のブラウザを前提にしています。Windows と Linux では、ブラウザのショートカットと重なるものがあります。" },
   { k: "note", t: "名前の列の値を :map <キー> <動作> の <動作> に書くと、キーを割り当てられます。" },
@@ -679,15 +681,32 @@ const HELP = [
   hk("Ctrl+w h / l", "左 / 右のウィンドウへ"), hk("Ctrl+w j / k", "入力欄へ / 会話へ", "入力欄を開いているとき"), hk("Ctrl+h", "1 つ前の表示へ戻る", "右のウィンドウ"), hk("q", "閉じる", "右のウィンドウ"), hk("Space w", "ワークスペースを選ぶ"), hk("Space m", "ツリーを開く・閉じる"),
   { k: "head", t: "会話" },
   hk("i", "入力欄を開く (Vim と同じモードで編集する)", "会話"), hk("Enter", "送る", "入力欄 (Normal)"), hk("Esc / Ctrl+[", "Insert から Normal へ。Normal で押すと閉じる", "入力欄"),
-  hk("Ctrl+Enter / Alt+Enter", "すぐ送る (AI が作業中なら止めて送る)", "入力欄"), hk("↑ / ↓", "届く前の指示を選んで直す", "入力欄 (先頭 / 末尾の行)"), hk("Tab", "候補を入れる", "入力欄 (開いた機能が候補の出し方を渡したとき)"), hk("Space x", "AI を止める", "会話"), hk("Enter", "その選択肢で答える", "選択肢の行"),
+  hk("Ctrl+Enter / Alt+Enter", "すぐ送る (AI が作業中なら止めて送る)", "入力欄"), hk("↑", "前の項目", "入力欄 (先頭の行)", "prompt.prev"),
+  hk("↓", "次の項目", "入力欄 (末尾の行)", "prompt.next"),
+  hk("Tab", "候補を入れる", "入力欄 (開いた機能が候補の出し方を渡したとき)", "prompt.completion.accept"),
+  hk("Ctrl+n", "次の候補", "補完", "prompt.completion.next"),
+  hk("Ctrl+p", "前の候補", "補完", "prompt.completion.prev"),
+  hk("Ctrl+j", "日本語入力を切り替える", "日本語入力", "prompt.ime.toggle"),
+  hk("Space", "変換する", "日本語入力", "prompt.ime.convert"),
+  hk("Enter", "確定する", "日本語入力", "prompt.ime.commit"),
+  hk("h", "前の画像", "添付画像", "prompt.image.prev"),
+  hk("l", "次の画像", "添付画像", "prompt.image.next"),
+  hk("d", "画像を外す", "添付画像", "prompt.image.delete"),
+  hk("Enter", "画像を開く", "添付画像", "prompt.image.open"),
+  hk("L", "次の画像か図を出す", "画像表示", "image.next"),
+  hk("H", "前の画像か図を出す", "画像表示", "image.prev"),
+  hk("Esc", "画像を閉じる", "画像表示", "image.close"),
+  hk("Space x", "AI を止める", "会話"), hk("Enter", "その選択肢で答える", "選択肢の行"),
   { k: "head", t: "質問と指示" },
-  hk("Space q", "選んだ箇所に質問を書いてストックする", "選択中 / カーソルの行"), hk("Space c", "選んだ箇所に指示を書いてストックする", "選択中 / カーソルの行"),
+  hk("Space q", "選んだ箇所に質問を書いてストックする", "範囲選択"), hk("Space c", "選んだ箇所に指示を書いてストックする", "範囲選択"),
   hk("Space l", "ストックの一覧"), hk("cc / dd", "ストックを直す / 取り消す", "印の行、ストックの一覧"), hk("u", "取り消しを戻す"),
-  hk("]c / [c", "次 / 前の印へ"), hk("Space s a", "ストックを全部送る"), hk("Space s q / Space s c", "質問だけ / 指示だけ送る"), hk("Space r", "スレッド"), hk("Space a", "サブエージェントの一覧", "会話"),
+  hk("]c / [c", "次 / 前の印へ"), hk("Space s a", "ストックを全部送る"), hk("Space s q", "質問だけ送る", "会話", "stock.send.questions"),
+  hk("Space s c", "指示だけ送る", "会話", "stock.send.instructions"),
+  hk("Space s g", "GitHub に投稿する", "範囲選択", "stock.publish"), hk("Space r", "スレッド"), hk("Space a", "サブエージェントの一覧", "会話"),
   { k: "head", t: "状況を思い出す" },
   hk("Space i", "直近 (判断すること、書きかけ)", "会話"),
   { k: "head", t: "そのほか" },
-  hk("Space o", "issue を作る"), hk("Space t", "タイムライン"), hk("Space e", "ファイルツリー"), hk("Space /", "ファイルの中身を検索"), hk("Space f", "issue と会話を検索"), hk("Space u", "通知の領域へ移る"),
+  hk("Space o", "issue を作る"), hk("Space t", "タイムライン"), hk("Space e", "ファイルツリー"), hk("Space /", "ファイルの中身を検索"), hk("Space f", "issue と会話を検索"), hk("Space u", "通知の領域へ移る", "どこでも", "notifications.open"),
   hk("Space k", "worktree"), hk("Space g", "ターミナル"), hk("Ctrl+]", "Normal へ戻る", "ターミナル"),
   { k: "head", t: "コマンド" },
   hk(":h", "このヘルプ"), hk(":home", "一覧"), hk(":set", "設定"), hk(":issue 43", "番号の issue を開く"), hk(":project shop-api", "プロジェクトを開く"),
@@ -774,17 +793,60 @@ function harnessVersionRow(repository, { harness, refreshHarness, edit }) {
 }
 /* キーの割り当て。スケッチでは場面ごとに代表的な操作を抜粋する。 */
 const KEY_EXAMPLES = {
-  通常操作: { 会話を始める: "<Leader>n", 会話とスレッドの一覧: "<Leader>b", 一覧を開く: "<Leader>h", 左のツリーを開閉する: "<Leader>m", ワークスペースを選ぶ: "<Leader>w", 入力欄を開く: "i a", タイムラインを開く: "<Leader>t", ターミナルを開く: "<Leader>g", 質問をすべて送る: "<Leader>sq", 右のウィンドウを閉じる: "q" },
-  範囲選択: { 選んだ箇所に質問する: "<Leader>q", 選んだ箇所に指示する: "<Leader>c", "GitHub に投稿する": "<Leader>sg" },
-  入力欄: { 送る: "<CR>", すぐ送る: "<C-CR> <A-CR>", 前の項目: "<Up>", 次の項目: "<Down>" },
-  添付画像: { 前の画像: "h", 次の画像: "l", 画像を外す: "d", 画像を開く: "<CR>" },
-  補完: { 候補を入れる: "<CR> <Tab>", 次の候補: "<C-n> <Down>", 前の候補: "<C-p> <Up>" },
-  日本語入力: { 日本語入力を切り替える: "<C-j>", 変換する: "<Space>", 確定する: "<CR>" },
-  画像表示: { 次の画像か図を出す: "L", 前の画像か図を出す: "H", 画像を閉じる: "<Esc> q" },
-  ターミナル入力: { "Normal モードに戻る": "<C-]>" },
+  通常操作: {
+    "conversation.new": ["会話を始める", "<Leader>n"],
+    "conversation.list": ["会話とスレッドの一覧", "<Leader>b"],
+    "home": ["一覧を開く", "<Leader>h"],
+    "tree.toggle": ["左のツリーを開閉する", "<Leader>m"],
+    "workspace.select": ["ワークスペースを選ぶ", "<Leader>w"],
+    "prompt.open": ["入力欄を開く", "i a"],
+    "timeline.open": ["タイムラインを開く", "<Leader>t"],
+    "terminal.open": ["ターミナルを開く", "<Leader>g"],
+    "stock.send.questions": ["質問をすべて送る", "<Leader>sq"],
+    "right.close": ["右のウィンドウを閉じる", "q"],
+  },
+  範囲選択: {
+    "stock.question": ["選んだ箇所に質問する", "<Leader>q"],
+    "stock.instruct": ["選んだ箇所に指示する", "<Leader>c"],
+    "stock.publish": ["GitHub に投稿する", "<Leader>sg"],
+  },
+  入力欄: {
+    "prompt.submit": ["送る", "<CR>"],
+    "prompt.interrupt": ["すぐ送る", "<C-CR> <A-CR>"],
+    "prompt.prev": ["前の項目", "<Up>"],
+    "prompt.next": ["次の項目", "<Down>"],
+  },
+  添付画像: {
+    "prompt.image.prev": ["前の画像", "h"],
+    "prompt.image.next": ["次の画像", "l"],
+    "prompt.image.delete": ["画像を外す", "d"],
+    "prompt.image.open": ["画像を開く", "<CR>"],
+  },
+  補完: {
+    "prompt.completion.accept": ["候補を入れる", "<CR> <Tab>"],
+    "prompt.completion.next": ["次の候補", "<C-n> <Down>"],
+    "prompt.completion.prev": ["前の候補", "<C-p> <Up>"],
+  },
+  日本語入力: {
+    "prompt.ime.toggle": ["日本語入力を切り替える", "<C-j>"],
+    "prompt.ime.convert": ["変換する", "<Space>"],
+    "prompt.ime.commit": ["確定する", "<CR>"],
+  },
+  画像表示: {
+    "image.next": ["次の画像か図を出す", "L"],
+    "image.prev": ["前の画像か図を出す", "H"],
+    "image.close": ["画像を閉じる", "<Esc> q"],
+  },
+  ターミナル入力: {
+    "terminal.normal": ["Normal モードに戻る", "<C-]>"],
+  },
 };
 const KM_PREFIX = "プレフィックス";
-const KEY_DEFAULTS = { [KM_PREFIX]: "<Space>", ...Object.assign({}, ...Object.values(KEY_EXAMPLES)) };
+const KEY_ACTIONS = Object.assign({}, ...Object.values(KEY_EXAMPLES));
+const kmName = (id) => KEY_ACTIONS[id]?.[0] ?? id;
+const KEY_DEFAULTS = { [KM_PREFIX]: "<Space>", ...Object.fromEntries(
+  Object.entries(KEY_ACTIONS).map(([id, [, keys]]) => [id, keys])
+) };
 const kmCount = (conf) => Object.keys(KEY_DEFAULTS).filter((name) => conf[name] !== KEY_DEFAULTS[name]).length;
 const kmTokens = (s) => s.match(/<[^<>\s]+>|[^\s]/gu) || [];
 const kmKey = (k) => k.replace(/^<(.+)>$/, "$1").replace(/C-/g, "Ctrl+").replace(/A-/g, "Alt+").replace(/M-/g, "Command+").replace(/S-/g, "Shift+").replace(/\bCR$/, "Enter").replace(/\bUp$/, "↑").replace(/\bDown$/, "↓").replace(/\bLeft$/, "←").replace(/\bRight$/, "→").replace(/\blt$/, "<");
@@ -837,7 +899,7 @@ function KeymapSettings({ conf, setConf, demo, back, setMode, onFocus }) {
   const prefix = editing === KM_PREFIX && recording && kmTokens(strokes).length === 1 ? kmKey(strokes) : validPrefix ? kmKey(value) : current;
   const names = Object.keys(KEY_EXAMPLES);
   const rows = Object.keys(KEY_EXAMPLES[group]).filter((n) =>
-    [n, kmLabel(conf[n], current)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    [kmName(n), kmLabel(conf[n], current)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   const lastEdit = useRef(null);
   const refocus = (name) => {
     const items = [...(host.current?.querySelectorAll("[data-km]") ?? [])];
@@ -908,14 +970,14 @@ function KeymapSettings({ conf, setConf, demo, back, setMode, onFocus }) {
   </div>;
   const editor = <div className="km-editor" data-sketch-change="keys-edit:割り当てを編集">
     {ask ? prompt : recording ? <>
-      <div ref={recorder} className="km-row km-record" tabIndex={-1} role="group" aria-label={editing+"のキーを記録"}>
+      <div ref={recorder} className="km-row km-record" tabIndex={-1} role="group" aria-label={kmName(editing)+"のキーを記録"}>
         <strong>記録中</strong>{strokes ? <KeySequence raw={strokes} prefix={prefix}/> : "キーを押してください"}
         <small>Esc で終了ボタンへ</small>
       </div>
       <div className="km-row">
         <button ref={end} className="km-btn km-apply" onClick={complete}>記録を終了</button>
         <button className="km-btn" onClick={() => begin(slot)}>やり直す</button>
-        {editing !== KM_PREFIX && (group === "日本語入力" || editing === "画像を閉じる") && <button className="km-btn" onClick={() => withStroke("<Esc>")}>Esc を追加</button>}
+        {editing !== KM_PREFIX && (group === "日本語入力" || editing === "image.close") && <button className="km-btn" onClick={() => withStroke("<Esc>")}>Esc を追加</button>}
         <button className="km-cancel" onClick={finish}>キャンセル</button>
       </div>
     </> : <>
@@ -962,7 +1024,7 @@ function KeymapSettings({ conf, setConf, demo, back, setMode, onFocus }) {
     {rows.map((name) => {
       const active = editing === name, raw = active ? value : conf[name];
       const content = <>
-        <span className="km-label">{name}{conf[name] !== KEY_DEFAULTS[name] && <small>変更済み</small>}</span>
+        <span className="km-label">{kmName(name)}{conf[name] !== KEY_DEFAULTS[name] && <small>変更済み</small>}</span>
         <KeySequence raw={raw} prefix={prefix} />
         <span className="km-edit">{active ? "編集中" : "編集"}</span>
       </>;
@@ -1041,7 +1103,14 @@ function linesOf(v, ctx) {
     ];
     case "help": {
       const prefix = prefixLabel(ctx.conf);
-      const rows = HELP.map((l) => l.k !== "key" ? l : { ...l, cols: [ctx.conf[l.cols[1]] !== undefined && Object.hasOwn(KEY_DEFAULTS,l.cols[1]) ? ctx.conf[l.cols[1]].split(" ").map((k) => kmLabel(k,prefix)).join(" または ") || "—" : l.cols[0].replaceAll("Space ", prefix + " "), ...l.cols.slice(1)] });
+      const rows = HELP.map((line) => {
+        if (line.k !== "key") return line;
+        const [keys, label, id, where] = line.cols;
+        const actual = Object.hasOwn(KEY_ACTIONS, id)
+          ? ctx.conf[id].split(" ").map((seq) => kmLabel(seq, prefix)).join("、") || "—"
+          : keys.replace(/^Space /, prefix + " ");
+        return { ...line, cols: [actual, label, id, where] };
+      });
       rows.splice(2, 0, { k: "note", t: `プレフィックスは「${prefix}」です。:set の「キーの割り当てを開く」で変更できます。`, change: "keymap:現在のプレフィックス" });
       return rows;
     }
@@ -1143,11 +1212,43 @@ Vim.unmap("<Space>");
 Vim.unmap("<C-w>", "normal");
 KEYS.forEach(([k, name, ctx]) => { Vim.defineAction("app_" + name, (cm, args) => HANDLERS.get(cm.cm6)?.(name, args)); Vim.mapCommand(k, "action", "app_" + name, {}, ctx ? { context: ctx } : {}); });
 /* Space に続けて押せるキー。Space を押すと、ステータス行の上に候補として出す */
-const WHICH = {
-  " ": [["q", "質問"], ["c", "指示"], ["l", "ストック"], ["s", "+送る"], ["r", "スレッド"], ["a", "サブエージェント"], ["i", "直近"], ["t", "タイムライン"], ["e", "ファイル"], ["/", "中身を検索"], ["f", "issue と会話を検索"],
-    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], [",", "会話の設定"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["u", "通知", "0:通知を開くキー"], ["w", "ワークスペースを選ぶ"], ["m", "ツリーを開く・閉じる", "tree-toggle:開閉のキー"], ["x", "AI を止める"]],
-  " s": [["a", "全部送る"], ["q", "質問だけ送る"], ["c", "指示だけ送る"]],
-};
+const WHICH = [
+  ["q", "質問", "stock.question"], ["c", "指示", "stock.instruct"], ["l", "ストック"],
+  ["sa", "全部送る"], ["sq", "質問だけ送る", "stock.send.questions"], ["sc", "指示だけ送る"],
+  ["sg", "GitHub に投稿する", "stock.publish"],
+  ["r", "スレッド"], ["a", "サブエージェント"], ["i", "直近"], ["t", "タイムライン", "timeline.open"],
+  ["e", "ファイル"], ["/", "中身を検索"], ["f", "issue と会話を検索"],
+  ["n", "会話を始める", "conversation.new"], ["b", "会話とスレッドの一覧", "conversation.list"],
+  ["z", "会話を締めくくる"], [",", "会話の設定"], ["o", "issue を作る"], ["k", "worktree"],
+  ["g", "ターミナル", "terminal.open"], ["h", "一覧", "home"], ["u", "通知", null, "0:通知を開くキー"],
+  ["w", "ワークスペースを選ぶ", "workspace.select"],
+  ["m", "ツリーを開く・閉じる", "tree.toggle", "tree-toggle:開閉のキー"], ["x", "AI を止める"],
+  ["", "入力欄を開く", "prompt.open"], ["", "閉じる", "right.close"],
+];
+function kmCandidates(conf, leader, view, mode, focus) {
+  if (!leader) return [];
+  const typed = kmTokens(leader.slice(1));
+  const next = new Map();
+  for (const [suffix, label, id, change] of WHICH) {
+    if (view === "home" && !["f", "n", "b", "o", "g", "h", "u", "w", "m"].includes(suffix)) continue;
+    if (id === "right.close" && focus !== "right") continue;
+    if (id === "prompt.open" && view !== "conv") continue;
+    const visual = Object.hasOwn(KEY_EXAMPLES.範囲選択, id);
+    if (id === "stock.publish" && !mode.startsWith("VISUAL")) continue;
+    const keys = id && (!visual || mode.startsWith("VISUAL")) ? conf[id] : "<Leader>" + suffix;
+    for (const seq of keys.split(" ")) {
+      const [first, ...rest] = kmTokens(seq);
+      if (first !== "<Leader>" && first !== conf[KM_PREFIX]) continue;
+      if (!typed.every((key, index) => rest[index] === key)) continue;
+      const token = rest[typed.length];
+      if (!token) continue;
+      const group = rest.length > typed.length + 1;
+      const name = group ? (suffix.startsWith("s") ? "+送る" : "+操作") : label;
+      if (!group || !next.has(token)) next.set(token, [kmKey(token), name, change]);
+    }
+  }
+  return [...next.values()];
+}
 
 class Sign extends GutterMarker { constructor(t, pad) { super(); this.t = t; this.pad = pad; } eq(o) { return o.t === this.t && o.pad === this.pad; } toDOM() { const e = document.createElement("span"); e.textContent = this.t; e.style.display = "block"; if (this.pad) e.style.paddingTop = this.pad + "px"; return e; } }
 /* 印の桁は、印が無くても同じ幅を取る (印が付いたときに本文が横へずれないようにする) */
@@ -1384,8 +1485,9 @@ function Buffer({ lines, marks, side, crash, posKey, startLine, demo, act, onKey
         /* 読み取り専用なので入力モードには入れない。i と a は入力欄を開き、dd と cc はストックの取り消しと編集に使う。Vim より先にキーを見る */
         Prec.highest(EditorView.domEventHandlers({ keydown: (e, w) => {
           const vs = getCM(w).state.vim, is = vs.inputState, plain = !e.ctrlKey && !e.metaKey && !e.altKey;
-          const idle = !vs.visualMode && !vs.insertMode && !(is.keyBuffer && is.keyBuffer.length) && !is.operator;
-          if (plain) latest.current.onKeys?.(e.key, idle);
+          const ready = !vs.insertMode && !vs.expectLiteralNext && !is.keyBuffer?.length && !is.operator;
+          const idle = ready && !vs.visualMode;
+          if (latest.current.onKeys?.(e, ready)) { e.preventDefault(); return true; }
           if (idle && plain && (e.key === "i" || e.key === "a")) { e.preventDefault(); lastKey.current = ""; latest.current.act?.("prompt"); return true; }
           /* ]c のように別の操作の 2 打目として押した c や d は、cc・dd の 1 打目に数えない */
           const p = lastKey.current; lastKey.current = plain && p !== "[" && p !== "]" ? e.key : "";
@@ -1563,9 +1665,9 @@ function ItemWindow({ lines: linesProp, marks, side, crash, posKey, startLine, r
   };
   const onKeyDown = (e) => {
     if (e.target !== host.current) return;
+    if (latest.current.onKeys?.(e, !seq.current)) { e.preventDefault(); return; }
     const t = itemKey(e); if (!t) return;
-    const plain = !e.ctrlKey && !e.metaKey && !e.altKey, { vis: v } = latest.current;
-    if (plain) latest.current.onKeys?.(e.key, !seq.current && v === null);
+    const { vis: v } = latest.current;
     e.preventDefault();
     if (!seq.current && /^[0-9]$/.test(t) && (count.current || t !== "0")) { count.current += t; return; }
     if (v !== null && t === "y") { const [a, b] = [Math.min(latest.current.cur, v), Math.max(latest.current.cur, v)]; copy(a, b); setVis(null); latest.current.onMode?.("NORMAL"); return; }
@@ -1684,8 +1786,8 @@ function Board({ lines, columns, posKey, startLine, crash, act, onKeys, onMode, 
   };
   const onKeyDown = (e) => {
     if (e.target !== host.current) return;
+    if (latest.current.onKeys?.(e, !seq.current)) { e.preventDefault(); return; }
     const t = { ArrowLeft: "h", ArrowRight: "l" }[e.key] || itemKey(e); if (!t) return;
-    if (!e.ctrlKey && !e.metaKey && !e.altKey) latest.current.onKeys?.(e.key, !seq.current);
     e.preventDefault();
     if (!seq.current && /^[0-9]$/.test(t) && (count.current || t !== "0")) { count.current += t; return; }
     const s = seq.current + t;
@@ -2427,7 +2529,7 @@ function PC() {
     setRegistration({ target: name }); setPathText(registration?.path ?? "");
     ask("パス", { text: registration?.path ?? "" });
   };
-  const workspacePicker = <WorkspacePicker alias={kmLabel(conf["ワークスペースを選ぶ"], prefixLabel(conf))} names={spaces} selected={space} menu={spaceMenu} show={setSpaceMenu}
+  const workspacePicker = <WorkspacePicker alias={kmLabel(conf["workspace.select"], prefixLabel(conf))} names={spaces} selected={space} menu={spaceMenu} show={setSpaceMenu}
     choose={changeSpace} cancel={() => { setSpaceMenu(null); views.current[focus]?.focus(); }} />;
   const waitingShown = Boolean(waiting) && isWorking(v);
   const chat = isChat(v), working = (isWorking(v) && !waitingShown) || (chatWorking && v.s === "conv");
@@ -2955,13 +3057,18 @@ function PC() {
     }
     if (viewer) { e.preventDefault(); e.stopPropagation(); if (e.nativeEvent?.isComposing) return; if (e.ctrlKey && e.key === "n") setViewer((x) => ({ ...x, k: Math.min(x.k + 1, x.n) })); else if (e.ctrlKey && e.key === "p") setViewer((x) => ({ ...x, k: Math.max(x.k - 1, 1) })); else if (isEsc(e) || e.key === "q") setViewer(null); return; }
   };
-  const candidates = (WHICH[leader] || []).filter(([k]) => v.s !== "home" || ["f", "n", "b", "o", "g", "h", "u", "w", "m"].includes(k)).flatMap((choice) => {
-    const [k, name] = choice;
-    if (leader !== " " || !Object.hasOwn(KEY_DEFAULTS,name)) return [choice];
-    return conf[name].split(" ").map(kmTokens).filter(([first]) => first === "<Leader>" || first === conf[KM_PREFIX]).map((keys) => [keys.slice(1).map(kmKey).join(" "), name]);
-  });
-  const leadKey = prefixLabel(conf) === "Space" ? " " : prefixLabel(conf);
-  const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === leadKey && idle ? " " : "") : lead.current === " " && k === "s" ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
+  const candidates = kmCandidates(conf, leader, v.s, mode, focus);
+  const leadKey = conf[KM_PREFIX];
+  const onKeys = (e, ready) => {
+    if (e.isComposing || e.nativeEvent?.isComposing || e.keyCode === 229) return;
+    const stroke = kmStroke(e);
+    if (!stroke) return;
+    setPick((p) => (ready && !lead.current && /^[1-9]$/.test(stroke) ? Number(stroke) : p ? 0 : p));
+    const attempt = lead.current ? lead.current + stroke : ready && stroke === leadKey ? " " : "";
+    const next = kmCandidates(conf, attempt, v.s, mode, focus).length ? attempt : "";
+    if (next !== lead.current) { lead.current = next; setLeader(next); }
+    return next && (leadKey !== "<Space>" || stroke.startsWith("<") && stroke !== "<Space>");
+  };
   /* 入力欄とコマンド欄は自分でフォーカスを取る。それ以外は、操作中のウィンドウへ戻す */
   useEffect(() => {
     if (mode === "COMMAND" || resumePicker || spaceMenu || (registration && !pathEntry)) return;
@@ -3110,7 +3217,7 @@ function PC() {
       )}
       {leader && (
         <div className="border-t border-line bg-raised px-3 py-1 text-[12px] grid gap-x-4 gap-y-0.5" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(11rem, 1fr))" }} role="status">
-          <span className="col-span-full font-mono font-bold text-accent" data-sketch-change="keymap:押したキー">{prefixLabel(conf)}{leader.trim() && " " + leader.trim()}</span>
+          <span className="col-span-full font-mono font-bold text-accent" data-sketch-change="keymap:押したキー">{prefixLabel(conf)}{leader.length > 1 && " " + kmLabel(leader.slice(1), prefixLabel(conf))}</span>
           {candidates.map(([k, d, c]) => <span key={k} {...(c ? { "data-sketch-change": c } : {})}><span className="font-mono text-ink">{k}</span><span className="text-muted ml-1">{d}</span></span>)}
         </div>
       )}
@@ -3871,9 +3978,9 @@ const SKETCH_VIEWS = {
   "pc-settings": pc({ s: "settings", tab: 0 }),
   "pc-settings--keys": keysScreen(),
   "pc-settings--keys-search": keysScreen({ group: "入力欄", query: "送る" }),
-  "pc-settings--keys-changed": keysScreen({}, { "会話を始める": "<Leader>N <Space>T" }),
-  "pc-settings--keys-record": keysScreen({ editing: "会話を始める", draft: "<Leader>N", slot: 1, strokes: "<Space>T" }, { プレフィックス: "," }),
-  "pc-settings--keys-edit": keysScreen({ editing: "会話を始める", draft: "<Leader>N <Space>T" }, { プレフィックス: "," }),
+  "pc-settings--keys-changed": keysScreen({}, { "conversation.new": "<Leader>N <Space>T" }),
+  "pc-settings--keys-record": keysScreen({ editing: "conversation.new", draft: "<Leader>N", slot: 1, strokes: "<Space>T" }, { プレフィックス: "," }),
+  "pc-settings--keys-edit": keysScreen({ editing: "conversation.new", draft: "<Leader>N <Space>T" }, { プレフィックス: "," }),
   "pc-settings--prefix-confirm": keysScreen({ editing: KM_PREFIX, draft: ",", ask: kmConfirm }),
   "pc-settings--prefix-error": keysScreen({ editing: KM_PREFIX, slot: 0, strokes: "jk", error: kmError }),
   "pc-settings--harness-updating": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { result: "pending" } } }),

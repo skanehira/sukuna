@@ -139,3 +139,26 @@ test.prop([fc.constantFrom("stock.question", "files.diff-question"), fc.boolean(
     ).toEqual([[], []]);
   },
 );
+
+test.prop([fc.constantFrom("normal", "visual"), fc.constantFrom("cmdline", "future", "vim")])(
+  "連動する解除に消される固定キーだけを拒み、解除後に戻した割り当ては保つ",
+  (context: "normal" | "visual", action) => {
+    const { actions } = new BufferController();
+    const suffix = context === "normal" ? "m" : "sg";
+    const to = action === "vim" ? { keys: "<S-j>" } : { action };
+    const fixed = { context, keys: "Q" + suffix, to };
+    const removal = { context, keys: "<Leader>" + suffix, to: null };
+    const change = { kind: "leader", value: "Q" } as const;
+    const label = action === "vim" ? "Vim J" : action === "cmdline" ? "コマンド" : "future";
+    const key = context === "normal" ? "Q m" : "Q s g";
+    expect(planChange({ version: 1, entries: [fixed, removal] }, change, actions)).toEqual({
+      kind: "error",
+      message: `${key} は「${label}」に使われています。先に個別の割り当てを変更してください`,
+    });
+    const entries = [removal, fixed];
+    expect(planChange({ version: 1, entries }, change, actions)).toEqual({
+      kind: "save",
+      config: { version: 1, leader: "Q", entries },
+    });
+  },
+);

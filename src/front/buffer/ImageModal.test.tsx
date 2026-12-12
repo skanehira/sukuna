@@ -528,3 +528,41 @@ it("添付画像から本文へ戻る割り当てをすべて解除しても常�
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.getByRole("textbox", { name: "指示" })).toHaveFocus();
 });
+
+it("画像表示、添付画像と入力欄の移動は未知の打鍵で中断し、Shift だけでは続けられる", async () => {
+  const { controller, press } = await mount(urls, 0, [
+    { context: "image-modal", keys: "xx", to: { action: "image.next" } },
+    { context: "prompt-images", keys: "xx", to: { action: "prompt.image.prev" } },
+    { context: "prompt", keys: "xx", to: { action: "win.up" } },
+  ]);
+  const type = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  for (const key of ["x", "PageDown", "x"]) press(key);
+  expect(controller.snapshot().imageModal?.index).toBe(0);
+  press("Shift");
+  press("x");
+  expect(controller.snapshot().imageModal?.index).toBe(1);
+  act(() => {
+    controller.closeImageModal();
+    controller.openPrompt({
+      label: "指示",
+      target: "会話",
+      verb: "送る",
+      pastedImages: urls.map((url, id) => ({ id: String(id), url })),
+      submit() {},
+      close() {},
+    });
+  });
+  type("Escape");
+  await act(() => controller.run("win.down"));
+  for (const key of ["x", "PageDown", "x"]) type(key);
+  expect(controller.snapshot().promptImage).toBe("2");
+  type("Shift");
+  type("x");
+  expect(controller.snapshot().promptImage).toBe("1");
+  type("Escape");
+  for (const key of ["x", "PageDown", "x"]) type(key);
+  expect(controller.snapshot().active).toBe("prompt");
+  type("Shift");
+  type("x");
+  expect(controller.snapshot().active).toBe("main");
+});

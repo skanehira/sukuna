@@ -3,7 +3,7 @@ import { getCM, type Operation, Vim } from "@replit/codemirror-vim";
 import type { EditorView } from "@codemirror/view";
 import type { BufferController, Mode } from "../controller";
 import { copyText } from "../clipboard";
-import { eventKey, parseKeys } from "./notation";
+import { parseKeys } from "./notation";
 import type { BufferSelection } from "../selection";
 import type { ActionContext, KeymapEntry } from "./registry";
 
@@ -197,7 +197,7 @@ export function applyVim(
     }
     if (event.isComposing || event.defaultPrevented) return;
     prefix = controller.snapshot().prefix;
-    const token = eventKey(event);
+    const token = controller.bindingKey(event);
     if (!token) return;
     if (event.ctrlKey && event.key === "[" && event.target !== view.contentDOM) {
       event.preventDefault();
@@ -227,7 +227,7 @@ export function applyVim(
     }
     const context = state?.visualMode ? "visual" : prompt ? "prompt" : "normal";
     const full = `${prefix}${token}`;
-    const { matches, exact } = controller.matchKeys(
+    const { matches, exact, stale } = controller.matchInputKeys(
       context,
       viewName,
       full,
@@ -270,11 +270,17 @@ export function applyVim(
     if (matches.length > 0 || (!prompt && full === controller.leader) || full === "<C-w>") {
       consume();
       prefix = full;
-      controller.update({ prefix, prefixChoices: matches });
+      controller.waitForKey(viewName, prefix, matches);
       return;
     }
     const previous = prefix;
     prefix = "";
+    if (stale) {
+      consume();
+      if (vimCount(view)) Vim.handleKey(cm, "<Esc>", "mapping");
+      controller.discardStaleKeys(side);
+      return;
+    }
     controller.update({ prefix: "" });
     if (
       (!prompt && (previous.startsWith(controller.leader) || previous.startsWith(defaultLeader))) ||

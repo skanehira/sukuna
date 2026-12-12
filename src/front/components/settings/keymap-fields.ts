@@ -1,4 +1,4 @@
-import { withNumberedActions } from "../../lib/conversation/keymap";
+import { withSavedActions } from "../../lib/keymap-actions";
 import {
   defaultLeader,
   expandKeys,
@@ -74,7 +74,7 @@ export function keymapFields(config: KeymapConfig, actions: ActionRegistry) {
   for (const { context, to } of defaultKeymap) {
     if (to && "action" in to) add(context, to.action);
   }
-  for (const name of withNumberedActions(actions.snapshot(), config.entries)
+  for (const name of withSavedActions(actions.snapshot(), config.entries)
     .map((info) => info.name)
     .sort())
     add("normal", name);
@@ -206,10 +206,19 @@ function planLeader(
     "append",
     leader,
   );
+  const after = resolveKeymap(defaultKeymap, config.entries, describe, "append", leader);
+  const lost = (item: KeymapEntry) =>
+    !after.some(
+      (other) =>
+        item.context === other.context &&
+        item.keys === other.keys &&
+        JSON.stringify(item.to) === JSON.stringify(other.to),
+    );
   const collisions = fixed.filter(
     (item) =>
       (item.context === "normal" || item.context === "visual") &&
       (item.keys === leader ||
+        lost(item) ||
         moving.some(
           (other) =>
             other.context === item.context &&
@@ -226,16 +235,7 @@ function planLeader(
     );
     return error(`${[...labels].join("、")}。先に個別の割り当てを変更してください`);
   }
-  const after = resolveKeymap(defaultKeymap, config.entries, describe, "append", leader);
-  const hidden = moving.filter(
-    (item) =>
-      !after.some(
-        (other) =>
-          item.context === other.context &&
-          item.keys === other.keys &&
-          JSON.stringify(item.to) === JSON.stringify(other.to),
-      ),
-  );
+  const hidden = moving.filter(lost);
   const removals = config.entries.filter(
     (item) =>
       !item.to &&
