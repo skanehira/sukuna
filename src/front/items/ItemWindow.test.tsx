@@ -628,6 +628,14 @@ describe("部品のウィンドウの描く範囲", () => {
           height = 34;
           restore();
         }),
+      roundTrip: (whileOpen?: () => void) => {
+        const modal = { content: null, receiveKey: () => {} };
+        act(() => {
+          controller.openModal(modal);
+        });
+        whileOpen?.();
+        act(() => controller.closeModal(modal));
+      },
       visibleTop: (name: string) => {
         expect(cursorText(list)).toBe(name);
         const row = list.querySelector<HTMLElement>('[aria-selected="true"]')!;
@@ -832,6 +840,20 @@ describe("部品のウィンドウの描く範囲", () => {
     visibleTop("作業 15");
   });
 
+  it("受信完了時に同じ行番号の子を選び直すと、先頭行の復元で隠れた子の行を表示する", () => {
+    const { show, visibleTop } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 9 }, (_, index) => text(`作業 ${index}`, String(index)));
+    const children = Array.from({ length: 12 }, (_, index) =>
+      text(`子 ${index}`, `child-${index}`),
+    );
+    show(rows, 8, true);
+    visibleTop("作業 8");
+
+    show([rows[0], ...children, ...rows.slice(1)], 8, false);
+
+    visibleTop("子 7");
+  });
+
   it("受信途中に選んだ行の前に子が入ると、行が画面外に出たときだけ同じ作業までスクロールする", () => {
     const { list, show, visibleTop } = mountChangingList();
     const parent = text("親", "parent");
@@ -879,16 +901,65 @@ describe("部品のウィンドウの描く範囲", () => {
     visibleTop("作業 8");
   });
 
+  it("zb で下端に置いた行がモーダルから戻っても冒頭の余白で欠けず、後から子が入っても全体が見える", () => {
+    const { list, show, visibleTop, roundTrip } = mountChangingList(348, 4);
+    const rows = Array.from({ length: 12 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 5, true);
+    fireEvent.mouseDown(itemRows(list)[5]);
+    press(list, "zb");
+
+    roundTrip();
+
+    expect(visibleTop("作業 5")).toBe(290);
+    show([...rows.slice(0, 5), text("子", "child"), ...rows.slice(5)], 0, false);
+    visibleTop("作業 5");
+  });
+
+  it("モーダルを開いている間に選択行の前に子が入っても、戻るときに行全体が収まる下端まで補正する", () => {
+    const { list, show, visibleTop, roundTrip } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 8, true);
+    fireEvent.mouseDown(itemRows(list)[8]);
+    press(list, "zb");
+
+    roundTrip(() => {
+      show([...rows.slice(0, 8), text("子", "child"), ...rows.slice(8)], 0, false);
+      visibleTop("作業 8");
+    });
+
+    expect(visibleTop("作業 8")).toBe(264);
+  });
+
+  it("手でスクロールして下端が欠けた選択行はモーダルから戻っても追わず、先頭の行を復元する", () => {
+    const { list, show, roundTrip } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 8, true);
+    press(list, "zb");
+    fireEvent.scroll(list, { target: { scrollTop: list.scrollTop - 1 } });
+
+    roundTrip();
+
+    expect([cursorText(list), list.scrollTop]).toEqual(["作業 8", 4 + 3 * 58]);
+  });
+
+  it("モーダルの表示中に受信が終わって別の作業が選ばれたときは、開く前の作業と先頭行に戻る", () => {
+    const { list, show, visibleTop, roundTrip } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 8, true);
+    press(list, "zb");
+
+    roundTrip(() => {
+      show(rows, 9, false);
+      visibleTop("作業 9");
+    });
+
+    expect([cursorText(list), list.scrollTop]).toEqual(["作業 8", 4 + 3 * 58]);
+  });
+
   it("上余白のある一覧でモーダルから繰り返し戻っても、先頭に見えていた行と一覧冒頭の余白を保つ", () => {
-    const { list, show, controller } = mountChangingList(322, 4);
+    const { list, show, roundTrip } = mountChangingList(322, 4);
     const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
     show(rows, 0, false);
-    const modal = { content: null, receiveKey: () => {} };
-    const roundTrip = () =>
-      act(() => {
-        controller.openModal(modal);
-        controller.closeModal(modal);
-      });
 
     fireEvent.scroll(list, { target: { scrollTop: 2 } });
     roundTrip();

@@ -1,4 +1,4 @@
-import type { BufferController } from "../buffer/controller";
+import type { BufferController, PlaceOptions } from "../buffer/controller";
 import type { FieldDef, FieldValue, LineInfo, SaveField } from "../buffer/line";
 import { copyText } from "../buffer/clipboard";
 import { menuAt, menuRun, numberMenus } from "../buffer/menu";
@@ -338,7 +338,7 @@ export class ItemModel {
     this.env.changed();
   }
 
-  place(position: SavedPosition, { select = false } = {}): void {
+  place(position: SavedPosition, { select = false, returnToId }: PlaceOptions = {}): void {
     const byId = position.id ? this.lines.findIndex((line) => line.id === position.id) : -1;
     const bySeq =
       byId < 0 && position.seq !== undefined
@@ -346,9 +346,21 @@ export class ItemModel {
         : null;
     const requested = byId >= 0 ? byId : (bySeq ?? position.line);
     const clamped = Math.max(0, Math.min(requested, this.lines.length - 1));
-    this.moveCursor(settleLine(this.lines, this.cursor, clamped), { scroll: false, select });
     const topLine = position.topLine + requested - position.line;
-    this.scrollTo(topLine <= 0 ? 0 : this.offsetOf(topLine) + this.paddingTop);
+    let scrollTop = topLine <= 0 ? 0 : this.offsetOf(topLine) + this.paddingTop;
+    if (
+      this.env.preserveRowPosition &&
+      returnToId !== undefined &&
+      this.lines[this.cursor]?.id === returnToId &&
+      this.scroller &&
+      this.env.cursorVisible()
+    ) {
+      const top = this.offsetOf(this.cursor) + this.paddingTop;
+      const bottom = top + this.rowHeight(this.cursor);
+      scrollTop = Math.min(top, Math.max(scrollTop, bottom - this.scroller.clientHeight));
+    }
+    this.moveCursor(settleLine(this.lines, this.cursor, clamped), { scroll: false, select });
+    this.scrollTo(scrollTop);
     this.remember();
   }
 
@@ -516,6 +528,7 @@ export class ItemModel {
     this.source = { lines: next.lines, ready: next.ready };
     if (placed >= 0) this.placed = placement;
     const previousCursor = this.cursor;
+    const previousId = this.lines[previousCursor]?.id;
     this.outside ??= [];
     this.replaceAll(next.lines, {
       ready: next.ready,
@@ -525,7 +538,7 @@ export class ItemModel {
     if (
       this.env.preserveRowPosition &&
       !first &&
-      this.cursor !== previousCursor &&
+      (this.cursor !== previousCursor || this.lines[this.cursor]?.id !== previousId) &&
       this.env.cursorVisible()
     ) {
       this.measuring = "shift";

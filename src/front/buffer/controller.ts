@@ -64,6 +64,7 @@ export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose" | "escHi
     spec.escHint ?? (spec.discardOnClose ? "閉じる (書きかけは捨てる)" : "閉じる (書きかけは残る)")
   );
 }
+export type PlaceOptions = { select?: boolean; returnToId?: string };
 export type WindowHandle = {
   focus(): void;
   cancelVimSearch?(): void;
@@ -73,7 +74,7 @@ export type WindowHandle = {
   position(): SavedPosition;
   selectionLines?(): [number, number] | undefined;
   selectedQuote?(): SelectedQuote | undefined;
-  place(position: SavedPosition, options?: { select: boolean }): void;
+  place(position: SavedPosition, options?: PlaceOptions): void;
   moveCursor?(line: number): void;
   view: string;
   name: string;
@@ -1236,6 +1237,7 @@ export class BufferController {
     const found = same(lines[line]) ? line : lines.findIndex(same);
     handle.place(
       found < 0 ? back.position : { line: found, column, topLine: topLine + found - line },
+      { returnToId: back.position.id },
     );
   }
   openCommand(initial = ""): void {
