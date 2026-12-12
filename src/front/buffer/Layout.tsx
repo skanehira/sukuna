@@ -178,6 +178,7 @@ export function Layout({
   const focused = useRef<EventTarget | null>(null);
   const blockConfirmationClick = (event: ReactMouseEvent) => {
     if (!controller.snapshot().confirmation && !(blockedPress.current && event.detail)) return;
+    if (event.target instanceof Element && event.target.closest("[data-workspace-toggle]")) return;
     event.preventDefault();
     event.stopPropagation();
   };

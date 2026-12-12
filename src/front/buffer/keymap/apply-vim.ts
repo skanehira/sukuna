@@ -234,6 +234,8 @@ export function applyVim(
       prompt,
       context === "normal" ? controller.currentLine(side)?.kind : undefined,
     );
+    if (state?.inputState.operator && !prefix && !matches.some(({ to }) => to && "keys" in to))
+      return;
     const consume = () => {
       event.preventDefault();
       event.stopImmediatePropagation();
