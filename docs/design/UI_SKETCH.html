@@ -202,7 +202,7 @@ const PROJECTS = [
   { id: "notes-cli", auto: false, worktrees: [["main", "main", "会話 1 件"]], convs: ["README の見直し"] },
 ];
 /* 会話を始めるモーダルの候補: 欄の文字を名前に含むプロジェクトを、一致・前方一致・それ以外の順に、同じ組の中は登録の順に並べる */
-const starterCands = (t) => { const q = t.toLowerCase(), rank = (id) => (id.toLowerCase() === q ? 0 : id.toLowerCase().startsWith(q) ? 1 : 2); return PROJECTS.map((x) => x.id).filter((id) => id.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b)); };
+const starterCands = (t, projects) => { const q = t.toLowerCase(), rank = (id) => (id.toLowerCase() === q ? 0 : id.toLowerCase().startsWith(q) ? 1 : 2); return projects.map((x) => x.id).filter((id) => id.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b)); };
 const ISSUES = [
   { id: 42, project: "shop-api", title: "在庫の引き当てを追加する", state: "設計レビュー", wait: true, why: "設計の承認", ago: "12分前", pri: "高" },
   { id: 43, project: "shop-api", title: "注文 CSV の文字化けを直す", state: "実装中", wait: false, why: "実装 11分", ago: "1分前" },
@@ -594,7 +594,7 @@ const TASK_DETAIL = [
 /* ヘルプの名前の桁 (buffer-ui.md「ヘルプの中身」)。:map <キー> <名前> で使う動作の名前。組み込みのキーとコマンドは — */
 const HELP_NAME_BY_DESC = { "開く・選ぶ": "open", "その番号の操作を実行する (例: 2 Enter)": "open", "送る": "prompt.submit", "その選択肢で答える": "open" };
 const HELP_NAME_BY_KEY = { "-": "back", "Ctrl+l / Ctrl+h": "view.next / view.prev", "Ctrl+o": "jump.back", "Ctrl+h": "view.prev", "Space h": "home", "Space n": "conversation.new", "Space b": "conversation.list", "Space z": "conversation.close",
-  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "Space m": "tree.toggle", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Space x": "agent.stop",
+  "Ctrl+w h / l": "win.left / win.right", "Ctrl+w j / k": "win.down / win.up", "Space w": "workspace.select", "Space m": "tree.toggle", "q": "right.close", "i": "prompt.open", "Ctrl+Enter / Alt+Enter": "prompt.interrupt", "↑ / ↓": "prompt.prev / prompt.next", "Space x": "agent.stop",
   "Space q": "stock.question", "Space c": "stock.instruct", "Space l": "stock.list", "cc / dd": "item.edit / item.delete", "u": "item.undo", "]c / [c": "mark.next / mark.prev", "Space s a": "stock.send.all", "Space s q / Space s c": "stock.send.questions / stock.send.instructions",
   "Space r": "thread.list", "Space a": "subagent.list", "Space i": "recap.recent", "Space o": "issue.new", "Space t": "timeline.open", "Space e": "files.tree", "Space /": "files.grep", "Space f": "search.open",
   "Space k": "worktree.list", "Space g": "terminal.open", "Ctrl+]": "terminal.normal" };
@@ -610,7 +610,7 @@ const HELP = [
   hk("Enter", "開く・選ぶ"), hk("番号 + Enter", "その番号の操作を実行する (例: 2 Enter)", "操作の一覧がある画面"), hk("-", "1 つ前の画面へ戻る"), hk("Ctrl+l / Ctrl+h", "issue の中の次 / 前の表示へ", "issue (主のウィンドウ)"),
   hk("Ctrl+o", "飛ぶ前の位置へ戻る", "会話"), hk("Space h", "一覧を開く"), hk("Space n", "会話を始める"), hk("Space b", "会話とスレッドの一覧 (閉じたものを含む)"), hk("Space z", "会話を締めくくる", "会話"),
   { k: "head", t: "ウィンドウ" },
-  hk("Ctrl+w h / l", "左 / 右のウィンドウへ"), hk("Ctrl+w j / k", "入力欄へ / 会話へ", "入力欄を開いているとき"), hk("Ctrl+h", "1 つ前の表示へ戻る", "右のウィンドウ"), hk("q", "閉じる", "右のウィンドウ"), hk("Space m", "ツリーを開く・閉じる"),
+  hk("Ctrl+w h / l", "左 / 右のウィンドウへ"), hk("Ctrl+w j / k", "入力欄へ / 会話へ", "入力欄を開いているとき"), hk("Ctrl+h", "1 つ前の表示へ戻る", "右のウィンドウ"), hk("q", "閉じる", "右のウィンドウ"), hk("Space w", "ワークスペースを選ぶ"), hk("Space m", "ツリーを開く・閉じる"),
   { k: "head", t: "会話" },
   hk("i", "入力欄を開く (Vim と同じモードで編集する)", "会話"), hk("Enter", "送る", "入力欄 (Normal)"), hk("Esc / Ctrl+[", "Insert から Normal へ。Normal で押すと閉じる", "入力欄"),
   hk("Ctrl+Enter / Alt+Enter", "すぐ送る (AI が作業中なら止めて送る)", "入力欄"), hk("↑ / ↓", "届く前の指示を選んで直す", "入力欄 (先頭 / 末尾の行)"), hk("Tab", "候補を入れる", "入力欄 (開いた機能が候補の出し方を渡したとき)"), hk("Space x", "AI を止める", "会話"), hk("Enter", "その選択肢で答える", "選択肢の行"),
@@ -634,7 +634,9 @@ const HELP = [
 /* 値の欄 (buffer-ui.md「値の欄」)。設定の値と issue の項目を、入力欄を開かずにその行で書く。
    type: text / number / choice / multi / toggle。body は issue の本文で、入力欄を開く */
 const opts = (...xs) => xs.map((x) => (Array.isArray(x) ? { value: x[0], label: x[1] } : { value: x, label: x }));
+const WS_NAMES = ["デフォルト", "個人開発", "Rust 読書会", "同人誌制作"];
 const FIELDS = {
+  ワークスペース: { type: "choice", options: opts(...WS_NAMES) },
   バックアップ: { type: "text" },
   ハーネス: { type: "text", allowEmpty: true },
   /* プロバイダー (features/provider.md)。モデルの選択肢はプロバイダーの一覧から作る */
@@ -664,7 +666,7 @@ const shownOf = (name, value) => {
 };
 /* 値の欄の行。選択肢を開いた欄は、行のすぐ下に選択肢をメニューの行で出す */
 const fieldLines = (name, value, store, ui = {}) => {
-  const f = FIELDS[name], shown = shownOf(name, value), editing = ui.edit?.field === name;
+  const f = (ui.definitions || FIELDS)[name], shown = shownOf(name, value), editing = ui.edit?.field === name;
   const line = { k: "field", field: name, store, type: f.type, value, shown, unit: f.unit, editable: f.editable !== false, t: `${name}  ${shown}${f.unit ? " " + f.unit : ""}`,
     editing, draft: editing ? ui.edit.text : undefined, change: editing ? "15:その場の文字の欄" : undefined };
   if (ui.open !== name) return [line];
@@ -713,13 +715,16 @@ const settingsOf = (paused, conf, ui) => {
     ...row("ハーネス"), harnessVersionRow(conf.ハーネス, ui),
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
-    { k: "head", t: "プロジェクト shop-api" },
+    ...(!conf.名前 ? [{ k: "note", t: "プロジェクトはまだありません" }, { k: "action", t: "プロジェクトを登録する", act: "project" }] : [
+    { k: "head", t: "プロジェクト " + conf.名前 },
+    ...row("ワークスペース").map((l) => ({ ...l, change: "ws:所属先の変更" })),
     ...["プロバイダー", "モデル", "許可の扱い", "自動で処理する段階", "実装の同時実行", "merge", "設計書の反映のしかた"].flatMap(row),
     kv("このプロジェクトの自動フロー", "動作中", { of: "field" }),
     ...["名前", "パス", "GitHub を使う", "既定ブランチ"].flatMap(row),
     { k: "action", t: "GitHub の issue を下書きとして取り込む", act: "import" },
     { k: "action", t: "プロジェクトを登録する", act: "project" },
     { k: "action", t: "このプロジェクトの登録を解除する", act: "unregister" },
+    ]),
   ];
 };
 
@@ -748,17 +753,17 @@ function linesOf(v, ctx) {
     case "conv": return v.project === "shop-api" && !v.conv ? CONV : otherConv(convNameOf(v));
     case "file": return fileBody(v.file);
     case "grep": return grepOf(ctx.query || "reserve");
-    case "search": return [
+    case "search": return !ctx.inSpace("shop-api") ? [{ k: "note", t: "0 件" }] : [
       { k: "head", t: `「${ctx.query || "在庫"}」を含む issue と会話   2 件` },
       issueRow(ISSUES[0], true),
       { k: "row", cols: ["会話: 予約 API の壁打ち", LIST[1].why, "shop-api", "5分前"], sect: "判断待ち", go: { s: "conv", project: "shop-api", conv: 0 } },
     ];
     case "convs": return [
-      ...PROJECTS.flatMap((p) => p.convs.map((c, n) => ({ c, n })).filter(({ n }) => !ctx.gone.includes(convKey(p.id, n))).map(({ c, n }) => {
+      ...ctx.projects.flatMap((p) => p.convs.map((c, n) => ({ c, n })).filter(({ n }) => !ctx.gone.includes(convKey(p.id, n))).map(({ c, n }) => {
         const k = convKey(p.id, n), x = LIST.find((y) => goKey(y.go) === k), shut = ctx.closed.includes(k);
         return { k: "row", cols: [`会話: ${c}`, shut ? "閉じた" : x?.why || "開いている", p.id, x?.ago || "3日前"], sect: shut ? "" : x?.sect, conv: k, go: { s: "conv", project: p.id, conv: n } };
       })),
-      ...ctx.threads.map((t) => ({ k: "row", cols: [`スレッド: ${t.text}`, t.done ? "終了" : "進行中", "shop-api", "いま"], thread: t.id })),
+      ...ctx.threads.filter(() => ctx.inSpace("shop-api")).map((t) => ({ k: "row", cols: [`スレッド: ${t.text}`, t.done ? "終了" : "進行中", "shop-api", "いま"], thread: t.id })),
       { k: "note", t: "閉じた会話は、開くと読めます。続きを書いて送ると再開し、一覧に戻ります。" },
     ];
     case "help": return HELP;
@@ -854,7 +859,7 @@ const KEYS = [
   ["<Space>q", "question"], ["<Space>c", "instruct"], ["<Space>sq", "sendq"], ["<Space>sc", "sendc"], ["<Space>sa", "senda"],
   ["<Space>i", "recent"],
   ["<Space>l", "stock"], ["<Space>r", "thread"], ["<Space>a", "subagents"], ["<Space>t", "timeline"], ["<Space>e", "files"], ["<Space>b", "convs"], ["<Space>z", "closeconv"], ["<Space>,", "providerMenu"], ["<Space>k", "worktree"],
-  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "starter"], ["<Space>u", "notifications"], ["<Space>m", "treeToggle"], ["<Space>x", "stop"],
+  ["<Space>h", "home"], ["<Space>o", "issueForm"], ["<Space>g", "terminal"], ["<Space>/", "grep"], ["<Space>f", "search"], ["<Space>n", "starter"], ["<Space>u", "notifications"], ["<Space>w", "workspaceSelect"], ["<Space>m", "treeToggle"], ["<Space>x", "stop"],
 ];
 Vim.unmap("<Space>");
 Vim.unmap("<C-w>", "normal");
@@ -862,7 +867,7 @@ KEYS.forEach(([k, name, ctx]) => { Vim.defineAction("app_" + name, (cm, args) =>
 /* Space に続けて押せるキー。Space を押すと、ステータス行の上に候補として出す */
 const WHICH = {
   " ": [["q", "質問"], ["c", "指示"], ["l", "ストック"], ["s", "+送る"], ["r", "スレッド"], ["a", "サブエージェント"], ["i", "直近"], ["t", "タイムライン"], ["e", "ファイル"], ["/", "中身を検索"], ["f", "issue と会話を検索"],
-    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], [",", "会話の設定"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["u", "通知", "0:通知を開くキー"], ["m", "ツリーを開く・閉じる", "tree-toggle:開閉のキー"], ["x", "AI を止める"]],
+    ["n", "会話を始める"], ["b", "会話とスレッドの一覧"], ["z", "会話を締めくくる"], [",", "会話の設定"], ["o", "issue を作る"], ["k", "worktree"], ["g", "ターミナル"], ["h", "一覧"], ["u", "通知", "0:通知を開くキー"], ["w", "ワークスペースを選ぶ"], ["m", "ツリーを開く・閉じる", "tree-toggle:開閉のキー"], ["x", "AI を止める"]],
   " s": [["a", "全部送る"], ["q", "質問だけ送る"], ["c", "指示だけ送る"]],
 };
 
@@ -1514,11 +1519,11 @@ function CompletionWindow({ cands, sel, left, spot, onPick }) {
 /* プロジェクトの登録の欄のパスの候補。Mac Studio の上のディレクトリの見本 (名前, Git のリポジトリか) */
 const DIRS = {
   "~/": [["Documents", false], ["src", false], ["work", false], [".config", false]],
-  "~/src/": [["booking-web", true], ["notes-cli", true], ["shop-api", true], ["shop-notes", false], ["shop-web", true]],
+  "~/src/": [["booking-web", true], ["notes-cli", true], ["shop-api", true], ["shop-notes", false], ["shop-web", true], ["tech-book", true]],
   "~/src/shop-api/": [["docs", false], ["src", false]],
 };
 /* 入力欄。Vim と同じくモードを持ち、Vim の操作で編集できる */
-function PromptEditor({ label, initial, initialImages, imageSel, working, stocking, plain, plainVerb, pathComplete, skillComplete, initialClosed, onSubmit, onClose, onMode, onView, onFocus, act, recall, onRecall, nowVerb, verbOverride }) {
+function PromptEditor({ label, onText, initial, initialImages, imageSel, working, stocking, plain, plainVerb, pathComplete, skillComplete, initialClosed, onSubmit, onClose, onMode, onView, onFocus, act, recall, onRecall, nowVerb, verbOverride }) {
   const host = useRef(null), view = useRef(null), latest = useRef({}), imgs = useRef(0);
   /* 本文の全体の語で Ctrl+e を押したときと語を終える候補を入れたときは、次に本文が変わるまでウィンドウを出さない */
   const [pathClosed, setPathClosed] = useState(Boolean(initialClosed)), keepClosed = useRef(false);
@@ -1542,7 +1547,7 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
       EditorView.domEventHandlers({ focus: () => { latest.current.onFocus?.(); },
         paste: (e) => { if ([...(e.clipboardData?.items || [])].some((i) => i.type.startsWith("image/"))) { setImages((n) => n + 1); return true; } return false; } }),
       EditorView.updateListener.of((u) => {
-        if (u.docChanged) { setText(u.state.doc.toString()); setCsel(0); if (!keepClosed.current) setPathClosed(false); }
+        if (u.docChanged) { onText?.(u.state.doc.toString()); setText(u.state.doc.toString()); setCsel(0); if (!keepClosed.current) setPathClosed(false); }
         if (u.docChanged || u.selectionSet) {
           const head = u.state.selection.main.head, tok = completionToken(u.state.doc.toString(), head, pathComplete);
           setCur(head);
@@ -1586,6 +1591,13 @@ function PromptEditor({ label, initial, initialImages, imageSel, working, stocki
     if (shown.length && ((ctrl && e.key === "n") || e.key === "ArrowDown")) { eat(); setCsel((n) => (n + 1) % Math.min(shown.length, 100)); }
     else if (shown.length && ((ctrl && e.key === "p") || e.key === "ArrowUp")) { eat(); setCsel((n) => (n + Math.min(shown.length, 100) - 1) % Math.min(shown.length, 100)); }
     else if (shown.length && (e.key === "Tab" || (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey))) { eat(); pick(Math.min(csel, shown.length - 1)); }
+    else if (pathComplete && e.key === "Tab") {
+      eat();
+      const form = host.current.closest("[data-registration]");
+      const target = form.querySelector("button[aria-expanded]");
+      const submitButton = form.querySelector("[data-register-submit]");
+      (e.shiftKey || submitButton.disabled ? target : submitButton).focus();
+    }
     else if (shown.length && ctrl && e.key === "e") { eat(); if (tok.kind === "path") setPathClosed(true); else setClosedAt(tok.start); }
     /* 改行を入れない欄 (登録の欄) では、ウィンドウが出ていないときの Insert の Enter で送る */
     else if (pathComplete && e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey && vs.insertMode) { eat(); submit(false); }
@@ -1785,14 +1797,14 @@ function moveResumeFocus(event) {
   const current = controls.indexOf(document.activeElement);
   controls[(current + offset + controls.length) % controls.length]?.focus();
 }
-function ResumePicker({ state, setState, closed, gone, onClose, onOpen }) {
+function ResumePicker({ projects, state, setState, closed, gone, onClose, onOpen }) {
   const { project, query, picked, workspace, pending } = state;
   const preview = useRef(null);
-  const local = PROJECTS.find((item) => item.id === project)?.convs || [];
+  const local = projects.find((item) => item.id === project)?.convs || [];
   const candidates = project ? [
     ...local.map((title, conv) => ({ title: title || "(題名なし)", go: { s: "conv", project, conv }, minutes: [5, 120, 4320][conv] })),
     ...RESUME_CLI.filter((session) => session.project === project).map(({ id, ...session }) => ({ ...session, go: { s: "conv", project, conv: id } })),
-  ].filter(({ go }) => !gone.includes(convKey(go.project, go.conv))) : PROJECTS.map(({ id }) => ({ title: id, project: id }));
+  ].filter(({ go }) => !gone.includes(convKey(go.project, go.conv))) : projects.map(({ id }) => ({ title: id, project: id }));
   const rows = candidates.map((row) => ({ ...row, match: resumeMatches(row.title, query) }))
     .filter(({ match }) => match)
     .sort((a, b) => a.match.rank - b.match.rank || a.match.span - b.match.span || a.match.start - b.match.start || (a.minutes ?? 0) - (b.minutes ?? 0));
@@ -1901,7 +1913,87 @@ function ResumePicker({ state, setState, closed, gone, onClose, onOpen }) {
     </div>
   );
 }
+/* ワークスペースの名前は見本。選択と登録先は別々に持つ。 */
+
+function WorkspaceName({ name, index }) {
+  const colors = ["text-accent bg-indigo-50", "text-teal-700 bg-teal-50", "text-orange-700 bg-orange-50", "text-emerald-700 bg-emerald-50"];
+  return <span className="flex items-center gap-2 min-w-0">
+    <span className={`shrink-0 p-0.5 rounded ${colors[index % colors.length]}`}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/>
+      </svg>
+    </span>
+    <span className="truncate">{name}</span>
+  </span>;
+}
+
+function WorkspacePicker({ names, selected, menu, show, choose, cancel, register = false, initialFocus = false }) {
+  const [text, setText] = useState(""), [error, setError] = useState("");
+  const host = useRef(null);
+  useLayoutEffect(() => {
+    if (!initialFocus && !menu) return;
+    host.current?.querySelector(menu === "create" ? "input" : menu ? "[aria-pressed=true]" : "button")?.focus();
+  }, [menu, initialFocus]);
+  const create = (e) => {
+    e.preventDefault();
+    const name = text.trim();
+    if (!name) return setError("名前を入力してください。");
+    if (names.includes(name)) return setError("この名前は使用中です。");
+    if ([...name].length > 40 || /[\u0000-\u001f\u007f]/.test(name)) return setError("制御文字を含めず、40 文字以内で入力してください。");
+    setText(""); choose(name);
+  };
+  const keys = (e) => {
+    if (e.nativeEvent.isComposing) return;
+    e.stopPropagation();
+    if (isEsc(e)) { e.preventDefault(); setText(""); setError(""); menu === "create" ? show("list") : cancel(); return; }
+    if (menu === "create") return;
+    if (!menu && initialFocus && ["Tab", "Enter"].includes(e.key)) { e.preventDefault(); choose(selected); return; }
+    const delta = { j: 1, k: -1, ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!delta) return;
+    e.preventDefault();
+    if (!menu) return show("list");
+    const buttons = [...host.current.querySelectorAll("[data-ws-menu] button")];
+    buttons[(buttons.indexOf(e.target) + delta + buttons.length) % buttons.length]?.focus();
+  };
+  return <div ref={host} className="relative text-[13px]" onKeyDown={keys} data-sketch-change="ws:表示先の選択">
+    <div className="flex justify-between mb-1.5 text-[12px] text-muted">
+      <span className={register ? "font-bold text-ink" : ""}>{register ? "登録先のワークスペース" : "ワークスペース"}</span>
+      {!register && <span className="font-mono">Space w</span>}
+    </div>
+    <button className={`w-full h-9 flex items-center justify-between px-2 rounded-md border bg-surface font-bold ${menu || initialFocus ? "border-accent" : "border-line"}`}
+      aria-expanded={!!menu} onClick={() => menu ? cancel() : show("list")}>
+      <WorkspaceName name={selected} index={names.indexOf(selected)} /><span className="text-muted">⌄</span>
+    </button>
+    {menu && <div data-ws-menu="" className={`absolute z-30 left-0 w-full rounded-lg bg-surface border border-line p-1.5 shadow-float ${register ? "bottom-full mb-1" : "top-full mt-1"}`}>
+      {menu === "create" ? <form onSubmit={create} className="flex flex-col gap-2 p-1">
+        <strong>ワークスペースを作成</strong>
+        <label className="text-muted text-[12px]">名前<input className="w-full border border-line rounded px-2 py-1.5 mt-1 text-[14px]" value={text} onChange={(e) => { setText(e.target.value); setError(""); }}/></label>
+        {error && <p role="alert" className="text-wait">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className={BTN} onClick={() => { setText(""); setError(""); show("list"); }}>キャンセル</button>
+          <button className="bg-accent text-white rounded-md px-3 py-1 font-bold">作成</button>
+        </div>
+      </form> : <>
+        <div className="max-h-48 overflow-auto">{names.map((name, i) =>
+          <button key={name} aria-pressed={selected === name} className={`w-full h-9 px-2 flex items-center justify-between rounded focus-visible:outline-offset-[-2px] ${selected === name ? "text-accent bg-indigo-50 font-bold" : "hover:bg-raised"}`} onClick={() => choose(name)}>
+            <WorkspaceName name={name} index={i}/>{selected === name && "✓"}
+          </button>)}</div>
+        <button className="w-full text-left mt-1 pt-2 pb-1 px-1 border-t border-line font-bold text-accent" onClick={() => show("create")}>＋ ワークスペースを作成</button>
+      </>}
+    </div>}
+  </div>;
+}
+
 function PC() {
+  const [spaces, setSpaces] = useKept("pc.spaces", WS_NAMES);
+  const definitions = { ...FIELDS, ワークスペース: { type: "choice", options: opts(...spaces) } };
+  const [space, setSpace] = useKept("pc.space", WS_NAMES[0]);
+  const [members, setMembers] = useKept("pc.members", {});
+  const [extraProjects, setExtraProjects] = useKept("pc.extraProjects", []);
+  const [spaceMenu, setSpaceMenu] = useState(() => once("pc.spaceMenu"));
+  const [registration, setRegistration] = useState(() => once("pc.registration"));
+  const inSpace = (id) => (members[id] ?? WS_NAMES[0]) === space;
+  const projectsHere = [...PROJECTS, ...extraProjects].filter((p) => inSpace(p.id));
   const [hist, setHist] = useKept("pc.hist", [{ s: "home" }]);
   const v = hist[hist.length - 1];
   const [focus, setFocus] = useState(() => (load("once.pc.input", null) ? "prompt" : load("once.pc.focus", null) || "main"));
@@ -1942,6 +2034,7 @@ function PC() {
   useEffect(() => { save("pc.seen", [...seen]); }, [seen]);
   const [sent, setSent] = useKept("pc.sent", []);
   const [input, setInput] = useState(() => once("pc.input"));
+  const [pathText, setPathText] = useState(input?.kind === "パス" ? input.text : "");
   const [cmd, setCmd] = useState("");
   const [term, setTerm] = useState(() => (load("pc.termDemo", false) ? TERM_DEMO : ["$ "]));
   /* ターミナルの Normal モードのカーソル [行, 桁] と、選択の始まり。見本の画面は、出力の 7 行目の語を選んだ状態から始める */
@@ -2007,7 +2100,9 @@ function PC() {
   }, []);
   /* 通知の領域 (notices.md「通知の領域」)。noteView は hidden (隠れている) / banner (バナー) / open (開いた一覧)。
      noteCur は開いた一覧のカーソルで、-1 は見出しの行、0 からはカード。見出しの行ではボタンの番号を noteBtn に持つ */
-  const [notes, setNotes] = useKept("pc.notes", NOTES0);
+  const [allNotes, updateNotes] = useKept("pc.notes", NOTES0);
+  const notes = allNotes.filter((n) => inSpace(n.go.project));
+  const setNotes = (next) => updateNotes([...allNotes.filter((n) => !inSpace(n.go.project)), ...(typeof next === "function" ? next(notes) : next)]);
   const [noteView, setNoteView] = useState(() => once("pc.noteView") ?? "hidden");
   const [noteCur, setNoteCur] = useState(0), [noteBtn, setNoteBtn] = useState(0);
   const noteFrom = useRef("main"), noteKey = useRef("");
@@ -2032,7 +2127,27 @@ function PC() {
   const backRight = () => { if (right === "task") return setRight("timeline"); if (!rstack.length) return closeRight(); setRight(rstack[rstack.length - 1]); setRstack((x) => x.slice(0, -1)); };
 
   const key = `${v.s}-${v.project ?? ""}-${v.issue ?? ""}-${v.tab ?? 0}-${v.file ?? ""}-${v.conv ?? ""}-${v.agent ?? ""}`;
-  const project = v.project || "shop-api";
+  const project = v.project || projectsHere[0]?.id || "";
+  const changeSpace = (name, registered) => {
+    setSpaceMenu(null);
+    if (!spaces.includes(name)) setSpaces([...spaces, name]);
+    if (!registered && name === space) { views.current[focus]?.focus(); return; }
+    setRegistration(null); setSpace(name); setInput(null); setRight(null); setRstack([]); setFieldOpen(null); setFieldEdit(null);
+    setNoteView("hidden"); setMsg(null); setMsgLog([]); setQuery(""); setViewer(null); setConfirm(null); setLeader("");
+    const home = { s: "home" };
+    setHist(registered ? [home, { s: "settings", project: registered }] : [home]);
+    setMode("NORMAL"); setFocus("main");
+  };
+  const register = () => { setRegistration({ target: space }); setInput(null); setMode("NORMAL"); };
+  const pathEntry = input?.kind === "パス";
+  const registerTo = registration?.target || space;
+  const chooseTarget = (name) => {
+    if (!spaces.includes(name)) setSpaces([...spaces, name]);
+    setRegistration({ target: name }); setPathText(registration?.path ?? "");
+    ask("パス", { text: registration?.path ?? "" });
+  };
+  const workspacePicker = <WorkspacePicker names={spaces} selected={space} menu={spaceMenu} show={setSpaceMenu}
+    choose={changeSpace} cancel={() => { setSpaceMenu(null); views.current[focus]?.focus(); }} />;
   const waitingShown = Boolean(waiting) && isWorking(v);
   const chat = isChat(v), working = (isWorking(v) && !waitingShown) || (chatWorking && v.s === "conv");
   /* 見本の会話 (判断することを持つ) を開いているか */
@@ -2048,20 +2163,26 @@ function PC() {
   const stockHere = stock.filter((s) => s.ckey === ckey).sort((a, b) => a.line - b.line);
   const threadsHere = threads.filter((t) => t.ckey === ckey);
   const side = v.s === "home" ? "list" : TABLES.has(v.s) ? "table" : "main";
+  const settingConf = { ...conf, ワークスペース: space };
+  if (project !== "shop-api") {
+    settingConf.名前 = project;
+    settingConf.パス = projectsHere.find((p) => p.id === project)?.path ?? "~/src/" + project + "/";
+  }
   const treeLines0 = [
     { k: "item", t: "一覧", go: { s: "home" } },
-    ...PROJECTS.flatMap((p) => [
+    ...projectsHere.flatMap((p) => [
       { k: "head", t: p.id + (p.auto ? "" : "  (自動の処理なし)"), go: { s: "project", project: p.id } },
       ...[...p.convs, ...(longTitle && p.id === "shop-api" ? [LONG_CONV] : [])].map((c, n) => ({ k: "item", t: `  会話: ${c}`, go: { s: "conv", project: p.id, conv: n }, ...(c === LONG_CONV ? { long: true } : {}) })).filter((x) => !hidden.includes(goKey(x.go))),
       ...ISSUES.filter((i) => i.project === p.id && !["完了", "取り下げ"].includes(i.state)).map((i) => ({ k: "item", t: `  #${i.id} ${i.title}`, go: issueGo(i) })),
       /* 動いているターミナルを、会話と issue の後に開いた順で並べる。記号は $ (muted) で、要対応と件数には入れない */
       ...(p.terminals || []).filter((w) => !termGone.includes(`${p.id}/${w}`)).map((w) => ({ k: "item", t: `  ターミナル: ${w}`, go: { s: "terminal", project: p.id, conv: `t:${w}` }, term: w })),
     ]),
+    { k: "item", t: "＋ プロジェクトを登録する", act: "project", cls: "text-accent" },
     { k: "head", t: "アプリ" },
     { k: "item", t: "設定", go: { s: "settings" } }, { k: "item", t: "ヘルプ", go: { s: "help" } },
   ];
-  let mainLines = v.s === "home" ? boardLines(seen, hidden, waiting)
-    : v.s === "project" ? boardLines(seen, hidden, null, (PROJECTS.find((x) => x.id === v.project) || PROJECTS[0]).id, keptGone)
+  let mainLines = v.s === "home" ? boardLines(seen, hidden, waiting).filter((c) => inSpace(c.project))
+    : v.s === "project" ? boardLines(seen, hidden, null, v.project, keptGone)
     : v.s === "terminal" ? term.map((t) => ({ k: "code", t }))
     : stopped ? STOPPED
     : waitingShown ? WAITING
@@ -2073,7 +2194,7 @@ function PC() {
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
       ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", group: "send", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
-    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen, harness, refreshHarness } });
+    : linesOf(v, { form, query, paused, conf: settingConf, projects: projectsHere, inSpace, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen, definitions, harness, refreshHarness } });
   mainLines = mainLines.flatMap((l) => l.groupKey ?
     [{ ...l, t: `${openResults[l.groupKey] ? "▾ ツールの実行を隠す" : "▸ ツールの実行を表示"} (${l.count})` }, ...(openResults[l.groupKey] ? l.details : [])] : [l]);
   mainLines = mainLines.flatMap((l) => l.resultKey ?
@@ -2091,7 +2212,7 @@ function PC() {
      会話と issue の行は印の桁に状態の記号を置き、プロジェクトの見出しには判断待ち・指示待ち・作業中の件数を出す。主のウィンドウで開いている行は、印の桁ではなく行の地と太字で示す */
   const isNow = (l) => !!l.go && (l.go.s === "home" || l.go.s === "settings" || l.go.s === "help" ? v.s === l.go.s : l.go.s === "terminal" ? v.s === "terminal" && l.go.project === project && l.term === (termAt ?? wt) : l.go.s === "project" ? v.s === "project" && v.project === l.go.project : chatV && (v.s === "conv" || v.s === "issue" || v.s === "file") && goKey(l.go) === goKey(chatV));
   const stateOf = {}; PROJECTS.forEach((p) => boardLines(seen, hidden, waiting, p.id, []).forEach((c) => { if (c.k === "card") stateOf[goKey(c.go)] = c; }));
-  const urgentCards = boardLines(seen, hidden, waiting).filter((c) => c.col === "要対応");
+  const urgentCards = boardLines(seen, hidden, waiting).filter((c) => c.col === "要対応" && inSpace(c.project));
   const countOf = (pid) => { const xs = Object.values(stateOf).filter((c) => c.project === pid); return ["wait", "ask", "doing"].map((t) => [t, xs.filter((c) => c.tone === t).length]).filter(([, n]) => n); };
   /* 見出し (一覧・要対応・プロジェクト・アプリ) は左端から、その下の会話・issue・画面の行は一段右から始める。プロジェクトの色の四角は印の桁に置く */
   const deco = (l0) => {
@@ -2176,7 +2297,12 @@ function PC() {
     const j = mainMenu.findIndex((l, n) => n > i && l.opt?.field === name && l.picked);
     return j >= 0 ? j : i + 1;
   })();
-  const setFieldValue = (l, value) => (l.store === "conf" ? setConf : setForm)((f) => ({ ...f, [l.field]: value }));
+  const setFieldValue = (l, value) => {
+    if (l.field === "ワークスペース") {
+      setMembers({ ...members, [project]: value });
+      changeSpace(value, project);
+    } else (l.store === "conf" ? setConf : setForm)((f) => ({ ...f, [l.field]: value }));
+  };
   const saveField = (l, value) => {
     if (l.field === "ハーネス" && value !== conf.ハーネス) setHarness({});
     setFieldValue(l, value);
@@ -2188,14 +2314,14 @@ function PC() {
     if (l.type === "body") return ask("項目", { field: l.field, store: l.store, text: l.value });
     if (l.type === "text" || l.type === "number") { setFieldEdit({ field: l.field, text: String(l.value ?? "") }); setMode("INSERT"); return; }
     if (l.type === "choice" || l.type === "multi") {
-      const i = fieldRow(l.field), on = FIELDS[l.field].options.findIndex((o) => (l.type === "multi" ? false : o.value === l.value));
+      const i = fieldRow(l.field), on = definitions[l.field].options.findIndex((o) => (l.type === "multi" ? false : o.value === l.value));
       setFieldOpen(l.field); cursorTo(i + 1 + Math.max(0, on)); return;
     }
-    if (l.type === "toggle" && how === "enter") saveField(l, FIELDS[l.field].options.find((o) => o.value !== l.value).value);
+    if (l.type === "toggle" && how === "enter") saveField(l, definitions[l.field].options.find((o) => o.value !== l.value).value);
   };
   /* 開いた選択肢の行で Enter: choice はその値を保存して閉じ、multi はその選択肢の有無を切り替えて保存する */
   const pickOption = (l) => {
-    const i = fieldRow(l.opt.field), row = mainMenu[i], f = FIELDS[l.opt.field];
+    const i = fieldRow(l.opt.field), row = mainMenu[i], f = definitions[l.opt.field];
     if (f.type === "multi") return saveField(row, f.options.map((o) => o.value).filter((x) => (x === l.opt.value ? !row.value.includes(x) : row.value.includes(x))));
     saveField(row, l.opt.value); setFieldOpen(null); cursorTo(i);
   };
@@ -2244,7 +2370,7 @@ function PC() {
     /* 結果が画面に見えるので、メッセージを出さない (notices.md「出さない知らせ」) */
     if (a === "approve") open({ tab: 0 }, true);
     else if (a === "reject") ask("差し戻し");
-    else if (a === "project") ask("パス");
+    else if (a === "project") register();
     else if (["merge", "resume", "continue", "close"].includes(a)) { /* 何もしない (プロトタイプ) */ }
     else if (a === "stop") { if (!working) showMessage("止める AI がありません"); }
     else if (a === "draft") { /* 結果は画面に見えるので出さない */ }
@@ -2304,7 +2430,14 @@ function PC() {
     }
     else if (i.kind === "回答") setAnswers((a) => ({ ...a, [i.q]: body }));
     else if (i.kind === "項目") (i.store === "conf" ? setConf : setForm)((f) => ({ ...f, [i.field]: body }));
-    else if (["差し戻し", "スレッドへの返信", "パス"].includes(i.kind)) { /* 何もしない (プロトタイプ) */ }
+    else if (i.kind === "パス") {
+      const id = body.split("/").filter(Boolean).pop();
+      if (!id || [...PROJECTS, ...extraProjects].some((p) => p.id === id)) return showMessage("登録済みのプロジェクトです。", "error");
+      setExtraProjects([...extraProjects, { id, path: body, convs: [], auto: true, worktrees: [] }]);
+      setMembers({ ...members, [id]: registerTo });
+      return changeSpace(registerTo, id);
+    }
+    else if (["差し戻し", "スレッドへの返信"].includes(i.kind)) { /* 何もしない (プロトタイプ) */ }
     else if (working && !now) setQueue((q) => [...q, { id: Date.now(), text: body }]);
     else {
       /* 割り込みでは、届く前の指示を新しい指示の前に付けて一緒に届ける。閉じた会話は、続きを送ると再開する */
@@ -2330,6 +2463,7 @@ function PC() {
     return true;
   };
   const closeInput = (text) => {
+    if (input?.kind === "パス") setRegistration(null);
     if (input?.kind === "預けた指示の編集") { if (!text.trim()) { showMessage("内容が空です。取り消すときは、届く前の指示の行で dd を押してください", "error"); return; } setQueue((q) => q.map((x) => (x.id === input.id ? { ...x, text: text.trim() } : x))); }
     else if (input?.kind === "プロンプト") { if (text.trim()) { DRAFT[key] = text; showMessage("書きかけを残しました。i で続きを書けます"); } else delete DRAFT[key]; }
     setFocus(input?.from || "main"); setInput(null); setMode("NORMAL");
@@ -2390,7 +2524,7 @@ function PC() {
       /* 値の欄の Ctrl+a / Ctrl+x: 押すたびに画面の値を変え、最後に押してから 500 ミリ秒後に 1 回だけ保存する */
       inc: () => {
         const l = linesFor[where]?.[lineNo(where)]; if (where !== "main" || !l?.field || !l.editable) return;
-        const f = FIELDS[l.field], n = (args?.repeat || 1) * (args?.dir || 1);
+        const f = definitions[l.field], n = (args?.repeat || 1) * (args?.dir || 1);
         if (l.type === "number") setFieldValue(l, Math.max(f.min, Math.min(f.max, Number(l.value) + n)));
         else if (l.type === "choice") { const k = f.options.length, i = f.options.findIndex((o) => o.value === l.value); setFieldValue(l, f.options[(((i + n) % k) + k) % k].value); }
         else return;
@@ -2434,6 +2568,7 @@ function PC() {
       starter: () => { const own = ["conv", "issue", "project", "issueForm", "terminal"].includes(v.s); setStarter({ text: own ? project : "", focus: own ? "btn" : "field", btn: 0, sel: 0, note: null }); },
       notifications: () => openNotes(),
       /* Space m: ツリーを閉じるときにツリーを操作中なら主のウィンドウへ移る。開くときは操作中のウィンドウを変えない */
+      workspaceSelect: () => { setLeader(""); setSpaceMenu("list"); },
       treeToggle: () => { if (treeOpen && where === "tree") setFocus("main"); setTreeOpen(!treeOpen); },
     };
     if (where === "prompt" && !["cmd", "winUp", "winLeft", "winRight", "stock", "thread", "recent"].includes(name)) return;
@@ -2469,8 +2604,8 @@ function PC() {
     else if (name === "convs") open({ s: "convs" });
     else if (name === "resume") setResumePicker({ project: v.project ?? null, query: "", picked: 0 });
     else if (name === "q") { if (right) closeRight(); else back(); }
-    else if (name === "issue") { const i = ISSUES.find((x) => String(x.id) === arg); open(i ? issueGo(i) : { s: "404" }); }
-    else if (name === "project") open(PROJECTS.some((p) => p.id === arg) ? { s: "project", project: arg } : { s: "404" });
+    else if (name === "issue") { const i = ISSUES.find((x) => String(x.id) === arg && inSpace(x.project)); open(i ? issueGo(i) : { s: "404" }); }
+    else if (name === "project") open(projectsHere.some((p) => p.id === arg) ? { s: "project", project: arg } : { s: "404" });
     else if (name === "rg" || name === "find") { if (!arg) return showMessage("検索する語を入れてください", "error"); setQuery(arg); open({ s: name === "rg" ? "grep" : "search" }); }
     else if (name === "pause") setPaused(true);
     else if (name === "flow-resume") setPaused(false);
@@ -2509,6 +2644,7 @@ function PC() {
   const startConv = (name, worktree) => { if (worktree) setWt("chat-20261206-1530"); open({ s: "conv", project: name, conv: 0 }); };
   /* メッセージは次に操作のキーを押すと消える。かな漢字変換の途中のキーは数えない。確認を出している間は、y で実行し、それ以外のキーでやめる */
   const onGuard = (e) => {
+    if (e.target.closest?.("[data-sketch-change^='ws:']") && !e.target.closest(".cm-editor")) return;
     if (["Shift", "Control", "Alt", "Meta"].includes(e.key)) return;
     if (msg && !e.nativeEvent?.isComposing) setMsg(null);
     if (providerMenu && e.key === "Escape") {
@@ -2519,7 +2655,7 @@ function PC() {
     if (closeAsk) { if (e.metaKey) return; e.preventDefault(); e.stopPropagation(); const c = closeAsk; setCloseAsk(null); if (e.key === "y") closeNow(c.go, c.title, c.from); return; }
     if (starter) {
       if (e.nativeEvent?.isComposing || e.metaKey) return;
-      const c = starterCands(starter.text), stop = (p) => { e.preventDefault(); e.stopPropagation(); if (p === null) setStarter(null); else if (p) setStarter((x) => ({ ...x, ...p })); };
+      const c = starterCands(starter.text, projectsHere), stop = (p) => { e.preventDefault(); e.stopPropagation(); if (p === null) setStarter(null); else if (p) setStarter((x) => ({ ...x, ...p })); };
       if (starter.focus === "field") {
         if ((e.ctrlKey && e.key === "n") || e.key === "ArrowDown") return stop({ sel: c.length ? (starter.sel + 1) % c.length : 0 });
         if ((e.ctrlKey && e.key === "p") || e.key === "ArrowUp") return stop({ sel: c.length ? (starter.sel - 1 + c.length) % c.length : 0 });
@@ -2532,18 +2668,18 @@ function PC() {
       if (e.key === "l" || e.key === "ArrowRight") return stop({ btn: 1 });
       if (e.key === "Tab" || e.key === "i") return stop({ focus: "field", note: null });
       if (isEsc(e) || e.key === "q") return stop(null);
-      if (e.key === "Enter") { if (PROJECTS.some((x) => x.id === starter.text)) { stop(null); startConv(starter.text, starter.btn === 0); } else stop({ focus: "field", note: "候補からプロジェクトを選んでください" }); return; }
+      if (e.key === "Enter") { if (projectsHere.some((x) => x.id === starter.text)) { stop(null); startConv(starter.text, starter.btn === 0); } else stop({ focus: "field", note: "候補からプロジェクトを選んでください" }); return; }
       return stop({});
     }
     if (viewer) { e.preventDefault(); e.stopPropagation(); if (e.nativeEvent?.isComposing) return; if (e.ctrlKey && e.key === "n") setViewer((x) => ({ ...x, k: Math.min(x.k + 1, x.n) })); else if (e.ctrlKey && e.key === "p") setViewer((x) => ({ ...x, k: Math.max(x.k - 1, 1) })); else if (isEsc(e) || e.key === "q") setViewer(null); return; }
   };
   /* Space に続くキーの候補を出すために、押されたキーを見る */
-  const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === " " && idle ? " " : "") : lead.current === " " && (k === "s" || k === "w") ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
+  const onKeys = (k, idle) => { setPick((p) => (idle && /^[1-9]$/.test(k) ? Number(k) : p ? 0 : p)); const n = lead.current === "" ? (k === " " && idle ? " " : "") : lead.current === " " && k === "s" ? " " + k : ""; if (n !== lead.current) { lead.current = n; setLeader(n); } };
   /* 入力欄とコマンド欄は自分でフォーカスを取る。それ以外は、操作中のウィンドウへ戻す */
   useEffect(() => {
-    if (mode === "COMMAND" || resumePicker) return;
+    if (mode === "COMMAND" || resumePicker || spaceMenu || (registration && !pathEntry)) return;
     if (mode === "TERMINAL" || (v.s === "terminal" && focus === "main")) box.current?.focus(); else if (focus === "notes") notesBox.current?.focus(); else views.current[focus]?.focus();
-  }, [mode, key, focus, right, input?.uid, Boolean(resumePicker)]);
+  }, [mode, key, space, spaceMenu, focus, right, input?.uid, Boolean(resumePicker)]);
   useEffect(() => { syncScreen(); }, [hist, right]);
   /* 入力欄が開いて主のウィンドウが縮んでも、カーソルの行が隠れないようにする */
   useEffect(() => { if (!input) return; const t = setTimeout(() => { const w = views.current.main; if (w && !w.item) w.dispatch({ effects: EditorView.scrollIntoView(w.state.selection.main.head, { y: "nearest" }) }); }, 50); return () => clearTimeout(t); }, [input?.uid]);
@@ -2610,9 +2746,11 @@ function PC() {
   return (
     <div ref={box} data-app-frame tabIndex={-1} onKeyDown={resumePicker ? undefined : onTerm} onKeyDownCapture={resumePicker ? undefined : onGuard} className="relative h-[calc(100vh-6rem)] min-h-[34rem] flex flex-col rounded-xl border border-line outline-none bg-surface overflow-hidden">
       <div ref={windowRow} data-window-row className="relative flex-1 min-h-0 grid" style={{ gridTemplateRows: "minmax(0,1fr)", gridTemplateColumns: [...(treeOpen ? ["15rem"] : []), "minmax(0,1fr)", ...(right ? [`${shownW}rem`] : [])].join(" ") }}>
-        {treeOpen && <Frame title="プロジェクト" focused={focus === "tree"}>
+        {!treeOpen && spaceMenu && <div className="absolute top-0 left-0 p-3 w-60 bg-ground z-30">{workspacePicker}</div>}
+        {treeOpen && <section className="flex flex-col min-h-0 min-w-0 bg-ground" aria-label="sukuna">
+          <div className="shrink-0 p-3 border-b border-line z-20">{workspacePicker}</div>
           <ItemWindow side="tree" posKey="tree" lines={treeLines} marks={treeMarks} change="15:部品のウィンドウ" startLine={longTitle ? treeLines.findIndex((l) => l.long) : undefined} {...bufProps("tree")} />
-        </Frame>}
+        </section>}
         <Frame edge={treeOpen ? true : "bare"} change={treeOpen ? undefined : "tree-toggle:ツリーの幅まで広がる"} dark={v.s === "terminal"} title={mainTitle} focused={focus === "main"} sub={sub} right={v.s === "terminal" && mode === "TERMINAL" ? <span data-sketch-change="statusline:戻るキーの案内" className="text-[12px] font-normal shrink-0"><Hint items={[["Ctrl+]", "Normal へ"]]} /></span> : dest && (chat || v.s === "issue") ? <span className="text-[12px] text-muted font-normal shrink-0 flex items-center gap-3">
           {wtNow === "main" ? "worktree なし" : "worktree: " + wtNow}
           <button data-sketch-change="conversation-provider:設定を開く" onClick={() => setProviderMenu({})} className="rounded px-2 py-1 hover:bg-raised text-ink">会話の設定</button>
@@ -2620,7 +2758,11 @@ function PC() {
           <Boundary scope="ウィンドウ" onReset={() => setCrash(false)} onHome={() => { setCrash(false); open({ s: "home" }); }}>
             {v.s === "terminal"
               ? <TermView lines={term} mode={mode} cur={termCur} anchor={termAnchor} />
-              : v.s === "home" || v.s === "project" ? <Board key={key} posKey={key} lines={mainMenu} columns={boardCols(v.s === "project" ? (PROJECTS.find((x) => x.id === v.project) || PROJECTS[0]).id : null)} crash={crash}
+              : v.s === "home" && !projectsHere.length ? <div data-sketch-change="ws:空の一覧" className="text-center mt-24 text-sm">
+                <b>{space}</b><p className="text-muted my-3">プロジェクトはまだありません</p>
+                <button className={BTN} onClick={register}>＋ プロジェクトを登録する</button>
+              </div>
+              : v.s === "home" || v.s === "project" ? <Board key={space + key} posKey={space + key} lines={mainMenu} columns={boardCols(v.s === "project" ? v.project : null)} crash={crash}
                   {...bufProps("main")} />
               : itemMain ? <ItemWindow key={key} side={side} posKey={key} lines={mainMenu} marks={v.s === "home" ? listMarks(mainLines) : marks} crash={crash} change={v.s === "settings" || v.s === "issueForm" ? "15:値の欄" : "15:部品のウィンドウ"}
                   range={fieldOpen ? [mainMenu.findIndex((l) => l.opt), mainMenu.length - 1 - [...mainMenu].reverse().findIndex((l) => l.opt)] : undefined}
@@ -2643,7 +2785,28 @@ function PC() {
         )}
         <Notices view={noteView} notes={notes} cur={noteCur} btn={noteBtn} boxRef={notesBox} onKey={onNotesKey} onPick={pickNote} onDismiss={dismissNote} onAct={noteAct} onOpen={openNotes} />
       </div>
-      {input && (
+      {(registration || pathEntry) && <div data-registration="" data-sketch-change="ws:登録先を先に選ぶ" className="relative mx-2 mb-2 grid grid-cols-[14rem_minmax(0,1fr)_auto] items-start gap-3 rounded-lg border border-accent bg-raised px-3 py-2 shadow-float">
+        <WorkspacePicker register names={spaces} selected={registerTo} menu={registration?.menu} initialFocus={!pathEntry}
+          show={(menu) => {
+            const path = pathEntry ? pathText : registration?.path ?? "";
+            setInput(null); setMode("NORMAL"); setRegistration({ target: registerTo, menu, path, editing: pathEntry || registration?.editing });
+          }}
+          cancel={() => {
+            if (registration?.menu) {
+              if (registration.editing) chooseTarget(registerTo);
+              else setRegistration({ target: registerTo });
+            } else { setRegistration(null); setFocus("main"); views.current.main?.focus(); }
+          }} choose={chooseTarget}/>
+        <div className="relative min-w-0">
+          <div className="mb-1.5 text-[12px]"><b>プロジェクトのパス</b><span className="text-muted ml-3">Git リポジトリ</span></div>
+          {pathEntry ? <PromptEditor key={input.uid} onText={setPathText} plain pathComplete plainVerb="登録する" initial={input.text} initialClosed={input.closed} label="プロジェクトのパス"
+            onSubmit={submit} onClose={closeInput} onMode={onMode("prompt")} onView={(w) => { views.current.prompt = w; }} onFocus={() => setFocus("prompt")} act={onAct("prompt")}/>
+          : <input disabled value={registration?.path ?? ""} placeholder="登録先を確定すると入力できます" className="w-full h-9 text-[13px] px-2 rounded-md border border-line bg-ground"/>}
+        </div>
+        <button data-register-submit="" disabled={!pathEntry || !pathText.trim()} onClick={() => submit(pathText, 0)} className="mt-6 h-9 bg-accent disabled:bg-line disabled:text-muted rounded-md text-white text-[13px] font-bold px-4">登録する</button>
+        {!pathEntry && <div className="col-span-full text-muted text-xs"><Hint items={registration.menu ? [["↑ ↓", "移動"], ["Enter", "登録先を確定"], ["Esc", "閉じる"]] : [["Enter", "この登録先を使う"], ["↓", "別の登録先を選ぶ"], ["Esc", "キャンセル"]]} /></div>}
+      </div>}
+      {input && !pathEntry && (
         <div className={`relative mx-2 mb-2 rounded-lg border bg-raised px-3 py-2 shadow-float ${focus === "prompt" ? "border-accent" : "border-line"}`}>
           <div className="text-[12px] mb-1"><span className="text-ink font-bold">{input.kind === "項目" ? `${input.field}を書く` : input.id && (input.kind === "質問" || input.kind === "指示") ? `${input.kind}を直す` : input.kind === "預けた指示の編集" ? <span data-sketch-change="148:直している指示">{`預けた指示を直す (${queue.findIndex((x) => x.id === input.id) + 1} / ${queue.length} 件目)`}</span> : KIND[input.kind]}</span>
             <span className="text-muted ml-3">{input.kind === "プロンプト" || input.kind === "預けた指示の編集" ? `送り先: ${dest}${working ? " (AI が作業中)" : ""}` : input.kind === "質問" ? `送り先: ${dest}。送るとスレッドが始まる。送るまではストックに置く` : input.kind === "指示" ? `送り先: ${dest}。ほかの指示とまとめて送る。送るまではストックに置く` : input.kind === "確定事項" ? "AI の案です。直してから指示としてストックに入れる" : input.kind === "パス" ? "Git リポジトリ" : ""}</span>
@@ -2679,11 +2842,11 @@ function PC() {
             onSave={(value) => { setProviders((old) => ({ ...old, [goKey(v)]: [...providerChanges, value] })); setProviderMenu({}); }} />
         </div>
       </div>}
-      {resumePicker && <ResumePicker state={resumePicker} setState={setResumePicker} closed={closed} gone={gone}
+      {resumePicker && <ResumePicker projects={projectsHere} state={resumePicker} setState={setResumePicker} closed={closed} gone={gone}
         onClose={() => { setResumePicker(null); views.current[focus]?.focus(); }}
         onOpen={(go, chosenWorktree) => { if (chosenWorktree) setWt(chosenWorktree); setResumePicker(null); open(go); }} />}
       {starter && (() => {
-        const c = starterCands(starter.text), ok = PROJECTS.some((x) => x.id === starter.text);
+        const c = starterCands(starter.text, projectsHere), ok = projectsHere.some((x) => x.id === starter.text);
         const BTNS = [["worktree を作って始める", "新しい worktree を作り、その中で会話を始める"], ["始める", "プロジェクトのディレクトリで会話を始める"]];
         return (
           <div role="dialog" aria-label="会話を始める" onMouseDown={(e) => { if (e.target === e.currentTarget) setStarter(null); }} className="absolute inset-x-0 top-0 bottom-7 z-20" style={{ backgroundColor: "rgba(26, 29, 36, 0.6)" }}>
@@ -2739,7 +2902,10 @@ function PC() {
           : <span className="flex-1" />}
       </div>}
       <div className="h-7 shrink-0 text-[12px] flex gap-3 border-t border-line bg-ground items-center px-2 overflow-hidden whitespace-nowrap">
-        {(() => { const resumeSearch = resumePicker && !resumePicker.workspace && !resumePicker.pending; const shownMode = starter?.focus === "field" || resumeSearch ? "INSERT" : mode; return <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(shownMode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[shownMode] || "bg-muted"}`}>{shownMode}</span>; })()}
+        {(() => { const resumeSearch = resumePicker && !resumePicker.workspace && !resumePicker.pending; const shownMode = spaceMenu === "create" || registration?.menu === "create" || starter?.focus === "field" || resumeSearch ? "INSERT" : mode; return <span className={`rounded px-1.5 text-[12px] leading-5 font-mono font-bold text-ground ${/^VISUAL/.test(shownMode) ? "bg-accent" : { INSERT: "bg-done", REPLACE: "bg-done", TERMINAL: "bg-doing", COMMAND: "bg-ink", IMAGE: "bg-accent" }[shownMode] || "bg-muted"}`}>{shownMode}</span>; })()}
+        <div data-sketch-change="ws:現在の表示先" className="flex items-center gap-2 max-w-[25%] font-bold shrink-0">
+          {(registration || pathEntry) && <span className="text-muted font-normal">表示中</span>}<WorkspaceName name={space} index={spaces.indexOf(space)}/>
+        </div>
         {offline && <span className="text-wait font-bold shrink-0" role="status">✕ オフライン (13:42 時点の表示。AI は動き続けています)</span>}
         <span data-sketch-change="statusline:Claude Code の値" className="font-mono text-ink truncate min-w-0">{v.s === "conv" || (v.s === "issue" && v.tab === 0) ? (providerChanges.length ? providerWindowDemo(currentProvider) : STATUSLINE_DEMO.conv) : STATUSLINE_DEMO.usage}</span>
         {working && (v.s === "conv" || (v.s === "issue" && v.tab === 0)) && <WorkingStrip thinking={thinking} chat={v.s === "conv"} />}
@@ -3244,7 +3410,8 @@ const INTERACTIONS = [
   ["Ctrl+Enter (Insert でも)", "すぐ送る。AI が作業中なら止めて送る", "届く前の指示は、新しい指示の前に付けて一緒に届く"],
   ["↑ (入力欄の先頭の行)", "届く前の指示を新しい順に呼び出して直す", "↓ で書きかけに戻る。直したあと Ctrl+Enter で、届く前の指示をすぐ届ける"],
   ["/ (入力欄の先頭) / @", "スキル / ファイルの候補のウィンドウを出す", "続けて打って絞り、Ctrl+n / Ctrl+p で選び、Enter で入れる。Ctrl+e で閉じる"],
-  ["打つ (プロジェクトの登録の入力欄)", "ホームの中からディレクトリの候補が並び、打った文字で絞られる", "Enter で入れる。Git リポジトリを入れるとウィンドウが閉じ、もう一度 Enter で登録する"],
+  ["Space w", "ワークスペースの名前を選ぶ", "切り替えると選択先の一覧を開く"],
+  ["登録先を確定してパスを打つ", "ホームの中からディレクトリの候補が並び、打った文字で絞られる", "Enter で入れる。Git リポジトリを入れるとウィンドウが閉じ、もう一度 Enter で登録する"],
   ["Space i", "直近を右に開く", "Enter で本文のその場所へ移動し、Ctrl+o で元の位置へ戻る"],
   ["v / V / Ctrl+v → Space q / c", "選んだ箇所に質問 / 指示を書く (引用 1 つごとに 1 件)", "ストックに入り、行の左に ? / ! が付く。印の行でもう一度押すと、その件を直す"],
   ["Space l", "この会話のストックの一覧", "cc で直す、dd で取り消す、u で取り消しを戻す、Enter で引用した箇所へ"],
@@ -3316,6 +3483,10 @@ const MSG_LOG_DEMO = [
 const QUEUE_DEMO = [{ id: 1, text: "BOM 付きのときも確かめて" }, { id: 2, text: "終わったらテストの件数を教えて" }];
 const SKETCH_VIEWS = {
   "pc-home": pc({ s: "home" }),
+  "pc-home--workspaces": pc({ s: "home" }, null, { keep: { "pc.members": { "notes-cli": "個人開発" } }, once: { "pc.spaceMenu": "list" } }),
+  "pc-home--workspace-create": pc({ s: "home" }, null, { keep: { "pc.members": { "notes-cli": "個人開発" } }, once: { "pc.spaceMenu": "create" } }),
+  "pc-home--workspace-empty": pc({ s: "home" }, null, { keep: { "pc.space": "同人誌制作" }, once: {} }),
+  "pc-home--workspace-selected": pc({ s: "home" }, null, { keep: { "pc.space": "個人開発", "pc.members": { "notes-cli": "個人開発" } }, once: {} }),
   "pc-home--resume-project": pc({ s: "home" }, null, { once: { "pc.resumePicker": { project: null, query: "", picked: 0 } } }),
   "pc-conv--resume-list": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "", picked: 4 } } }),
   "pc-conv--resume": pc(CONV_V, null, { once: { "pc.resumePicker": { project: "shop-api", query: "予壁", picked: 0 } } }),
@@ -3405,9 +3576,13 @@ const SKETCH_VIEWS = {
   "pc-settings--editing": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldEdit": { field: "既定ブランチ", text: "develop" } } }),
   "pc-settings--choice": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldOpen": "許可の扱い" } }),
   "pc-settings--provider": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldOpen": "プロバイダー" } }),
+  "pc-settings--workspace-move": pc({ s: "settings" }, null, { once: { "pc.fieldOpen": "ワークスペース" } }),
+  "pc-settings--register-target": pc({ s: "settings" }, null, { once: { "pc.registration": { target: "デフォルト" } } }),
+  "pc-settings--register-choose": pc({ s: "settings" }, null, { once: { "pc.registration": { target: "デフォルト", menu: "list" } } }),
+  "pc-settings--registered": pc({ s: "settings", project: "tech-book" }, null, { keep: { "pc.space": "同人誌制作", "pc.members": { "tech-book": "同人誌制作" }, "pc.extraProjects": [{ id: "tech-book", path: "~/src/tech-book/", auto: true, convs: [], worktrees: [] }] }, once: {} }),
   "pc-settings--register": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/sh" } } }),
   "pc-settings--register-candidates": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "" } } }),
-  "pc-settings--register-repo": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/shop-api/", closed: true } } }),
+  "pc-settings--register-repo": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/tech-book/", closed: true }, "pc.registration": { target: "同人誌制作" } } }),
   "pc-settings--register-nomatch": pc({ s: "settings", tab: 0 }, null, { once: { "pc.input": { uid: 1, kind: "パス", text: "~/src/x" } } }),
   "pc-404": pc({ s: "404", tab: 0 }),
   "pc-offline": pc({ s: "home" }, null, { keep: { "pc.offline": true } }),

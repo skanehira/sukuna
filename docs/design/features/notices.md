@@ -11,7 +11,7 @@
 
 **流れ**:
 
-1. AI が判断を待つと、画面の右上に通知のカードが出て、数秒で引っ込む
+1. 表示中のワークスペースで AI が判断を待つと、画面の右上に通知のカードが出て、数秒で引っ込む
 2. Space u を押すと、通知の領域が開き、消していない通知が新しい順に並ぶ
 3. 通知を選ぶとその会話か issue へ移り、その通知は消える。開き先の無い通知は、選ぶと消える。× や dd で、開かずに消すこともできる
 4. 操作を誤ると (例: 空の入力欄で送る)、ステータス行のすぐ上のメッセージ行に理由が出る。次のキーを押すと消える
@@ -22,7 +22,7 @@
 | --- | --- | --- |
 | 知らせること | 判断待ち・指示待ち、AI 側の失敗、アプリの更新など、裏で起きた出来事 | 押したキーへの応答 (操作の失敗、使えない場面、検索で見つからない、取り消しの戻し方) |
 | 出る場所 | 右上のカードと、開いた通知の領域 | ステータス行のすぐ上の 1 行 |
-| 消えるとき | 判断待ち・指示待ちは、対応するか対象を見ると消える。AI 側の失敗は、開くか消すまで残る。どちらも再読み込みしても、別の端末でも並ぶ。アプリの更新などこのタブだけの通知は、開くか消すか、読み直すまで残る | 次のキーを押すか、次のメッセージが出たとき |
+| 消えるとき | 判断待ち・指示待ちは、対応するか対象を見ると消える。AI 側の失敗は、開くか消すまで残る。どちらも再読み込みや端末の変更後も、選択した範囲で並ぶ。アプリの更新などこのタブだけの通知は、開くか消すか、読み直すまで残る | 次のキーを押すか、次のメッセージが出たとき |
 
 **主な決まり**:
 
@@ -31,9 +31,17 @@
 - どれかの端末で通知を開くか消すと、ほかのタブと端末の通知も消える (BR-086)
 - 通知の領域は、キーボードだけで開き、選び、開き、消せる (BR-005)
 
+## 部品と設計手法
+
+| 部品 | 選んだ手法 | 選ばなかった手法と理由 |
+| --- | --- | --- |
+| 通知の表示範囲 | 契約 | 状態機械: タブの表示範囲は `features/workspaces.md` が持つ |
+
 ## 入出力と振る舞い
 
 ### この機能の前提
+
+- PC は `features/workspaces.md`「読み込みと配信の順」に従う。新着、一覧、タブ内だけの通知、消去失敗時の再表示にも「表示する範囲」を適用する
 
 - 本書は、通知とメッセージの分け方、メッセージ行、通知の領域、通知の保持と消し方、AI 側の知らせの通知、通知の API と配信の正本である
 - 判断待ち・指示待ちの通知を出す条件 (1 回だけ出す、見ている対象には出さない、取り下げる条件) は `features/inbox.md`「通知」が正本である。本書はそれを画面に並べる側を持つ
@@ -125,7 +133,7 @@
 
 **`:messages`**:
 
-- このタブで出したメッセージを、古い順に最大 100 件、右のウィンドウ「メッセージ」に出す。いちばん新しい行にカーソルを置く
+- 表示先を変えたらこのタブのメッセージを空にする。その後に出したメッセージを、古い順に最大 100 件、右のウィンドウ「メッセージ」に出す。いちばん新しい行にカーソルを置く
 - 1 行は `<HH:MM:SS>  <メッセージの全文>` とする。エラーのメッセージは、メッセージ行と同じく wait の色と `!` を付ける。全文は折り返して出す
 - 100 件を超えたら古いものから捨てる。再読み込みすると空になる
 - 右のウィンドウ「メッセージ」は部品のウィンドウで、`yy` でメッセージをコピーできる。`dd` などの行の操作は持たない
@@ -182,7 +190,7 @@
 
 **バナー**:
 
-- 新しい通知が届くと、隠れている状態か、すでにバナーの状態のときにバナーを出す。開いた一覧のときはバナーを出さず、一覧の先頭にカードを足す
+- 表示対象の新しい通知が届くと、隠れている状態か、すでにバナーの状態のときにバナーを出す。開いた一覧のときはバナーを出さず、一覧の先頭にカードを足す
 - バナーは 6 秒で引っ込め、隠れている状態に戻す。マウスが乗っているあいだと、ブラウザのタブが隠れているあいだは数えない
 - バナーを出しているあいだに次の通知が届いたら、カードを新しい通知に替え、6 秒を数え直す
 - バナーのカードを押すと、その通知を選んだときと同じに動く (下の「操作」)。カードの外の重なりの影を押すと、開いた一覧にする
@@ -222,7 +230,7 @@
 | 復元に失敗した、結果を確認できなかった | `sukuna` | 失敗の理由 (`features/operations.md`「復元」) | なし |
 
 - 判断待ち・指示待ちの印は、通知を作った理由が指示待ち (`turn_ended`) なら指示待ち、ほかは判断待ちとする
-- アプリの更新、確定事項の案、復元の結果は、このタブの中だけの通知で、サーバーに送らない。同じ種類の通知がこのタブの中に残っていれば、新しいもので置き換える
+- アプリの更新、確定事項の案、復元の結果は、このタブの中だけの通知で、サーバーに送らない。アプリの更新と復元結果は、タブ内で同じ種類のものを置き換える。確定事項の案は元のプロジェクトの所属ごとに置き換え、表示先に属するものだけを出す
 
 ### 通知の保持と消え方
 
@@ -270,7 +278,7 @@
 
 ### GET /api/notifications
 
-消していない通知を、作った時刻の新しい順に 100 件まで返す。
+`features/workspaces.md`「表示範囲を指定する読み取り」に従い、対象内の未消去分を新しい順に 100 件まで返す。
 
 ```ts
 type NotificationItem = {
@@ -314,7 +322,7 @@ type Response = { dismissed: string[] }; // 今回消した通知の識別子
 | `notification` | `NotificationItem` | 判断待ち・指示待ちの通知を、消していない状態で記録したとき (`features/inbox.md`「通知を出す条件」)。AI 側の知らせを記録したとき |
 | `notification_dismissed` | `{ ids: string[] }` | 通知を消したとき。消した経路は問わない (開いた、消した、見ている状態になった、待ちが解けた、会話を閉じた、削除した、プロジェクトを解除した) |
 
-- 画面は、`notification` を受けたら一覧の先頭に足し、バナーを出す。同じ識別子がすでにあれば足さない
+- PC は `notification` を受けると、選択先に絞って一覧を再取得する。受け取った ID がその結果にあり、まだ表示していないときだけ「通知の領域」の新着として扱う。別の所属の本文は一瞬も描画しない
 - 画面は、`notification_dismissed` を受けたら、その識別子の通知を一覧から外す。バナーに出していれば引っ込める
 - つなぎ直したときは、配信の再送ではなく `GET /api/notifications` で読み直す
 
@@ -327,9 +335,9 @@ type Response = { dismissed: string[] }; // 今回消した通知の識別子
 | 通知の置き場 (`GET /api/notifications` の読み直し、配信の受け取り、このタブだけの通知、消す API の呼び出し、時刻の書き方) | UI | `src/front/lib/notifications.ts` | 足す |
 | 通知の領域の部品 (バナー、開いた一覧、カード、キー操作、`Space u` の動作) | UI | `src/front/shell/NotificationCenter.tsx` | 作る |
 | `:messages` のコマンドと右のウィンドウ「メッセージ」 | UI | `src/front/shell/MessagesWindow.tsx` | 作る |
-| 画面の右下に知らせを出す今の部品と置き場を消し、メッセージと通知に置き換える | UI | `src/front/shell/notices.tsx`、`src/front/desktop.tsx`、`src/front/App.tsx`、`src/front/buffer/Layout.tsx` | 足す |
+| 選択した範囲のメッセージと通知を表示する | UI | `src/front/desktop.tsx`、`src/front/App.tsx`、`src/front/buffer/Layout.tsx` | 足す |
 | `notify` を、メッセージを出す関数に置き換える。キーの受け口でメッセージを消す。`Space u` の割り当て | UI | `src/front/buffer/controller.ts`、`src/front/buffer/Layout.tsx`、`src/front/buffer/keymap/defaults.ts` | 足す |
-| 各機能の知らせを「通知とメッセージの分け方」で振り分け、出さない知らせを消す | UI | `src/front/lib/work-actions.ts`、`src/front/lib/conversation/session.ts`、`src/front/lib/conversation/workspace.tsx`、`src/front/lib/stock/session.ts`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/files/workspace.tsx`、`src/front/lib/subagent/workspace.tsx`、`src/front/lib/recap/session.ts`、`src/front/lib/lifecycle/workspace.tsx`、`src/front/lib/worktree-workspace.tsx`、`src/front/lib/settings-restore.tsx`、`src/front/lib/build-check.ts`、`src/front/buffer/clipboard.ts`、`src/front/buffer/terminal.ts`、`src/front/buffer/PromptEditor.tsx`、`src/front/items/item-model.ts`、`src/front/items/ItemWindow.tsx`、`src/front/pages/inbox.tsx`、`src/front/pages/project.tsx`、`src/front/pages/github-import.tsx`、`src/front/pages/issue/issue-form.tsx`、`src/front/pages/issue/issue-page.tsx`、`src/front/pages/issue/issue-workspace.tsx`、`src/front/pages/issue/design-view.tsx`、`src/front/pages/issue/pr-view.tsx`、`src/front/pages/terminal/terminal-page.tsx`、`src/front/pages/conversation/ConversationPage.tsx`、`src/front/components/tree.tsx`、`src/front/components/worktree-window.tsx`、`src/front/components/settings/project-section.tsx`、`src/front/components/stock/StockWindow.tsx`、`src/front/components/stock/ThreadWindow.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/conversation/ConversationSwitch.tsx` | 足す |
+| 各機能の知らせを「通知とメッセージの分け方」で振り分け、出さない知らせを消す | UI | `src/front/lib/work-actions.ts`、`src/front/lib/conversation/session.ts`、`src/front/lib/conversation/workspace.tsx`、`src/front/lib/stock/session.ts`、`src/front/lib/stock/workspace.tsx`、`src/front/lib/files/workspace.tsx`、`src/front/lib/subagent/workspace.tsx`、`src/front/lib/recap/session.ts`、`src/front/lib/lifecycle/workspace.tsx`、`src/front/lib/worktree-workspace.tsx`、`src/front/lib/settings-restore.tsx`、`src/front/lib/build-check.ts`、`src/front/buffer/clipboard.ts`、`src/front/buffer/terminal.ts`、`src/front/buffer/PromptEditor.tsx`、`src/front/items/item-model.ts`、`src/front/items/ItemWindow.tsx`、`src/front/pages/inbox.tsx`、`src/front/pages/project.tsx`、`src/front/pages/github-import.tsx`、`src/front/pages/issue/issue-form.tsx`、`src/front/pages/issue/issue-page.tsx`、`src/front/pages/issue/issue-workspace.tsx`、`src/front/pages/issue/design-view.tsx`、`src/front/pages/issue/pr-view.tsx`、`src/front/pages/terminal/terminal-page.tsx`、`src/front/pages/conversation/ConversationPage.tsx`、`src/front/components/tree.tsx`、`src/front/components/worktree-window.tsx`、`src/front/components/settings/project-section.tsx`、`src/front/components/stock/StockWindow.tsx`、`src/front/components/stock/ThreadWindow.tsx`、`src/front/components/lifecycle/ConversationList.tsx`、`src/front/components/conversation/ConversationStart.tsx` | 足す |
 | 通知の一覧と消す API → notifications | API ハンドラ | `src/server/modules/inbox/adapter/routes.ts` | 足す |
 | 通知の一覧の読み出し、識別子での消去、AI 側の知らせを待ちの取り下げと 1 回だけの照合から外す、同じ対象の前の判断待ち・指示待ちの通知の消去 → notifications | インフラ (Repository) | `src/server/modules/inbox/adapter/notification-repository.ts` | 足す |
 | 判断待ち・指示待ちの通知の配信を `notification` に替える。消したときに `notification_dismissed` を配る。消す経路は、見た・待ちが解けた・新しい通知で置き換わった・取り下げの 4 つである。AI 側の知らせの記録 → notifications | ユースケース | `src/server/modules/inbox/usecase/notify.ts` | 足す |
@@ -344,8 +352,8 @@ type Response = { dismissed: string[] }; // 今回消した通知の識別子
 
 1. 空・最小データ: 消していない通知が 0 件なら、開いた一覧に「通知はありません」を出す。メッセージも確認もコマンド行も無いときは、メッセージ行を出さない。メッセージを 1 度も出していないタブの `:messages` は、右のウィンドウに「メッセージはありません」を出す
 2. 上限・境界値: 通知の一覧は 100 件まで返し、101 件目より古い通知は領域に並ばない。「すべて消す」で 100 件を消すと、読み直しで次の古い通知が並ぶ。`:messages` は 100 件まで。通知の本文は 120 字、カードでは 2 行で切る。消す API の `ids` は 100 件まで
-3. エラー時に利用者へ見えるもの: `GET /api/notifications` に失敗したら、最後に取得した一覧を出したまま、エラーのメッセージ「通知を読み込めませんでした」を出す。次につなぎ直したときに読み直す。消す API に失敗したら、通知を一覧に残し、応答の `message` をエラーのメッセージに出す。開き先が見つからない (404) ときは、一覧のカードを開くときと同じく主のウィンドウに見つからないことを出し (DESIGN.md「アプリシェル」)、通知は消す
-4. 並行操作・二重実行: 2 つの端末で同じ通知を同時に消すと、後の要求は消してある通知を飛ばして 200 を返す。カードの Enter は、開き終えるまで同じカードの Enter を受け付けない。消す要求を送ったら応答を待たずに一覧から外し、失敗したら戻す
+3. エラー時に利用者へ見えるもの: `GET /api/notifications` に失敗したら、同じ範囲で所属を確認できた項目だけを残し、エラーのメッセージ「通知を読み込めませんでした」を出す。次につなぎ直したときに読み直す。消す API に失敗したら、表示対象の通知だけを一覧に残し、応答の `message` をエラーのメッセージに出す。開き先が見つからない (404) ときは、一覧のカードを開くときと同じく主のウィンドウに見つからないことを出し (DESIGN.md「アプリシェル」)、通知は消す
+4. 並行操作・二重実行: 2 つの端末で同じ通知を同時に消すと、後の要求は消してある通知を飛ばして 200 を返す。カードの Enter は、開き終えるまで同じカードの Enter を受け付けない。消す要求を送ったら応答を待たずに一覧から外し、失敗したら選択先に所属するものだけを戻す
 5. 再表示時の整合: 起動とつなぎ直しのたびに一覧を読み直す。切れていたあいだに消えた通知は、読み直しで外れる
 6. 表示の寿命: メッセージは次のキーか次のメッセージまで。バナーは 6 秒 (マウスが乗るあいだとタブが隠れているあいだは数えない)。通知は「通知の保持と消え方」の表のとおり
 7. 送る前のデータ: 該当なし (通知とメッセージは開発者が書くものを持たない)
@@ -358,19 +366,19 @@ type Response = { dismissed: string[] }; // 今回消した通知の識別子
 
 | 受け入れ基準 (docs/design/USECASES.md) | レベル |
 | --- | --- |
-| （US-034）別の画面にいるあいだに会話が判断待ちに変わると、画面の右上に通知のカードが出る。`Space u` で開いた通知の一覧からその通知を選ぶと、その会話が開き、キー操作を続けられる | E2E |
+| （US-034）表示中の範囲で、開いていない会話が判断待ちになると右上に通知が出る。`Space u` で開いた通知の一覧からその通知を選ぶと、その会話が開き、キー操作を続けられる | E2E |
 | （US-034）通知の一覧で通知を選ぶと、その会話か issue が開き、その通知は一覧から消える | 単体 |
 | （US-034）開き先の無い通知を選ぶか、通知を × か `dd` で消すと、画面を移らずにその通知だけが消える | 単体 |
-| （US-034）ページを読み直しても、別の端末で開いても、消していない通知が同じく並ぶ。1 つの端末で通知を消すと、ほかの端末の一覧からも消える | 結合 |
+| （US-034）同じ所属先の未消去の通知は、ページを読み直しても別の PC で開いても並ぶ。1 台で消すとほかの端末からも消える | 結合 |
 | （US-034）通知を消しても、一覧の要対応のカードとタブの題名の件数は変わらない | 単体 |
 | （US-034）設計書を反映できなかったり、預けた指示の画像が見つからずに外して届けたりすると、AI 側の知らせの通知が出る。その会話を一覧から開いても残り、通知を選んで開くか消すまで残る | 結合 |
 | （US-024）`Space u` で通知の領域に移り、`j` / `k` で通知を選んで Enter で開くか `dd` で消し、`Esc` で元のウィンドウへ戻るまでをキーボードだけで行える | 単体 |
 | （US-024）空の入力欄で送るなど操作を誤ると、ステータス行のすぐ上に 1 行が出て理由がエラーのメッセージで出る。次のキーを押すと消え、その行も無くなる | 単体 |
-| （US-024）`:messages` を実行すると、このタブで出したメッセージが古い順に右のウィンドウに並ぶ | 単体 |
+| （US-024）`:messages` を実行すると、このタブで表示先を選んでから出したメッセージだけが古い順に右のウィンドウに並ぶ | 単体 |
 | （US-024）送る、止める、ストックするなど結果が画面に見える操作では、メッセージも通知も出ない | 単体 |
 
 - 結合は、本物の SQLite と画面のサーバーを使い、WebSocket の接続を 2 本つないで確かめる。ランナーは偽物にし、`notice` を送らせる
 - 「出さない知らせ」の表は、行ごとに、その操作のあとメッセージ行が空のままであることを確かめる
 - E2E は、一覧を開いたまま、前提データの会話を判断待ちに変える。右上のバナーと、`Space u` で開いた一覧を撮影する
 
-E2E 対象動線: （US-034）別の画面にいるあいだに会話が判断待ちに変わると、画面の右上に通知のカードが出る。`Space u` で開いた通知の一覧からその通知を選ぶと、その会話が開き、キー操作を続けられる
+E2E 対象動線: （US-034）表示中の範囲で、開いていない会話が判断待ちになると右上に通知が出る。`Space u` で開いた通知の一覧からその通知を選ぶと、その会話が開き、キー操作を続けられる

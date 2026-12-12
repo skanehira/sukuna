@@ -145,7 +145,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | `settings` の `inbox_notification_markers:` で始まるキー | 画面のサーバー | 待機中の通知の契機を再起動後も照合する (`features/inbox.md`「通知を出す条件」) |
 | `settings` のキー `inbox_notification_sequence` | 画面のサーバー | 表示通知の最後の発行番号 (`features/inbox.md`「通知の文面」) |
 | `settings` のキー `implementation-worktree:<worktree の id>` | ランナー | 実装と設計の worktree の登録・フォルダ・片付け先・自前の Git ロックを照合する (`features/implementation-flow.md`「worktree の片付け」) |
-| `settings` のほかのキー、`projects` | 画面のサーバー | 開発者の操作 |
+| `settings` のほかのキー、`projects`、`workspaces` | 画面のサーバー | 開発者の操作 |
 | `worktrees` の行の作成 (`origin = user`) | 画面のサーバー、ランナー | 画面のサーバーは開発者が作った worktree と、一覧で外から見つけた worktree を登録する。ランナーは消した worktree を作り直すか、CLI の会話で使った worktree を引き継ぐときに登録する |
 | `worktrees.keep_after_conversation` | ランナー | CLI の会話から引き継ぐ worktree に付け、会話の確定と同時に書く (`features/conversation-resume.md`「CLI の会話を開く」) |
 | `cli_session_imports` | ランナー、画面のサーバー | ランナーが試行と成功の記録を書く。画面のサーバーは、会話の削除と同時に対応行のリンクを外す |
@@ -869,7 +869,7 @@ type ClientMessage =
 
 `app` の `notification` と `notification_dismissed` の `payload` の形は `features/notices.md`「配信」が正本である。
 
-- 一覧、ツリー、プロジェクトの画面は `inbox` を購読する。`changed` を受けたら、表示している一覧を API で読み直す
+- 一覧、ツリー、プロジェクトの画面は `inbox` を購読する。ワークスペースの作成と所属変更は `features/workspaces.md`「読み込みと配信の順」に従う。`changed` を受けたら、表示している一覧を API で読み直す
 - 画面のサーバーは、ランナーの `conversation`・`conversation_parts`・`issue`・`project` の知らせを受けるたびに、`inbox` へ `changed` を出す。`run_state` が変わらない記録の保存でも出す。作業中の行の「最後にしたこと」が変わるためである (`features/work-monitor.md`)
 - 画面のサーバーが自分で一覧の行を変える書き込み (既読の位置、閉じる・開き直す・削除、プロジェクトの設定、worktree の削除、質問を判断済みにする) をしたときも、`inbox` へ `changed` を出す。プロジェクトの設定を書いたときと worktree を消したときは `project_ids` を付ける
 - 画面のサーバーは、ターミナルの新しいシェルを開いたときと、シェルが終わったときも、`inbox` へ `project_ids` 付きの `changed` を出す。ツリーのターミナルの行が変わるためである (`features/worktree-terminal.md`「ターミナルの持ち方」)
