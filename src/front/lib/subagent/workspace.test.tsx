@@ -316,6 +316,29 @@ it("通常のコマンドを入力中に作業行をダブルクリックして�
   expect(list).toHaveFocus();
 });
 
+it.each(["/", "?"])(
+  "会話本文を %s で検索中に別の作業をクリックすると、一覧に移って Enter でその作業を開ける",
+  async (key) => {
+    const user = userEvent.setup();
+    const { controller } = await mount("c", [{ ...stockStarted, seq: 6 }]);
+    await act(() => controller.run("subagent.list"));
+    const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+    const conversation = within(screen.getByRole("region", { name: "会話: 決済" }));
+    await user.keyboard(`{Control>}w{/Control}hG${key}abc`);
+    const search = conversation.getByRole("textbox", { name: "" });
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("abc");
+
+    await user.click(within(list).getByText("在庫を調べる"));
+
+    expect(list).toHaveFocus();
+    expect(search).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    const detail = await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+    expect(lineView(detail).contentDOM).toHaveFocus();
+  },
+);
+
 it("一覧の検索中に作業をクリックすると、検索が閉じて一覧に戻り、Enter でその作業を開ける", async () => {
   const { controller } = await mount("c", [{ ...stockStarted, seq: 6 }]);
   await act(() => controller.run("subagent.list"));

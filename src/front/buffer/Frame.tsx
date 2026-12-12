@@ -15,6 +15,7 @@ export type FrameProps = {
   columns?: ColumnDef[];
   aside?: ReactNode;
   preserveCommandFocus?: boolean;
+  beforeFocus?(this: void): void;
   children: ReactNode;
 };
 
@@ -27,6 +28,7 @@ export function Frame({
   columns,
   aside,
   preserveCommandFocus = false,
+  beforeFocus,
   children,
 }: FrameProps) {
   const controller = useContext(BufferControllerContext);
@@ -43,7 +45,9 @@ export function Frame({
       aria-label={title}
       onMouseDown={(event) => {
         if (preserveCommandFocus) event.preventDefault();
-        if (!keepInput) controller?.focus(windowId(side));
+        if (keepInput) return;
+        beforeFocus?.();
+        controller?.focus(windowId(side));
       }}
       onDoubleClickCapture={keepInput ? (event) => event.stopPropagation() : undefined}
     >

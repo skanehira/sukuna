@@ -581,7 +581,8 @@ describe("部品のウィンドウの印の桁", () => {
 });
 
 describe("部品のウィンドウの描く範囲", () => {
-  function mountChangingList(viewport = 322) {
+  function mountChangingList(viewport = 322, paddingTop = 0) {
+    if (paddingTop) render(<style>{`[role="listbox"] { padding-top: ${paddingTop}px }`}</style>);
     let height = 58;
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(viewport);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => height);
@@ -608,7 +609,7 @@ describe("部品のウィンドウの描く範囲", () => {
       const spacer = list.firstElementChild!.firstElementChild as HTMLElement;
       const first = spacer.nextElementSibling as HTMLElement;
       const index = Number(row.dataset.line) - Number(first.dataset.line);
-      const top = parseFloat(spacer.style.height) + index * height - list.scrollTop;
+      const top = paddingTop + parseFloat(spacer.style.height) + index * height - list.scrollTop;
       return new DOMRect(0, top, 368, height);
     };
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -861,20 +862,52 @@ describe("部品のウィンドウの描く範囲", () => {
     expect([cursorText(list), list.scrollTop]).toEqual(["作業 10", 0]);
   });
 
+  it("上余白のある一覧で zt・zz・zb は選択行を上端・中央・下端に置き、直前に子が入っても行全体が見える", () => {
+    const { list, show, visibleTop } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 8, true);
+    fireEvent.mouseDown(itemRows(list)[8]);
+
+    press(list, "zt");
+    expect(visibleTop("作業 8")).toBe(0);
+    press(list, "zz");
+    expect(visibleTop("作業 8")).toBe((322 - 58) / 2);
+    press(list, "zb");
+    expect(visibleTop("作業 8")).toBe(322 - 58);
+
+    show([...rows.slice(0, 8), text("子", "child"), ...rows.slice(8)], 0, false);
+    visibleTop("作業 8");
+  });
+
+  it("上余白のある一覧でモーダルから繰り返し戻っても、先頭に見えていた行と一覧冒頭の余白を保つ", () => {
+    const { list, show, controller } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 16 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 0, false);
+    const modal = { content: null, receiveKey: () => {} };
+    const roundTrip = () =>
+      act(() => {
+        controller.openModal(modal);
+        controller.closeModal(modal);
+      });
+
+    fireEvent.scroll(list, { target: { scrollTop: 2 } });
+    roundTrip();
+    expect(list.scrollTop).toBe(0);
+
+    press(list, "9G");
+    fireEvent.scroll(list, { target: { scrollTop: 4 + 6 * 58 + 7 } });
+    roundTrip();
+    roundTrip();
+    expect(itemRows(list)[6].getBoundingClientRect().top).toBe(0);
+  });
+
   it("手でスクロールして先頭行の下端だけが見えているとき、その直後に子が入っても先頭行を保つ", () => {
-    const style = document.createElement("style");
-    style.textContent = '[role="listbox"] { padding-top: 4px }';
-    document.head.append(style);
-    try {
-      const { show, list } = mountChangingList();
-      const rows = Array.from({ length: 12 }, (_, index) => text(`作業 ${index}`, String(index)));
-      show(rows, 10, true);
-      fireEvent.scroll(list, { target: { scrollTop: 58 } });
-      show([rows[0], text("子", "child"), ...rows.slice(1)], 11, false);
-      expect(list.scrollTop).toBe(58);
-    } finally {
-      style.remove();
-    }
+    const { show, list } = mountChangingList(322, 4);
+    const rows = Array.from({ length: 12 }, (_, index) => text(`作業 ${index}`, String(index)));
+    show(rows, 10, true);
+    fireEvent.scroll(list, { target: { scrollTop: 58 } });
+    show([rows[0], text("子", "child"), ...rows.slice(1)], 11, false);
+    expect(list.scrollTop).toBe(58);
   });
 
   it("長い一覧を手でスクロールした後に先頭より前に子が入っても、読んでいた行の途中を保つ", () => {

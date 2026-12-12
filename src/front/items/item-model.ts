@@ -304,7 +304,7 @@ export class ItemModel {
 
   scrollCursorTo(where: "top" | "center" | "bottom"): void {
     const height = this.scroller?.clientHeight ?? 0;
-    const top = this.offsetOf(this.cursorRow());
+    const top = this.offsetOf(this.cursorRow()) + this.paddingTop;
     const row = this.rowHeight(this.cursorRow());
     this.scrollTo(
       where === "top" ? top : where === "center" ? top - (height - row) / 2 : top + row - height,
@@ -347,7 +347,8 @@ export class ItemModel {
     const requested = byId >= 0 ? byId : (bySeq ?? position.line);
     const clamped = Math.max(0, Math.min(requested, this.lines.length - 1));
     this.moveCursor(settleLine(this.lines, this.cursor, clamped), { scroll: false, select });
-    this.scrollTo(this.offsetOf(Math.max(0, position.topLine + requested - position.line)));
+    const topLine = position.topLine + requested - position.line;
+    this.scrollTo(topLine <= 0 ? 0 : this.offsetOf(topLine) + this.paddingTop);
     this.remember();
   }
 

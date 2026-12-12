@@ -135,6 +135,7 @@ export function SubagentList({
       title={`サブエージェント: ${title}`}
       side="right"
       preserveCommandFocus
+      beforeFocus={() => controller.cancelVimSearch("conversation")}
       heading={
         <span className="subagent-title">
           <span>サブエージェント</span>

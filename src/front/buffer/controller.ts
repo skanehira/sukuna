@@ -66,6 +66,7 @@ export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose" | "escHi
 }
 export type WindowHandle = {
   focus(): void;
+  cancelVimSearch?(): void;
   lines(): LineInfo[];
   markdownImages?(): { urls: string[]; index: number } | null;
   markdownDiagrams?(): { urls: string[]; index: number } | null;
@@ -705,6 +706,10 @@ export class BufferController {
     return () => {
       if (this.promptImagesFocus === focus) this.promptImagesFocus = null;
     };
+  }
+  cancelVimSearch(view: string): void {
+    const active = this.window(this.state.active);
+    if (active?.view === view) active.cancelVimSearch?.();
   }
   focus(side: string, insert = false): void {
     if (side === "prompt") {
