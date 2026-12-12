@@ -77,6 +77,8 @@ const initPluginsSchema = z.looseObject({
 export const sdkResultDetails = z.object({
   is_error: z.boolean().optional().catch(undefined),
   errors: z.array(z.string()).optional().catch(undefined),
+  result: z.string().optional().catch(undefined),
+  api_error_status: z.number().nullish().catch(undefined),
 });
 const messageSchema = z.looseObject({
   type: z.string(),
@@ -300,6 +302,12 @@ export function mapSdkMessage(
       ];
     });
   if (m.type === "result") {
+    const details = sdkResultDetails.parse(raw);
+    const apiErrorStatus = details.api_error_status ?? undefined;
+    const terminalReason = m.terminal_reason ?? (apiErrorStatus === undefined ? null : "api_error");
+    const errorDetail =
+      details.errors?.filter(Boolean).join("\n") ||
+      (terminalReason === "api_error" ? details.result : undefined);
     const turnUsage = m.usage && "input_tokens" in m.usage ? m.usage : undefined;
     const localOnly =
       m.duration_api_ms === 0 &&
@@ -328,7 +336,9 @@ export function mapSdkMessage(
         ),
         fast: m.fast_mode_state === "on",
         permissionDenials: m.permission_denials?.length ?? 0,
-        terminalReason: m.terminal_reason ?? null,
+        terminalReason,
+        ...(errorDetail ? { errorDetail } : {}),
+        ...(apiErrorStatus === undefined ? {} : { apiErrorStatus }),
       },
     ];
   }

@@ -68,7 +68,11 @@ const tokenCounts = z.object({
   cacheWriteInputTokens: z.number().default(0),
 });
 
-const error = z.object({ message: z.string(), codexErrorInfo: z.unknown().optional() });
+const error = z.object({
+  message: z.string(),
+  codexErrorInfo: z.unknown().optional(),
+  additionalDetails: z.string().nullish().catch(undefined),
+});
 const rateWindow = z.looseObject({
   windowDurationMins: z.number().nullable(),
   usedPercent: z.number(),

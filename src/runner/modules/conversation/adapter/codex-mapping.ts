@@ -30,6 +30,16 @@ const creditLimits = new Set([
   "workspace_member_credits_depleted",
 ]);
 
+function codexErrorDetail(error: NonNullable<Turn["error"]>): string {
+  const { message, additionalDetails, codexErrorInfo } = error;
+  const [variant, fields] = Object.entries(objectOf(codexErrorInfo))[0] ?? [];
+  const code = typeof codexErrorInfo === "string" ? codexErrorInfo : variant;
+  const { httpStatusCode } = objectOf(fields);
+  const classification =
+    typeof httpStatusCode === "number" ? `${code} (HTTP ${httpStatusCode})` : code;
+  return [...new Set([message, additionalDetails, classification].filter(Boolean))].join("\n");
+}
+
 function hunks(diff: string): DiffOutput["hunks"] {
   const result: DiffOutput["hunks"] = [];
   let current: DiffOutput["hunks"][number] | undefined;
@@ -480,6 +490,8 @@ export class CodexOutput {
   finish(turn: Turn): AgentOutput[] {
     const reason = turn.error?.codexErrorInfo;
     const failure = codexLimitFailure(reason);
+    const apiError =
+      turn.status === "failed" && !failure && reason !== "unauthorized" ? turn.error : null;
     const durationMs = turn.durationMs ?? 0;
     this.duration += durationMs;
     const usage = this.turnTokens
@@ -495,10 +507,8 @@ export class CodexOutput {
       contextWindows: this.contextWindow === null ? {} : { [this.model]: this.contextWindow },
       fast: false,
       permissionDenials: this.denials,
-      terminalReason:
-        turn.status === "failed" && turn.error && !failure && reason !== "unauthorized"
-          ? "api_error"
-          : null,
+      terminalReason: apiError ? "api_error" : null,
+      ...(apiError ? { errorDetail: codexErrorDetail(apiError) } : {}),
     };
     this.denials = 0;
     return failure ? [this.limits.rate(failure), end] : [end];
@@ -536,9 +546,15 @@ export class CodexOutput {
         return [{ kind: "context_usage", model: this.model, tokens: tokenUsage.last.inputTokens }];
       }
       case "error":
-        return event.params.willRetry || event.params.error.codexErrorInfo === "unauthorized"
-          ? []
-          : [{ kind: "assistant_error", error: event.params.error.message }];
+        if (event.params.willRetry || event.params.error.codexErrorInfo === "unauthorized")
+          return [];
+        return [
+          {
+            kind: "assistant_error",
+            error: event.params.error.message,
+            errorDetail: codexErrorDetail(event.params.error),
+          },
+        ];
       case "turn/completed":
         return this.finish(event.params.turn);
     }

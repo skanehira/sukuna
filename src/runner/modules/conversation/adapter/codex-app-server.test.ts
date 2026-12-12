@@ -9,6 +9,7 @@ import {
   removeTempHome,
 } from "../../../../shared/db/test-helpers";
 import { testEnvironment } from "../../../../test/directories";
+import { createLogger } from "../../../../shared/log";
 import { replayTimeline } from "../../../../shared/progress/timeline-replay";
 import { createTimelineMcp, timelineMcpTokenKey } from "./timeline-mcp";
 import { expect, it, vi } from "vite-plus/test";
@@ -360,6 +361,75 @@ it("題名を作る短い実行は既定のモデルの最小 effort を使い�
     params: expect.objectContaining({ effort: "low" }),
   });
   expect(connections[0].close).toHaveBeenCalled();
+});
+
+it("Codexの番終了通知だけで届くAPIエラーを会話と警告ログに残す", async () => {
+  const home = createTempHome();
+  const database = openMigratedDatabase(home);
+  const relayToken = "example-relay-token";
+  const bridge = createTimelineMcp("/runner.sock", "/opt/relay.mjs", "/opt/node", () => relayToken);
+  const { agent, connections } = setup({}, bridge);
+  const lines: string[] = [];
+  database.db
+    .insert(projects)
+    .values({ id: "p", name: "project", path: home, defaultBranch: "main", provider: "codex" })
+    .run();
+  const runner = await startRunnerApp({
+    database,
+    agent: new ProviderRouter(new ScriptedAgent({ rules: [] }), agent),
+    environment: testEnvironment(home),
+    log: createLogger({ level: "warn", now: () => 0, write: (line) => lines.push(line) }),
+  });
+  try {
+    const { conversationId } = (
+      await runner.runtime.start({
+        projectId: "p",
+        kind: "chat",
+        title: "APIエラーの再現",
+        cwd: home,
+        message: "開始",
+      })
+    )._unsafeUnwrap();
+    const { events, calls } = connections[0];
+    await expect.poll(() => calls.some(({ method }) => method === "turn/start")).toBe(true);
+    notify(events, "turn/completed", {
+      turn: {
+        id: "turn",
+        status: "failed",
+        error: {
+          message: "The provider rejected the request",
+          codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 403 } },
+          additionalDetails: `request_id=req_example, x-api-key: example-secret\nRelay rejected ${relayToken}`,
+        },
+      },
+    });
+    const detail = [
+      "The provider rejected the request",
+      "request_id=req_example, x-api-key: [REDACTED]",
+      "Relay rejected <masked>",
+      "httpConnectionFailed (HTTP 403)",
+    ].join("\n");
+    await expect.poll(() => runner.runtime.store.get(conversationId)?.runState).toBe("failed");
+    expect(runner.runtime.store.events(conversationId).at(-1)).toMatchObject({
+      type: "stopped",
+      payload: { reason: "api_error", detail },
+    });
+    expect(lines.map((line) => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        component: "runner.agent",
+        conversation_id: conversationId,
+        message: "会話が止まりました: api_error",
+        error: { name: "Error", message: detail },
+      }),
+    );
+    expect(lines.join("\n")).not.toContain("example-secret");
+    expect(lines.join("\n")).not.toContain(relayToken);
+  } finally {
+    await runner.shutdown();
+    database.close();
+    removeTempHome(home);
+  }
 });
 
 it("利用枠の疎な知らせは以前の窓を残し、利用枠切れの戻る時刻にも使う", async () => {

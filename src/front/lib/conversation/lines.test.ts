@@ -5,6 +5,28 @@ import type { Event } from "./types";
 const event = (seq: number, value: Omit<Event, "seq" | "createdAt">): Event =>
   ({ ...value, seq, createdAt: 0 }) as Event;
 describe("会話の行", () => {
+  it("APIエラーの複数行の詳細を一つの停止行に表示する", () => {
+    expect(
+      eventLines(
+        event(4, {
+          type: "stopped",
+          payload: {
+            reason: "api_error",
+            detail: "Model unavailable\r\nHTTP 503\nrequest_id=req_test",
+          },
+        }),
+        "c1",
+        "/project",
+      ),
+    ).toEqual([
+      {
+        kind: "separator",
+        text: "止まっています: Model unavailable HTTP 503 request_id=req_test",
+        seq: 4,
+      },
+    ]);
+  });
+
   it.each([
     { from: "claude", to: "codex", label: "Codex" },
     { from: "codex", to: "claude", label: "Claude Code" },

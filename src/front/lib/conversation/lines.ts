@@ -110,7 +110,7 @@ export function stoppedText(
         ? "利用枠切れで止まっています。続きを送ると再開します"
         : `止まっています: 利用枠を使い切りました。${resetsAt == null ? "15 分ごとに再開を試みます" : `${new Date(resetsAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })} に戻り、自動で再開します`}`;
     default:
-      return `止まっています: ${detail ?? "作業に失敗しました"}`;
+      return `止まっています: ${detail?.replace(/\r\n?|\n/g, " ") ?? "作業に失敗しました"}`;
   }
 }
 export function conversationImageUrl(conversationId: string, imageId: string): string {
