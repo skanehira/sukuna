@@ -2,6 +2,7 @@ import { expect, test, type Locator } from "@playwright/test";
 import type { Event, Snapshot } from "../src/front/lib/conversation/types";
 import type { StockItem } from "../src/shared/stock";
 import { capture } from "./evidence";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
@@ -91,7 +92,7 @@ test("メニューの行は横に並んだボタンとして出て、カーソ�
     stocked("s1", "question", "定期処理で足りる?"),
     stocked("s2", "instruction", "次の処理で戻す"),
   ];
-  await page.routeWebSocket("**/ws", () => {});
+  await page.routeWebSocket("**/ws", forwardInboxSubscription);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { capture } from "./evidence";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表示し、再読み込みでも直近を開いたまま戻す", async ({
@@ -43,7 +44,7 @@ test("API fixtureを使うUIブラウザ確認: 未読の先頭と直近を表�
       },
     },
   ];
-  await page.routeWebSocket("**/ws", () => {});
+  await page.routeWebSocket("**/ws", forwardInboxSubscription);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {

@@ -20,6 +20,7 @@ export type WorkspaceDisplay = {
   sameScreen?: boolean;
   pushHistory?: boolean;
 };
+type InboxCheck = { signal: AbortSignal; subscribe: () => Promise<boolean> };
 type SavedProject = { project: string; note?: string };
 type Destination = {
   id: string | null;
@@ -95,6 +96,7 @@ export function createWorkspaceStore({
   let destination: Destination = { id: null, url: "/", reset: false };
   let confirmed: Destination | undefined;
   let resume: (() => void) | undefined;
+  let connecting: (InboxCheck & { pending?: Promise<boolean>; subscribed?: boolean }) | undefined;
   let candidates = 0;
   const memberships = new Map<string, { projectIds: string[]; revision: number }>();
   function rememberMembers(spaces: Workspace[]) {
@@ -157,13 +159,14 @@ export function createWorkspaceStore({
     const resuming = target === confirmed;
     if (resuming || show) resume ??= suspend?.();
     else if (snapshot.selected || confirmed) {
+      connecting = undefined;
       publish([], null);
       if (event.type === "changed" || event.type === "request") display(null, true);
       else display(null);
     }
     try {
       const spaces = await api.list();
-      if (request !== state.request) return;
+      if (request !== state.request || state.phase !== "checking") return;
       rememberMembers(spaces);
       const saved = target.saved;
       const moved =
@@ -178,6 +181,21 @@ export function createWorkspaceStore({
         moved && saved ? "/settings?project=" + encodeURIComponent(saved.project) : target.url;
       const requestedHistory = target.history ?? target.navigation?.state;
       const permitted = !!space && (await allowed(api, space, next, revision, requestedHistory));
+      if (request !== state.request || state.phase !== "checking") return;
+      const changed =
+        !!confirmed && (confirmed.id !== space?.id || confirmed.history?.revision !== revision);
+      if (permitted && !changed && connecting && !connecting.subscribed) {
+        const connection = connecting;
+        const accepted = await (connection.pending ??= connection.subscribe());
+        if (request !== state.request || state.phase !== "checking") return;
+        if (!accepted) {
+          fail(request);
+          return;
+        }
+        connection.subscribed = true;
+        await verify(event, target, show);
+        return;
+      }
       const effect = send({ type: "response", request, selected: !!space });
       if (effect === "none") return;
       if (!space) {
@@ -194,8 +212,6 @@ export function createWorkspaceStore({
         !route.thread &&
         (route.kind === "issue" || route.kind === "conversation");
       const url = permitted ? next : missing ? "/not-found" : "/";
-      const changed =
-        !!confirmed && (confirmed.id !== space.id || confirmed.history?.revision !== revision);
       const reset = target.reset || !permitted || changed;
       const history = {
         ...(permitted && !target.reset ? requestedHistory : {}),
@@ -221,15 +237,18 @@ export function createWorkspaceStore({
     } catch {
       fail(request);
     } finally {
-      if (request === state.request) finishChecks();
+      if (request === state.request) {
+        connecting = undefined;
+        finishChecks();
+      }
       if (request === state.request && state.phase === "visible") verified?.();
     }
   }
   function refresh() {
     return verify({ type: "changed", membership: true }, destination);
   }
-  async function refreshCandidates(recheck = true) {
-    if (state.phase === "checking") return recheck ? refresh() : undefined;
+  async function refreshCandidates() {
+    if (state.phase === "checking") return refresh();
     const id = ++candidates;
     try {
       const spaces = await api.list();
@@ -238,7 +257,7 @@ export function createWorkspaceStore({
       if (snapshot.selected && !sameMembers(snapshot.selected, current)) return refresh();
       publish(spaces, current ?? null);
     } catch {
-      if (id === candidates && !snapshot.selected) await refresh();
+      if (id === candidates && !snapshot.selected && !state.failed) await refresh();
     }
   }
   return {
@@ -294,7 +313,7 @@ export function createWorkspaceStore({
       return true;
     },
     refresh,
-    async reconnect(verifyServer?: () => Promise<boolean>) {
+    async reconnect(verifyServer?: () => Promise<boolean>, inbox?: InboxCheck) {
       const request = state.request;
       if (verifyServer) {
         resume ??= suspend?.();
@@ -306,13 +325,26 @@ export function createWorkspaceStore({
         }
         if (!ready) return false;
       }
-      if (request === state.request) void refresh();
-      if (state.phase === "checking") await new Promise<void>((done) => reconnects.add(done));
-      return state.phase === "visible";
+      if (inbox?.signal.aborted) return false;
+      const connection = inbox && { ...inbox };
+      connecting = connection;
+      const disconnected = () => {
+        if (connecting !== connection || state.phase !== "checking") return;
+        connecting = undefined;
+        fail(state.request);
+        finishChecks();
+      };
+      connection?.signal.addEventListener("abort", disconnected);
+      try {
+        if (request === state.request || (inbox && state.phase === "visible")) void refresh();
+        if (state.phase === "checking") await new Promise<void>((done) => reconnects.add(done));
+        return state.phase === "visible" && !inbox?.signal.aborted;
+      } finally {
+        connection?.signal.removeEventListener("abort", disconnected);
+      }
     },
-    refreshCandidates: () => refreshCandidates(false),
     receive(this: void, message?: ServerMessage) {
-      if (!message) return refresh();
+      if (!message) return state.failed ? refreshCandidates() : refresh();
       if (message.topic !== "inbox" || message.type !== "changed") return;
       const { project_ids, conversation_ids, issue_ids } = message.payload;
       if (
@@ -322,7 +354,7 @@ export function createWorkspaceStore({
         message.payload.membership_changed === false
       )
         return;
-      return project_ids.length ? refresh() : refreshCandidates();
+      return project_ids.length && !state.failed ? refresh() : refreshCandidates();
     },
     create(name: string) {
       const key = name.trim();

@@ -127,6 +127,8 @@ export class WsHub {
       const subscription = { after: message.after ?? 0 };
       connection.topics.set(message.topic, subscription);
       this.replay(client, message.topic, subscription);
+      if (message.topic === "inbox" && message.ack)
+        this.send(client, { topic: "inbox", seq: ++this.seq, type: "subscribed", payload: {} });
       if (message.topic === "app")
         this.send(client, {
           topic: "app",

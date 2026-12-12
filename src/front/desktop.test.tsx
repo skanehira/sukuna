@@ -16,6 +16,14 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
+function pauseResponse() {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { release, pending };
+}
+
 async function setup() {
   const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   const { workspaceFixture } = await import("../test/workspace-fixture").finally(() =>
@@ -28,15 +36,23 @@ async function setup() {
     "WebSocket",
     class {
       onopen = null;
-      onmessage = null;
+      onmessage: RealtimeSocket["onmessage"] = null;
       onclose = null;
       onerror = null;
       sent: string[] = [];
+      client = {
+        bufferedAmount: 0,
+        send: (data: string) => this.onmessage?.({ data }),
+        close: () => this.close(),
+      };
       send(frame: string) {
         this.sent.push(frame);
+        const message = JSON.parse(frame);
+        if (message.topic === "inbox") f.hub.receive(this.client, message);
       }
       close = vi.fn();
       constructor() {
+        f.hub.add(this.client);
         sockets.push(this);
       }
     },
@@ -48,12 +64,9 @@ async function setup() {
   }));
   const request = vi.fn(f.request);
   function pause(path: string) {
-    let release!: () => void;
-    const wait = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { release, pending } = pauseResponse();
     request.mockImplementation(async (url, init) => {
-      if (url === path) await wait;
+      if (url === path) await pending;
       return f.request(url, init);
     });
     return release;
@@ -129,6 +142,129 @@ it.each(["初回接続", "初回の接続前に切断して再接続"])(
     expect(next.sent).toEqual([]);
   },
 );
+
+it("購読要求の配送が遅れても受付まで画面を止め、配信前に移ったプロジェクトの料金を戻さない", async () => {
+  const f = await setup();
+  f.seedUsage();
+  f.move("q", f.work);
+  await f.open("/usage");
+  const usage = screen.getByRole("listbox", { name: "利用量" });
+  expect(within(usage).getByRole("option", { name: /注文/ })).toBeVisible();
+  const socket = f.socket();
+  const deliver = socket.send.bind(socket);
+  const pending: string[] = [];
+  vi.spyOn(socket, "send").mockImplementation((data) => {
+    pending.push(data);
+  });
+  f.request.mockClear();
+  await f.connect();
+  f.move("q", f.personal);
+  await act(async () => f.hub.inbox([], [], ["q"]));
+  expect(f.request.mock.calls.filter(([url]) => url === "/api/workspaces")).toHaveLength(1);
+  expect(screen.queryAllByRole("option")).toEqual([]);
+  expect(document.getElementById("root")).toHaveAttribute("inert");
+  await act(async () => pending.splice(0).forEach(deliver));
+  expect(screen.getByRole("option", { name: "直近 7 日に AI は動いていません" })).toBeVisible();
+  expect(screen.queryAllByRole("option", { name: /注文/ })).toEqual([]);
+});
+
+it("購読の受付待ちで切断したら選択と再試行を出し、遅れて届いた受付を無視する", async () => {
+  const f = await setup();
+  await f.open("/usage");
+  const socket = f.socket();
+  const deliver = socket.send.bind(socket);
+  const send = vi.spyOn(socket, "send").mockImplementationOnce(() => {});
+  await f.connect();
+  await act(async () => socket.onclose?.());
+  expect(screen.getByRole("button", { name: "再試行" })).toBeVisible();
+  await act(async () => deliver(send.mock.calls[0]![0]));
+  expect(screen.getByRole("button", { name: "個人" })).toBeVisible();
+  expect(screen.queryAllByRole("option")).toEqual([]);
+});
+
+it("購読の受付が届かなければ ping が届いても待ちを打ち切り、再試行を案内する", async () => {
+  const f = await setup();
+  await f.open("/usage");
+  vi.useFakeTimers();
+  vi.spyOn(f.socket(), "send").mockImplementationOnce(() => {});
+  await f.connect();
+  await act(async () => {
+    for (let i = 0; i < 2; i++) {
+      await vi.advanceTimersByTimeAsync(20000);
+      f.hub.ping();
+    }
+  });
+  expect(document.getElementById("root")).toHaveAttribute("inert");
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByRole("button", { name: "再試行" })).toBeVisible();
+});
+
+it("初回接続で購読前に移ったプロジェクトは、購読後の確認中も失敗後も利用量に出さず再試行できる", async () => {
+  const f = await setup();
+  f.seedUsage();
+  f.move("q", f.work);
+  await f.open("/usage");
+  const usage = screen.getByRole("listbox", { name: "利用量" });
+  expect(within(usage).getByRole("option", { name: /注文/ })).toBeVisible();
+  const socket = f.socket();
+  const { release, pending } = pauseResponse();
+  let read = 0;
+  f.request.mockImplementation(async (url, init) => {
+    if (url === "/api/workspaces") {
+      if (++read === 1) {
+        const before = await f.requestApi(url, init);
+        f.move("q", f.personal);
+        return before;
+      }
+      if (read === 2) {
+        await pending;
+        return new Response(null, { status: 503 });
+      }
+    }
+    return f.requestApi(url, init);
+  });
+  await f.connect();
+  expect(screen.queryAllByRole("option")).toEqual([]);
+  expect(document.activeElement).toBe(document.body);
+  expect(socket.sent.map((frame) => JSON.parse(frame))).toEqual([
+    { op: "subscribe", topic: "inbox", ack: true },
+  ]);
+  await act(async () => release());
+  expect(usage).not.toBeInTheDocument();
+  await f.connect();
+  expect(screen.getByRole("button", { name: "個人" })).toBeVisible();
+  await act(async () => screen.getByRole("button", { name: "再試行" }).click());
+  expect(screen.getByRole("option", { name: "直近 7 日に AI は動いていません" })).toBeVisible();
+});
+
+it("再接続の購読直後に所属の変更を受けたら、遅れた確認で移動前の利用量を戻さない", async () => {
+  const f = await setup();
+  f.seedUsage();
+  f.move("q", f.work);
+  await f.open("/usage");
+  await f.connect();
+  vi.useFakeTimers();
+  f.socket().onclose?.();
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  vi.useRealTimers();
+  const socket = f.socket();
+  let read = 0;
+  const { release, pending } = pauseResponse();
+  f.request.mockImplementation(async (url, init) => {
+    const response = await f.requestApi(url, init);
+    if (url === "/api/workspaces" && ++read === 2) await pending;
+    return response;
+  });
+  await f.connect();
+  f.move("q", f.personal);
+  await f.change();
+  expect(screen.getByRole("option", { name: "直近 7 日に AI は動いていません" })).toBeVisible();
+  await act(async () => release());
+  expect(screen.queryAllByRole("option", { name: /注文/ })).toEqual([]);
+  expect(socket.sent.map((frame) => JSON.parse(frame))).toEqual([
+    { op: "subscribe", topic: "inbox", ack: true },
+  ]);
+});
 
 it("所属を再確認している間は古い行とフォーカスを外し、所属が同じときだけ元の操作に戻す", async () => {
   const f = await setup();
@@ -313,6 +449,23 @@ it("設定の復元を待つ間に表示先の作成を始めたら、作成中�
   expect(screen.getByRole("option", { name: "プロジェクト 予約" })).toBeVisible();
   expect(name).toHaveFocus();
   expect(name).toHaveValue("読書");
+});
+
+it("登録先の確定前にツリーで設定を選ぶと、所属の再確認後も Enter で設定を開ける", async () => {
+  const f = await setup();
+  f.move("q", f.work);
+  await f.open("/usage");
+  await f.connect();
+  const tree = () => screen.getByRole("listbox", { name: "sukuna" });
+  fireEvent.mouseDown(within(tree()).getByRole("option", { name: /プロジェクトを登録する/ }));
+  await act(async () => press(tree(), "<CR>"));
+  expect(screen.getByRole("button", { name: "登録先のワークスペース" })).toHaveFocus();
+  fireEvent.mouseDown(within(tree()).getByRole("option", { name: /設定/ }));
+  f.move("q", f.personal);
+  await f.change();
+  expect(tree()).toHaveFocus();
+  await act(async () => press(tree(), "<CR>"));
+  expect(location.pathname).toBe("/settings");
 });
 
 it("利用量に戻って登録先を選び直す途中で再集計されても、候補の操作を続けられる", async () => {

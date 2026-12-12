@@ -33,6 +33,7 @@ export type PastedImage = { id: string; url: string };
 export type PromptSpec = {
   label: string;
   registration?: (editor: ReactNode) => ReactNode;
+  focusEditorOnOpen?: () => boolean;
   tab?(backwards: boolean): void;
   target: string;
   verb: string;
@@ -1698,6 +1699,15 @@ export class BufferController {
       ...(info?.id ? { id: info.id } : {}),
       ...(info?.seq === undefined ? {} : { seq: info.seq }),
       ...(info?.seqLine === undefined ? {} : { seqLine: info.seqLine }),
+    });
+  }
+  restoreRowOnOpen(side: "main" | "tree", id: string): void {
+    this.restoration = this.pendingJump({
+      window: side,
+      url: this.options.url ?? "/",
+      entry: this.options.entry,
+      id,
+      line: 0,
     });
   }
   private pendingJump(jump: Jump): PendingJump | null {

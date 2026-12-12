@@ -641,6 +641,32 @@ it("所属から別のプロジェクトが外れたら Vim の検索履歴を�
   expect(recall()).toBe("");
 });
 
+it("登録先の初回確定前に一覧を操作して戻っても、選んだらパスの入力に移る", async () => {
+  const { controller, view } = await setup();
+  view.rerender(<Layout controller={controller} tree={<div>ツリー</div>} main={board} />);
+  act(() => controller.options.workspace?.register());
+  act(() => screen.getByLabelText("一覧のボード").focus());
+  const target = screen.getByRole("button", { name: "登録先のワークスペース" });
+  act(() => target.focus());
+  fireEvent.click(target);
+  await act(async () => screen.getByRole("button", { name: "個人" }).click());
+  expect(screen.getByRole("textbox", { name: "プロジェクトのパス" })).toHaveFocus();
+});
+
+it("登録ボタンへ Tab で移ったまま別のプロジェクトが外れても、登録ボタンに戻る", async () => {
+  const { controller, drop } = await reloadingForm();
+  act(() => controller().options.workspace?.register());
+  const target = screen.getByRole("button", { name: "登録先のワークスペース" });
+  await act(async () => fireEvent.keyDown(target, { key: "Enter" }));
+  await act(async () => controller().replacePromptText("/work/new"));
+  const submit = () => screen.getByRole("button", { name: "登録する" });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "プロジェクトのパス" }), { key: "Tab" });
+  expect(submit()).toHaveFocus();
+  await drop("q");
+  expect(submit()).toHaveFocus();
+  expect(screen.getByRole("status").textContent).toBe("INSERT表示中 仕事");
+});
+
 it("登録先を確定した後は、表示先の選択を取り消すと直前に操作した登録先ボタンへ戻る", async () => {
   const { controller } = await setup();
   act(() => controller.options.workspace?.register());
@@ -666,4 +692,72 @@ it("登録先を確定した後に別のプロジェクトが外れても、選�
   act(() => controller().focus("main"));
   await drop("p");
   expect(screen.getByLabelText("一覧のボード")).toHaveFocus();
+});
+
+it("登録先で確定前に移動した候補は、再表示されても同じ候補のまま確定してパスへ移る", async () => {
+  const { controller, drop, spaces } = await reloadingForm();
+  act(() => controller().options.workspace?.register());
+  const target = () => screen.getByRole("button", { name: "登録先のワークスペース" });
+  fireEvent.keyDown(target(), { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("button", { pressed: true }), { key: "j" });
+  spaces.splice(1, 0, { id: "c", name: "読書会", projectIds: [] });
+  await drop("q");
+  expect(target().textContent).toBe("仕事");
+  const personal = screen.getByRole("button", { name: "個人" });
+  expect(personal).toHaveFocus();
+  await act(async () => personal.click());
+  expect(target().textContent).toBe("個人");
+  expect(screen.getByRole("textbox", { name: "プロジェクトのパス" })).toHaveFocus();
+  fireEvent.click(target());
+  fireEvent.keyDown(screen.getByRole("button", { pressed: true }), { key: "k" });
+  spaces.splice(1, 1);
+  await drop("p");
+  expect(screen.getByRole("button", { name: "個人" })).toHaveFocus();
+});
+
+it("表示先の作成を開くボタンに戻り、作成欄のキャンセルも再表示後にそのまま押せる", async () => {
+  const { controller, drop } = await reloadingForm();
+  act(() => controller().options.workspace?.register());
+  const menu = () => screen.getByRole("button", { name: "ワークスペース" });
+  fireEvent.click(menu());
+  fireEvent.keyDown(screen.getByRole("button", { pressed: true }), { key: "k" });
+  await drop("q");
+  const create = screen.getByRole("button", { name: "ワークスペースを作成" });
+  expect(create).toHaveFocus();
+  fireEvent.click(create);
+  const cancel = () => screen.getByRole("button", { name: "キャンセル" });
+  act(() => cancel().focus());
+  await drop("p");
+  expect(cancel()).toHaveFocus();
+  fireEvent.click(cancel());
+  expect(screen.getByRole("button", { name: "仕事" })).toHaveFocus();
+});
+
+it("登録先を選び直すときは再表示後も作成ボタンに戻り、作成するとパスの編集に戻る", async () => {
+  const { controller, drop } = await reloadingForm();
+  act(() => controller().options.workspace?.register());
+  const target = () => screen.getByRole("button", { name: "登録先のワークスペース" });
+  await act(async () => fireEvent.keyDown(target(), { key: "Enter" }));
+  fireEvent.click(target());
+  fireEvent.click(screen.getByRole("button", { name: "ワークスペースを作成" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "名前" }), { target: { value: "読書会" } });
+  const save = () => screen.getByRole("button", { name: "作成" });
+  act(() => save().focus());
+  await drop("q");
+  expect(save()).toHaveFocus();
+  await act(async () => save().click());
+  expect(target().textContent).toBe("読書会");
+  expect(screen.getByRole("textbox", { name: "プロジェクトのパス" })).toHaveFocus();
+});
+
+it("表示先の候補を復元してから一覧を操作したら、未確定の登録先に引き戻さない", async () => {
+  const { controller, drop } = await reloadingForm(undefined, board);
+  act(() => controller().options.workspace?.register());
+  fireEvent.click(screen.getByRole("button", { name: "ワークスペース" }));
+  fireEvent.keyDown(screen.getByRole("button", { pressed: true }), { key: "j" });
+  await drop("q");
+  expect(screen.getByRole("button", { name: "個人" })).toHaveFocus();
+  const main = screen.getByLabelText("一覧のボード");
+  act(() => main.focus());
+  expect(main).toHaveFocus();
 });

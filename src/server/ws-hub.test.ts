@@ -267,3 +267,29 @@ it("所属が変わらない端末や設定の変更を inbox に明示する", 
     },
   ]);
 });
+
+it("購読の受付は要求した接続だけに返し、応答を受けた瞬間の所属変更もその接続へ届ける", () => {
+  const hub = new WsHub(database.sqlite);
+  const waiting = client();
+  const active = client();
+  hub.add(waiting.socket);
+  hub.receive(waiting.socket, { op: "subscribe", topic: "inbox" });
+  active.socket.send = (data) => {
+    const message: ServerMessage = JSON.parse(data);
+    active.sent.push(message);
+    if (message.type === "subscribed") hub.inbox([], [], ["p"]);
+  };
+  hub.add(active.socket);
+  hub.receive(active.socket, { op: "subscribe", topic: "inbox", ack: true });
+  const change = {
+    topic: "inbox",
+    seq: 2,
+    type: "changed",
+    payload: { conversation_ids: [], issue_ids: [], project_ids: ["p"] },
+  };
+  expect(active.sent).toEqual([
+    { topic: "inbox", seq: 1, type: "subscribed", payload: {} },
+    change,
+  ]);
+  expect(waiting.sent).toEqual([change]);
+});

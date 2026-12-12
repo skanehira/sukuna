@@ -247,6 +247,31 @@ it("再接続中に対象を確かめ直し、同じ所属なら編集中の画�
   expect(screens.at(-1)).toEqual({ space: a, url: "/", reset: true });
 });
 
+it("購読後の会話の所属確認中に切断したら再試行を出し、遅い応答で選び直した先を変えない", async () => {
+  const { store, contains, screens } = fixture();
+  await store.open("/conversations/ok");
+  const listening = deferredResult<void>();
+  const late = deferredResult<boolean>();
+  const connection = new AbortController();
+  const checking = store.reconnect(async () => true, {
+    signal: connection.signal,
+    subscribe: async () => {
+      contains.mockImplementationOnce(() => {
+        listening.resolve();
+        return late.promise;
+      });
+      return true;
+    },
+  });
+  await listening.promise;
+  connection.abort();
+  expect(store.snapshot().failed).toBe(true);
+  await store.select("B");
+  late.resolve(true);
+  expect(await checking).toBe(false);
+  expect(screens.at(-1)).toEqual({ space: b, url: "/", reset: true });
+});
+
 it("再接続の途中で履歴を戻すと、古い確認の完了後も新しい所属を確認するまで接続を再開しない", async () => {
   const { store, list, screens, suspend, resume } = fixture();
   await store.open("/");
@@ -348,3 +373,53 @@ it.each(["成功", "失敗"])(
     expect([selection(), store.snapshot().failed, screens.at(-1)]).toEqual(["B", true, null]);
   },
 );
+
+it("購読受付を待つ間に履歴を戻ったら、購読を重ねず受付後の所属で移動先を確認する", async () => {
+  const { store, list, resume, screens } = fixture();
+  await store.open("/");
+  const started = deferredResult<void>();
+  const accepted = deferredResult<boolean>();
+  const subscribe = vi.fn(() => {
+    started.resolve();
+    return accepted.promise;
+  });
+  const checking = store.reconnect(async () => true, {
+    signal: new AbortController().signal,
+    subscribe,
+  });
+  await started.promise;
+  const show = vi.fn();
+  const navigating = store.navigate("/projects/p", show, { workspaceId: "A" });
+  const emptied = { ...a, projectIds: [] };
+  list.mockResolvedValue([emptied, { ...b, projectIds: ["p"] }]);
+  accepted.resolve(true);
+  await Promise.all([checking, navigating]);
+  expect([subscribe.mock.calls, show.mock.calls, resume.mock.calls, screens.at(-1)]).toEqual([
+    [[]],
+    [],
+    [[]],
+    { space: emptied, url: "/", reset: true, revision: 1 },
+  ]);
+});
+
+it("接続先の確認中に履歴を戻し、購読の受付前に切断しても、元の画面を出さず再試行を案内する", async () => {
+  const { store, screens } = fixture();
+  await store.open("/");
+  const connection = new AbortController();
+  const started = deferredResult<void>();
+  const checking = store.reconnect(async () => true, {
+    signal: connection.signal,
+    subscribe: () =>
+      new Promise<boolean>((resolve) => {
+        connection.signal.addEventListener("abort", () => resolve(false));
+        started.resolve();
+      }),
+  });
+  const show = vi.fn();
+  const navigating = store.navigate("/projects/p", show, { workspaceId: "A" });
+  await started.promise;
+  connection.abort();
+  await navigating;
+  expect([store.snapshot().failed, screens.at(-1), show.mock.calls]).toEqual([true, null, []]);
+  expect(await checking).toBe(false);
+});

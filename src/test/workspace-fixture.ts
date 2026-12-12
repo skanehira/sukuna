@@ -70,6 +70,7 @@ export function workspaceFixture() {
     work,
     personal,
     other,
+    hub,
     request: (path: string, init?: RequestInit) =>
       app.request(path, init, incomingWith("127.0.0.1", 1)),
     move(id: string, destination: string) {

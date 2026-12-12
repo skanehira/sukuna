@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import { join } from "node:path";
 import type { Snapshot, Draft, DraftRequest } from "../src/front/lib/conversation/types";
 import { databasePath } from "./database-path";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 const project = "history-e2e-project";
@@ -87,6 +88,7 @@ for (const { side, scenario } of cases) {
     let socket: WebSocketRoute | undefined;
     let reconnected = () => {};
     await page.routeWebSocket("**/ws", (ws) => {
+      forwardInboxSubscription(ws);
       socket = ws;
       reconnected();
     });

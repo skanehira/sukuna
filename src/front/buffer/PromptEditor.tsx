@@ -537,7 +537,13 @@ export function PromptEditor({
     ready = true;
     Vim.handleKey(cm, "a", "user");
     view.dispatch({ selection: { anchor: view.state.doc.length } });
-    if (!controller.snapshot().workspaceMode && controller.snapshot().active === "prompt")
+    const { active, workspaceMode, workspaceMenu } = controller.snapshot();
+    if (
+      active === "prompt" &&
+      !workspaceMode &&
+      !workspaceMenu &&
+      spec.focusEditorOnOpen?.() !== false
+    )
       controller.focus("prompt");
     return () => {
       destroyed = true;

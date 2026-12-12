@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Snapshot } from "../src/front/lib/conversation/types";
 import type { ClosingSummary } from "../src/shared/lifecycle";
 import { capture } from "./evidence";
+import { forwardInboxSubscription } from "./fixture-socket";
 
 test.use({ viewport: { width: Number(process.env.UI_VIEWPORT_WIDTH ?? 1440), height: 900 } });
 
@@ -68,7 +69,7 @@ test("残りのある会話で閉じる前の確認を n でやめて指示を�
       runningThreads: [],
     },
   };
-  await page.routeWebSocket("**/ws", () => {});
+  await page.routeWebSocket("**/ws", forwardInboxSubscription);
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {

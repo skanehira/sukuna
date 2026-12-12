@@ -371,9 +371,12 @@ function startDesktop(
       inbox,
       files: createFilesApi(request),
       projectFiles: createFilesApi(request, "projects"),
-      verifyConnection: async (signal) => {
+      verifyConnection: async (signal): Promise<boolean> => {
         const verify = () => restoreConnection.verify(signal, buildCheck.observe);
-        const verified = await workspaces.reconnect(verify);
+        const verified = await workspaces.reconnect(verify, {
+          signal,
+          subscribe: () => conversations.subscribeInboxDuringCheck(signal, workspaces.receive),
+        });
         return verified && running && !signal.aborted;
       },
       recap: { api: createRecapApi(request), storage: window.sessionStorage },
@@ -524,7 +527,6 @@ function startDesktop(
   const stopStatusLine = statusLine.start();
   const stopMembership = conversations.subscribeChanges("inbox", (message) => {
     if (message) void workspaces.receive(message);
-    else void workspaces.refreshCandidates();
   });
   const stopProjects = workspaces.subscribe(() => {
     const selected = workspaces.snapshot().selected;

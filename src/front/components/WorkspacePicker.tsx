@@ -35,13 +35,13 @@ function WorkspaceName({ name, index }: { name: string; index: number }) {
     </span>
   );
 }
-const focus = (element: HTMLElement | null) => {
-  element?.focus();
-};
+type PickerControl = `workspace:${string}` | "create" | "name" | "cancel" | "submit";
 type Creation = { text: string; error: string; saving: boolean };
 
 function createNameForm() {
   let input: Creation | null = null;
+  let focused: PickerControl | undefined;
+  let restore: PickerControl | undefined;
   const listeners = new Set<() => void>();
   function set(next: Creation | null) {
     input = next;
@@ -49,13 +49,45 @@ function createNameForm() {
   }
   return {
     snapshot: () => input,
+    control(id: PickerControl) {
+      return {
+        "data-workspace-control": id,
+        onFocus: () => {
+          focused = id;
+        },
+      };
+    },
+    transferring: () => restore !== undefined,
+    preserveFocus() {
+      restore = focused;
+    },
+    focusMenu(this: void, group: HTMLDivElement | null) {
+      if (!group) return;
+      const { activeElement, body } = group.ownerDocument;
+      const previous = restore;
+      restore = undefined;
+      if (group.contains(activeElement) || (previous && activeElement !== body)) return;
+      const controls = Array.from(
+        group.querySelectorAll<HTMLElement>("[data-workspace-control]:enabled"),
+      );
+      const target = controls.find((item) => item.dataset.workspaceControl === previous);
+      (
+        target ??
+        controls.find((item) => item.matches("[aria-pressed=true]")) ??
+        controls[0]
+      )?.focus();
+    },
     subscribe(this: void, listener: () => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
     },
-    close: () => set(null),
+    close: () => {
+      focused = undefined;
+      restore = undefined;
+      set(null);
+    },
     edit: (text: string) => set({ text, error: "", saving: false }),
     async submit(store: WorkspaceStore, choose: (space: Workspace) => void) {
       if (!input || input.saving) return;
@@ -177,7 +209,12 @@ function WorkspacePicker({
         if (register || open) controller?.update({ workspaceMode: creating ? "INSERT" : "NORMAL" });
       }}
       onBlur={(event) => {
-        if (!event.relatedTarget || event.currentTarget.contains(event.relatedTarget)) return;
+        if (
+          form.transferring() ||
+          !event.relatedTarget ||
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
         if (open && !saving) {
           form.close();
           change(false, false);
@@ -225,6 +262,8 @@ function WorkspacePicker({
       </button>
       {open ? (
         <div
+          key={creating ? "form" : "choices"}
+          ref={form.focusMenu}
           role="group"
           aria-label="ワークスペースの候補"
           className={`absolute left-0 z-50 w-full rounded-lg border border-line bg-surface p-1.5 shadow-lg ${register ? "bottom-full mb-2" : "top-full mt-1"}`}
@@ -241,7 +280,7 @@ function WorkspacePicker({
               <label className="text-xs text-muted">
                 名前
                 <input
-                  ref={focus}
+                  {...form.control("name")}
                   className="mt-1 w-full rounded border border-line px-2 py-1.5 text-sm text-ink"
                   disabled={saving}
                   value={creating.text}
@@ -257,6 +296,7 @@ function WorkspacePicker({
               ) : null}
               <div className="flex justify-end gap-2">
                 <button
+                  {...form.control("cancel")}
                   disabled={saving}
                   className="rounded-md border border-line px-2 py-1"
                   type="button"
@@ -265,6 +305,7 @@ function WorkspacePicker({
                   キャンセル
                 </button>
                 <button
+                  {...form.control("submit")}
                   disabled={saving}
                   className="rounded-md bg-accent px-3 py-1 font-bold text-white"
                 >
@@ -281,7 +322,7 @@ function WorkspacePicker({
                     <button
                       key={space.id}
                       type="button"
-                      ref={active || (!selected && index === 0) ? focus : undefined}
+                      {...form.control(`workspace:${space.id}`)}
                       aria-pressed={active}
                       aria-label={space.name}
                       className={`flex h-9 w-full items-center justify-between rounded px-2 focus-visible:outline-offset-[-2px] ${active ? "bg-indigo-50 font-bold text-accent" : "hover:bg-raised"}`}
@@ -294,6 +335,7 @@ function WorkspacePicker({
                 })}
               </div>
               <button
+                {...form.control("create")}
                 type="button"
                 className="mt-1 w-full border-t border-line px-1 pt-2 pb-1 text-left font-bold text-accent"
                 onClick={() => {
@@ -398,7 +440,8 @@ type RegistrationDraft = {
   target?: Workspace;
   saving: boolean;
   choosing: boolean;
-  focus?: "target" | "main" | "tree";
+  focus?: "target" | "main" | "tree" | "submit";
+  rowId?: string;
 };
 
 export type WorkspaceInputs = {
@@ -416,6 +459,7 @@ export function registerWorkspaceControls(
 ) {
   const menu = inputs?.menu ?? createNameForm();
   let registration: RegistrationDraft | undefined;
+  let submitFocused = false;
   const savingNotice = "登録か移動の保存中です。保存後にもう一度お試しください。";
   function register(previous?: RegistrationDraft) {
     if (!previous && store.saving()) {
@@ -429,6 +473,7 @@ export function registerWorkspaceControls(
       path: "",
       saving: false,
       choosing: false,
+      focus: "target",
     };
     draft.controller = controller;
     const button = { current: null as HTMLButtonElement | null };
@@ -441,6 +486,7 @@ export function registerWorkspaceControls(
       discardOnClose: true,
       initialText: draft.path,
       completion: createPathCompletion(api.pathCandidates),
+      focusEditorOnOpen: () => !submit.current?.matches(":focus"),
       tab(backwards) {
         if (backwards || submit.current?.disabled) button.current?.focus();
         else submit.current?.focus();
@@ -452,7 +498,10 @@ export function registerWorkspaceControls(
           store={store}
           target={draft.target ?? current}
           confirmed={!!draft.target}
-          focusTarget={draft.focus === "target"}
+          initialFocus={draft.focus}
+          submitFocus={(focused) => {
+            submitFocused = focused;
+          }}
           button={button}
           submit={submit}
           saving={draft.saving}
@@ -469,7 +518,7 @@ export function registerWorkspaceControls(
             draft.choosing = false;
             draft.target = space;
             if (!active.snapshot().workspaceMenu) {
-              active.update({ workspaceMode: undefined });
+              active.update({ workspaceMode: undefined, active: "prompt" });
               if (confirmed) active.focus("prompt", true);
             }
           }}
@@ -516,7 +565,12 @@ export function registerWorkspaceControls(
     registration = draft;
     if (draft.choosing || draft.focus === "target")
       controller.update({ workspaceMode: draft.form.snapshot() ? "INSERT" : "NORMAL" });
-    else if (draft.focus) controller.update({ active: draft.focus, mode: "NORMAL" });
+    else if (draft.focus === "main" || draft.focus === "tree") {
+      const active =
+        draft.focus === "tree" && !controller.snapshot().treeOpen ? "main" : draft.focus;
+      controller.update({ active, mode: "NORMAL" });
+      if (active === draft.focus && draft.rowId) controller.restoreRowOnOpen(active, draft.rowId);
+    }
   }
   controller.options.workspace = {
     name: store.snapshot().selected?.name ?? "",
@@ -569,20 +623,22 @@ export function registerWorkspaceControls(
   function take(): WorkspaceInputs {
     transferring = true;
     const draft = registration;
+    const { active, workspaceMode, workspaceMenu } = controller.snapshot();
+    if (workspaceMenu) menu.preserveFocus();
     if (draft) {
-      const { active, workspaceMode, workspaceMenu } = controller.snapshot();
-      draft.focus =
-        !workspaceMenu && workspaceMode
-          ? "target"
-          : active === "main" || active === "tree"
-            ? active
-            : undefined;
+      if (draft.choosing && !workspaceMenu) draft.form.preserveFocus();
+      if (!workspaceMenu && workspaceMode) draft.focus = "target";
+      else if (active === "main" || active === "tree") {
+        draft.focus = active;
+        draft.rowId = controller.currentLine(active)?.id;
+      } else if (!draft.target) draft.focus = "target";
+      else draft.focus = submitFocused ? "submit" : undefined;
       controller.flushPrompt();
       draft.path = controller.promptText();
       draft.controller = undefined;
       registration = undefined;
     }
-    return { menu: controller.snapshot().workspaceMenu ? menu : undefined, registration: draft };
+    return { menu: workspaceMenu ? menu : undefined, registration: draft };
   }
   return Object.assign(stop, { take });
 }
@@ -596,7 +652,8 @@ function Registration({
   target,
   choose,
   confirmed,
-  focusTarget,
+  initialFocus,
+  submitFocus,
   button,
   submit,
   saving,
@@ -610,20 +667,26 @@ function Registration({
   target: Workspace;
   choose: (space: Workspace) => void;
   confirmed: boolean;
-  focusTarget: boolean;
+  initialFocus: RegistrationDraft["focus"];
+  submitFocus: (focused: boolean) => void;
   button: React.RefObject<HTMLButtonElement | null>;
   submit: React.RefObject<HTMLButtonElement | null>;
   saving: boolean;
   choosing: (value: boolean) => void;
 }) {
-  const initial = useRef(!open && (!confirmed || focusTarget));
+  const initial = useRef(open || controller.snapshot().workspaceMenu ? undefined : initialFocus);
   return (
     <div
       className="mx-2 mb-2 flex shrink-0 items-start gap-3 rounded-lg border border-line bg-ground p-3 shadow-md"
+      onFocusCapture={(event: React.FocusEvent<HTMLElement>) =>
+        submitFocus(event.target === submit.current)
+      }
       ref={(host) => {
         if (host && initial.current && !open && !controller.snapshot().workspaceMenu) {
-          button.current?.focus();
-          initial.current = false;
+          const focus = initial.current;
+          initial.current = undefined;
+          if (focus === "target") button.current?.focus();
+          if (focus === "submit" && !submit.current?.disabled) submit.current?.focus();
         }
         if (host && !confirmed)
           return controller.registerPromptFocus(() => button.current?.focus());
