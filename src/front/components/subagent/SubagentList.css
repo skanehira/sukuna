@@ -1,0 +1,143 @@
+.subagent-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.subagent-subject {
+  border-left: 1px solid var(--color-line);
+  padding-left: 12px;
+  font-size: 13px;
+}
+
+.subagent-grid {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 56px 92px;
+  gap: 12px;
+  align-items: center;
+  min-height: 34px;
+  white-space: nowrap;
+}
+
+.subagent-columns {
+  min-height: 28px;
+}
+
+.subagent-status {
+  grid-area: 1 / 1;
+  gap: 6px;
+}
+
+.subagent-count {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.subagent-label,
+.subagent-wrench {
+  display: none;
+}
+
+[role="option"]:has(.subagent-grid) {
+  border-radius: 0;
+}
+
+@container (width < 31rem) {
+  div:has(> h2 > .subagent-title) {
+    min-height: 60px;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .subagent-title {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 8px;
+  }
+
+  .subagent-subject {
+    grid-column: 1 / -1;
+    border: none;
+    padding: 0;
+    font-size: 12px;
+  }
+
+  .subagent-columns {
+    display: none;
+  }
+
+  .subagent-grid {
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    gap: 2px 8px;
+    padding-block: 6px 7px;
+    font-size: 12px;
+    line-height: 21px;
+  }
+
+  .subagent-name {
+    grid-area: 1 / 1 / 2 / -1;
+  }
+
+  .subagent-status {
+    grid-area: 2 / 1;
+  }
+
+  .subagent-count {
+    text-align: left;
+  }
+
+  .subagent-label {
+    display: inline;
+  }
+
+  .subagent-grid time::before {
+    content: "開始 ";
+  }
+
+  [role="option"]:has(.subagent-grid) {
+    border-bottom: 1px solid var(--color-line);
+  }
+}
+
+@container (width < 21rem) {
+  div:has(> h2 > .subagent-title) {
+    gap: 4px;
+  }
+
+  .subagent-actions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
+  .subagent-actions button {
+    padding-inline: 2px;
+  }
+
+  .subagent-grid {
+    grid-template-columns: 68px minmax(0, 1fr) auto;
+    column-gap: 4px;
+  }
+
+  .subagent-status {
+    gap: 4px;
+  }
+
+  .subagent-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .subagent-wrench {
+    display: inline-block;
+    margin-right: 3px;
+    vertical-align: middle;
+  }
+
+  .subagent-grid time::before {
+    content: none;
+  }
+}

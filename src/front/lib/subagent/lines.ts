@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { formatTurnElapsed } from "../../../shared/activity/stage";
 import {
   isLaunchTool,
@@ -34,20 +35,19 @@ const ENDED: Partial<Record<SubagentStatus, string>> = {
 export function statusWord(status: SubagentStatus): string {
   return STATUS[status].word;
 }
-const TONE_CLASS: Record<Tone, string> = {
-  wait: "text-wait",
-  doing: "text-doing",
-  done: "text-done",
-  muted: "text-muted",
+export const subagentColumns: ColumnDef[] = [{ name: "subagent-head", widths: [4, 0] }];
+
+export type SubagentListRow = {
+  depth: number;
+  status: SubagentStatus;
+  tone: Tone;
+  name: ReactNode;
+  word: ReactNode;
+  tools: ReactNode;
+  count: ReactNode;
+  time: ReactNode;
+  started: string;
 };
-export const subagentColumns: ColumnDef[] = [
-  ...(["wait", "doing", "done", "muted"] as const).map((tone): ColumnDef => ({
-    name: `subagent-${tone}`,
-    widths: [0, 0, 0, 0],
-    classes: ["", TONE_CLASS[tone], "", ""],
-  })),
-  { name: "subagent-head", widths: [4, 0] },
-];
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
@@ -65,6 +65,7 @@ export function subagentListLines(
   agents: readonly Subagent<SubagentEvent>[],
   now: number,
   open: (agent: Subagent<SubagentEvent>) => void,
+  render: (row: SubagentListRow) => ReactNode,
 ): LineInfo[] {
   if (!agents.length)
     return [
@@ -73,18 +74,30 @@ export function subagentListLines(
     ];
   return agents.map((agent) => {
     const { word, tone } = STATUS[agent.status];
-    const cols = [
-      `${"  ".repeat(agent.depth)}${agent.description}`,
-      word,
-      `ツール ${agent.toolUses} 回`,
-      startTime(agent.startedAt, now),
-    ];
+    const indent = "  ".repeat(agent.depth);
+    const name = agent.description;
+    const tools = "ツール ";
+    const count = `${agent.toolUses} 回`;
+    const time = startTime(agent.startedAt, now);
+    const wordAt = indent.length + name.length + 2;
+    const toolsAt = wordAt + word.length + 2;
+    const countAt = toolsAt + tools.length;
     return {
       kind: "row",
       id: `subagent:${agent.id}`,
-      text: cols.join("  "),
-      cols,
-      colDef: `subagent-${tone}`,
+      text: `${indent}${name}  ${word}  ${tools}${count}  ${time}`,
+      node: (mark) =>
+        render({
+          depth: agent.depth,
+          status: agent.status,
+          tone,
+          name: mark(name, indent.length),
+          word: mark(word, wordAt),
+          tools: mark(tools, toolsAt),
+          count: mark(count, countAt),
+          time: mark(time, countAt + count.length + 2),
+          started: time,
+        }),
       open: () => open(agent),
     };
   });

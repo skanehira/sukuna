@@ -43,7 +43,7 @@ export type ItemSource = {
   ready: boolean;
   placement?: { id: string };
   missingCursorTarget?: string;
-  initialPosition?: { line: number };
+  initialPosition?: { line: number; pending?: boolean };
 };
 
 export type ItemEnv = {
@@ -51,6 +51,7 @@ export type ItemEnv = {
   side: string;
   view: string;
   rowHeight: number;
+  keepRowHeights: boolean;
   temporary: boolean;
   followTail: boolean;
   posKey: () => string;
@@ -81,7 +82,7 @@ export class ItemModel {
   private linesVersion = 0;
   private source: { lines: LineInfo[]; ready: boolean };
   private placed: { id: string } | undefined;
-  private initialPlaced = false;
+  private initialPlacement: "waiting" | "measuring" | "done" = "waiting";
   private registered = false;
   private latest: ItemSource | null = null;
   private outside: (() => void)[] | null = null;
@@ -184,7 +185,7 @@ export class ItemModel {
     const top = this.scroller?.scrollTop ?? 0;
     const height = this.scroller?.clientHeight ?? 0;
     const [start, end] =
-      height === 0
+      height === 0 || this.initialPlacement === "measuring"
         ? [this.cursor - RENDER_MARGIN, this.cursor + RENDER_MARGIN + 1]
         : [this.indexAt(top) - RENDER_MARGIN, this.indexAt(top + height - 1) + RENDER_MARGIN + 1];
     const from = Math.max(0, start);
@@ -201,6 +202,13 @@ export class ItemModel {
       this.revealCursor();
       this.settling = 0;
     });
+  }
+
+  finishInitialPlacement(): boolean {
+    if (this.initialPlacement !== "measuring") return false;
+    this.initialPlacement = "done";
+    this.scrollCursor();
+    return true;
   }
 
   settleScroll(): boolean {
@@ -249,6 +257,7 @@ export class ItemModel {
   }
 
   moveCursor(next: number, scroll = true): void {
+    if (this.latest?.initialPosition?.pending) this.initialPlacement = "done";
     const target = Math.max(0, Math.min(next, Math.max(0, this.lines.length - 1)));
     if (target !== this.cursor) {
       this.cursorRevision += 1;
@@ -283,8 +292,13 @@ export class ItemModel {
 
   private setLines(next: LineInfo[]): void {
     this.linesVersion += 1;
+    if (this.env.keepRowHeights) {
+      for (const index of this.heights.keys()) {
+        const id = next[index]?.id;
+        if (!id || this.lines[index]?.id !== id) this.heights.delete(index);
+      }
+    } else this.heights.clear();
     this.lines = numberMenus(next);
-    this.heights.clear();
   }
 
   private updateEdit(previous: LineInfo[]): void {
@@ -388,7 +402,7 @@ export class ItemModel {
       }
     }
     this.cursor = this.lines.length ? settleLine(this.lines, cursor, cursor) : 0;
-    if (options.position) this.scrollCursor();
+    if (options.position && this.initialPlacement !== "measuring") this.scrollCursor();
     this.remember();
     this.reach(() => this.env.changed());
   }
@@ -401,10 +415,14 @@ export class ItemModel {
         ? next.lines.findIndex((line) => line.id === placement.id)
         : -1;
     const initial =
-      this.registered && !this.initialPlaced && next.initialPosition && next.lines.length
+      this.registered &&
+      this.initialPlacement === "waiting" &&
+      next.initialPosition &&
+      !next.initialPosition.pending &&
+      next.lines.length
         ? Math.min(next.initialPosition.line, next.lines.length - 1)
         : -1;
-    if (initial >= 0) this.initialPlaced = true;
+    if (initial >= 0) this.initialPlacement = "measuring";
     const target = placed >= 0 ? placed : initial;
     if (next.lines === this.source.lines && next.ready === this.source.ready && target < 0) return;
     this.source = { lines: next.lines, ready: next.ready };

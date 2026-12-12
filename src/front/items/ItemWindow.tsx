@@ -29,7 +29,7 @@ import type { SavedPosition } from "../buffer/position-store";
 import { findSeqLine } from "../buffer/seq-index";
 import type { BufferSide } from "../buffer/theme";
 import { FieldRow } from "./FieldRow";
-import { ItemModel } from "./item-model";
+import { ItemModel, type ItemSource } from "./item-model";
 import { DiagramRenderer, MarkdownBlock, type MarkdownImages } from "./MarkdownBlock";
 import { findImages, type ImageBase } from "../lib/files/markdown-images";
 import { diagramsInSource } from "../lib/files/markdown-mermaid";
@@ -45,6 +45,8 @@ export type ItemWindowProps = {
   name?: string;
   lines: LineInfo[];
   columns?: ColumnDef[];
+  widthContainer?: "items" | "frame";
+  keepRowHeights?: boolean;
   startLine?: number;
   marks?: BufferMarks;
   followTail?: boolean;
@@ -53,7 +55,7 @@ export type ItemWindowProps = {
   ready?: boolean;
   placement?: { id: string };
   missingCursorTarget?: string;
-  initialPosition?: { line: number };
+  initialPosition?: ItemSource["initialPosition"];
   onReady: (handle: BufferHandle) => void;
   onFieldSave?: SaveField;
   imageBase?: ImageBase;
@@ -601,6 +603,8 @@ export function ItemWindow({
   name,
   lines,
   columns,
+  widthContainer = "items",
+  keepRowHeights = false,
   startLine,
   marks,
   followTail = false,
@@ -666,6 +670,7 @@ export function ItemWindow({
           side: logicalSide,
           view,
           rowHeight: METRICS[side].lineHeight,
+          keepRowHeights,
           temporary,
           followTail,
           posKey: () => windowKey.current,
@@ -770,16 +775,18 @@ export function ItemWindow({
       holdScroll: () => {
         if (!scroller) return () => {};
         const top = scroller.getBoundingClientRect().top;
+        const visibleThreshold = 1;
         const row = [...scroller.querySelectorAll<HTMLElement>("[data-line]")].find(
-          (element) => element.getBoundingClientRect().bottom > top + 1,
+          (element) => element.getBoundingClientRect().bottom > top + visibleThreshold,
         );
         const line = row?.dataset.line;
         const offset = row ? row.getBoundingClientRect().top - top : 0;
         return () => {
           const same = line && scroller.querySelector<HTMLElement>(`[data-line="${line}"]`);
-          if (same)
-            scroller.scrollTop +=
-              same.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offset;
+          if (!same) return;
+          const rect = same.getBoundingClientRect();
+          const visibleOffset = rect.height + offset > visibleThreshold ? offset : 0;
+          scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - visibleOffset;
         };
       },
       items: target,
@@ -821,7 +828,7 @@ export function ItemWindow({
   useLayoutEffect(() => {
     if (model.flushOutside() && windowRef.current)
       controller?.windowChanged(logicalSide, windowRef.current);
-    if (model.settleScroll()) rerender();
+    if (model.finishInitialPlacement() || model.settleScroll()) rerender();
   });
 
   const active = snapshot ? snapshot.active === logicalSide : true;
@@ -993,7 +1000,7 @@ export function ItemWindow({
       >
         <div
           style={{
-            containerType: "inline-size",
+            containerType: widthContainer === "items" ? "inline-size" : undefined,
             maxWidth: side === "list" || side === "table" ? "64rem" : undefined,
           }}
         >

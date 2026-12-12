@@ -101,6 +101,13 @@ function runStatus<E extends RecordedEvent>(
 function nonEmpty(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
+function firstTaskLine(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  for (const line of value.split(/\r\n?|\n/)) {
+    const text = line.trim();
+    if (text && !/^(?:export\s+)?[A-Z_][A-Z0-9_]*=/.test(text)) return text;
+  }
+}
 function inputOf(launch: { payload: { input: unknown } } | null): Record<string, unknown> {
   const input = launch?.payload.input;
   return input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {};
@@ -170,7 +177,11 @@ export function collectSubagents<E extends RecordedEvent>(events: readonly E[]):
       launch,
       parent: launch ? (owners.get(launch.seq) ?? null) : null,
       description:
-        nonEmpty(input.description) ?? nonEmpty(starts[0]?.payload.description) ?? "(説明なし)",
+        firstTaskLine(input.description) ??
+        firstTaskLine(starts[0]?.payload.description) ??
+        firstTaskLine(starts[0]?.payload.prompt) ??
+        firstTaskLine(input.prompt) ??
+        "(説明なし)",
       subagentType: starts[0]?.payload.subagent_type ?? nonEmpty(input.subagent_type),
       runs,
       status: runs.at(-1)!.status,

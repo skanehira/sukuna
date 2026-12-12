@@ -550,6 +550,45 @@ describe("部品のウィンドウの印の桁", () => {
 });
 
 describe("部品のウィンドウの描く範囲", () => {
+  it("行の高さを保つ一覧で初期位置が後から決まると、選択行全体が見え、更新しても位置が変わらない", () => {
+    const height = 58;
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(322);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
+    const lines = Array.from({ length: 500 }, (_, index) => text(`作業 ${index}`, String(index)));
+    const view = (rows: LineInfo[]) => (
+      <ItemWindow
+        side="right"
+        keepRowHeights
+        lines={rows}
+        initialPosition={rows.length ? { line: 150 } : undefined}
+        onReady={() => {}}
+      />
+    );
+    const { rerender } = render(view([]));
+    const list = itemWindow();
+
+    rerender(view(lines));
+
+    const selectedTop = () => {
+      const rows = itemRows(list);
+      const spacer = list.firstElementChild!.firstElementChild as HTMLElement;
+      const selected = rows.findIndex((row) => row.getAttribute("aria-selected") === "true");
+      return parseFloat(spacer.style.height) + selected * height - list.scrollTop;
+    };
+    const top = selectedTop();
+    expect(cursorText(list)).toBe("作業 150");
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + height).toBeLessThanOrEqual(list.clientHeight);
+
+    rerender(view([...lines.map((line) => ({ ...line })), text("次の作業", "500")]));
+    expect(cursorText(list)).toBe("作業 150");
+    expect(selectedTop()).toBe(top);
+
+    fireEvent.scroll(list, { target: { scrollTop: 0 } });
+    expect(itemRows(list)[0].textContent).toBe("作業 0");
+    expect(itemRows(list).length).toBeLessThan(150);
+  });
+
   it("1 万行のウィンドウでは、見えている範囲と前後 100 行だけを描く", () => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(260);
     const { window } = setup(Array.from({ length: 10_000 }, (_, index) => text(`行 ${index}`)));

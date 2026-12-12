@@ -31,6 +31,100 @@
       "steps": [{ "text": "Codex で引き継いだ会話を続けました。" }, { "end": "success" }]
     },
     {
+      "match": "^決済と予約の処理を分担して調べて$",
+      "steps": [
+        {
+          "subagent": {
+            "task": "cart",
+            "description": "カートを確認",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "order",
+            "description": "注文を確認",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "stock",
+            "description": "在庫の引き当て処理を調べる",
+            "end": { "status": "stopped" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "payment",
+            "description": "決済",
+            "steps": [
+              {
+                "subagent": {
+                  "task": "limit",
+                  "description": "HARNESS_ROOT=/work",
+                  "prompt": "HARNESS_ROOT=/work\n設定値の読み込みと決済の期限を過ぎたときの処理を確かめる\n決済の設定を確認してください。",
+                  "end": { "status": "failed", "summary": "設定が見つかりません。" }
+                }
+              }
+            ],
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "booking",
+            "description": "予約の取り消しをテストする",
+            "background": true
+          }
+        },
+        {
+          "subagent": {
+            "task": "mail",
+            "description": "通知の送信条件を調べる",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "refund",
+            "description": "返金を確認",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "invoice",
+            "description": "請求書の発行を調べる",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "log",
+            "description": "変更履歴を確認",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "receipt",
+            "description": "領収書を確認",
+            "end": { "status": "completed" }
+          }
+        },
+        {
+          "subagent": {
+            "task": "history",
+            "description": "決済履歴を確認",
+            "end": { "status": "completed" }
+          }
+        },
+        { "text": "決済の設定が見つかりませんでした。予約の取り消しをテスト中です。" },
+        { "end": "success" }
+      ]
+    },
+    {
       "match": "^決済の期限の扱いをサブエージェントに調べさせて$",
       "steps": [
         { "text": "サブエージェントに調べてもらいます。" },

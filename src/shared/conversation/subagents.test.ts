@@ -354,6 +354,56 @@ describe("一覧の行", () => {
       description: "始まりの説明",
     },
     {
+      source: "依頼より、起動時の設定行と空行の後にある最初の説明を優先する",
+      events: () =>
+        log(
+          launch("a", { description: "  export _A2=/work\r\n\t\r\n  設定 A=B を確認  \n補足" }),
+          started("a", { description: "ほかの説明", prompt: "依頼" }),
+        ),
+      description: "設定 A=B を確認",
+    },
+    {
+      source: "起動の説明が設定だけなら、依頼より最初の始まりの説明を優先する",
+      events: () =>
+        log(
+          launch("a", { description: "ROOT=/work" }),
+          started("a", { description: "見積もる", prompt: "依頼" }),
+        ),
+      description: "見積もる",
+    },
+    {
+      source: "保存済みの説明が設定値の途中で切れていたら、起動の入力より最初の回の依頼を優先する",
+      events: () =>
+        log(
+          launch("a", { prompt: "起動の依頼" }),
+          started("a", {
+            description: "HARNESS_ROOT=/work/long/path/to/a/harnes",
+            prompt: "HARNESS_ROOT=/work/long/path/to/a/harness\n決済の期限を調べる\n補足",
+          }),
+          started("a", { description: "続きの説明", prompt: "続きの依頼" }),
+        ),
+      description: "決済の期限を調べる",
+    },
+    {
+      source: "最初の回の依頼が設定だけなら、起動の依頼の小文字を含む行も使う",
+      events: () =>
+        log(
+          launch("a", { prompt: "  export KEY=\nKey=value を確認\n補足" }),
+          started("a", { prompt: "A=1" }),
+        ),
+      description: "Key=value を確認",
+    },
+    {
+      source: "候補がすべて空白か設定行なら、続きの依頼は使わず (説明なし)",
+      events: () =>
+        log(
+          launch("a", { description: " ", prompt: "X=" }),
+          started("a", { description: "export A=B", prompt: "\t" }),
+          started("a", { description: "続きの説明", prompt: "続きの依頼" }),
+        ),
+      description: "(説明なし)",
+    },
+    {
       source: "どちらも無ければ (説明なし)",
       events: () => log(launch("a"), started("a")),
       description: "(説明なし)",
