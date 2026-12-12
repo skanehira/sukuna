@@ -326,3 +326,25 @@ it("再接続できない間は保留した操作を進めず、最新の所属�
   await first;
   expect(verified.mock.calls).toEqual([[]]);
 });
+
+it.each(["成功", "失敗"])(
+  "移動の%sが選び直した後に届き、所属を検証できないときは現在の選択で再試行を案内する",
+  async (result) => {
+    const { store, list, screens, selection } = fixture();
+    await store.open("/settings?project=p");
+    const operation = store.operation();
+    await store.select("B");
+    list.mockRejectedValueOnce(new Error("offline"));
+    const saved = store.move(
+      "B",
+      async () => {
+        if (result === "失敗") throw new Error("conflict");
+        return "p";
+      },
+      operation,
+      "A",
+    );
+    await saved;
+    expect([selection(), store.snapshot().failed, screens.at(-1)]).toEqual(["B", true, null]);
+  },
+);

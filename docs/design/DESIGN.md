@@ -526,6 +526,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Playwright のテスト内で作る別のブラウザコンテキストは、テストの端末設定を継ぐ。スマホのテストから PC の画面を開くときは、`Desktop Chrome` の端末設定を指定する。
 - Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す
 - Chromium では、CSS のコンテナーを入れ子にして外側の幅で行の配置を切り替えると、幅を変えた直後に切り替え前の行の高さが返ることがある。サブエージェントの一覧では右のウィンドウだけをコンテナーにし、見出しと行を同じ幅で切り替える
+- Chromium では、`inert` 属性を付けた範囲で `focus()` を呼んでもフォーカスは移らない。所属を確認して `inert` を外したら、ほかの操作が始まっていない場合に限り、元の要素か操作中のウィンドウにフォーカスを戻す
 - Chromium は、クリップボードへの書き込みと読み取りが重なると、読み取りを拒む。E2E でクリップボードに入れ直すときは、前の貼り付けの結果が画面に出るのを待ってから書き込む
 - Chromium の `scrollWidth` は整数に丸めた値で、文字の幅の端数を切り捨てることがある。`scrollWidth` と同じ幅の箱に文字を入れると、末尾が「…」で切れる。ツリーの全文の表示は、`scrollWidth` に 1px を足した幅で作る
 - ブラウザの `history.back()` と `history.go()` は非同期で、移った結果は後の `popstate` で届く。直後に呼んだ `pushState` と `replaceState` は、戻る前の項目に当たる。スマホの画面では、戻った後の置き換えを `popstate` の受け手の中で行い、戻る操作の直後に履歴を書き換えない。単体テストの偽の履歴は同期で移るので、この順序の誤りを見つけられない (`features/phone.md`「画面と URL」)

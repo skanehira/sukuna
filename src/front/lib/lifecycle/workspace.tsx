@@ -1,5 +1,11 @@
 import type { ScreenContent } from "../../App";
-import type { BufferController, FeatureModal, KeyHold, ReturnPoint } from "../../buffer/controller";
+import type {
+  BufferController,
+  FeatureModal,
+  HeldKey,
+  KeyHold,
+  ReturnPoint,
+} from "../../buffer/controller";
 import type { RightView } from "../../buffer/right-window";
 import { createCloseConfirmModal } from "../../components/lifecycle/CloseConfirmModal";
 import { ConversationList, listTitle } from "../../components/lifecycle/ConversationList";
@@ -14,6 +20,7 @@ import {
   checkingMessage,
   closeFailureMessage,
   closingMessage,
+  hasRemaining,
   initialCloseFlow,
   stepCloseFlow,
   type CloseFlowEffect,
@@ -53,12 +60,16 @@ export function createCloseRunner() {
     if (suspended || !screen) waiting.push(action);
     else action();
   }
+  function flush() {
+    if (!suspended && screen) waiting.splice(0).forEach(deliver);
+  }
   function resume() {
     suspended = false;
-    if (screen) waiting.splice(0).forEach(deliver);
+    flush();
   }
   let state: CloseFlowState<CloseRequest> = initialCloseFlow;
   let hold: KeyHold | null = null;
+  let heldKeys: HeldKey[] | undefined;
   let modal: FeatureModal | null = null;
   const pending = (request: number) =>
     (state.kind === "checking" || state.kind === "closing") && state.request === request;
@@ -78,15 +89,20 @@ export function createCloseRunner() {
     if (!screen) return;
     try {
       const summary = await screen.api.closingSummary(id);
-      deliver(() => {
+      const checked = () => {
         if (!pending(request) || !screen) return;
+        if (!hasRemaining(summary) && hold?.waiting()) {
+          waiting.push(checked);
+          return;
+        }
         const { confirmation, modal: shown, imageModal } = screen.controller.snapshot();
         dispatch({
           type: "checked",
           summary,
           modalAvailable: !confirmation && !shown && !imageModal,
         });
-      });
+      };
+      deliver(checked);
     } catch (error) {
       deliver(() => {
         if (pending(request)) dispatch({ type: "failed", ...failureOf(error) });
@@ -134,9 +150,16 @@ export function createCloseRunner() {
           void close(state.target, effect.stopIfWorking, effect.request);
         return;
       case "holdKeys":
-        hold = screen!.controller.holdKeys(() => dispatch({ type: "cancel" }));
+        hold = screen!.controller.holdKeys(
+          () => dispatch({ type: "cancel" }),
+          heldKeys && state.kind === "checking"
+            ? { keys: heldKeys, point: state.target.back, ready: flush }
+            : undefined,
+        );
+        heldKeys = undefined;
         return;
       case "releaseKeys":
+        heldKeys = undefined;
         hold?.end(effect.deliver);
         hold = null;
         return;
@@ -215,7 +238,7 @@ export function createCloseRunner() {
       resume();
       return () => {
         unsubscribe();
-        hold?.end(false);
+        heldKeys = hold?.take();
         hold = null;
         modal = null;
         clearMessage();

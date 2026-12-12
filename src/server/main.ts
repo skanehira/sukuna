@@ -106,7 +106,7 @@ const server = serve(
               receiptWarning: restoreReceiptWarning,
             }
           : undefined,
-        { runner: getRunnerLink, inboxChanged: () => getWsHub().inbox() },
+        { runner: getRunnerLink, inboxChanged: () => getWsHub().inbox([], [], [], false) },
       ),
       workspace,
       inbox: {

@@ -124,6 +124,7 @@ export async function moveProject(
       return err({ code: "conflict", message: "所属が変更されました。選び直してください。" });
     return ok(deps.repository.settings(deps.repository.update(id, { workspaceId })));
   });
-  if (result.isOk()) await deps.changed(id);
+  if (result.isOk())
+    await deps.changed(id, workspaceId === expectedWorkspaceId ? false : undefined);
   return result;
 }

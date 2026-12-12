@@ -218,7 +218,8 @@ async function fixture(
       terminals: options.running
         ? () => ({ projectId: (id) => options.running?.().find((t) => t.id === id)?.projectId })
         : undefined,
-      changed: (id) => hub.notice({ kind: "project", project_id: id }),
+      changed: (id, membershipChanged) =>
+        hub.notice({ kind: "project", project_id: id }, membershipChanged),
       notifications: {
         dismissProject: (id, at) => hub.projectRemoved(id, at),
         restoreProject: (id) => hub.projectRestored(id),
@@ -437,7 +438,7 @@ it("設定を全項目で検査し、一部が不正な間は書き込みも配�
       type: "usage_windows",
       payload: { windows: { claude: null, codex: null }, providers: ["claude"] },
     },
-    changed(3),
+    { ...changed(3), payload: { ...changed(3).payload, membership_changed: false } },
   ]);
 });
 
@@ -1951,3 +1952,36 @@ it.each(["登録", "移動"])(
     ]);
   },
 );
+
+it("同じ所属を保存すると所属は変わらず、移動したときだけ受信側に再確認を求める", async () => {
+  const { request, register, database, messages } = await fixture();
+  await register();
+  database.sqlite.prepare("INSERT INTO workspaces VALUES (?, '個人', 10)").run(secondId);
+  messages.length = 0;
+  for (const workspaceId of [initialId, secondId])
+    expect(
+      (await request("/api/projects/p1", "PATCH", { workspaceId, expectedWorkspaceId: initialId }))
+        .status,
+    ).toBe(200);
+  const payload = { conversation_ids: [], issue_ids: [], project_ids: ["p1"] };
+  expect(messages.filter((m) => m.type === "changed").map((m) => m.payload)).toEqual([
+    { ...payload, membership_changed: false },
+    payload,
+  ]);
+});
+
+it("所属の確認後に利用量の読み取りが失敗すると再試行の案内を返す", async () => {
+  const { request, database } = await fixture();
+  database.sqlite.exec("ALTER TABLE projects RENAME TO unavailable");
+  for (const path of ["/api/usage?workspaceId=" + initialId, "/api/usage/windows"]) {
+    expect(await request(path)).toEqual({
+      status: 500,
+      body: {
+        error: {
+          code: "internal",
+          message: "利用量を読み込めませんでした。もう一度試してください。",
+        },
+      },
+    });
+  }
+});

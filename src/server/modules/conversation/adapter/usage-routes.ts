@@ -91,6 +91,17 @@ export function createUsageDependencies(
 
 export function createUsageRoutes(deps: UsageDependencies) {
   return new Hono()
+    .onError((_error, c) =>
+      c.json(
+        {
+          error: {
+            code: "internal",
+            message: "利用量を読み込めませんでした。もう一度試してください。",
+          },
+        },
+        500,
+      ),
+    )
     .get("/usage", (c) => c.json(getUsage(deps, c.req.query("workspaceId"))))
     .get("/usage/windows", (c) => c.json(deps.windows()));
 }

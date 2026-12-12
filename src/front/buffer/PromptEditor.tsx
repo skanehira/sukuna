@@ -537,7 +537,8 @@ export function PromptEditor({
     ready = true;
     Vim.handleKey(cm, "a", "user");
     view.dispatch({ selection: { anchor: view.state.doc.length } });
-    controller.focus("prompt");
+    if (!controller.snapshot().workspaceMode && controller.snapshot().active === "prompt")
+      controller.focus("prompt");
     return () => {
       destroyed = true;
       unsubscribeCompletion?.();

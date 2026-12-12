@@ -157,11 +157,16 @@ export function projectField(
   return { name: `project.${project.id}.${setting.key}`, ...setting.field(project, models) };
 }
 
+const fieldName = /^project\.(.+)\.([^.]+)$/;
+export function fieldProjectId(name: string) {
+  return fieldName.exec(name)?.[1];
+}
+
 export function projectPatch(
   name: string,
   value: FieldValue,
 ): { id: string; patch: ProjectPatch } | null {
-  const match = /^project\.(.+)\.([^.]+)$/.exec(name);
+  const match = fieldName.exec(name);
   const setting = projectSettings.find((entry) => entry.key === match?.[2]);
   if (!match || !setting || setting.key === "path") return null;
   const patch = { [setting.key]: setting.toPatch ? setting.toPatch(value) : value };

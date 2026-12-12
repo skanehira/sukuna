@@ -80,12 +80,14 @@ export function createWorkspaceStore({
   display,
   suspend,
   verified,
+  reportMoveFailure,
 }: {
   api: WorkspaceApi;
   storage: Pick<Storage, "getItem" | "setItem">;
   display: (value: WorkspaceDisplay | null, temporary?: boolean) => void;
   suspend?: () => (() => void) | undefined;
   verified?: () => void;
+  reportMoveFailure?: (message: string) => void;
 }) {
   let state: TabState = { phase: "unselected", request: 0, failed: false };
   let snapshot: Snapshot = { spaces: [], selected: null, failed: false };
@@ -129,6 +131,7 @@ export function createWorkspaceStore({
     reconnects.forEach((done) => done());
     reconnects.clear();
   }
+  const creating = new Set<string>();
   let saving = false;
   const listeners = new Set<() => void>();
   function send(event: TabEvent) {
@@ -321,10 +324,32 @@ export function createWorkspaceStore({
         return;
       return project_ids.length ? refresh() : refreshCandidates();
     },
-    async create(name: string) {
-      const space = await api.create(name);
-      await refreshCandidates();
-      return space;
+    create(name: string) {
+      const key = name.trim();
+      if (creating.has(key)) throw new Error("同じ名前で作成中です。完了をお待ちください。");
+      creating.add(key);
+      return api
+        .create(key)
+        .then(async (space) => {
+          await refreshCandidates();
+          return space;
+        })
+        .finally(() => creating.delete(key));
+    },
+    async move(id: string, write: () => Promise<string>, token: number, origin: string) {
+      try {
+        return await this.save(id, write, token);
+      } catch (error) {
+        if (state.phase === "checking") await new Promise<void>((done) => reconnects.add(done));
+        if (operation !== token || snapshot.selected?.id !== origin) return true;
+        if (!reportMoveFailure) throw error;
+        reportMoveFailure(
+          error instanceof Error
+            ? error.message
+            : "所属を変更できませんでした。もう一度お試しください。",
+        );
+        return true;
+      }
     },
     async save(
       id: string,
@@ -337,7 +362,7 @@ export function createWorkspaceStore({
       try {
         const result = await write();
         if (token !== operation || !active()) {
-          if (state.phase === "visible") await refreshCandidates();
+          if (state.phase !== "unselected") await refresh();
           return true;
         }
         const saved = typeof result === "string" ? { project: result } : result;
@@ -347,7 +372,7 @@ export function createWorkspaceStore({
         );
         return true;
       } catch (error) {
-        if (state.phase === "visible") await refreshCandidates();
+        if (state.phase !== "unselected") await refresh();
         throw error;
       } finally {
         saving = false;

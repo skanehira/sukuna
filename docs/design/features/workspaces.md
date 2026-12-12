@@ -172,6 +172,7 @@ PC は次の GET に `workspaceId` クエリを付ける。サーバーは登録
 | 選択、所属の確認と復元、表示範囲を指定した読み取り | UI | `src/front/lib/workspaces/api.ts`、`src/front/lib/workspaces/store.ts`、`src/front/components/WorkspacePicker.tsx` | 作る |
 | 表示の切り替えと操作履歴 | UI | `src/front/desktop.tsx`、`src/front/lib/browser.ts`、`src/front/lib/realtime.ts`、`src/front/buffer/position-store.ts`、`src/front/buffer/controller.ts`、`src/front/buffer/help-lines.ts`、`src/front/buffer/keymap/defaults.ts` | 足す |
 | ツリーと登録先の入力、所属の変更 | UI | `src/front/buffer/Layout.tsx`、`src/front/components/tree.tsx`、`src/front/components/settings/project-details.ts`、`src/front/buffer/StatusLine.tsx`、`src/front/components/settings/project-section.tsx`、`src/front/lib/project-settings-api.ts`、`src/front/buffer/PromptEditor.tsx` | 足す |
+| 所属を確認し直しても同じ設定欄を表示する場合に、保存中の値と応答を引き継ぐ | UI | `src/front/components/settings/field-saves.ts` | 作る |
 | 一覧、通知、直近のプロジェクト | UI | `src/front/pages/inbox.tsx`、`src/front/lib/notifications.ts`、`src/front/pages/issue/issue-workspace.tsx` | 足す |
 | 登録の順と補完 | E2E | `e2e/project-registration.spec.ts` | 足す |
 | 共有前の切り替え | E2E | `e2e/workspaces.spec.ts` | 作る |

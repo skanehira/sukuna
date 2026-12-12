@@ -48,6 +48,8 @@ import { createInboxApi, InboxStore } from "./lib/inbox-store";
 import { InboxPage } from "./pages/inbox";
 import { registerBoardActions } from "./components/board/Board";
 import { ProjectPage, shownProject } from "./pages/project";
+import { SettingsSaves } from "./components/settings/field-saves";
+import { fieldProjectId } from "./components/settings/project-setting-values";
 import { settingsProject } from "./pages/settings";
 import { Tree, registerInboxNavigation, registerTreeActions } from "./components/tree";
 import type { ScreenLoader } from "./App";
@@ -77,7 +79,7 @@ import { ShownWorking } from "./lib/conversation/work-monitor";
 import { createImeEngine } from "./ime/engine";
 import { loadAnthyWasm } from "./ime/anthy-wasm";
 
-export function mountDesktop(): void {
+export function mountDesktop(): () => void {
   const reload = () => window.location.reload();
   const host = document.getElementById("root")!;
   const root = createRoot(host);
@@ -137,7 +139,10 @@ export function mountDesktop(): void {
   let workspaceId: string | undefined;
   let previousMessages: MessageHistory | undefined;
   const closing = createCloseRunner();
-  const tab = { locals, timer, formatTime, monitor, buildCheck, closing };
+  const settings = createSettingsStore(createSettingsApi(restoreConnection.request), (error) =>
+    active?.reportSettingsError(error),
+  );
+  const tab = { locals, timer, formatTime, monitor, buildCheck, closing, settings };
   const waitingFeed = new Realtime({
     connect: connectSocket,
     verifyConnection: (signal) => restoreConnection.verify(signal, buildCheck.observe),
@@ -157,6 +162,7 @@ export function mountDesktop(): void {
     storage: window.sessionStorage,
     suspend: () => active?.suspend(host),
     verified: closing.resume,
+    reportMoveFailure: (message) => active?.props.controller?.notify(message, "error"),
     display(next, temporary) {
       const keepWorkspace = next ? workspaceId === next.space.id : temporary;
       if (!temporary) workspaceId = next?.space.id;
@@ -184,8 +190,8 @@ export function mountDesktop(): void {
       } else waitingFeed.start();
       generation++;
       if (host.style.clipPath) {
+        reveal(host);
         flushSync(render);
-        host.style.clipPath = "";
       } else render();
     },
   });
@@ -222,14 +228,22 @@ export function mountDesktop(): void {
     );
   }
   render();
-  import.meta.hot?.dispose(() => {
+  const dispose = () => {
     history.stop();
     stopWatchingChunks();
     monitor.stop();
     workspaces.close();
     waitingFeed.stop();
     root.unmount();
-  });
+  };
+  import.meta.hot?.dispose(dispose);
+  return dispose;
+}
+
+function reveal(host: HTMLElement) {
+  host.removeAttribute("aria-hidden");
+  host.removeAttribute("inert");
+  host.style.clipPath = "";
 }
 
 function connectSocket() {
@@ -250,6 +264,7 @@ function startDesktop(
     monitor,
     buildCheck,
     closing,
+    settings,
   }: {
     locals: Map<string, CenterItem>;
     timer: { schedule: (fn: () => void, ms: number) => () => void };
@@ -257,6 +272,7 @@ function startDesktop(
     monitor: ReturnType<typeof createRestoreMonitor>;
     buildCheck: ReturnType<typeof createBuildCheck>;
     closing: ReturnType<typeof createCloseRunner>;
+    settings: ReturnType<typeof createSettingsStore>;
   },
   previousMessages?: MessageHistory,
   inputs?: WorkspaceInputs,
@@ -316,13 +332,14 @@ function startDesktop(
     },
   });
   const reportSettingsError = (error: unknown) => {
+    if (!running) return;
     controller.notify(
       error instanceof Error ? error.message : "設定を読み込めませんでした。",
       "error",
     );
   };
-  const settings = createSettingsStore(createSettingsApi(request), reportSettingsError);
   controller.options.keymap = settings.keymap;
+  if (settings.snapshot()) void settings.refresh().catch(reportSettingsError);
   const stopUsageCommand = registerUsageCommand(controller);
   const projectUsage = createProjectUsageApi(request);
   const inboxApi = createInboxApi(request);
@@ -335,7 +352,6 @@ function startDesktop(
   const restore = createRestoreWorkspace({ controller, store: settings, formatTime, monitor });
   const stopRestore = restore.start();
   const conversationApi = createConversationApi(request);
-  let connected = false;
   const stockApi = createStockApi(request);
   const conversations = createConversationWorkspace(
     conversationApi,
@@ -357,10 +373,6 @@ function startDesktop(
       projectFiles: createFilesApi(request, "projects"),
       verifyConnection: async (signal) => {
         const verify = () => restoreConnection.verify(signal, buildCheck.observe);
-        if (!connected) {
-          connected = await verify();
-          return connected;
-        }
         const verified = await workspaces.reconnect(verify);
         return verified && running && !signal.aborted;
       },
@@ -402,7 +414,10 @@ function startDesktop(
   const treeTerminals = { open: worktrees.openFromTree, end: worktreeApi.endTerminal };
   const stopTreeActions = registerTreeActions(controller, inbox, rowActions, treeTerminals);
   const stopWorktrees = worktrees.start();
+  const saves = inputs?.saves ?? new SettingsSaves();
+  const stopSaves = controller.onLeave(saves.clear);
   const projectSettings = {
+    saves,
     workspaces,
     api: createProjectSettingsApi(request, () => running),
     projects: inbox.projects,
@@ -537,6 +552,8 @@ function startDesktop(
     stopNotificationArea();
     stopMessagesCommand();
     window.removeEventListener("pagehide", pagehide);
+    stopSaves();
+    saves.clear();
     stopSettingsCommands();
     stopUsageCommand();
     stopRestore();
@@ -566,6 +583,10 @@ function startDesktop(
     navigation,
     connection,
     loadScreen,
+    usageScope: {
+      subscribe: workspaces.subscribe,
+      snapshot: () => JSON.stringify(workspaces.snapshot().selected?.projectIds ?? []),
+    },
     statusLine,
     notifications: <NotificationCenter center={center} area={notificationArea} />,
     renderTree: (route) => (
@@ -584,18 +605,48 @@ function startDesktop(
       conversations.renderRight(view),
     working: <ShownWorking source={conversations.working} />,
   };
+  let field: WorkspaceInputs["field"];
   function suspend(host: HTMLElement) {
     suspended = true;
     closing.suspend();
     const keys = controller.holdKeys();
+    const releaseSaves = saves.hold();
+    const current = document.activeElement;
+    const focus = current instanceof HTMLElement && host.contains(current) ? current : undefined;
+    const opening = controller.screenOpening();
+    const origin = controller.snapshot().active;
+    const input =
+      parseRoute(controller.options.url ?? "/").kind === "settings"
+        ? host.querySelector<HTMLInputElement>("input[name]")
+        : null;
+    if (input) {
+      field = {
+        name: input.name,
+        text: input.value,
+        start: input.selectionStart ?? input.value.length,
+        end: input.selectionEnd ?? input.value.length,
+        background: input !== current,
+      };
+    }
     host.style.clipPath = "inset(100%)";
+    host.setAttribute("inert", "");
+    focus?.blur();
+    host.setAttribute("aria-hidden", "true");
     document.title = "sukuna";
     return () => {
+      releaseSaves();
       keys.end(running);
       if (!running) return;
       suspended = false;
       document.title = title;
-      host.style.clipPath = "";
+      reveal(host);
+      if (controller.screenOpening() === opening && document.activeElement === document.body) {
+        if (focus && host.contains(focus) && controller.snapshot().active === origin) {
+          focus.focus();
+          if (field && input && focus === input) input.setSelectionRange(field.start, field.end);
+        } else controller.restoreWindowFocus();
+      }
+      field = undefined;
     };
   }
   return {
@@ -604,6 +655,17 @@ function startDesktop(
     stop,
     suspend,
     history,
-    takeInputs: stopControls.take,
+    reportSettingsError,
+    takeInputs: () => {
+      controller.flushSettings();
+      const draft = field ?? controller.resumableField();
+      const owner = draft && fieldProjectId(draft.name);
+      const keep = !owner || workspaces.snapshot().selected?.projectIds.includes(owner);
+      return {
+        ...stopControls.take(),
+        field: keep ? draft : undefined,
+        saves: saves.take(workspaces.snapshot().selected?.projectIds ?? []),
+      };
+    },
   };
 }

@@ -13,6 +13,7 @@ import type { ProjectSettingsApi } from "../../lib/project-settings-api";
 import type { SettingsStore } from "../../lib/settings-store";
 import type { WorkspaceStore } from "../../lib/workspaces/store";
 import { useInitialProjectDetails, useProjectDetails } from "./project-details";
+import type { SettingsSaves } from "./field-saves";
 import { projectField, projectPatch, projectSettings } from "./project-setting-values";
 
 const flowAction = "settings.flow.toggle";
@@ -28,6 +29,7 @@ const usageTitle = "利用量を見る";
 
 export type ProjectSectionOptions = {
   workspaces: WorkspaceStore;
+  saves?: SettingsSaves;
   api: ProjectSettingsApi;
   projects: InboxStore["projects"];
   subscribeInbox: (receive: (message?: ServerMessage) => void) => () => void;
@@ -40,7 +42,8 @@ export type ProjectSection = {
   startAtProject: boolean;
   waitingForProject: boolean;
   missingProject?: { onHome: () => void; onReload: () => void };
-  saveField?: SaveField;
+  saves?: SettingsSaves;
+  saveField?: (...args: Parameters<SaveField>) => Promise<ProjectSettings | void>;
 };
 
 export const projectSettingsUrl = (id: string) => `/settings?project=${encodeURIComponent(id)}`;
@@ -71,12 +74,14 @@ type ModelChoices = {
   editScope: string | undefined;
   refresh(this: void): void;
   canEdit(this: void): boolean;
+  resume(name: string, model: boolean): ReturnType<SettingsSaves["resume"]>;
 };
 
 function fieldLines(project: ProjectSettings, models: ModelChoices): LineInfo[] {
   return projectSettings.flatMap((setting) => {
     const field = projectField(setting, project, models.entries);
     field.valueFromServer = true;
+    field.resumeSave = () => models.resume(field.name, setting.key === "model");
     if (setting.key === "model") {
       field.onOpen = models.refresh;
       field.editScope = models.editScope;
@@ -370,20 +375,21 @@ export function useProjectSection(
     updateProject,
   ]);
 
-  const saveField = useCallback<SaveField>(
+  const saveField = useCallback<NonNullable<ProjectSection["saveField"]>>(
     async (name, value, editScope) => {
       if (name.startsWith("workspace:")) {
         const id = name.slice("workspace:".length);
         const current = membership.selected;
         if (typeof value !== "string" || !current?.projectIds.includes(id) || value === current.id)
           return;
-        const sent = await workspaces.save(
+        const sent = await workspaces.move(
           value,
           async () => {
             await api.update(id, { workspaceId: value, expectedWorkspaceId: current.id });
             return id;
           },
           operation,
+          current.id,
         );
         if (!sent) throw new Error("登録か移動の保存中です。保存後にもう一度お試しください。");
         return;
@@ -394,15 +400,14 @@ export function useProjectSection(
       if (selectedId !== null && selectedProjectId(projects.snapshot(), selectedId) !== id)
         throw new Error("プロジェクトが見つかりません");
       if (patch.model === undefined && patch.provider === undefined) {
-        await updateProject(id, patch);
-        return;
+        return updateProject(id, patch);
       }
       const saving = savingModelSettings.get(api) ?? new Set<string>();
       if (saving.has(id)) throw new Error("プロバイダーかモデルを保存しています");
       savingModelSettings.set(api, saving);
       saving.add(id);
       try {
-        await updateProject(id, patch, editScope);
+        return await updateProject(id, patch, editScope);
       } finally {
         saving.delete(id);
       }
@@ -428,6 +433,7 @@ export function useProjectSection(
           ),
         ]
       : undefined,
+    saves: options.saves,
     projectLines: project
       ? projectLines(
           project,
@@ -437,7 +443,13 @@ export function useProjectSection(
             editScope: modelEditScope,
             error: modelListError,
             refresh: () => void refreshModels().catch(() => undefined),
-            canEdit: () => !savingModelSettings.get(api)?.has(project.id),
+            canEdit: () =>
+              !savingModelSettings.get(api)?.has(project.id) &&
+              !options.saves?.savingModel(project.id),
+            resume: (name, model) =>
+              options.saves?.resume(name, details.applySaved, () => {
+                if (model) void refreshProject(project.id);
+              }),
           },
           membership,
           workspaces,

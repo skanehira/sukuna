@@ -110,6 +110,14 @@ export function useProjectDetails(api: ProjectSettingsApi, id: string | undefine
     [api, apply, cache, currentDetails],
   );
 
+  const applySaved = useCallback(
+    async (project: ProjectSettings) => {
+      await apply(project.id, { project, revision: project.settingsRevision });
+      void refresh(project.id, "display-settings");
+    },
+    [apply, refresh],
+  );
+
   const update = useCallback(
     async (id: string, request: ProjectPatchRequest, editScope?: string) => {
       if (request.model !== undefined && request.provider === undefined) {
@@ -145,15 +153,16 @@ export function useProjectDetails(api: ProjectSettingsApi, id: string | undefine
           void refresh(id);
         throw error;
       }
-      await apply(id, { project: saved, revision: saved.settingsRevision });
-      void refresh(id, "display-settings");
+      await applySaved(saved);
+      return saved;
     },
-    [api, apply, cache, currentDetails, refresh],
+    [api, applySaved, cache, currentDetails, refresh],
   );
 
   return {
     data,
     error: data && "error" in data ? data.error : undefined,
+    applySaved,
     modelEditScope: modelSelectionScope(data),
     refresh,
     update,

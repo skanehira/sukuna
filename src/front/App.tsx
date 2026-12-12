@@ -20,6 +20,7 @@ import { useStatusLine, type StatusLineSource } from "./lib/status-line/use-stat
 
 const empty: LineInfo[] = [];
 const initial: LineInfo[] = [{ kind: "note", text: "表示する項目はありません。" }];
+const noScope: StorePort<string> = { snapshot: () => "", subscribe: () => () => undefined };
 const online: StorePort<boolean> = { snapshot: () => true, subscribe: () => () => undefined };
 const isolatedVisit = {
   provider: () => new Map(),
@@ -65,6 +66,7 @@ type AppProps = {
   notifications?: ReactNode;
   serverRecovery?: ServerRecovery;
   loadScreen?: ScreenLoader;
+  usageScope?: StorePort<string>;
   main?: ReactNode;
   right?: ReactNode;
   renderRight?: (view: RightView) => ReactNode;
@@ -79,6 +81,7 @@ export function App({
   connection = online,
   notifications,
   loadScreen,
+  usageScope = noScope,
   serverRecovery,
   main,
   right,
@@ -92,6 +95,8 @@ export function App({
   const [local] = useState(() => new BufferController({ navigate: navigation.navigate }));
   const controller = supplied ?? local;
   const route = useSyncExternalStore(navigation.subscribe, navigation.snapshot);
+  const scope = route.kind === "usage" ? usageScope : noScope;
+  const projects = useSyncExternalStore(scope.subscribe, scope.snapshot);
   const opening = controller.screenOpening();
   const connected = useSyncExternalStore(connection.subscribe, connection.snapshot);
   const statusText = useStatusLine(statusLine);
@@ -105,6 +110,7 @@ export function App({
     <MainWindow
       route={route}
       contentCache={route.kind === "settings" ? appCache : undefined}
+      usageProjects={projects}
       connected={connected}
       loadScreen={loadScreen}
       serverRecovery={serverRecovery}
@@ -161,6 +167,7 @@ export function App({
 function MainWindow({
   route,
   contentCache,
+  usageProjects,
   connected,
   loadScreen,
   serverRecovery,
@@ -170,6 +177,7 @@ function MainWindow({
 }: {
   route: Route;
   contentCache?: Cache;
+  usageProjects: string;
   connected: boolean;
   serverRecovery?: ServerRecovery;
   loadScreen?: ScreenLoader;
@@ -183,7 +191,7 @@ function MainWindow({
     isLoading,
     mutate,
   } = useSWR(
-    loadScreen ? ["screen", screenKey(route)] : null,
+    loadScreen ? ["screen", screenKey(route), usageProjects] : null,
     async () => {
       const result = await loadScreen!(route);
       if (result.kind === "error" && result.error.code === "network_error")

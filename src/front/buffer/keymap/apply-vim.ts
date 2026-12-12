@@ -6,6 +6,10 @@ import { eventKey, parseKeys } from "./notation";
 import type { BufferSelection } from "../selection";
 import type { ActionContext, KeymapEntry } from "./registry";
 
+export function clearWorkspaceVimState(): void {
+  Vim.resetVimGlobalState_();
+}
+
 export function vimMode(view: EditorView): Mode {
   const state = getCM(view)?.state.vim;
   if (state?.insertMode) return state.mode === "replace" ? "REPLACE" : "INSERT";

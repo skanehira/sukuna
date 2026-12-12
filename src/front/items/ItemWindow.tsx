@@ -784,7 +784,7 @@ export function ItemWindow({
           ? null
           : diagramsInSource(source, renderDiagramRef.current, () => true);
       },
-      flush: () => {},
+      flush: () => model.flushField(),
       position: () => model.position(),
       selectionLines: () => model.selection(),
       place: (position, options) => model.place(position, options),
@@ -853,6 +853,16 @@ export function ItemWindow({
     if (model.flushOutside() && windowRef.current)
       controller?.windowChanged(logicalSide, windowRef.current);
     if (model.finishPlacement() || model.settleScroll()) rerender();
+    if (view === "settings" && model.scroller) model.resumeSaves();
+    const draft = controller?.resumableField();
+    if (draft && controller && view === "settings" && model.scroller) {
+      const index = model.lines.findIndex((line) => line.field?.name === draft.name);
+      const field = model.lines[index]?.field;
+      if (field && (field.type === "text" || field.type === "number")) {
+        controller.options.resumeField = undefined;
+        if (!model.edit) model.resumeText(index, draft);
+      }
+    }
   });
 
   const active = snapshot ? snapshot.active === logicalSide : true;
@@ -987,7 +997,8 @@ export function ItemWindow({
             mode: model.anchor === null ? "NORMAL" : "VISUAL LINE",
           });
         }}
-        onBlur={() => {
+        onBlur={(event) => {
+          if (event.currentTarget.closest("[inert]")) return;
           if (model.edit?.kind === "choice") model.closeEdit(false);
         }}
         onKeyDown={(event) => {

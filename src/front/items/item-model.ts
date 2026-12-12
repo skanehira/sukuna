@@ -6,7 +6,7 @@ import {
   setFold,
   type MarkdownFold,
 } from "../lib/files/markdown-fold";
-import type { BufferController, PlaceOptions } from "../buffer/controller";
+import type { BufferController, FieldDraft, PlaceOptions } from "../buffer/controller";
 import type { FieldDef, FieldValue, LineInfo, SaveField } from "../buffer/line";
 import { copyText } from "../buffer/clipboard";
 import { menuAt, menuRun, numberMenus } from "../buffer/menu";
@@ -45,7 +45,15 @@ type Override = {
   scope?: string;
 };
 export type FieldEdit =
-  | { kind: "text"; name: string; index: number; draft: string; saving: boolean }
+  | {
+      kind: "text";
+      name: string;
+      index: number;
+      draft: string;
+      saving: boolean;
+      background?: boolean;
+      selection?: Pick<FieldDraft, "start" | "end">;
+    }
   | {
       kind: "choice";
       name: string;
@@ -978,6 +986,21 @@ export class ItemModel {
     return this.editField();
   }
 
+  resumeText(index: number, draft: FieldDraft): void {
+    if (!draft.background) this.moveCursor(index);
+    this.edit = {
+      kind: "text",
+      name: draft.name,
+      index,
+      draft: draft.text,
+      saving: this.saving(draft.name),
+      background: draft.background,
+      selection: { start: draft.start, end: draft.end },
+    };
+    if (!draft.background) this.env.controller?.update({ mode: "INSERT", field: "text" });
+    this.env.changed();
+  }
+
   editField(): boolean {
     const current = this.currentField();
     if (!current) return false;
@@ -1047,8 +1070,12 @@ export class ItemModel {
     this.edit = { ...edit, saving: true };
     this.env.changed();
     const saved = await this.save(field, read.value);
-    if (this.edit?.kind !== "text" || this.edit.name !== field.name) return;
-    if (saved) this.closeEdit();
+    this.finishText(field.name, saved);
+  }
+
+  private finishText(name: string, saved: boolean) {
+    if (this.edit?.kind !== "text" || this.edit.name !== name || !this.edit.saving) return;
+    if (saved) this.closeEdit(this.scroller?.contains(this.scroller.ownerDocument.activeElement));
     else {
       this.edit = { ...this.edit, saving: false };
       this.env.changed();
@@ -1151,6 +1178,39 @@ export class ItemModel {
     this.env.changed();
   }
 
+  resumeSaves(): void {
+    for (const { field } of this.lines) {
+      const pending = field?.resumeSave?.();
+      if (!field || !pending) continue;
+      const finish = (saved: boolean, error?: unknown) => {
+        if (!this.scroller) return;
+        this.overrides.delete(field.name);
+        if (!saved) this.notifyFieldFailure(field, error);
+        this.finishText(field.name, saved);
+        this.env.changed();
+      };
+      if (field.editScope === pending.scope)
+        this.overrides.set(field.name, {
+          value: pending.value,
+          scope: pending.scope,
+          state: "saving",
+        });
+      this.env.changed();
+      void pending.result.then(
+        () => finish(true),
+        (error: unknown) => finish(false, error),
+      );
+    }
+  }
+
+  private notifyFieldFailure(field: FieldDef, error: unknown) {
+    if (this.env.view === "settings" && !this.scroller) return;
+    this.env.controller?.notify(
+      error instanceof Error ? error.message : `${field.label}を書き換えられませんでした`,
+      "error",
+    );
+  }
+
   private async save(field: FieldDef, value: FieldValue): Promise<boolean> {
     const save = this.env.onFieldSave;
     if (!save || !this.canEditField(field)) return false;
@@ -1169,10 +1229,7 @@ export class ItemModel {
       return true;
     } catch (error) {
       if (this.overrides.get(field.name) === saving) this.overrides.delete(field.name);
-      this.env.controller?.notify(
-        error instanceof Error ? error.message : `${field.label}を書き換えられませんでした`,
-        "error",
-      );
+      this.notifyFieldFailure(field, error);
       return false;
     } finally {
       this.env.changed();

@@ -12,6 +12,7 @@ import { createConversationWorkspace } from "../../lib/conversation/workspace";
 import { createInboxApi, InboxStore } from "../../lib/inbox-store";
 import { board, card } from "../../lib/inbox.test-support";
 import { createLifecycleApi } from "../../lib/lifecycle/api";
+import { createCloseRunner } from "../../lib/lifecycle/workspace";
 import type { RealtimeSocket } from "../../lib/realtime";
 import { parseRoute } from "../../lib/routes";
 import { worktreeSelection } from "../../lib/worktree-location";
@@ -165,15 +166,17 @@ function removeIssue(data: Data, id: string) {
 
 const disposals: (() => void)[] = [];
 beforeEach(() => sessionStorage.clear());
-afterEach(() => {
+function unmount() {
   cleanup();
   disposals.splice(0).forEach((dispose) => dispose());
-});
+}
+afterEach(unmount);
 
 function mount(
   url: string,
   data = initialData(),
   respond?: (request: Request) => Response | Promise<Response> | undefined,
+  closing?: ReturnType<typeof createCloseRunner>,
 ) {
   window.history.replaceState({}, "", url);
   const requests: Request[] = [];
@@ -227,7 +230,7 @@ function mount(
     browser.controller,
     { clientId: "test", id: () => "msg", now: () => 120_000, schedule: timer },
     () => socket,
-    { inbox, lifecycle: { api: createLifecycleApi(fetcher) } },
+    { inbox, lifecycle: { api: createLifecycleApi(fetcher), closing } },
   );
   const rowActions = {
     closeConversation: workspace.closeConversation,
@@ -327,6 +330,68 @@ async function find(region: string, text: string) {
 }
 const closeRequests = (requests: Request[]) =>
   requests.filter(({ method, path }) => method === "POST" && path.endsWith("/close"));
+
+it.each([
+  { region: inboxTitle, order: "前", action: "元の会話から j dd を一度だけ実行する", nextId: "c2" },
+  { region: tree, order: "後", action: "元の会話から j dd を一度だけ実行する", nextId: "c2" },
+  { region: inboxTitle, order: "後", action: "元の行がなければ後続の j dd を捨てる", nextId: null },
+])(
+  "$region で dd の確認結果が所属確認の $order に届き、別プロジェクトが外れた画面で $action",
+  async ({ region, order, nextId }) => {
+    const closing = createCloseRunner();
+    let finish!: (response: Response) => void;
+    const summary = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const app = mount(
+      "/",
+      initialData(),
+      ({ path }) => (path.endsWith("/closing-summary") ? summary : undefined),
+      closing,
+    );
+    await find(region, c1.title);
+    const view = choose(region, c1.title);
+    key(view, "d", "d", "j");
+    closing.suspend();
+    const membership = app.controller.holdKeys();
+    key(view, "d", "d");
+    expect(app.requests.filter(({ path }) => path.endsWith("/closing-summary"))).toEqual([
+      { method: "GET", path: "/api/conversations/c1/closing-summary" },
+    ]);
+    const checked = () => act(async () => finish(Response.json(emptySummary)));
+    if (order === "前") await checked();
+    unmount();
+    closing.retain(["p"], true);
+    sessionStorage.clear();
+    const data = initialData();
+    data.inbox.columns
+      .find((column) => column.name === "urgent")!
+      .cards.unshift(card({ key: "conversation:c0", id: "c0", title: "会話: 先頭" }));
+    if (!nextId) removeConversation(data, "c1");
+    const next = mount(
+      "/",
+      data,
+      ({ path }) => {
+        if (path.endsWith("/close")) {
+          removeConversation(data, "c1");
+          return new Promise<Response>(() => {});
+        }
+        if (path.endsWith("/closing-summary")) return Response.json(leftover);
+      },
+      closing,
+    );
+    membership.end(false);
+    await find(region, nextId ? c1.title : c2.title);
+    if (order === "後") await checked();
+    await waitFor(() =>
+      expect(next.requests.filter(({ path }) => path.startsWith("/api/conversations/"))).toEqual([
+        { method: "POST", path: "/api/conversations/c1/close" },
+        ...(nextId ? [{ method: "GET", path: "/api/conversations/c2/closing-summary" }] : []),
+      ]),
+    );
+    expect(next.controller.currentLine()?.id).toBe(nextId ? "conversation:c2" : "conversation:c0");
+  },
+);
 
 it.each([
   ["一覧", "/", inboxTitle, "main", "会話: 予約 API の壁打ち", "c1", "予約 API の壁打ち"],
