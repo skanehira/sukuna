@@ -64,15 +64,17 @@ export function promptCloseHint(spec: Pick<PromptSpec, "discardOnClose" | "escHi
     spec.escHint ?? (spec.discardOnClose ? "閉じる (書きかけは捨てる)" : "閉じる (書きかけは残る)")
   );
 }
+export type PlaceOptions = { select?: boolean; returnToId?: string };
 export type WindowHandle = {
   focus(): void;
+  cancelVimSearch?(): void;
   lines(): LineInfo[];
   markdownImages?(): { urls: string[]; index: number } | null;
   markdownDiagrams?(): { urls: string[]; index: number } | null;
   position(): SavedPosition;
   selectionLines?(): [number, number] | undefined;
   selectedQuote?(): SelectedQuote | undefined;
-  place(position: SavedPosition): void;
+  place(position: SavedPosition, options?: PlaceOptions): void;
   moveCursor?(line: number): void;
   view: string;
   name: string;
@@ -262,7 +264,7 @@ export class BufferController {
   private promptFlush: (() => void) | null = null;
   private commandRevision = 0;
   private commandRetry: { input: string; run: () => Promise<void> } | null = null;
-  private itemSearch: { side: string; direction: 1 | -1 } | null = null;
+  private itemSearch: { side: string; direction: 1 | -1; owner?: ItemKeyTarget } | null = null;
   lastSearch: ItemSearch | null = null;
   private origin = "main";
   private promptOrigin = "main";
@@ -322,7 +324,7 @@ export class BufferController {
         "開く・戻る",
         () => {
           if (this.state.active === "main" && this.options.switchMainView?.(-1)) return;
-          this.previousRight();
+          if (this.state.active === "right") this.previousRight();
         },
       ],
       [
@@ -705,6 +707,10 @@ export class BufferController {
     return () => {
       if (this.promptImagesFocus === focus) this.promptImagesFocus = null;
     };
+  }
+  cancelVimSearch(view: string): void {
+    const active = this.window(this.state.active);
+    if (active?.view === view) active.cancelVimSearch?.();
   }
   focus(side: string, insert = false): void {
     if (side === "prompt") {
@@ -1135,12 +1141,19 @@ export class BufferController {
   }
   openItemSearch(side: string, direction: 1 | -1): void {
     this.openCommand();
-    this.itemSearch = { side, direction };
+    this.itemSearch = { side, direction, owner: this.window(side)?.items };
     this.update({ commandPrefix: direction === 1 ? "/" : "?" });
   }
-  commandInput(value: string): void {
+  private currentItemSearch() {
     const search = this.itemSearch;
-    if (search) this.window(search.side)?.items?.search(value, search.direction, true);
+    return search?.owner && search.owner === this.window(search.side)?.items ? search : null;
+  }
+  searchingItems(side: string): boolean {
+    return this.currentItemSearch()?.side === side;
+  }
+  commandInput(value: string): void {
+    const search = this.currentItemSearch();
+    search?.owner?.search(value, search.direction, true);
   }
   busy(side: string): boolean {
     return this.pending.has(side);
@@ -1224,6 +1237,7 @@ export class BufferController {
     const found = same(lines[line]) ? line : lines.findIndex(same);
     handle.place(
       found < 0 ? back.position : { line: found, column, topLine: topLine + found - line },
+      { returnToId: back.position.id },
     );
   }
   openCommand(initial = ""): void {
@@ -1236,22 +1250,22 @@ export class BufferController {
   closeCommand(): void {
     this.commandRevision++;
     this.commandRetry = null;
-    const item = this.itemSearch;
+    const item = this.currentItemSearch();
     this.itemSearch = null;
-    if (item) this.window(item.side)?.items?.endSearch();
+    item?.owner?.endSearch();
     this.update({ command: null, mode: "NORMAL" });
     this.restoreInputFocus(this.origin);
   }
   async command(input: string): Promise<void> {
-    const item = this.itemSearch;
-    if (item) {
+    if (this.itemSearch) {
+      const item = this.currentItemSearch();
       this.itemSearch = null;
       this.closeCommand();
-      const target = this.window(item.side)?.items;
-      if (input === "") target?.endSearch();
+      if (!item) return;
+      if (input === "") item.owner?.endSearch();
       else {
         this.lastSearch = { query: input, direction: item.direction };
-        target?.search(input, item.direction, false);
+        item.owner?.search(input, item.direction, false);
       }
       return;
     }
@@ -1271,7 +1285,11 @@ export class BufferController {
         commands: this.commands,
         notify: this.notify,
         quit: () => (this.right.current ? this.closeRight() : this.back()),
-        jump: (line) => this.window(this.state.active)?.place({ line, column: 0, topLine: line }),
+        jump: (line) =>
+          this.window(this.state.active)?.place(
+            { line, column: 0, topLine: line },
+            { select: true },
+          ),
         save: (entry) => this.proposeKeymap(entry, this.context(this.origin)),
       });
     } catch (error) {
@@ -1508,7 +1526,7 @@ export class BufferController {
     if (this.state.active === "right") this.focusMain();
   }
   private restoreInputFocus(origin: string): void {
-    if (this.closedTree(origin)) {
+    if (this.closedTree(origin) || (origin === "right" && this.rightClosed)) {
       this.focusMain();
       return;
     }
@@ -1527,8 +1545,7 @@ export class BufferController {
       this.update({ active: "main" });
     }
   }
-  private previousRight(): void {
-    if (this.state.active !== "right") return;
+  previousRight(): void {
     this.cancelWindowRestoration("right");
     this.right.back();
     this.positions.setRight(this.right.state());

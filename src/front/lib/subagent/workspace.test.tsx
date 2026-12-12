@@ -1,8 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import type { EditorView } from "@codemirror/view";
 import { afterEach, expect, it } from "vite-plus/test";
 import { BufferController } from "../../buffer/controller";
 import { Layout } from "../../buffer/Layout";
+import { ItemWindow } from "../../items/ItemWindow";
 import { lineView } from "../../items/item-window.test-support";
 import { ConversationPage } from "../../pages/conversation/ConversationPage";
 import { createConversationApi } from "../conversation/api";
@@ -117,9 +120,15 @@ const snapshot: Snapshot = {
   backgroundWait: null,
 };
 
-async function mount(parent = "c", extra: Event[] = []) {
-  const recorded = [...events, ...extra];
-  const lastSeq = recorded.at(-1)!.seq;
+async function mount(
+  parent = "c",
+  extra: Event[] = [],
+  initial: Event[] = events,
+  load: "all" | "snapshot" = "all",
+  tree?: ReactNode,
+) {
+  const recorded = [...initial, ...extra];
+  const lastSeq = recorded.at(-1)?.seq ?? 0;
   const controller = new BufferController({ url: "/conversations/c" });
   const session = new ConversationSession(
     "c",
@@ -138,7 +147,8 @@ async function mount(parent = "c", extra: Event[] = []) {
     controller,
     { clientId: "tab", id: () => "id", now: () => at, schedule: () => () => {} },
   );
-  await session.load();
+  if (load === "snapshot") await session.refresh();
+  else await session.load();
   const workspace = createSubagentWorkspace({
     controller,
     now: () => at,
@@ -151,6 +161,7 @@ async function mount(parent = "c", extra: Event[] = []) {
   render(
     <Layout
       controller={controller}
+      tree={tree}
       main={<ConversationPage session={session} />}
       renderRight={(view) => workspace.right(view)}
     />,
@@ -161,6 +172,332 @@ async function mount(parent = "c", extra: Event[] = []) {
   return { controller, session };
 }
 const text = (view: EditorView) => view.state.doc.toString().split("\n");
+
+it("作業のない会話では見出しに 0 件と出し、列名を省いて案内を出す", async () => {
+  const { controller } = await mount("c", [], []);
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  expect(list.getByRole("heading").textContent).toBe("サブエージェント0件決済");
+  expect(list.queryByText("作業内容")).toBeNull();
+  expect(list.getAllByRole("option").map((row) => row.textContent)).toEqual([
+    "この会話にサブエージェントはありません。",
+    "AI が Agent ツールで作業を任せると、ここに並びます。",
+  ]);
+});
+
+const stockStarted: Event = {
+  seq: 7,
+  createdAt: at,
+  type: "subagent_started",
+  payload: {
+    task_id: "a2",
+    run_id: null,
+    agent_tool_use_id: "agent2",
+    tool_use_id: "agent2",
+    background: true,
+    description: "在庫を調べる",
+    subagent_type: null,
+    prompt: null,
+    prompt_truncated: false,
+  },
+};
+
+it("記録の受信中に一覧で選んだ作業は、受信が終わってもそのまま Enter で開ける", async () => {
+  const firstBatch = [...events, { ...stockStarted, seq: 6 }];
+  const last: Event = {
+    seq: 7,
+    createdAt: at,
+    type: "assistant_text",
+    payload: { text: "確認中", parent_tool_use_id: "agent2" },
+  };
+  const { controller, session } = await mount("c", [last], firstBatch, "snapshot");
+  await act(() => controller.run("subagent.list"));
+  act(() => firstBatch.forEach((event) => session.receiveEvent(event)));
+  const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+
+  fireEvent.keyDown(list, { key: "j" });
+  act(() => session.receiveEvent(last));
+  expect(within(list).getByRole("option", { selected: true }).textContent).toBe(
+    "在庫を調べる  動作中  ツール 0 回  14:02",
+  );
+  fireEvent.keyDown(list, { key: "Enter" });
+
+  await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+});
+
+it("行を選択して検索中に見出しを押しても、入力を続けて Esc で行選択に戻れる", async () => {
+  const user = userEvent.setup();
+  const { controller } = await mount("c", [{ ...stockStarted, seq: 6 }]);
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  await user.keyboard("V?在");
+  const input = screen.getByRole("textbox", { name: "検索" });
+
+  await user.click(list.getByRole("heading"));
+  await user.keyboard("庫");
+
+  expect(input).toHaveValue("在庫");
+  expect(screen.getByRole("status").textContent).toBe("COMMAND");
+  await user.keyboard("{Escape}");
+  expect(list.getByRole("listbox")).toHaveFocus();
+  expect(screen.getByRole("status").textContent).toBe("VISUAL LINE");
+  expect(list.getByRole("option", { selected: true }).textContent).toBe(
+    "期限を調べる  動作中  ツール 1 回  14:02",
+  );
+});
+
+it("0 件の案内を押しても検索欄の入力を続けて取り消せる", async () => {
+  const user = userEvent.setup();
+  const { controller } = await mount("c", [], []);
+  await act(() => controller.run("subagent.list"));
+  const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+  await user.keyboard("/");
+
+  await user.click(within(list).getByText("この会話にサブエージェントはありません。"));
+
+  expect(screen.getByRole("textbox", { name: "検索" })).toHaveFocus();
+  expect(screen.getByRole("status").textContent).toBe("COMMAND");
+  await user.keyboard("j{Escape}");
+  expect(list).toHaveFocus();
+});
+
+it("ツリーを検索中に作業行を押して戻ると、前の表示を開き、検索をツリーで確定できる", async () => {
+  const user = userEvent.setup();
+  const { controller, session } = await mount(
+    "c",
+    [],
+    events,
+    "all",
+    <ItemWindow
+      side="tree"
+      name="ツリー"
+      lines={[
+        { kind: "text", text: "一" },
+        { kind: "text", text: "二番" },
+      ]}
+      onReady={() => {}}
+    />,
+  );
+  act(() => session.openSubagent?.("agent"));
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  const tree = screen.getByRole("listbox", { name: "ツリー" });
+  await user.click(within(tree).getByText("一"));
+  await user.keyboard("/二");
+  const input = screen.getByRole("textbox", { name: "検索" });
+
+  await user.click(list.getByText("期限を調べる"));
+  expect(screen.getByRole("status").textContent).toBe("COMMAND");
+  expect(input).toHaveFocus();
+  await user.click(list.getByRole("button", { name: /戻る$/ }));
+
+  await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+  await user.keyboard("番");
+  expect(input).toHaveValue("二番");
+  expect(screen.getByRole("status").textContent).toBe("COMMAND");
+  await user.keyboard("{Enter}");
+  expect(tree).toHaveFocus();
+  expect(within(tree).getByRole("option", { selected: true }).textContent).toBe("二番");
+});
+
+it("通常のコマンドを入力中に作業行をダブルクリックしても、一覧でコマンド入力を続けられる", async () => {
+  const user = userEvent.setup();
+  const { controller } = await mount();
+  await act(() => controller.run("subagent.list"));
+  const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+  await user.keyboard(":he");
+
+  await user.dblClick(within(list).getByText("期限を調べる"));
+  await user.keyboard("lp");
+
+  expect(screen.getByRole("textbox", { name: "コマンド" })).toHaveValue("help");
+  expect(screen.getByRole("status").textContent).toBe("COMMAND");
+  await user.keyboard("{Escape}");
+  expect(list).toHaveFocus();
+});
+
+it.each(["/", "?"])(
+  "会話本文を %s で検索中に別の作業をクリックすると、一覧に移って Enter でその作業を開ける",
+  async (key) => {
+    const user = userEvent.setup();
+    const { controller } = await mount("c", [{ ...stockStarted, seq: 6 }]);
+    await act(() => controller.run("subagent.list"));
+    const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+    const conversation = within(screen.getByRole("region", { name: "会話: 決済" }));
+    await user.keyboard(`{Control>}w{/Control}hG${key}abc`);
+    const search = conversation.getByRole("textbox", { name: "" });
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("abc");
+
+    await user.click(within(list).getByText("在庫を調べる"));
+
+    expect(list).toHaveFocus();
+    expect(search).not.toBeInTheDocument();
+    await user.keyboard("{Enter}");
+    const detail = await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+    expect(lineView(detail).contentDOM).toHaveFocus();
+  },
+);
+
+it("一覧の検索中に作業をクリックすると、検索が閉じて一覧に戻り、Enter でその作業を開ける", async () => {
+  const { controller } = await mount("c", [{ ...stockStarted, seq: 6 }]);
+  await act(() => controller.run("subagent.list"));
+  const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+  fireEvent.keyDown(list, { key: "/" });
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: "配送" } });
+
+  fireEvent.mouseDown(within(list).getByText("在庫を調べる"));
+
+  expect(list).toHaveFocus();
+  expect(search).not.toBeInTheDocument();
+  fireEvent.keyDown(list, { key: "Enter" });
+  await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+});
+
+it.each([
+  ["戻る", "サブエージェント: 期限を調べる"],
+  ["閉じる", "会話: 決済"],
+])("一覧を検索中に「%s」を押すと、検索を終了して「%s」にフォーカスする", async (button, title) => {
+  const { controller, session } = await mount("c", [{ ...stockStarted, seq: 6 }]);
+  act(() => session.openSubagent?.("agent"));
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  fireEvent.keyDown(list.getByRole("listbox"), { key: "/" });
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: "在庫" } });
+
+  fireEvent.click(list.getByRole("button", { name: new RegExp(`${button}$`) }));
+
+  const destination = await screen.findByRole("region", { name: title });
+  expect(lineView(destination).contentDOM).toHaveFocus();
+  expect(search).not.toBeInTheDocument();
+});
+
+it("通常のコマンド入力中に一覧を閉じると入力は続き、Esc で会話にフォーカスが戻る", async () => {
+  const { controller } = await mount();
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  fireEvent.keyDown(list.getByRole("listbox"), { key: ":" });
+  const input = screen.getByRole("textbox", { name: "コマンド" });
+  fireEvent.change(input, { target: { value: "help" } });
+  const close = list.getByRole("button", { name: /閉じる$/ });
+
+  fireEvent.mouseDown(close);
+  fireEvent.click(close);
+
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("help");
+  expect(controller.snapshot().mode).toBe("COMMAND");
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(lineView(screen.getByRole("region", { name: "会話: 決済" })).contentDOM).toHaveFocus();
+});
+
+it("0 件の案内で始めた検索を取り消すと、最初に届いた作業のうち動作中の作業を開ける", async () => {
+  const recorded = [...events, ended, stockStarted];
+  const { controller, session } = await mount("c", [], recorded, "snapshot");
+  await act(() => controller.run("subagent.list"));
+  const list = screen.getByRole("listbox", { name: "サブエージェント: 決済" });
+  fireEvent.keyDown(list, { key: "?" });
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: "配送" } });
+
+  act(() => recorded.forEach((event) => session.receiveEvent(event)));
+  fireEvent.keyDown(search, { key: "Escape" });
+  fireEvent.keyDown(list, { key: "Enter" });
+
+  await screen.findByRole("region", { name: "サブエージェント: 在庫を調べる" });
+});
+
+it("一覧を読み込み中に開くと、全記録が届いたときに動作中の作業を選び、その後の更新では選び直さない", async () => {
+  const { controller, session } = await mount("c", [ended, stockStarted], events, "snapshot");
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  act(() => events.forEach((event) => session.receiveEvent(event)));
+  act(() => {
+    session.receiveEvent(ended);
+    session.receiveEvent(stockStarted);
+  });
+  const selected = () => list.getByRole("option", { selected: true }).textContent;
+  expect(selected()).toBe("在庫を調べる  動作中  ツール 0 回  14:02");
+  fireEvent.keyDown(list.getByRole("listbox"), { key: "k" });
+  act(() =>
+    session.receiveEvent({
+      ...ended,
+      seq: 8,
+      payload: { ...ended.payload, task_id: "a2", agent_tool_use_id: "agent2" },
+    }),
+  );
+  expect(selected()).toBe("期限を調べる  完了  ツール 1 回  14:02");
+});
+
+it("一覧の見出しに件数と会話の題名を出し、一覧を閉じると会話に戻る", async () => {
+  const { controller } = await mount();
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  expect(list.getByRole("heading").textContent).toBe("サブエージェント1件決済");
+  expect(list.getByText("作業内容").parentElement!.textContent).toBe("状態作業内容ツール開始時刻");
+  expect(list.getAllByRole("button").map((button) => button.textContent)).toEqual(["q閉じる"]);
+  await act(async () => {
+    fireEvent.click(list.getByRole("button"));
+  });
+  expect(controller.right.current).toBeNull();
+  expect(controller.snapshot().active).toBe("main");
+});
+
+it("別の表示から一覧を開いたときは、戻るボタンで前の表示に戻れる", async () => {
+  const { controller, session } = await mount();
+  act(() => session.openSubagent?.("agent"));
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  const buttons = list.getAllByRole("button");
+  expect(buttons.map((button) => button.textContent)).toEqual(["Ctrl+h戻る", "q閉じる"]);
+  await act(async () => {
+    fireEvent.click(buttons[0]);
+  });
+  await screen.findByRole("region", { name: "サブエージェント: 期限を調べる" });
+});
+
+it("（US-082）設定行の後の作業名で一覧を検索して開くと、見出しは同じ作業名で依頼には設定行も残る", async () => {
+  const name = "在庫の引き当て処理と期限を過ぎたときの予約の取り消しを確認する";
+  const { controller } = await mount("c", [
+    {
+      seq: 6,
+      createdAt: at,
+      type: "subagent_started",
+      payload: {
+        task_id: "a2",
+        run_id: null,
+        agent_tool_use_id: "agent2",
+        tool_use_id: "agent2",
+        background: true,
+        description: "ROOT=/work",
+        subagent_type: null,
+        prompt: `ROOT=/work\n${name}\n詳細を報告してください`,
+        prompt_truncated: false,
+      },
+    },
+  ]);
+  await act(() => controller.run("subagent.list"));
+  const list = within(screen.getByRole("region", { name: "サブエージェント: 決済" }));
+  const window = list.getByRole("listbox");
+  fireEvent.keyDown(window, { key: "/" });
+  const search = screen.getByRole("textbox", { name: "検索" });
+  fireEvent.change(search, { target: { value: "取り消し" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  expect(list.getByRole("option", { selected: true }).textContent).toBe(
+    `${name}  動作中  ツール 0 回  14:02`,
+  );
+  fireEvent.keyDown(window, { key: "Enter" });
+  const shown = await screen.findByRole("region", { name: `サブエージェント: ${name}` });
+  expect(text(lineView(shown)).slice(4)).toEqual([
+    "依頼",
+    "ROOT=/work",
+    name,
+    "詳細を報告してください",
+    "動作中…",
+  ]);
+});
 
 it("（US-082）動いているあいだは一覧の状況が動作中で、終わると完了に変わり、表示の末尾に報告と区切りの行が並ぶ", async () => {
   const { controller, session } = await mount();

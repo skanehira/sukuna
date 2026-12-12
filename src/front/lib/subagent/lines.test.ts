@@ -118,7 +118,12 @@ describe("サブエージェントの一覧の行", () => {
     );
     const agents = collectSubagents(events);
     expect({
-      rows: subagentListLines(agents, now, () => {}).map((line) => line.text),
+      rows: subagentListLines(
+        agents,
+        now,
+        () => {},
+        () => null,
+      ).map((line) => line.text),
       start: listStartLine(agents),
     }).toEqual({
       rows: [
@@ -135,12 +140,24 @@ describe("サブエージェントの一覧の行", () => {
     );
     const agents = collectSubagents(events);
     expect({
-      rows: subagentListLines(agents, now, () => {}).map((line) => line.text),
+      rows: subagentListLines(
+        agents,
+        now,
+        () => {},
+        () => null,
+      ).map((line) => line.text),
       start: listStartLine(agents),
     }).toEqual({ rows: ["調べる  完了  ツール 0 回  11/30 09:05"], start: 0 });
   });
   it("サブエージェントが 1 体も無ければ案内の 2 行を出す", () => {
-    expect(subagentListLines([], now, () => {}).map((line) => line.text)).toEqual([
+    expect(
+      subagentListLines(
+        [],
+        now,
+        () => {},
+        () => null,
+      ).map((line) => line.text),
+    ).toEqual([
       "この会話にサブエージェントはありません。",
       "AI が Agent ツールで作業を任せると、ここに並びます。",
     ]);

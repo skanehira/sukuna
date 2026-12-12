@@ -525,6 +525,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - Playwright の `Desktop Chrome` は `navigator.userAgentData.platform` を `Windows` にする。macOS かの判定は `navigator.platform` で行い、E2E では `addInitScript` で `navigator.platform` を差し替える
 - Playwright のテスト内で作る別のブラウザコンテキストは、テストの端末設定を継ぐ。スマホのテストから PC の画面を開くときは、`Desktop Chrome` の端末設定を指定する。
 - Chromium は、スクロールバーの見た目を指定しない要素では、macOS で必要なときだけ重ねて出すスクロールバーを使う。常に出してレイアウトの幅を取らせるには `::-webkit-scrollbar` で見た目を指定し、同じ要素に `scrollbar-width` も `scrollbar-color` も指定しない (どちらかを指定すると `::-webkit-scrollbar` が無視される)。Playwright のヘッドレスの Chromium は `--hide-scrollbars` で起動するので、スクロールバーの高さを確かめる E2E は `launchOptions` の `ignoreDefaultArgs` でこの引数を外す
+- Chromium では、CSS のコンテナーを入れ子にして外側の幅で行の配置を切り替えると、幅を変えた直後に切り替え前の行の高さが返ることがある。サブエージェントの一覧では右のウィンドウだけをコンテナーにし、見出しと行を同じ幅で切り替える
 - Chromium は、クリップボードへの書き込みと読み取りが重なると、読み取りを拒む。E2E でクリップボードに入れ直すときは、前の貼り付けの結果が画面に出るのを待ってから書き込む
 - Chromium の `scrollWidth` は整数に丸めた値で、文字の幅の端数を切り捨てることがある。`scrollWidth` と同じ幅の箱に文字を入れると、末尾が「…」で切れる。ツリーの全文の表示は、`scrollWidth` に 1px を足した幅で作る
 - ブラウザの `history.back()` と `history.go()` は非同期で、移った結果は後の `popstate` で届く。直後に呼んだ `pushState` と `replaceState` は、戻る前の項目に当たる。スマホの画面では、戻った後の置き換えを `popstate` の受け手の中で行い、戻る操作の直後に履歴を書き換えない。単体テストの偽の履歴は同期で移るので、この順序の誤りを見つけられない (`features/phone.md`「画面と URL」)
@@ -568,6 +569,7 @@ issue の状態の移り変わりは `features/issue-flow.md` の表が正本で
 - CodeMirror は文書に取り付けたテーマの CSS を保持する。静的なテーマは、種類ごとに同じ拡張を再利用する
 - CodeMirror の更新中は、表示位置などのレイアウトを読み取れない。Vim のイベントに反応して表示位置を読む処理は、更新が終わってから呼ぶ
 - CodeMirror のエディターを広げて折り返しが減ると、末尾の近くを見ていた場合に先頭の行が上へずれる。ブラウザが `scrollTop` を新しい上限に詰め、CodeMirror がそこから先頭より上の行の縮みの分をさらに引くためである。幅を変える前に `EditorView.scrollSnapshot()` で位置を取り、新しい幅を DOM に当ててから、その効果を dispatch して戻す
+- CodeMirror Vim の検索欄からフォーカスを移すと、少し遅れて検索欄が閉じ、本文にフォーカスが戻る。会話の本文からサブエージェントの一覧へ移るときは、先に検索欄に Esc を送って閉じる
 - CodeMirror Vim は、文字単位の選択端が行末の文字にあると、その文字の右にカーソルを描くことがある。読み取り専用バッファでは、Vim が持つ文字の位置にカーソルを描く
 - CodeMirror Vim は、Vim の操作の外で置かれた選択を、主の範囲だけから自分の選択に写し直す。ビジュアルモードの選択を外から置くと、矩形の範囲の始まりの行が失われ、次の上下の移動で範囲が崩れる。ビジュアルモードの選択を動かすときは、Vim の motion を定義して実行し、範囲を Vim に作らせる
 - CodeMirror Vim は、プログラムから渡したキーを、利用者が打ちかけたキー (回数や `f` など) の続きとして読む。続けたキーがどの割り当てにも当たらなければ、motion は実行されず、打ちかけのキーも消える。motion を渡す前に Vim の入力の状態 (`inputState`・`status`・`expectLiteralNext`) を空のものに替え、実行の後に元へ戻す

@@ -590,6 +590,13 @@ export function Buffer({
         view.focus();
         controller?.update({ mode: vimMode(view), number: vimCount(view) });
       },
+      cancelVimSearch: () => {
+        const state = getCM(view)?.state;
+        if (!/[/?]$/.test(state?.vim?.status ?? "")) return;
+        state?.dialog
+          ?.querySelector("input:focus")
+          ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      },
       lines: () => view.state.field(bufferField).lines,
       markdownImages: () => imagesAtCursor(view),
       markdownDiagrams: () => diagramsAtCursor(view),

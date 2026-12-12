@@ -112,3 +112,27 @@ test.prop([logs])(
     });
   },
 );
+
+const preamble = fc.array(fc.constantFrom("", "  ", " A=", "export _2=3", "  ROOT_1=/work  "));
+
+test.prop([preamble, fc.constantFrom("1A=B", "A =B", "export key=1", "差分を読む")])(
+  "依頼の先頭に空行や設定行を何行足しても最初の作業行が作業名になる",
+  (lines, name) => {
+    const prompt = [...lines, `  ${name}  `, "後の作業"].join("\n");
+    const agents = collectSubagents([
+      {
+        seq: 1,
+        createdAt: 0,
+        type: "tool_use",
+        payload: { tool_use_id: "a", name: "Agent", input: { prompt }, parent_tool_use_id: null },
+      },
+      {
+        seq: 2,
+        createdAt: 1,
+        type: "assistant_text",
+        payload: { text: "調べます", parent_tool_use_id: "a" },
+      },
+    ]);
+    expect(agents.map((agent) => agent.description)).toEqual([name]);
+  },
+);
