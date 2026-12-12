@@ -1,5 +1,11 @@
+div:has(> h2 > .subagent-title) {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content);
+}
+
 .subagent-title {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content max-content minmax(8rem, 1fr);
   gap: 8px;
   align-items: center;
   font-size: 14px;
@@ -50,8 +56,7 @@
   }
 
   .subagent-title {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: max-content 1fr;
     gap: 2px 8px;
   }
 
@@ -105,11 +110,12 @@
   }
 
   .subagent-actions {
-    flex-direction: column;
-    align-items: flex-end;
+    grid-auto-flow: row;
+    justify-items: end;
   }
 
   .subagent-actions button {
+    max-width: 100%;
     padding-inline: 2px;
   }
 

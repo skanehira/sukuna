@@ -118,15 +118,19 @@ export function SubagentList({
       <button
         type="button"
         tabIndex={-1}
-        className="rounded px-1.5 py-0.5 hover:bg-raised"
+        className="grid grid-cols-[minmax(0,1fr)_auto] rounded px-1.5 py-0.5 hover:bg-raised"
         onClick={() => {
           finishSearch();
           if (action === "view.prev") controller.previousRight();
           else controller.closeRight();
         }}
       >
-        {hint ? <span className="mr-1 font-mono text-ink">{hint[0]}</span> : null}
-        {label}
+        {hint ? (
+          <span className="mr-1 truncate font-mono text-ink" title={hint[0]}>
+            {hint[0]}
+          </span>
+        ) : null}
+        <span className="col-start-2">{label}</span>
       </button>
     );
   };
@@ -139,12 +143,12 @@ export function SubagentList({
       heading={
         <span className="subagent-title">
           <span>サブエージェント</span>
-          <small className="text-[12px] font-medium text-muted">{count}件</small>
+          <small className="justify-self-start text-[12px] font-medium text-muted">{count}件</small>
           <span className="subagent-subject truncate font-medium text-muted">{title}</span>
         </span>
       }
       aside={
-        <span className="subagent-actions flex items-center font-normal">
+        <span className="subagent-actions grid grid-flow-col auto-cols-[minmax(0,max-content)] items-center font-normal whitespace-nowrap">
           {controller.right.state().stack.length > 0 ? button("view.prev", "戻る") : null}
           {button("right.close", "閉じる")}
         </span>
