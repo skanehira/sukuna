@@ -674,13 +674,43 @@ const fieldLines = (name, value, store, ui = {}) => {
       d: f.type === "multi" ? (on ? "選ぶと外す" : "選ぶと入れる") : on ? "今の値" : "選ぶと保存する", change: n === 0 ? "15:下に開いた選択肢" : undefined };
   })];
 };
+/* 「ハーネスの版」は値の右で更新する。メニューの番号は使わない。 */
+function harnessVersionRow(repository, { harness, refreshHarness, edit }) {
+  const label = "ハーネスの版";
+  if (!repository) return kv(label, "未設定 (端末の Claude Code と同じスキルを使う)", { of: "field" });
+  const failed = harness.failed;
+  const pending = harness.result === "pending";
+  const version = failed ? "0.1.0 (40c3e04)" : harness.updated ? "0.2.0 (8a5bd19、今日 11:52 から使用)" : "0.1.0 (40c3e04、今日 10:20 から使用)";
+  const result = failed ? "取得に失敗: 取得元に接続できませんでした (今日 11:52)"
+    : { updated: "✓ 更新しました", latest: "✓ すでに最新版です" }[harness.result];
+  return kv(label, [version, result].filter(Boolean).join("  "), {
+    act: "refreshHarness",
+    node: <span className="flex items-start">
+      <span className={colClass({ k: "kv" }, 0) + " shrink-0"} style={{ width: colW("field", 0) }}>{label}</span>
+      <span className="ml-2 flex min-w-0 flex-wrap items-center gap-x-3">
+        <span>{version}</span>
+        <span className="inline-flex flex-wrap items-center gap-x-3" data-sketch-change="harness-refresh:手動更新">
+          <button type="button" tabIndex={-1} disabled={pending || edit?.field === "ハーネス"}
+            aria-label={pending ? "ハーネスを更新中" : "ハーネスを更新する"}
+            className="inline-flex items-center gap-1 rounded-[5px] border border-line bg-surface px-2 text-[12px] font-medium leading-5 hover:bg-raised disabled:opacity-60"
+            onMouseDown={(e) => e.preventDefault()} onClick={(e) => { if (e.detail < 2) refreshHarness(); }} onDoubleClick={(e) => e.stopPropagation()}>
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/>
+            </svg>{pending ? "更新中…" : "更新する"}
+          </button>
+          {result && <span role="status" className={failed ? "text-wait" : "text-[12px] font-medium text-done"}>{result}</span>}
+        </span>
+      </span>
+    </span>,
+  });
+}
 const settingsOf = (paused, conf, ui) => {
   const row = (name) => fieldLines(name, conf[name], "conf", ui);
   return [
     { k: "head", t: "全体" },
     kv("自動フロー", paused ? "停止中" : "動作中", { of: "field" }), ...row("バックアップ"),
     /* ハーネスの 2 行 (features/harness.md「設定の画面」)。版の行は書き換えられない */
-    ...row("ハーネス"), kv("ハーネスの版", conf.ハーネス ? "0.1.0 (40c3e04、今日 10:20 から使用)" : "未設定 (端末の Claude Code と同じスキルを使う)", { of: "field" }),
+    ...row("ハーネス"), harnessVersionRow(conf.ハーネス, ui),
     { k: "action", t: paused ? "自動フローを再開する" : "自動フローを一時停止する", act: "pause" },
     { k: "action", t: "バックアップから復元する", act: "restore" },
     { k: "head", t: "プロジェクト shop-api" },
@@ -1953,6 +1983,16 @@ function PC() {
   const [fieldEdit, setFieldEdit] = useState(() => once("pc.fieldEdit"));
   const [fieldOpen, setFieldOpen] = useState(() => once("pc.fieldOpen"));
   const [fieldAt] = useState(() => once("pc.fieldAt"));
+  /* 表示例。最初の取得で新しい版を得て、次の取得では同じコミットを返す。 */
+  const [harness, setHarness] = useState(() => once("pc.harness") || {});
+  const refreshHarness = () => {
+    if (!conf.ハーネス || fieldEdit?.field === "ハーネス" || harness.result === "pending") return;
+    const request = { ...harness, result: "pending" };
+    setHarness(request);
+    setTimeout(() => setHarness((current) => current === request
+      ? { updated: true, result: current.updated ? "latest" : "updated" } : current), 900);
+  };
+  useEffect(() => { if (v.s !== "settings") setHarness((h) => ({ updated: h.updated, failed: h.failed })); }, [v.s]);
   const incTimer = useRef(null);
   const box = useRef(null), notesBox = useRef(null), views = useRef({}), prev = useRef(null), uid = useRef(0), removed = useRef(null), lead = useRef("");
   const [at2, setAt2] = useState({});
@@ -2033,7 +2073,7 @@ function PC() {
         : l.act === "answer" ? (ansSent ? [] : [{ ...l, t: answers.q2 ? "Q2 の回答を書き直す" : l.t }])
         : [l.choice ? { ...l, picked: answers.q1 === l.choice } : l])),
       ...(ansSent ? [] : [{ k: "action", t: `回答をまとめて送る  (${(answers.q1 ? 1 : 0) + (answers.q2 ? 1 : 0)} / 2 件)`, act: "sendanswers", group: "send", d: answers.q1 && answers.q2 ? "1 通にまとめて AI に届く" : `答えていない質問が ${2 - (answers.q1 ? 1 : 0) - (answers.q2 ? 1 : 0)} 件ある` }])]
-    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen } });
+    : linesOf(v, { form, query, paused, conf, project, hidden, closed, gone, keptGone, threads, fieldUi: { edit: fieldEdit, open: fieldOpen, harness, refreshHarness } });
   mainLines = mainLines.flatMap((l) => l.groupKey ?
     [{ ...l, t: `${openResults[l.groupKey] ? "▾ ツールの実行を隠す" : "▸ ツールの実行を表示"} (${l.count})` }, ...(openResults[l.groupKey] ? l.details : [])] : [l]);
   mainLines = mainLines.flatMap((l) => l.resultKey ?
@@ -2137,7 +2177,10 @@ function PC() {
     return j >= 0 ? j : i + 1;
   })();
   const setFieldValue = (l, value) => (l.store === "conf" ? setConf : setForm)((f) => ({ ...f, [l.field]: value }));
-  const saveField = (l, value) => { setFieldValue(l, value); };
+  const saveField = (l, value) => {
+    if (l.field === "ハーネス" && value !== conf.ハーネス) setHarness({});
+    setFieldValue(l, value);
+  };
   const cursorTo = (n) => setTimeout(() => views.current.main?.setLine?.(n), 0);
   /* 値の欄の行で Enter か i: 文字と数はその場の文字の欄に替え、選択肢は行のすぐ下に開き、切り替えは Enter で切り替える */
   const startField = (l, how) => {
@@ -2213,6 +2256,7 @@ function PC() {
     else if (name === "halt") { /* 何もしない (プロトタイプ) */ }
     else if (name === "reopen") { setThreads((t) => t.map((x) => (String(x.id) === arg ? { ...x, done: false } : x))); }
     else if (a === "pause") { setPaused((p) => !p); }
+    else if (a === "refreshHarness") refreshHarness();
     else if (name === "newconv") { open({ s: "conv", project: arg || project, conv: 0 }); if (!a.endsWith(":main")) setRight(null); }
     else if (name === "worktree") setWt(arg);
     else if (a === "newworktree") { /* 何もしない (プロトタイプ) */ }
@@ -3352,6 +3396,11 @@ const SKETCH_VIEWS = {
   "pc-terminal--visual": pc({ s: "terminal", tab: 0 }, null, { keep: { "pc.termDemo": "visual" } }),
   "pc-help": pc({ s: "help", tab: 0 }),
   "pc-settings": pc({ s: "settings", tab: 0 }),
+  "pc-settings--harness-updating": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { result: "pending" } } }),
+  "pc-settings--harness-updated": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { updated: true, result: "updated" } } }),
+  "pc-settings--harness-latest": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { result: "latest" } } }),
+  "pc-settings--harness-failed": pc({ s: "settings", tab: 0 }, null, { once: { "pc.harness": { failed: true } } }),
+  "pc-settings--harness-none": pc({ s: "settings", tab: 0 }, null, { keep: { "pc.conf2": { ...CONF0, ハーネス: "" } } }),
   "pc-settings--number": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldAt": "実装の同時実行" } }),
   "pc-settings--editing": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldEdit": { field: "既定ブランチ", text: "develop" } } }),
   "pc-settings--choice": pc({ s: "settings", tab: 0 }, null, { once: { "pc.fieldOpen": "許可の扱い" } }),

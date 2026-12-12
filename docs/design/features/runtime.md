@@ -36,6 +36,7 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | 会話の工程の列の書き手 (ランナーと画面のサーバー) | 不変条件 | 状態機械: 列の値の移り方は `features/work-monitor.md`「開発者が始めた会話の工程」が持つ。本書が守るのは、2 つのプロセスが書いても後の知らせを上書きしない約束だけである |
 | 知らせ `conversation_parts` と配信の `stage` | 契約 | シーケンス: 送る順は既存の `conversation_parts` と同じで、足すのは `parts` の値だけである |
 | 計画ツールを渡す実行と、催促・タイムラインの知らせ | 契約, シーケンス | 状態機械: 番の状態は実行が持ち、タイムラインの更新は保存を起点に知らせる |
+| ハーネスの手動更新の受付 | 契約 | シーケンス: 取得の順序と結果の扱いは `features/harness.md`「ランナーとのやりとり」が持つ |
 
 ## 入出力と振る舞い
 
@@ -210,7 +211,8 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 | POST | `/flow/issues/:id/pr/allow-merge` | merge を許可し、実装の会話に merge の指示を届ける (`features/pr-review.md`) | `head_sha` | `state` |
 | POST | `/flow/terminal-cleanup` | 実装 worktree の管理ターミナルの終了依頼を受理し、処理結果を返す | `request_id`、`worktree_id`、`directory_key`、`step` (`claim` / `closed` / `defer`) | `accepted` |
 | POST | `/flow/projects/:id/stop` | プロジェクトの解除の前に、そのプロジェクトの会話を止める (`features/project-settings.md`「解除」) | なし | `stopped_conversation_ids` |
-| POST | `/harness/refresh` | ハーネスの設定が変わったことを知らせ、取得を始めさせる (`features/harness.md`「ランナーとのやりとり」) | なし | なし (204) |
+| POST | `/harness/refresh` | ハーネスの設定を保存したことを知らせ、取得を始めさせる (`features/harness.md`「ランナーとのやりとり」) | なし | なし (204) |
+| POST | `/harness/refresh-and-wait` | ハーネスを手動で取得し、完了を待つ (`features/harness.md`「ランナーとのやりとり」) | `repository` | `harness` |
 | POST | `/flow/notify` | issue の項目、プロジェクトの設定、一時停止が変わったことと、PR が GitHub で merge されたのを見たことを自動フローに知らせる | `project_id?`、`issue_id?` | なし |
 | GET | `/providers/:provider/models` | プロバイダーのモデル一覧 | なし | `models` |
 | GET | `/health` | 生きているかと版 | なし | `pid`、`started_at`、`version` |
@@ -224,7 +226,8 @@ AI を動かすランナーと画面のサーバーを別々に動かし、AI �
 - issue が停止中 (`failed`、`cause` が `worktree_failed`) の段階の会話への指示と再開は、届ける前に `flow` の `retryStageWorktree` に回す (`features/issue-flow.md`「停止中から戻る」)。作り直しに失敗したときは、指示を届けず、記録も書かずに 500 `worktree_failed` を返す
 - `/flow/notify` は、画面のサーバーが issue の項目、プロジェクトの設定、一時停止を書いたあとに送る。全体の一時停止のように対象のプロジェクトが無いときは、どちらの id も付けない
 - PR の取得で GitHub で merge されたのを見たときも、画面のサーバーは `/flow/notify` を `issue_id` 付きで送る (`features/pr-review.md`「取得と最後に取得した内容」)
-- ランナーにつながらない、10 秒以内に応答がない、または知らせの流れが切れた場合、画面のサーバーは API に 503 (`runner_unavailable`) を返す。`message` は「AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。」とする。作業場所の切り替えは共有 SQLite で確定を確認し、`features/worktree-terminal.md` の PUT の規則に従って応答する
+- ランナーにつながらない、応答期限 (原則 10 秒) を過ぎた、または知らせの流れが切れた場合、画面のサーバーは API に 503 (`runner_unavailable`) を返す。`message` は「AI を動かすプロセスにつながりません。少し待ってから、もう一度操作してください。」とする。作業場所の切り替えは共有 SQLite で確定を確認し、`features/worktree-terminal.md` の PUT の規則に従って応答する
+- `/harness/refresh-and-wait` の応答期限は `features/harness.md`「ランナーとのやりとり」に従う
 - 手動の再開、作業場所とプロバイダーの切り替え、ストック送信の受付を確定する前に、IPC の切断と期限を確認する。画面のサーバーは、10 秒後の時刻を Unix ミリ秒で `x-sukuna-ipc-deadline` に渡す
 - ストック送信の応答が途切れたときは、保存済みの受付結果を取り出す (`features/stock-thread.md`「POST /api/conversations/:id/stock/send」)
 - 質問と許可の確認の `request_id` は、ランナーが `question` / `permission_request` の記録の `payload` に入れる
@@ -1273,10 +1276,11 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 
 - E2E が通るかは、git を記録するラッパーを、`e2e/start-server.sh` が起動する画面のサーバーとランナーの `PATH` の先頭にだけ置いて `vp run e2e` を流し、記録に出たサブコマンドと引数の形で決める。E2E のテスト自身が前提を作るために起動する git は記録しない。本番のコードの git の呼び出しのうち、記録に出ないものが対象である
 - E2E が成功の経路だけを通る処理の失敗の経路は、記録では決めずに、表に手で入れる。呼び出しは記録に出るが、失敗の扱いは E2E で確かめられないためである (例: 直接の反映の失敗)
+- ハーネスの手動更新では、再取得の `config --get remote.origin.url` と `fetch --prune origin` を E2E で通す。呼び出しの記録で確認し、通常の再取得をアダプタで重ねて検査しない。取得元の URL の書き換えと取得失敗の扱いは下表に従う
 - 同じ関数の本物のテスト 1 件で一緒に通る呼び出しは、まとめて 1 件にしてよい (例: `isolatedMergeTree` の `init --bare` と `merge-tree`)
 - ビルドの ID を取る `vite.config.ts` の `git rev-parse` は、テストの設定を読むたびに起動する。テストのコードではないので対象の外とする
 
-いまの対象は次の 39 件である。表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
+表の最後の 5 行は、E2E が通る呼び出しのうち、アプリが頼りにする git の振る舞いを確かめるもの (「外界を使うテスト」の決定の 3) である。
 
 | アダプタ | 呼び出し | テストのファイル |
 | --- | --- | --- |
@@ -1289,7 +1293,7 @@ git は、外界の中でテストが最も多く起動するもの (1 回の実
 | `src/server/modules/workspace/adapter/git-cli.ts` | 入力欄の `@` の候補のディレクトリの API が、作業ディレクトリの中で .gitignore で除く名前を判定する `check-ignore -z --stdin` | `src/server/modules/workspace/adapter/directory-routes.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | `init --bare` と `merge-tree`、`commit-tree`、`fetch`、`ls-remote`、`push` (2 か所)、`remote get-url --push --all`、`update-ref -d`、`diff-tree`、`ls-tree`、`cat-file`、`.worktreeinclude` の複製の `ls-files --others --ignored --exclude-from` と `check-ignore --quiet`、実装の worktree を元の場所へ戻す `worktree move`、許可した差分の照合 (`sameChange`) の、オブジェクトを一時の置き場に書く `merge-tree`、実装のブランチの先頭を守る (`protectTip`) `symbolic-ref --quiet refs/heads/<ブランチ>` と `rev-parse --path-format=absolute --git-path <参照>` | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | 実装の worktree の名前を決めるときに、GitHub に同じ名前のブランチがあるかを問い合わせる `ls-remote -- origin refs/heads/<名前>` (`features/implementation-flow.md`「worktree を作る」)。手元の追跡ブランチが残っていても、GitHub に無ければ無いと読む。打ち切りの指定を渡す | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
-| `src/runner/modules/settings/adapter/harness-git.ts` | ハーネスの取得のうち、E2E が通らない呼び出し。2 回目からの取得の `config --get remote.origin.url` と `fetch --prune` (取得元に足したコミットが `ls-remote --symref origin HEAD` のブランチの `rev-parse` に出る)。取得元の読み取りは `url.<base>.insteadOf` の書き換えを受けない。取得できない取得元で `clone --mirror` が失敗し、出力の 1 行目を理由として返す | `src/runner/modules/settings/adapter/harness-git.test.ts` |
+| `src/runner/modules/settings/adapter/harness-git.ts` | 取得元の読み取りは `url.<base>.insteadOf` の書き換えを受けない。取得できない取得元で `clone --mirror` が失敗し、出力の 1 行目を理由として返す | `src/runner/modules/settings/adapter/harness-git.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 未コミットの変更で `read-tree` が失敗する | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/local-design-update.ts` | 直接の反映の失敗: 途中で既定ブランチを開く worktree が切り替わる | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
 | `src/runner/modules/workspace/adapter/git-cli.ts` | 承認のあいだ設計のブランチの先頭を守る処理 (`protectHead`) の失敗: 先頭が承認した版から進んでいれば断る | `src/runner/modules/workspace/adapter/git-cli.test.ts` |
